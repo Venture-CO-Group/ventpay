@@ -1,0 +1,30 @@
+openapi: 3.1.0
+info:
+  title: ventPay API
+  version: 1.0.0
+  description: >
+    Előfizetés- és számlázási motor. Minden állapotváltoztató kérés Idempotency-Key fejlécet
+    követel meg. A hibaformátum RFC 7807. A lapozás cursor alapú.
+servers:
+  - url: https://ventpay.app/v1
+paths:
+  /entitlements:
+    get:
+      summary: Jogosultságok lekérdezése
+      operationId: getEntitlements
+      responses:
+        '200':
+          description: OK
+components:
+  schemas:
+    Money:
+      type: object
+      required: [amount_minor, currency]
+      properties:
+        amount_minor:
+          type: integer
+          format: int64
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3

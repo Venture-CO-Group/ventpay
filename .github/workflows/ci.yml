@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+
+  quality:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: ventpay
+          POSTGRES_USER: ventpay
+          POSTGRES_PASSWORD: ventpay
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+        ports:
+          - 5432:5432
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: xdebug
+
+      - run: composer install --prefer-dist --no-progress
+
+      - name: Pint
+        run: ./vendor/bin/pint --test
+
+      - name: Larastan
+        run: ./vendor/bin/phpstan analyse --memory-limit=1G
+
+      - name: Pest
+        run: ./vendor/bin/pest --parallel --coverage --min=85
+
+  no-secrets-required:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+      - run: composer install --prefer-dist --no-progress
+      - name: Teljes tesztkészlet nulla hitelesítő adattal
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+          ./vendor/bin/pest --parallel
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Titok- és kártyaszám-minta keresés
+        run: |
+          ! grep -rInE '(sk_live_|rk_live_|pk_live_|szamlaagentkulcs=[A-Za-z0-9]{6,})' \
+            --include='*.php' --include='*.ts' --include='*.vue' --include='*.yml' . 
+          ! grep -rInE '\b(4[0-9]{12}(?:[0-9]{3})?|5[1-5][0-9]{14})\b' \
+            --include='*.php' --include='*.ts' --include='*.vue' .

@@ -1,0 +1,12 @@
+/vendor
+/node_modules
+/public/build
+/public/hot
+/storage/*.key
+/storage/framework
+/storage/logs
+.env
+.env.backup
+.phpunit.result.cache
+.DS_Store
+/.claude/work

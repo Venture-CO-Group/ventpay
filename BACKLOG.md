@@ -1,0 +1,69 @@
+# BACKLOG.md — ventPay packetek
+
+Állapotjelölés: ⬜ nyitott · 🟡 folyamatban · ✅ kész · 🔒 emberi kapun blokkolva
+
+## M0 — Alap (blokkoló, track nélkül)
+
+| # | Packet | Ág | Állapot |
+|---|---|---|---|
+| M0.1 | Repo, konténerek, csontváz | `feat/m0-skeleton` | ⬜ |
+| M0.2 | Tenancy + RLS + ventSSO identitás | `feat/m0-identity` | ⬜ |
+| M0.3 | Money kernel | `feat/m0-money` | ⬜ |
+| M0.4 | Idempotencia, audit, outbox | `feat/m0-kernel` | ⬜ |
+| M0.5 | Ledger csontváz | `feat/m0-ledger` | ⬜ |
+| M0.6 | Null driverek, konfiguráció, CI kapuk | `feat/m0-null-drivers` | ⬜ |
+
+## M1 — Katalógus és előfizetés-motor (Track A)
+
+| # | Packet | Ág | Állapot |
+|---|---|---|---|
+| M1.1 | Katalógus | `feat/m1-catalog` | ⬜ |
+| M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ⬜ |
+| M1.3 | Arányosítás és preview | `feat/m1-proration` | ⬜ |
+| M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ⬜ |
+
+## M2 — Stripe (Track B)
+
+| # | Packet | Ág | Állapot |
+|---|---|---|---|
+| M2.1 | Gateway absztrakció és Stripe adapter | `feat/m2-stripe-adapter` | ⬜ |
+| M2.2 | Payment intent, SCA, MIT | `feat/m2-payment-flow` | ⬜ |
+| M2.3 | Webhook fogadás | `feat/m2-webhook-ingest` | ⬜ |
+| M2.4 | Rekonciliáció | `feat/m2-reconciliation` | ⬜ |
+
+## M3 — Adó, FX, fiskális számlázás (Track C)
+
+| # | Packet | Ág | Állapot |
+|---|---|---|---|
+| M3.1 | MNB FX | `feat/m3-fx` | ⬜ |
+| M3.2 | Adómeghatározás | `feat/m3-tax` | ⬜ |
+| M3.3 | Számlázz.hu invoicer | `feat/m3-invoicing` | ⬜ |
+
+## M4 — Összefutás
+
+| # | Packet | Ág | Állapot |
+|---|---|---|---|
+| M4.1 | Ledger leképzések + aranyminta | `feat/m4-ledger-mapping` | ⬜ |
+| M4.2 | Dunning | `feat/m4-dunning` | ⬜ |
+| M4.3 | Entitlement | `feat/m4-entitlements` | ⬜ |
+| M4.4 | Token | `feat/m4-tokens` | ⬜ |
+
+## M5 — Admin, reporting, SDK
+
+| # | Packet | Ág | Állapot |
+|---|---|---|---|
+| M5.1 | Admin SPA + money rail | `feat/m5-admin` | ⬜ |
+| M5.2 | ventOS reporting API + SDK | `feat/m5-reporting` | ⬜ |
+
+## M6 — Család-integráció és v2 előkészítés
+
+| # | Packet | Ág | Állapot |
+|---|---|---|---|
+| M6.1 | ventSign token-integráció | `feat/m6-ventsign` | ⬜ |
+| M6.2 | ventCookie előfizetés | `feat/m6-ventcookie` | ⬜ |
+| M6.3 | ventStudio / ventURL / ventDocs | `feat/m6-family` | ⬜ |
+| M6.4 | ventMail élesítés | `feat/m6-ventmail` | ⬜ |
+| M6.5 | ventVault archiválás | `feat/m6-ventvault` | ⬜ |
+| M6.6 | Második gateway adapter | `feat/m6-second-gateway` | ⬜ |
+| M6.7 | Integrációs wizard (nem élesítve) | `feat/m6-wizard` | ⬜ |
+| M6.8 | v2 csontváz: KYC, payout | `feat/m6-v2-stubs` | ⬜ |

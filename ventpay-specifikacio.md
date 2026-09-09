@@ -1,0 +1,1157 @@
+# ventPay — Master specifikáció
+
+**Verzió:** 1.0 · **Dátum:** 2026-09-09 · **Owner:** Tamás
+**Domain:** `ventpay.app` (dev: `dev.ventpay.app`, noindex + Basic Auth)
+**Réteg:** Service — a család egyetlen számlázási és előfizetés-motorja
+**Kapcsolódó:** `ventpay-fejlesztesi-terv.md` (hogyan építjük) · `CLAUDE.md` (hogyan dolgozunk) ·
+`docs/adr/` (miért így) · `venture-platform-spec.md` v4.0 (keresztmetsző kérdésekben az erősebb forrás)
+
+> **Első körös integrációk (LOCKED):** gateway = **Stripe**, invoicer = **Számlázz.hu Agent API**,
+> FX forrás = **MNB**. Minden további szolgáltató (Barion, SimplePay v2.1, Billingo v3, PayPal)
+> kizárólag új adapter, soha nem core-változás. Ha egy integráció felvétele a core-t érinti,
+> az az absztrakció hibája, nem a szolgáltatóé.
+
+---
+
+## Tartalom
+
+1. Pozicionálás
+2. Vezérelvek (LOCKED)
+3. Helye az ökoszisztémában
+4. Szereplők, használati esetek, sikerkritériumok
+5. Domain modell és modulhatárok
+6. Pénzkezelés — Money, deviza, kerekítés
+7. FX — MNB árfolyam
+8. Katalógus — termék, plan, ár, feature, kupon
+9. Előfizetés-életciklus
+10. Számlázási ciklus és a belső számlázási dokumentum
+11. Adó — OSS, reverse charge, VIES, bizonyítékok
+12. Fizetés — gateway absztrakció és a Stripe adapter
+13. Fiskális számlázás — invoicer absztrakció és a Számlázz.hu adapter
+14. Kettős könyvvitel — ledger és rekonciliáció
+15. Dunning és entitlement
+16. Token-alapú árazás
+17. Adatmodell
+18. API kontraktus
+19. Webhookok és események
+20. Admin felület, money rail, UX
+21. Biztonság, PCI, GDPR, megőrzés
+22. Teljesítmény, skálázás, üzemeltetés
+23. v1 scope, nem-célok, v2
+24. Nyitott döntések és emberi kapuk
+
+---
+
+## 1. Pozicionálás
+
+A ventPay **előfizetés- és számlázási motor**, nem fizetési szolgáltató és nem Stripe-klón.
+Egy orchestrátor, ami a meglévő gateway-eket és számlázókat egyetlen kontraktus mögé rejti,
+és fölé teszi azt a logikát, amit egyik szolgáltató sem ad meg teljesen: előfizetés-életciklus,
+arányosítás, adómeghatározás, dunning, kettős könyvvitel, entitlement.
+
+Amit **nem** csinál v1-ben: pénzt nem tart, kártyaadatot nem lát, fiskális számlaszámot nem oszt,
+KYC-t nem végez. A pénz a merchant saját PSP-fiókjába folyik; a ventPay ezt tükrözi és értelmezi.
+
+**A legfontosabb fogalmi elhatárolás, ami az egész architektúrát meghatározza:**
+
+| Fogalom | Ki a gazdája | Mi ez |
+|---|---|---|
+| `billing_document` | **ventPay** | Belső számlázási dokumentum: mit, mennyiért, milyen adóval terhelünk. Nem számla. |
+| `fiscal_document` | **az invoicer** (Számlázz.hu) | A jogilag számlának minősülő bizonylat, saját sorszámmal, NAV-jelentéssel. |
+
+A ventPay soha nem oszt fiskális sorszámot, soha nem állít elő önállóan számlát, és soha nem
+jelent közvetlenül a NAV felé. Ez az invoicer dolga. Aki ezt a határt átlépi, jogi kockázatot
+gyárt kényelemért.
+
+---
+
+## 2. Vezérelvek (LOCKED)
+
+**2.1 Microservice, tiszta kontraktussal.** REST/JSON API + HMAC-aláírt webhookok. A család appjai
+csak a ventPay absztrakciót ismerik, PSP-specifikus mezőt soha nem látnak. Ha egy fogyasztó appban
+megjelenik a `stripe` szó, az bug.
+
+**2.2 Egyetlen igazságforrás.** Minden előfizetés, tranzakció, számlázási dokumentum, egyenleg
+állapota a ventPay-ben él. A ventOS és a többi app **olvassa**, soha nem duplikálja.
+
+**2.3 Hibrid custody.** *v1:* orchestrátor — a pénz a merchant saját PSP-fiókjába megy, a ventPay
+nem tart pénzt. *v2-re felkészítve:* per-tenant facilitator mód (merchant of record), saját
+KYC/AML és payout motorral. A séma, a ledger és a KYC modul már most ezt feltételezi, hogy a v2
+ne migráció legyen, hanem kapcsoló.
+
+**2.4 Szolgáltató-agnosztikus.** Egyszerre több gateway lehet aktív; **tenantonként pontosan egy
+invoicer**. Bővítés = új adapter. A connector képernyő ezt kényszeríti: gateway-ek kapcsolóval,
+invoicer rádiógombbal.
+
+**2.5 PCI scope minimalizálás.** Kártyaadat soha nem érinti a ventPay-t (SAQ-A). Tokenizálás a
+PSP-nél, a ventPay tokent és referenciát tárol, PAN-t soha. A fizetőoldal a PSP hosztolt eleme
+(Stripe Elements / Checkout), iframe-en belül.
+
+**2.6 Kettős könyvvitel.** Minden pénzmozgás — vagy orchestrátor módban annak tükre — idempotens,
+auditált, kettős könyvviteli tétel. A ledger append-only: javítás csak ellentételező tétellel.
+
+**2.7 EU-first.** OSS ÁFA (a hatályos keret, nem a régi MOSS), fordított adózás, VIES-ellenőrzés,
+EU adatrezidencia. Alapértelmezett könyvviteli deviza: **HUF** (a magyar entitás miatt),
+prezentációs deviza tetszőleges.
+
+**2.8 Két integrációs út.** A család appjai **közvetlenül** integrálnak (közös ventSSO,
+client_credentials service token); külső szoftver **wizarddal** — megtervezve most, élesen v2-ben.
+
+**2.9 Null driver mindenre.** Minden külső függőségnek (gateway, invoicer, FX, mail, storage) van
+Null implementációja. A rendszer **nulla darab hitelesítő adattal** felépül, elindul és a
+teljes tesztkészlet lefut. Az éles kapcsolók (`PAYMENTS_LIVE`, `INVOICING_LIVE`, `FX_LIVE`,
+`LEDGER_AUTHORITATIVE`) alapértelmezésben `false`, és emberi jóváhagyás nélkül nem billenthetők.
+
+**2.10 Pénz csak BigInt.** Sehol nincs float. Sem PHP-ban, sem a JSON-ban, sem az adatbázisban.
+A séma szintjén kikényszerítve: minden összeg `BIGINT` + külön `currency` oszlop.
+
+---
+
+## 3. Helye az ökoszisztémában
+
+### 3.1 Amit birtokol
+
+- előfizetés-életciklus és annak minden állapotátmenete
+- árkatalógus, plan-verziózás, kupon és kedvezmény
+- adómeghatározás és az azt alátámasztó bizonyítékok
+- számlázási ciklus, arányosítás, számlázási dokumentum
+- fizetési kísérlet, visszatérítés, chargeback tükrözés
+- dunning és a belőle következő entitlement-változás
+- token-egyenleg és token-fogyasztás
+- kettős könyvviteli ledger és a PSP-rekonciliáció
+- konszolidált pénzügyi olvasó API a ventOS-nak
+
+### 3.2 Amit fogyaszt
+
+| Szolgáltatás | Mire | Megjegyzés |
+|---|---|---|
+| **ventSSO** | admin bejelentkezés, service token | `resource_access.ventpay.roles` claim. Saját user/password tábla **nincs** |
+| **ventMail** | dunning e-mail, nyugta, számla-értesítő | amíg nem él: **log + `TODO: ventMail`**, soha nem saját mailer |
+| **ventVault** | fiskális PDF archiválás | `VENTVAULT_ENABLED`; amíg nem él: lokális disk + `TODO: ventVault` |
+| **Stripe** | kártyás fizetés, SCA, MIT, dispute | első gateway |
+| **Számlázz.hu** | fiskális bizonylat, NAV Online Számla | első invoicer, tenantonként egy |
+| **MNB** | devizaárfolyam | napi árfolyamlekérés, snapshot |
+| **VIES** | közösségi adószám ellenőrzés | eredmény bizonyítékként eltárolva |
+
+### 3.3 Kit szolgál ki
+
+Minden Venture SaaS: **ventStudio, ventURL, ventDocs, ventPass, ventSupport, ventPost, ventCookie,
+ventSign, ventVault, ventMail, ventHub**. Ezek leszerelik a saját számlázási kísérleteiket és a
+ventPay entitlement API-ját fogyasztják. A **ventOS** pénzügyi modulja read-only konszolidált
+API-n olvas — nem appon-ként külön.
+
+A ventSign speciális eset: token-alapú árazás, 1 lezárt aláírás = 1 token.
+
+### 3.4 A kontraktus, amit a fogyasztó app lát
+
+Négy dolog, semmi több:
+
+1. `GET /v1/entitlements?customer_ref=…` — mit használhat az ügyfél
+2. `POST /v1/checkout-sessions` — küldd ide az ügyfelet fizetni
+3. `POST /v1/usage` — ennyit fogyasztott (metered és token esetén)
+4. webhook: `subscription.changed`, `entitlement.revoked`, `payment.failed`
+
+Ha egy fogyasztó appnak ennél többet kell tudnia, az absztrakció szivárog.
+
+---
+
+## 4. Szereplők, használati esetek, sikerkritériumok
+
+### 4.1 Szereplők
+
+| Szereplő | Ki | Mit csinál |
+|---|---|---|
+| **super_admin** | Tamás | tenantok, gateway/invoicer connectorok, éles kapcsolók, ledger felülvizsgálat |
+| **billing_admin** | pénzügyes | katalógus, kupon, számlázási dokumentum, visszatérítés, dunning felülbírálás |
+| **billing_viewer** | ventOS / könyvelő | csak olvasás, export |
+| **service** (gép) | család app | client_credentials token, szűk scope-okkal |
+| **végfelhasználó** | az app ügyfele | checkout, számlatörténet, fizetési mód, lemondás |
+
+### 4.2 Kulcs használati esetek
+
+1. Egy ventStudio-ügyfél előfizet a Pro planre havi EUR-ban → checkout → fizetés → entitlement él → fiskális számla kiállítva.
+2. Ugyanez B2B-ként, német adószámmal → VIES ellenőrzés → fordított adózás → 0% ÁFA + hivatkozás a számlán.
+3. Havi planről évesre vált félidőben → arányosítás → különbözet a következő számlán.
+4. A kártya lejár → dunning indul → 4 újrapróbálkozás → entitlement fokozatosan visszavonva → visszatérés fizetés után.
+5. A ventSign 1000 tokent vásárol → token-egyenleg → aláírásonként 1 token fogy → egyenleg fogytán riasztás.
+6. Visszatérítés → sztornó vagy helyesbítő bizonylat → ledger ellentételezés → PSP refund.
+7. Hó végén a Stripe payout és a ledger egyenleg eltérése nulla.
+
+### 4.3 Sikerkritériumok
+
+| Mérce | Cél |
+|---|---|
+| Rekonciliációs eltérés hó végén | **0 Ft** magyarázat nélkül |
+| Sikeres fizetés → entitlement él | ≤ 5 s (p95) |
+| `GET /v1/entitlements` p95 (cache hit) | ≤ 50 ms |
+| Dunning visszanyerési arány | ≥ 35% a lejárt kártyákra |
+| Számlázási futás egy ciklusra | 10 000 előfizetés < 10 perc |
+| Elveszett webhook | 0 — minden PSP esemény nyersen eltárolva |
+| Duplán terhelt ügyfél | **0**, mindig, kifogás nélkül |
+
+---
+
+## 5. Domain modell és modulhatárok
+
+Laravel 12 modularizált monolit, `app/Modules/<Name>`. Modulon belül `Domain / Application /
+Infrastructure / Http` rétegek. **Modulhatárt átlépni csak `Domain/Contracts` interfészen,
+domain eventen vagy read-model Query objektumon keresztül lehet.** Ezt szerződéses teszt őrzi.
+
+| Modul | Felelősség | Amit soha nem tesz |
+|---|---|---|
+| **Platform** | Money value object, idempotencia, audit, outbox, TenantContext, RLS | üzleti döntést hoz |
+| **Identity** | ventSSO OIDC kliens, service token, szerepkör-leképzés | saját jelszót tárol |
+| **Customers** | ügyfél, számlázási profil, cím, adóazonosító, fizetési mód referencia | PAN-t tárol |
+| **Catalog** | termék, plan, plan-verzió, ár, sáv, feature, kupon | árat számol futásidőben |
+| **Subscriptions** | előfizetés state machine, fázisok, ütemezett változás, arányosítás | pénzt mozgat |
+| **Metering** | használat-rögzítés, mérőóra, aggregáció, token-fogyasztás | árat dönt |
+| **Billing** | számlázási futás, billing_document, sorok, kedvezmény alkalmazása | fiskális számlát állít ki |
+| **Tax** | adómeghatározás, OSS, fordított adózás, VIES, bizonyíték | adótanácsot ad |
+| **Payments** | gateway absztrakció, payment intent, refund, dispute, mandátum | fiskális bizonylatot ismer |
+| **Invoicing** | invoicer absztrakció, fiskális bizonylat, sztornó, helyesbítő | árat vagy adót számol |
+| **Ledger** | számlatükör, kettős könyvviteli tétel, egyenleg, rekonciliáció | üzleti eseményt indít |
+| **Dunning** | újrapróbálkozási ütemterv, kampány, türelmi idő | e-mailt küld (ventMail) |
+| **Fx** | MNB árfolyam betöltés, snapshot, konverzió | árat felülír |
+| **Entitlements** | plan → feature leképzés, olvasó API, cache, invalidáció | jogosultságot dönt el az appban |
+| **Webhooks** | bejövő nyers esemény, kimenő kézbesítés, retry, dead letter | üzleti logikát futtat inline |
+| **Reporting** | ventOS read-only konszolidált API, MRR/ARR, exportok | ír bárhová |
+| **Admin** | admin SPA backend, connector kezelés, audit nézet | megkerüli a modulhatárt |
+
+### 5.1 A függési irány
+
+```
+Http → Application → Domain ← Infrastructure
+```
+
+A `Domain` semmit nem importál kifelé. Az `Infrastructure` implementálja a `Domain/Contracts`
+interfészeit. Egy modul `Application` vagy `Infrastructure` névtere **más modulból soha nem
+importálható** — ezt a `tests/Contract/ModuleBoundariesTest.php` bukásra viszi.
+
+### 5.2 Az esemény-gerinc
+
+Minden modulközi kommunikáció domain event, **outbox táblán keresztül**, ugyanabban a tranzakcióban
+mentve, mint az állapotváltozás. Így nincs olyan eset, hogy az esemény elment, de az állapot nem
+mentődött el, vagy fordítva.
+
+---
+
+## 6. Pénzkezelés — Money, deviza, kerekítés
+
+### 6.1 A Money value object
+
+Két mező: `amount` (int, minor unit) és `currency` (ISO 4217). Nincs harmadik. Nincs `float`
+konstruktor. Két különböző devizájú Money összeadása kivétel, nem implicit konverzió.
+
+Az adatbázisban: `amount_minor BIGINT NOT NULL`, `currency CHAR(3) NOT NULL`. Sehol nincs
+`DECIMAL`, sehol nincs `FLOAT`, sehol nincs egyetlen oszlopba sűrített `"1234.56 EUR"` string.
+
+### 6.2 Devizakitevő
+
+A minor unit nem mindig század. A rendszer egy explicit kitevő-táblát használ, nem feltételezést:
+
+| Deviza | Kitevő | 1 egység = |
+|---|---|---|
+| EUR, USD, GBP, CHF | 2 | 100 minor |
+| **HUF** | **0** | **1 minor** |
+| JPY | 0 | 1 minor |
+
+A HUF nulla tizedesjegyű. Aki forintot fillérben tárol, az kétszer téved: egyszer a valóságról,
+egyszer a Stripe-ról — mert a Stripe a HUF-ot a saját API-jában eltérően kezeli (a kimenő
+összegnek 100 többszörösének kell lennie). Ez **kizárólag a Stripe adapter felelőssége**, a
+domain nem tud róla. Az adapternek van rá dedikált tesztje, és a szabály az élesítés előtt
+ellenőrizendő a hatályos Stripe dokumentációban.
+
+### 6.3 Kerekítés
+
+- **Allokáció:** kedvezmény, arányosítás és adó szétosztásánál a *largest remainder* módszer.
+  A részek összege bitre egyenlő az egésszel. Property-based teszt őrzi: bármely összeg, bármely
+  osztásra, az összeg megmarad.
+- **Adókerekítés:** soronként számolunk, dokumentum szinten összegzünk. A kerekítési irány
+  konfigurált (`half_up`), és a bizonylaton látszik.
+- **Tilos:** kerekíteni köztes lépésben, majd újra kerekíteni. Egy összeg életében egy kerekítés van.
+
+---
+
+## 7. FX — MNB árfolyam
+
+### 7.1 Miért MNB
+
+Két különböző okból kell árfolyam, és fontos, hogy ne keveredjenek:
+
+1. **Jogi kötelezettség.** Devizás számlán a fizetendő ÁFA összegét forintban is fel kell tüntetni.
+   A választott árfolyamforrás (MNB) alkalmazása következetes kell legyen, és az adóhatóság felé
+   bejelentendő. Ez a HUMAN-QUEUE tétele, nem kódfeladat.
+2. **Belső normalizálás.** A ledger könyvviteli devizája HUF; minden nem-HUF tétel HUF
+   ellenértékkel is könyvelődik, hogy az egyenlegek összeadhatók legyenek.
+
+Ez a kettő **nem ugyanaz az árfolyam-pillanat**, és a rendszer külön is tárolja őket.
+
+### 7.2 Árfolyam-pillanat
+
+| Használat | Melyik árfolyam |
+|---|---|
+| Adó forintosítása a bizonylaton | a teljesítés napjára érvényes MNB középárfolyam |
+| Ledger normalizálás | a könyvelési tétel napjára érvényes MNB középárfolyam |
+| Katalógus fallback konverzió | a legutolsó sikeres napi snapshot |
+
+Minden konverzió eltárolja a felhasznált `fx_rate_id`-t. Egy összeg utólag mindig rekonstruálható:
+melyik napi jegyzésből, milyen szorzóval lett.
+
+### 7.3 Betöltés és hibatűrés
+
+Napi ütemezett job húzza az MNB jegyzéseket, és `fx_rates` táblába írja (`currency`, `unit`,
+`rate`, `quote_date`, `source`, `fetched_at`). Idempotens: ugyanarra a napra és devizára egy sor.
+Az MNB szolgáltatás elérhetőségét és a pontos hívási formát az élesítés előtt ellenőrizni kell.
+
+Ha nincs friss jegyzés: a rendszer **nem talál ki árfolyamot**. Az utolsó ismert jegyzést
+használja, `stale=true` jelöléssel, és riasztást ad. Ha a jegyzés a küszöbnél (`FX_MAX_STALE_DAYS`,
+alap 3) régebbi, a devizás bizonylat-kiállítás **leáll**, nem becsül.
+
+### 7.4 A multi-currency modell — döntés
+
+> **Ez a nyitott döntés le van zárva, felülírható.** A választás: **fix per-deviza katalógus
+> az elsődleges, MNB konverzió a másodlagos.**
+
+- Egy `plan_version`-höz devizánként külön `price` sor tartozik. Ez az ár az, amit az ügyfél lát
+  és fizet. Kerek, marketingelt szám, nem árfolyam-függő.
+- Ha egy devizára nincs explicit ár, és a tenanton be van kapcsolva a `fx_fallback_enabled`
+  (alap: **false**), akkor a rendszer az alap-deviza árából számol MNB-vel, a `fx_rounding_rule`
+  szerint kerekítve, és a származtatott árat **eltárolja** `derived=true` jelöléssel. Nem számol
+  újra minden kérésnél — az árnak stabilnak kell lennie.
+- Meglévő előfizetés árát árfolyammozgás **soha** nem változtatja meg. Az ár a `subscription_item`-en
+  rögzül a megújításig.
+
+**Miért így:** az automatikus FX-konverzió ügyféloldalon kiszámíthatatlan árat, támogatási terhet
+és a megújításkor felbukkanó „miért lett drágább" beszélgetést szüli. A fix katalógus drágább
+karbantartani, de az ár termékdöntés, nem árfolyamdöntés.
+
+---
+
+## 8. Katalógus — termék, plan, ár, feature, kupon
+
+### 8.1 Hierarchia
+
+```
+Product (ventStudio)
+  └── Plan (Pro)
+        └── PlanVersion (v3, hatályos 2026-07-01-től)
+              ├── Price (EUR / month / 29.00)
+              ├── Price (HUF / month / 11 900)
+              └── PlanFeature (projects: 50, storage_gb: 100, ai_credits: 2000)
+```
+
+### 8.2 Plan-verziózás
+
+Az ár- és feature-változás **soha nem módosít meglévő sort**. Új `plan_version` jön létre.
+A futó előfizetések a saját verziójukon maradnak, amíg explicit migráció nem történik.
+Ez a grandfathering alapja, és utólag nem pótolható, ha az első naptól nincs meg.
+
+### 8.3 Árazási modellek
+
+| Modell | Leírás |
+|---|---|
+| `flat` | fix díj periódusonként |
+| `per_unit` | egységár × mennyiség |
+| `tiered_graduated` | sávos, sávonként eltérő egységár, halmozódó |
+| `tiered_volume` | sávos, az egész mennyiség a legmagasabb elért sáv áron |
+| `package` | csomagegység (pl. 1000 token / 50 EUR) |
+| `metered` | utólagos, a periódus végén aggregált használat alapján |
+
+### 8.4 Kupon és kedvezmény
+
+Kupon: `percent` vagy `amount`, `duration` (`once` / `repeating(n)` / `forever`), érvényességi
+ablak, felhasználási limit, plan- és deviza-kötés. Az alkalmazott kedvezmény külön rekord
+(`discounts`), nem a kuponsor módosítása — mert a kupon utólag változhat, az alkalmazás nem.
+
+**Halmozás:** alapértelmezésben egy előfizetésre egy aktív kupon. Halmozás csak explicit
+`stackable=true` esetén, és a sorrend rögzített (előbb az összeg, aztán a százalék).
+
+---
+
+## 9. Előfizetés-életciklus
+
+### 9.1 Állapotgép
+
+```
+                  ┌──────────────┐
+                  │  incomplete  │──(24h)──> incomplete_expired
+                  └──────┬───────┘
+                 első fizetés ok
+                         ▼
+   ┌──────────┐    ┌──────────┐    ┌───────────┐    ┌──────────┐
+   │ trialing │──> │  active  │──> │ past_due  │──> │  unpaid  │
+   └──────────┘    └────┬─────┘    └─────┬─────┘    └────┬─────┘
+                        │  ▲             │ fizetés ok    │
+                        │  └─────────────┘               │
+                        ▼                                ▼
+                   ┌────────┐                      ┌───────────┐
+                   │ paused │                      │ canceled  │
+                   └────────┘                      └───────────┘
+```
+
+Az átmenetek **táblázatban** vannak definiálva, nem `if`-ekben szétszórva. Nem engedélyezett
+átmenet kivételt dob. Minden átmenet `subscription_events` sort ír, okkal és kiváltó eseménnyel.
+
+| Állapot | Entitlement | Számlázás |
+|---|---|---|
+| `incomplete` | nincs | függő első fizetés |
+| `trialing` | teljes | nincs |
+| `active` | teljes | ciklikus |
+| `past_due` | teljes, türelmi időn belül | dunning fut |
+| `unpaid` | **visszavonva** | dunning kimerült |
+| `paused` | konfigurált (alap: nincs) | szünetel |
+| `canceled` | periódus végéig vagy azonnal | nincs |
+
+### 9.2 Arányosítás (proration)
+
+**Döntés:** az arányosítás alapértelmezésben **a következő számlán jelenik meg sorként**, nem
+azonnali számlaként. Azonnali számlázás opcionális, plan-változásonként (`proration_behavior`).
+
+Algoritmus, naptári nap alapon:
+
+1. A régi tételre jóváíró sor: a hátralévő napokra eső, fel nem használt összeg.
+2. Az új tételre terhelő sor: a hátralévő napokra eső összeg.
+3. Mindkettő ugyanazzal a `proration_date`-tel, ugyanarra a periódusra hivatkozva.
+4. A két sor adója külön kerül meghatározásra — a jóváírás a **régi** adókulccsal, mert az
+   eredeti ügylet akkor keletkezett.
+
+Ami tilos: nettó különbözetet számolni és egy sorként kiírni. A könyvelés és a helyesbítő
+bizonylat is a két külön sort igényli.
+
+### 9.3 Ütemezett változások
+
+A `subscription_schedules` tábla jövőbeli fázisokat tárol (pl. „a következő megújuláskor Pro-ról
+Business-re"). A számlázási futás a fázist a periódushatáron aktiválja. Az ütemezett változás
+visszavonható, amíg nem hajtódott végre.
+
+### 9.4 Lemondás
+
+Két mód: `at_period_end` (alap) és `immediate`. Az azonnali lemondás arányos jóváírást
+generálhat (`prorate_on_cancel`, alap: false). Visszaállítás (`resume`) a periódus végéig
+lehetséges, utána új előfizetés jön létre.
+
+---
+
+## 10. Számlázási ciklus és a belső számlázási dokumentum
+
+### 10.1 A számlázási futás
+
+Ütemezett job, tenantonként, órás bontásban futtatva. Minden lépés idempotens és folytatható.
+
+```
+kiválasztás → per előfizetés lock → sorok gyűjtése → kedvezmény → adó
+  → billing_document draft → finalize → fizetési kísérlet → fiskális bizonylat kérése
+```
+
+Idempotencia kulcsa: `(subscription_id, period_start, period_end)`. Ha ugyanarra a periódusra
+már van dokumentum, a futás átugorja. Ez az a garancia, ami miatt a job biztonságosan
+újraindítható a nap közepén is.
+
+### 10.2 A billing_document állapotai
+
+```
+draft ──> open ──> paid
+   │        │
+   │        ├──> void
+   │        └──> uncollectible
+   └──> void
+```
+
+- **draft:** még módosítható, sorok hozzáadhatók (pl. arányosítás, metered használat).
+- **open:** véglegesítve, összegei fagyottak, adó meghatározva, fizetésre vár. Innen sor nem
+  módosítható — csak jóváíró dokumentummal ellentételezhető.
+- **paid / void / uncollectible:** végállapotok.
+
+A `draft → open` átmenet az a pont, ahol az adómeghatározás lefut és **rögzül**. Utólag az
+adókulcs változása nem hat vissza.
+
+### 10.3 Sorok
+
+| Sor típus | Mikor |
+|---|---|
+| `subscription` | ciklikus díj |
+| `proration_credit` / `proration_debit` | plan-váltás |
+| `usage` | metered aggregátum |
+| `one_time` | egyszeri tétel |
+| `discount` | kedvezmény (negatív) |
+| `token_package` | token-csomag vásárlás |
+
+Minden sor hordozza: `quantity`, `unit_amount_minor`, `amount_minor`, `currency`, `tax_rate_id`,
+`tax_amount_minor`, `period_start`, `period_end`, `plan_version_id`.
+
+---
+
+## 11. Adó — OSS, reverse charge, VIES, bizonyítékok
+
+> **Figyelem:** ez a fejezet mérnöki keret, nem adótanács. Az OSS-regisztráció, az árfolyamválasztás
+> bejelentése, a számlaszöveg-követelmények és a küszöbértékek **adótanácsadói megerősítést
+> igényelnek az élesítés előtt**. Ez HUMAN-QUEUE tétel, kódból nem oldható meg.
+
+### 11.1 A döntési fa
+
+```
+Digitális szolgáltatás (TBE), teljesítési hely = a vevő helye
+        │
+        ├── vevő EU-n kívül ────────────> nincs EU ÁFA, „outside scope" hivatkozás
+        │
+        ├── vevő B2B, EU, érvényes VIES ─> fordított adózás, 0%, „reverse charge" hivatkozás
+        │
+        ├── vevő B2B, EU, érvénytelen VIES ─> B2C-ként kezelve
+        │
+        ├── vevő B2C, EU, más tagállam ──> a vevő tagállamának kulcsa, OSS bevallás
+        │
+        └── vevő B2C vagy B2B belföld ───> magyar kulcs, belföldi ÁFA
+```
+
+### 11.2 Bizonyítékok
+
+B2C esetén a vevő helyét **legalább két, egymásnak nem ellentmondó bizonyítékkal** kell
+alátámasztani. A rendszer gyűjti és a bizonylathoz csatolja:
+
+| Bizonyíték | Forrás |
+|---|---|
+| számlázási cím országa | ügyfél megadja |
+| IP-cím országa | a checkout kérésből, **országra redukálva**, nyers IP nélkül |
+| fizetési eszköz országa | a PSP adja (BIN ország) |
+| telefonszám országhívó | ha van |
+
+Ha a bizonyítékok ellentmondanak, a dokumentum nem véglegesíthető automatikusan — emberi
+elbírálásra kerül. Nem „a legvalószínűbbet" választja.
+
+### 11.3 VIES
+
+A közösségi adószám ellenőrzése a véglegesítés előtt fut, az eredmény `vies_checks` sorban
+rögzül (kérés időbélyeg, konzultációs azonosító, válasz). A VIES kimaradása gyakori: ha nem
+elérhető, a rendszer a **legutóbbi sikeres ellenőrzést** használja, ha az `VIES_CACHE_DAYS`-nél
+frissebb; egyébként a bizonylat B2C-ként vagy emberi elbírálásra megy.
+
+### 11.4 Adókulcs-tábla
+
+`tax_rates`: `country`, `kind` (standard / reduced / zero / exempt), `rate_bps` (bázispont, int),
+`valid_from`, `valid_to`, `source`. Kulcsváltozás = új sor, soha nem UPDATE. A bizonylat a
+konkrét `tax_rate_id`-t tárolja, nem a százalékot — így visszamenőleg is rekonstruálható.
+
+---
+
+## 12. Fizetés — gateway absztrakció és a Stripe adapter
+
+### 12.1 A `PaymentGateway` interfész
+
+```php
+interface PaymentGateway
+{
+    public function capabilities(): GatewayCapabilities;
+    public function createSetupIntent(SetupIntentRequest $r): SetupIntentResult;
+    public function createPaymentIntent(PaymentIntentRequest $r): PaymentIntentResult;
+    public function confirmOffSession(OffSessionRequest $r): PaymentIntentResult;
+    public function refund(RefundRequest $r): RefundResult;
+    public function detachPaymentMethod(string $token): void;
+    public function verifyWebhook(string $payload, array $headers): WebhookVerification;
+    public function parseEvent(string $payload): GatewayEvent;
+}
+```
+
+A `GatewayCapabilities` deklarálja, mit tud az adapter: `recurring`, `mit`, `three_ds`,
+`delayed_capture`, `partial_refund`, `multi_currency`, `payout_reporting`. A core **soha nem
+feltételez képességet** — ha egy művelet nem támogatott, az `UnsupportedCapability` kivétel,
+és a hívó ág ezt kezeli. Így vehető fel a SimplePay és a Barion törés nélkül.
+
+### 12.2 Állapotgép
+
+```
+requires_payment_method → requires_confirmation → requires_action → processing
+                                                                        ├─> succeeded
+                                                                        ├─> failed
+                                                                        └─> canceled
+```
+
+### 12.3 SCA, 3DS, MIT
+
+- **Első fizetés:** on-session, 3DS challenge lehetséges, `requires_action` állapotban a
+  fogyasztó app redirectel.
+- **Megújítás:** off-session MIT (merchant-initiated transaction), a tárolt mandátumra
+  hivatkozva. Ha a bank challenge-t kér, a fizetés `requires_action`-be esik, és a rendszer
+  **nem próbálja meg némán újra** — értesítést generál, hogy az ügyfél on-session megerősítse.
+- **Mandátum:** minden tárolt fizetési módhoz mandátum-rekord tartozik (mikor, milyen szöveggel,
+  milyen IP-ről járult hozzá a jövőbeli terhelésekhez). Enélkül a MIT vitatható.
+
+### 12.4 Idempotencia
+
+Minden kimenő gateway hívás visz idempotencia-kulcsot, ami a **belső művelet** azonosítójából
+származik, nem véletlenszám. Így egy megismételt job ugyanazt a kulcsot küldi, és a PSP nem
+terhel kétszer. A kulcs a `payment_attempts` sorban eltárolva.
+
+### 12.5 Bejövő webhook
+
+**Soha nem bízunk a webhook payloadban közvetlenül.** A folyamat:
+
+1. Aláírás ellenőrzés (Stripe: `Stripe-Signature`, időtűrés 300 s).
+2. A nyers törzs `gateway_events` táblába, append-only, a szolgáltatói esemény-azonosítóval
+   mint unique kulccsal. Duplikátum = 200 OK, feldolgozás nélkül.
+3. Válasz azonnal 200-zal. **A feldolgozás aszinkron.**
+4. A feldolgozó job **visszakérdez a PSP-hez** a hivatkozott objektum aktuális állapotáért,
+   és azt tekinti igaznak. A webhook csak trigger, nem adatforrás.
+5. Sorrend-függetlenség: az események érkezhetnek fordítva. A feldolgozó a szolgáltatói
+   objektum-verziót nézi, és régebbi állapotot nem ír felül.
+
+### 12.6 Dispute / chargeback
+
+A dispute külön életciklus (`warning_needs_response` → `needs_response` → `under_review` →
+`won` / `lost`). Elveszített dispute: ledger ellentételezés + dispute-díj ráfordítás +
+entitlement-döntés (alap: azonnali visszavonás, felülbírálható).
+
+---
+
+## 13. Fiskális számlázás — invoicer absztrakció és a Számlázz.hu adapter
+
+### 13.1 Az `Invoicer` interfész
+
+```php
+interface Invoicer
+{
+    public function capabilities(): InvoicerCapabilities;
+    public function issue(IssueInvoiceRequest $r): FiscalDocumentResult;
+    public function storno(StornoRequest $r): FiscalDocumentResult;
+    public function correct(CorrectionRequest $r): FiscalDocumentResult;
+    public function proforma(ProformaRequest $r): FiscalDocumentResult;
+    public function receipt(ReceiptRequest $r): FiscalDocumentResult;
+    public function fetchPdf(string $externalId): PdfResult;
+}
+```
+
+**Tenantonként pontosan egy invoicer.** Ezt adatbázis-szintű részleges unique index kényszeríti
+ki (`WHERE kind = 'invoicer' AND active`).
+
+### 13.2 A kiállítás folyamata
+
+```
+billing_document (open) ──> fiscal_document (pending)
+                              │
+                              ├─ sikeres ─> issued (külső sorszám + PDF + NAV státusz)
+                              └─ hiba ───> failed ─(retry, exponenciális)─> pending
+```
+
+A `fiscal_document_attempts` minden kísérletet rögzít: kimenő payload hash, válasz, hibakód,
+időpont. Ez az, ami egy adóhatósági vitában megvédhető.
+
+**Kritikus szabály:** a fiskális kiállítás **soha nem blokkolja a fizetést**, és fordítva.
+A kettő külön életciklus, külön retry-jal. Egy Számlázz.hu kimaradás nem állíthatja meg a
+bevételt, és egy kártyahiba nem hagyhat számlázatlan teljesítést.
+
+### 13.3 Számlázz.hu adapter
+
+XML alapú Agent API, agent kulccsal. A használt műveletek: számla kiállítás, sztornó,
+helyesbítő, díjbekérő, nyugta; a válasz tartalmazza a kiállított sorszámot és a PDF-et,
+hiba esetén hibakódot. A NAV Online Számla jelentést a Számlázz.hu végzi — a ventPay
+**nem hív NAV-ot közvetlenül**, csak a visszakapott státuszt tárolja.
+
+Az adapter felelősségei, amik nem szivárognak ki:
+
+- XML felépítés és karakterkódolás
+- a fizetési mód és teljesítési dátum leképzése a szolgáltató szótárára
+- devizás számla esetén a HUF ÁFA-érték átadása a 7. fejezet szerinti árfolyammal
+- a sztornó és a helyesbítő közti választás: **teljes visszatérítés → sztornó**,
+  **részleges vagy adatjavítás → helyesbítő**
+
+A mezőnevek és a hibakód-szótár az élesítés előtt a hatályos Agent API dokumentáció ellen
+ellenőrizendő — HUMAN-QUEUE tétel.
+
+### 13.4 PDF archiválás
+
+A visszakapott PDF a ventVaultba kerül (`VENTVAULT_ENABLED=true` esetén), különben lokális
+diskre `TODO: ventVault` jelöléssel. Megőrzés: a számviteli bizonylatokra vonatkozó törvényi
+határidő (Magyarországon 8 év) — konfigurált, nem beégetett érték.
+
+---
+
+## 14. Kettős könyvvitel — ledger és rekonciliáció
+
+### 14.1 Miért van saját ledger orchestrátor módban is
+
+Mert a PSP nem tudja, mi az árbevétel. Tudja, hogy pénz jött; nem tudja, hogy abból mennyi
+halasztott bevétel, mennyi ÁFA, mennyi token-kötelezettség. A ledger a ventPay értelmezése a
+pénzről, és ez az, amit a ventOS és a könyvelés olvas.
+
+### 14.2 Számlatükör (javaslat — emberi jóváhagyás előtt)
+
+| Kód | Név | Típus |
+|---|---|---|
+| 1100 | PSP követelés | eszköz |
+| 1200 | Vevőkövetelés | eszköz |
+| 1300 | Bankszámla (v2) | eszköz |
+| 2100 | Fizetendő ÁFA | kötelezettség |
+| 2200 | Halasztott bevétel | kötelezettség |
+| 2300 | Token-kötelezettség | kötelezettség |
+| 2400 | Visszatérítési kötelezettség | kötelezettség |
+| 2500 | Merchant tartozás (v2) | kötelezettség |
+| 4100 | Előfizetési bevétel | bevétel |
+| 4200 | Token bevétel | bevétel |
+| 4300 | Egyszeri díj bevétel | bevétel |
+| 5100 | PSP díj | ráfordítás |
+| 5200 | Chargeback díj | ráfordítás |
+| 5300 | Árfolyam-különbözet | ráfordítás / bevétel |
+
+> **A számlatükör emberi kapu.** A `LEDGER_AUTHORITATIVE=true` kapcsoló csak azután billenthető,
+> hogy a fenti tükröt és a leképzéseket könyvelő átnézte. Addig a ledger fut, tételt ír, de
+> nem tekintjük hivatalos forrásnak. Ugyanaz a minta, mint a Clave escrow moduljánál.
+
+### 14.3 Tipikus tételek
+
+**Bizonylat véglegesítése (nettó 100 EUR + 27% ÁFA):**
+
+| Számla | Tartozik | Követel |
+|---|---|---|
+| 1200 Vevőkövetelés | 127,00 | |
+| 4100 Előfizetési bevétel | | 100,00 |
+| 2100 Fizetendő ÁFA | | 27,00 |
+
+**Sikeres fizetés (PSP díj 3,20):**
+
+| Számla | Tartozik | Követel |
+|---|---|---|
+| 1100 PSP követelés | 123,80 | |
+| 5100 PSP díj | 3,20 | |
+| 1200 Vevőkövetelés | | 127,00 |
+
+**Token-csomag vásárlás → fogyasztás:** vásárláskor `2300 Token-kötelezettség` javára,
+fogyasztáskor `2300` terhére és `4200 Token bevétel` javára. Így a fel nem használt token
+kötelezettségként látszik, nem bevételként.
+
+### 14.4 Kényszerek
+
+- Minden `journal_entry` kiegyenlített: a hozzá tartozó `journal_lines` tartozik- és
+  követel-összege egyenlő. **Adatbázis trigger kényszeríti**, nem alkalmazáslogika.
+- Append-only: `journal_lines`-ra nincs UPDATE és DELETE grant az alkalmazás role-nak.
+- Javítás kizárólag ellentételező tétellel, `reverses_entry_id` hivatkozással.
+- Kézi tétel csak négy szem elvvel (`created_by` ≠ `approved_by`), és csak `billing_admin`+.
+
+### 14.5 Rekonciliáció
+
+Napi job: a PSP payout- és balance-tranzakció listáját összeveti a ledger `1100` egyenlegével.
+Eltérés esetén `reconciliation_items` sor keletkezik, típusonként (hiányzó esemény, ismeretlen
+tranzakció, összeg-eltérés, árfolyam-különbözet). A hó végi zárás feltétele: **nyitott,
+magyarázat nélküli rekonciliációs tétel nincs.**
+
+---
+
+## 15. Dunning és entitlement
+
+### 15.1 Újrapróbálkozási ütemterv
+
+Konfigurálható, alapértelmezés: **1. nap, 3. nap, 5. nap, 7. nap**, majd feladás.
+A próbálkozások helyi idő szerint munkanapi ablakban futnak (a hétvégi kísérlet rosszabbul
+teljesít), és a hibakód szerint differenciálnak:
+
+| PSP hibakód-osztály | Viselkedés |
+|---|---|
+| `insufficient_funds` | teljes ütemterv, célszerűen fizetésnap környékén |
+| `expired_card` | azonnali ügyfél-értesítés, kártyafrissítés kérése, ritkább retry |
+| `do_not_honor` | teljes ütemterv |
+| `stolen_card` / `fraudulent` | **nincs retry**, fizetési mód azonnal leválasztva |
+| `authentication_required` | nincs néma retry, on-session megerősítés kérése |
+
+### 15.2 Entitlement-lépcső
+
+| Nap | Állapot | Entitlement |
+|---|---|---|
+| 0 | `past_due` | teljes |
+| 7 | `past_due` | teljes, banner az appban |
+| 14 | `unpaid` | **read-only** (adat elérhető, írás tiltva) |
+| 30 | `canceled` | visszavonva, adat megőrizve a retenciós ideig |
+
+A fokozatosság szándékos: az azonnali kizárás visszaszerezhetetlenné teszi az ügyfelet, a
+végtelen türelem pedig ingyen szolgáltatás.
+
+### 15.3 Az entitlement kontraktus
+
+```
+GET /v1/entitlements?customer_ref=ventstudio:tenant_42
+→ {
+    "plan": "pro",
+    "status": "active",
+    "features": { "projects": 50, "storage_gb": 100, "ai_credits": 2000 },
+    "access": "full",
+    "valid_until": "2026-10-09T00:00:00Z",
+    "etag": "..."
+  }
+```
+
+A fogyasztó app **cache-eli** `valid_until`-ig vagy az `entitlement.changed` webhookig.
+Ha a ventPay nem érhető el, a fogyasztó app az utolsó ismert entitlementet használja
+(fail-open, `ENTITLEMENT_GRACE_HOURS`, alap 24) — mert a számlázási szolgáltatás kimaradása
+nem zárhatja ki a fizető ügyfelet a saját adatából.
+
+---
+
+## 16. Token-alapú árazás
+
+### 16.1 Modell
+
+A token az elszámolási egység olyan szolgáltatásoknál, ahol a használat diszkrét és
+számolható. Kanonikus eset: **ventSign — 1 lezárt aláírás = 1 token.**
+
+- `token_wallets`: tenantonként és termékenként egyenleg.
+- `token_transactions`: append-only, `+` vásárlás/jóváírás, `−` fogyasztás. Az egyenleg
+  ebből származtatott, és materializált nézetben cache-elt.
+- Fogyasztás idempotens: `consumption_key` (pl. `ventsign:envelope_9f3a`) unique. Ugyanaz a
+  kulcs kétszer nem von le kétszer. **Ez a legfontosabb szabály az egész modulban.**
+
+### 16.2 Csomagok és lejárat
+
+Token-csomag = `one_time` katalógustétel. Lejárat opcionális (`expires_after_days`);
+lejárt token FIFO szerint évül el, és a ledgerben `2300 → 4200` mozgással bevétellé válik.
+
+### 16.3 Alacsony egyenleg
+
+Küszöb alatt (`low_balance_threshold`) esemény: `token.balance_low` webhook + ventMail
+értesítés (amíg nem él: log + TODO). Auto-feltöltés (`auto_topup`) opcionális, tárolt
+fizetési móddal, MIT-ként.
+
+### 16.4 Negatív egyenleg
+
+Alapértelmezésben tilos: a fogyasztás nulla egyenlegnél `InsufficientTokens` hibát ad, és a
+hívó app dönt (blokkol vagy felajánlja a vásárlást). Overdraft csak explicit engedéllyel,
+tenant szinten, limittel.
+
+---
+
+## 17. Adatmodell
+
+Multi-tenant izoláció **PostgreSQL Row Level Security**-vel, adatbázis szinten. Minden
+tenant-scoped táblán `tenant_id` + RLS policy, ami a session változóból olvas. Alkalmazásszintű
+`where tenant_id = ?` nem elég, mert egyszer kimarad.
+
+### 17.1 Táblák
+
+**Platform / identitás**
+`tenants` · `workspace_members` · `service_clients` · `idempotency_keys` · `audit_logs` ·
+`outbox_events`
+
+**Ügyfél**
+`customers` · `customer_billing_profiles` · `addresses` · `tax_identities` · `payment_methods` ·
+`mandates`
+
+**Katalógus**
+`products` · `plans` · `plan_versions` · `prices` · `price_tiers` · `features` · `plan_features` ·
+`coupons` · `discounts`
+
+**Előfizetés**
+`subscriptions` · `subscription_items` · `subscription_phases` · `subscription_schedules` ·
+`subscription_events`
+
+**Használat és token**
+`meters` · `usage_records` · `token_wallets` · `token_transactions` · `token_packages`
+
+**Számlázás**
+`billing_documents` · `billing_document_lines` · `billing_runs` · `billing_run_items`
+
+**Adó**
+`tax_rates` · `tax_determinations` · `tax_evidences` · `vies_checks`
+
+**Fizetés**
+`gateway_accounts` · `payment_intents` · `payment_attempts` · `payments` · `refunds` ·
+`disputes` · `gateway_events`
+
+**Fiskális**
+`invoicer_accounts` · `fiscal_documents` · `fiscal_document_attempts`
+
+**Ledger**
+`ledger_accounts` · `journal_entries` · `journal_lines` · `ledger_balances` ·
+`reconciliation_runs` · `reconciliation_items`
+
+**Dunning és entitlement**
+`dunning_processes` · `dunning_attempts` · `entitlement_snapshots`
+
+**FX**
+`fx_rates` · `fx_conversions`
+
+**Webhook**
+`webhook_endpoints` · `webhook_deliveries`
+
+**v2 csontváz (üres, Null driverrel)**
+`kyc_profiles` · `payouts` · `platform_accounts`
+
+### 17.2 Séma-szintű kényszerek
+
+| Kényszer | Hogyan |
+|---|---|
+| nincs float pénzre | CI ellenőrzi a migrációkat: `DECIMAL`/`FLOAT`/`REAL` pénzoszlopon tilos |
+| tenantonként egy invoicer | részleges unique index |
+| kiegyenlített tétel | trigger a `journal_entries` commitján |
+| append-only ledger | grant: `INSERT` igen, `UPDATE`/`DELETE` nem |
+| append-only audit | ugyanaz |
+| duplikált PSP esemény | unique a `(gateway_account_id, external_event_id)` páron |
+| duplikált tokenfogyasztás | unique a `consumption_key`-en |
+| duplikált számlázási periódus | unique a `(subscription_id, period_start)` páron |
+| idempotens API | unique az `(tenant_id, idempotency_key, endpoint)` hármason |
+
+### 17.3 Időkezelés
+
+Minden időbélyeg UTC-ben, `TIMESTAMPTZ`. A számlázási periódushatár a tenant időzónája
+szerint számolódik, de UTC-ben tárolódik. A hónapvég szabálya rögzített: január 31-i
+kezdés esetén február 28/29, majd vissza 31-re — nem „mindig a 28.".
+
+---
+
+## 18. API kontraktus
+
+Base: `https://ventpay.app/v1` · OpenAPI: `docs/openapi/ventpay-v1.yaml` (a `@venture/sdk`
+ebből generálódik, szerződéses teszt őrzi a szinkront).
+
+Auth: ventSSO JWT, `aud: ventpay`. Család app: `client_credentials`, scope-olva.
+Végfelhasználói művelet: a felhasználó tokenje, `customer_ref` kötéssel.
+
+### 18.1 Végpontok
+
+| Metódus | Útvonal | Scope |
+|---|---|---|
+| `GET` | `/entitlements` | `entitlements:read` |
+| `POST` | `/customers` | `customers:write` |
+| `GET` | `/customers/{id}` | `customers:read` |
+| `POST` | `/checkout-sessions` | `checkout:write` |
+| `POST` | `/subscriptions` | `subscriptions:write` |
+| `PATCH` | `/subscriptions/{id}` | `subscriptions:write` |
+| `DELETE` | `/subscriptions/{id}` | `subscriptions:write` |
+| `POST` | `/subscriptions/{id}/preview` | `subscriptions:read` |
+| `GET` | `/billing-documents` | `billing:read` |
+| `GET` | `/billing-documents/{id}` | `billing:read` |
+| `GET` | `/fiscal-documents/{id}/pdf` | `billing:read` |
+| `POST` | `/refunds` | `payments:write` |
+| `POST` | `/usage` | `usage:write` |
+| `GET` | `/tokens/balance` | `tokens:read` |
+| `POST` | `/tokens/consume` | `tokens:write` |
+| `POST` | `/tokens/purchase` | `tokens:write` |
+| `GET` | `/reporting/revenue` | `reporting:read` |
+| `GET` | `/reporting/subscriptions` | `reporting:read` |
+| `GET` | `/reporting/ledger` | `reporting:read` |
+| `POST` | `/webhooks/stripe` | publikus, aláírás-ellenőrzött |
+
+### 18.2 Kötelező konvenciók
+
+- Minden állapotváltoztató kérés `Idempotency-Key` fejlécet **követel meg** (400 nélküle).
+- A válasz idempotens ismétlésre bitre azonos, `Idempotent-Replay: true` fejléccel.
+- Lapozás cursor alapú (`cursor`, `limit`), soha nem offset.
+- Hibaformátum RFC 7807 `application/problem+json`, `type` URI-val és `trace_id`-vel.
+- Verziózás útvonalban (`/v1`). A `/v1`-en belüli breaking change **BLOCKING**.
+- Rate limit minden végponton, tenantonként és IP-nként.
+- A `preview` végpont a plan-váltás pontos pénzügyi hatását adja vissza számlázás nélkül.
+  Ez nem kényelmi funkció: enélkül a fogyasztó app kitalálja az összeget, és az mindig hazudni fog.
+
+---
+
+## 19. Webhookok és események
+
+### 19.1 Kimenő események
+
+| Esemény | Mikor |
+|---|---|
+| `subscription.created` / `.changed` / `.canceled` | előfizetés-állapot |
+| `entitlement.changed` / `.revoked` | jogosultság-hatású változás |
+| `billing_document.finalized` / `.paid` / `.voided` | számlázási dokumentum |
+| `payment.succeeded` / `.failed` / `.refunded` | fizetés |
+| `dispute.opened` / `.closed` | chargeback |
+| `fiscal_document.issued` / `.failed` | fiskális bizonylat |
+| `token.balance_low` / `.consumed` / `.purchased` | token |
+| `dunning.started` / `.recovered` / `.exhausted` | dunning |
+
+### 19.2 Kézbesítés
+
+HMAC-SHA256 aláírás (`X-VentPay-Signature`, `t=` időbélyeggel), újrajátszás-védelemmel.
+Exponenciális retry (1 p, 5 p, 30 p, 2 ó, 6 ó, 24 ó), majd dead letter. A dead letter
+manuálisan újraküldhető az adminból. Minden kézbesítés naplózott (státusz, válasz, késleltetés).
+
+**A fogyasztó appnak idempotensnek kell lennie** — ezt a `@venture/sdk` webhook helper
+kikényszeríti event-id deduplikációval.
+
+---
+
+## 20. Admin felület, money rail, UX
+
+Vue 3 + TypeScript + Inertia, kizárólag `@venture/design` tokenekkel és `@venture/ui`
+komponensekkel. Sehol nincs hardcode-olt szín, spacing vagy font.
+
+### 20.1 Képernyők
+
+1. **Dashboard** — MRR, ARR, churn, dunning tölcsér, rekonciliációs állapot
+2. **Előfizetések** — lista, szűrő, részletnézet a money raillel
+3. **Ügyfelek** — profil, adóazonosító, fizetési módok, előzmény
+4. **Katalógus** — termék / plan / verzió / ár / feature / kupon
+5. **Számlázási dokumentumok** — draft/open/paid, sorok, adóbontás, fiskális státusz
+6. **Fizetések** — intent, kísérlet, refund, dispute
+7. **Dunning** — folyamatban lévő kampányok, ütemterv, felülbírálás
+8. **Ledger** — számlatükör, tételek, egyenlegek, rekonciliáció
+9. **Tokenek** — pénztárcák, tranzakciók, csomagok
+10. **Connectorok** — gateway-ek kapcsolóval, invoicer rádiógombbal, éles kapcsolók
+11. **Audit** — minden írás, ki, mikor, miből mi lett
+
+### 20.2 A money rail
+
+A ventPay aláírás-eleme. Egy izzó hajszálvonal, ami két életciklust vizualizál:
+
+- **tranzakció:** `authorized → captured → settled → paid out`
+- **előfizetés:** `trial → active → dunning → canceled`
+
+Viselkedés: alapállapotban lassú, halvány áramlás az akcentusszínben (`#5B7CFF`).
+`past_due` / `dunning` alatt borostyán pulzálás, a pulzus frekvenciája a dunning-lépéssel nő.
+Kimerült dunningnál danger szín, a vonal megszakad. `prefers-reduced-motion` esetén statikus
+állapotjelző, mozgás nélkül — a mozgás soha nem hordoz kizárólagos információt.
+
+### 20.3 Lokalizáció
+
+Alap EN, fordítva HU/DE/FR/IT/ES/RU. Vue I18n, lazy-loaded csomagok. Pénz- és
+dátumformázás locale-tudatos, de **a bizonylat nyelve a vevő nyelve**, nem az admin nyelve.
+
+---
+
+## 21. Biztonság, PCI, GDPR, megőrzés
+
+### 21.1 PCI
+
+SAQ-A. A kártyaadat kizárólag a PSP hosztolt elemében él. A ventPay soha nem fogad PAN-t,
+CVV-t, lejáratot — még logban, még hibaüzenetben, még support-exportban sem.
+A CI titok-szkennere kártyaszám-mintára is illeszkedik, és a build bukik rá.
+
+### 21.2 Titkok
+
+Gateway és invoicer kulcsok kizárólag környezeti változóból, tenantonként a
+`gateway_accounts` / `invoicer_accounts` táblában **titkosítva** (`@venture/kms` envelope,
+per-tenant KEK). A titok soha nem olvasható vissza az admin felületen, csak cserélhető.
+
+### 21.3 Jogosultság
+
+Minden végponton explicit policy. IDOR-védelem: az objektum tenant-hovatartozását nem az
+útvonal paramétere dönti el, hanem az RLS. Szerződéses teszt: idegen tenant azonosítójával
+minden végpont 404-et ad, nem 403-at — a létezés ténye is információ.
+
+### 21.4 GDPR
+
+| Adat | Kezelés |
+|---|---|
+| nyers IP | **soha nem tárolt**; a checkoutból csak országkód képződik |
+| számlázási név, cím, adószám | jogi kötelezettség alapján megőrzött, törlési kérelemmel nem törölhető |
+| fizetési mód metaadat | brand, utolsó 4 jegy, lejárat — az ügyfél azonosításához |
+| audit log | pszeudonimizált aktor-azonosító |
+
+A törlési kérelem és a számviteli megőrzés ütközése **dokumentált**: a bizonylatok a törvényi
+határidőig (8 év) megmaradnak, a marketing- és viselkedési adat törlődik. Ezt a szöveget az
+adatkezelési tájékoztatóba is át kell vinni — HUMAN-QUEUE tétel.
+
+### 21.5 Megőrzés
+
+| Adatkör | Megőrzés |
+|---|---|
+| bizonylat, fiskális dokumentum, ledger | 8 év (konfigurált) |
+| gateway nyers esemény | 24 hónap |
+| webhook kézbesítési napló | 90 nap |
+| audit log | 8 év |
+| entitlement snapshot | 24 hónap |
+
+---
+
+## 22. Teljesítmény, skálázás, üzemeltetés
+
+| Metrika | Budget |
+|---|---|
+| `GET /v1/entitlements` p95 (cache hit) | ≤ 50 ms |
+| `POST /v1/usage` p95 | ≤ 80 ms |
+| webhook fogadás → 200 | ≤ 100 ms (a feldolgozás aszinkron) |
+| számlázási futás | 10 000 előfizetés < 10 perc |
+| fizetés sikeres → entitlement él | ≤ 5 s p95 |
+| webhook kézbesítési késleltetés p95 | ≤ 10 s |
+
+**Sorok (Horizon):** `payments` (magas prioritás) · `billing` · `invoicing` · `webhooks-out` ·
+`gateway-events` · `reporting` (alacsony). A `payments` sor soha nem oszt erőforrást a
+reportinggal — egy nehéz riport nem késleltetheti a fizetést.
+
+**Realtime (Reverb):** az admin dashboard élő frissítése, dunning és rekonciliációs riasztás.
+
+**Megfigyelhetőség:** minden pénzmozgáshoz `trace_id`, ami végigmegy az API → job → gateway →
+webhook láncon. Riasztás: rekonciliációs eltérés, dead letter növekedés, fiskális kiállítás
+hibaarány, FX stale, dunning arány esés.
+
+**Zero-downtime migráció:** add column nullable → backfill → constraint. Destruktív migráció
+review nélkül nem mehet — ezt a `venture-db` agent és hook is őrzi.
+
+---
+
+## 23. v1 scope, nem-célok, v2
+
+### 23.1 v1
+
+Család és super-admin használat. Egy Stripe gateway, egy Számlázz.hu invoicer, MNB FX.
+Teljes előfizetés-motor, adómeghatározás, dunning, entitlement, token, ledger, ventOS API.
+
+### 23.2 Nem-célok v1-ben
+
+- pénz tartása vagy továbbítása (facilitator mód)
+- KYC / AML folyamat
+- merchant portál külső ügyfeleknek
+- self-service integrációs wizard (megtervezve, nem élesítve)
+- bevételelszámolás (ASC 606 / IFRS 15) teljes mélységben — csak a halasztott bevétel alapja
+- könyvelőprogram-szintű riportok — a ventOS dolga a ledgerből
+- fizikai termék, szállítás, készlet
+- előfizetés-analitika mélyben (kohorsz, LTV predikció)
+
+### 23.3 v2 irány
+
+Per-tenant facilitator mód (merchant of record) · KYC/AML onboarding · payout motor ·
+merchant portál · self-service wizard · további gateway adapterek (Barion, SimplePay v2.1,
+PayPal) · további invoicer (Billingo v3) · bevételelszámolás · usage-based árazás mélyítése.
+
+---
+
+## 24. Nyitott döntések és emberi kapuk
+
+### 24.1 Lezárt döntések (felülírhatók)
+
+| Döntés | Választás | Indok |
+|---|---|---|
+| Első gateway | **Stripe** | legjobb dokumentáció, SCA/MIT érett, sandbox erős |
+| Első invoicer | **Számlázz.hu** | NAV Online Számla lefedve, magyar entitás |
+| FX forrás | **MNB** | jogi elfogadottság a HUF ÁFA-átszámításhoz |
+| Multi-currency | **fix per-deviza katalógus + MNB fallback (alap: ki)** | 7.4 fejezet |
+| Arányosítás | **következő számlán sorként** | kevesebb bizonylat, tisztább könyvelés |
+| Ledger könyvviteli deviza | **HUF** | magyar entitás, NAV |
+| Entitlement kimaradáskor | **fail-open, 24 óra türelem** | a számlázás hibája nem zárhat ki fizető ügyfelet |
+| Negatív token-egyenleg | **tiltva** | overdraft csak explicit engedéllyel |
+
+### 24.2 Emberi kapuk (`HUMAN-QUEUE.md`)
+
+Ezek nem kódfeladatok, és a runner soha nem lépi át őket:
+
+1. **Számlatükör jóváhagyása** könyvelővel → `LEDGER_AUTHORITATIVE=true`
+2. **Stripe éles kulcsok** és a HUF kezelés ellenőrzése → `PAYMENTS_LIVE=true`
+3. **Számlázz.hu agent kulcs**, számlaszám-tartomány, teljesítési dátum konvenció,
+   Agent API mezőnév-ellenőrzés → `INVOICING_LIVE=true`
+4. **Adótanácsadói megerősítés:** OSS-regisztráció, MNB árfolyamválasztás bejelentése,
+   fordított adózás számlaszövege, számlaszöveg-követelmények
+5. **MNB szolgáltatás hívási formájának ellenőrzése** → `FX_LIVE=true`
+6. **Adatkezelési tájékoztató** frissítése a 21.4 tábla alapján
+7. **Dispute képviseleti folyamat** — ki válaszol, milyen bizonyítékkal
+8. **Visszatérítési politika** — mikor sztornó, mikor helyesbítő, ki hagyja jóvá
+9. **PCI SAQ-A önértékelés** kitöltése és évenkénti megújítása
+
+### 24.3 Ami még valóban nyitott
+
+- Ügyfélportál: önálló ventPay felület vagy kizárólag ventHubon keresztül?
+- Éves plan előre fizetve: halasztott bevétel havi feloldása v1-ben vagy v2-ben?
+- Adómotor: saját `tax_rates` tábla marad hosszú távon, vagy külső adószolgáltató?
+- Több jogi entitás egy ventPay példányban (HU / UK / UZ) — mikortól kell?
+
+---
+
+## Melléklet — Golden rules (BLOCKING, minden PR-ban ellenőrizve)
+
+1. **Float pénzre sehol.** Sem PHP-ban, sem JSON-ban, sem migrációban.
+2. **Kártyaadat sehol.** PAN, CVV, lejárat — logban és hibaüzenetben sem.
+3. **Idempotencia-kulcs nélkül nincs állapotváltoztató művelet**, sem befelé, sem kifelé.
+4. **A webhook payload nem adatforrás** — csak trigger; a PSP-t vissza kell kérdezni.
+5. **A ledger append-only.** Javítás csak ellentételező tétellel.
+6. **Fiskális sorszámot a ventPay nem oszt**, és NAV-ot közvetlenül nem hív.
+7. **Modulhatárt csak `Domain/Contracts`, event vagy Query keresztez.**
+8. **PSP-specifikus mező nem szivároghat ki** a publikus API-ba vagy a fogyasztó appba.
+9. **E-mail = ventMail** (amíg nem él: log + `TODO: ventMail`). **Fájl = ventVault.**
+   **Identitás = ventSSO.** Újraimplementálás soha.
+10. **Éles kapcsoló emberi jóváhagyás nélkül nem billen.**
+11. **Titok nem kerül a repóba.** Dev = noindex + Basic Auth.
+12. **Pénzügyi logikát érintő PR-hoz második biztonsági reviewer** és aranyminta-tesztvektorok.
