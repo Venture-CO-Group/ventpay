@@ -9,6 +9,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Nothing in this workflow writes to the repository.
+permissions:
+  contents: read
+
 env:
   PHP_VERSION: '8.3'
 
@@ -18,9 +22,9 @@ jobs:
     name: Pint, Larastan 6, Pest + coverage
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
         with:
           php-version: ${{ env.PHP_VERSION }}
           extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
@@ -50,13 +54,14 @@ jobs:
         env:
           POSTGRES_DB: ventpay
           POSTGRES_USER: ventpay
-          # No password literal in the repo: this database lives for one job on
-          # a runner-local network and is reachable only from inside it.
+          # No password literal in the repo: this database lives for one job,
+          # bound to loopback. It must stay on GitHub-hosted runners — on a
+          # self-hosted one, trust would let any local process in as superuser.
           POSTGRES_HOST_AUTH_METHOD: trust
         options: >-
           --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
         ports:
-          - 5432:5432
+          - 127.0.0.1:5432:5432
     env:
       DB_CONNECTION: pgsql
       DB_HOST: 127.0.0.1
@@ -68,9 +73,9 @@ jobs:
       SESSION_DRIVER: file
       QUEUE_CONNECTION: sync
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
         with:
           php-version: ${{ env.PHP_VERSION }}
           extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
@@ -92,9 +97,9 @@ jobs:
     name: Full suite with zero credentials
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
         with:
           php-version: ${{ env.PHP_VERSION }}
           extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
@@ -114,16 +119,16 @@ jobs:
     name: Secret and card-data scan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: ./scripts/secret-scan.sh
 
   image:
     name: Development image builds
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: docker/php/Dockerfile

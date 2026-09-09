@@ -8,6 +8,8 @@
 # generator — and are skipped by name.
 set -uo pipefail
 
+cd "$(dirname "$0")/.." || exit 1
+
 status=0
 tracked=$(mktemp)
 trap 'rm -f "$tracked" "$tracked".all' EXIT
@@ -50,6 +52,7 @@ scan() {
 }
 
 CODE='\.(php|ts|tsx|vue|js|mjs|json)$'
+FIXTURES='\.(md|sql|csv|txt|yml|yaml)$'
 CONFIG='\.(yml|yaml)$|(^|/)\.env\.example$'
 
 # Live gateway and invoicer credentials, anywhere.
@@ -57,8 +60,10 @@ scan "live provider keys" '(sk|rk|pk)_live_[A-Za-z0-9]{6,}'
 scan "Számlázz.hu agent key" 'szamlaagentkulcs[[:space:]]*=[[:space:]]*[A-Za-z0-9]{6,}'
 
 # Card data must not exist in any form.
-scan "PAN-like number" '\b(4[0-9]{12}([0-9]{3})?|5[1-5][0-9]{14}|3[47][0-9]{13})\b' "$CODE"
-scan "CVV / PAN field name" '["'"'"']?(cvv|cvc|card_number|pan_number)["'"'"']?[[:space:]]*(=>|:|=)[[:space:]]*[^;,)]' "$CODE"
+scan "PAN-like number" \
+  '(^|[^0-9])(4[0-9]{3}|5[1-5][0-9]{2}|3[47][0-9]{2})([ -]?[0-9]{4}){2}[ -]?[0-9]{1,4}([^0-9]|$)' \
+  "$CODE|$FIXTURES"
+scan "CVV / PAN field name" '["'"'"']?(cvv|cvc|card_number|pan_number)["'"'"']?[[:space:]]*(=>|:|=)[[:space:]]*[^;,)]' "$CODE|$FIXTURES"
 
 # Key material.
 scan "private key block" 'BEGIN [A-Z ]*PRIVATE KEY'
@@ -67,6 +72,19 @@ scan "private key block" 'BEGIN [A-Z ]*PRIVATE KEY'
 scan "hardcoded password value" \
   '(POSTGRES_PASSWORD|DB_PASSWORD|REDIS_PASSWORD|MEILI_MASTER_KEY)[[:space:]]*[:=][[:space:]]*[A-Za-z0-9]' \
   "$CONFIG"
+
+# Provider credentials by key name, whatever their shape.
+scan "filled provider credential" \
+  '(STRIPE|SZAMLAZZ|VENTSSO|VENTVAULT|VENTMAIL|AWS|WASABI|MNB)_[A-Z0-9_]*(SECRET|KEY|TOKEN|PASSWORD|CREDENTIAL)[[:space:]]*[:=][[:space:]]*[A-Za-z0-9]'
+
+# Composer's auth.json and any .env variant carry live credentials.
+for path in $(git ls-files | grep -E '(^|/)(\.env($|\.)|auth\.json$)' || true); do
+  case "$path" in
+    *.env.example) continue ;;
+  esac
+  echo "FAIL — ${path} is tracked by git and may hold credentials"
+  status=1
+done
 
 # A committed .env is the classic leak.
 if git ls-files --error-unmatch .env >/dev/null 2>&1; then

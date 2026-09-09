@@ -31,9 +31,21 @@
 - [x] `make init` tiszta checkouton, nulla hitelesítő adattal végigfutott
 - [x] szerződéses tesztek: modulhatár, float-tilalom, nincs `users` tábla, infrastruktúra
 - [x] titok- és kártyaadat-szkenner (`make secrets`), planted leakkel ellenőrizve
+- [x] a teljes tesztkészlet zöld **`.env` nélkül is** (a CI quality job így fut)
+- [x] `venture-reviewer`, `venture-contract-guard`, `venture-security` lefutott,
+      a blokkoló találatok javítva
 - [ ] CI zöld a PR-on (fut)
 
-Fedettség: 95,6% (kapu 85%). Tesztek: 105.
+Fedettség: 95,6% (kapu 85%). Tesztek: 139.
+
+### Amihez tulajdonosi döntés kell
+
+| Tétel | Miért |
+|---|---|
+| `composer.json` platform-pin 8.3-ra, hat Symfony komponens 8.1 → 7.4 LTS | verzióváltás, a `laravel-module.md` jóváhagyást kér. A pin nélkül a 8.3-as konténerben és a CI-ban semmi nem fut. |
+| `pestphp/pest-plugin-phpstan` felvétele | nélküle a `tests/` nem elemezhető Larastannal (a Pest `$this` kötése futásidejű), így a `phpstan.neon` szándékosan kihagyja |
+| `laravel/sail` maradjon-e a require-dev-ben | saját `docker-compose.yml` van; a Sail a magáét publikálja, ütközési felület |
+| `aikido` + `nightvision` szkennerek | nincsenek telepítve, a CLAUDE.md 9. kapu ezen része nem futott |
 
 ## Az M0 fázis Definition of Done-ja
 

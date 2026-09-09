@@ -25,15 +25,29 @@ azok emberi kapuk, lásd `HUMAN-QUEUE.md`.
 | http://localhost:8092 | app Caddy mögött, `/up` a health endpoint |
 | localhost:5444 | PostgreSQL 17 |
 | localhost:6391 | Redis |
-| http://localhost:7712 | Meilisearch |
+| http://localhost:7712 | Meilisearch (a generált kulcs kell hozzá) |
+| ws://localhost:8093 | Reverb |
 
-A porttartomány ventPay-specifikus, hogy a többi Venture app mellett is elinduljon.
-Felülírható: `VENTPAY_HTTP_PORT`, `VENTPAY_DB_PORT`, `VENTPAY_REDIS_PORT`, `VENTPAY_MEILI_PORT`.
+Minden port a loopbackre kötött. A tartomány ventPay-specifikus, hogy a többi Venture app
+mellett is elinduljon; felülírható: `VENTPAY_HTTP_PORT`, `VENTPAY_DB_PORT`, `VENTPAY_REDIS_PORT`,
+`VENTPAY_MEILI_PORT`, `VENTPAY_REVERB_PORT`.
+
+A `DB_PASSWORD` a `.env`-ben él, a `ventpay:install` generálja, és a Postgres **csak a kötet
+inicializálásakor** veszi át. Ha a `.env` újragenerálódik, a régi kötet jelszava nem fog egyezni:
+
+```bash
+make reset     # konténerek + kötetek törlése, majd init — a dev adat elveszik
+```
+
+A `dev.ventpay.app` hoston a Caddy noindexet **és** Basic Authot kényszerít
+(`docker/caddy/Caddyfile.dev`); a hitelesítő adat env-ből jön (`DEV_BASIC_AUTH_USER`,
+`DEV_BASIC_AUTH_HASH`), a repóban soha.
 
 ## Napi parancsok
 
 ```bash
 make check     # pint + larastan 6 + titok-szkenner + pest  (a commit-kapu ezt futtatja)
+make reset     # konténerek + kötetek újra a nulláról
 make test      # csak a tesztek
 make up        # konténerek fel, healthre várva
 make down      # konténerek le
@@ -75,6 +89,9 @@ Ha a gazda még nem él: `log + TODO ventX`. Ideiglenes saját megoldás nincs.
 ./vendor/bin/pest --parallel
 ./vendor/bin/pest --coverage --min=85    # pcov kell hozzá; a konténerben megvan
 ```
+
+A `SESSION_DRIVER=database` nem támogatott: nyers IP-t tárolna (CLAUDE.md 4.12), és nincs
+`sessions` tábla. Redist használj.
 
 Teszt előbb, mindig. Pénzt számoló kódra property-based teszt, ledger-leképzésre
 aranyminta-fixture. Külső hálózati hívás tesztből tilos — `Http::preventStrayRequests`

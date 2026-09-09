@@ -5,7 +5,9 @@
 /storage/*.key
 /storage/pail
 .env
-.env.backup
+.env.*
+!.env.example
+auth.json
 .phpunit.result.cache
 .DS_Store
 /.claude/work

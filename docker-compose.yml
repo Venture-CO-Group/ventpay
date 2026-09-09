@@ -33,10 +33,16 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       MEILISEARCH_HOST: http://meilisearch:7700
+      CACHE_STORE: redis
+      SESSION_DRIVER: redis
+      QUEUE_CONNECTION: redis
     healthcheck:
-      test: ["CMD-SHELL", "php -r 'exit(extension_loaded(\"pdo_pgsql\") && extension_loaded(\"redis\") ? 0 : 1);'"]
+      # The old probe only asked whether two extensions were loaded, so a dead
+      # php-fpm or an app that cannot boot still reported healthy — and horizon
+      # and caddy wait on this.
+      test: ["CMD-SHELL", "php artisan about --only=environment > /dev/null 2>&1 && nc -z 127.0.0.1 9000"]
       interval: 10s
-      timeout: 5s
+      timeout: 10s
       retries: 5
       start_period: 20s
 
@@ -65,7 +71,32 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is unset — run "make install" to generate the development secrets}
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: redis
       QUEUE_CONNECTION: redis
+
+  reverb:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+    command: php artisan reverb:start --host=0.0.0.0 --port=8080
+    volumes:
+      - .:/var/www/html
+    depends_on:
+      app:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: local
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: redis
+      QUEUE_CONNECTION: redis
+    ports:
+      - "127.0.0.1:${VENTPAY_REVERB_PORT:-8093}:8080"
 
   postgres:
     image: postgres:17-alpine
@@ -99,6 +130,7 @@ services:
     image: getmeili/meilisearch:v1.9
     environment:
       MEILI_ENV: development
+      MEILI_MASTER_KEY: ${MEILISEARCH_KEY:?MEILISEARCH_KEY is unset — run "make install" to generate the development secrets}
     volumes:
       - meilidata:/meili_data
     ports:
@@ -115,7 +147,9 @@ services:
       - "127.0.0.1:${VENTPAY_HTTP_PORT:-8092}:80"
     volumes:
       - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - .:/var/www/html
+      # Caddy serves static files and proxies the rest: it needs public/, read
+      # only, not the whole repository.
+      - ./public:/var/www/html/public:ro
       - caddydata:/data
     depends_on:
       app:

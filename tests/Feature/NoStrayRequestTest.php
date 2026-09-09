@@ -16,5 +16,9 @@ it('a felfakeolt válasz továbbra is működik', function () {
 });
 
 it('nem hív külső szolgáltatót a health endpoint', function () {
+    Http::fake();
+
     $this->get('/up')->assertOk();
+
+    Http::assertNothingSent();
 });

@@ -1,0 +1,22 @@
+# The build context reaches the daemon, so secrets and bulk stay out of it.
+.env
+.env.*
+!.env.example
+auth.json
+
+.git
+.github
+.claude
+
+vendor
+node_modules
+public/build
+public/hot
+
+storage/app
+storage/framework
+storage/logs
+
+docs
+tests
+*.md

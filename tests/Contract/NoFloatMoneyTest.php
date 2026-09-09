@@ -44,7 +44,11 @@ it('nem használ float típusjelölést pénzt kezelő osztályokban', function 
 
 it('nem tartalmaz saját users táblát vagy jelszó oszlopot', function () {
     $violations = [];
-    $finder = (new Finder)->files()->in(base_path('database/migrations'))->name('*.php');
+    // Also under app/Modules: a Schema::create('users', …) in a module's
+    // Infrastructure layer would be just as much a local identity store.
+    $finder = (new Finder)->files()
+        ->in([base_path('database/migrations'), base_path('app/Modules')])
+        ->name('*.php');
 
     foreach ($finder as $file) {
         $contents = $file->getContents();

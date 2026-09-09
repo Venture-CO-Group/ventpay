@@ -1,0 +1,35 @@
+# dev.ventpay.app — the shared development host.
+#
+# CLAUDE.md 12. and the platform rule require both: noindex and Basic Auth,
+# enforced by Caddy. Real data never lands here.
+#
+# Credentials come from the environment, never from this file:
+#   DEV_BASIC_AUTH_USER  — the user name
+#   DEV_BASIC_AUTH_HASH  — `caddy hash-password` output (bcrypt)
+# A hash committed here would be a secret in the repo.
+
+dev.ventpay.app {
+	root * /var/www/html/public
+	php_fastcgi app:9000
+	file_server
+	encode gzip
+
+	basic_auth {
+		{$DEV_BASIC_AUTH_USER} {$DEV_BASIC_AUTH_HASH}
+	}
+
+	header {
+		X-Robots-Tag "noindex, nofollow, noarchive"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Content-Security-Policy "default-src 'self'; frame-ancestors 'none'; base-uri 'self'"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	log {
+		output stderr
+		format json
+	}
+}

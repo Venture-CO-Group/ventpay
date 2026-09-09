@@ -1,9 +1,10 @@
-.PHONY: help init install up down check test lint stan fresh openapi human secrets
+.PHONY: help init install up down reset check test lint stan fresh openapi human secrets
 
 help:
 	@echo "init    - első indítás tiszta gépen"
 	@echo "up      - konténerek indítása"
 	@echo "down    - konténerek leállítása"
+	@echo "reset   - konténerek + adatkötetek törlése, majd init (dev adat elveszik)"
 	@echo "check   - lint + stan + test (a commit-kapu ezt futtatja)"
 	@echo "test    - Pest tesztek"
 	@echo "fresh   - migrate:fresh --seed"
@@ -26,6 +27,12 @@ up:
 
 down:
 	docker compose down
+
+# The Postgres password only takes effect when the volume is initialised, so a
+# regenerated DB_PASSWORD needs the volume rebuilt. This drops dev data.
+reset:
+	docker compose down -v
+	$(MAKE) init
 
 check: lint stan secrets test
 
