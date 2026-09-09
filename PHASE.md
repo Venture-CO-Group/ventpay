@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 — Alap
-**Aktuális packet:** M0.1 — Repo, konténerek, csontváz
+**Aktuális packet:** M0.1 — Repo, konténerek, csontváz (PR nyitva) → következő: M0.2 tenancy + RLS
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -18,17 +18,34 @@
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
 
-## Az aktuális fázis Definition of Done-ja
+## Az M0.1 packet állapota
 
-- [ ] `make init` tiszta gépen, nulla titokkal végigfut
-- [ ] `make check` zöld
-- [ ] a teljes tesztkészlet zöld **üres `.env`-vel is**
+Ág: `feat/m0-skeleton` · PR nyitva, összefésülés emberi döntés.
+
+- [x] tizenhét `ModuleServiceProvider`, mind bekötve és bootol
+- [x] `/up` 200-at ad Caddy mögül, noindex fejlécekkel
+- [x] `docker compose up -d --wait`: app, horizon, postgres 17, redis, meilisearch, caddy — mind healthy
+- [x] `php artisan migrate` és `migrate:refresh` zöld Postgres 17-en
+- [x] `php artisan ventpay:install` generálja a fejlesztői titkokat, szolgáltatói kulcsot soha
+- [x] Pint + Larastan level 6 zöld
+- [x] `make init` tiszta checkouton, nulla hitelesítő adattal végigfutott
+- [x] szerződéses tesztek: modulhatár, float-tilalom, nincs `users` tábla, infrastruktúra
+- [x] titok- és kártyaadat-szkenner (`make secrets`), planted leakkel ellenőrizve
+- [ ] CI zöld a PR-on (fut)
+
+Fedettség: 95,6% (kapu 85%). Tesztek: 105.
+
+## Az M0 fázis Definition of Done-ja
+
+- [x] `make init` tiszta gépen, nulla titokkal végigfut
+- [x] `make check` zöld
+- [x] a teljes tesztkészlet zöld **üres `.env`-vel is**
 - [ ] RLS bizonyítottan zár nyers SQL-re
 - [ ] a Money property-based tesztek zöldek
 - [ ] a ledger DB-szinten kényszeríti a kiegyenlítettséget és az append-only-t
-- [ ] `HUMAN-QUEUE.md` tartalmazza a 9 emberi kaput
-- [ ] CI zöld, titok-szkenner zöld
-- [ ] `main` zöld, `m0` tag
+- [x] `HUMAN-QUEUE.md` tartalmazza a 9 emberi kaput
+- [ ] CI zöld, titok-szkenner zöld — a szkenner zöld, a CI a PR-on fut
+- [ ] alapág zöld, `m0` tag
 
 ## Emlékeztető a session elején
 
