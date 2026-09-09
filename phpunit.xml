@@ -25,6 +25,10 @@
     </source>
     <php>
         <env name="APP_ENV" value="testing" force="true"/>
+        <!-- A fixed, obviously fake key: the suite must be green with no .env
+             at all, and the web middleware group needs one to encrypt cookies.
+             It decodes to "ventpay-testing-key-not-a-secret". -->
+        <env name="APP_KEY" value="base64:dmVudHBheS10ZXN0aW5nLWtleS1ub3QtYS1zZWNyZXQ=" force="true"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file" force="true"/>
         <env name="BCRYPT_ROUNDS" value="4" force="true"/>
         <env name="BROADCAST_CONNECTION" value="null" force="true"/>
