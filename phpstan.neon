@@ -1,0 +1,20 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+
+parameters:
+    level: 6
+
+    paths:
+        - app
+        - config
+        - database
+        - routes
+        - bootstrap/providers.php
+
+    tmpDir: storage/framework/phpstan
+
+    checkModelProperties: true
+
+    # Money is never a float, so a float in a monetary signature must not slip
+    # through as a "close enough" numeric type.
+    treatPhpDocTypesAsCertain: true

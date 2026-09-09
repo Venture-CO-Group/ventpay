@@ -6,7 +6,7 @@ use Symfony\Component\Finder\Finder;
 
 it('nem használ lebegőpontos oszloptípust pénzre a migrációkban', function () {
     $violations = [];
-    $finder = (new Finder())->files()->in(base_path('database/migrations'))->name('*.php');
+    $finder = (new Finder)->files()->in(base_path('database/migrations'))->name('*.php');
 
     foreach ($finder as $file) {
         $contents = $file->getContents();
@@ -23,7 +23,7 @@ it('nem használ lebegőpontos oszloptípust pénzre a migrációkban', function
 
 it('nem használ float típusjelölést pénzt kezelő osztályokban', function () {
     $violations = [];
-    $finder = (new Finder())->files()->in(base_path('app/Modules'))->name('*.php');
+    $finder = (new Finder)->files()->in(base_path('app/Modules'))->name('*.php');
 
     foreach ($finder as $file) {
         $contents = $file->getContents();
@@ -44,7 +44,7 @@ it('nem használ float típusjelölést pénzt kezelő osztályokban', function 
 
 it('nem tartalmaz saját users táblát vagy jelszó oszlopot', function () {
     $violations = [];
-    $finder = (new Finder())->files()->in(base_path('database/migrations'))->name('*.php');
+    $finder = (new Finder)->files()->in(base_path('database/migrations'))->name('*.php');
 
     foreach ($finder as $file) {
         $contents = $file->getContents();
@@ -61,7 +61,7 @@ it('nem tartalmaz saját users táblát vagy jelszó oszlopot', function () {
 
 it('nem generál fiskális sorszámot', function () {
     $violations = [];
-    $finder = (new Finder())->files()->in(base_path('app/Modules'))->name('*.php');
+    $finder = (new Finder)->files()->in(base_path('app/Modules'))->name('*.php');
 
     foreach ($finder as $file) {
         $contents = $file->getContents();

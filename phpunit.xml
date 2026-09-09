@@ -11,6 +11,12 @@
         <testsuite name="Feature">
             <directory>tests/Feature</directory>
         </testsuite>
+        <testsuite name="Contract">
+            <directory>tests/Contract</directory>
+        </testsuite>
+        <testsuite name="Golden">
+            <directory>tests/Golden</directory>
+        </testsuite>
     </testsuites>
     <source>
         <include>
@@ -29,6 +35,12 @@
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
+        <env name="PAYMENTS_LIVE" value="false"/>
+        <env name="INVOICING_LIVE" value="false"/>
+        <env name="FX_LIVE" value="false"/>
+        <env name="LEDGER_AUTHORITATIVE" value="false"/>
+        <env name="VENTVAULT_ENABLED" value="false"/>
+        <env name="VENTMAIL_ENABLED" value="false"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
