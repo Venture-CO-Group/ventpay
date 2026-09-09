@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
+use Inertia\DevTools\DevTools;
 
 it('futásidőben nincs lokális guard, provider vagy jelszó-broker', function () {
     // Not the file's text: the framework merges its own auth defaults back over
@@ -65,4 +66,11 @@ it('nincs fájlkiszolgáló vagy feltöltő route — a fájl ventVault dolga', 
 it('a Horizon műszerfal nem nyitható meg jogosultság nélkül', function () {
     expect(Gate::allows('viewHorizon'))->toBeFalse()
         ->and(Gate::allows('viewHorizon', [null]))->toBeFalse();
+});
+
+it('az Inertia DevTools nincs bekapcsolva', function () {
+    // Its default is "on in local", and it writes page props and request
+    // headers to disk, then serves them over HTTP.
+    expect(config('inertia.devtools.enabled'))->toBeFalse()
+        ->and(DevTools::enabled())->toBeFalse();
 });
