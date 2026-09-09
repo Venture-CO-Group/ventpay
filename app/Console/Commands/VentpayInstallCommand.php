@@ -60,6 +60,23 @@ final class VentpayInstallCommand extends Command
         'VENTMAIL_ENABLED',
     ];
 
+    /**
+     * Runtime directories a fresh clone may not carry — git tracks no empty ones.
+     *
+     * @var list<string>
+     */
+    private const RUNTIME_DIRECTORIES = [
+        'storage/app/private',
+        'storage/app/public',
+        'storage/framework/cache/data',
+        'storage/framework/phpstan',
+        'storage/framework/sessions',
+        'storage/framework/testing',
+        'storage/framework/views',
+        'storage/logs',
+        'bootstrap/cache',
+    ];
+
     public function handle(): int
     {
         $this->generators = [
@@ -117,11 +134,24 @@ final class VentpayInstallCommand extends Command
             return self::SUCCESS;
         }
 
+        $this->createRuntimeDirectories();
+
         file_put_contents($envFile, $contents);
 
         $this->report($generated, 'generated');
 
         return self::SUCCESS;
+    }
+
+    private function createRuntimeDirectories(): void
+    {
+        foreach (self::RUNTIME_DIRECTORIES as $directory) {
+            $path = base_path($directory);
+
+            if (! is_dir($path)) {
+                mkdir($path, 0o755, true);
+            }
+        }
     }
 
     private function targetFile(): string

@@ -3,11 +3,46 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [master, main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PHP_VERSION: '8.3'
 
 jobs:
 
   quality:
+    name: Pint, Larastan 6, Pest + coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
+          coverage: pcov
+
+      - name: Composer install
+        run: composer install --prefer-dist --no-progress --no-interaction
+
+      - name: Pint
+        run: ./vendor/bin/pint --test
+
+      - name: Larastan level 6
+        run: ./vendor/bin/phpstan analyse --memory-limit=1G --no-progress
+
+      # Global floor is 85%. The 95% floor for Ledger, Payments, Tax, Invoicing
+      # and Metering (CLAUDE.md 8.) becomes enforceable once those modules carry
+      # code — M0.5 and M3.
+      - name: Pest
+        run: ./vendor/bin/pest --parallel --coverage --min=85
+
+  migrations:
+    name: migrate and migrate:refresh on Postgres 17
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -20,51 +55,76 @@ jobs:
           --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
         ports:
           - 5432:5432
-      redis:
-        image: redis:7
-        ports:
-          - 6379:6379
-
+    env:
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: ventpay
+      DB_USERNAME: ventpay
+      DB_PASSWORD: ventpay
+      CACHE_STORE: file
+      SESSION_DRIVER: file
+      QUEUE_CONNECTION: sync
     steps:
       - uses: actions/checkout@v4
 
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
-          coverage: xdebug
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
 
-      - run: composer install --prefer-dist --no-progress
+      - name: Composer install
+        run: composer install --prefer-dist --no-progress --no-interaction
 
-      - name: Pint
-        run: ./vendor/bin/pint --test
+      - name: Development secrets
+        run: php artisan ventpay:install
 
-      - name: Larastan
-        run: ./vendor/bin/phpstan analyse --memory-limit=1G
+      - name: migrate
+        run: php artisan migrate --force
 
-      - name: Pest
-        run: ./vendor/bin/pest --parallel --coverage --min=85
+      # down() has to work, or a bad migration cannot be walked back.
+      - name: migrate:refresh
+        run: php artisan migrate:refresh --force
 
   no-secrets-required:
+    name: Full suite with zero credentials
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
-      - run: composer install --prefer-dist --no-progress
-      - name: Teljes tesztkészlet nulla hitelesítő adattal
-        run: |
-          cp .env.example .env
-          php artisan key:generate
-          ./vendor/bin/pest --parallel
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
+
+      - name: Composer install
+        run: composer install --prefer-dist --no-progress --no-interaction
+
+      # ventpay:install builds .env from the example and generates development
+      # secrets only. No provider credential exists in this job.
+      - name: Development secrets
+        run: php artisan ventpay:install
+
+      - name: Pest
+        run: ./vendor/bin/pest --parallel
 
   secret-scan:
+    name: Secret and card-data scan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Titok- és kártyaszám-minta keresés
-        run: |
-          ! grep -rInE '(sk_live_|rk_live_|pk_live_|szamlaagentkulcs=[A-Za-z0-9]{6,})' \
-            --include='*.php' --include='*.ts' --include='*.vue' --include='*.yml' . 
-          ! grep -rInE '\b(4[0-9]{12}(?:[0-9]{3})?|5[1-5][0-9]{14})\b' \
-            --include='*.php' --include='*.ts' --include='*.vue' .
+      - run: ./scripts/secret-scan.sh
+
+  image:
+    name: Development image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/php/Dockerfile
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

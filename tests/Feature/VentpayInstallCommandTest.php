@@ -135,3 +135,13 @@ it('emlékeztet a nyitott emberi kapukra', function () {
         ->expectsOutputToContain('HUMAN-QUEUE.md')
         ->assertSuccessful();
 });
+
+it('létrehozza a futásidejű könyvtárakat, amiket a git nem követ', function () {
+    $probe = base_path('storage/framework/views');
+
+    $this->artisan('ventpay:install', ['--env-file' => $this->envFile])->assertSuccessful();
+
+    expect(is_dir($probe))->toBeTrue()
+        ->and(is_dir(base_path('storage/logs')))->toBeTrue()
+        ->and(is_dir(base_path('bootstrap/cache')))->toBeTrue();
+});

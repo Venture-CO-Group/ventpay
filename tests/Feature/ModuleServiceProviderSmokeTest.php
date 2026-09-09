@@ -68,8 +68,8 @@ it('nincs tizennyolcadik modul', function () {
     expect($dirs)->toBe(collect(ventpay_modules())->sort()->values()->all());
 });
 
-it('minden modul megtartja a négy réteget', function (string $module) {
-    foreach (['Domain', 'Application', 'Infrastructure', 'Http'] as $layer) {
+it('minden modul megtartja a négy réteget és a Contracts könyvtárat', function (string $module) {
+    foreach (['Domain', 'Domain/Contracts', 'Application', 'Infrastructure', 'Http'] as $layer) {
         expect(is_dir(base_path("app/Modules/{$module}/{$layer}")))
             ->toBeTrue("Hiányzó réteg: {$module}/{$layer}");
     }

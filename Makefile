@@ -8,6 +8,7 @@ help:
 	@echo "test    - Pest tesztek"
 	@echo "fresh   - migrate:fresh --seed"
 	@echo "install - fejlesztői titkok generálása (.env)"
+	@echo "secrets - titok- és kártyaadat-szkenner"
 	@echo "human   - a nyitott emberi kapuk listája"
 
 init:
@@ -26,7 +27,7 @@ up:
 down:
 	docker compose down
 
-check: lint stan test
+check: lint stan secrets test
 
 lint:
 	./vendor/bin/pint --test
@@ -36,6 +37,9 @@ stan:
 
 test:
 	./vendor/bin/pest --parallel
+
+secrets:
+	./scripts/secret-scan.sh
 
 fresh:
 	php artisan migrate:fresh --seed
