@@ -145,3 +145,12 @@ it('létrehozza a futásidejű könyvtárakat, amiket a git nem követ', functio
         ->and(is_dir(base_path('storage/logs')))->toBeTrue()
         ->and(is_dir(base_path('bootstrap/cache')))->toBeTrue();
 });
+
+it('generál fejlesztői adatbázis-jelszót', function () {
+    $this->artisan('ventpay:install', ['--env-file' => $this->envFile])->assertSuccessful();
+
+    $password = env_pairs((string) $this->envFile)['DB_PASSWORD'];
+
+    expect($password)->not->toBe('')
+        ->and(strlen($password))->toBeGreaterThanOrEqual(32);
+});

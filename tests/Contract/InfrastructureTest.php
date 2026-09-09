@@ -73,3 +73,38 @@ it('a konfiguráció env() hívást csak a config könyvtárban használ', funct
 
     expect($offenders)->toBe([]);
 });
+
+it('a compose fájl egyetlen jelszót sem éget be', function () use ($compose) {
+    $lines = explode("\n", $compose());
+    $hardcoded = [];
+
+    foreach ($lines as $line) {
+        if (preg_match('/(POSTGRES_PASSWORD|DB_PASSWORD|REDIS_PASSWORD)\s*:\s*([^\s$?{].*)$/', $line, $matches) === 1) {
+            $hardcoded[] = trim($matches[0]);
+        }
+    }
+
+    expect($hardcoded)->toBe([]);
+});
+
+it('a példa env fájl nem tartalmaz adatbázis-jelszót', function () {
+    $env = (string) file_get_contents(base_path('.env.example'));
+
+    expect($env)->toContain("\nDB_PASSWORD=\n");
+});
+
+it('a dev szolgáltatások csak loopbackre publikálnak portot', function () use ($compose) {
+    $published = [];
+
+    foreach (explode("\n", $compose()) as $line) {
+        if (preg_match('/^\s*-\s*"([^"]+)"\s*$/', $line, $matches) === 1 && str_contains($matches[1], ':')) {
+            $published[] = $matches[1];
+        }
+    }
+
+    expect($published)->not->toBeEmpty();
+
+    foreach ($published as $mapping) {
+        expect($mapping)->toStartWith('127.0.0.1:', "Nem loopbackre kötött port: {$mapping}");
+    }
+});

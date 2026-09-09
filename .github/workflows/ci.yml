@@ -50,7 +50,9 @@ jobs:
         env:
           POSTGRES_DB: ventpay
           POSTGRES_USER: ventpay
-          POSTGRES_PASSWORD: ventpay
+          # No password literal in the repo: this database lives for one job on
+          # a runner-local network and is reachable only from inside it.
+          POSTGRES_HOST_AUTH_METHOD: trust
         options: >-
           --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
         ports:
@@ -61,7 +63,7 @@ jobs:
       DB_PORT: 5432
       DB_DATABASE: ventpay
       DB_USERNAME: ventpay
-      DB_PASSWORD: ventpay
+      DB_PASSWORD: ''
       CACHE_STORE: file
       SESSION_DRIVER: file
       QUEUE_CONNECTION: sync

@@ -85,6 +85,7 @@ final class VentpayInstallCommand extends Command
             'REVERB_APP_KEY' => static fn (): string => Str::random(20),
             'REVERB_APP_SECRET' => static fn (): string => Str::random(40),
             'MEILISEARCH_KEY' => static fn (): string => Str::random(40),
+            'DB_PASSWORD' => static fn (): string => Str::random(32),
         ];
 
         $envFile = $this->targetFile();

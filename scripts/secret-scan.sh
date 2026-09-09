@@ -50,6 +50,10 @@ scan "CVV / PAN field name" '["'"'"']?(cvv|cvc|card_number|pan_number)["'"'"']?[
 # Key material.
 scan "private key block" 'BEGIN [A-Z ]*PRIVATE KEY'
 
+# A hardcoded password is a secret in the repo even when it is "just for dev".
+scan "hardcoded password value" '(POSTGRES_PASSWORD|DB_PASSWORD|REDIS_PASSWORD|MEILI_MASTER_KEY)[[:space:]]*[:=][[:space:]]*[^$?'"'"'"{[:space:]]' \
+  --include='*.yml' --include='*.yaml' --include='.env.example'
+
 # A committed .env is the classic leak.
 if git ls-files --error-unmatch .env >/dev/null 2>&1; then
   echo "FAIL — .env is tracked by git"
