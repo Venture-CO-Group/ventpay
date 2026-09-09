@@ -1,4 +1,4 @@
-.PHONY: help init up down check test lint stan fresh openapi human
+.PHONY: help init install up down check test lint stan fresh openapi human secrets
 
 help:
 	@echo "init    - első indítás tiszta gépen"
@@ -7,18 +7,21 @@ help:
 	@echo "check   - lint + stan + test (a commit-kapu ezt futtatja)"
 	@echo "test    - Pest tesztek"
 	@echo "fresh   - migrate:fresh --seed"
+	@echo "install - fejlesztői titkok generálása (.env)"
 	@echo "human   - a nyitott emberi kapuk listája"
 
 init:
 	composer install
-	cp -n .env.example .env || true
-	docker compose up -d
-	php artisan key:generate
+	php artisan ventpay:install
+	docker compose up -d --wait
 	php artisan migrate --seed
 	npm install
 
+install:
+	php artisan ventpay:install
+
 up:
-	docker compose up -d
+	docker compose up -d --wait
 
 down:
 	docker compose down
