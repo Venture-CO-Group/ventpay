@@ -6,6 +6,7 @@ namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Support\Str;
+use RuntimeException;
 
 /**
  * Prepares a development environment file.
@@ -89,6 +90,11 @@ final class VentpayInstallCommand extends Command
         ];
 
         $envFile = $this->targetFile();
+
+        if ($envFile === null) {
+            return self::FAILURE;
+        }
+
         $example = base_path('.env.example');
         $dryRun = (bool) $this->option('dry-run');
 
@@ -118,6 +124,15 @@ final class VentpayInstallCommand extends Command
             return self::FAILURE;
         }
 
+        if (in_array(strtolower($this->valueOf($contents, 'SESSION_DRIVER')), ['database'], true)) {
+            $this->components->error(
+                'SESSION_DRIVER=database in '.basename($envFile).': that driver stores a raw '
+                .'client IP (CLAUDE.md 4.12) and ventPay has no sessions table. Set it to redis.'
+            );
+
+            return self::FAILURE;
+        }
+
         $generated = [];
 
         foreach ($this->generators as $key => $generator) {
@@ -137,7 +152,19 @@ final class VentpayInstallCommand extends Command
 
         $this->createRuntimeDirectories();
 
-        file_put_contents($envFile, $contents);
+        if (file_put_contents($envFile, $contents) === false) {
+            $this->components->error('Could not write '.$envFile.'.');
+
+            return self::FAILURE;
+        }
+
+        // The file now holds APP_KEY and DB_PASSWORD. A world-readable .env on
+        // a shared machine hands every development secret to any local user.
+        if (! chmod($envFile, 0o600)) {
+            $this->components->error('Could not restrict permissions on '.$envFile.'.');
+
+            return self::FAILURE;
+        }
 
         $this->report($generated, 'generated');
 
@@ -149,17 +176,39 @@ final class VentpayInstallCommand extends Command
         foreach (self::RUNTIME_DIRECTORIES as $directory) {
             $path = base_path($directory);
 
-            if (! is_dir($path)) {
-                mkdir($path, 0o755, true);
+            if (! is_dir($path) && ! mkdir($path, 0o750, true) && ! is_dir($path)) {
+                throw new RuntimeException('Could not create '.$directory.'.');
             }
         }
     }
 
-    private function targetFile(): string
+    private function targetFile(): ?string
     {
         $option = $this->option('env-file');
 
-        return is_string($option) && $option !== '' ? $option : base_path('.env');
+        if (! is_string($option) || $option === '') {
+            return base_path('.env');
+        }
+
+        $path = str_starts_with($option, '/') ? $option : base_path($option);
+        $directory = realpath(dirname($path));
+        $root = realpath(base_path());
+
+        if ($directory === false || $root === false || ! str_starts_with($directory.'/', $root.'/')) {
+            $this->components->error('--env-file must point inside the project: '.$option);
+
+            return null;
+        }
+
+        // file_put_contents follows a symlink, which would write the secrets
+        // wherever the link points.
+        if (is_link($path)) {
+            $this->components->error('--env-file must not be a symlink: '.$option);
+
+            return null;
+        }
+
+        return $path;
     }
 
     /**
@@ -185,6 +234,12 @@ final class VentpayInstallCommand extends Command
     }
 
     /**
+     * Switches that are not plainly off.
+     *
+     * An allowlist, not a denylist: Laravel's Env helper reads "(true)" as
+     * true and any non-empty string as truthy, so anything that is not
+     * literally false has to count as on.
+     *
      * @return list<string>
      */
     private function liveSwitchesOn(string $contents): array
@@ -192,7 +247,7 @@ final class VentpayInstallCommand extends Command
         $on = [];
 
         foreach (self::LIVE_SWITCHES as $switch) {
-            if (in_array(strtolower($this->valueOf($contents, $switch)), ['true', '1', 'on', 'yes'], true)) {
+            if (! in_array(strtolower($this->valueOf($contents, $switch)), ['false', '(false)', '0', 'off', ''], true)) {
                 $on[] = $switch;
             }
         }
@@ -202,19 +257,24 @@ final class VentpayInstallCommand extends Command
 
     private function valueOf(string $contents, string $key): string
     {
-        if (preg_match('/^'.preg_quote($key, '/').'=(.*)$/m', $contents, $matches) !== 1) {
+        // The last assignment is the one dotenv honours, so it is the one that
+        // decides whether a value is already present.
+        if (preg_match_all('/^'.preg_quote($key, '/').'=(.*)$/m', $contents, $matches) < 1) {
             return '';
         }
 
-        return trim($matches[1], " \t\"'");
+        $values = $matches[1];
+
+        return trim((string) end($values), " \t\"'");
     }
 
     private function put(string $contents, string $key, string $value): string
     {
         $line = $key.'='.$value;
 
+        // Replace every assignment, so no stale duplicate is left behind.
         if (preg_match('/^'.preg_quote($key, '/').'=.*$/m', $contents) === 1) {
-            return (string) preg_replace('/^'.preg_quote($key, '/').'=.*$/m', $line, $contents, 1);
+            return (string) preg_replace('/^'.preg_quote($key, '/').'=.*$/m', $line, $contents);
         }
 
         return rtrim($contents, "\n")."\n".$line."\n";

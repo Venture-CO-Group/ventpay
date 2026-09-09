@@ -154,3 +154,50 @@ it('generál fejlesztői adatbázis-jelszót', function () {
     expect($password)->not->toBe('')
         ->and(strlen($password))->toBeGreaterThanOrEqual(32);
 });
+
+it('megtagadja a futást, ha a session driver database', function () {
+    copy(base_path('.env.example'), (string) $this->envFile);
+    file_put_contents(
+        (string) $this->envFile,
+        str_replace('SESSION_DRIVER=redis', 'SESSION_DRIVER=database', (string) file_get_contents((string) $this->envFile))
+    );
+
+    $this->artisan('ventpay:install', ['--env-file' => $this->envFile])->assertFailed();
+});
+
+it('az env fájlt csak a tulajdonos olvashatja', function () {
+    $this->artisan('ventpay:install', ['--env-file' => $this->envFile])->assertSuccessful();
+
+    expect(substr(sprintf('%o', fileperms((string) $this->envFile)), -3))->toBe('600');
+});
+
+it('nem ír a projekten kívülre', function () {
+    $this->artisan('ventpay:install', ['--env-file' => '/tmp/ventpay-outside.env'])->assertFailed();
+
+    expect(file_exists('/tmp/ventpay-outside.env'))->toBeFalse();
+});
+
+it('nem követi a symlinket', function () {
+    $target = base_path('storage/framework/testing/symlink-target.env');
+    $link = base_path('storage/framework/testing/symlink.env');
+    file_put_contents($target, "APP_KEY=untouched\n");
+    @unlink($link);
+    symlink($target, $link);
+
+    $this->artisan('ventpay:install', ['--env-file' => $link])->assertFailed();
+
+    expect(file_get_contents($target))->toBe("APP_KEY=untouched\n");
+
+    @unlink($link);
+    @unlink($target);
+});
+
+it('bekapcsolt kapcsolónak veszi azt is, ami nem pontosan false', function (string $value) {
+    copy(base_path('.env.example'), (string) $this->envFile);
+    file_put_contents(
+        (string) $this->envFile,
+        str_replace('PAYMENTS_LIVE=false', "PAYMENTS_LIVE={$value}", (string) file_get_contents((string) $this->envFile))
+    );
+
+    $this->artisan('ventpay:install', ['--env-file' => $this->envFile])->assertFailed();
+})->with(['true', '(true)', '1', 'yes', 'on', 'maybe', 'TRUE']);

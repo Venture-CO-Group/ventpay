@@ -8,34 +8,38 @@ declare(strict_types=1);
 |--------------------------------------------------------------------------
 |
 | ventPay owns no identities. Login, MFA, tokens and role mapping belong to
-| ventSSO; this application only consumes them. There is therefore no user
-| table, no password broker and no Eloquent user provider here.
+| ventSSO; this application only consumes them. There is no user table, no
+| password broker and no Eloquent user provider here.
 |
-| TODO ventSSO: the Identity module registers the OIDC guard and the service
-| token guard in M0.2. Until then no guard is configured and any attempt to
-| authenticate fails loudly instead of falling back to a local password.
+| This file is not the whole story: LoadConfiguration merges the framework's
+| auth defaults over it, which would put a session guard, a "users" provider
+| and a password broker back. App\Modules\Identity\Providers\
+| IdentityServiceProvider removes them again at runtime, and registers the
+| guest guard that stands in until ventSSO (M0.2).
+|
+| The guard name is fixed on purpose — no env override, so no deployment can
+| point the default guard at something that does not exist.
 |
 */
 
 return [
 
     'defaults' => [
-        'guard' => env('AUTH_GUARD', 'ventsso'),
+        'guard' => 'ventsso',
         'passwords' => null,
     ],
 
     'guards' => [
-        // TODO ventSSO: 'ventsso' => ['driver' => 'ventsso'] — M0.2, Identity module.
+        // TODO ventSSO (M0.2): the OIDC guard replaces the guest guard.
+        'ventsso' => ['driver' => 'ventsso'],
     ],
 
     'providers' => [
-        // TODO ventSSO: no local user provider, ever.
+        // No local user provider, ever.
     ],
 
     'passwords' => [
-        // Password resets are ventSSO's business. Nothing here by design.
+        // Password resets are ventSSO's business.
     ],
-
-    'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
 ];

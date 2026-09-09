@@ -33,7 +33,9 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'serve' => true,
+            // 'serve' registers GET and PUT /storage/{path}. File storage —
+            // upload included — belongs to ventVault. TODO ventVault.
+            'serve' => false,
             'throw' => false,
             'report' => false,
         ],
