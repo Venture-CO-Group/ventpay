@@ -88,9 +88,15 @@ it('a compose fájl egyetlen jelszót sem éget be', function () use ($compose) 
 });
 
 it('a példa env fájl nem tartalmaz adatbázis-jelszót', function () {
-    $env = (string) file_get_contents(base_path('.env.example'));
+    $lines = file(base_path('.env.example'), FILE_IGNORE_NEW_LINES) ?: [];
 
-    expect($env)->toContain("\nDB_PASSWORD=\n");
+    $values = array_values(array_filter(
+        $lines,
+        fn (string $line): bool => str_starts_with($line, 'DB_PASSWORD'.'=')
+    ));
+
+    expect($values)->toHaveCount(1)
+        ->and(trim(explode('=', $values[0], 2)[1]))->toBe('');
 });
 
 it('a dev szolgáltatások csak loopbackre publikálnak portot', function () use ($compose) {
