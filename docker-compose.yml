@@ -1,3 +1,10 @@
+# Local development stack. No provider credential is needed to bring it up:
+# every live switch defaults to false and every adapter runs on a null driver.
+#
+# Host ports live in ventPay's own block (8092 / 5444 / 6391 / 7712) so the
+# stack can run beside the other Venture apps on one machine. Override any of
+# them with VENTPAY_HTTP_PORT, VENTPAY_DB_PORT, VENTPAY_REDIS_PORT or
+# VENTPAY_MEILI_PORT.
 services:
 
   app:
@@ -7,10 +14,31 @@ services:
     volumes:
       - .:/var/www/html
     depends_on:
-      - postgres
-      - redis
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
     environment:
-      - APP_ENV=local
+      APP_ENV: local
+      APP_URL: http://localhost:${VENTPAY_HTTP_PORT:-8092}
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: ventpay
+      DB_USERNAME: ventpay
+      DB_PASSWORD: ventpay
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      MEILISEARCH_HOST: http://meilisearch:7700
+    healthcheck:
+      test: ["CMD-SHELL", "php -r 'exit(extension_loaded(\"pdo_pgsql\") && extension_loaded(\"redis\") ? 0 : 1);'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   horizon:
     build:
@@ -20,8 +48,24 @@ services:
     volumes:
       - .:/var/www/html
     depends_on:
-      - app
-      - redis
+      app:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: local
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: ventpay
+      DB_USERNAME: ventpay
+      DB_PASSWORD: ventpay
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      QUEUE_CONNECTION: redis
 
   postgres:
     image: postgres:17-alpine
@@ -32,12 +76,24 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
-      - "5433:5432"
+      - "${VENTPAY_DB_PORT:-5444}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ventpay -d ventpay"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   redis:
     image: redis:7-alpine
     volumes:
       - redisdata:/data
+    ports:
+      - "${VENTPAY_REDIS_PORT:-6391}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   meilisearch:
     image: getmeili/meilisearch:v1.9
@@ -45,18 +101,34 @@ services:
       MEILI_ENV: development
     volumes:
       - meilidata:/meili_data
+    ports:
+      - "${VENTPAY_MEILI_PORT:-7712}:7700"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--spider", "http://127.0.0.1:7700/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
   caddy:
     image: caddy:2-alpine
     ports:
-      - "8080:80"
+      - "${VENTPAY_HTTP_PORT:-8092}:80"
     volumes:
-      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - .:/var/www/html
+      - caddydata:/data
     depends_on:
-      - app
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--spider", "http://127.0.0.1/up"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
 
 volumes:
   pgdata:
   redisdata:
   meilidata:
+  caddydata:

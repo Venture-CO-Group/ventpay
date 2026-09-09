@@ -6,7 +6,6 @@ namespace App\Providers;
 
 use App\Support\ModuleRegistry;
 use Illuminate\Support\ServiceProvider;
-use Illuminate\Support\Str;
 use LogicException;
 
 /**
@@ -46,15 +45,12 @@ abstract class ModuleServiceProvider extends ServiceProvider
      */
     final public function moduleName(): string
     {
-        $name = Str::of(static::class)
-            ->after('App\\Modules\\')
-            ->before('\\Providers\\')
-            ->toString();
-
-        if ($name === '' || $name === static::class) {
+        // An anonymous subclass inherits the parent's namespace in its name, so
+        // the whole shape has to match — a prefix check would accept garbage.
+        if (preg_match('/^App\\\\Modules\\\\([A-Za-z]+)\\\\Providers\\\\[A-Za-z]+$/', static::class, $matches) !== 1) {
             throw new LogicException(static::class.' does not live in App\\Modules\\<Module>\\Providers.');
         }
 
-        return $name;
+        return $matches[1];
     }
 }

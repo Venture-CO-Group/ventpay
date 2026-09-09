@@ -1,12 +1,17 @@
 {
     "$schema": "https://getcomposer.org/schema.json",
-    "name": "laravel/laravel",
+    "name": "venture/ventpay",
     "type": "project",
-    "description": "The skeleton application for the Laravel framework.",
-    "keywords": ["laravel", "framework"],
-    "license": "MIT",
+    "description": "ventPay — subscription and billing engine for the Venture family.",
+    "keywords": [
+        "venture",
+        "ventpay",
+        "billing",
+        "subscriptions"
+    ],
+    "license": "proprietary",
     "require": {
-        "php": "^8.2",
+        "php": "^8.3",
         "inertiajs/inertia-laravel": "^3.3",
         "laravel/framework": "^12.0",
         "laravel/horizon": "^5.49",
@@ -85,6 +90,9 @@
         "allow-plugins": {
             "pestphp/pest-plugin": true,
             "php-http/discovery": true
+        },
+        "platform": {
+            "php": "8.3.0"
         }
     },
     "minimum-stability": "stable",
