@@ -1,0 +1,98 @@
+# https://docs.coderabbit.ai/reference/configuration
+#
+# ventPay review configuration. The fourteen prohibitions in CLAUDE.md are the
+# review's spine — everything below points the reviewer at them.
+#
+# language is "en" because CodeRabbit does not support Hungarian; the review
+# arrives in English even though reports to the owner are Hungarian.
+language: en
+tone_instructions: >-
+  Be factual and concrete. Cite file:line and name the rule a finding breaks.
+  Do not restate what is already correct. Say plainly when a finding is
+  blocking rather than a suggestion.
+
+reviews:
+  profile: assertive
+  request_changes_workflow: true
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+
+  auto_review:
+    enabled: true
+    drafts: false
+
+  path_filters:
+    - "!vendor/**"
+    - "!node_modules/**"
+    - "!composer.lock"
+    - "!package-lock.json"
+    - "!public/build/**"
+    - "!storage/**"
+
+  path_instructions:
+    - path: "app/Modules/**"
+      instructions: >-
+        Modular monolith. Layers run Http → Application → Domain ←
+        Infrastructure. A module boundary may be crossed only through a
+        Domain/Contracts interface, a domain event or a read-model Query:
+        referencing another module's Application or Infrastructure namespace is
+        BLOCKING. The Domain layer imports no Infrastructure or Http namespace.
+        There are seventeen modules; an eighteenth is a specification decision,
+        not an implementation detail.
+    - path: "app/Modules/{Platform,Billing,Payments,Ledger,Tax,Invoicing,Metering}/**"
+      instructions: >-
+        Financial code. A float on money is BLOCKING — in PHP, in JSON and in
+        migrations alike; an amount is a Money value object (integer
+        amount_minor plus currency). HUF has exponent 0, EUR/USD/GBP have 2.
+        Allocation uses the largest remainder method and the parts must sum
+        exactly to the whole; an amount is rounded once in its life. A
+        state-changing operation without an idempotency key is BLOCKING.
+        A ledger row is never updated or deleted: a correction is a
+        counter-entry. Generating a fiscal number or calling NAV directly is
+        forbidden. A hardcoded tax rate is BLOCKING.
+    - path: "app/Modules/Payments/**"
+      instructions: >-
+        Card data (PAN, CVV, expiry) must not appear in any form, log lines and
+        error messages included. A PSP-specific field or type name stays inside
+        the adapter; in the public API or the domain it is BLOCKING. Never treat
+        a webhook payload as truth — it is a trigger, and the PSP must be asked
+        back. Storing a raw IP is forbidden; country code only.
+    - path: "app/Modules/Identity/**"
+      instructions: >-
+        Identity belongs to ventSSO. Local password handling, a login form,
+        token issuance or a users table are BLOCKING. When the owning service
+        is not live yet the answer is a log line plus TODO ventSSO, never a
+        temporary local implementation.
+    - path: "database/migrations/**"
+      instructions: >-
+        DECIMAL, FLOAT and REAL are forbidden on a money column; amounts are
+        integer minor units. Time is TIMESTAMPTZ in UTC. A multi-tenant table
+        carries tenant_id and an RLS policy. A destructive step belongs in its
+        own migration, with approval. down() must work — migrate:refresh is a
+        CI gate.
+    - path: "tests/**"
+      instructions: >-
+        Test first. Check whether a test actually fails when the behaviour is
+        wrong, or merely describes what the code does today. Money arithmetic
+        requires a property-based test; ledger mapping requires a golden
+        fixture. Adjusting a golden fixture to match the code without a
+        separate review is BLOCKING. No external network call in a test
+        (Http::preventStrayRequests).
+    - path: "resources/js/**"
+      instructions: >-
+        Only @venture/design tokens and @venture/ui components. A hardcoded
+        colour, spacing or font is BLOCKING; a missing component must be
+        reported, not produced locally. The frontend computes no money: every
+        amount arrives from the backend, formatted.
+    - path: "{docker-compose.yml,docker/**,.github/workflows/**,scripts/**}"
+      instructions: >-
+        No secret in the repository: every credential comes from the
+        environment. Flipping a live switch from code is forbidden
+        (PAYMENTS_LIVE, INVOICING_LIVE, FX_LIVE, LEDGER_AUTHORITATIVE,
+        VENTVAULT_ENABLED, VENTMAIL_ENABLED). A dev host enforces noindex and
+        Basic Auth. A GitHub Action must be pinned to a commit SHA.
+
+chat:
+  auto_reply: true

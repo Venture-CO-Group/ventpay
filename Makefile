@@ -1,4 +1,4 @@
-.PHONY: help init install up down reset check test lint stan fresh openapi human secrets
+.PHONY: help init install up down reset check test lint stan fresh openapi human secrets review
 
 help:
 	@echo "init    - első indítás tiszta gépen"
@@ -10,6 +10,7 @@ help:
 	@echo "fresh   - migrate:fresh --seed"
 	@echo "install - fejlesztői titkok generálása (.env)"
 	@echo "secrets - titok- és kártyaadat-szkenner"
+	@echo "review  - coderabbit review a helyi változásokra"
 	@echo "human   - a nyitott emberi kapuk listája"
 
 init:
@@ -47,6 +48,11 @@ test:
 
 secrets:
 	./scripts/secret-scan.sh
+
+# CodeRabbit review of the working changes. Needs `coderabbit auth login` once,
+# interactively — a browser sign-in, so it is not part of `make check`.
+review:
+	coderabbit review --plain
 
 fresh:
 	php artisan migrate:fresh --seed

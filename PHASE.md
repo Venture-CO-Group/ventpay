@@ -41,16 +41,21 @@
 
 Fedettség: 95,6% (kapu 85%). Tesztek: 139.
 
-### Amihez tulajdonosi döntés kell
+### Tulajdonosi döntések — 2026-09-10
+
+| Tétel | Döntés |
+|---|---|
+| `composer.json` platform-pin 8.3-ra, hat Symfony komponens 8.1 → 7.4 LTS | ✅ **jóváhagyva** |
+| `aikido` + `nightvision` | ✅ **nem kell** — a CLAUDE.md 9. kapuból kivezetve |
+| `coderabbit` | ✅ telepítve (CLI 0.7.6, Homebrew cask), `.coderabbit.yaml` a repóban, `make review`. Egyszeri `coderabbit auth login` böngészős belépés kell hozzá. |
+
+### Ami még nyitott
 
 | Tétel | Miért |
 |---|---|
-| `composer.json` platform-pin 8.3-ra, hat Symfony komponens 8.1 → 7.4 LTS | verzióváltás, a `laravel-module.md` jóváhagyást kér. A pin nélkül a 8.3-as konténerben és a CI-ban semmi nem fut. |
 | `pestphp/pest-plugin-phpstan` felvétele | nélküle a `tests/` nem elemezhető Larastannal (a Pest `$this` kötése futásidejű), így a `phpstan.neon` szándékosan kihagyja |
 | `laravel/sail` maradjon-e a require-dev-ben | saját `docker-compose.yml` van; a Sail a magáét publikálja, ütközési felület |
-| `aikido` + `nightvision` szkennerek | nincsenek telepítve, a CLAUDE.md 9. kapu ezen része nem futott |
 | GitGuardian történeti találatok lezárása | a dev Postgres-jelszó (`ventpay`) benne van a `4c556d1` commitban, ami **már az alapágon van** — ág-átírás nem oldja meg. Vagy dashboardon lezárni (eldobható konténer jelszava, éles soha nem volt), vagy az alapág történetét tisztítani. |
-| `coderabbit` review | nem futott, nincs telepítve |
 
 ## Az M0 fázis Definition of Done-ja
 
