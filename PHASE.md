@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 — Alap
-**Aktuális packet:** M0.2 — Tenancy + RLS + ventSSO identitás (`feat/m0-identity`, PR)
+**Aktuális packet:** M0.3 — Money kernel (`feat/m0-money`, PR)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,26 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M0.3 packet állapota
+
+Ág: `feat/m0-money`
+
+- [x] `Money`: két mező (int minor unit + `Currency`), immutábilis, privát konstruktor
+- [x] float és string bemenet **TypeError** — a típusrendszer a kapu
+- [x] eltérő deviza összeadása kivétel, implicit konverzió nincs
+- [x] a kitevő a `currencies` táblából jön (HUF **0**), nem feltételezésből
+- [x] allokáció largest remainder módszerrel: 1500 véletlen eset, a részek összege bitre az egész
+- [x] `Percentage` bázispontban; a spec példái bitre kijönnek (27% a 33,33-ra = 9,00)
+- [x] half_up nullától el: az előjel fordítása nem változtatja a nagyságot
+- [x] bruttóból nettó: nettó + adó bitre a bruttó, 1000 véletlen esetre
+- [x] JSON `{"amount_minor":12700,"currency":"EUR"}`, soha nem `"127.00"`
+- [x] `MoneyCast`: két oszlop, oda-vissza veszteség nélkül, floatot elutasít
+- [x] túlcsordulás **hangos hiba** (`AmountOutOfRange`), nem csendes float
+- [x] a Money kernel minden osztálya **100% fedettségű**
+- [x] devizakonverzió szándékosan nincs — az az Fx modul dolga (szerződéses teszt)
+
+Tesztek: 333.
 
 ## M0.1 — kész
 

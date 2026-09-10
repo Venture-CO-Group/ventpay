@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Providers;
 
+use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Infrastructure\Money\DatabaseCurrencies;
 use App\Modules\Platform\Infrastructure\Tenancy\PostgresTenantContext;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Queue\Events\JobFailed;
@@ -25,6 +27,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
     {
         return [
             TenantContext::class => PostgresTenantContext::class,
+            Currencies::class => DatabaseCurrencies::class,
         ];
     }
 
