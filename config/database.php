@@ -84,14 +84,38 @@ return [
             ]) : [],
         ],
 
+        /*
+         * The application connection. It uses a role with no BYPASSRLS and no
+         * SUPERUSER, because PostgreSQL exempts a superuser from every row
+         * level security policy — the tenancy boundary would be decoration.
+         */
         'pgsql' => [
             'driver' => 'pgsql',
             'url' => env('DB_URL'),
             'host' => env('DB_HOST', '127.0.0.1'),
             'port' => env('DB_PORT', '5432'),
-            'database' => env('DB_DATABASE', 'laravel'),
-            'username' => env('DB_USERNAME', 'root'),
+            'database' => env('DB_DATABASE', 'ventpay'),
+            'username' => env('DB_USERNAME', 'ventpay_app'),
             'password' => env('DB_PASSWORD', ''),
+            'charset' => env('DB_CHARSET', 'utf8'),
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'search_path' => 'public',
+            'sslmode' => env('DB_SSLMODE', 'prefer'),
+        ],
+
+        /*
+         * Schema changes only: this role owns the tables and may create the
+         * application role. Migrations run here, the application never does.
+         */
+        'pgsql_owner' => [
+            'driver' => 'pgsql',
+            'url' => env('DB_OWNER_URL'),
+            'host' => env('DB_HOST', '127.0.0.1'),
+            'port' => env('DB_PORT', '5432'),
+            'database' => env('DB_DATABASE', 'ventpay'),
+            'username' => env('DB_OWNER_USERNAME', 'ventpay'),
+            'password' => env('DB_OWNER_PASSWORD', ''),
             'charset' => env('DB_CHARSET', 'utf8'),
             'prefix' => '',
             'prefix_indexes' => true,
@@ -127,7 +151,11 @@ return [
     |
     */
 
+    /*
+     * Migrations run as the owner, never as the application role.
+     */
     'migrations' => [
+        'connection' => env('DB_MIGRATIONS_CONNECTION', 'pgsql_owner'),
         'table' => 'migrations',
         'update_date_on_publish' => true,
     ],

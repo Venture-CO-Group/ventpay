@@ -1,0 +1,75 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Identity\Domain\Oidc\AuthorizationRequest;
+
+it('S256 kódkihívást számol a verifierből', function () {
+    $request = AuthorizationRequest::create(
+        issuer: 'https://sso.ventpay.test',
+        clientId: 'ventpay',
+        redirectUri: 'https://ventpay.test/auth/callback'
+    );
+
+    $expected = rtrim(strtr(base64_encode(hash('sha256', $request->codeVerifier, true)), '+/', '-_'), '=');
+
+    expect($request->codeChallenge)->toBe($expected)
+        ->and($request->codeChallengeMethod)->toBe('S256');
+});
+
+it('a verifier hossza és ábécéje az RFC 7636 szerinti', function () {
+    $verifier = AuthorizationRequest::create(
+        issuer: 'https://sso.ventpay.test',
+        clientId: 'ventpay',
+        redirectUri: 'https://ventpay.test/auth/callback'
+    )->codeVerifier;
+
+    expect(strlen($verifier))->toBeGreaterThanOrEqual(43)
+        ->and(strlen($verifier))->toBeLessThanOrEqual(128)
+        ->and($verifier)->toMatch('/^[A-Za-z0-9\-._~]+$/');
+});
+
+it('minden kérés új verifiert, state-et és nonce-t kap', function () {
+    $first = AuthorizationRequest::create('https://sso.ventpay.test', 'ventpay', 'https://ventpay.test/cb');
+    $second = AuthorizationRequest::create('https://sso.ventpay.test', 'ventpay', 'https://ventpay.test/cb');
+
+    expect($first->codeVerifier)->not->toBe($second->codeVerifier)
+        ->and($first->state)->not->toBe($second->state)
+        ->and($first->nonce)->not->toBe($second->nonce);
+});
+
+it('az authorizációs URL a kihívást viszi, a verifiert soha', function () {
+    $request = AuthorizationRequest::create(
+        'https://sso.ventpay.test',
+        'ventpay',
+        'https://ventpay.test/auth/callback'
+    );
+
+    $url = $request->url();
+    parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+
+    expect($url)->toStartWith('https://sso.ventpay.test/protocol/openid-connect/auth?')
+        ->and($query['response_type'])->toBe('code')
+        ->and($query['client_id'])->toBe('ventpay')
+        ->and($query['redirect_uri'])->toBe('https://ventpay.test/auth/callback')
+        ->and($query['code_challenge'])->toBe($request->codeChallenge)
+        ->and($query['code_challenge_method'])->toBe('S256')
+        ->and($query['state'])->toBe($request->state)
+        ->and($query['nonce'])->toBe($request->nonce)
+        ->and($query['scope'])->toBe('openid profile email')
+        ->and($url)->not->toContain($request->codeVerifier);
+});
+
+it('a kilépési URL az id_tokenre és a visszatérési címre épül', function () {
+    $url = AuthorizationRequest::logoutUrl(
+        issuer: 'https://sso.ventpay.test',
+        idToken: 'the-id-token',
+        redirectUri: 'https://ventpay.test/'
+    );
+
+    parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+
+    expect($url)->toStartWith('https://sso.ventpay.test/protocol/openid-connect/logout?')
+        ->and($query['id_token_hint'])->toBe('the-id-token')
+        ->and($query['post_logout_redirect_uri'])->toBe('https://ventpay.test/');
+});

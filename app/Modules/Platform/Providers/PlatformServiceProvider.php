@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Providers;
 
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Infrastructure\Tenancy\PostgresTenantContext;
 use App\Providers\ModuleServiceProvider;
 use RuntimeException;
 
@@ -17,7 +19,9 @@ final class PlatformServiceProvider extends ModuleServiceProvider
      */
     public function contractBindings(): array
     {
-        return [];
+        return [
+            TenantContext::class => PostgresTenantContext::class,
+        ];
     }
 
     public function boot(): void

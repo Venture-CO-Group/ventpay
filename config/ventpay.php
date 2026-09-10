@@ -15,6 +15,25 @@ return [
         'ventsso_issuer' => env('VENTSSO_ISSUER'),
     ],
 
+    'tenancy' => [
+        // Every table with a tenant_id belongs here; a contract test fails if
+        // one is missing, because a table outside this list has no policy.
+        'scoped_tables' => [
+            'workspace_members',
+            'service_clients',
+        ],
+        'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
+        'session_variable' => 'ventpay.tenant_id',
+    ],
+
+    'identity' => [
+        // The ventSSO client whose roles count as ventPay roles.
+        'client_role_key' => env('VENTSSO_CLIENT_ID', 'ventpay'),
+        'audience' => 'ventpay',
+        // Ordered by decreasing authority; a role outside this list is ignored.
+        'roles' => ['owner', 'admin', 'finance', 'support', 'readonly'],
+    ],
+
     'money' => [
         'ledger_currency' => 'HUF',
         'rounding' => 'half_up',

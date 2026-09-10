@@ -1,0 +1,51 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Identity\Domain;
+
+/**
+ * Maps ventSSO claims onto ventPay roles.
+ *
+ * Only this application's own client roles count, and only roles ventPay
+ * knows: a role invented in ventSSO must not become a permission here by
+ * accident. The two inputs are injected rather than read from config, because
+ * the Domain layer reaches out to nothing.
+ */
+final readonly class RoleMapper
+{
+    /**
+     * @param  list<string>  $knownRoles  in order of decreasing authority
+     */
+    public function __construct(
+        private string $clientKey,
+        private array $knownRoles,
+    ) {}
+
+    /**
+     * @param  array<string, mixed>  $claims
+     * @return list<string>
+     */
+    public function map(array $claims): array
+    {
+        $roles = data_get($claims, "resource_access.{$this->clientKey}.roles");
+
+        if (! is_array($roles)) {
+            return [];
+        }
+
+        $mapped = array_values(array_unique(array_filter(
+            $roles,
+            fn (mixed $role): bool => is_string($role) && in_array($role, $this->knownRoles, true)
+        )));
+
+        // Fixed order, so one login's permission set is comparable to the next.
+        usort(
+            $mapped,
+            fn (string $a, string $b): int => array_search($a, $this->knownRoles, true)
+                <=> array_search($b, $this->knownRoles, true)
+        );
+
+        return $mapped;
+    }
+}

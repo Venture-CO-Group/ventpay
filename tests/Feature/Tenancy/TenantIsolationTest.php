@@ -1,0 +1,146 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Identity\Infrastructure\Eloquent\WorkspaceMember;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\TenantContextMissing;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+beforeEach(function () {
+    $this->context = app(TenantContext::class);
+
+    $this->alpha = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    $this->beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta GmbH', 'timezone' => 'Europe/Vienna']);
+
+    $this->context->bind($this->alpha->id);
+    $this->alphaMember = WorkspaceMember::create([
+        'sso_sub' => 'sso-alpha-1',
+        'email' => 'anna@alpha.test',
+        'name' => 'Anna',
+        'roles' => ['admin'],
+    ]);
+
+    $this->context->bind($this->beta->id);
+    $this->betaMember = WorkspaceMember::create([
+        'sso_sub' => 'sso-beta-1',
+        'email' => 'bertold@beta.test',
+        'name' => 'Bertold',
+        'roles' => ['finance'],
+    ]);
+
+    $this->context->forget();
+});
+
+it('a tenant nem látja a másik tenant sorát Eloquenten', function () {
+    $this->context->bind($this->alpha->id);
+
+    expect(WorkspaceMember::query()->pluck('email')->all())->toBe(['anna@alpha.test']);
+});
+
+it('nyers SQL-lel sem látja — az RLS a határ, nem a query builder', function () {
+    $this->context->bind($this->alpha->id);
+
+    $rows = DB::select('select email from workspace_members');
+
+    expect(array_map(fn (object $r): string => (string) $r->email, $rows))->toBe(['anna@alpha.test']);
+});
+
+it('a másik tenant sorát nem tudja módosítani', function () {
+    $this->context->bind($this->beta->id);
+
+    $affected = DB::update('update workspace_members set name = ? where email = ?', ['Elrontva', 'anna@alpha.test']);
+
+    expect($affected)->toBe(0);
+
+    $this->context->bind($this->alpha->id);
+    expect(WorkspaceMember::query()->where('email', 'anna@alpha.test')->value('name'))->toBe('Anna');
+});
+
+it('a másik tenant sorát nem tudja törölni', function () {
+    $this->context->bind($this->beta->id);
+
+    $deleted = DB::delete('delete from workspace_members where email = ?', ['anna@alpha.test']);
+
+    expect($deleted)->toBe(0);
+
+    $this->context->bind($this->alpha->id);
+    expect(WorkspaceMember::query()->count())->toBe(1);
+});
+
+it('idegen tenant_id-vel nem lehet sort beszúrni', function () {
+    $this->context->bind($this->alpha->id);
+
+    expect(fn () => DB::insert(
+        'insert into workspace_members (id, tenant_id, sso_sub, email, created_at, updated_at)
+         values (gen_random_uuid(), ?, ?, ?, now(), now())',
+        [$this->beta->id, 'sso-smuggled', 'smuggled@beta.test']
+    ))->toThrow(QueryException::class);
+});
+
+it('tenant kötés nélkül a lekérdezés kivételt dob, nem üres halmazt ad', function () {
+    expect(fn () => WorkspaceMember::query()->get())->toThrow(TenantContextMissing::class);
+});
+
+it('tenant kötés nélkül a nyers lekérdezés sem ad vissza sort', function () {
+    // Az alkalmazás kivételt dob, a DB pedig semmit nem ad vissza — két
+    // egymástól független zár ugyanazon a határon.
+    expect(DB::select('select email from workspace_members'))->toBe([]);
+});
+
+it('idegen tenant erőforrása 404, nem 403', function () {
+    $this->context->bind($this->alpha->id);
+
+    expect(fn () => WorkspaceMember::query()->findOrFail($this->betaMember->id))
+        ->toThrow(ModelNotFoundException::class);
+});
+
+it('a runFor visszaállítja az előző tenantot', function () {
+    $this->context->bind($this->alpha->id);
+
+    $email = $this->context->runFor(
+        $this->beta->id,
+        fn (): string => (string) WorkspaceMember::query()->value('email')
+    );
+
+    expect($email)->toBe('bertold@beta.test')
+        ->and($this->context->id())->toBe($this->alpha->id);
+});
+
+it('a runFor kivétel esetén is visszaállítja az előző tenantot', function () {
+    $this->context->bind($this->alpha->id);
+
+    try {
+        $this->context->runFor($this->beta->id, function (): void {
+            throw new RuntimeException('elszállt');
+        });
+    } catch (RuntimeException) {
+        // szándékos
+    }
+
+    expect($this->context->id())->toBe($this->alpha->id);
+});
+
+it('a tenant_id-t a kontextus adja, nem a hívó', function () {
+    $this->context->bind($this->alpha->id);
+
+    $member = WorkspaceMember::create([
+        'tenant_id' => $this->beta->id,
+        'sso_sub' => 'sso-alpha-2',
+        'email' => 'csaba@alpha.test',
+    ]);
+
+    expect($member->tenant_id)->toBe($this->alpha->id);
+});
+
+it('a tenants tábla minden tenantot lát — nem tenant-scoped', function () {
+    $this->context->bind($this->alpha->id);
+
+    expect(Tenant::query()->count())->toBe(2);
+});

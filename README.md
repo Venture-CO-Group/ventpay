@@ -11,7 +11,7 @@ Stripe-klón: orchestrátor, ami gateway-eket és számlázókat rejt egy kontra
 ## Indítás tiszta gépen
 
 ```bash
-make init      # composer install → fejlesztői titkok → konténerek → migráció → npm
+make init      # composer install → titkok → konténerek → DB role → migráció → npm
 ```
 
 `make init` **nulla hitelesítő adattal** végigfut. Minden éles kapcsoló hamis, minden
@@ -55,6 +55,24 @@ make secrets   # titok- és kártyaadat-szkenner
 make human     # a nyitott emberi kapuk
 make install   # fejlesztői titkok generálása/pótlása a .env-be
 ```
+
+## Tenancy és identitás
+
+Az izoláció **PostgreSQL Row Level Security**, adatbázis szinten. Két DB role van:
+
+| Role | Mit tehet |
+|---|---|
+| `ventpay` (owner) | séma: migráció, tábla, policy. Az alkalmazás soha nem ezzel kapcsolódik. |
+| `ventpay_app` | olvas és ír. **Nincs BYPASSRLS, nem superuser** — a Postgres a superusert minden policy alól kivonja, tehát azzal az izoláció csak dekoráció lenne. |
+
+A role-t a `php artisan ventpay:provision-db` hozza létre (idempotens), a policyt a migráció.
+A tenantot a `tenant.scope` middleware köti be, és a `set_config` révén a DB is tudja —
+így a nyers SQL is ugyanazon a határon áll meg, mint az Eloquent.
+
+Identitás: **ventSSO**. A `sso_sub` az egyetlen identitás-hivatkozás, jelszó és token
+nincs a sémában. Amíg a ventSSO nincs bekötve, a token-ellenőrzés fejlesztői seam
+(`Dev*TokenVerifier`), ami **megtagadja a futást**, ha issuer van beállítva vagy éles a
+környezet — `TODO ventSSO`.
 
 ## Felépítés
 

@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 — Alap
-**Aktuális packet:** M0.1 — Repo, konténerek, csontváz (PR nyitva) → következő: M0.2 tenancy + RLS
+**Aktuális packet:** M0.2 — Tenancy + RLS + ventSSO identitás (`feat/m0-identity`, PR)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -18,9 +18,31 @@
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
 
-## Az M0.1 packet állapota
+## M0.1 — kész
 
-Ág: `feat/m0-skeleton` · PR nyitva, összefésülés emberi döntés.
+Mergelve: `d3face7`. 141 teszt, öt zöld CI job.
+
+## Az M0.2 packet állapota
+
+Ág: `feat/m0-identity`
+
+- [x] tenants, workspace_members, service_clients — uuid, timestamptz, jsonb
+- [x] RLS minden tenant-scoped táblán, **FORCE**-szal, `using` és `with check` policyvel
+- [x] külön `ventpay_app` DB role: nincs BYPASSRLS, nem superuser, `ventpay:provision-db` hozza
+- [x] bizonyítva: idegen tenant sora nyers SQL-lel sem látszik, nem módosítható, nem törölhető,
+      és idegen `tenant_id`-vel beszúrni sem lehet
+- [x] tenant kötés nélkül a lekérdezés **kivétel**, nem üres halmaz
+- [x] idegen tenant erőforrása 404, nem 403
+- [x] `tenant.scope` middleware: service token vagy session, kérés után elengedve
+- [x] szerepkör-leképzés a `resource_access.<client>.roles` claimből, allowlisttel
+- [x] workspace member felvétel idempotens `(tenant, sso_sub)` páron
+- [x] service kliens scope-jai: a tokenben kért halmaz sosem több, mint amit a kliens kapott
+- [x] PKCE (RFC 7636) authorizációs kérés: a verifier soha nem kerül URL-be
+- [ ] ventSSO valódi bekötése (OIDC token-csere, JWKS) — `TODO ventSSO`, a tulajdonos később adja
+
+Tesztek: 198.
+
+### Régi M0.1 állapot
 
 - [x] tizenhét `ModuleServiceProvider`, mind bekötve és bootol
 - [x] `/up` 200-at ad Caddy mögül, noindex fejlécekkel
@@ -47,6 +69,7 @@ Fedettség: 95,6% (kapu 85%). Tesztek: 139.
 |---|---|
 | `composer.json` platform-pin 8.3-ra, hat Symfony komponens 8.1 → 7.4 LTS | ✅ **jóváhagyva** |
 | `aikido` + `nightvision` | ✅ **nem kell** — a CLAUDE.md 9. kapuból kivezetve |
+| Auto-merge | ✅ **engedélyezve** 2026-09-10 — zöld CI mellett squash-merge, közvetlen push az alapágra továbbra is tilos |
 | `coderabbit` | ✅ telepítve (CLI 0.7.6, Homebrew cask), `.coderabbit.yaml` a repóban, `make review`. Egyszeri `coderabbit auth login` böngészős belépés kell hozzá. |
 
 ### Ami még nyitott
