@@ -23,6 +23,9 @@ return [
         'scoped_tables' => [
             'workspace_members',
             'service_clients',
+            'idempotency_keys',
+            'audit_logs',
+            'outbox_events',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -84,14 +87,30 @@ return [
     ],
 
     'retention' => [
+        // The kernel's working data carries customer data, so it has an end.
+        // Long enough that a client can still retry, short enough that a
+        // stored response body is not a permanent record.
+        'idempotency_grace_hours' => env('VENTPAY_IDEMPOTENCY_RETENTION_HOURS', 72),
+        'outbox_days' => env('VENTPAY_OUTBOX_RETENTION_DAYS', 30),
         'fiscal_years' => 8,
         'gateway_events_months' => 24,
         'webhook_log_days' => 90,
         'entitlement_snapshot_months' => 24,
     ],
 
+    'outbox' => [
+        // Specifikáció 19.2: 1 m, 5 m, 30 m, 2 h, 6 h, 24 h, then dead letter.
+        'retry_minutes' => [1, 5, 30, 120, 360, 1440],
+        'batch' => 100,
+    ],
+
     'idempotency' => [
+        // How long a stored response stays replayable.
         'ttl_hours' => 24,
+        // How long a claim holds the operation shut. Deliberately short: a
+        // process that dies between claiming and answering must not freeze the
+        // operation for the whole replay window.
+        'lock_seconds' => env('VENTPAY_IDEMPOTENCY_LOCK_SECONDS', 90),
     ],
 
 ];

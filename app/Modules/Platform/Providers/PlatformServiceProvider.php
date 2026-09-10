@@ -4,11 +4,19 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Providers;
 
+use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
+use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Rounding;
+use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditLog;
+use App\Modules\Platform\Infrastructure\Idempotency\DatabaseIdempotencyStore;
 use App\Modules\Platform\Infrastructure\Money\DatabaseCurrencies;
+use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutbox;
 use App\Modules\Platform\Infrastructure\Tenancy\PostgresTenantContext;
+use App\Modules\Platform\Infrastructure\Tracing\ContextTrace;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
@@ -29,6 +37,10 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         return [
             TenantContext::class => PostgresTenantContext::class,
             Currencies::class => DatabaseCurrencies::class,
+            IdempotencyStore::class => DatabaseIdempotencyStore::class,
+            AuditLog::class => DatabaseAuditLog::class,
+            Outbox::class => DatabaseOutbox::class,
+            Trace::class => ContextTrace::class,
         ];
     }
 

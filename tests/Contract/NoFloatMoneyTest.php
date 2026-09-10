@@ -44,16 +44,36 @@ it('nem használ float típusjelölést pénzt kezelő osztályokban', function 
 
 it('nem tartalmaz saját users táblát vagy jelszó oszlopot', function () {
     $violations = [];
-    // Also under app/Modules: a Schema::create('users', …) in a module's
-    // Infrastructure layer would be just as much a local identity store.
-    $finder = (new Finder)->files()
-        ->in([base_path('database/migrations'), base_path('app/Modules')])
-        ->name('*.php');
 
-    foreach ($finder as $file) {
+    // A migrációkban a puszta 'password' szó is oszlopot jelent.
+    $migrations = (new Finder)->files()->in(base_path('database/migrations'))->name('*.php');
+
+    foreach ($migrations as $file) {
         $contents = $file->getContents();
 
         foreach (["create('users'", "'password'", '->password('] as $needle) {
+            if (str_contains($contents, $needle)) {
+                $violations[] = "{$file->getRelativePathname()} → {$needle}";
+            }
+        }
+    }
+
+    // A modulokban jelszó*kezelést* keresünk, nem a szót: a Platform audit
+    // deny-listje épp azért tartalmazza a 'password'-öt, hogy a jelszó soha ne
+    // kerüljön az auditba.
+    $modules = (new Finder)->files()->in(base_path('app/Modules'))->name('*.php');
+
+    foreach ($modules as $file) {
+        $contents = $file->getContents();
+
+        foreach ([
+            "Schema::create('users'",
+            '->password(',
+            'Hash::make(',
+            'Hash::check(',
+            "'password' =>",
+            'bcrypt(',
+        ] as $needle) {
             if (str_contains($contents, $needle)) {
                 $violations[] = "{$file->getRelativePathname()} → {$needle}";
             }

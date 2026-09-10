@@ -1,0 +1,258 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Platform\Http\Middleware;
+
+use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Idempotency\IdempotencyRecord;
+use App\Modules\Platform\Http\Problem\Problem;
+use Closure;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Symfony\Component\HttpFoundation\Response;
+use Throwable;
+
+/**
+ * Every state-changing request carries an Idempotency-Key, and a repeat gets
+ * the first answer rather than a second charge.
+ *
+ * The header is required, not optional: a client that retries a timed-out
+ * payment without one has no way to ask "did that go through?", and the honest
+ * answer would be a second charge.
+ */
+final class RequireIdempotencyKey
+{
+    private const HEADER = 'Idempotency-Key';
+
+    private const STATE_CHANGING = ['POST', 'PUT', 'PATCH', 'DELETE'];
+
+    /**
+     * Headers worth restoring on a replay. The body is returned byte for byte;
+     * these are what make the response mean the same thing.
+     */
+    private const REPLAYED_HEADERS = ['Content-Type', 'Location'];
+
+    public function __construct(
+        private readonly IdempotencyStore $store,
+        private readonly TenantContext $tenants,
+    ) {}
+
+    public function handle(Request $request, Closure $next): Response
+    {
+        if (! in_array($request->method(), self::STATE_CHANGING, true)) {
+            return $next($request);
+        }
+
+        $key = $request->header(self::HEADER);
+
+        if (! is_string($key) || trim($key) === '') {
+            return Problem::response(
+                400,
+                'idempotency-key-required',
+                'Idempotency-Key required',
+                'Every state-changing request must carry an Idempotency-Key header.'
+            );
+        }
+
+        if (! $this->tenants->has()) {
+            // A key is unique per tenant; with no tenant bound there is nowhere
+            // to record it, and recording it globally would leak one tenant's
+            // key space into another's.
+            return Problem::response(
+                400,
+                'tenant-required',
+                'Idempotency-Key required',
+                'A tenant must be bound before a keyed operation can be recorded.'
+            );
+        }
+
+        $operation = $this->operation($request);
+        $fingerprint = $this->fingerprint($request);
+
+        // The operation is part of the fingerprint: reusing a key for a
+        // different operation is a conflict, not a second operation.
+        $fingerprint = hash('sha256', $operation.'|'.$fingerprint);
+
+        $existing = $this->store->claim($key, $operation, $fingerprint);
+
+        if ($existing !== null) {
+            return $this->answerFromRecord($existing, $fingerprint);
+        }
+
+        try {
+            $response = $next($request);
+        } catch (Throwable $e) {
+            // The operation may or may not have happened, and the caller has to
+            // be able to try again — so the key goes back rather than being
+            // remembered with a server error attached to it.
+            $this->store->release($key);
+
+            throw $e;
+        }
+
+        if ($response->getStatusCode() >= 400) {
+            // Only a successful response is memoised. A 4xx can be an
+            // authorization or currency error raised *after* the provider
+            // charged, and remembering it would shut the retry path for a day.
+            // "Same key, different request" is still 422 — the middleware
+            // computes that, it is not a stored answer.
+            $this->store->release($key);
+
+            return $response;
+        }
+
+        $this->store->complete(
+            $key,
+            $response->getStatusCode(),
+            (string) $response->getContent(),
+            $this->headersToStore($response),
+        );
+
+        return $response;
+    }
+
+    /**
+     * The operation this key belongs to.
+     *
+     * The route name and its resolved parameters, not the raw path: path()
+     * returns the undecoded form, so `/subs/sub_1/cancel` and
+     * `/subs/sub%5F1/cancel` looked like two different operations and the same
+     * key ran the handler twice.
+     */
+    private function operation(Request $request): string
+    {
+        $route = $request->route();
+
+        if ($route === null) {
+            return $request->method().' '.rawurldecode('/'.ltrim($request->path(), '/'));
+        }
+
+        $name = $route->getName() ?? $route->uri();
+
+        $parameters = $route->parameters();
+        ksort($parameters);
+
+        $rendered = [];
+
+        foreach ($parameters as $parameter => $value) {
+            $rendered[] = $parameter.'='.$this->stringify($value);
+        }
+
+        return $request->method().' '.$name.($rendered === [] ? '' : '?'.implode('&', $rendered));
+    }
+
+    /**
+     * A fingerprint of what was asked, so the same key with a different request
+     * is a conflict rather than a silent replay of the wrong answer.
+     *
+     * The query string counts (?dry_run=1 is not ?dry_run=0), parameter order
+     * does not, and uploaded files are hashed by content — a multipart body is
+     * unreadable through php://input, so hashing the raw body gave every upload
+     * the hash of the empty string.
+     */
+    private function fingerprint(Request $request): string
+    {
+        $query = $request->query();
+        ksort($query);
+
+        $files = [];
+
+        foreach ($request->allFiles() as $field => $file) {
+            $files[$field] = $this->hashFiles($file);
+        }
+
+        ksort($files);
+
+        $body = (string) $request->getContent();
+
+        if ($body === '' && ($request->allFiles() !== [] || $request->post() !== [])) {
+            $input = $request->post();
+            ksort($input);
+            $body = (string) json_encode($input);
+        }
+
+        return hash('sha256', (string) json_encode([
+            'query' => $query,
+            'files' => $files,
+            'body' => $body,
+        ]));
+    }
+
+    /**
+     * @param  UploadedFile|array<int|string, mixed>  $file
+     * @return string|array<int|string, mixed>
+     */
+    private function hashFiles(UploadedFile|array $file): string|array
+    {
+        if ($file instanceof UploadedFile) {
+            return hash_file('sha256', $file->getPathname()).':'.$file->getClientOriginalName();
+        }
+
+        $hashes = [];
+
+        foreach ($file as $index => $nested) {
+            if ($nested instanceof UploadedFile || is_array($nested)) {
+                $hashes[$index] = $this->hashFiles($nested);
+            }
+        }
+
+        return $hashes;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function headersToStore(Response $response): array
+    {
+        $headers = [];
+
+        foreach (self::REPLAYED_HEADERS as $header) {
+            $value = $response->headers->get($header);
+
+            if (is_string($value)) {
+                $headers[$header] = $value;
+            }
+        }
+
+        return $headers;
+    }
+
+    private function answerFromRecord(IdempotencyRecord $record, string $fingerprint): Response
+    {
+        if ($record->requestHash !== $fingerprint) {
+            return Problem::response(
+                422,
+                'idempotency-key-reused',
+                'Idempotency-Key reused with a different request',
+                'This Idempotency-Key was used for a different request on this operation.'
+            );
+        }
+
+        if (! $record->isComplete()) {
+            return Problem::response(
+                409,
+                'operation-in-progress',
+                'Operation already in progress',
+                'A request with this Idempotency-Key is still running. Retry once it has answered.'
+            );
+        }
+
+        return new Response(
+            $record->responseBody ?? '',
+            $record->responseStatus ?? 200,
+            $record->responseHeaders + ['Idempotent-Replay' => 'true'],
+        );
+    }
+
+    private function stringify(mixed $value): string
+    {
+        return match (true) {
+            is_scalar($value) => (string) $value,
+            $value instanceof Model => (string) $value->getKey(),
+            default => hash('sha256', (string) json_encode($value)),
+        };
+    }
+}
