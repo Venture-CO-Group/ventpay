@@ -39,8 +39,14 @@
       (RLS **nem** vonatkozik materializált nézetre — ADR 0002)
 - [x] a frissítő leáll, ha a kapcsolat nem látja minden tenant tételét (a néma kiürítés ellen)
 - [x] `LedgerBalances` read model: `Money`, `refreshed_at`, `isProvisional()`
+- [x] a fejléc kimondja a tétel alakját (`line_count`, `total_minor`), és a halasztott
+      ellenőrzés ehhez méri a sorokat — commitolt tételhez sort fűzni nem lehet
+- [x] a törlés szerkezeti tilalom (BEFORE DELETE/TRUNCATE trigger, `session_user`), nem
+      csak hiányzó grant — a kaszkádoló FK a jogosultság-ellenőrzést megkerüli
+- [x] `venture-security` második reviewer: 1 blokkoló + 6 nem blokkoló találat javítva,
+      újranézés **APPROVE**
 
-Tesztek: 539.
+Tesztek: 562.
 
 ## M0.4 packet állapota
 
