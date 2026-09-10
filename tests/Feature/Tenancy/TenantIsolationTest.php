@@ -94,6 +94,13 @@ it('tenant kötés nélkül a nyers lekérdezés sem ad vissza sort', function (
     expect(DB::select('select email from workspace_members'))->toBe([]);
 });
 
+it('tenant kötés nélkül az írás is kivétel', function () {
+    expect(fn () => WorkspaceMember::create([
+        'sso_sub' => 'sso-nowhere',
+        'email' => 'nowhere@example.test',
+    ]))->toThrow(TenantContextMissing::class);
+});
+
 it('idegen tenant erőforrása 404, nem 403', function () {
     $this->context->bind($this->alpha->id);
 
