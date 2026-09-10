@@ -9,12 +9,16 @@ namespace App\Modules\Platform\Domain\Idempotency;
  */
 final readonly class IdempotencyRecord
 {
+    /**
+     * @param  array<string, string>  $responseHeaders
+     */
     public function __construct(
         public string $key,
-        public string $endpoint,
+        public string $operation,
         public string $requestHash,
         public ?int $responseStatus = null,
         public ?string $responseBody = null,
+        public array $responseHeaders = [],
         public bool $inProgress = false,
     ) {}
 

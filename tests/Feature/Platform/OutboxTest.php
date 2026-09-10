@@ -117,12 +117,117 @@ it('a kézbesítés hibája nem veszíti el az eseményt', function () {
     $this->outbox->record(new OutboxEvent('payment.succeeded', ['id' => 'pay_1']));
     app(RelayOutbox::class)->handle();
 
-    /** @var object{published_at: ?string, attempts: int, last_error: ?string} $row */
+    /** @var object{published_at: ?string, attempts: int, last_error_type: ?string, available_at: ?string} $row */
     $row = DB::table('outbox_events')->first();
 
     expect($row->published_at)->toBeNull()
         ->and((int) $row->attempts)->toBe(1)
-        ->and($row->last_error)->not->toBeNull();
+        // A kivétel osztálya, nem az üzenete: egy QueryException üzenete a
+        // teljes SQL-t hordozza a behelyettesített kötésekkel.
+        ->and($row->last_error_type)->toBe(RuntimeException::class)
+        // A következő kísérlet a spec 19.2 ütemterve szerint van beütemezve.
+        ->and($row->available_at)->not->toBeNull();
+});
+
+it('a hibaüzenet nem kerül a tenant táblájába', function () {
+    Event::listen(OutboxEvent::class, function (): void {
+        throw new RuntimeException('insert into customers (name) values (Kovács János, 12345678-1-42)');
+    });
+
+    $this->outbox->record(new OutboxEvent('payment.succeeded', ['id' => 'pay_1']));
+    app(RelayOutbox::class)->handle();
+
+    $columns = array_map(
+        fn (object $c): string => (string) $c->column_name,
+        DB::select(
+            "select column_name from information_schema.columns
+             where table_schema = 'public' and table_name = 'outbox_events'"
+        )
+    );
+
+    expect($columns)->not->toContain('last_error');
+
+    foreach (DB::table('outbox_events')->get() as $row) {
+        expect((string) json_encode($row))->not->toContain('Kovács')
+            ->and((string) json_encode($row))->not->toContain('12345678');
+    }
+});
+
+it('a kimerült ütemterv dead letterbe teszi az eseményt, nem próbálja örökké', function () {
+    Event::listen(OutboxEvent::class, function (): void {
+        throw new RuntimeException('a fogyasztó tartósan elhasal');
+    });
+
+    $this->outbox->record(new OutboxEvent('payment.succeeded', ['id' => 'pay_1']));
+
+    /** @var list<int> $schedule */
+    $schedule = config('ventpay.outbox.retry_minutes');
+
+    foreach ($schedule as $index => $minutes) {
+        app(RelayOutbox::class)->handle();
+
+        // A következő kísérlet ideje eljött.
+        DB::table('outbox_events')->update(['available_at' => now()->subMinute()]);
+
+        expect(DB::table('outbox_events')->value('attempts'))->toBe($index + 1);
+    }
+
+    // Az utolsó kísérlet után dead letter, és a relay többé nem nyúl hozzá.
+    app(RelayOutbox::class)->handle();
+
+    /** @var object{dead_lettered_at: ?string, attempts: int} $row */
+    $row = DB::table('outbox_events')->first();
+
+    expect($row->dead_lettered_at)->not->toBeNull();
+
+    $attemptsAtDeadLetter = (int) $row->attempts;
+    app(RelayOutbox::class)->handle();
+
+    expect((int) DB::table('outbox_events')->value('attempts'))->toBe($attemptsAtDeadLetter);
+});
+
+it('egy mérgezett esemény nem állítja meg a többi tenant kézbesítését', function () {
+    $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
+        'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
+    ]));
+
+    $this->outbox->record(new OutboxEvent('alpha.poisoned', []));
+    $this->context->runFor($beta->id, fn () => $this->outbox->record(new OutboxEvent('beta.healthy', [])));
+
+    $delivered = [];
+    Event::listen(OutboxEvent::class, function (OutboxEvent $event) use (&$delivered): void {
+        if ($event->name === 'alpha.poisoned') {
+            throw new RuntimeException('ez az esemény mindig elhasal');
+        }
+
+        $delivered[] = $event->name;
+    });
+
+    app(RelayOutbox::class)->handle();
+
+    expect($delivered)->toBe(['beta.healthy']);
+});
+
+it('két egyidejű relay ugyanazt az eseményt nem küldi kétszer', function () {
+    // A sor a dispatch ELŐTT van igényelve, feltételes UPDATE-tel: aki az
+    // UPDATE-et megnyeri, azé az esemény. Egy szálon ezt reentráns
+    // listenerrel lehet kimérni.
+    $dispatched = 0;
+
+    Event::listen(OutboxEvent::class, function () use (&$dispatched): void {
+        $dispatched++;
+
+        if ($dispatched === 1) {
+            // A "másik relay" épp most indul, miközben az első a dispatch-ben áll.
+            app(RelayOutbox::class)->handle();
+        }
+    });
+
+    $this->outbox->record(new OutboxEvent('payment.succeeded', ['id' => 'pay_1']));
+
+    app(RelayOutbox::class)->handle();
+
+    expect($dispatched)->toBe(1);
 });
 
 it('tenant kötés nélkül nem ír eseményt', function () {

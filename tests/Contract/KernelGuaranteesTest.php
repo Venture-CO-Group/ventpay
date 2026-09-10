@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Console\Commands\VentpayPruneKernelCommand;
+use App\Support\Database\TenantPolicy;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Finder\Finder;
 
@@ -87,4 +89,29 @@ it('a lapozás cursor alapú, nem offset', function () {
     }
 
     expect($offenders)->toBe([]);
+});
+
+it('a tenant-policy nem oszt ki tág privilégiumot', function (string $privilege) {
+    // Az 'all' és a 'truncate' érvényes azonosító, és bármelyik csendben
+    // visszavonná egy append-only tábla garanciáját.
+    expect(fn () => TenantPolicy::apply('audit_logs', [$privilege]))
+        ->toThrow(RuntimeException::class);
+})->with(['all', 'truncate', 'references', 'trigger']);
+
+it('az outbox kísérletszáma nem csordulhat túl a dead letter előtt', function () {
+    /** @var list<int> $schedule */
+    $schedule = config('ventpay.outbox.retry_minutes');
+
+    // A dead letter az ütemterv végén jön, tehát a számláló néhány tucat
+    // kísérletnél megáll — nem huszonhárom nap múlva egy smallint határán.
+    expect(count($schedule))->toBeLessThan(20)
+        ->and($schedule)->toBe([1, 5, 30, 120, 360, 1440]);
+});
+
+it('a kernel táblái megőrzési szabállyal élnek', function () {
+    expect(config('ventpay.retention.idempotency_grace_hours'))->toBeInt()
+        ->and(config('ventpay.retention.outbox_days'))->toBeInt();
+
+    // A törlési út létezik, és nem a kérés-úton.
+    expect(class_exists(VentpayPruneKernelCommand::class))->toBeTrue();
 });

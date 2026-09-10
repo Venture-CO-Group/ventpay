@@ -31,22 +31,35 @@ return new class extends Migration
             $table->jsonb('payload');
             $table->uuid('trace_id')->nullable();
             $table->timestampTz('published_at')->nullable();
-            $table->unsignedSmallInteger('attempts')->default(0);
-            $table->string('last_error')->nullable();
+            // Exponential backoff per specifikáció 19.2 — 1 m, 5 m, 30 m, 2 h,
+            // 6 h, 24 h — then dead letter, which an operator can replay.
+            $table->timestampTz('available_at')->nullable();
+            $table->timestampTz('dead_lettered_at')->nullable();
+            $table->integer('attempts')->default(0);
+            // The exception class and code, never the message: a QueryException
+            // message carries the full SQL with its bindings, which is a
+            // customer's name and tax number in a tenant-scoped table.
+            $table->string('last_error_type')->nullable();
+            $table->string('last_error_code')->nullable();
             $table->timestampsTz();
 
-            // The relay reads this: unpublished events, in recorded order.
-            $table->index(['published_at', 'sequence']);
+            // The relay reads this: due, unpublished, not dead-lettered, in
+            // recorded order.
+            $table->index(['published_at', 'available_at', 'sequence']);
+            $table->index('dead_lettered_at');
         });
 
         TenantPolicy::apply('outbox_events', ['select', 'insert', 'update']);
 
         // Inserting into a bigserial column needs the sequence as well as the
         // table.
-        DB::statement(
-            'grant usage, select on sequence outbox_events_sequence_seq to '
-            .Config::get('ventpay.tenancy.app_role')
-        );
+        $role = (string) Config::get('ventpay.tenancy.app_role');
+
+        if (preg_match('/^[a-z_][a-z0-9_]*$/', $role) !== 1) {
+            throw new RuntimeException("Refusing to use '{$role}' as a SQL identifier.");
+        }
+
+        DB::statement("grant usage, select on sequence outbox_events_sequence_seq to {$role}");
     }
 
     public function down(): void

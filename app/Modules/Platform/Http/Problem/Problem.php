@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Http\Problem;
 
+use App\Modules\Platform\Domain\Contracts\Trace;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Facades\Context;
-use Illuminate\Support\Str;
 
 /**
  * RFC 7807 problem responses, with a trace id.
@@ -42,18 +41,10 @@ final class Problem
     }
 
     /**
-     * One id per request, so a log line, an audit row and the caller's error
-     * report can be lined up afterwards.
+     * The request's trace id, from the Platform contract that owns it.
      */
     public static function traceId(): string
     {
-        $traceId = Context::get('trace_id');
-
-        if (! is_string($traceId) || $traceId === '') {
-            $traceId = (string) Str::uuid();
-            Context::add('trace_id', $traceId);
-        }
-
-        return $traceId;
+        return app(Trace::class)->id();
     }
 }

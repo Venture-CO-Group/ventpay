@@ -34,10 +34,10 @@ beforeEach(function () {
 function audit_page(?string $cursor = null, int $limit = 3): CursorPage
 {
     return CursorPage::from(
-        DB::table('audit_logs')->select(['resource_id']),
+        DB::table('audit_logs')->select(['resource_id', 'id']),
         $cursor,
         $limit,
-        'resource_id'
+        'resource_id',
     );
 }
 
@@ -46,7 +46,8 @@ it('az első oldal a limitnyi elemet adja, és jelzi a következőt', function (
 
     expect($page->items)->toHaveCount(3)
         ->and($page->items->pluck('resource_id')->all())->toBe(['001', '002', '003'])
-        ->and($page->nextCursor)->toBe('003');
+        // A kurzor átlátszatlan: az utolsó sort azonosítja, de nem a nyers érték.
+        ->and($page->nextCursor)->not->toBeNull();
 });
 
 it('a következő oldal pontosan a kurzor után folytatódik', function () {
@@ -56,7 +57,7 @@ it('a következő oldal pontosan a kurzor után folytatódik', function () {
 });
 
 it('az utolsó oldalon nincs következő kurzor', function () {
-    $page = audit_page('009', 5);
+    $page = audit_page(audit_page(limit: 9)->nextCursor, 5);
 
     expect($page->items->pluck('resource_id')->all())->toBe(['010'])
         ->and($page->nextCursor)->toBeNull();
@@ -116,7 +117,7 @@ it('a válasz alakja adat, következő kurzor és limit', function () {
 
     expect($page->toArray())->toHaveKeys(['data', 'next_cursor', 'limit'])
         ->and($page->toArray()['limit'])->toBe(3)
-        ->and($page->toArray()['next_cursor'])->toBe('003')
+        ->and($page->toArray()['next_cursor'])->toBeString()
         ->and($page->toArray()['data'])->toHaveCount(3);
 });
 
@@ -126,3 +127,61 @@ it('üres halmazon nincs kurzor és nincs elem', function () {
     expect($page->items)->toHaveCount(0)
         ->and($page->nextCursor)->toBeNull();
 });
+
+it('nem unique kurzoroszlopnál sem veszít el sort', function () {
+    // Hat sor azonos rendezési értékkel: a puszta `where col > utolsó` mindet
+    // átlépné az adott értéknél, és a végigjárás a hatból hármat adna.
+    //
+    // Új tenant, mert az audit_logs törölhetetlen — és ez így helyes.
+    $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
+        'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
+    ]));
+
+    $this->context->bind($beta->id);
+
+    foreach (range(1, 6) as $index) {
+        DB::table('audit_logs')->insert([
+            'id' => (string) Str::uuid(),
+            'tenant_id' => $beta->id,
+            'actor_type' => 'system',
+            'action' => 'thing.happened',
+            'resource_type' => 'thing',
+            'resource_id' => 'same',
+            'created_at' => now(),
+        ]);
+    }
+
+    $seen = 0;
+    $cursor = null;
+
+    do {
+        $page = audit_page($cursor);
+        $seen += $page->items->count();
+        $cursor = $page->nextCursor;
+    } while ($cursor !== null);
+
+    expect($seen)->toBe(6);
+});
+
+it('az értelmezhetetlen kurzor kérés-hiba, nem üres oldal', function (string $cursor) {
+    expect(fn () => audit_page($cursor))->toThrow(InvalidArgumentException::class);
+})->with([
+    'not base64' => '!!!!',
+    'no separator' => 'YWJjZGVm',
+]);
+
+it('a kurzor átlátszatlan, nem a nyers érték', function () {
+    $cursor = audit_page()->nextCursor;
+
+    expect($cursor)->not->toBe('003')
+        ->and($cursor)->not->toContain('003');
+});
+
+it('értelmetlen oszlopnevet nem fogad el', function (string $column) {
+    expect(fn () => CursorPage::from(DB::table('audit_logs'), null, 5, $column))
+        ->toThrow(InvalidArgumentException::class);
+})->with([
+    'injection' => 'resource_id", (select 1) as "x',
+    'uppercase' => 'ResourceId',
+    'empty' => '',
+]);

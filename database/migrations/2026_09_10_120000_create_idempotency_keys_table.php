@@ -24,7 +24,9 @@ return new class extends Migration
             $table->uuid('id')->primary();
             $table->foreignUuid('tenant_id')->constrained('tenants')->cascadeOnDelete();
             $table->string('idempotency_key');
-            $table->string('endpoint');
+            // Kept for the audit trail and for the conflict message; the
+            // fingerprint is what decides whether a repeat matches.
+            $table->string('operation');
             // The request fingerprint: the same key with a different body is a
             // conflict, never a silent overwrite.
             $table->char('request_hash', 64);
@@ -33,12 +35,18 @@ return new class extends Migration
             // the promise is that a repeat gets the same bytes. A stored
             // response is an opaque artefact, not a document to query.
             $table->text('response_body')->nullable();
-            $table->timestampTz('locked_at')->nullable();
+            // Content-Type and Location: the body is returned byte for byte,
+            // and these are what make it mean the same thing.
+            $table->jsonb('response_headers')->nullable();
+            // Two clocks, deliberately: the lock lives for minutes so a process
+            // that died mid-flight cannot freeze the operation for a day, while
+            // the stored response stays replayable for the full TTL.
+            $table->timestampTz('locked_until')->nullable();
             $table->timestampTz('completed_at')->nullable();
             $table->timestampTz('expires_at');
             $table->timestampsTz();
 
-            $table->unique(['tenant_id', 'idempotency_key', 'endpoint']);
+            $table->unique(['tenant_id', 'idempotency_key']);
             $table->index('expires_at');
         });
 

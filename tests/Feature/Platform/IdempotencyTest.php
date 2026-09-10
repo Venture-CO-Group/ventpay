@@ -98,11 +98,14 @@ it('ugyanaz a kulcs eltérő body-val 422, nem néma felülírás', function () 
         ->assertJsonPath('title', 'Idempotency-Key reused with a different request');
 });
 
-it('ugyanaz a kulcs másik végponton külön művelet', function () {
+it('ugyanaz a kulcs másik végponton konfliktus, nem második művelet', function () {
+    // Egy kulcs egy művelet. Végpontonként külön kulcstér azt engedné meg,
+    // hogy ugyanaz a kulcs egy terhelést és egy visszatérítést is lefuttasson,
+    // és a hívó, aki a kulcsban bízott, mindkettőt megkapja.
     $key = (string) Str::uuid();
 
     charge(key: $key, uri: '/_test/charges')->assertStatus(201);
-    charge(key: $key, uri: '/_test/refunds')->assertStatus(201)->assertJson(['id' => 'refund_1']);
+    charge(key: $key, uri: '/_test/refunds')->assertStatus(422);
 });
 
 it('a kulcs tenantonként külön él', function () {
@@ -122,17 +125,16 @@ it('a kulcs tenantonként külön él', function () {
 it('párhuzamos azonos kulcsú kérés 409, és nem fut le kétszer', function () {
     $key = (string) Str::uuid();
 
-    // A folyamatban lévő művelet sora: locked_at kitöltve, completed_at nem.
-    DB::table('idempotency_keys')->insert([
-        'id' => (string) Str::uuid(),
-        'tenant_id' => $this->tenant->id,
-        'idempotency_key' => $key,
-        'endpoint' => 'POST /_test/charges',
-        'request_hash' => hash('sha256', (string) json_encode(['amount_minor' => 1000])),
-        'locked_at' => now(),
-        'expires_at' => now()->addDay(),
-        'created_at' => now(),
-        'updated_at' => now(),
+    // Egy valódi kérés hozza létre a sort — így a lenyomat pontosan az, amit a
+    // middleware számol, nem a tesztben újraírt formula.
+    charge(key: $key)->assertStatus(201);
+
+    // Aztán úgy állítjuk be, mintha még futna: a zár él, válasz nincs.
+    DB::table('idempotency_keys')->where('idempotency_key', $key)->update([
+        'response_status' => null,
+        'response_body' => null,
+        'completed_at' => null,
+        'locked_until' => now()->addMinutes(5),
     ]);
 
     charge(key: $key)
@@ -140,7 +142,8 @@ it('párhuzamos azonos kulcsú kérés 409, és nem fut le kétszer', function (
         ->assertHeader('Content-Type', 'application/problem+json')
         ->assertJsonPath('title', 'Operation already in progress');
 
-    expect($this->runs->count)->toBe(0);
+    // A kezelő egyszer futott: a második kérés nem indított másodikat.
+    expect($this->runs->count)->toBe(1);
 });
 
 it('a lejárt kulcs újrahasználható', function () {
@@ -159,13 +162,16 @@ it('a lejárt kulcs újrahasználható', function () {
         ->and(DB::table('idempotency_keys')->where('idempotency_key', $key)->count())->toBe(1);
 });
 
-it('a kliens hibáját is visszajátssza — az determinisztikus', function () {
+it('a kliens hibáját nem rögzíti, tehát a művelet újrapróbálható', function () {
+    // Egy 4xx jöhet a szolgáltatói terhelés *után* is (autorizáció,
+    // deviza-ütközés). Memoizálva 24 órán belül semmilyen újrapróbálás nem
+    // futtatná le a műveletet.
     $key = (string) Str::uuid();
 
     charge(key: $key, uri: '/_test/failing')->assertStatus(422);
     charge(key: $key, uri: '/_test/failing')
         ->assertStatus(422)
-        ->assertHeader('Idempotent-Replay', 'true');
+        ->assertHeaderMissing('Idempotent-Replay');
 });
 
 it('a szerverhibát nem rögzíti, tehát újrapróbálható', function () {

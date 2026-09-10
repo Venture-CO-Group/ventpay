@@ -5,9 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Platform\Infrastructure\Audit;
 
 use App\Modules\Platform\Domain\Audit\AuditActor;
+use App\Modules\Platform\Domain\Audit\AuditRedaction;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
-use App\Modules\Platform\Http\Problem\Problem;
+use App\Modules\Platform\Domain\Contracts\Trace;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
@@ -17,6 +18,7 @@ final class DatabaseAuditLog implements AuditLog
     public function __construct(
         private readonly DatabaseManager $database,
         private readonly TenantContext $tenants,
+        private readonly Trace $trace,
     ) {}
 
     /**
@@ -39,9 +41,13 @@ final class DatabaseAuditLog implements AuditLog
             'action' => $action,
             'resource_type' => $resourceType,
             'resource_id' => $resourceId,
-            'changes' => $changes === null ? null : (string) json_encode($changes),
+            // Refused at the boundary rather than trusted: this row cannot be
+            // deleted by the application, ever.
+            'changes' => $changes === null
+                ? null
+                : (string) json_encode(AuditRedaction::apply($changes), JSON_INVALID_UTF8_SUBSTITUTE),
             'actor_country' => $actor->country,
-            'trace_id' => Problem::traceId(),
+            'trace_id' => $this->trace->id(),
             'created_at' => Date::now(),
         ]);
     }

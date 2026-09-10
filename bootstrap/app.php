@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Platform\Http\Middleware\RequireIdempotencyKey;
 use App\Modules\Platform\Http\Middleware\ScopeTenant;
+use App\Modules\Platform\Http\Middleware\StartTrace;
 use App\Modules\Platform\Http\Problem\Problem;
 use App\Modules\Platform\Http\Problem\ProblemRenderer;
 use Illuminate\Foundation\Application;
@@ -18,6 +19,9 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Every request gets its own trace id, before anything else can fail.
+        $middleware->prepend(StartTrace::class);
+
         $middleware->alias([
             // Binds the caller's tenant, and tells PostgreSQL, for one request.
             'tenant.scope' => ScopeTenant::class,

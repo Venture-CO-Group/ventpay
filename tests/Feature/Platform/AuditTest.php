@@ -170,3 +170,80 @@ it('az eltávolított mezőt is diffként rögzíti', function () {
 
     expect(json_decode((string) $row->changes, true))->toBe(['trial_days' => [14, null]]);
 });
+
+it('tiltott kulcsnevű értéket nem ír be, hanem kimaszkol', function (string $field) {
+    $this->audit->recordChange(
+        action: 'payment_method.updated',
+        resourceType: 'payment_method',
+        resourceId: 'pm_1',
+        actor: AuditActor::system(),
+        before: [$field => 'régi'],
+        // Sentinel, nem valódi alakú kártyaszám: a tizennégy tiltás szerint a
+        // repóban sehol nem lehet PAN — a maszkolás a kulcsnév alapján dönt,
+        // tehát ez pontosan ugyanazt bizonyítja.
+        after: [$field => 'MUST-NOT-BE-STORED'],
+    );
+
+    /** @var object{changes: string} $row */
+    $row = DB::table('audit_logs')->first();
+
+    expect((string) $row->changes)->not->toContain('MUST-NOT-BE-STORED')
+        ->and((string) $row->changes)->toContain('[redacted]');
+})->with([
+    'card_number', 'cardNumber', 'customer_card_number', 'pan', 'cvv', 'cvc',
+    'password', 'api_key', 'stripe_secret', 'access_token', 'iban',
+]);
+
+it('a hasonló, de ártalmatlan mezőneveket olvashatóan hagyja', function (string $field) {
+    $this->audit->recordChange(
+        action: 'plan.updated',
+        resourceType: 'plan',
+        resourceId: 'plan_1',
+        actor: AuditActor::system(),
+        before: [$field => 'régi'],
+        after: [$field => 'új'],
+    );
+
+    /** @var object{changes: string} $row */
+    $row = DB::table('audit_logs')->first();
+
+    expect((string) $row->changes)->toContain('új');
+})->with(['plan', 'company', 'panel_layout', 'expansion']);
+
+it('a beágyazott tiltott kulcsot is kimaszkolja', function () {
+    $this->audit->record(
+        action: 'gateway_account.updated',
+        resourceType: 'gateway_account',
+        resourceId: 'ga_1',
+        actor: AuditActor::system(),
+        changes: ['credentials' => ['api_key' => ['old_key', 'new_key']]],
+    );
+
+    /** @var object{changes: string} $row */
+    $row = DB::table('audit_logs')->first();
+
+    expect((string) $row->changes)->not->toContain('new_key')
+        ->and((string) $row->changes)->toContain('[redacted]');
+});
+
+it('a túl hosszú értéket levágja — a diff nem payload-tároló', function () {
+    $this->audit->record(
+        action: 'webhook.received',
+        resourceType: 'webhook',
+        resourceId: 'wh_1',
+        actor: AuditActor::system(),
+        changes: ['body' => str_repeat('x', 2_000)],
+    );
+
+    /** @var object{changes: string} $row */
+    $row = DB::table('audit_logs')->first();
+
+    expect(strlen((string) $row->changes))->toBeLessThan(1_000);
+});
+
+it('az aktor azonosítója pszeudonim, nem e-mail cím', function () {
+    // Egy e-mail cím egy nyolc évig tartott, alkalmazásból nem törölhető
+    // táblában nem pszeudonimizált azonosító.
+    expect(fn () => AuditActor::member('director@ventureco.group'))
+        ->toThrow(InvalidArgumentException::class);
+});

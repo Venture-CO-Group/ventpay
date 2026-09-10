@@ -6,8 +6,8 @@ namespace App\Modules\Platform\Infrastructure\Outbox;
 
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
-use App\Modules\Platform\Http\Problem\Problem;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
@@ -17,6 +17,7 @@ final class DatabaseOutbox implements Outbox
     public function __construct(
         private readonly DatabaseManager $database,
         private readonly TenantContext $tenants,
+        private readonly Trace $trace,
     ) {}
 
     public function record(OutboxEvent $event): void
@@ -25,8 +26,11 @@ final class DatabaseOutbox implements Outbox
             'id' => (string) Str::uuid(),
             'tenant_id' => $this->tenants->id(),
             'name' => $event->name,
-            'payload' => (string) json_encode($event->payload),
-            'trace_id' => Problem::traceId(),
+            // Substitute rather than fail: this insert shares the transaction
+            // with the state change, so a stray latin-1 byte from a provider
+            // webhook would otherwise roll back the whole operation.
+            'payload' => (string) json_encode($event->payload, JSON_INVALID_UTF8_SUBSTITUTE),
+            'trace_id' => $this->trace->id(),
             'created_at' => Date::now(),
             'updated_at' => Date::now(),
         ]);

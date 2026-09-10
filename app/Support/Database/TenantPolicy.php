@@ -21,6 +21,15 @@ use RuntimeException;
 final class TenantPolicy
 {
     /**
+     * The only privileges a tenant-scoped table hands the application role.
+     * Not an identifier check: 'all' and 'truncate' are valid identifiers, and
+     * either would quietly undo an append-only table's guarantee.
+     *
+     * @var list<string>
+     */
+    private const ALLOWED_PRIVILEGES = ['select', 'insert', 'update', 'delete'];
+
+    /**
      * @param  list<string>  $privileges  what the application role may do
      */
     public static function apply(string $table, array $privileges = ['select', 'insert', 'update', 'delete']): void
@@ -40,7 +49,13 @@ final class TenantPolicy
              with check (tenant_id = nullif(current_setting('{$variable}', true), '')::uuid)"
         );
 
-        DB::statement('grant '.implode(', ', array_map(self::identifier(...), $privileges))." on {$table} to {$role}");
+        foreach ($privileges as $privilege) {
+            if (! in_array($privilege, self::ALLOWED_PRIVILEGES, true)) {
+                throw new RuntimeException("Refusing to grant '{$privilege}' on {$table}.");
+            }
+        }
+
+        DB::statement('grant '.implode(', ', $privileges)." on {$table} to {$role}");
     }
 
     /**

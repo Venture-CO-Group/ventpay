@@ -11,6 +11,8 @@ namespace App\Modules\Platform\Domain\Audit;
  * needs to say where a request came from, not to keep a personal identifier
  * for eight years.
  */
+use InvalidArgumentException;
+
 final readonly class AuditActor
 {
     private function __construct(
@@ -21,6 +23,14 @@ final readonly class AuditActor
 
     public static function member(string $ssoSubject, ?string $country = null): self
     {
+        // The specification (21.4) says the trail keeps a pseudonymous actor
+        // id. An email address in an eight-year, undeletable table is not that.
+        if (str_contains($ssoSubject, '@')) {
+            throw new InvalidArgumentException(
+                'An audit actor id must be the pseudonymous ventSSO subject, not an email address.'
+            );
+        }
+
         return new self('member', $ssoSubject, $country);
     }
 

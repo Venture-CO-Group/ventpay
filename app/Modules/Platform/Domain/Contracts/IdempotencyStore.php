@@ -12,6 +12,8 @@ use App\Modules\Platform\Domain\Idempotency\IdempotencyRecord;
  * In the database, not in a cache: the promise is that a repeat gets the same
  * response byte for byte, and a cache that can be evicted — or that one
  * process holds and another does not — cannot keep it.
+ *
+ * A key belongs to a tenant, not to an endpoint. One key means one operation.
  */
 interface IdempotencyStore
 {
@@ -21,13 +23,16 @@ interface IdempotencyStore
      * Returns null when the claim succeeded and the caller should run the
      * operation.
      */
-    public function claim(string $key, string $endpoint, string $requestHash): ?IdempotencyRecord;
+    public function claim(string $key, string $operation, string $requestHash): ?IdempotencyRecord;
 
-    public function complete(string $key, string $endpoint, int $status, string $body): void;
+    /**
+     * @param  array<string, string>  $headers
+     */
+    public function complete(string $key, int $status, string $body, array $headers = []): void;
 
     /**
      * Give the key back, so a request that never produced an answer can be
      * retried rather than being answered with a lock forever.
      */
-    public function release(string $key, string $endpoint): void;
+    public function release(string $key): void;
 }
