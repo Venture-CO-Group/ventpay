@@ -38,9 +38,11 @@ Mergelve: `d3face7`. 141 teszt, öt zöld CI job.
 - [x] workspace member felvétel idempotens `(tenant, sso_sub)` páron
 - [x] service kliens scope-jai: a tokenben kért halmaz sosem több, mint amit a kliens kapott
 - [x] PKCE (RFC 7636) authorizációs kérés: a verifier soha nem kerül URL-be
+- [x] CI zöld a PR #2-n mind a hat checkkel (GitGuardian is)
+- [x] fedettség 92,7% (kapu 85%)
 - [ ] ventSSO valódi bekötése (OIDC token-csere, JWKS) — `TODO ventSSO`, a tulajdonos később adja
 
-Tesztek: 198.
+Tesztek: 223.
 
 ### Régi M0.1 állapot
 
