@@ -9,6 +9,7 @@ use App\Modules\Identity\Domain\InvalidServiceToken;
 use App\Modules\Platform\Domain\Contracts\TenantResolver;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 /**
  * Two kinds of caller, one answer.
@@ -53,6 +54,6 @@ final class RequestTenantResolver implements TenantResolver
 
         $tenantId = $request->session()->get(self::SESSION_KEY);
 
-        return is_string($tenantId) && $tenantId !== '' ? $tenantId : null;
+        return is_string($tenantId) && Str::isUuid($tenantId) ? $tenantId : null;
     }
 }

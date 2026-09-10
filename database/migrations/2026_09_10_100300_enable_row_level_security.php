@@ -27,7 +27,8 @@ return new class extends Migration
 
         $this->requireApplicationRole();
 
-        foreach ($this->scopedTables() as $table) {
+        foreach ($this->scopedTables() as $name) {
+            $table = $this->identifier($name);
             $variable = $this->sessionVariable();
 
             DB::statement("alter table {$table} enable row level security");
@@ -44,19 +45,36 @@ return new class extends Migration
             DB::statement("grant select, insert, update, delete on {$table} to {$this->role()}");
         }
 
-        DB::statement("grant select, insert, update, delete on tenants to {$this->role()}");
+        // No update, no delete. PostgreSQL runs referential integrity checks
+        // bypassing row security, so a role that can delete a tenant cascades
+        // into workspace_members and service_clients rows it cannot even read,
+        // and update would let it rewrite another tenant's name or currency.
+        // Insert stays, because onboarding creates tenants.
+        DB::statement("grant select, insert on tenants to {$this->role()}");
     }
 
     public function down(): void
     {
-        foreach ($this->scopedTables() as $table) {
+        if (DB::getDriverName() !== 'pgsql') {
+            return;
+        }
+
+        $roleExists = DB::selectOne('select 1 as ok from pg_roles where rolname = ?', [$this->role()]) !== null;
+
+        foreach ($this->scopedTables() as $name) {
+            $table = $this->identifier($name);
             DB::statement("drop policy if exists tenant_isolation on {$table}");
             DB::statement("alter table {$table} no force row level security");
             DB::statement("alter table {$table} disable row level security");
-            DB::statement("revoke all on {$table} from {$this->role()}");
+
+            if ($roleExists) {
+                DB::statement("revoke all on {$table} from {$this->role()}");
+            }
         }
 
-        DB::statement("revoke all on tenants from {$this->role()}");
+        if ($roleExists) {
+            DB::statement("revoke all on tenants from {$this->role()}");
+        }
     }
 
     /**
@@ -78,14 +96,18 @@ return new class extends Migration
     }
 
     /**
+     * Frozen on purpose: the tables that existed when this migration was
+     * written. A later scoped table gets its policy in its own migration —
+     * reading the live config here would make this migration fail the moment
+     * M1 adds one, because it runs before that table exists.
+     * tests/Contract/RowLevelSecurityTest.php is the net that catches a table
+     * whose migration forgot the policy.
+     *
      * @return list<string>
      */
     private function scopedTables(): array
     {
-        /** @var list<string> $tables */
-        $tables = Config::get('ventpay.tenancy.scoped_tables');
-
-        return $tables;
+        return ['workspace_members', 'service_clients'];
     }
 
     private function role(): string

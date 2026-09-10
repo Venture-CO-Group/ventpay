@@ -28,7 +28,10 @@ final readonly class RoleMapper
      */
     public function map(array $claims): array
     {
-        $roles = data_get($claims, "resource_access.{$this->clientKey}.roles");
+        // Plain indexing, not data_get: a client id containing a dot would
+        // make data_get walk a different path and silently return no roles.
+        $access = $claims['resource_access'] ?? null;
+        $roles = is_array($access) ? ($access[$this->clientKey]['roles'] ?? null) : null;
 
         if (! is_array($roles)) {
             return [];

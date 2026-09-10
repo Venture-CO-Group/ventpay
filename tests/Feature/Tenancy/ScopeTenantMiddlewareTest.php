@@ -39,7 +39,7 @@ beforeEach(function () {
     ]);
 });
 
-function service_token(string $tenantId, string $client = 'ventos'): string
+function scoped_service_token(string $tenantId, string $client = 'ventos'): string
 {
     return 'dev.'.base64_encode((string) json_encode([
         'aud' => 'ventpay',
@@ -50,7 +50,7 @@ function service_token(string $tenantId, string $client = 'ventos'): string
 }
 
 it('a service token tenantját kötí be', function () {
-    $this->withToken(service_token($this->alpha->id))
+    $this->withToken(scoped_service_token($this->alpha->id))
         ->getJson('/_test/tenant')
         ->assertOk()
         ->assertJson(['tenant' => $this->alpha->id]);
@@ -74,19 +74,19 @@ it('érvénytelen service token esetén 401, nem 500', function () {
 });
 
 it('idegen tenant az útvonalon 404, nem 403', function () {
-    $this->withToken(service_token($this->alpha->id))
+    $this->withToken(scoped_service_token($this->alpha->id))
         ->getJson('/_test/tenant/'.$this->beta->id)
         ->assertNotFound();
 });
 
 it('a saját tenant az útvonalon rendben', function () {
-    $this->withToken(service_token($this->alpha->id))
+    $this->withToken(scoped_service_token($this->alpha->id))
         ->getJson('/_test/tenant/'.$this->alpha->id)
         ->assertOk();
 });
 
 it('a kérés után nem marad kötött tenant', function () {
-    $this->withToken(service_token($this->alpha->id))->getJson('/_test/tenant')->assertOk();
+    $this->withToken(scoped_service_token($this->alpha->id))->getJson('/_test/tenant')->assertOk();
 
     expect(app(TenantContext::class)->has())->toBeFalse();
 });

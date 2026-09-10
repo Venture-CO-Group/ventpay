@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Tests\TestCase;
 
-uses(TestCase::class)->in('Feature', 'Contract', 'Golden');
+uses(TestCase::class)->in('Feature', 'Contract', 'Golden', 'Unit');
 
 /**
  * The seventeen ventPay modules. Adding an eighteenth is a specification change,

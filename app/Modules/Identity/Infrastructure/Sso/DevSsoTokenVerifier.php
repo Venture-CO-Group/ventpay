@@ -28,15 +28,32 @@ final class DevSsoTokenVerifier implements SsoTokenVerifier
         private readonly RoleMapper $roles,
     ) {}
 
-    public function verify(string $idToken): SsoIdentity
+    /**
+     * Allow-by-default was the mistake here: refusing only in production and
+     * only with an issuer set meant APP_ENV=prod, APP_ENV=staging or an env
+     * file that never copied VENTSSO_ISSUER all left a signature-free
+     * verifier running. It now takes a known-safe environment *and* a
+     * deliberate switch.
+     */
+    private function refuseUnlessExplicitlyEnabled(): void
     {
         $issuer = Config::get('ventpay.family.ventsso_issuer');
 
-        if ($this->app->environment('production') || (is_string($issuer) && $issuer !== '')) {
+        $allowed = $this->app->environment(['local', 'testing'])
+            && Config::get('ventpay.identity.dev_tokens') === true
+            && (! is_string($issuer) || $issuer === '');
+
+        if (! $allowed) {
             throw InvalidSsoToken::because(
-                'the development verifier cannot be used with a configured issuer — TODO ventSSO'
+                'the development verifier needs a local or testing environment and '
+                .'VENTPAY_DEV_TOKENS=true, and no configured issuer — TODO ventSSO'
             );
         }
+    }
+
+    public function verify(string $idToken): SsoIdentity
+    {
+        $this->refuseUnlessExplicitlyEnabled();
 
         if (! str_starts_with($idToken, self::PREFIX)) {
             throw InvalidSsoToken::because('unrecognised format');

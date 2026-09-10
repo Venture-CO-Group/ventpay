@@ -67,7 +67,22 @@ Az izoláció **PostgreSQL Row Level Security**, adatbázis szinten. Két DB rol
 
 A role-t a `php artisan ventpay:provision-db` hozza létre (idempotens), a policyt a migráció.
 Migrálni az owner kapcsolattal kell: `php artisan migrate --database=pgsql_owner` — az
-alkalmazás role-ja szándékosan nem tud táblát létrehozni.
+alkalmazás role-ja szándékosan nem tud táblát létrehozni. Az **owner hitelesítő adata nincs
+benne a futó konténerekben**: a Postgres a superusert minden policy alól kivonja, tehát egy
+runtime `DB::connection('pgsql_owner')` az egész izolációt megkerülné.
+
+Két dolog, ami könnyen megfog egy fejlesztőt:
+
+- **A `tenants` táblán az app role nem `update`-elhet és nem `delete`-elhet.** A referenciális
+  integritást a Postgres az RLS megkerülésével futtatja, tehát egy tenant törlése olyan sorokat
+  kaszkádolna, amiket a role el sem tud olvasni. Tenantot törölni owner kapcsolattal, tudatosan.
+- **A `FORCE ROW LEVEL SECURITY` a migrációkra is érvényes.** Egy `update workspace_members set …`
+  backfill ownerként **nulla sort** érint, csendben. Backfill csak tenantonként (`runFor`), vagy
+  `alter table … no force` + visszakapcsolás mellett — utóbbi külön review.
+- **Connection pooler:** a tenant a DB *session* változójában él. Pgbouncer `transaction`
+  pool_mode-ban a szerverkapcsolat tranzakciók között más klienshez kerül, és a változó vele
+  utazik — ez cross-tenant olvasás. `pool_mode = session` kötelező, vagy kérésenkénti
+  tranzakció `is_local = true`-val.
 A tenantot a `tenant.scope` middleware köti be, és a `set_config` révén a DB is tudja —
 így a nyers SQL is ugyanazon a határon áll meg, mint az Eloquent.
 

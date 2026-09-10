@@ -42,6 +42,7 @@ final class ServiceClient extends Model
 
     public function isRevoked(): bool
     {
-        return $this->revoked_at !== null;
+        // A revocation dated in the future has not happened yet.
+        return $this->revoked_at !== null && $this->revoked_at->isPast();
     }
 }

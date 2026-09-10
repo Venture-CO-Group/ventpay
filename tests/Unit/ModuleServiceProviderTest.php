@@ -12,7 +12,7 @@ interface FakeContract {}
 
 final class FakeImplementation implements FakeContract {}
 
-it('a kötéseket singletonként regisztrálja', function () {
+it('a kötéseket kérésre szűkítve regisztrálja', function () {
     $app = new Application;
 
     $provider = new class($app) extends ModuleServiceProvider

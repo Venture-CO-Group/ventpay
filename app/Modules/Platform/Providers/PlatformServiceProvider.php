@@ -7,6 +7,10 @@ namespace App\Modules\Platform\Providers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Tenancy\PostgresTenantContext;
 use App\Providers\ModuleServiceProvider;
+use Illuminate\Queue\Events\JobFailed;
+use Illuminate\Queue\Events\JobProcessed;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Queue;
 use RuntimeException;
 
 /**
@@ -29,6 +33,28 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         parent::boot();
 
         $this->refuseDatabaseSessions();
+        $this->releaseTenantBetweenJobs();
+    }
+
+    /**
+     * A queue worker outlives the job it runs. Without this, a job that binds
+     * a tenant leaves it bound — in this process and in the database session —
+     * and the next job, if it forgets to bind, reads and writes as the
+     * previous tenant with no error anywhere.
+     */
+    private function releaseTenantBetweenJobs(): void
+    {
+        $forget = function (): void {
+            $context = $this->app->make(TenantContext::class);
+
+            if ($context->has()) {
+                $context->forget();
+            }
+        };
+
+        Queue::looping($forget);
+        Event::listen(JobProcessed::class, $forget);
+        Event::listen(JobFailed::class, $forget);
     }
 
     /**

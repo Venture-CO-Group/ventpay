@@ -7,6 +7,7 @@ namespace App\Modules\Platform\Http\Middleware;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantResolver;
 use Closure;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -35,9 +36,16 @@ final class ScopeTenant
             abort(401, 'No tenant could be resolved for this request.');
         }
 
+        // SubstituteBindings runs before route middleware, so this parameter
+        // may already be a model. Comparing only strings made the guard a
+        // no-op on the most ordinary Laravel route there is.
         $requested = $request->route('tenant');
 
-        if (is_string($requested) && $requested !== $tenantId) {
+        if ($requested instanceof Model) {
+            $requested = $requested->getKey();
+        }
+
+        if ($requested !== null && (string) $requested !== $tenantId) {
             abort(404);
         }
 

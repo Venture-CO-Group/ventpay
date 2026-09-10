@@ -11,6 +11,7 @@ use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Str;
 
 /**
  * The service-token seam until ventSSO is wired in.
@@ -49,8 +50,8 @@ final class DevServiceTokenVerifier implements ServiceTokenVerifier
 
         $tenantId = $claims['tenant_id'] ?? null;
 
-        if (! is_string($tenantId) || $tenantId === '') {
-            throw InvalidServiceToken::because('no tenant');
+        if (! is_string($tenantId) || ! Str::isUuid($tenantId)) {
+            throw InvalidServiceToken::because('no usable tenant');
         }
 
         $client = $this->tenants->runFor(
@@ -115,13 +116,25 @@ final class DevServiceTokenVerifier implements ServiceTokenVerifier
         return $claims;
     }
 
+    /**
+     * Allow-by-default was the mistake here: refusing only in production and
+     * only with an issuer set meant APP_ENV=prod, APP_ENV=staging or an env
+     * file that never copied VENTSSO_ISSUER all left a signature-free
+     * verifier running — one that takes the tenant from an unsigned claim.
+     * It now takes a known-safe environment *and* a deliberate switch.
+     */
     private function refuseOutsideDevelopment(): void
     {
         $issuer = Config::get('ventpay.family.ventsso_issuer');
 
-        if ($this->app->environment('production') || (is_string($issuer) && $issuer !== '')) {
+        $allowed = $this->app->environment(['local', 'testing'])
+            && Config::get('ventpay.identity.dev_tokens') === true
+            && (! is_string($issuer) || $issuer === '');
+
+        if (! $allowed) {
             throw InvalidServiceToken::because(
-                'the development verifier cannot be used with a configured issuer — TODO ventSSO'
+                'the development verifier needs a local or testing environment and '
+                .'VENTPAY_DEV_TOKENS=true, and no configured issuer — TODO ventSSO'
             );
         }
     }

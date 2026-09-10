@@ -6,6 +6,7 @@ namespace App\Modules\Identity\Application;
 
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Identity\Infrastructure\Eloquent\WorkspaceMember;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Date;
 
 /**
@@ -19,10 +20,6 @@ final class ProvisionWorkspaceMember
 {
     public function __invoke(SsoIdentity $identity): WorkspaceMember
     {
-        $member = WorkspaceMember::query()
-            ->where('sso_sub', $identity->subject)
-            ->first();
-
         $attributes = [
             'email' => $identity->email,
             'name' => $identity->name,
@@ -30,12 +27,20 @@ final class ProvisionWorkspaceMember
             'last_seen_at' => Date::now(),
         ];
 
-        if ($member === null) {
-            return WorkspaceMember::create($attributes + ['sso_sub' => $identity->subject]);
+        try {
+            return WorkspaceMember::query()->updateOrCreate(
+                ['sso_sub' => $identity->subject],
+                $attributes
+            );
+        } catch (UniqueConstraintViolationException) {
+            // Two logins for the same subject can pass the existence check at
+            // the same moment. The unique index is the arbiter; the loser reads
+            // the winner's row and updates it.
+            $member = WorkspaceMember::query()->where('sso_sub', $identity->subject)->firstOrFail();
+
+            $member->fill($attributes)->save();
+
+            return $member;
         }
-
-        $member->fill($attributes)->save();
-
-        return $member->refresh();
     }
 }

@@ -32,6 +32,15 @@ final class WorkspaceMember extends Model
 
     protected $fillable = ['sso_sub', 'email', 'name', 'roles', 'last_seen_at'];
 
+    /**
+     * Personal data does not leave through a careless response()->json($member)
+     * or an Inertia prop. The API shape is an Http/Resource's decision, made
+     * deliberately, not a model's default.
+     *
+     * @var list<string>
+     */
+    protected $hidden = ['sso_sub', 'email'];
+
     /** @return array<string, string> */
     protected function casts(): array
     {

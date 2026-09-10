@@ -22,7 +22,7 @@ beforeEach(function () {
     $this->beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta GmbH', 'timezone' => 'Europe/Vienna']);
 });
 
-function identity(string $sub = 'sso-1', array $roles = ['admin']): SsoIdentity
+function provisioning_identity(string $sub = 'sso-1', array $roles = ['admin']): SsoIdentity
 {
     return new SsoIdentity(
         subject: $sub,
@@ -35,7 +35,7 @@ function identity(string $sub = 'sso-1', array $roles = ['admin']): SsoIdentity
 it('a bejelentkezés felveszi a tagot a tenantba', function () {
     $member = $this->context->runFor(
         $this->alpha->id,
-        fn (): WorkspaceMember => ($this->provision)(identity())
+        fn (): WorkspaceMember => ($this->provision)(provisioning_identity())
     );
 
     expect($member->tenant_id)->toBe($this->alpha->id)
@@ -48,7 +48,7 @@ it('a bejelentkezés felveszi a tagot a tenantba', function () {
 it('a második bejelentkezés frissít, nem duplikál', function () {
     $this->context->bind($this->alpha->id);
 
-    $first = ($this->provision)(identity());
+    $first = ($this->provision)(provisioning_identity());
 
     $updated = ($this->provision)(new SsoIdentity(
         subject: 'sso-1',
@@ -65,8 +65,8 @@ it('a második bejelentkezés frissít, nem duplikál', function () {
 });
 
 it('ugyanaz az sso_sub két tenantban két külön tag', function () {
-    $this->context->runFor($this->alpha->id, fn () => ($this->provision)(identity()));
-    $this->context->runFor($this->beta->id, fn () => ($this->provision)(identity()));
+    $this->context->runFor($this->alpha->id, fn () => ($this->provision)(provisioning_identity()));
+    $this->context->runFor($this->beta->id, fn () => ($this->provision)(provisioning_identity()));
 
     $this->context->bind($this->alpha->id);
     expect(WorkspaceMember::query()->count())->toBe(1);
@@ -77,7 +77,7 @@ it('ugyanaz az sso_sub két tenantban két külön tag', function () {
 
 it('ugyanaz az sso_sub egy tenantban csak egyszer szerepelhet', function () {
     $this->context->bind($this->alpha->id);
-    ($this->provision)(identity());
+    ($this->provision)(provisioning_identity());
 
     expect(fn () => WorkspaceMember::create([
         'sso_sub' => 'sso-1',
@@ -88,7 +88,7 @@ it('ugyanaz az sso_sub egy tenantban csak egyszer szerepelhet', function () {
 it('tenant kötés nélkül nem vesz fel tagot', function () {
     $this->context->forget();
 
-    expect(fn () => ($this->provision)(identity()))
+    expect(fn () => ($this->provision)(provisioning_identity()))
         ->toThrow(TenantContextMissing::class);
 });
 
@@ -107,4 +107,35 @@ it('a tag rekordja nem tartalmaz jelszót vagy titkot', function () {
             ->and($column)->not->toContain('token')
             ->and($column)->not->toBe('ip_address');
     }
+});
+
+it('párhuzamos bejelentkezés nem hasal el a unique kényszeren', function () {
+    $this->context->bind($this->alpha->id);
+
+    // A verseny vesztese a unique kényszerbe fut; a hívónak ez nem 500, hanem
+    // a győztes sora, frissítve.
+    WorkspaceMember::create(['sso_sub' => 'sso-race', 'email' => 'elso@alpha.test']);
+
+    $member = ($this->provision)(new SsoIdentity(
+        subject: 'sso-race',
+        email: 'masodik@alpha.test',
+        name: 'Második',
+        roles: ['support'],
+    ));
+
+    expect(WorkspaceMember::query()->where('sso_sub', 'sso-race')->count())->toBe(1)
+        ->and($member->email)->toBe('masodik@alpha.test')
+        ->and($member->roles)->toBe(['support']);
+});
+
+it('a tag rekordja nem szivárogtat azonosítót JSON-ban', function () {
+    $this->context->bind($this->alpha->id);
+
+    $member = ($this->provision)(provisioning_identity());
+
+    // Egy figyelmetlen response()->json($member) ne szállítson PII-t.
+    $serialized = $member->toArray();
+
+    expect($serialized)->not->toHaveKey('sso_sub')
+        ->and($serialized)->not->toHaveKey('email');
 });

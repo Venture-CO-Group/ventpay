@@ -30,8 +30,12 @@ services:
       DB_DATABASE: ${DB_DATABASE:-ventpay}
       DB_USERNAME: ${DB_USERNAME:-ventpay_app}
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is unset — run "make install" to generate the development secrets}
-      DB_OWNER_USERNAME: ${DB_OWNER_USERNAME:-ventpay}
-      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?DB_OWNER_PASSWORD is unset — run "make install" to generate the development secrets}
+      # No DB_OWNER_* here on purpose. The owner is this stack's superuser, and
+      # PostgreSQL exempts a superuser from every RLS policy, so a runtime
+      # container holding those credentials could read and write across every
+      # tenant through one DB::connection('pgsql_owner') call. Migrations run
+      # from the host (make init) or from a one-off container given the owner
+      # environment for that command only.
       REDIS_HOST: redis
       REDIS_PORT: 6379
       MEILISEARCH_HOST: http://meilisearch:7700
@@ -71,8 +75,12 @@ services:
       DB_DATABASE: ${DB_DATABASE:-ventpay}
       DB_USERNAME: ${DB_USERNAME:-ventpay_app}
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is unset — run "make install" to generate the development secrets}
-      DB_OWNER_USERNAME: ${DB_OWNER_USERNAME:-ventpay}
-      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?DB_OWNER_PASSWORD is unset — run "make install" to generate the development secrets}
+      # No DB_OWNER_* here on purpose. The owner is this stack's superuser, and
+      # PostgreSQL exempts a superuser from every RLS policy, so a runtime
+      # container holding those credentials could read and write across every
+      # tenant through one DB::connection('pgsql_owner') call. Migrations run
+      # from the host (make init) or from a one-off container given the owner
+      # environment for that command only.
       REDIS_HOST: redis
       REDIS_PORT: 6379
       CACHE_STORE: redis

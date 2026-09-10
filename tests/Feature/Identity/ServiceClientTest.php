@@ -7,6 +7,7 @@ use App\Modules\Identity\Domain\InvalidServiceToken;
 use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Support\Facades\DB;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
@@ -31,7 +32,7 @@ beforeEach(function () {
  *
  * @param  array<string, mixed>  $overrides
  */
-function dev_service_token(array $overrides = []): string
+function service_client_token(array $overrides = []): string
 {
     return 'dev.'.base64_encode((string) json_encode(array_merge([
         'aud' => 'ventpay',
@@ -42,7 +43,7 @@ function dev_service_token(array $overrides = []): string
 }
 
 it('érvényes token feloldja a service klienst a scope-jaival', function () {
-    $identity = $this->verifier->verify(dev_service_token(['tenant_id' => $this->alpha->id]));
+    $identity = $this->verifier->verify(service_client_token(['tenant_id' => $this->alpha->id]));
 
     expect($identity->clientId)->toBe('ventos')
         ->and($identity->tenantId)->toBe($this->alpha->id)
@@ -51,7 +52,7 @@ it('érvényes token feloldja a service klienst a scope-jaival', function () {
 });
 
 it('a nem adott scope-ot elutasítja', function () {
-    $identity = $this->verifier->verify(dev_service_token(['tenant_id' => $this->alpha->id]));
+    $identity = $this->verifier->verify(service_client_token(['tenant_id' => $this->alpha->id]));
 
     expect($identity->allows('payments.write'))->toBeFalse()
         ->and($identity->allows('reporting'))->toBeFalse()
@@ -60,7 +61,7 @@ it('a nem adott scope-ot elutasítja', function () {
 
 it('a tokenben kért scope nem lehet több, mint amit a kliens kapott', function () {
     // A token kérhet többet; a kliensre rögzített halmaz a plafon.
-    $identity = $this->verifier->verify(dev_service_token([
+    $identity = $this->verifier->verify(service_client_token([
         'tenant_id' => $this->alpha->id,
         'scope' => 'reporting.read payments.write',
     ]));
@@ -71,14 +72,14 @@ it('a tokenben kért scope nem lehet több, mint amit a kliens kapott', function
 });
 
 it('idegen audience esetén elutasít', function () {
-    expect(fn () => $this->verifier->verify(dev_service_token([
+    expect(fn () => $this->verifier->verify(service_client_token([
         'tenant_id' => $this->alpha->id,
         'aud' => 'ventmail',
     ])))->toThrow(InvalidServiceToken::class);
 });
 
 it('ismeretlen kliens esetén elutasít', function () {
-    expect(fn () => $this->verifier->verify(dev_service_token([
+    expect(fn () => $this->verifier->verify(service_client_token([
         'tenant_id' => $this->alpha->id,
         'azp' => 'idegen',
     ])))->toThrow(InvalidServiceToken::class);
@@ -87,12 +88,12 @@ it('ismeretlen kliens esetén elutasít', function () {
 it('visszavont kliens esetén elutasít', function () {
     $this->context->runFor($this->alpha->id, fn () => $this->client->update(['revoked_at' => now()]));
 
-    expect(fn () => $this->verifier->verify(dev_service_token(['tenant_id' => $this->alpha->id])))
+    expect(fn () => $this->verifier->verify(service_client_token(['tenant_id' => $this->alpha->id])))
         ->toThrow(InvalidServiceToken::class);
 });
 
 it('tenant nélküli token esetén elutasít', function () {
-    expect(fn () => $this->verifier->verify(dev_service_token()))
+    expect(fn () => $this->verifier->verify(service_client_token()))
         ->toThrow(InvalidServiceToken::class);
 });
 
@@ -105,9 +106,20 @@ it('értelmezhetetlen token esetén elutasít', function (string $token) {
     'not json' => 'dev.'.'bm90IGpzb24=',
 ]);
 
-it('a kliens rekordja nem tárol titkot', function () {
-    expect(array_keys($this->client->getAttributes()))
-        ->not->toContain('secret')
-        ->not->toContain('client_secret')
-        ->not->toContain('password');
+it('a kliens táblája nem tárol titkot', function () {
+    // A sémát kérdezzük, nem a modell memóriabeli attribútumait: az utóbbi
+    // akkor is zöld marad, ha holnap valaki client_secret oszlopot ad hozzá.
+    $columns = array_map(
+        fn (object $c): string => (string) $c->column_name,
+        DB::select(
+            "select column_name from information_schema.columns
+             where table_schema = 'public' and table_name = 'service_clients'"
+        )
+    );
+
+    foreach ($columns as $column) {
+        expect($column)->not->toContain('secret')
+            ->and($column)->not->toContain('password')
+            ->and($column)->not->toContain('token');
+    }
 });

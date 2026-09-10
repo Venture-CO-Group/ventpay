@@ -40,9 +40,29 @@ Mergelve: `d3face7`. 141 teszt, öt zöld CI job.
 - [x] PKCE (RFC 7636) authorizációs kérés: a verifier soha nem kerül URL-be
 - [x] CI zöld a PR #2-n mind a hat checkkel (GitGuardian is)
 - [x] fedettség 92,7% (kapu 85%)
+- [x] a két review blokkolói javítva (lásd alább)
 - [ ] ventSSO valódi bekötése (OIDC token-csere, JWKS) — `TODO ventSSO`, a tulajdonos később adja
 
-Tesztek: 223.
+### Amit a két review megfogott, és ami javítva van
+
+| Találat | Javítás |
+|---|---|
+| `alter default privileges` minden jövőbeli táblára DML-t adott az app role-nak — a „policy nélküli tábla nem látszik" alapállítás fordítva | a default privilege visszavonva, a grant táblánként explicit; contract teszt a `pg_default_acl`-re |
+| a `tenants` táblán `update`/`delete` — a kaszkád az RLS-t megkerülve töröl olyan sorokat, amiket a role el sem tud olvasni | `select, insert` maradt, teszt `has_table_privilege`-dzsel |
+| a DB-jelszó beinterpolálva az SQL-be, és a hibaüzenet kiírta | a DDL szerveroldalon `format(%I, %L)`-lel, a jelszó kötött paraméter, a catch csak SQLSTATE-et ír |
+| az IDOR-őr no-op volt route-model bindingnél | a bekötött modell kulcsát hasonlítja, nem csak stringet |
+| a PKCE teszt tautológia volt | RFC 7636 B. függelék KAT-vektor |
+| aláírás nélküli `tenant_id` claim → 500 SQL-lel | UUID-ellenőrzés a verifierben és a `bind()`-ban, 401 |
+| a migráció élő configból olvasta a tábla­listát → az M1 első scoped táblája megdöntötte volna a `migrate:refresh`-t | a lista befagyasztva, a contract teszt a háló |
+| a tesztadatbázis nevét nem védte semmi → `docker compose exec app pest` letörölhette a fejlesztői adatbázist | a séma-frissítés csak `_test` végű névre fut |
+| a dev token-verifier allow-by-default volt | `local`/`testing` **és** `VENTPAY_DEV_TOKENS=true` **és** nincs issuer |
+| singleton kontextus + worker → a tenant átszivárgott a következő jobra | `scoped` kötés, `Queue::looping` és `JobProcessed`/`JobFailed` elengedés, teszt |
+| a contract teszt a konfigurált role nevét auditálta, nem a valóban csatlakozót | `current_user`-re kérdez, és a replikációt meg a role-tagságot is nézi |
+| tagfelvétel find-then-create → párhuzamos bejelentkezésen 500 | `updateOrCreate` + unique-violation kezelés, teszt |
+| PII szivárgás egy `response()->json($member)`-en | `$hidden` az `sso_sub`-ra és az e-mailre, teszt |
+| az owner (superuser) hitelesítő adata ott volt a futó konténerekben | kivéve; a migráció a hostról vagy egy egyszeri konténerből fut |
+
+Tesztek: 239.
 
 ### Régi M0.1 állapot
 
@@ -80,6 +100,9 @@ Fedettség: 95,6% (kapu 85%). Tesztek: 139.
 |---|---|
 | `pestphp/pest-plugin-phpstan` felvétele | nélküle a `tests/` nem elemezhető Larastannal (a Pest `$this` kötése futásidejű), így a `phpstan.neon` szándékosan kihagyja |
 | `laravel/sail` maradjon-e a require-dev-ben | saját `docker-compose.yml` van; a Sail a magáét publikálja, ütközési felület |
+| ventSSO bekötése: JWKS-hez JWT könyvtár kell (`firebase/php-jwt` vagy hasonló) — függőség, tehát tulajdonosi döntés |
+| a `workspace_members` személyes adatának megőrzési szabálya és törlési útja (GDPR): propagálódik-e a ventSSO fióktörlés |
+| tenant-kötés ≠ jogosultság: a szerepkör/scope kikényszerítése az első `/v1` route-tal jön (M1) |
 | GitGuardian történeti találatok lezárása | a dev Postgres-jelszó (`ventpay`) benne van a `4c556d1` commitban, ami **már az alapágon van** — ág-átírás nem oldja meg. Vagy dashboardon lezárni (eldobható konténer jelszava, éles soha nem volt), vagy az alapág történetét tisztítani. |
 
 ## Az M0 fázis Definition of Done-ja

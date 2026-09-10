@@ -8,6 +8,8 @@ use App\Modules\Platform\Domain\Tenancy\TenantContextMissing;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
+use Illuminate\Queue\Events\JobProcessed;
+use Illuminate\Queue\Jobs\Job;
 use Illuminate\Support\Facades\DB;
 use Tests\Concerns\RefreshesSchema;
 
@@ -150,4 +152,44 @@ it('a tenants tábla minden tenantot lát — nem tenant-scoped', function () {
     $this->context->bind($this->alpha->id);
 
     expect(Tenant::query()->count())->toBe(2);
+});
+
+it('a nem UUID tenant azonosítót nem köti be', function (string $value) {
+    expect(fn () => $this->context->bind($value))->toThrow(InvalidArgumentException::class);
+})->with([
+    'word' => 'not-a-uuid',
+    'sql' => "' or 1=1 --",
+    'empty' => '',
+    'truncated uuid' => '01a08cc7-db6e-71ff-8f8a',
+]);
+
+it('a jobok között elengedi a tenantot', function () {
+    // Egy worker túléli a jobot, amit futtat. Kötés után a következő job — ha
+    // elfelejt kötni — az előző tenantjaként olvasna és írna, hiba nélkül.
+    $this->context->bind($this->alpha->id);
+
+    event(new JobProcessed('redis', new class extends Job implements Illuminate\Contracts\Queue\Job
+    {
+        public function __construct()
+        {
+            $this->connectionName = 'redis';
+        }
+
+        public function getJobId(): string
+        {
+            return 'probe';
+        }
+
+        public function getRawBody(): string
+        {
+            return '{}';
+        }
+
+        public function attempts(): int
+        {
+            return 1;
+        }
+    }));
+
+    expect($this->context->has())->toBeFalse();
 });

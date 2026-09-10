@@ -4,6 +4,23 @@ declare(strict_types=1);
 
 use App\Modules\Identity\Domain\Oidc\AuthorizationRequest;
 
+it('az RFC 7636 B. függelék vektorát adja (KAT)', function () {
+    // A known answer, not the implementation's own expression rearranged: a
+    // tautological test stays green when both sides are wrong the same way
+    // (hex instead of raw bytes, plain base64, padding left on).
+    expect(AuthorizationRequest::challengeFor('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'))
+        ->toBe('E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM');
+});
+
+it('a kódkihívás base64url, padding nélkül', function () {
+    $challenge = AuthorizationRequest::challengeFor('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk');
+
+    expect($challenge)->toMatch('/^[A-Za-z0-9\-_]{43}$/')
+        ->and($challenge)->not->toContain('=')
+        ->and($challenge)->not->toContain('+')
+        ->and($challenge)->not->toContain('/');
+});
+
 it('S256 kódkihívást számol a verifierből', function () {
     $request = AuthorizationRequest::create(
         issuer: 'https://sso.ventpay.test',
