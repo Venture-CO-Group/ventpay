@@ -34,7 +34,10 @@
 - [x] a teljes tesztkészlet zöld **`.env` nélkül is** (a CI quality job így fut)
 - [x] `venture-reviewer`, `venture-contract-guard`, `venture-security` lefutott,
       a blokkoló találatok javítva
-- [ ] CI zöld a PR-on (fut)
+- [x] CI zöld a PR-on: quality (pint + larastan 6 + pest + fedettség),
+      migrációk Postgres 17-en, teljes készlet nulla hitelesítő adattal,
+      titok-szkenner, image build — mind zöld
+- [ ] GitGuardian: a **fa tiszta**, a check a PR 12 commitjának *történetére* jelez
 
 Fedettség: 95,6% (kapu 85%). Tesztek: 139.
 
@@ -46,6 +49,8 @@ Fedettség: 95,6% (kapu 85%). Tesztek: 139.
 | `pestphp/pest-plugin-phpstan` felvétele | nélküle a `tests/` nem elemezhető Larastannal (a Pest `$this` kötése futásidejű), így a `phpstan.neon` szándékosan kihagyja |
 | `laravel/sail` maradjon-e a require-dev-ben | saját `docker-compose.yml` van; a Sail a magáét publikálja, ütközési felület |
 | `aikido` + `nightvision` szkennerek | nincsenek telepítve, a CLAUDE.md 9. kapu ezen része nem futott |
+| GitGuardian történeti találatok lezárása | a dev Postgres-jelszó (`ventpay`) benne van a `4c556d1` commitban, ami **már az alapágon van** — ág-átírás nem oldja meg. Vagy dashboardon lezárni (eldobható konténer jelszava, éles soha nem volt), vagy az alapág történetét tisztítani. |
+| `coderabbit` review | nem futott, nincs telepítve |
 
 ## Az M0 fázis Definition of Done-ja
 
