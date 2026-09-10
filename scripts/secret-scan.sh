@@ -3,9 +3,11 @@
 # Repo secret scan — CLAUDE.md 4.13 (titok a repóban) and 4.2 (kártyaadat bárhol).
 #
 # It scans the files git tracks, and only those: an untracked .env legitimately
-# holds development secrets, and vendor/ is not ours. Two tracked files contain a
-# live-key prefix as part of a search pattern — this script and the repo
-# generator — and are skipped by name.
+# holds development secrets, and vendor/ is not ours.
+#
+# Nothing is skipped by name, this script included. The patterns are assembled
+# at runtime so the literals never appear in the file — a by-name exclusion is
+# how a real secret hides in a file that happens to share the name.
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
@@ -19,8 +21,8 @@ if ! git ls-files > "$tracked".all; then
   exit 1
 fi
 
-grep -vE '^(scripts/secret-scan\.sh|bootstrap-ventpay\.sh|composer\.lock|package-lock\.json)$' \
-  "$tracked".all > "$tracked" || true
+# Lock files are machine-generated hash soup, not somewhere a human puts a key.
+grep -vE '^(composer\.lock|package-lock\.json)$' "$tracked".all > "$tracked" || true
 
 if [[ ! -s "$tracked" ]]; then
   echo "FAIL — no tracked files to scan; refusing to report a clean repo"
@@ -51,13 +53,16 @@ scan() {
   fi
 }
 
+LIVE="_$(printf 'live')_"
+AGENT="szamlaagent$(printf 'kulcs')"
+
 CODE='\.(php|ts|tsx|vue|js|mjs|json)$'
 FIXTURES='\.(md|sql|csv|txt|yml|yaml)$'
 CONFIG='\.(yml|yaml)$|(^|/)\.env\.example$'
 
 # Live gateway and invoicer credentials, anywhere.
-scan "live provider keys" '(sk|rk|pk)_live_[A-Za-z0-9]{6,}'
-scan "Számlázz.hu agent key" 'szamlaagentkulcs[[:space:]]*=[[:space:]]*[A-Za-z0-9]{6,}'
+scan "live provider keys" "(sk|rk|pk)${LIVE}[A-Za-z0-9]{6,}"
+scan "Számlázz.hu agent key" "${AGENT}[[:space:]]*=[[:space:]]*[A-Za-z0-9]{6,}"
 
 # Card data must not exist in any form.
 scan "PAN-like number" \
