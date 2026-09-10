@@ -1,0 +1,172 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Platform\Domain\Audit\AuditActor;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Tenancy\TenantContextMissing;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+beforeEach(function () {
+    $this->context = app(TenantContext::class);
+    $this->audit = app(AuditLog::class);
+
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id);
+});
+
+it('rögzíti, hogy ki, mit, mivel csinált', function () {
+    $this->audit->record(
+        action: 'subscription.canceled',
+        resourceType: 'subscription',
+        resourceId: 'sub_1',
+        actor: AuditActor::member('sso-1', 'HU'),
+        changes: ['status' => ['active', 'canceled']],
+    );
+
+    /** @var object{action: string, resource_type: string, resource_id: string, actor_type: string, actor_id: string, actor_country: string, changes: string, trace_id: string} $row */
+    $row = DB::table('audit_logs')->first();
+
+    expect($row->action)->toBe('subscription.canceled')
+        ->and($row->resource_type)->toBe('subscription')
+        ->and($row->resource_id)->toBe('sub_1')
+        ->and($row->actor_type)->toBe('member')
+        ->and($row->actor_id)->toBe('sso-1')
+        ->and($row->actor_country)->toBe('HU')
+        ->and($row->trace_id)->not->toBeNull()
+        ->and(json_decode((string) $row->changes, true))->toBe(['status' => ['active', 'canceled']]);
+});
+
+it('az előtte-utána diffet tárolja, nem a teljes rekordot', function () {
+    $this->audit->recordChange(
+        action: 'plan.updated',
+        resourceType: 'plan',
+        resourceId: 'plan_1',
+        actor: AuditActor::system(),
+        before: ['name' => 'Régi', 'interval' => 'month', 'active' => true],
+        after: ['name' => 'Új', 'interval' => 'month', 'active' => true],
+    );
+
+    /** @var object{changes: string} $row */
+    $row = DB::table('audit_logs')->first();
+
+    // Csak ami változott: a diff olvasható, a teljes rekord kétszer nem.
+    expect(json_decode((string) $row->changes, true))->toBe(['name' => ['Régi', 'Új']]);
+});
+
+it('a tenantot a kontextus adja, nem a hívó', function () {
+    $this->audit->record('customer.created', 'customer', 'cus_1', AuditActor::system());
+
+    expect(DB::table('audit_logs')->value('tenant_id'))->toBe($this->tenant->id);
+});
+
+it('tenant kötés nélkül nem ír auditsort', function () {
+    $this->context->forget();
+
+    expect(fn () => $this->audit->record('customer.created', 'customer', 'cus_1', AuditActor::system()))
+        ->toThrow(TenantContextMissing::class);
+});
+
+it('az auditsor nem módosítható — a DB fogja, nem az alkalmazás', function () {
+    $this->audit->record('customer.created', 'customer', 'cus_1', AuditActor::system());
+
+    expect(fn () => DB::update('update audit_logs set action = ?', ['hamisítva']))
+        ->toThrow(QueryException::class);
+});
+
+it('az auditsor nem törölhető', function () {
+    $this->audit->record('customer.created', 'customer', 'cus_1', AuditActor::system());
+
+    expect(fn () => DB::delete('delete from audit_logs'))->toThrow(QueryException::class);
+});
+
+it('az append-only a grantben él, nem triggerben', function () {
+    foreach (['update', 'delete', 'truncate'] as $privilege) {
+        /** @var object{granted: bool} $result */
+        $result = DB::selectOne(
+            'select has_table_privilege(current_user, ?, ?) as granted',
+            ['audit_logs', $privilege]
+        );
+
+        expect($result->granted)->toBeFalse("Az audit_logs táblán {$privilege} jog van");
+    }
+
+    foreach (['select', 'insert'] as $privilege) {
+        /** @var object{granted: bool} $result */
+        $result = DB::selectOne(
+            'select has_table_privilege(current_user, ?, ?) as granted',
+            ['audit_logs', $privilege]
+        );
+
+        expect($result->granted)->toBeTrue();
+    }
+});
+
+it('nem tárol nyers IP-t, csak országkódot', function () {
+    $columns = array_map(
+        fn (object $c): string => (string) $c->column_name,
+        DB::select(
+            "select column_name from information_schema.columns
+             where table_schema = 'public' and table_name = 'audit_logs'"
+        )
+    );
+
+    expect($columns)->toContain('actor_country')
+        ->and($columns)->not->toContain('ip_address')
+        ->and($columns)->not->toContain('ip');
+});
+
+it('egy kérésen belül minden auditsor ugyanazt a trace_id-t viseli', function () {
+    $this->audit->record('a.happened', 'thing', '1', AuditActor::system());
+    $this->audit->record('b.happened', 'thing', '2', AuditActor::system());
+
+    $traceIds = DB::table('audit_logs')->pluck('trace_id')->unique();
+
+    expect($traceIds)->toHaveCount(1);
+});
+
+it('a szolgáltató-kliens is azonosítható aktor', function () {
+    $this->audit->record('report.read', 'report', 'mrr', AuditActor::serviceClient('ventos'));
+
+    /** @var object{actor_type: string, actor_id: string} $row */
+    $row = DB::table('audit_logs')->first();
+
+    expect($row->actor_type)->toBe('service_client')
+        ->and($row->actor_id)->toBe('ventos');
+});
+
+it('változás nélküli írásra nem ír sort', function () {
+    $this->audit->recordChange(
+        action: 'plan.updated',
+        resourceType: 'plan',
+        resourceId: 'plan_1',
+        actor: AuditActor::system(),
+        before: ['name' => 'Ugyanaz'],
+        after: ['name' => 'Ugyanaz'],
+    );
+
+    // Egy „semmi nem változott" sor csak zajt tesz az auditba.
+    expect(DB::table('audit_logs')->count())->toBe(0);
+});
+
+it('az eltávolított mezőt is diffként rögzíti', function () {
+    $this->audit->recordChange(
+        action: 'plan.updated',
+        resourceType: 'plan',
+        resourceId: 'plan_1',
+        actor: AuditActor::system(),
+        before: ['name' => 'Terv', 'trial_days' => 14],
+        after: ['name' => 'Terv'],
+    );
+
+    /** @var object{changes: string} $row */
+    $row = DB::table('audit_logs')->first();
+
+    expect(json_decode((string) $row->changes, true))->toBe(['trial_days' => [14, null]]);
+});

@@ -23,6 +23,9 @@ return [
         'scoped_tables' => [
             'workspace_members',
             'service_clients',
+            'idempotency_keys',
+            'audit_logs',
+            'outbox_events',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',

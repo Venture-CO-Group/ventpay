@@ -2,10 +2,14 @@
 
 declare(strict_types=1);
 
+use App\Modules\Platform\Http\Middleware\RequireIdempotencyKey;
 use App\Modules\Platform\Http\Middleware\ScopeTenant;
+use App\Modules\Platform\Http\Problem\Problem;
+use App\Modules\Platform\Http\Problem\ProblemRenderer;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Request;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -17,8 +21,15 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             // Binds the caller's tenant, and tells PostgreSQL, for one request.
             'tenant.scope' => ScopeTenant::class,
+            // Every state-changing request carries a key, and a repeat gets the
+            // first answer instead of a second charge.
+            'idempotency' => RequireIdempotencyKey::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        //
+        // One error shape for the whole API: RFC 7807, with the trace id that
+        // the logs and the audit rows carry.
+        $exceptions->render(fn (Throwable $e, Request $request) => ProblemRenderer::render($e, $request));
+
+        $exceptions->context(fn (): array => ['trace_id' => Problem::traceId()]);
     })->create();

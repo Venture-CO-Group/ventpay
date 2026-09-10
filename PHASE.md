@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 — Alap
-**Aktuális packet:** M0.3 — Money kernel (`feat/m0-money`, PR)
+**Aktuális packet:** M0.4 — Idempotencia, audit, outbox (`feat/m0-kernel`, PR)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,26 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M0.4 packet állapota
+
+Ág: `feat/m0-kernel`
+
+- [x] `Idempotency-Key` nélkül **400**, RFC 7807 alakban; a GET nem kér kulcsot
+- [x] ugyanaz a kulcs kétszer: a válasz **bitre azonos**, `Idempotent-Replay: true` fejléccel
+- [x] a kezelő egyszer fut le, akárhányszor jön a kérés
+- [x] eltérő body ugyanazzal a kulccsal **422**, nem néma felülírás
+- [x] folyamatban lévő művelet **409**; a verseny a DB-n dől el, a tranzakció mérgezése nélkül
+- [x] lejárt kulcs újrahasználható, a sor helyben íródik felül (nincs DELETE jog)
+- [x] 5xx-et nem rögzít: a hívó újrapróbálhat
+- [x] audit: aktor (típus, azonosító, **országkód**, nem IP), erőforrás, előtte-utána diff, trace_id
+- [x] az append-only a **grantben** él: `update`/`delete`/`truncate` DB-hiba
+- [x] outbox: az esemény és az állapotváltozás egy tranzakcióban; rollback mindkettőt visszagörgeti
+- [x] a relay idempotens (kétszer futtatva egyszer küld), sorrendtartó (szekvencia), tenantonként
+- [x] RFC 7807 hibaformázó `trace_id`-vel, egy helyen
+- [x] cursor-lapozás; szerződéses teszt tiltja az offsetet és a közvetlen dispatchet
+
+Tesztek: 419.
 
 ## M0.3 packet állapota
 
