@@ -17,6 +17,19 @@ teljesen működik nélkülük; ezek az élesítés feltételei.
 | 8 | **Visszatérítési politika** — mikor sztornó, mikor helyesbítő, ki hagyja jóvá | M3 élesítés | ⬜ |
 | 9 | **PCI SAQ-A önértékelés** kitöltése és évenkénti megújítása | v1 launch | ⬜ |
 
+## Tulajdonosi döntések — naplózva
+
+A review-kapukat a tulajdonos nyitja és zárja, nem a runner. Ami eddig eldőlt:
+
+| Dátum | Döntés | Hol érvényes |
+|---|---|---|
+| 2026-09-10 | **Auto-merge engedélyezve** zöld CI mellett, squash-mergével. Közvetlen push az alapágra továbbra is tilos. | `CLAUDE.md` 9., `.claude/rules/venture-platform.md` |
+| 2026-09-10 | **`aikido` és `nightvision` kivezetve** a kapuk közül — automata biztonsági szkenner így nem marad a sorban, a security review kézi. | `CLAUDE.md` 9., fejlesztési terv 0.5 és B melléklet |
+| 2026-09-10 | **`coderabbit` a review-kapu**, minden PR-on és `make review`-val. | `.coderabbit.yaml` |
+| 2026-09-10 | **composer platform-pin PHP 8.3-ra**, hat Symfony komponens 8.1 → 7.4 LTS. | `composer.json`, `composer.lock` |
+
+Nyitott döntések a `PHASE.md` végén.
+
 ## Hosszú átfutású folyamatok — M0 alatt indítandók
 
 Ezek hetekbe kerülnek, és nem a kód blokkolja őket. **Az M0 első napján indítsd.**
