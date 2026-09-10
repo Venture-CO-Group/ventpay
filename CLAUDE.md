@@ -75,8 +75,10 @@ Fedettség: ≥ 85%, a `Ledger`/`Payments`/`Tax`/`Invoicing`/`Metering` modulokb
 
 ## 9. Review
 
-`make check` → coderabbit → aikido + nightvision → pénzügyi logikánál pr-review-toolkit
-+ **második biztonsági reviewer**. PR-only, **auto-merge soha**.
+`make check` → coderabbit → pénzügyi logikánál pr-review-toolkit + **második biztonsági
+reviewer**. PR-only. **Auto-merge engedélyezve** (tulajdonosi döntés, 2026-09-10):
+zöld CI mellett a packet PR-ja squash-mergelhető. Közvetlen push az alapágra továbbra
+is tilos. Az `aikido` és a `nightvision` kivezetve (2026-09-10).
 
 ## 10. Agentek
 

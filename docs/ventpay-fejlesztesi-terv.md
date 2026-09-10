@@ -22,12 +22,13 @@ git switch -c feat/mN-<nev>
   → Claude PLAN-t ír → átolvasod → jóváhagyod vagy korrigálsz
   → kis lépésekben implementálás
   → make check
-  → ha zöld: coderabbit review + aikido + nightvision
+  → ha zöld: coderabbit review
   → pénzügyi logika esetén: pr-review-toolkit + 2. biztonsági reviewer
   → ha tiszta: commit descriptive message + push, PR nyitás
 ```
 
-Metodológia: **Superpowers**, kizárólag. PR-only, auto-merge soha.
+Metodológia: **Superpowers**, kizárólag. PR-only. Auto-merge engedélyezve
+(tulajdonosi döntés, 2026-09-10): zöld CI mellett a packet PR-ja squash-mergelhető.
 
 ### 0.2 Amit a venture-kit ad, és amit nem
 
@@ -78,7 +79,6 @@ Négy blokk, mindig:
 | Gate | Mikor |
 |---|---|
 | **coderabbit** | minden PR |
-| **aikido + nightvision** | minden PR, ami publikus endpointot vagy titkot érint |
 | **pr-review-toolkit + 2. biztonsági reviewer** | `Ledger`, `Payments`, `Tax`, `Invoicing`, `Tokens` |
 | **Playwright** | checkout flow, admin flow, dunning flow |
 | **aranyminta (golden ledger) fixture** | minden ledger-leképzés változás |
@@ -957,7 +957,6 @@ TILOS:
 - [ ] CI minden jobja zöld, a titok-szkenner is
 - [ ] a Playwright flow tesztek zöldek
 - [ ] coderabbit tiszta
-- [ ] aikido + nightvision tiszta
 - [ ] pr-review-toolkit + 2. biztonsági reviewer, ha `Ledger`/`Payments`/`Tax`/`Invoicing`/`Tokens` érintett
 - [ ] az aranyminta-fixture-ök zöldek, és nem módosultak indoklás nélkül
 - [ ] a spec, a `CLAUDE.md` és ez a terv frissítve, ha a valóság elmozdult
@@ -999,4 +998,4 @@ esetén PR-t nyit. **Auto-merge soha.** Az M0 lezáratlansága esetén a `--trac
 elutasítja, és csak az M0 packeteket engedi.
 
 Amit soha nem csinál: éles kapcsolót billent, `HUMAN-QUEUE.md` tételt lezár, aranyminta-fixture-t
-módosít, `main`-re push-ol.
+módosít, közvetlenül az alapágra push-ol.
