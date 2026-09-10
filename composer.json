@@ -46,7 +46,7 @@
         "setup": [
             "composer install",
             "@php artisan ventpay:install",
-            "@php artisan migrate --force",
+            "@php artisan migrate --force --database=pgsql_owner",
             "npm install",
             "npm run build"
         ],

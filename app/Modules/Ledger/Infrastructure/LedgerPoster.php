@@ -170,6 +170,10 @@ final class LedgerPoster implements Ledger
                 'occurred_at' => $draft->occurredAt ?? $now,
                 'description' => $draft->description,
                 'currency' => $draft->currency->code,
+                // What the entry claims to contain; the deferred check holds
+                // the lines to it, in this transaction and in every later one.
+                'line_count' => count($draft->lines),
+                'total_minor' => $draft->debitTotal()->amountMinor,
                 'reverses_entry_id' => $reverses,
                 'manual' => $manual,
                 'created_by' => $createdBy,
@@ -201,28 +205,36 @@ final class LedgerPoster implements Ledger
             // deferred check remains the backstop for anything that bypasses
             // this class.
             $connection = $this->database->connection();
-            $connection->statement('set constraints all immediate');
+            // By name, not `all`: an outer transaction may have set some other
+            // constraint immediate on purpose, and `all` would silently take
+            // that back for the rest of it.
+            $constraints = 'journal_entries_balanced, journal_lines_balanced';
+            $connection->statement("set constraints {$constraints} immediate");
             // And back to deferred: IMMEDIATE stays in force for the rest of
             // the transaction, so leaving it on would make the *next* entry's
             // header row fail its balance check before its lines exist.
-            $connection->statement('set constraints all deferred');
+            $connection->statement("set constraints {$constraints} deferred");
+
+            // Inside the transaction: a committed journal entry with no audit
+            // row is exactly the state that cannot be reconstructed later, and
+            // there is no reason for the two to be able to disagree — same
+            // database, same connection.
+            $this->audit->record(
+                action: $reverses === null ? 'journal_entry.posted' : 'journal_entry.reversed',
+                resourceType: 'journal_entry',
+                resourceId: $entryId,
+                actor: $manual ? AuditActor::member($createdBy) : AuditActor::system(),
+                changes: [
+                    'description' => $draft->description,
+                    'currency' => $draft->currency->code,
+                    'debit_total_minor' => $draft->debitTotal()->amountMinor,
+                    'reverses_entry_id' => $reverses,
+                    'approved_by' => $approvedBy,
+                ],
+            );
 
             return (int) $this->entries()->where('id', $entryId)->value('sequence');
         });
-
-        $this->audit->record(
-            action: $reverses === null ? 'journal_entry.posted' : 'journal_entry.reversed',
-            resourceType: 'journal_entry',
-            resourceId: $entryId,
-            actor: $manual ? AuditActor::member($createdBy) : AuditActor::system(),
-            changes: [
-                'description' => $draft->description,
-                'currency' => $draft->currency->code,
-                'debit_total_minor' => $draft->debitTotal()->amountMinor,
-                'reverses_entry_id' => $reverses,
-                'approved_by' => $approvedBy,
-            ],
-        );
 
         return new PostedEntry($entryId, $sequence, $reverses);
     }

@@ -50,10 +50,15 @@ akkor is igazat ad, ha a snapshot még nem épült fel.
 ## Következmények
 
 - Szerződéses teszt: **egyetlen olvasható matview sem** lehet az app role számára, és minden
-  `tenant_id` oszlopú, olvasható nézetnek a session-változóra kell szűrnie. Mindkettő
-  telepített sértéssel bizonyítva.
+  olyan olvasható nézetnek, ami *bármilyen láncon* scoped táblából származik, a
+  session-változóra kell szűrnie. A fedés a függőségi láncot járja be (`pg_depend`/`pg_rewrite`),
+  nem a `tenant_id` oszlopnevet: egy tenantok fölött összegző riportnézet oszlopnév nélkül is
+  szivárogtat.
 - Szerződéses teszt: egyetlen permissive policy sem adhat az app role-nak szűrés nélküli
   hozzáférést egy scoped táblához (`using (true)` VAGY-ként adódna a `tenant_isolation` mellé).
+- Mindhárom őr **negatív kontrollal** fut: a teszt maga hozza létre a sértést (olvasható matview,
+  szűretlen nézet, nyitott policy), elvárja a bukást, majd eldobja. Egy őr, ami sosem mondott
+  nemet, nem őr — egy elgépelt `relkind` csendben, üres listával lenne zöld.
 - A `CONCURRENTLY` frissítéshez unique index kell a snapshoton; ezért a
   `(tenant_id, account_code, currency)` hármas egyedi. Blokkoló frissítés csak opcióból.
 - A `CONCURRENTLY` nem futhat tranzakcióban, és várakozik a nézeten lévő olvasási zárakra. Ezért
@@ -61,3 +66,12 @@ akkor is igazat ad, ha a snapshot még nem épült fel.
   (`Tests\Concerns\CommitsToDatabase`).
 - Az M4 ledger-leképzés ugyanezt a snapshotot használhatja; a leképzés maga továbbra is a
   `LedgerPoster`-en megy át.
+
+## Amit ez a döntés nem fed le
+
+Dev és CI környezetben az owner (`ventpay`) **superuser és BYPASSRLS**, tehát a frissítés mindig
+az „RLS rám nem vonatkozik" ágon megy át, és a `ledger_snapshot_refresh` policy ága — vagyis épp
+az a helyzet, amiért ez a policy létezik — **futásidőben nincs tesztelve**. A parancs
+`row_security_active('journal_lines')`-t kérdez, tehát a viselkedés helyes lesz, de az éles
+role-topológiát telepítéskor ellenőrizni kell: ki futtatja a migrációt, ki a frissítést, és
+superuser-e ott az owner. `HUMAN-QUEUE.md` hordozza.

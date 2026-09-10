@@ -99,73 +99,141 @@ it('nincs tenant_id oszlopú tábla a scoped listán kívül', function () {
     expect(array_values(array_diff($withTenantId, scoped_tables())))->toBe([]);
 });
 
-it('materializált nézetet az app role nem olvashat', function () {
-    // A PostgreSQL a materializált nézetre **nem** alkalmaz row level
-    // security-t. Egy olvasható matview ezért minden tenant adatát kiadja,
-    // akármilyen policy van a mögötte lévő táblán.
-    $readable = [];
-
-    $views = DB::select(
+/**
+ * Materialized views the application role can read.
+ *
+ * PostgreSQL applies no row level security to a materialized view: a readable
+ * one hands out every tenant's rows, whatever policy guards the table behind
+ * it.
+ *
+ * @return list<string>
+ */
+function app_readable_matviews(): array
+{
+    $rows = DB::select(
         "select c.relname as name
            from pg_class c join pg_namespace n on n.oid = c.relnamespace
-          where n.nspname = 'public' and c.relkind = 'm'"
+          where n.nspname = 'public' and c.relkind = 'm'
+            and has_table_privilege(?, c.oid, 'select')",
+        [config('ventpay.tenancy.app_role')]
     );
 
-    foreach ($views as $view) {
-        /** @var object{granted: bool} $granted */
-        $granted = DB::selectOne(
-            'select has_table_privilege(?, ?, ?) as granted',
-            [config('ventpay.tenancy.app_role'), (string) $view->name, 'select']
-        );
+    return array_map(fn (object $row): string => (string) $row->name, $rows);
+}
 
-        if ($granted->granted) {
-            $readable[] = (string) $view->name;
-        }
-    }
-
-    expect($readable)->toBe([]);
-});
-
-it('a tenant_id oszlopú nézet a session-változóra szűr', function () {
-    // Egy nézet a tulajdonos jogaival olvas, tehát a szűrésnek magában a
-    // nézetben kell lennie — különben a szűrés nélküli nézet ugyanaz a
-    // szivárgás, mint egy olvasható matview.
+/**
+ * Views the application role can read that derive — through any chain — from a
+ * tenant-scoped table, and do not filter on the tenant session variable.
+ *
+ * The chain matters: `ledger_balances` reads a materialized view, which reads
+ * `journal_lines`. Looking only for a `tenant_id` column would also miss a
+ * reporting view that leaks another tenant's numbers without naming the
+ * column at all.
+ *
+ * @return list<string>
+ */
+function unfiltered_derived_views(): array
+{
     $variable = (string) config('ventpay.tenancy.session_variable');
-    $unfiltered = [];
 
-    $views = DB::select(
-        "select c.relname as name, pg_get_viewdef(c.oid) as definition
-           from pg_class c
+    $rows = DB::select(
+        "with recursive edges as (
+             select v.oid as dependent, t.oid as source
+               from pg_rewrite r
+               join pg_depend d on d.classid = 'pg_rewrite'::regclass and d.objid = r.oid
+               join pg_class v on v.oid = r.ev_class
+               join pg_class t on t.oid = d.refobjid
+              where v.oid <> t.oid and t.relkind in ('r', 'v', 'm')
+         ),
+         reach as (
+             select dependent, source from edges
+             union
+             select e.dependent, r.source from edges e join reach r on r.dependent = e.source
+         )
+         select distinct c.relname as name, pg_get_viewdef(c.oid) as definition
+           from reach x
+           join pg_class c on c.oid = x.dependent
+           join pg_class s on s.oid = x.source
            join pg_namespace n on n.oid = c.relnamespace
-           join pg_attribute a on a.attrelid = c.oid and a.attname = 'tenant_id'
-          where n.nspname = 'public' and c.relkind = 'v'"
+          where c.relkind = 'v' and n.nspname = 'public'
+            and s.relname = any(string_to_array(?, ','))
+            and has_table_privilege(?, c.oid, 'select')",
+        [implode(',', scoped_tables()), config('ventpay.tenancy.app_role')]
     );
 
-    foreach ($views as $view) {
-        /** @var object{granted: bool} $granted */
-        $granted = DB::selectOne(
-            'select has_table_privilege(?, ?, ?) as granted',
-            [config('ventpay.tenancy.app_role'), (string) $view->name, 'select']
-        );
+    return array_values(array_map(
+        fn (object $row): string => (string) $row->name,
+        array_filter($rows, fn (object $row): bool => ! str_contains((string) $row->definition, $variable))
+    ));
+}
 
-        if ($granted->granted && ! str_contains((string) $view->definition, $variable)) {
-            $unfiltered[] = (string) $view->name;
-        }
-    }
-
-    expect($unfiltered)->toBe([]);
+it('materializált nézetet az app role nem olvashat', function () {
+    expect(app_readable_matviews())->toBe([]);
 });
 
-it('egyetlen policy sem ad az app role-nak szűrés nélküli hozzáférést', function () {
-    // Egy permissive `using (true)` policy VAGY-ként adódik a
-    // tenant_isolation mellé, tehát egyetlen ilyen sor kinyitja a táblát.
+it('a scoped táblából származó nézet a session-változóra szűr', function () {
+    expect(unfiltered_derived_views())->toBe([]);
+});
+
+it('a matview-őr tényleg elsül — telepített sértéssel', function () {
+    // Negatív kontroll. Egy biztonsági ellenőrzés, ami sosem mondott nemet,
+    // nem ellenőrzés: egy elrontott relkind vagy egy elgépelt oszlopnév
+    // csendben, üres listával lenne zöld.
+    $owner = DB::connection('pgsql_owner');
+    $role = (string) config('ventpay.tenancy.app_role');
+
+    $owner->statement('create materialized view ventpay_leak_probe as select 1 as x');
+    $owner->statement("grant select on ventpay_leak_probe to {$role}");
+
+    try {
+        expect(app_readable_matviews())->toContain('ventpay_leak_probe');
+    } finally {
+        $owner->statement('drop materialized view ventpay_leak_probe');
+    }
+
+    expect(app_readable_matviews())->toBe([]);
+});
+
+it('a nézet-őr tényleg elsül — telepített sértéssel', function () {
+    $owner = DB::connection('pgsql_owner');
+    $role = (string) config('ventpay.tenancy.app_role');
+
+    // Szándékosan `tenant_id` oszlop nélkül és két lépés távolságra a scoped
+    // táblától: pontosan az az alak, amit egy oszlopnévre néző ellenőrzés
+    // elszalasztana.
+    $owner->statement(
+        'create view ventpay_leak_view as
+         select account_code, sum(balance_minor) as balance_minor
+           from ledger_balances_snapshot group by account_code'
+    );
+    $owner->statement("grant select on ventpay_leak_view to {$role}");
+
+    try {
+        expect(unfiltered_derived_views())->toContain('ventpay_leak_view');
+    } finally {
+        $owner->statement('drop view ventpay_leak_view');
+    }
+
+    expect(unfiltered_derived_views())->toBe([]);
+});
+
+/**
+ * Policies that give the application role unfiltered access to a scoped table.
+ *
+ * A permissive `using (true)` row ORs with tenant_isolation, so one of them
+ * opens the whole table.
+ *
+ * @return list<string>
+ */
+function unfiltered_app_policies(): array
+{
     $role = (string) config('ventpay.tenancy.app_role');
     $variable = (string) config('ventpay.tenancy.session_variable');
     $open = [];
 
     foreach (scoped_tables() as $table) {
         // A role-tömb összevetése a PostgreSQL dolga: egy PHP-ban félreolvasott
-        // `{ventpay_app}` literál csendben üres listát adna, és a teszt
+        // `{ventpay_app}` literál csendben üres listát adna, és az ellenőrzés
         // minden policyt átugorva zöld lenne.
         $policies = DB::select(
             "select policyname, qual, with_check, permissive,
@@ -189,7 +257,26 @@ it('egyetlen policy sem ad az app role-nak szűrés nélküli hozzáférést', f
         }
     }
 
-    expect($open)->toBe([]);
+    return $open;
+}
+
+it('egyetlen policy sem ad az app role-nak szűrés nélküli hozzáférést', function () {
+    expect(unfiltered_app_policies())->toBe([]);
+});
+
+it('a policy-őr tényleg elsül — telepített sértéssel', function () {
+    $owner = DB::connection('pgsql_owner');
+    $role = (string) config('ventpay.tenancy.app_role');
+
+    $owner->statement("create policy ventpay_leak_policy on service_clients for select to {$role} using (true)");
+
+    try {
+        expect(unfiltered_app_policies())->toContain('service_clients.ventpay_leak_policy.qual');
+    } finally {
+        $owner->statement('drop policy ventpay_leak_policy on service_clients');
+    }
+
+    expect(unfiltered_app_policies())->toBe([]);
 });
 
 it('a tényleg csatlakozó DB role nem kerülheti meg az RLS-t', function () {

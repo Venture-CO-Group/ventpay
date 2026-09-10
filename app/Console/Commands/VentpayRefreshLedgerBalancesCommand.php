@@ -72,18 +72,21 @@ final class VentpayRefreshLedgerBalancesCommand extends Command
     /**
      * Whether this connection's role reads journal_lines unfiltered.
      *
-     * Either the role is exempt from row level security, or the table does not
-     * force it, or the explicit refresh policy applies to this role. Anything
-     * else and the refresh would see a subset — which for a snapshot means
-     * wrong totals rather than missing rows, so it must not run.
+     * Either row level security is not active for this role on that table, or
+     * the explicit refresh policy grants it every row. Anything else and the
+     * refresh would see a subset — which for a snapshot means wrong totals
+     * rather than missing rows, so it must not run.
      */
     private function canSeeEveryTenant(Connection $connection): bool
     {
-        /** @var object{unrestricted: bool|null, forced: bool|null, policy_present: bool}|null $visibility */
+        /** @var object{unrestricted: bool, policy_present: bool}|null $visibility */
         $visibility = $connection->selectOne(<<<'SQL'
             select
-                (select rolsuper or rolbypassrls from pg_roles where rolname = current_user) as unrestricted,
-                (select relforcerowsecurity from pg_class where relname = 'journal_lines') as forced,
+                -- The built-in answer to exactly this question, and the only
+                -- form of it that is about the connection rather than about
+                -- the table: it accounts for superuser, BYPASSRLS, ownership
+                -- and FORCE together.
+                not row_security_active('journal_lines') as unrestricted,
                 exists (
                     select 1 from pg_policies
                      where schemaname = 'public'
@@ -102,8 +105,6 @@ final class VentpayRefreshLedgerBalancesCommand extends Command
             return false;
         }
 
-        return (bool) $visibility->unrestricted
-            || ! (bool) $visibility->forced
-            || $visibility->policy_present;
+        return $visibility->unrestricted || $visibility->policy_present;
     }
 }

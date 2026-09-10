@@ -25,6 +25,14 @@ return new class extends Migration
 {
     public function up(): void
     {
+        // The policy below is created for whoever runs this migration. That is
+        // the owner in every path we control — but if the application role
+        // ever ran it, the same statement would give *that* role a permissive
+        // `using (true)` policy on journal_lines, which ORs with
+        // tenant_isolation and opens the journal across tenants. The role is
+        // implicit in `current_user`, so the guard has to be explicit.
+        $this->refuseApplicationRole();
+
         // The refresh reads every tenant's lines, and it runs as the owner —
         // which journal_lines FORCE ROW LEVEL SECURITY does not exempt. On a
         // managed database, where the owner is not a superuser, the refresh
@@ -93,6 +101,19 @@ return new class extends Migration
         DB::statement('drop view if exists ledger_balances');
         DB::statement('drop materialized view if exists ledger_balances_snapshot');
         DB::statement('drop policy if exists ledger_snapshot_refresh on journal_lines');
+    }
+
+    private function refuseApplicationRole(): void
+    {
+        /** @var object{me: string} $role */
+        $role = DB::selectOne('select current_user as me');
+
+        if ($role->me === $this->appRole()) {
+            throw new RuntimeException(
+                'Refusing to migrate as the application role: this migration grants a policy to '
+                .'whoever runs it. Use --database=pgsql_owner.'
+            );
+        }
     }
 
     private function appRole(): string

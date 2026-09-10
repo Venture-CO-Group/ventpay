@@ -24,17 +24,25 @@ beforeEach(function () {
  *
  * @param  list<array{account: string, debit?: int, credit?: int}>  $lines
  */
-function post_raw_entry(array $lines, string $currency = 'HUF', ?string $reverses = null): string
-{
+function post_raw_entry(
+    array $lines,
+    string $currency = 'HUF',
+    ?string $reverses = null,
+    ?int $declaredLines = null,
+    ?int $declaredTotal = null,
+): string {
     $entryId = (string) Str::uuid();
+    $total = array_sum(array_map(fn (array $line): int => $line['debit'] ?? 0, $lines));
 
-    DB::transaction(function () use ($entryId, $lines, $currency, $reverses): void {
+    DB::transaction(function () use ($entryId, $lines, $currency, $reverses, $declaredLines, $declaredTotal, $total): void {
         DB::table('journal_entries')->insert([
             'id' => $entryId,
             'tenant_id' => DB::table('tenants')->value('id'),
             'occurred_at' => now(),
             'description' => 'probe',
             'currency' => $currency,
+            'line_count' => $declaredLines ?? max(count($lines), 2),
+            'total_minor' => $declaredTotal ?? max($total, 1),
             'reverses_entry_id' => $reverses,
             'created_by' => 'system',
             'created_at' => now(),
@@ -90,6 +98,21 @@ it('a kiegyenlítetlen tételt a DB fogja, nem a PHP', function () {
 
     expect(DB::table('journal_entries')->count())->toBe(0)
         ->and(DB::table('journal_lines')->count())->toBe(0);
+});
+
+it('a tétel nem állíthat mást, mint amit a sorai tartalmaznak', function () {
+    // A fejléc kimondja, hány sorból és mekkora összegből áll. Ha a sorok
+    // ettől eltérnek, az nem javítás, hanem átírás — akkor is, ha az eltérő
+    // sorok egymás közt kiegyenlítettek.
+    expect(fn () => post_raw_entry([
+        ['account' => '1200', 'debit' => 100],
+        ['account' => '4100', 'credit' => 100],
+    ], declaredTotal: 999))->toThrow(QueryException::class);
+
+    expect(fn () => post_raw_entry([
+        ['account' => '1200', 'debit' => 100],
+        ['account' => '4100', 'credit' => 100],
+    ], declaredLines: 4))->toThrow(QueryException::class);
 });
 
 it('a sor nélküli tételt is elutasítja', function () {
