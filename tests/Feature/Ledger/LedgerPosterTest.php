@@ -12,6 +12,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Tenancy\TenantContextMissing;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
@@ -163,6 +164,31 @@ it('a kézi tétel négy szem elv nélkül elutasítva', function () {
         createdBy: 'sso-anna',
         approvedBy: 'sso-anna',
     ))->toThrow(InvalidArgumentException::class);
+});
+
+it('a kézi tétel névtelen szerzőt vagy jóváhagyót sem fogad el', function () {
+    // Az üres sztring két különböző értéknek látszik a négy szem ellenőrzésben,
+    // közben egyik sem ember.
+    $draft = new JournalEntryDraft(
+        description: 'kézi korrekció',
+        currency: $this->huf,
+        lines: [
+            JournalLineDraft::debit('1200', huf_money(100), huf_money(100)),
+            JournalLineDraft::credit('4100', huf_money(100), huf_money(100)),
+        ],
+    );
+
+    expect(fn () => $this->ledger->postManual($draft, createdBy: '', approvedBy: 'sso-bertold'))
+        ->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $this->ledger->postManual($draft, createdBy: 'sso-anna', approvedBy: ''))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('nem létező tételt nem lehet ellentételezni', function () {
+    // Más tenant tétele is „nem létező": a lekérdezés RLS mögött fut, tehát a
+    // válasz nem árulja el, hogy létezik-e máshol.
+    expect(fn () => $this->ledger->reverse((string) Str::uuid(), 'sztornó'))
+        ->toThrow(InvalidArgumentException::class);
 });
 
 it('a kézi tétel két különböző emberrel átmegy, és mindkettőt rögzíti', function () {
