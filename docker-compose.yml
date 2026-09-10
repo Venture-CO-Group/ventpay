@@ -28,8 +28,14 @@ services:
       DB_HOST: postgres
       DB_PORT: 5432
       DB_DATABASE: ${DB_DATABASE:-ventpay}
-      DB_USERNAME: ${DB_USERNAME:-ventpay}
+      DB_USERNAME: ${DB_USERNAME:-ventpay_app}
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is unset — run "make install" to generate the development secrets}
+      # No DB_OWNER_* here on purpose. The owner is this stack's superuser, and
+      # PostgreSQL exempts a superuser from every RLS policy, so a runtime
+      # container holding those credentials could read and write across every
+      # tenant through one DB::connection('pgsql_owner') call. Migrations run
+      # from the host (make init) or from a one-off container given the owner
+      # environment for that command only.
       REDIS_HOST: redis
       REDIS_PORT: 6379
       MEILISEARCH_HOST: http://meilisearch:7700
@@ -67,8 +73,14 @@ services:
       DB_HOST: postgres
       DB_PORT: 5432
       DB_DATABASE: ${DB_DATABASE:-ventpay}
-      DB_USERNAME: ${DB_USERNAME:-ventpay}
+      DB_USERNAME: ${DB_USERNAME:-ventpay_app}
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is unset — run "make install" to generate the development secrets}
+      # No DB_OWNER_* here on purpose. The owner is this stack's superuser, and
+      # PostgreSQL exempts a superuser from every RLS policy, so a runtime
+      # container holding those credentials could read and write across every
+      # tenant through one DB::connection('pgsql_owner') call. Migrations run
+      # from the host (make init) or from a one-off container given the owner
+      # environment for that command only.
       REDIS_HOST: redis
       REDIS_PORT: 6379
       CACHE_STORE: redis
@@ -102,14 +114,15 @@ services:
     image: postgres:17-alpine
     environment:
       POSTGRES_DB: ${DB_DATABASE:-ventpay}
-      POSTGRES_USER: ${DB_USERNAME:-ventpay}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is unset — run "make install" to generate the development secrets}
+      # The owner role: it owns the schema and creates the application role.
+      POSTGRES_USER: ${DB_OWNER_USERNAME:-ventpay}
+      POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:?DB_OWNER_PASSWORD is unset — run "make install" to generate the development secrets}
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
       - "127.0.0.1:${VENTPAY_DB_PORT:-5444}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-ventpay} -d ${DB_DATABASE:-ventpay}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_OWNER_USERNAME:-ventpay} -d ${DB_DATABASE:-ventpay}"]
       interval: 5s
       timeout: 5s
       retries: 10

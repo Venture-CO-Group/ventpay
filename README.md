@@ -11,7 +11,7 @@ Stripe-klón: orchestrátor, ami gateway-eket és számlázókat rejt egy kontra
 ## Indítás tiszta gépen
 
 ```bash
-make init      # composer install → fejlesztői titkok → konténerek → migráció → npm
+make init      # composer install → titkok → konténerek → DB role → migráció → npm
 ```
 
 `make init` **nulla hitelesítő adattal** végigfut. Minden éles kapcsoló hamis, minden
@@ -55,6 +55,41 @@ make secrets   # titok- és kártyaadat-szkenner
 make human     # a nyitott emberi kapuk
 make install   # fejlesztői titkok generálása/pótlása a .env-be
 ```
+
+## Tenancy és identitás
+
+Az izoláció **PostgreSQL Row Level Security**, adatbázis szinten. Két DB role van:
+
+| Role | Mit tehet |
+|---|---|
+| `ventpay` (owner) | séma: migráció, tábla, policy. Az alkalmazás soha nem ezzel kapcsolódik. |
+| `ventpay_app` | olvas és ír. **Nincs BYPASSRLS, nem superuser** — a Postgres a superusert minden policy alól kivonja, tehát azzal az izoláció csak dekoráció lenne. |
+
+A role-t a `php artisan ventpay:provision-db` hozza létre (idempotens), a policyt a migráció.
+Migrálni az owner kapcsolattal kell: `php artisan migrate --database=pgsql_owner` — az
+alkalmazás role-ja szándékosan nem tud táblát létrehozni. Az **owner hitelesítő adata nincs
+benne a futó konténerekben**: a Postgres a superusert minden policy alól kivonja, tehát egy
+runtime `DB::connection('pgsql_owner')` az egész izolációt megkerülné.
+
+Két dolog, ami könnyen megfog egy fejlesztőt:
+
+- **A `tenants` táblán az app role nem `update`-elhet és nem `delete`-elhet.** A referenciális
+  integritást a Postgres az RLS megkerülésével futtatja, tehát egy tenant törlése olyan sorokat
+  kaszkádolna, amiket a role el sem tud olvasni. Tenantot törölni owner kapcsolattal, tudatosan.
+- **A `FORCE ROW LEVEL SECURITY` a migrációkra is érvényes.** Egy `update workspace_members set …`
+  backfill ownerként **nulla sort** érint, csendben. Backfill csak tenantonként (`runFor`), vagy
+  `alter table … no force` + visszakapcsolás mellett — utóbbi külön review.
+- **Connection pooler:** a tenant a DB *session* változójában él. Pgbouncer `transaction`
+  pool_mode-ban a szerverkapcsolat tranzakciók között más klienshez kerül, és a változó vele
+  utazik — ez cross-tenant olvasás. `pool_mode = session` kötelező, vagy kérésenkénti
+  tranzakció `is_local = true`-val.
+A tenantot a `tenant.scope` middleware köti be, és a `set_config` révén a DB is tudja —
+így a nyers SQL is ugyanazon a határon áll meg, mint az Eloquent.
+
+Identitás: **ventSSO**. A `sso_sub` az egyetlen identitás-hivatkozás, jelszó és token
+nincs a sémában. Amíg a ventSSO nincs bekötve, a token-ellenőrzés fejlesztői seam
+(`Dev*TokenVerifier`), ami **megtagadja a futást**, ha issuer van beállítva vagy éles a
+környezet — `TODO ventSSO`.
 
 ## Felépítés
 

@@ -6,8 +6,8 @@
 
 | # | Packet | Ág | Állapot |
 |---|---|---|---|
-| M0.1 | Repo, konténerek, csontváz | `feat/m0-skeleton` | 🟡 PR nyitva |
-| M0.2 | Tenancy + RLS + ventSSO identitás | `feat/m0-identity` | ⬜ |
+| M0.1 | Repo, konténerek, csontváz | `feat/m0-skeleton` | ✅ mergelve |
+| M0.2 | Tenancy + RLS + ventSSO identitás | `feat/m0-identity` | 🟡 PR #2, CI zöld |
 | M0.3 | Money kernel | `feat/m0-money` | ⬜ |
 | M0.4 | Idempotencia, audit, outbox | `feat/m0-kernel` | ⬜ |
 | M0.5 | Ledger csontváz | `feat/m0-ledger` | ⬜ |

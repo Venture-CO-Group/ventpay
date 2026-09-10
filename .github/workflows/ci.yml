@@ -21,6 +21,29 @@ jobs:
   quality:
     name: Pint, Larastan 6, Pest + coverage
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: ventpay_test
+          POSTGRES_USER: ventpay
+          # One job, loopback only, no password literal in the repo. This job
+          # must stay on GitHub-hosted runners: on a self-hosted one, trust
+          # would let any local process in as superuser.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+        ports:
+          - 127.0.0.1:5432:5432
+    env:
+      APP_ENV: testing
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: ventpay_test
+      DB_USERNAME: ventpay_app
+      DB_PASSWORD: ''
+      DB_OWNER_USERNAME: ventpay
+      DB_OWNER_PASSWORD: ''
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -39,11 +62,14 @@ jobs:
       - name: Larastan level 6
         run: ./vendor/bin/phpstan analyse --memory-limit=1G --no-progress
 
+      - name: Database role
+        run: php artisan ventpay:provision-db
+
       # Global floor is 85%. The 95% floor for Ledger, Payments, Tax, Invoicing
       # and Metering (CLAUDE.md 8.) becomes enforceable once those modules carry
       # code — M0.5 and M3.
       - name: Pest
-        run: ./vendor/bin/pest --parallel --coverage --min=85
+        run: ./vendor/bin/pest --coverage --min=85
 
   migrations:
     name: migrate and migrate:refresh on Postgres 17
@@ -54,21 +80,21 @@ jobs:
         env:
           POSTGRES_DB: ventpay
           POSTGRES_USER: ventpay
-          # No password literal in the repo: this database lives for one job,
-          # bound to loopback. It must stay on GitHub-hosted runners — on a
-          # self-hosted one, trust would let any local process in as superuser.
           POSTGRES_HOST_AUTH_METHOD: trust
         options: >-
           --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
         ports:
           - 127.0.0.1:5432:5432
     env:
+      APP_ENV: testing
       DB_CONNECTION: pgsql
       DB_HOST: 127.0.0.1
       DB_PORT: 5432
       DB_DATABASE: ventpay
-      DB_USERNAME: ventpay
+      DB_USERNAME: ventpay_app
       DB_PASSWORD: ''
+      DB_OWNER_USERNAME: ventpay
+      DB_OWNER_PASSWORD: ''
       CACHE_STORE: file
       SESSION_DRIVER: file
       QUEUE_CONNECTION: sync
@@ -86,16 +112,42 @@ jobs:
       - name: Development secrets
         run: php artisan ventpay:install
 
+      - name: Database role
+        run: php artisan ventpay:provision-db
+
       - name: migrate
-        run: php artisan migrate --force
+        run: php artisan migrate --force --database=pgsql_owner
 
       # down() has to work, or a bad migration cannot be walked back.
       - name: migrate:refresh
-        run: php artisan migrate:refresh --force
+        run: php artisan migrate:refresh --force --database=pgsql_owner
 
   no-secrets-required:
     name: Full suite with zero credentials
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: ventpay_test
+          POSTGRES_USER: ventpay
+          # One job, loopback only, no password literal in the repo. This job
+          # must stay on GitHub-hosted runners: on a self-hosted one, trust
+          # would let any local process in as superuser.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+        ports:
+          - 127.0.0.1:5432:5432
+    env:
+      APP_ENV: testing
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: ventpay_test
+      DB_USERNAME: ventpay_app
+      DB_PASSWORD: ''
+      DB_OWNER_USERNAME: ventpay
+      DB_OWNER_PASSWORD: ''
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -112,8 +164,13 @@ jobs:
       - name: Development secrets
         run: php artisan ventpay:install
 
+      # The generated DB_PASSWORD would not match the trust-auth server, so the
+      # job's own database environment stays in charge.
+      - name: Database role
+        run: php artisan ventpay:provision-db
+
       - name: Pest
-        run: ./vendor/bin/pest --parallel
+        run: ./vendor/bin/pest
 
   secret-scan:
     name: Secret and card-data scan

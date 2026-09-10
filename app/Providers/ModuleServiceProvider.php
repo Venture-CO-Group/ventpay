@@ -19,7 +19,10 @@ use LogicException;
 abstract class ModuleServiceProvider extends ServiceProvider
 {
     /**
-     * Domain/Contracts interface => implementation, bound as singletons.
+     * Domain/Contracts interface => implementation, bound as scoped instances.
+     *
+     * Scoped, not singleton: a queue worker resets scoped bindings between
+     * jobs, so per-request state cannot ride from one job into the next.
      *
      * @return array<class-string, class-string>
      */
@@ -31,7 +34,7 @@ abstract class ModuleServiceProvider extends ServiceProvider
     public function register(): void
     {
         foreach ($this->contractBindings() as $abstract => $concrete) {
-            $this->app->singleton($abstract, $concrete);
+            $this->app->scoped($abstract, $concrete);
         }
     }
 

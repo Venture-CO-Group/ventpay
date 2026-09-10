@@ -87,6 +87,7 @@ final class VentpayInstallCommand extends Command
             'REVERB_APP_SECRET' => static fn (): string => Str::random(40),
             'MEILISEARCH_KEY' => static fn (): string => Str::random(40),
             'DB_PASSWORD' => static fn (): string => Str::random(32),
+            'DB_OWNER_PASSWORD' => static fn (): string => Str::random(32),
         ];
 
         $envFile = $this->targetFile();
@@ -166,9 +167,44 @@ final class VentpayInstallCommand extends Command
             return self::FAILURE;
         }
 
+        $this->writeTestingEnvironment($contents, $envFile);
+
         $this->report($generated, 'generated');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The test suite runs against PostgreSQL, because row level security is the
+     * tenancy boundary and only the real engine can prove it. It needs its own
+     * database and the same credentials as the development one, so .env.testing
+     * is derived rather than asked for. It is gitignored, like every .env.
+     */
+    private function writeTestingEnvironment(string $contents, string $envFile): void
+    {
+        $target = dirname($envFile).'/.env.testing';
+
+        if (is_file($target)) {
+            return;
+        }
+
+        $lines = ['APP_ENV=testing'];
+
+        foreach (['DB_CONNECTION', 'DB_HOST', 'DB_PORT', 'DB_USERNAME', 'DB_PASSWORD', 'DB_OWNER_USERNAME', 'DB_OWNER_PASSWORD'] as $key) {
+            $lines[] = $key.'='.$this->valueOf($contents, $key);
+        }
+
+        $lines[] = 'DB_DATABASE='.($this->valueOf($contents, 'DB_DATABASE') ?: 'ventpay').'_test';
+
+        if (file_put_contents($target, implode(PHP_EOL, $lines).PHP_EOL) === false) {
+            $this->components->warn('Could not write '.basename($target).'.');
+
+            return;
+        }
+
+        chmod($target, 0o600);
+
+        $this->components->info(basename($target).' written — the suite has its own database.');
     }
 
     private function createRuntimeDirectories(): void

@@ -17,7 +17,8 @@ init:
 	composer install
 	php artisan ventpay:install
 	docker compose up -d --wait
-	php artisan migrate --seed
+	php artisan ventpay:provision-db
+	php artisan migrate --seed --database=pgsql_owner
 	npm install
 
 install:
@@ -43,8 +44,11 @@ lint:
 stan:
 	./vendor/bin/phpstan analyse --memory-limit=1G
 
+# Not --parallel: Laravel creates one database per process, which needs
+# CREATEDB, and the application role deliberately has neither that nor
+# BYPASSRLS. A privilege is not worth a second of test time.
 test:
-	./vendor/bin/pest --parallel
+	./vendor/bin/pest
 
 secrets:
 	./scripts/secret-scan.sh
@@ -55,7 +59,7 @@ review:
 	coderabbit review --plain
 
 fresh:
-	php artisan migrate:fresh --seed
+	php artisan migrate:fresh --seed --database=pgsql_owner
 
 openapi:
 	npx @redocly/cli lint docs/openapi/ventpay-v1.yaml

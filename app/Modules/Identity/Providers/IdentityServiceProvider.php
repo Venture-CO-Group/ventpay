@@ -4,7 +4,14 @@ declare(strict_types=1);
 
 namespace App\Modules\Identity\Providers;
 
+use App\Modules\Identity\Domain\Contracts\ServiceTokenVerifier;
+use App\Modules\Identity\Domain\Contracts\SsoTokenVerifier;
+use App\Modules\Identity\Domain\RoleMapper;
 use App\Modules\Identity\Infrastructure\Auth\GuestGuard;
+use App\Modules\Identity\Infrastructure\Sso\DevServiceTokenVerifier;
+use App\Modules\Identity\Infrastructure\Sso\DevSsoTokenVerifier;
+use App\Modules\Identity\Infrastructure\Tenancy\RequestTenantResolver;
+use App\Modules\Platform\Domain\Contracts\TenantResolver;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Contracts\Auth\Guard;
 use Illuminate\Support\Facades\Auth;
@@ -20,12 +27,22 @@ final class IdentityServiceProvider extends ModuleServiceProvider
      */
     public function contractBindings(): array
     {
-        return [];
+        return [
+            // TODO ventSSO: both are development stand-ins that verify no
+            // signature, and both refuse to run once an issuer is configured.
+            SsoTokenVerifier::class => DevSsoTokenVerifier::class,
+            ServiceTokenVerifier::class => DevServiceTokenVerifier::class,
+        ];
     }
 
     public function register(): void
     {
         parent::register();
+
+        $this->app->singleton(RoleMapper::class, fn (): RoleMapper => new RoleMapper(
+            clientKey: (string) $this->app['config']->get('ventpay.identity.client_role_key'),
+            knownRoles: (array) $this->app['config']->get('ventpay.identity.roles'),
+        ));
 
         // Emptying config/auth.php is not enough: LoadConfiguration merges the
         // framework's own auth defaults back over it (guards, providers,
@@ -42,6 +59,10 @@ final class IdentityServiceProvider extends ModuleServiceProvider
     public function boot(): void
     {
         parent::boot();
+
+        // Platform asks the question through its own contract; Identity answers
+        // it. This binding is the only place the two modules meet.
+        $this->app->singleton(TenantResolver::class, RequestTenantResolver::class);
 
         Auth::extend('ventsso', fn (): Guard => new GuestGuard);
     }

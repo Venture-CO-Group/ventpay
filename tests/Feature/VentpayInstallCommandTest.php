@@ -201,3 +201,30 @@ it('bekapcsolt kapcsolónak veszi azt is, ami nem pontosan false', function (str
 
     $this->artisan('ventpay:install', ['--env-file' => $this->envFile])->assertFailed();
 })->with(['true', '(true)', '1', 'yes', 'on', 'maybe', 'TRUE']);
+
+it('a tesztkészlethez külön env fájlt ír, saját adatbázissal', function () {
+    $testing = dirname((string) $this->envFile).'/.env.testing';
+    @unlink($testing);
+
+    $this->artisan('ventpay:install', ['--env-file' => $this->envFile])->assertSuccessful();
+
+    $pairs = env_pairs($testing);
+
+    expect($pairs['APP_ENV'])->toBe('testing')
+        ->and($pairs['DB_DATABASE'])->toBe('ventpay_test')
+        ->and($pairs['DB_PASSWORD'])->toBe(env_pairs((string) $this->envFile)['DB_PASSWORD'])
+        ->and(substr(sprintf('%o', fileperms($testing)), -3))->toBe('600');
+
+    @unlink($testing);
+});
+
+it('a meglévő teszt env fájlt nem írja felül', function () {
+    $testing = dirname((string) $this->envFile).'/.env.testing';
+    file_put_contents($testing, "APP_ENV=testing\nDB_DATABASE=kezzel_allitva\n");
+
+    $this->artisan('ventpay:install', ['--env-file' => $this->envFile])->assertSuccessful();
+
+    expect(env_pairs($testing)['DB_DATABASE'])->toBe('kezzel_allitva');
+
+    @unlink($testing);
+});

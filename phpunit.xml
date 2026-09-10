@@ -33,8 +33,11 @@
         <env name="BCRYPT_ROUNDS" value="4" force="true"/>
         <env name="BROADCAST_CONNECTION" value="null" force="true"/>
         <env name="CACHE_STORE" value="array" force="true"/>
-        <env name="DB_CONNECTION" value="sqlite" force="true"/>
-        <env name="DB_DATABASE" value=":memory:" force="true"/>
+        <!-- Postgres, not sqlite: row level security is the tenancy boundary and
+             only the real engine can prove it. Host, port, user and password are
+             deliberately not forced — they come from .env or the CI job. -->
+        <env name="DB_CONNECTION" value="pgsql" force="true"/>
+        <env name="DB_DATABASE" value="ventpay_test" force="true"/>
         <env name="DB_URL" value="" force="true"/>
         <env name="MAIL_MAILER" value="array" force="true"/>
         <env name="QUEUE_CONNECTION" value="sync" force="true"/>
@@ -44,6 +47,8 @@
         <env name="FX_LIVE" value="false" force="true"/>
         <env name="LEDGER_AUTHORITATIVE" value="false" force="true"/>
         <env name="VENTVAULT_ENABLED" value="false" force="true"/>
+        <!-- The signature-free SSO verifiers are for tests and local work only. -->
+        <env name="VENTPAY_DEV_TOKENS" value="true" force="true"/>
         <env name="VENTMAIL_ENABLED" value="false" force="true"/>
         <env name="PULSE_ENABLED" value="false" force="true"/>
         <env name="TELESCOPE_ENABLED" value="false" force="true"/>
