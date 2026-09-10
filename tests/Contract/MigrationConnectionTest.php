@@ -10,6 +10,10 @@ declare(strict_types=1);
 $callSites = [
     'Makefile',
     '.github/workflows/ci.yml',
+    // composer.json's setup script ran on the default connection, which is
+    // the application role: it would have failed at the first create table,
+    // but only by accident of a privilege it might one day be given.
+    'composer.json',
 ];
 
 it('minden migrációs hívás az owner kapcsolatot nevezi meg', function () use ($callSites) {

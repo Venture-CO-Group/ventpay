@@ -4,16 +4,22 @@ declare(strict_types=1);
 
 return [
 
+    /*
+     * Live switches. filter_var, not the raw env value: a switch arrives as
+     * "false" from a .env file, as "" from PHPUnit and as a boolean from a
+     * cached config, and a switch whose value is a non-empty string like
+     * "off" must not read as on.
+     */
     'live' => [
-        'payments' => env('PAYMENTS_LIVE', false),
-        'invoicing' => env('INVOICING_LIVE', false),
-        'fx' => env('FX_LIVE', false),
-        'ledger_authoritative' => env('LEDGER_AUTHORITATIVE', false),
+        'payments' => filter_var(env('PAYMENTS_LIVE', false), FILTER_VALIDATE_BOOLEAN),
+        'invoicing' => filter_var(env('INVOICING_LIVE', false), FILTER_VALIDATE_BOOLEAN),
+        'fx' => filter_var(env('FX_LIVE', false), FILTER_VALIDATE_BOOLEAN),
+        'ledger_authoritative' => filter_var(env('LEDGER_AUTHORITATIVE', false), FILTER_VALIDATE_BOOLEAN),
     ],
 
     'family' => [
-        'ventvault_enabled' => env('VENTVAULT_ENABLED', false),
-        'ventmail_enabled' => env('VENTMAIL_ENABLED', false),
+        'ventvault_enabled' => filter_var(env('VENTVAULT_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'ventmail_enabled' => filter_var(env('VENTMAIL_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
         'ventsso_issuer' => env('VENTSSO_ISSUER'),
     ],
 
@@ -26,6 +32,8 @@ return [
             'idempotency_keys',
             'audit_logs',
             'outbox_events',
+            'journal_entries',
+            'journal_lines',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
