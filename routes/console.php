@@ -25,3 +25,14 @@ Schedule::call(fn () => app(RelayOutbox::class)->handle())
 // On the owner connection: the application role has no DELETE on these tables,
 // and it should not get one just to enable a prune.
 Schedule::command('ventpay:prune-kernel')->dailyAt('03:20')->name('ventpay:prune-kernel');
+
+// The reporting copy of the balances. Fifteen minutes is a deliberate choice:
+// the authoritative answer is always a sum over the journal (Ledger::balance),
+// and this snapshot exists so a report does not pay for that sum — it carries
+// its own refreshed_at, so a reader can see the age instead of assuming none.
+Schedule::command('ventpay:refresh-ledger-balances')
+    ->everyFifteenMinutes()
+    ->name('ventpay:ledger-balances')
+    // Concurrently or not, two overlapping refreshes are pure waste: the
+    // second would wait for the first and then rebuild the same rows.
+    ->withoutOverlapping(30);

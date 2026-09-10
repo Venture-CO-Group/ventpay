@@ -34,8 +34,13 @@
 - [x] devizás egyenleg és HUF ellenérték külön kérdezhető
 - [x] `LEDGER_AUTHORITATIVE=false` → a ledger ír, de nem hivatalos forrás (HUMAN-QUEUE #1)
 - [x] szerződéses teszt: nincs leképzés (M4), egyetlen belépési pont, éles kapcsolók boolean értékek
+- [x] `ledger_balances` materializált nézet + frissítő parancs és ütemezés
+- [x] a matview owner-only, az app role egy tenant-szűrő `security_barrier` nézeten olvas
+      (RLS **nem** vonatkozik materializált nézetre — ADR 0002)
+- [x] a frissítő leáll, ha a kapcsolat nem látja minden tenant tételét (a néma kiürítés ellen)
+- [x] `LedgerBalances` read model: `Money`, `refreshed_at`, `isProvisional()`
 
-Tesztek: 520.
+Tesztek: 539.
 
 ## M0.4 packet állapota
 

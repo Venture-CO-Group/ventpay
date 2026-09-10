@@ -56,6 +56,18 @@ make human     # a nyitott emberi kapuk
 make install   # fejlesztői titkok generálása/pótlása a .env-be
 ```
 
+Ütemezett munkák (a scheduler indítja, kézzel is futtathatók):
+
+```bash
+php artisan ventpay:prune-kernel              # lejárt idempotencia-kulcs + kiszállított outbox
+php artisan ventpay:refresh-ledger-balances   # a riportok egyenleg-snapshotja (15 percenként)
+```
+
+Mindkettő **owner kapcsolaton** fut: az elsőnek `DELETE` kell olyan táblákon, amiken az
+alkalmazás role-jának szándékosan nincs, a másodiknak minden tenant tételét látnia kell.
+A `refresh-ledger-balances` ezért leáll, ha rossz kapcsolaton indítják — különben csendben
+kiürítené a nézetet.
+
 ## Tenancy és identitás
 
 Az izoláció **PostgreSQL Row Level Security**, adatbázis szinten. Két DB role van:
@@ -79,6 +91,10 @@ Két dolog, ami könnyen megfog egy fejlesztőt:
 - **A `FORCE ROW LEVEL SECURITY` a migrációkra is érvényes.** Egy `update workspace_members set …`
   backfill ownerként **nulla sort** érint, csendben. Backfill csak tenantonként (`runFor`), vagy
   `alter table … no force` + visszakapcsolás mellett — utóbbi külön review.
+- **A materializált nézetre nem érvényes az RLS.** A PostgreSQL a matview olvasásakor nem
+  alkalmaz policyt, ezért `ledger_balances_snapshot` **owner-only**, és az alkalmazás a
+  `ledger_balances` nézeten olvas, ami ugyanarra a session-változóra szűr. Új matview csak így —
+  szerződéses teszt fogja meg (ADR 0002).
 - **Connection pooler:** a tenant a DB *session* változójában él. Pgbouncer `transaction`
   pool_mode-ban a szerverkapcsolat tranzakciók között más klienshez kerül, és a változó vele
   utazik — ez cross-tenant olvasás. `pool_mode = session` kötelező, vagy kérésenkénti

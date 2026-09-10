@@ -52,6 +52,42 @@ it('a ledgerbe egyetlen belépési pont vezet', function () {
     expect($offenders)->toBe([]);
 });
 
+it('az owner-only snapshotot az alkalmazáskód nem olvassa', function () {
+    // A `ledger_balances_snapshot` minden tenant egyenlegét tartalmazza, és
+    // nem vonatkozik rá RLS. Csak a migráció hozza létre és a frissítő parancs
+    // nyúl hozzá; bármi más az alkalmazáskódban tenantok közti szivárgás.
+    $allowed = [
+        'app/Console/Commands/VentpayRefreshLedgerBalancesCommand.php',
+    ];
+
+    $offenders = [];
+    $finder = (new Finder)->files()->in(base_path('app'))->name('*.php');
+
+    foreach ($finder as $file) {
+        $relative = 'app/'.$file->getRelativePathname();
+
+        if (in_array($relative, $allowed, true)) {
+            continue;
+        }
+
+        if (str_contains($file->getContents(), 'ledger_balances_snapshot')) {
+            $offenders[] = $relative;
+        }
+    }
+
+    expect($offenders)->toBe([]);
+});
+
+it('az egyenleg hivatalos válasza a tételek összegzése, nem a nézet', function () {
+    // A materializált nézet elavult adat. A Ledger::balance() ezért a sorokat
+    // összegzi — ha egyszer a nézetre váltana, a hívó csendben kapna régi
+    // számot ott, ahol a mai állást kérte.
+    $poster = file_get_contents(base_path('app/Modules/Ledger/Infrastructure/LedgerPoster.php'));
+
+    expect($poster)->toContain("table('journal_lines')")
+        ->and($poster)->not->toContain('ledger_balances');
+});
+
 it('a ledger nem hivatalos forrás, amíg a kapcsoló hamis', function () {
     // HUMAN-QUEUE #1: a számlatükröt könyvelőnek kell átnéznie.
     expect(app(Ledger::class)->isAuthoritative())->toBeFalse();

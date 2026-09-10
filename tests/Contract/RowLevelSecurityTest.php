@@ -83,14 +83,113 @@ it('a policy írásra is szűr, nem csak olvasásra', function () {
 });
 
 it('nincs tenant_id oszlopú tábla a scoped listán kívül', function () {
+    // relkind 'r': valódi tábla. A nézetek külön kérdés — rájuk nem az RLS
+    // vonatkozik, hanem az alábbi két teszt.
     $rows = DB::select(
-        "select table_name from information_schema.columns
-         where table_schema = 'public' and column_name = 'tenant_id'"
+        "select c.relname as table_name
+           from pg_attribute a
+           join pg_class c on c.oid = a.attrelid
+           join pg_namespace n on n.oid = c.relnamespace
+          where n.nspname = 'public' and a.attname = 'tenant_id'
+            and a.attnum > 0 and not a.attisdropped and c.relkind = 'r'"
     );
 
     $withTenantId = array_map(fn (object $r): string => (string) $r->table_name, $rows);
 
     expect(array_values(array_diff($withTenantId, scoped_tables())))->toBe([]);
+});
+
+it('materializált nézetet az app role nem olvashat', function () {
+    // A PostgreSQL a materializált nézetre **nem** alkalmaz row level
+    // security-t. Egy olvasható matview ezért minden tenant adatát kiadja,
+    // akármilyen policy van a mögötte lévő táblán.
+    $readable = [];
+
+    $views = DB::select(
+        "select c.relname as name
+           from pg_class c join pg_namespace n on n.oid = c.relnamespace
+          where n.nspname = 'public' and c.relkind = 'm'"
+    );
+
+    foreach ($views as $view) {
+        /** @var object{granted: bool} $granted */
+        $granted = DB::selectOne(
+            'select has_table_privilege(?, ?, ?) as granted',
+            [config('ventpay.tenancy.app_role'), (string) $view->name, 'select']
+        );
+
+        if ($granted->granted) {
+            $readable[] = (string) $view->name;
+        }
+    }
+
+    expect($readable)->toBe([]);
+});
+
+it('a tenant_id oszlopú nézet a session-változóra szűr', function () {
+    // Egy nézet a tulajdonos jogaival olvas, tehát a szűrésnek magában a
+    // nézetben kell lennie — különben a szűrés nélküli nézet ugyanaz a
+    // szivárgás, mint egy olvasható matview.
+    $variable = (string) config('ventpay.tenancy.session_variable');
+    $unfiltered = [];
+
+    $views = DB::select(
+        "select c.relname as name, pg_get_viewdef(c.oid) as definition
+           from pg_class c
+           join pg_namespace n on n.oid = c.relnamespace
+           join pg_attribute a on a.attrelid = c.oid and a.attname = 'tenant_id'
+          where n.nspname = 'public' and c.relkind = 'v'"
+    );
+
+    foreach ($views as $view) {
+        /** @var object{granted: bool} $granted */
+        $granted = DB::selectOne(
+            'select has_table_privilege(?, ?, ?) as granted',
+            [config('ventpay.tenancy.app_role'), (string) $view->name, 'select']
+        );
+
+        if ($granted->granted && ! str_contains((string) $view->definition, $variable)) {
+            $unfiltered[] = (string) $view->name;
+        }
+    }
+
+    expect($unfiltered)->toBe([]);
+});
+
+it('egyetlen policy sem ad az app role-nak szűrés nélküli hozzáférést', function () {
+    // Egy permissive `using (true)` policy VAGY-ként adódik a
+    // tenant_isolation mellé, tehát egyetlen ilyen sor kinyitja a táblát.
+    $role = (string) config('ventpay.tenancy.app_role');
+    $variable = (string) config('ventpay.tenancy.session_variable');
+    $open = [];
+
+    foreach (scoped_tables() as $table) {
+        // A role-tömb összevetése a PostgreSQL dolga: egy PHP-ban félreolvasott
+        // `{ventpay_app}` literál csendben üres listát adna, és a teszt
+        // minden policyt átugorva zöld lenne.
+        $policies = DB::select(
+            "select policyname, qual, with_check, permissive,
+                    (roles::text[] && array['public', ?::text]) as applies_to_app
+               from pg_policies where schemaname = ? and tablename = ?",
+            [$role, 'public', $table]
+        );
+
+        foreach ($policies as $policy) {
+            if (! $policy->applies_to_app || (string) $policy->permissive !== 'PERMISSIVE') {
+                continue;
+            }
+
+            foreach (['qual', 'with_check'] as $part) {
+                $expression = $policy->{$part};
+
+                if ($expression !== null && ! str_contains((string) $expression, $variable)) {
+                    $open[] = "{$table}.{$policy->policyname}.{$part}";
+                }
+            }
+        }
+    }
+
+    expect($open)->toBe([]);
 });
 
 it('a tényleg csatlakozó DB role nem kerülheti meg az RLS-t', function () {

@@ -10,7 +10,7 @@
 | M0.2 | Tenancy + RLS + ventSSO identitás | `feat/m0-identity` | ✅ mergelve |
 | M0.3 | Money kernel | `feat/m0-money` | ✅ mergelve |
 | M0.4 | Idempotencia, audit, outbox | `feat/m0-kernel` | ✅ mergelve |
-| M0.5 | Ledger csontváz | `feat/m0-ledger` | 🟡 PR |
+| M0.5 | Ledger csontváz | `feat/m0-ledger` | 🟡 PR (review) |
 | M0.6 | Null driverek, konfiguráció, CI kapuk | `feat/m0-null-drivers` | ⬜ |
 
 ## M1 — Katalógus és előfizetés-motor (Track A)
