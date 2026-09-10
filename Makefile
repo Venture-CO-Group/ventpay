@@ -1,29 +1,41 @@
-.PHONY: help init up down check test lint stan fresh openapi human
+.PHONY: help init install up down reset check test lint stan fresh openapi human secrets review
 
 help:
 	@echo "init    - első indítás tiszta gépen"
 	@echo "up      - konténerek indítása"
 	@echo "down    - konténerek leállítása"
+	@echo "reset   - konténerek + adatkötetek törlése, majd init (dev adat elveszik)"
 	@echo "check   - lint + stan + test (a commit-kapu ezt futtatja)"
 	@echo "test    - Pest tesztek"
 	@echo "fresh   - migrate:fresh --seed"
+	@echo "install - fejlesztői titkok generálása (.env)"
+	@echo "secrets - titok- és kártyaadat-szkenner"
+	@echo "review  - coderabbit review a helyi változásokra"
 	@echo "human   - a nyitott emberi kapuk listája"
 
 init:
 	composer install
-	cp -n .env.example .env || true
-	docker compose up -d
-	php artisan key:generate
+	php artisan ventpay:install
+	docker compose up -d --wait
 	php artisan migrate --seed
 	npm install
 
+install:
+	php artisan ventpay:install
+
 up:
-	docker compose up -d
+	docker compose up -d --wait
 
 down:
 	docker compose down
 
-check: lint stan test
+# The Postgres password only takes effect when the volume is initialised, so a
+# regenerated DB_PASSWORD needs the volume rebuilt. This drops dev data.
+reset:
+	docker compose down -v
+	$(MAKE) init
+
+check: lint stan secrets test
 
 lint:
 	./vendor/bin/pint --test
@@ -33,6 +45,14 @@ stan:
 
 test:
 	./vendor/bin/pest --parallel
+
+secrets:
+	./scripts/secret-scan.sh
+
+# CodeRabbit review of the working changes. Needs `coderabbit auth login` once,
+# interactively — a browser sign-in, so it is not part of `make check`.
+review:
+	coderabbit review --plain
 
 fresh:
 	php artisan migrate:fresh --seed

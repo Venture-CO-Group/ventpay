@@ -1,59 +1,98 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# ventPay
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Előfizetés- és számlázási motor a Venture családnak. Nem fizetési szolgáltató és nem
+Stripe-klón: orchestrátor, ami gateway-eket és számlázókat rejt egy kontraktus mögé.
 
-## About Laravel
+- Specifikáció: [`docs/ventpay-specifikacio.md`](docs/ventpay-specifikacio.md)
+- Fázisterv: [`docs/ventpay-fejlesztesi-terv.md`](docs/ventpay-fejlesztesi-terv.md)
+- Hol tartunk: [`PHASE.md`](PHASE.md) · Emberi kapuk: [`HUMAN-QUEUE.md`](HUMAN-QUEUE.md)
+- Fejlesztési szabályok: [`CLAUDE.md`](CLAUDE.md)
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## Indítás tiszta gépen
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+```bash
+make init      # composer install → fejlesztői titkok → konténerek → migráció → npm
+```
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+`make init` **nulla hitelesítő adattal** végigfut. Minden éles kapcsoló hamis, minden
+adapter null driveren áll, és a teljes tesztkészlet lefut szolgáltatói kulcs nélkül.
 
-## Learning Laravel
+Szolgáltatói kulcsot (Stripe, Számlázz.hu, ventSSO) a `ventpay:install` **soha nem generál** —
+azok emberi kapuk, lásd `HUMAN-QUEUE.md`.
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework. You can also check out [Laravel Learn](https://laravel.com/learn), where you will be guided through building a modern Laravel application.
+| Cím | Mi |
+|---|---|
+| http://localhost:8092 | app Caddy mögött, `/up` a health endpoint |
+| localhost:5444 | PostgreSQL 17 |
+| localhost:6391 | Redis |
+| http://localhost:7712 | Meilisearch (a generált kulcs kell hozzá) |
+| ws://localhost:8093 | Reverb |
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+Minden port a loopbackre kötött. A tartomány ventPay-specifikus, hogy a többi Venture app
+mellett is elinduljon; felülírható: `VENTPAY_HTTP_PORT`, `VENTPAY_DB_PORT`, `VENTPAY_REDIS_PORT`,
+`VENTPAY_MEILI_PORT`, `VENTPAY_REVERB_PORT`.
 
-## Laravel Sponsors
+A `DB_PASSWORD` a `.env`-ben él, a `ventpay:install` generálja, és a Postgres **csak a kötet
+inicializálásakor** veszi át. Ha a `.env` újragenerálódik, a régi kötet jelszava nem fog egyezni:
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+```bash
+make reset     # konténerek + kötetek törlése, majd init — a dev adat elveszik
+```
 
-### Premium Partners
+A `dev.ventpay.app` hoston a Caddy noindexet **és** Basic Authot kényszerít
+(`docker/caddy/Caddyfile.dev`); a hitelesítő adat env-ből jön (`DEV_BASIC_AUTH_USER`,
+`DEV_BASIC_AUTH_HASH`), a repóban soha.
 
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
+## Napi parancsok
 
-## Contributing
+```bash
+make check     # pint + larastan 6 + titok-szkenner + pest  (a commit-kapu ezt futtatja)
+make reset     # konténerek + kötetek újra a nulláról
+make test      # csak a tesztek
+make up        # konténerek fel, healthre várva
+make down      # konténerek le
+make secrets   # titok- és kártyaadat-szkenner
+make human     # a nyitott emberi kapuk
+make install   # fejlesztői titkok generálása/pótlása a .env-be
+```
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+## Felépítés
 
-## Code of Conduct
+Laravel 12 modularizált monolit. Tizenhét modul a `app/Modules/<Név>` alatt, mindegyikben
+`Domain / Application / Infrastructure / Http` réteg és egy `<Név>ServiceProvider`.
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+```
+Http → Application → Domain ← Infrastructure
+```
 
-## Security Vulnerabilities
+Modulhatárt csak `Domain/Contracts` interfész, domain event vagy read-model Query keresztez.
+A `tests/Contract/` szerződéses tesztek ezt, a float-tilalmat, a „nincs `users` tábla" és a
+„nincs fiskális sorszám-generálás" szabályt bukásra viszik.
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+Új modult létrehozni specifikációs döntés, nem implementációs részlet.
 
-## License
+## Amit ez az app nem épít újra
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+| Képesség | Gazda |
+|---|---|
+| identitás, login, MFA, token | ventSSO |
+| e-mail | ventMail |
+| fájl, titkosítás | ventVault |
+| consent | ventCookie |
+| design tokenek, UI komponensek | `@venture/design`, `@venture/ui` |
+
+Ha a gazda még nem él: `log + TODO ventX`. Ideiglenes saját megoldás nincs.
+
+## Tesztelés
+
+```bash
+./vendor/bin/pest --parallel
+./vendor/bin/pest --coverage --min=85    # pcov kell hozzá; a konténerben megvan
+```
+
+A `SESSION_DRIVER=database` nem támogatott: nyers IP-t tárolna (CLAUDE.md 4.12), és nincs
+`sessions` tábla. Redist használj.
+
+Teszt előbb, mindig. Pénzt számoló kódra property-based teszt, ledger-leképzésre
+aranyminta-fixture. Külső hálózati hívás tesztből tilos — `Http::preventStrayRequests`
+globálisan be van kapcsolva.

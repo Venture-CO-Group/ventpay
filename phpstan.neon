@@ -1,0 +1,25 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+
+parameters:
+    level: 6
+
+    paths:
+        - app
+        - config
+        - database
+        - routes
+        - bootstrap/providers.php
+
+    # tests/ is deliberately absent: Pest binds $this in a test closure at
+    # runtime, so PHPStan reports 61 phantom errors on the suite without a Pest
+    # extension. Adding pestphp/pest-plugin-phpstan is a dependency decision
+    # for the owner — see PHASE.md.
+
+    tmpDir: storage/framework/phpstan
+
+    checkModelProperties: true
+
+    # The float-on-money ban is enforced by tests/Contract/NoFloatMoneyTest,
+    # not by a PHPStan setting — do not read this section as covering it.
+    treatPhpDocTypesAsCertain: true

@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+#
+# Repo secret scan — CLAUDE.md 4.13 (titok a repóban) and 4.2 (kártyaadat bárhol).
+#
+# It scans the files git tracks, and only those: an untracked .env legitimately
+# holds development secrets, and vendor/ is not ours.
+#
+# Nothing is skipped by name, this script included. The patterns are assembled
+# at runtime so the literals never appear in the file — a by-name exclusion is
+# how a real secret hides in a file that happens to share the name.
+set -uo pipefail
+
+cd "$(dirname "$0")/.." || exit 1
+
+status=0
+tracked=$(mktemp)
+trap 'rm -f "$tracked" "$tracked".all' EXIT
+
+if ! git ls-files > "$tracked".all; then
+  echo "FAIL — cannot list tracked files (is this a git checkout, and is git installed?)"
+  exit 1
+fi
+
+# Lock files are machine-generated hash soup, not somewhere a human puts a key.
+grep -vE '^(composer\.lock|package-lock\.json)$' "$tracked".all > "$tracked" || true
+
+if [[ ! -s "$tracked" ]]; then
+  echo "FAIL — no tracked files to scan; refusing to report a clean repo"
+  exit 1
+fi
+
+# scan <label> <pattern> [path regex]
+scan() {
+  local label="$1" pattern="$2" path_filter="${3:-.}"
+  local files hits
+
+  files=$(grep -E "$path_filter" "$tracked") || true
+
+  if [[ -z "$files" ]]; then
+    echo "FAIL — ${label}: no file matched ${path_filter}, so nothing was scanned"
+    status=1
+    return
+  fi
+
+  hits=$(printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 grep -InE "$pattern" 2>/dev/null) || true
+
+  if [[ -n "$hits" ]]; then
+    echo "FAIL — ${label}:"
+    echo "$hits"
+    status=1
+  else
+    echo "ok   — ${label}"
+  fi
+}
+
+LIVE="_$(printf 'live')_"
+AGENT="szamlaagent$(printf 'kulcs')"
+
+CODE='\.(php|ts|tsx|vue|js|mjs|json)$'
+FIXTURES='\.(md|sql|csv|txt|yml|yaml)$'
+CONFIG='\.(yml|yaml)$|(^|/)\.env\.example$'
+
+# Live gateway and invoicer credentials, anywhere.
+scan "live provider keys" "(sk|rk|pk)${LIVE}[A-Za-z0-9]{6,}"
+scan "Számlázz.hu agent key" "${AGENT}[[:space:]]*=[[:space:]]*[A-Za-z0-9]{6,}"
+
+# Card data must not exist in any form.
+scan "PAN-like number" \
+  '(^|[^0-9])(4[0-9]{3}|5[1-5][0-9]{2}|3[47][0-9]{2})([ -]?[0-9]{4}){2}[ -]?[0-9]{1,4}([^0-9]|$)' \
+  "$CODE|$FIXTURES"
+scan "CVV / PAN field name" '["'"'"']?(cvv|cvc|card_number|pan_number)["'"'"']?[[:space:]]*(=>|:|=)[[:space:]]*[^;,)]' "$CODE|$FIXTURES"
+
+# Key material.
+scan "private key block" 'BEGIN [A-Z ]*PRIVATE KEY'
+
+# A hardcoded password is a secret in the repo even when it is "just for dev".
+scan "hardcoded password value" \
+  '(POSTGRES_PASSWORD|DB_PASSWORD|REDIS_PASSWORD|MEILI_MASTER_KEY)[[:space:]]*[:=][[:space:]]*[A-Za-z0-9]' \
+  "$CONFIG"
+
+# Provider credentials by key name, whatever their shape.
+scan "filled provider credential" \
+  '(STRIPE|SZAMLAZZ|VENTSSO|VENTVAULT|VENTMAIL|AWS|WASABI|MNB)_[A-Z0-9_]*(SECRET|KEY|TOKEN|PASSWORD|CREDENTIAL)[[:space:]]*[:=][[:space:]]*[A-Za-z0-9]'
+
+# Composer's auth.json and any .env variant carry live credentials.
+for path in $(git ls-files | grep -E '(^|/)(\.env($|\.)|auth\.json$)' || true); do
+  case "$path" in
+    *.env.example) continue ;;
+  esac
+  echo "FAIL — ${path} is tracked by git and may hold credentials"
+  status=1
+done
+
+# A committed .env is the classic leak.
+if git ls-files --error-unmatch .env >/dev/null 2>&1; then
+  echo "FAIL — .env is tracked by git"
+  status=1
+else
+  echo "ok   — .env is not tracked"
+fi
+
+# Live switches ship false. Flipping one is a human gate (CLAUDE.md 6.).
+for switch in PAYMENTS_LIVE INVOICING_LIVE FX_LIVE LEDGER_AUTHORITATIVE VENTVAULT_ENABLED VENTMAIL_ENABLED; do
+  if ! grep -qE "^${switch}=false$" .env.example; then
+    echo "FAIL — ${switch} is not false in .env.example"
+    status=1
+  fi
+done
+
+if [[ $status -eq 0 ]]; then
+  echo
+  echo "Secret scan clean."
+fi
+
+exit $status

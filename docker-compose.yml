@@ -1,3 +1,10 @@
+# Local development stack. No provider credential is needed to bring it up:
+# every live switch defaults to false and every adapter runs on a null driver.
+#
+# Host ports live in ventPay's own block (8092 / 5444 / 6391 / 7712) so the
+# stack can run beside the other Venture apps on one machine. Override any of
+# them with VENTPAY_HTTP_PORT, VENTPAY_DB_PORT, VENTPAY_REDIS_PORT or
+# VENTPAY_MEILI_PORT.
 services:
 
   app:
@@ -7,10 +14,37 @@ services:
     volumes:
       - .:/var/www/html
     depends_on:
-      - postgres
-      - redis
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
     environment:
-      - APP_ENV=local
+      APP_ENV: local
+      APP_URL: http://localhost:${VENTPAY_HTTP_PORT:-8092}
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: ${DB_DATABASE:-ventpay}
+      DB_USERNAME: ${DB_USERNAME:-ventpay}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is unset — run "make install" to generate the development secrets}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      MEILISEARCH_HOST: http://meilisearch:7700
+      CACHE_STORE: redis
+      SESSION_DRIVER: redis
+      QUEUE_CONNECTION: redis
+    healthcheck:
+      # The old probe only asked whether two extensions were loaded, so a dead
+      # php-fpm or an app that cannot boot still reported healthy — and horizon
+      # and caddy wait on this.
+      test: ["CMD-SHELL", "php artisan about --only=environment > /dev/null 2>&1 && nc -z 127.0.0.1 9000"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
 
   horizon:
     build:
@@ -20,43 +54,115 @@ services:
     volumes:
       - .:/var/www/html
     depends_on:
-      - app
-      - redis
+      app:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: local
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: ${DB_DATABASE:-ventpay}
+      DB_USERNAME: ${DB_USERNAME:-ventpay}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is unset — run "make install" to generate the development secrets}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: redis
+      QUEUE_CONNECTION: redis
+
+  reverb:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+    command: php artisan reverb:start --host=0.0.0.0 --port=8080
+    volumes:
+      - .:/var/www/html
+    depends_on:
+      app:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: local
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CACHE_STORE: redis
+      SESSION_DRIVER: redis
+      QUEUE_CONNECTION: redis
+    ports:
+      - "127.0.0.1:${VENTPAY_REVERB_PORT:-8093}:8080"
 
   postgres:
     image: postgres:17-alpine
     environment:
-      POSTGRES_DB: ventpay
-      POSTGRES_USER: ventpay
-      POSTGRES_PASSWORD: ventpay
+      POSTGRES_DB: ${DB_DATABASE:-ventpay}
+      POSTGRES_USER: ${DB_USERNAME:-ventpay}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is unset — run "make install" to generate the development secrets}
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
-      - "5433:5432"
+      - "127.0.0.1:${VENTPAY_DB_PORT:-5444}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-ventpay} -d ${DB_DATABASE:-ventpay}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   redis:
     image: redis:7-alpine
     volumes:
       - redisdata:/data
+    ports:
+      - "127.0.0.1:${VENTPAY_REDIS_PORT:-6391}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   meilisearch:
     image: getmeili/meilisearch:v1.9
     environment:
       MEILI_ENV: development
+      MEILI_MASTER_KEY: ${MEILISEARCH_KEY:?MEILISEARCH_KEY is unset — run "make install" to generate the development secrets}
     volumes:
       - meilidata:/meili_data
+    ports:
+      - "127.0.0.1:${VENTPAY_MEILI_PORT:-7712}:7700"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--spider", "http://127.0.0.1:7700/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
   caddy:
     image: caddy:2-alpine
     ports:
-      - "8080:80"
+      - "127.0.0.1:${VENTPAY_HTTP_PORT:-8092}:80"
     volumes:
-      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile
-      - .:/var/www/html
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Caddy serves static files and proxies the rest: it needs public/, read
+      # only, not the whole repository.
+      - ./public:/var/www/html/public:ro
+      - caddydata:/data
     depends_on:
-      - app
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--spider", "http://127.0.0.1/up"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
 
 volumes:
   pgdata:
   redisdata:
   meilidata:
+  caddydata:

@@ -3,10 +3,11 @@
 /public/build
 /public/hot
 /storage/*.key
-/storage/framework
-/storage/logs
+/storage/pail
 .env
-.env.backup
+.env.*
+!.env.example
+auth.json
 .phpunit.result.cache
 .DS_Store
 /.claude/work

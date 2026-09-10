@@ -20,7 +20,7 @@ it('nem lép át modulhatárt Application vagy Infrastructure névtéren', funct
             continue;
         }
 
-        $finder = (new Finder())->files()->in($path)->name('*.php');
+        $finder = (new Finder)->files()->in($path)->name('*.php');
 
         foreach ($finder as $file) {
             $contents = $file->getContents();
@@ -54,7 +54,7 @@ it('a Domain réteg nem importál Infrastructure vagy Http névteret', function 
             continue;
         }
 
-        $finder = (new Finder())->files()->in($path)->name('*.php');
+        $finder = (new Finder)->files()->in($path)->name('*.php');
 
         foreach ($finder as $file) {
             $contents = $file->getContents();
