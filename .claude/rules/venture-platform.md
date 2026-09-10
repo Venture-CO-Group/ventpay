@@ -37,8 +37,7 @@ Wasabi EU · Vultr EU.
 - Teszt előbb. Piros teszt → kis lépés → zöld.
 - Review-t más kontextus végzi, mint aki írta.
 - Kripto / pénz / auth / PII → `venture-security` második reviewer; kriptónál KAT vektorok.
-- PR igen. Auto-merge engedélyezve (tulajdonosi döntés, 2026-09-10): zöld CI mellett
-  squash-merge. Közvetlen push az alapágra tilos.
+- PR igen, auto-merge soha.
 
 ## Nyelv
 
