@@ -18,7 +18,7 @@ init:
 	php artisan ventpay:install
 	docker compose up -d --wait
 	php artisan ventpay:provision-db
-	php artisan migrate --seed
+	php artisan migrate --seed --database=pgsql_owner
 	npm install
 
 install:
@@ -59,7 +59,7 @@ review:
 	coderabbit review --plain
 
 fresh:
-	php artisan migrate:fresh --seed
+	php artisan migrate:fresh --seed --database=pgsql_owner
 
 openapi:
 	npx @redocly/cli lint docs/openapi/ventpay-v1.yaml

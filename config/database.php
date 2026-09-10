@@ -152,10 +152,12 @@ return [
     */
 
     /*
-     * Migrations run as the owner, never as the application role.
+     * Migrations run as the owner, never as the application role — pass
+     * `--database=pgsql_owner`. Laravel reads no connection key here, so a
+     * value in this array would be silently ignored; the contract test
+     * tests/Contract/MigrationConnectionTest.php holds the call sites to it.
      */
     'migrations' => [
-        'connection' => env('DB_MIGRATIONS_CONNECTION', 'pgsql_owner'),
         'table' => 'migrations',
         'update_date_on_publish' => true,
     ],

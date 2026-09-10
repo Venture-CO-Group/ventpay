@@ -66,6 +66,8 @@ Az izoláció **PostgreSQL Row Level Security**, adatbázis szinten. Két DB rol
 | `ventpay_app` | olvas és ír. **Nincs BYPASSRLS, nem superuser** — a Postgres a superusert minden policy alól kivonja, tehát azzal az izoláció csak dekoráció lenne. |
 
 A role-t a `php artisan ventpay:provision-db` hozza létre (idempotens), a policyt a migráció.
+Migrálni az owner kapcsolattal kell: `php artisan migrate --database=pgsql_owner` — az
+alkalmazás role-ja szándékosan nem tud táblát létrehozni.
 A tenantot a `tenant.scope` middleware köti be, és a `set_config` révén a DB is tudja —
 így a nyers SQL is ugyanazon a határon áll meg, mint az Eloquent.
 

@@ -36,6 +36,7 @@ jobs:
         ports:
           - 127.0.0.1:5432:5432
     env:
+      APP_ENV: testing
       DB_HOST: 127.0.0.1
       DB_PORT: 5432
       DB_DATABASE: ventpay_test
@@ -85,6 +86,7 @@ jobs:
         ports:
           - 127.0.0.1:5432:5432
     env:
+      APP_ENV: testing
       DB_CONNECTION: pgsql
       DB_HOST: 127.0.0.1
       DB_PORT: 5432
@@ -114,11 +116,11 @@ jobs:
         run: php artisan ventpay:provision-db
 
       - name: migrate
-        run: php artisan migrate --force
+        run: php artisan migrate --force --database=pgsql_owner
 
       # down() has to work, or a bad migration cannot be walked back.
       - name: migrate:refresh
-        run: php artisan migrate:refresh --force
+        run: php artisan migrate:refresh --force --database=pgsql_owner
 
   no-secrets-required:
     name: Full suite with zero credentials
@@ -138,6 +140,7 @@ jobs:
         ports:
           - 127.0.0.1:5432:5432
     env:
+      APP_ENV: testing
       DB_HOST: 127.0.0.1
       DB_PORT: 5432
       DB_DATABASE: ventpay_test
