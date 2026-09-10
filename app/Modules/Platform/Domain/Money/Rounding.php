@@ -17,6 +17,13 @@ use InvalidArgumentException;
 final class Rounding
 {
     /**
+     * The only implemented direction: half away from zero, so a credit note is
+     * the mirror of the invoice. config('ventpay.money.rounding') is checked
+     * against this at boot.
+     */
+    public const MODE = 'half_up';
+
+    /**
      * (value * multiplier) / divisor, rounded half up.
      */
     public static function halfUp(int $value, int $multiplier, int $divisor): int
@@ -64,6 +71,14 @@ final class Rounding
     public static function multiply(int $left, int $right): int
     {
         return self::toInt(bcmul((string) $left, (string) $right, 0));
+    }
+
+    /**
+     * The 64-bit range check, for callers that already work in bcmath strings.
+     */
+    public static function toIntExact(string $value): int
+    {
+        return self::toInt($value);
     }
 
     private static function toInt(string $value): int

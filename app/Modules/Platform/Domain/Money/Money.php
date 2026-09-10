@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Domain\Money;
 
+use Illuminate\Contracts\Support\Arrayable;
 use InvalidArgumentException;
 use JsonSerializable;
 
@@ -18,7 +19,10 @@ use JsonSerializable;
  * Conversion between currencies is deliberately absent — that belongs to the
  * Fx module, which records the rate it used.
  */
-final readonly class Money implements JsonSerializable
+/**
+ * @implements Arrayable<string, int|string>
+ */
+final readonly class Money implements Arrayable, JsonSerializable
 {
     private function __construct(
         public int $amountMinor,
@@ -65,7 +69,7 @@ final readonly class Money implements JsonSerializable
 
     public function absolute(): self
     {
-        return new self(abs($this->amountMinor), $this->currency);
+        return $this->isNegative() ? $this->negate() : $this;
     }
 
     /**
@@ -94,6 +98,18 @@ final readonly class Money implements JsonSerializable
     }
 
     /**
+     * The tax inside this gross amount: gross minus net.
+     *
+     * The other route — net times rate — gives a different number for roughly
+     * a fifth of amounts, and one of them does not sum back to the gross. This
+     * method exists so a caller does not get to pick the wrong one.
+     */
+    public function taxOf(Percentage $percentage): self
+    {
+        return $this->minus($this->netOf($percentage));
+    }
+
+    /**
      * Split this amount by the given ratios using the largest remainder
      * method. The parts sum to exactly this amount — not approximately, and
      * not with a lost minor unit.
@@ -103,22 +119,6 @@ final readonly class Money implements JsonSerializable
      */
     public function allocate(array $ratios): array
     {
-        if ($ratios === []) {
-            throw new InvalidArgumentException('Allocation needs at least one ratio.');
-        }
-
-        foreach ($ratios as $ratio) {
-            if ($ratio < 0) {
-                throw new InvalidArgumentException('A ratio cannot be negative.');
-            }
-        }
-
-        $total = array_sum($ratios);
-
-        if ($total === 0) {
-            throw new InvalidArgumentException('Allocation ratios cannot all be zero.');
-        }
-
         return array_map(
             fn (int $minor): self => new self($minor, $this->currency),
             Allocator::largestRemainder($this->amountMinor, $ratios)
@@ -184,11 +184,16 @@ final readonly class Money implements JsonSerializable
             return $this->amountMinor.' '.$this->currency->code;
         }
 
-        $units = intdiv(abs($this->amountMinor), $this->currency->minorUnits());
-        $fraction = abs($this->amountMinor) % $this->currency->minorUnits();
+        // Not abs(): abs(PHP_INT_MIN) is a float. The digits carry no sign, so
+        // stripping it from the string is both exact and cheap.
+        $digits = ltrim((string) $this->amountMinor, '-');
+        $minorUnits = (string) $this->currency->minorUnits();
+
+        $units = bcdiv($digits, $minorUnits, 0);
+        $fraction = bcsub($digits, bcmul($units, $minorUnits, 0), 0);
         $sign = $this->amountMinor < 0 ? '-' : '';
 
-        return $sign.$units.'.'.str_pad((string) $fraction, $this->currency->exponent, '0', STR_PAD_LEFT)
+        return $sign.$units.'.'.str_pad($fraction, $this->currency->exponent, '0', STR_PAD_LEFT)
             .' '.$this->currency->code;
     }
 

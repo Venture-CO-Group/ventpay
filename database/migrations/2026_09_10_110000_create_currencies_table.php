@@ -27,6 +27,11 @@ return new class extends Migration
             $table->timestampsTz();
         });
 
+        // The table refuses a malformed row: one bad exponent used to be able to
+        // stop every currency, the forint included.
+        DB::statement("alter table currencies add constraint currencies_code_shape check (code ~ '^[A-Z]{3}$')");
+        DB::statement('alter table currencies add constraint currencies_exponent_range check (exponent between 0 and 4)');
+
         DB::statement('grant select on currencies to '.$this->appRole());
 
         /** @var array<string, int> $exponents */

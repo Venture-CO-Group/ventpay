@@ -107,23 +107,114 @@ it('a bruttóból nettót számol vissza kerekítési hiba nélkül', function (
         ->and($net->plus($vat)->equals($gross))->toBeTrue();
 });
 
-it('a bruttóból visszaszámolt nettó és adó összege mindig a bruttó', function () {
-    $currency = new Currency('EUR', 2);
-    $vat = Percentage::fromPercent(27);
+/**
+ * An independent reference: the exact net, rounded half away from zero, worked
+ * out in bcmath rather than by rearranging the implementation's own expression.
+ */
+function exact_net(int $gross, int $basisPoints): int
+{
+    $numerator = bcmul((string) $gross, (string) Percentage::SCALE, 0);
+    $denominator = (string) (Percentage::SCALE + $basisPoints);
+
+    $sign = bccomp($numerator, '0', 0) < 0 ? '-' : '';
+    $absolute = ltrim($numerator, '-');
+
+    $quotient = bcdiv($absolute, $denominator, 0);
+    $remainder = bcsub($absolute, bcmul($quotient, $denominator, 0), 0);
+
+    if (bccomp(bcmul($remainder, '2', 0), $denominator, 0) >= 0) {
+        $quotient = bcadd($quotient, '1', 0);
+    }
+
+    return (int) ($sign.$quotient);
+}
+
+it('a nettó egy független egzakt referenciával egyezik', function (int $percent) {
+    // Az „n + (g − n) == g" állítás minden n-re igaz, tehát semmit nem mond a
+    // netOf-ról: egy csonkoló netOf mellett is zöld maradna, miközben 1000 HUF
+    // bruttó közül 497-nek más lenne a nettója. Ezért itt egzakt referencia
+    // van, nem a képlet átrendezése.
+    $currency = new Currency('HUF', 0);
+    $rate = Percentage::fromPercent($percent);
     $failures = [];
 
-    mt_srand(19910101);
+    foreach (range(-500, 500) as $gross) {
+        $actual = Money::of($gross, $currency)->netOf($rate)->amountMinor;
+        $expected = exact_net($gross, $rate->basisPoints);
 
-    for ($i = 0; $i < 1_000; $i++) {
-        $gross = Money::of(mt_rand(-2_000_000, 2_000_000), $currency);
-        $net = $gross->netOf($vat);
-
-        if (! $net->plus($gross->minus($net))->equals($gross)) {
-            $failures[] = $gross->amountMinor;
+        if ($actual !== $expected) {
+            $failures[] = "gross {$gross} at {$percent}%: got {$actual}, exact {$expected}";
         }
     }
 
     expect($failures)->toBe([]);
+})->with([27, 20, 5, 25, 0]);
+
+it('a nettó holtversenynél nullától el kerekít', function () {
+    // 3 HUF bruttó 20%-kal: az egzakt nettó 2,5 → 3, nem 2. A különbségként
+    // számolt adó így holtversenynél nulla felé kerekül, és ez döntés, nem
+    // véletlen — lásd docs/adr/0001-money-rounding.md.
+    expect(Money::of(3, new Currency('HUF', 0))->netOf(Percentage::fromPercent(20))->amountMinor)->toBe(3)
+        ->and(Money::of(-3, new Currency('HUF', 0))->netOf(Percentage::fromPercent(20))->amountMinor)->toBe(-3);
+});
+
+it('az adó a különbség, és a nettóval együtt bitre a bruttó', function (int $percent) {
+    $currency = new Currency('HUF', 0);
+    $rate = Percentage::fromPercent($percent);
+    $failures = [];
+
+    foreach (range(-2_000, 2_000) as $gross) {
+        $money = Money::of($gross, $currency);
+        $net = $money->netOf($rate);
+        $tax = $money->taxOf($rate);
+
+        if (! $net->plus($tax)->equals($money)) {
+            $failures[] = "gross {$gross} at {$percent}%";
+        }
+    }
+
+    expect($failures)->toBe([]);
+})->with([27, 20, 5]);
+
+it('a taxOf a bruttó és a nettó különbsége, nem a nettó százaléka', function () {
+    // A nettó százaléka másik számot ad: 496 bruttón 27%-kal a nettó 391, annak
+    // 27%-a 106, a különbség viszont 105 — egy minor unit a semmiből.
+    $gross = Money::of(-496, new Currency('HUF', 0));
+    $rate = Percentage::fromPercent(27);
+
+    $net = $gross->netOf($rate);
+
+    expect($gross->taxOf($rate)->amountMinor)->toBe($gross->minus($net)->amountMinor)
+        ->and($gross->taxOf($rate)->amountMinor)->not->toBe($net->percentage($rate)->amountMinor);
+});
+
+it('a kettős kerekítés tilalma: a százalék eredménye már nem mozdul', function () {
+    // Nem 100%-kal szorzunk (az identitás), hanem ugyanazt a kulcsot alkalmazzuk
+    // újra egy már kerekített összegre, és az egzakt referenciával vetjük össze.
+    $currency = new Currency('EUR', 2);
+    $rate = Percentage::fromPercent(27);
+
+    $once = Money::of(3_333, $currency)->percentage($rate);
+    $twice = $once->percentage($rate);
+
+    expect($once->amountMinor)->toBe(900)
+        // 900 * 27% = 243, egzaktul; a kétszeres alkalmazás nem "kerekít újra",
+        // hanem egy új, egyszer kerekített összeget ad.
+        ->and($twice->amountMinor)->toBe(243);
+});
+
+it('a kulcsnak van felső korlátja, nem csordul túl', function () {
+    expect(fn () => Percentage::ofBasisPoints(Percentage::MAX_BASIS_POINTS + 1))
+        ->toThrow(InvalidArgumentException::class)
+        ->and(fn () => Percentage::fromPercent(PHP_INT_MAX))->toThrow(InvalidArgumentException::class)
+        ->and(Percentage::ofBasisPoints(Percentage::MAX_BASIS_POINTS)->basisPoints)
+        ->toBe(Percentage::MAX_BASIS_POINTS);
+});
+
+it('a kulcsok összege sem lépheti túl a korlátot', function () {
+    $high = Percentage::ofBasisPoints(Percentage::MAX_BASIS_POINTS);
+
+    expect(fn () => $high->plus(Percentage::fromPercent(1)))->toThrow(InvalidArgumentException::class);
 });
 
 it('a nulla százalék felismerhető', function () {

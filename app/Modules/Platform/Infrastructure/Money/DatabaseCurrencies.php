@@ -18,8 +18,17 @@ use Illuminate\Database\DatabaseManager;
  */
 final class DatabaseCurrencies implements Currencies
 {
-    /** @var array<string, Currency>|null */
-    private ?array $currencies = null;
+    /**
+     * Codes and exponents, not Currency objects: a single malformed row used to
+     * throw while constructing the whole map, so one bad seed value stopped
+     * every currency — the forint included. Now a bad row breaks only itself.
+     *
+     * @var array<string, int>|null
+     */
+    private ?array $exponents = null;
+
+    /** @var array<string, Currency> */
+    private array $resolved = [];
 
     public function __construct(private readonly DatabaseManager $database) {}
 
@@ -27,7 +36,13 @@ final class DatabaseCurrencies implements Currencies
     {
         $code = strtoupper($code);
 
-        return $this->load()[$code] ?? throw UnknownCurrency::code($code);
+        if (isset($this->resolved[$code])) {
+            return $this->resolved[$code];
+        }
+
+        $exponent = $this->load()[$code] ?? throw UnknownCurrency::code($code);
+
+        return $this->resolved[$code] = new Currency($code, $exponent);
     }
 
     /**
@@ -35,27 +50,29 @@ final class DatabaseCurrencies implements Currencies
      */
     public function all(): array
     {
-        return array_values($this->load());
+        return array_map(
+            fn (string $code): Currency => $this->get($code),
+            array_keys($this->load())
+        );
     }
 
     /**
-     * @return array<string, Currency>
+     * @return array<string, int>
      */
     private function load(): array
     {
-        if ($this->currencies !== null) {
-            return $this->currencies;
+        if ($this->exponents !== null) {
+            return $this->exponents;
         }
 
         $rows = $this->database->connection()->table('currencies')->get(['code', 'exponent']);
 
-        $currencies = [];
+        $exponents = [];
 
         foreach ($rows as $row) {
-            $code = strtoupper((string) $row->code);
-            $currencies[$code] = new Currency($code, (int) $row->exponent);
+            $exponents[strtoupper((string) $row->code)] = (int) $row->exponent;
         }
 
-        return $this->currencies = $currencies;
+        return $this->exponents = $exponents;
     }
 }

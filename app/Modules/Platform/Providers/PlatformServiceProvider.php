@@ -6,6 +6,7 @@ namespace App\Modules\Platform\Providers;
 
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Rounding;
 use App\Modules\Platform\Infrastructure\Money\DatabaseCurrencies;
 use App\Modules\Platform\Infrastructure\Tenancy\PostgresTenantContext;
 use App\Providers\ModuleServiceProvider;
@@ -37,6 +38,25 @@ final class PlatformServiceProvider extends ModuleServiceProvider
 
         $this->refuseDatabaseSessions();
         $this->releaseTenantBetweenJobs();
+        $this->assertSupportedRounding();
+    }
+
+    /**
+     * The rounding direction is configuration (specifikáció 6.3), and exactly
+     * one value is implemented — half away from zero, see
+     * docs/adr/0001-money-rounding.md. A config key that quietly means nothing
+     * is worse than no key: someone will set it and believe it.
+     */
+    private function assertSupportedRounding(): void
+    {
+        $mode = $this->app['config']->get('ventpay.money.rounding');
+
+        if ($mode !== Rounding::MODE) {
+            throw new RuntimeException(
+                "Unsupported rounding mode '".(is_scalar($mode) ? (string) $mode : get_debug_type($mode))
+                ."'. ventPay implements '".Rounding::MODE."' only — see docs/adr/0001-money-rounding.md."
+            );
+        }
     }
 
     /**

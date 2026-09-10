@@ -11,8 +11,10 @@ use Illuminate\Database\Eloquent\Model;
 use InvalidArgumentException;
 
 /**
- * Maps a Money onto an `<attribute>_minor` BIGINT and a `<attribute:currency>`
- * CHAR(3) pair.
+ * Maps a Money onto an `<attribute>_minor` BIGINT and a CHAR(3) currency
+ * column — `currency` by default, which every money attribute on the row
+ * shares, as the specification's data model does. A row that needs two
+ * currencies passes its own column names to the cast.
  *
  * Two columns, never one: a "127.00 EUR" string has to be parsed back, and
  * that parse is where a rounding error hides. The exponent comes from the
@@ -36,8 +38,19 @@ final class MoneyCast implements CastsAttributes
         $minor = $attributes[$this->amountColumn($key)] ?? null;
         $code = $attributes[$this->currencyColumn($key)] ?? null;
 
-        if ($minor === null || $code === null) {
+        if ($minor === null && $code === null) {
             return null;
+        }
+
+        if ($minor === null || $code === null) {
+            // Half a money is not "no money". A row like (12700, null) reading
+            // back as null loses an amount silently, and raw SQL or a data
+            // migration can produce exactly that.
+            throw new InvalidArgumentException(
+                'The money attribute "'.$key.'" is half populated: '
+                .$this->amountColumn($key).' and '.$this->currencyColumn($key)
+                .' must both be set or both be null.'
+            );
         }
 
         return Money::of((int) $minor, app(Currencies::class)->get((string) $code));

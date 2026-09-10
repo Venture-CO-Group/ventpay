@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\UnknownCurrency;
 use App\Modules\Platform\Infrastructure\Money\MoneyCast;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
@@ -119,4 +120,42 @@ it('tizedes stringet nem fogad el értékként', function () {
 
     expect(fn () => $probe->fill(['id' => (string) Str::uuid(), 'amount' => '127.00'])->save())
         ->toThrow(InvalidArgumentException::class);
+});
+
+it('a félig kitöltött sor hangos hiba, nem néma null', function () {
+    // Nyers SQL vagy adatmigráció elő tudja állítani a (12700, NULL) sort. Ha
+    // ez null-ként olvasódik vissza, 12 700 minor unit csendben eltűnik.
+    $id = (string) Str::uuid();
+
+    DB::connection('pgsql_owner')->insert(
+        'insert into money_probes (id, amount_minor, currency) values (?, ?, null)',
+        [$id, 12_700]
+    );
+
+    expect(fn () => money_probe()->newQuery()->findOrFail($id)->amount)
+        ->toThrow(InvalidArgumentException::class, 'half populated');
+});
+
+it('a deviza nélküli összeg sem tűnik el fordítva', function () {
+    $id = (string) Str::uuid();
+
+    DB::connection('pgsql_owner')->insert(
+        'insert into money_probes (id, amount_minor, currency) values (?, null, ?)',
+        [$id, 'EUR']
+    );
+
+    expect(fn () => money_probe()->newQuery()->findOrFail($id)->amount)
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('ismeretlen devizakódra hangos hiba, nem tippelt kitevő', function () {
+    $id = (string) Str::uuid();
+
+    DB::connection('pgsql_owner')->insert(
+        'insert into money_probes (id, amount_minor, currency) values (?, ?, ?)',
+        [$id, 12_700, 'XYZ']
+    );
+
+    expect(fn () => money_probe()->newQuery()->findOrFail($id)->amount)
+        ->toThrow(UnknownCurrency::class);
 });

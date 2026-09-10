@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Platform\Domain\Money\Allocator;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 
@@ -156,4 +157,62 @@ it('kettőnél kevesebb részre egyenlően osztani kivétel', function (int $par
 
 it('egy részre osztva az egészet adja', function () {
     expect(Money::of(100, new Currency('HUF', 0))->allocateEvenly(1)[0]->amountMinor)->toBe(100);
+});
+
+it('a túlcsorduló arány hangos hiba, nem TypeError', function () {
+    // Metering-allokáció bájtszám szerint: 100 000,00 EUR két vevő között,
+    // 1 TB kontra 0,5 TB. Nyers egész-aritmetikával az összeg × arány floattá
+    // csordul, és az intdiv TypeError-ral hal meg a számlázási úton.
+    $parts = Money::of(10_000_000, new Currency('EUR', 2))
+        ->allocate([1_000_000_000_000, 500_000_000_000]);
+
+    expect(array_map(fn (Money $m): int => $m->amountMinor, $parts))
+        ->toBe([6_666_667, 3_333_333])
+        ->and(array_sum(array_map(fn (Money $m): int => $m->amountMinor, $parts)))
+        ->toBe(10_000_000);
+});
+
+it('nagy összeg és nagy arány együtt is megtartja az összeget', function () {
+    $failures = [];
+
+    mt_srand(20260911);
+
+    for ($i = 0; $i < 500; $i++) {
+        // Az összeg × arány szándékosan a 64 bites határ közelébe ér.
+        $minor = mt_rand(-1_000_000_000, 1_000_000_000);
+        $ratios = [mt_rand(1, 1_000_000_000), mt_rand(1, 1_000_000_000), mt_rand(0, 1_000_000_000)];
+
+        $sum = array_sum(array_map(
+            fn (Money $m): int => $m->amountMinor,
+            Money::of($minor, new Currency('HUF', 0))->allocate($ratios)
+        ));
+
+        if ($sum !== $minor) {
+            $failures[] = "amount {$minor} ratios ".implode(',', $ratios)." summed to {$sum}";
+        }
+    }
+
+    expect($failures)->toBe([]);
+});
+
+it('a legkisebb egész összeget is fel tudja osztani', function () {
+    // abs(PHP_INT_MIN) float, tehát a nyers abszolútérték itt hasal el.
+    $parts = Money::of(PHP_INT_MIN, new Currency('HUF', 0))->allocate([1, 1]);
+    $minors = array_map(fn (Money $m): int => $m->amountMinor, $parts);
+
+    expect($minors[0] + $minors[1])->toBe(PHP_INT_MIN);
+});
+
+it('az Allocator önmagában is őrzi az invariánsait', function () {
+    // Publikus Domain-osztály: a „részek összege az egész" nem függhet attól,
+    // hogy ki hívta.
+    expect(fn () => Allocator::largestRemainder(100, []))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => Allocator::largestRemainder(100, [3, -1]))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => Allocator::largestRemainder(100, [0, 0]))->toThrow(InvalidArgumentException::class);
+});
+
+it('nem egész arányt sem fogad el', function () {
+    // @phpstan-ignore argument.type (a futásidejű kaput mérjük)
+    expect(fn () => Allocator::largestRemainder(100, [1.5, 1.5]))
+        ->toThrow(InvalidArgumentException::class);
 });

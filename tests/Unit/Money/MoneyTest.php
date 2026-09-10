@@ -7,6 +7,7 @@ use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\CurrencyMismatch;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\Rounding;
+use Illuminate\Contracts\Support\Arrayable;
 
 function huf(int $minor): Money
 {
@@ -150,4 +151,24 @@ it('a túlcsordulás hangos hiba, nem csendes float', function () {
 
 it('a nulla osztó hangos hiba', function () {
     expect(fn () => Rounding::halfUp(100, 1, 0))->toThrow(InvalidArgumentException::class);
+});
+
+it('a legkisebb egész összeg abszolút értéke sem lesz float', function () {
+    // abs(PHP_INT_MIN) floatot ad; a negate ellenőrzött aritmetikán megy, tehát
+    // a tartományon kívüli eredmény hangos hiba.
+    expect(fn () => eur(PHP_INT_MIN)->absolute())->toThrow(AmountOutOfRange::class)
+        ->and(eur(PHP_INT_MAX)->absolute()->amountMinor)->toBe(PHP_INT_MAX);
+});
+
+it('a formázás a legkisebb egész összegen sem hasal el', function () {
+    expect(huf(PHP_INT_MIN)->formatted())->toBe(PHP_INT_MIN.' HUF')
+        ->and(eur(PHP_INT_MIN)->formatted())->toContain('EUR');
+});
+
+it('Arrayable, tehát a toArray-t hívó szerkezetek is minor unitot látnak', function () {
+    // A Collection toArray-je a beágyazott Arrayable-t is átfordítja, tehát a
+    // minor unitos alak megy tovább, nem egy objektum vagy egy tizedes string.
+    expect(eur(12_700))->toBeInstanceOf(Arrayable::class)
+        ->and(collect(['price' => eur(12_700)])->toArray())
+        ->toBe(['price' => ['amount_minor' => 12_700, 'currency' => 'EUR']]);
 });
