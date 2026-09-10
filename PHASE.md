@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 — Alap
-**Aktuális packet:** M0.4 — Idempotencia, audit, outbox (`feat/m0-kernel`, PR)
+**Aktuális packet:** M0.5 — Ledger csontváz (`feat/m0-ledger`, PR)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,25 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M0.5 packet állapota
+
+Ág: `feat/m0-ledger`
+
+- [x] számlatükör a spec 14.2 szerint, 14 számla, seedelve, nem tenant-scoped
+- [x] `journal_entries` + `journal_lines`, egész minor unit, kötelező HUF ellenérték
+- [x] a kiegyenlítettséget **DB-trigger** kényszeríti (deferrable), nem PHP
+- [x] a poster a hiba helyén kényszeríti ki az ellenőrzést (`set constraints immediate`), majd visszaállít
+- [x] append-only **grantben**: nincs UPDATE, DELETE, TRUNCATE — nyers SQL sem
+- [x] egy tétel egy deviza (trigger), egy soron csak egy oldal, negatív összeg nincs
+- [x] ellentételezés: az eredeti érintetlen, az oldalak tükrözve, egyenleg nulla, egyszer
+- [x] kézi tétel négy szem elvvel — **sémaszintű** check, nem csak alkalmazáslogika
+- [x] egyenleg = a tételek összegzése, 1000 véletlen tételre bizonyítva
+- [x] devizás egyenleg és HUF ellenérték külön kérdezhető
+- [x] `LEDGER_AUTHORITATIVE=false` → a ledger ír, de nem hivatalos forrás (HUMAN-QUEUE #1)
+- [x] szerződéses teszt: nincs leképzés (M4), egyetlen belépési pont, éles kapcsolók boolean értékek
+
+Tesztek: 520.
 
 ## M0.4 packet állapota
 

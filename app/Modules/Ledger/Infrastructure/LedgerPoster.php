@@ -1,0 +1,272 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Ledger\Infrastructure;
+
+use App\Modules\Ledger\Domain\Contracts\Ledger;
+use App\Modules\Ledger\Domain\JournalEntryDraft;
+use App\Modules\Ledger\Domain\JournalLineDraft;
+use App\Modules\Ledger\Domain\PostedEntry;
+use App\Modules\Ledger\Domain\UnbalancedEntry;
+use App\Modules\Platform\Domain\Audit\AuditActor;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Trace;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+use RuntimeException;
+
+/**
+ * The single entry point for writing to the ledger.
+ *
+ * The database enforces the rules that matter — balance, append-only, one
+ * currency per entry, four eyes on a manual entry — and this class refuses the
+ * same things earlier so the caller gets a message it can act on. Neither
+ * layer is redundant: the checks here are for the developer, the constraints
+ * there are for everything that is not this code path.
+ */
+final class LedgerPoster implements Ledger
+{
+    public function __construct(
+        private readonly DatabaseManager $database,
+        private readonly TenantContext $tenants,
+        private readonly AuditLog $audit,
+        private readonly Trace $trace,
+        private readonly Currencies $currencies,
+    ) {}
+
+    public function post(JournalEntryDraft $draft): PostedEntry
+    {
+        return $this->write($draft, createdBy: 'system', approvedBy: null, manual: false);
+    }
+
+    public function postManual(JournalEntryDraft $draft, string $createdBy, string $approvedBy): PostedEntry
+    {
+        if ($createdBy === $approvedBy) {
+            // Specifikáció 14.4: a manual entry needs two people. One person
+            // approving their own correction is the whole failure mode.
+            throw new InvalidArgumentException(
+                'A manual journal entry must be approved by someone other than its author.'
+            );
+        }
+
+        if ($createdBy === '' || $approvedBy === '') {
+            throw new InvalidArgumentException('A manual journal entry needs both an author and an approver.');
+        }
+
+        return $this->write($draft, $createdBy, $approvedBy, manual: true);
+    }
+
+    public function reverse(string $entryId, string $description): PostedEntry
+    {
+        $entry = $this->entries()->where('id', $entryId)->first();
+
+        if ($entry === null) {
+            throw new InvalidArgumentException("No journal entry {$entryId} in this tenant.");
+        }
+
+        if ($this->entries()->where('reverses_entry_id', $entryId)->exists()) {
+            // Reversing twice would leave the accounts balanced and the
+            // history unreadable.
+            throw new RuntimeException("Journal entry {$entryId} has already been reversed.");
+        }
+
+        $currency = $this->currencies->get((string) $entry->currency);
+
+        $lines = $this->lines()
+            ->where('journal_entry_id', $entryId)
+            ->orderBy('line_number')
+            ->get()
+            ->map(fn (object $line): JournalLineDraft => $this->draftFrom($line, $currency)->mirrored())
+            ->all();
+
+        $draft = new JournalEntryDraft(
+            description: $description,
+            currency: $currency,
+            lines: $lines,
+        );
+
+        return $this->write($draft, createdBy: 'system', approvedBy: null, manual: false, reverses: $entryId);
+    }
+
+    public function balance(string $accountCode, ?string $currency = null): Money
+    {
+        $this->assertAccountExists($accountCode);
+
+        $query = $this->lines()->where('account_code', $accountCode);
+
+        if ($currency !== null) {
+            $query->where('currency', $currency);
+        }
+
+        /** @var object{debits: int|string, credits: int|string}|null $totals */
+        $totals = $query->selectRaw(
+            'coalesce(sum(debit_minor), 0) as debits, coalesce(sum(credit_minor), 0) as credits'
+        )->first();
+
+        // A debit balance is positive and a credit balance negative, so a
+        // revenue account reads as a credit and an asset as a debit — the
+        // reporting layer decides how to present that.
+        $net = (int) ($totals->debits ?? 0) - (int) ($totals->credits ?? 0);
+
+        return Money::of($net, $this->currencies->get($currency ?? $this->defaultCurrency()));
+    }
+
+    public function balanceInHuf(string $accountCode): Money
+    {
+        $this->assertAccountExists($accountCode);
+
+        /** @var object{debits: int|string, credits: int|string}|null $totals */
+        $totals = $this->lines()
+            ->where('account_code', $accountCode)
+            ->selectRaw(
+                'coalesce(sum(case when debit_minor > 0 then huf_amount_minor else 0 end), 0) as debits,
+                 coalesce(sum(case when credit_minor > 0 then huf_amount_minor else 0 end), 0) as credits'
+            )
+            ->first();
+
+        $net = (int) ($totals->debits ?? 0) - (int) ($totals->credits ?? 0);
+
+        return Money::of($net, $this->currencies->get('HUF'));
+    }
+
+    public function isAuthoritative(): bool
+    {
+        // HUMAN-QUEUE #1: an accountant reviews the chart of accounts and the
+        // mappings before this can be true. Until then the ledger writes, and
+        // every report marks its numbers provisional.
+        return (bool) Config::get('ventpay.live.ledger_authoritative');
+    }
+
+    private function write(
+        JournalEntryDraft $draft,
+        string $createdBy,
+        ?string $approvedBy,
+        bool $manual,
+        ?string $reverses = null,
+    ): PostedEntry {
+        if (! $draft->isBalanced()) {
+            throw UnbalancedEntry::between($draft->debitTotal(), $draft->creditTotal());
+        }
+
+        $tenantId = $this->tenants->id();
+        $entryId = (string) Str::uuid();
+        $now = Date::now();
+
+        $sequence = $this->database->connection()->transaction(function () use (
+            $draft, $entryId, $tenantId, $createdBy, $approvedBy, $manual, $reverses, $now
+        ): int {
+            $this->entries()->insert([
+                'id' => $entryId,
+                'tenant_id' => $tenantId,
+                'occurred_at' => $draft->occurredAt ?? $now,
+                'description' => $draft->description,
+                'currency' => $draft->currency->code,
+                'reverses_entry_id' => $reverses,
+                'manual' => $manual,
+                'created_by' => $createdBy,
+                'approved_by' => $approvedBy,
+                'trace_id' => $this->trace->id(),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            foreach ($draft->lines as $index => $line) {
+                $this->lines()->insert([
+                    'id' => (string) Str::uuid(),
+                    'tenant_id' => $tenantId,
+                    'journal_entry_id' => $entryId,
+                    'line_number' => $index + 1,
+                    'account_code' => $line->accountCode,
+                    'debit_minor' => $line->debitMinor(),
+                    'credit_minor' => $line->creditMinor(),
+                    'currency' => $line->amount->currency->code,
+                    'huf_amount_minor' => $line->hufAmount->amountMinor,
+                    'created_at' => $now,
+                ]);
+            }
+
+            // The balance trigger is deferred, so it fires at commit — which
+            // may be far from here if the caller wraps this in a larger
+            // transaction. Forcing it now means an unbalanced entry raises at
+            // the write site, where the stack trace is still useful, while the
+            // deferred check remains the backstop for anything that bypasses
+            // this class.
+            $connection = $this->database->connection();
+            $connection->statement('set constraints all immediate');
+            // And back to deferred: IMMEDIATE stays in force for the rest of
+            // the transaction, so leaving it on would make the *next* entry's
+            // header row fail its balance check before its lines exist.
+            $connection->statement('set constraints all deferred');
+
+            return (int) $this->entries()->where('id', $entryId)->value('sequence');
+        });
+
+        $this->audit->record(
+            action: $reverses === null ? 'journal_entry.posted' : 'journal_entry.reversed',
+            resourceType: 'journal_entry',
+            resourceId: $entryId,
+            actor: $manual ? AuditActor::member($createdBy) : AuditActor::system(),
+            changes: [
+                'description' => $draft->description,
+                'currency' => $draft->currency->code,
+                'debit_total_minor' => $draft->debitTotal()->amountMinor,
+                'reverses_entry_id' => $reverses,
+                'approved_by' => $approvedBy,
+            ],
+        );
+
+        return new PostedEntry($entryId, $sequence, $reverses);
+    }
+
+    private function draftFrom(object $line, Currency $currency): JournalLineDraft
+    {
+        $amount = Money::of(
+            (int) $line->debit_minor + (int) $line->credit_minor,
+            $currency
+        );
+
+        $huf = Money::of((int) $line->huf_amount_minor, $this->currencies->get('HUF'));
+
+        return (int) $line->debit_minor > 0
+            ? JournalLineDraft::debit((string) $line->account_code, $amount, $huf)
+            : JournalLineDraft::credit((string) $line->account_code, $amount, $huf);
+    }
+
+    private function assertAccountExists(string $accountCode): void
+    {
+        $exists = $this->database->connection()
+            ->table('ledger_accounts')
+            ->where('code', $accountCode)
+            ->exists();
+
+        if (! $exists) {
+            // Not zero: a balance query against an account that does not exist
+            // is a typo in a report, and a silent zero would be believed.
+            throw new InvalidArgumentException("No ledger account {$accountCode} exists.");
+        }
+    }
+
+    private function defaultCurrency(): string
+    {
+        return (string) Config::get('ventpay.money.ledger_currency');
+    }
+
+    private function entries(): Builder
+    {
+        return $this->database->connection()->table('journal_entries');
+    }
+
+    private function lines(): Builder
+    {
+        return $this->database->connection()->table('journal_lines');
+    }
+}

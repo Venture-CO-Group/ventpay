@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Providers;
 
+use App\Modules\Ledger\Domain\Contracts\Ledger;
+use App\Modules\Ledger\Infrastructure\LedgerPoster;
 use App\Providers\ModuleServiceProvider;
 
 /**
@@ -16,6 +18,8 @@ final class LedgerServiceProvider extends ModuleServiceProvider
      */
     public function contractBindings(): array
     {
-        return [];
+        return [
+            Ledger::class => LedgerPoster::class,
+        ];
     }
 }
