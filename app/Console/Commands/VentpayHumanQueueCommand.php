@@ -52,6 +52,14 @@ final class VentpayHumanQueueCommand extends Command
         $option = $this->option('path');
         $path = $option ?? base_path('HUMAN-QUEUE.md');
 
+        if (! $this->insideRepository($path)) {
+            // A generator that appends to any writable file is a surprising
+            // thing to have lying around, even in a developer tool.
+            $this->components->error('The path has to be a Markdown file inside the repository.');
+
+            return self::FAILURE;
+        }
+
         $current = @file_get_contents($path);
 
         if ($current === false) {
@@ -142,10 +150,26 @@ final class VentpayHumanQueueCommand extends Command
      * pairs means the second one is never updated, while the command reports
      * the file as current.
      */
+    private function insideRepository(string $path): bool
+    {
+        $resolved = realpath($path);
+
+        return $resolved !== false
+            && str_starts_with($resolved, base_path().DIRECTORY_SEPARATOR)
+            && str_ends_with($resolved, '.md');
+    }
+
     private function markerProblem(string $contents): ?string
     {
         $starts = substr_count($contents, self::START);
         $ends = substr_count($contents, self::END);
+
+        // A mistyped marker (`:start  -->`) counts as neither, so the command
+        // would append a second block and leave the stale table above it —
+        // no data lost, but two tables and a green --check.
+        if (substr_count($contents, 'null-drivers:') !== $starts + $ends) {
+            return 'There is a malformed null-driver marker in the file. Fix it by hand.';
+        }
 
         if ($starts === 0 && $ends === 0) {
             return null;

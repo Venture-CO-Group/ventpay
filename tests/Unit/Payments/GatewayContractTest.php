@@ -6,6 +6,7 @@ use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentStatus;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Payments\Domain\UnsupportedCapability;
+use App\Modules\Payments\Domain\WebhookNotVerified;
 
 it('a végállapotok végállapotok, a köztesek nem', function () {
     // A megújítás ezen fordul meg: a `requires_action` nem kudarc, hanem
@@ -29,6 +30,12 @@ it('a require a hiányzó képességnél mond nemet, a meglévőnél hallgat', f
     $capabilities->require('recurring');
 
     expect(fn () => $capabilities->require('mit'))->toThrow(UnsupportedCapability::class);
+});
+
+it('az elutasított ellenőrzésből nem lehet esemény-azonosítót kicsikarni', function () {
+    expect(fn () => WebhookVerification::rejected('bad signature')->eventIdOrFail())
+        ->toThrow(WebhookNotVerified::class)
+        ->and(WebhookVerification::verified('evt_1')->eventIdOrFail())->toBe('evt_1');
 });
 
 it('a hitelesített webhook viszi az esemény azonosítóját, az elutasított az okot', function () {

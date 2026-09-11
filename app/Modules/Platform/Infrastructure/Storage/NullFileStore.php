@@ -37,11 +37,20 @@ final class NullFileStore implements FileStore
         if (! $overwrite && $disk->exists($target)) {
             // An invoice PDF has an eight-year retention. Overwriting one
             // silently and reporting success is how an archive quietly stops
-            // being an archive.
+            // being an archive. Not atomic — two concurrent writers both see
+            // "not there" — so uniqueness has to rest on a database index,
+            // never on this check.
             throw new RuntimeException("A file already exists at '{$target}'; pass overwrite to replace it.");
         }
 
-        $disk->put($target, $contents);
+        // The local disk is configured with `throw => false`, so a full
+        // volume, a read-only mount or a missing permission comes back as
+        // `false` rather than an exception — and a caller that ignores it
+        // reports an eight-year invoice as archived while nothing was
+        // written. Checking the return value is the whole difference.
+        if ($disk->put($target, $contents, ['visibility' => 'private']) !== true) {
+            throw new RuntimeException('Could not store the file at '.basename($target).'.');
+        }
 
         $this->log->info('TODO: ventVault — file kept on the local disk.', [
             'path' => $target,
@@ -59,21 +68,42 @@ final class NullFileStore implements FileStore
         if (! $disk->exists($target)) {
             // Not an empty string: an empty archive entry reads as a
             // successful read until someone opens it.
-            throw new RuntimeException("No stored file at '{$target}'.");
+            throw new RuntimeException('No stored file at '.basename($target).'.');
         }
 
-        return (string) $disk->get($target);
+        $bytes = $disk->get($target);
+
+        if ($bytes === null) {
+            // exists() only rules out "not there". A permission change, a
+            // file removed between the two calls or an I/O error also returns
+            // null here, and `(string) null` would hand back an empty
+            // document as though it were the invoice.
+            throw new RuntimeException('Could not read the stored file at '.basename($target).'.');
+        }
+
+        return $bytes;
     }
 
     public function delete(string $path): void
     {
-        $this->filesystem->disk(self::DISK)->delete($this->prefixed($path));
+        $target = $this->prefixed($path);
+
+        // A deletion that quietly did nothing is the failure mode a GDPR
+        // erasure cannot afford.
+        if ($this->filesystem->disk(self::DISK)->delete($target) !== true) {
+            throw new RuntimeException('Could not delete the stored file at '.basename($target).'.');
+        }
     }
 
     /**
      * The caller's path decides where the bytes land, and a caller-supplied
      * path is never trusted: `..` out of the prefix would put an invoice
      * anywhere on the disk the process can write.
+     *
+     * A path that already carries the prefix is accepted as-is, so a
+     * StoredFile::$path can be handed straight back to get() or delete().
+     * That also means put('x') and put('ventvault-pending/x') are the same
+     * file.
      */
     private function prefixed(string $path): string
     {
@@ -86,7 +116,11 @@ final class NullFileStore implements FileStore
         // Segment by segment, not str_contains: a file legitimately called
         // `2026..2027.pdf` is not an escape attempt, and refusing it would
         // stop an archive run for no reason.
-        if ($path === '' || str_contains($path, "\0")) {
+        if ($path === '' || str_contains($path, "\0") || str_contains($path, '\\') || str_starts_with($path, '~')) {
+            // Backslash and a leading tilde mean nothing on POSIX and land as
+            // literal filenames — but they are separators or a home
+            // reference on other backends, and this prefix has to hold
+            // wherever the store is pointed next.
             throw new InvalidArgumentException('That is not a storable path.');
         }
 

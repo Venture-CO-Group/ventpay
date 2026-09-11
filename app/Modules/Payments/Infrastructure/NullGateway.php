@@ -16,6 +16,7 @@ use App\Modules\Payments\Domain\Gateway\RefundResult;
 use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use InvalidArgumentException;
 use JsonException;
 
@@ -33,6 +34,8 @@ use JsonException;
  */
 final class NullGateway implements PaymentGateway
 {
+    public function __construct(private readonly TenantContext $tenants) {}
+
     public function capabilities(): GatewayCapabilities
     {
         // Enough to exercise the subscription path, and honestly missing the
@@ -114,9 +117,21 @@ final class NullGateway implements PaymentGateway
      * The same operation gets the same reference, because that is what an
      * idempotency key is for — and a random one would let a broken retry path
      * look correct in every test.
+     *
+     * Scoped by tenant, because an idempotency key is only unique within one:
+     * the store's unique index is (tenant_id, idempotency_key, endpoint), so
+     * two tenants may legitimately send the same key. Without the tenant in
+     * the digest they would get the same gateway reference, and a lookup by
+     * reference — which is exactly what webhook processing does — could cross
+     * the boundary.
+     *
+     * A gateway call outside a tenant context is a bug rather than an edge
+     * case, so the missing binding raises here instead of being papered over.
      */
     private function reference(string $kind, string $idempotencyKey): string
     {
-        return 'null_'.$kind.'_'.substr(hash('sha256', $kind.':'.$idempotencyKey), 0, 24);
+        $digest = hash('sha256', $this->tenants->id().':'.$kind.':'.$idempotencyKey);
+
+        return 'null_'.$kind.'_'.substr($digest, 0, 24);
     }
 }

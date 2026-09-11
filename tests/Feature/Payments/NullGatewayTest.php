@@ -9,10 +9,27 @@ use App\Modules\Payments\Domain\Gateway\PaymentIntentStatus;
 use App\Modules\Payments\Domain\Gateway\RefundRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\UnsupportedCapability;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\TenantContextMissing;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Support\Str;
+use Tests\Concerns\RefreshesSchema;
 
+uses(RefreshesSchema::class);
+
+/**
+ * A tenanthoz kötés nem díszlet: az idempotencia-kulcs csak tenanton belül
+ * egyedi, ezért a determinisztikus azonosítók a tenantot is beleszámítják.
+ */
 beforeEach(function () {
+    $tenant = Tenant::create([
+        'slug' => 'null-'.Str::random(6), 'name' => 'Null Kft.', 'timezone' => 'Europe/Budapest',
+    ]);
+
+    app(TenantContext::class)->bind($tenant->id);
+
     $this->gateway = app(PaymentGateway::class);
     $this->huf = new Currency('HUF', 0);
 });
@@ -127,4 +144,33 @@ it('csak a saját, jól formált eseményét olvassa fel', function () {
         ->and($event->objectReference)->toBe('null_pi_abc');
 
     expect(fn () => $this->gateway->parseEvent('not json'))->toThrow(InvalidArgumentException::class);
+});
+
+it('két tenant ugyanazzal a kulccsal nem kap azonos hivatkozást', function () {
+    // Az idempotencia-kulcs uniqueje `(tenant_id, idempotency_key, endpoint)`,
+    // tehát két tenant jogszerűen küldheti ugyanazt. Azonos hivatkozásnál egy
+    // hivatkozás szerinti visszakeresés — épp ezt teszi a webhook-feldolgozás
+    // — átmehetne a tenanthatáron.
+    $request = new PaymentIntentRequest(
+        amount: Money::of(1_000, $this->huf),
+        customerReference: 'cus_alpha',
+        idempotencyKey: 'ugyanaz-a-kulcs',
+    );
+
+    $first = $this->gateway->createPaymentIntent($request)->reference;
+
+    $beta = Tenant::create(['slug' => 'beta-'.Str::random(6), 'name' => 'Beta', 'timezone' => 'UTC']);
+    app(TenantContext::class)->bind($beta->id);
+
+    expect(app(PaymentGateway::class)->createPaymentIntent($request)->reference)->not->toBe($first);
+});
+
+it('tenant kötés nélkül nem ad hivatkozást', function () {
+    app(TenantContext::class)->forget();
+
+    expect(fn () => $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(1_000, $this->huf),
+        customerReference: 'cus_alpha',
+        idempotencyKey: 'k',
+    )))->toThrow(TenantContextMissing::class);
 });

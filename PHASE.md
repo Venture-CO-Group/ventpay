@@ -33,8 +33,12 @@
 - [x] hat éles kapcsoló, mind hamis, mind boolean; kódból billenteni szerződéses teszt tiltja
 - [x] `ventpay:human-queue` generátor, idempotens, `--check` a CI-ban
 - [x] a teljes tesztkészlet nulla hitelesítő adattal zöld (külön CI job)
+- [x] a Null azonosítók **tenant-scope-oltak** — egy idempotencia-kulcs csak tenanton belül egyedi
+- [x] a fájltár hangosan bukik írási és olvasási hibán (a `local` disk `throw => false`)
+- [x] modulonkénti fedettségi kapu (`scripts/coverage-gate.php`): a pénzt számoló modulok 95%
+- [x] `venture-reviewer` (2 blokkoló) és `venture-security` (2 blokkoló) — mind javítva
 
-Tesztek: 627.
+Tesztek: 669.
 
 ## M0.5 packet állapota
 

@@ -10,10 +10,26 @@ use App\Modules\Invoicing\Domain\Invoicing\ProformaRequest;
 use App\Modules\Invoicing\Domain\Invoicing\ReceiptRequest;
 use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Invoicing\Infrastructure\NullInvoicer;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Support\Str;
+use Tests\Concerns\RefreshesSchema;
 
+uses(RefreshesSchema::class);
+
+/**
+ * A tenanthoz kötés nem díszlet: az idempotencia-kulcs csak tenanton belül
+ * egyedi, ezért a determinisztikus azonosítók a tenantot is beleszámítják.
+ */
 beforeEach(function () {
+    $tenant = Tenant::create([
+        'slug' => 'null-'.Str::random(6), 'name' => 'Null Kft.', 'timezone' => 'Europe/Budapest',
+    ]);
+
+    app(TenantContext::class)->bind($tenant->id);
+
     $this->invoicer = app(Invoicer::class);
     $this->huf = new Currency('HUF', 0);
     $this->request = new IssueInvoiceRequest(
@@ -25,13 +41,24 @@ beforeEach(function () {
     );
 });
 
+it('két tenant ugyanazzal a kulccsal nem kap azonos sorszámot', function () {
+    $first = $this->invoicer->issue($this->request)->number;
+
+    $beta = Tenant::create(['slug' => 'beta-'.Str::random(6), 'name' => 'Beta', 'timezone' => 'UTC']);
+    app(TenantContext::class)->bind($beta->id);
+
+    expect(app(Invoicer::class)->issue($this->request)->number)->not->toBe($first);
+});
+
 it('a sorszám NULL-INV- alakú, és nem fiskális', function () {
     // A fiskális sorszámot a szolgáltató adja (a tizennégy tiltás 6. pontja).
     // Ez itt helykitöltő, és a formájának és a válasznak is ezt kell mondania.
     $result = $this->invoicer->issue($this->request);
 
     expect($result->number)->toStartWith('NULL-INV-')
-        ->and($result->number)->toMatch('/^NULL-INV-\d{8}$/')
+        // Teljes szélességű származtatás: egy 28 bites előtagot 10^8-ra
+        // hajtogatva ~24 000 dokumentum után ütközne a sorszám.
+        ->and($result->number)->toMatch('/^NULL-INV-[0-9a-f]{16}$/')
         ->and($result->isFiscal)->toBeFalse();
 });
 

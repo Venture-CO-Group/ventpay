@@ -15,9 +15,11 @@ use App\Modules\Platform\Domain\Contracts\FileStore;
 use App\Modules\Platform\Domain\Contracts\Mailer;
 use App\Modules\Platform\Infrastructure\Mail\NullMailer;
 use App\Modules\Platform\Infrastructure\Storage\NullFileStore;
+use App\Modules\Platform\Providers\PlatformServiceProvider;
 use App\Support\Drivers\LiveDriverDisabled;
 use Illuminate\Http\Client\StrayRequestException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\Finder\Finder;
 
 it('mind az öt külső kontraktus mögött Null implementáció áll', function (string $contract, string $null) {
@@ -81,6 +83,27 @@ it('éles SDK-t semmi nem példányosít', function () {
         ->not->toContain('stripe/stripe-php');
 });
 
+it('a webhook-ellenőrzés eredményét senki nem truthy-ként olvassa', function () {
+    // Minden objektum truthy PHP-ban, tehát `if ($gateway->verifyWebhook(…))`
+    // az elutasított ellenőrzést is átengedi. Az `eventIdOrFail()` a
+    // biztonságos olvasás; ez a teszt a másikat tiltja.
+    $offenders = [];
+    $finder = (new Finder)->files()->in(base_path('app'))->name('*.php');
+
+    foreach ($finder as $file) {
+        // Komment nélkül: a biztonságos használatot épp a rossz minta
+        // idézésével magyarázzuk el a docblockban, és a saját példánk buktatná
+        // meg az őrt.
+        $code = php_strip_whitespace($file->getPathname());
+
+        if (preg_match('/(if|while)\s*\(\s*!?\s*\$[A-Za-z_>-]*->verifyWebhook\(/', $code) === 1) {
+            $offenders[] = $file->getRelativePathname();
+        }
+    }
+
+    expect($offenders)->toBe([]);
+});
+
 it('minden éles kapcsoló hamis alapból, és boolean', function (string $key) {
     expect(config("ventpay.{$key}"))->toBeFalse();
 })->with([
@@ -126,7 +149,8 @@ it('a HUMAN-QUEUE naprakész — a generátor nem írna mást', function () {
  */
 function human_queue_fixture(string $contents): string
 {
-    $path = tempnam(sys_get_temp_dir(), 'human-queue').'.md';
+    // A repón belül, mert a parancs szándékosan nem ír akárhová.
+    $path = storage_path('framework/human-queue-'.bin2hex(random_bytes(6)).'.md');
     file_put_contents($path, $contents);
 
     return $path;
@@ -169,6 +193,16 @@ it('sérült markerre leáll, és nem ír bele a fájlba', function (string $dam
         ."<!-- null-drivers:start -->\n<!-- null-drivers:end -->",
 ]);
 
+it('a repón kívülre nem ír', function () {
+    $outside = sys_get_temp_dir().'/kivul.md';
+    file_put_contents($outside, "# semmi\n");
+
+    expect(test()->artisan('ventpay:human-queue', ['--path' => $outside])->run())->toBe(1)
+        ->and(file_get_contents($outside))->toBe("# semmi\n");
+
+    unlink($outside);
+});
+
 it('az elavult fájlt a --check hibának jelenti, és nem javítja ki', function () {
     $stale = "# Kapuk\n\n<!-- null-drivers:start -->\nrégi tartalom\n<!-- null-drivers:end -->\n";
     $path = human_queue_fixture($stale);
@@ -180,7 +214,7 @@ it('az elavult fájlt a --check hibának jelenti, és nem javítja ki', function
 });
 
 it('nem létező fájlra hibázik, nem hoz létre újat', function () {
-    $path = sys_get_temp_dir().'/nincs-ilyen-human-queue.md';
+    $path = storage_path('framework/nincs-ilyen-human-queue.md');
 
     expect(test()->artisan('ventpay:human-queue', ['--path' => $path])->run())->toBe(1)
         ->and(file_exists($path))->toBeFalse();
@@ -189,3 +223,17 @@ it('nem létező fájlra hibázik, nem hoz létre újat', function () {
 it('minden aktív Null driver benne van a HUMAN-QUEUE-ban', function (string $marker) {
     expect(file_get_contents(base_path('HUMAN-QUEUE.md')))->toContain($marker);
 })->with(['PAYMENTS_LIVE', 'INVOICING_LIVE', 'FX_LIVE', 'VENTMAIL_ENABLED', 'VENTVAULT_ENABLED']);
+
+it('éles környezetben hangosan kimondja, hogy Null driverekkel fut', function () {
+    // Ami ellen a kapcsolók nem védenek: nem a Null driver élesítése a
+    // veszély, hanem az, hogy egy éles deploy észrevétlenül Null driveren
+    // marad. Akkor minden fizetés „sikerül", pénz nélkül.
+    Log::spy();
+
+    app()->detectEnvironment(fn (): string => 'production');
+    (new PlatformServiceProvider(app()))->boot();
+
+    Log::shouldHaveReceived('critical')
+        ->withArgs(fn (string $message): bool => str_contains($message, 'null drivers in production')
+            && str_contains($message, 'payments'));
+})->after(fn () => app()->detectEnvironment(fn (): string => 'testing'));

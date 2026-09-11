@@ -24,7 +24,9 @@ use App\Modules\Platform\Infrastructure\Tracing\ContextTrace;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use RuntimeException;
 
@@ -67,6 +69,31 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         );
     }
 
+    /**
+     * A Null driver in production is not a configuration nuance: every
+     * payment "succeeds" without money moving, every invoice gets a
+     * placeholder number, and entitlements stay open. The switches guard the
+     * live direction; nothing guards this one, so at least it says so at
+     * every boot.
+     */
+    private function warnAboutNullDriversInProduction(): void
+    {
+        if (! $this->app->environment('production')) {
+            return;
+        }
+
+        $null = array_keys(array_filter([
+            'payments' => Config::get('ventpay.payments.driver') === 'null',
+            'invoicing' => Config::get('ventpay.invoicing.driver') === 'null',
+            'fx' => Config::get('ventpay.fx.provider') === 'null',
+        ]));
+
+        if ($null !== []) {
+            Log::critical('ventPay is running with null drivers in production: '.implode(', ', $null).
+                '. No money moves and no fiscal document is issued.');
+        }
+    }
+
     public function boot(): void
     {
         parent::boot();
@@ -74,6 +101,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         $this->refuseDatabaseSessions();
         $this->releaseTenantBetweenJobs();
         $this->assertSupportedRounding();
+        $this->warnAboutNullDriversInProduction();
     }
 
     /**

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Domain\Gateway;
 
+use App\Modules\Payments\Domain\WebhookNotVerified;
+
 /**
  * The outcome of checking a webhook's signature.
  *
@@ -26,5 +28,22 @@ final readonly class WebhookVerification
     public static function rejected(string $reason): self
     {
         return new self(false, null, $reason);
+    }
+
+    /**
+     * The safe way to read this.
+     *
+     * Every object is truthy in PHP, so `if ($gateway->verifyWebhook(...))`
+     * lets a rejected verification through — the mistake costs nothing to
+     * make and everything to find. A caller that asks for the event id
+     * either gets one or gets an exception.
+     */
+    public function eventIdOrFail(): string
+    {
+        if (! $this->verified || $this->eventId === null) {
+            throw new WebhookNotVerified($this->reason ?? 'The webhook signature could not be verified.');
+        }
+
+        return $this->eventId;
     }
 }

@@ -14,6 +14,7 @@ use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Invoicing\Domain\Invoicing\ProformaRequest;
 use App\Modules\Invoicing\Domain\Invoicing\ReceiptRequest;
 use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -37,6 +38,11 @@ use RuntimeException;
  */
 final class NullInvoicer implements Invoicer
 {
+    /** The fixture is the same bytes every time; reading it per document is waste. */
+    private static ?string $fixture = null;
+
+    public function __construct(private readonly TenantContext $tenants) {}
+
     public function capabilities(): InvoicerCapabilities
     {
         // Everything except reporting to the tax authority, which is the one
@@ -86,14 +92,18 @@ final class NullInvoicer implements Invoicer
             throw new InvalidArgumentException('A fiscal document needs an idempotency key.');
         }
 
-        $digest = hash('sha256', $kind->value.':'.$idempotencyKey);
+        // Tenant-scoped: an idempotency key is unique within a tenant, not
+        // across them, so two tenants sending the same key must not end up
+        // with the same document number.
+        $digest = hash('sha256', $this->tenants->id().':'.$kind->value.':'.$idempotencyKey);
 
         return new FiscalDocumentResult(
             externalId: 'null_doc_'.substr($digest, 0, 16),
-            // Eight digits keeps the NULL-INV-0001 shape while leaving room
-            // for the derivation; a four-digit space would collide inside one
-            // month of invoices.
-            number: sprintf('NULL-INV-%08d', hexdec(substr($digest, 0, 7)) % 100_000_000),
+            // The full 16 hex characters, not eight decimal digits: folding a
+            // 28-bit prefix into 10^8 collides after about 24 000 documents,
+            // and a repeated invoice number is the failure this derivation
+            // exists to avoid.
+            number: 'NULL-INV-'.substr($digest, 0, 16),
             kind: $kind,
             isFiscal: false,
             pdf: new PdfResult($this->pdf()),
@@ -103,6 +113,10 @@ final class NullInvoicer implements Invoicer
 
     private function pdf(): string
     {
+        if (self::$fixture !== null) {
+            return self::$fixture;
+        }
+
         $path = resource_path('fixtures/null-invoice.pdf');
         $bytes = @file_get_contents($path);
 
@@ -110,6 +124,6 @@ final class NullInvoicer implements Invoicer
             throw new RuntimeException("The null invoicer's PDF fixture is missing: {$path}");
         }
 
-        return $bytes;
+        return self::$fixture = $bytes;
     }
 }

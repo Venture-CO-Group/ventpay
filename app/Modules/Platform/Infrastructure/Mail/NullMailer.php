@@ -25,6 +25,13 @@ use Psr\Log\LoggerInterface;
  */
 final class NullMailer implements Mailer
 {
+    /**
+     * How many suppressed messages are kept. A dunning run would otherwise
+     * hold every recipient address of the batch in memory, where a crash
+     * report or a core dump can carry them out.
+     */
+    private const KEEP = 50;
+
     /** @var list<MailMessage> */
     private array $suppressed = [];
 
@@ -38,6 +45,10 @@ final class NullMailer implements Mailer
         ]);
 
         $this->suppressed[] = $message;
+
+        if (count($this->suppressed) > self::KEEP) {
+            array_shift($this->suppressed);
+        }
     }
 
     /**

@@ -44,7 +44,11 @@ $modules = [];
 foreach ($xml->xpath('//file') ?: [] as $file) {
     $path = (string) $file['name'];
 
-    if (preg_match('#/app/Modules/([A-Za-z]+)/#', $path, $matches) !== 1) {
+    // No leading slash required: a relative `name` attribute — another
+    // working directory, a container path rewrite, a different clover writer
+    // — would otherwise match nothing, and every module would read as
+    // "no code yet".
+    if (preg_match('#(?:^|/)app/Modules/([A-Za-z]+)/#', $path, $matches) !== 1) {
         continue;
     }
 
@@ -64,25 +68,49 @@ foreach ($xml->xpath('//file') ?: [] as $file) {
     }
 }
 
+if ($modules === []) {
+    // The difference between "everything is covered" and "nothing was
+    // measured" has to be loud, because only one of them is good news.
+    fwrite(STDERR, "The coverage report contains no app/Modules files at all — nothing was measured.\n");
+
+    exit(1);
+}
+
 $failed = false;
 
 foreach (THRESHOLDS as $module => $threshold) {
     $counts = $modules[$module] ?? ['covered' => 0, 'total' => 0];
 
     if ($counts['total'] === 0) {
+        // "No code yet" is only acceptable when there is genuinely no code.
+        // A renamed directory, a narrowed <source>, or a stray
+        // @codeCoverageIgnore would otherwise turn this gate green.
+        $directory = dirname(__DIR__).'/app/Modules/'.$module;
+        $files = glob($directory.'/{,*/,*/*/,*/*/*/}*.php', GLOB_BRACE) ?: [];
+
+        if ($files !== []) {
+            printf("  %-12s %d file(s) on disk, nothing measured  FAIL\n", $module, count($files));
+            $failed = true;
+
+            continue;
+        }
+
         printf("  %-12s no code yet\n", $module);
 
         continue;
     }
 
     $percentage = $counts['covered'] / $counts['total'] * 100;
+    // Floored for display: 94.996 printed as "95.00%% ... FAIL" is a
+    // confusing thing to read in a red build.
+    $shown = floor($percentage * 100) / 100;
     $ok = $percentage >= $threshold;
     $failed = $failed || ! $ok;
 
     printf(
         "  %-12s %6.2f%% of %d lines (needs %.0f%%) %s\n",
         $module,
-        $percentage,
+        $shown,
         $counts['total'],
         $threshold,
         $ok ? 'ok' : 'FAIL'
