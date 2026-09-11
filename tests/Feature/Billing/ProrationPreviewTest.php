@@ -15,6 +15,7 @@ use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\ForbiddenTransition;
 use App\Modules\Subscriptions\Domain\Period;
+use App\Modules\Subscriptions\Domain\PeriodNotCurrent;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -432,7 +433,12 @@ it('a próbaidő vége és a seprés közti váltás arányosítása nem vész e
 
     // Fél órával a próbaidő vége után — a seprés még nem futott.
     Carbon::setTestNow($trialEnd->copy()->addMinutes(30));
-    expect($this->subscriptions->find($trial->id)->state)->toBe(SubscriptionState::Trialing);
+    // A premissza kimondva: a TÁROLT sor még próbaidős, a seprés nem futott.
+    // Az olvasás viszont már nem az — különben minden pénzt számoló út egy
+    // elavult periódusból számolna.
+    expect(DB::table('subscriptions')->where('id', $trial->id)->value('state'))
+        ->toBe(SubscriptionState::Trialing->value)
+        ->and($this->subscriptions->find($trial->id)->state)->toBe(SubscriptionState::Active);
 
     $this->subscriptions->changeNow($trial->id, $this->business, 'a vevő váltott');
 
@@ -770,4 +776,112 @@ it('lemondott előfizetésre a preview hibát ad, nem üres listát', function (
 
     expect(fn () => $this->planner->preview($this->subscription->id, $this->business))
         ->toThrow(ForbiddenTransition::class);
+});
+
+it('a preview és a rögzített váltás ugyanabban a pillanatban ugyanazt mondja', function () {
+    // A javítás korábban csak az ÍRÓ útra került. Az olvasó út az elavult
+    // `trialing` sort látta, tehát a `/preview` 0 Ft-ot mutatott, a rá
+    // következő `/change` pedig 31 000 Ft nettót rögzített — ugyanabban a
+    // másodpercben, ugyanarra a váltásra.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Egyező Kft.')->id;
+    $trial = $this->subscriptions->create($customerId, $this->pro, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow($this->subscriptions->find($trial->id)->trialEnd->copy()->addMinutes(30));
+
+    $previewed = array_map(
+        fn ($line) => $line->amount->amountMinor,
+        $this->planner->preview($trial->id, $this->business)->lines
+    );
+
+    $this->subscriptions->changeNow($trial->id, $this->business, 'váltás');
+
+    $recorded = array_map(
+        fn ($line) => $line->amount->amountMinor,
+        $this->planner->forRecordedChange($trial->id)->lines
+    );
+
+    expect($previewed)->toBe($recorded)
+        ->and($recorded)->toBe([-31_000, 62_000]);
+});
+
+it('a kontraktuson aktivált előfizetés periódusa sem fedheti át a próbaidőt', function () {
+    // A `transition($id, Active, …)` publikus, és épp ezt hívja a Payments
+    // modul az első fizetéskor — de nem horgonyzott újra. A periódus így
+    // átfedte az ingyenes próbaidőt, az arányosítás pedig azokra a napokra is
+    // árat képzett: 31 000 − 16 000 + 32 000 = 47 000 egy olyan hónapra,
+    // aminek az első fele ingyen volt. A helyes összeg ~33 000.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Korán fizető Kft.')->id;
+    $trial = $this->subscriptions->create($customerId, $this->pro, 'HUF', trialDays: 14);
+
+    // Az első fizetés a próbaidő alatt érkezik meg.
+    Carbon::setTestNow(Carbon::parse('2026-03-05T00:00:00', 'Europe/Budapest'));
+    $activated = $this->subscriptions->transition($trial->id, SubscriptionState::Active, 'első fizetés');
+
+    // Számlázható periódus nem kezdődhet a próbaidő vége előtt.
+    expect($activated->currentPeriodStart->greaterThanOrEqualTo($activated->trialEnd))->toBeTrue(
+        'a periódus átfedi a próbaidőt: '.$activated->currentPeriodStart->toIso8601String()
+        .' < '.$activated->trialEnd->toIso8601String()
+    );
+});
+
+it('az elutasított váltás nem zár le próbaidőt mellékhatásként', function () {
+    // A próbaidő lezárása a validáció ELŐTT futott: egy 400-zal végződő kérés
+    // is lezárta a próbaidőt, újrahorgonyzott és `subscription.changed`
+    // eseményt tett az outboxra. Mellékhatás egy hibára futó kérésen.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Elutasított Kft.')->id;
+    $trial = $this->subscriptions->create($customerId, $this->pro, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow($this->subscriptions->find($trial->id)->trialEnd->copy()->addMinutes(30));
+
+    $draft = $this->catalogue->draftVersion(
+        DB::table('plan_versions')->where('id', $this->pro)->value('plan_id')
+    );
+
+    expect(fn () => $this->subscriptions->changeNow($trial->id, $draft->id, 'publikálatlan verzióra'))
+        ->toThrow(InvalidArgumentException::class);
+
+    // A TÁROLT sor érintetlen: se állapot, se periódus nem mozdult.
+    expect(DB::table('subscriptions')->where('id', $trial->id)->value('state'))
+        ->toBe(SubscriptionState::Trialing->value)
+        ->and(DB::table('subscription_events')->where('subscription_id', $trial->id)->count())->toBe(1);
+});
+
+it('a próbaidő lezárását a rendszer írja alá, nem a hívó tag', function () {
+    // A kérésben lezárt próbaidő auditsora és eseménye korábban a hívót kapta
+    // aktornak — egy ember neve egy döntés mellett, amit az óra hozott.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Aláírás Kft.')->id;
+    $trial = $this->subscriptions->create($customerId, $this->pro, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow($this->subscriptions->find($trial->id)->trialEnd->copy()->addMinutes(30));
+    $this->subscriptions->changeNow($trial->id, $this->business, 'a vevő váltott');
+
+    $trialEvent = DB::table('subscription_events')
+        ->where('subscription_id', $trial->id)
+        ->where('reason', 'trial ended')
+        ->first();
+
+    expect($trialEvent)->not->toBeNull()
+        ->and($trialEvent->actor_type)->toBe('system');
+});
+
+it('elavult periódusra a preview és a váltás egyaránt elutasít, nem az egyik ingyenez', function () {
+    // Ha a megújítási seprés késik, a periódus vége már elmúlt. A `preview`
+    // helyesen 409-et adott, a `changeNow()` viszont átment — és a fázis a
+    // periódus vége UTÁN nyílt, amit az átfedésszűrő kiejt: a válasz
+    // `period_net: 0`, azaz „ingyen". Két válasz ugyanarra a helyzetre, és a
+    // vevő az ingyenesre lép.
+    Carbon::setTestNow(Carbon::parse('2026-04-02T00:00:00', 'Europe/Budapest'));
+
+    expect(fn () => $this->planner->preview($this->subscription->id, $this->business))
+        ->toThrow(PeriodNotCurrent::class)
+        ->and(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->business, 'váltás'))
+        ->toThrow(PeriodNotCurrent::class);
 });

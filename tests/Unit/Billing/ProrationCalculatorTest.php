@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-use App\Modules\Billing\Domain\Proration\PeriodNotCurrent;
 use App\Modules\Billing\Domain\Proration\ProrationCalculator;
 use App\Modules\Billing\Domain\Proration\ProrationLineKind;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Subscriptions\Domain\Period;
+use App\Modules\Subscriptions\Domain\PeriodNotCurrent;
 use Illuminate\Support\Carbon;
 
 /**

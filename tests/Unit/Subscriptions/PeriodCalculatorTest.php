@@ -253,7 +253,16 @@ it('a preceding a following pontos inverze — ezer véletlen eset', function ()
             ->addDays(mt_rand(0, 900))
             ->addHours(mt_rand(0, 23));
 
+        // A lánc KÖZEPÉN, nem a horgonyon: a valós használat az, hogy az
+        // előfizetés már néhány periódust gördült, és a hónapvégi csonkolás
+        // épp ott nem szimmetrikus. A horgonyra igazított első periódusra
+        // állítva a teszt gyengébb volt, mint amit őriz.
         $period = $calculator->next($anchor, $interval, $count, $zone);
+
+        for ($step = mt_rand(0, 4); $step > 0; $step--) {
+            $period = $calculator->following($period, $anchor, $interval, $count, $zone);
+        }
+
         $previous = $calculator->preceding($period, $anchor, $interval, $count, $zone);
         $rolled = $calculator->following($previous, $anchor, $interval, $count, $zone);
 

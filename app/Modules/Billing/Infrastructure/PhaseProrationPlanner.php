@@ -9,6 +9,7 @@ use App\Modules\Billing\Domain\Proration\PeriodNotOnBoundary;
 use App\Modules\Billing\Domain\Proration\ProrationCalculator;
 use App\Modules\Billing\Domain\Proration\ProrationResult;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Contracts\Coupons;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Money\Money;
@@ -44,7 +45,19 @@ final class PhaseProrationPlanner implements ProrationPlanner
         private readonly Tenants $tenants,
         private readonly ProrationCalculator $calculator,
         private readonly PeriodCalculator $periods,
+        private readonly Coupons $coupons,
     ) {}
+
+    public function liveDiscountCount(string $subscriptionId): int
+    {
+        // Proration works from the catalogue's list price, and that is not an
+        // omission: specifikáció 10.3 makes the discount its own line on the
+        // document rather than a changed unit price, so composing the two is
+        // the billing run's job. What would be wrong is letting a consumer
+        // print these amounts as "what you will be charged" while a coupon is
+        // live — so the response says which basis it is on.
+        return count($this->coupons->grantsFor($subscriptionId));
+    }
 
     public function preview(string $subscriptionId, string $planVersionId, ?int $quantity = null): ProrationResult
     {

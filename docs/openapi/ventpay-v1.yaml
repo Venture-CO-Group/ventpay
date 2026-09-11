@@ -15,11 +15,15 @@ paths:
       responses:
         '200':
           description: OK
-  /subscriptions/{id}/preview:
+  /subscriptions/{subscription}/preview:
     post:
       summary: Plan-váltás arányosításának előnézete
       description: >
-        Semmit nem módosít. A válasz a periódus TELJES arányosítási blokkja —
+        Semmit nem módosít, de állapotváltoztató metóduson érkezik, tehát
+        `Idempotency-Key`-t követel. Egy kulcs ÚJRAHASZNÁLATA a korábbi választ
+        adja vissza változatlanul — egy árat, ami azóta elavulhatott. Minden
+        preview-kérés kapjon friss kulcsot.
+        A válasz a periódus TELJES arányosítási blokkja —
         beleértve a periódusban korábban már megtörtént váltásokat is —, nem
         ennek az egy váltásnak az ára. A `period_net` ezért a periódus nettó
         arányosítási hatása; a második váltástól kezdve nem azonos azzal, amit
@@ -55,10 +59,18 @@ paths:
                     $ref: '#/components/schemas/ProrationResult'
         '409':
           description: A váltás nem a jelenlegi periódusba esik
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '422':
           description: A kért periódus nem az előfizetés határaira esik
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 
-  /subscriptions/{id}/change:
+  /subscriptions/{subscription}/change:
     post:
       summary: Plan-váltás rögzítése
       description: >
@@ -99,12 +111,33 @@ paths:
                   data:
                     $ref: '#/components/schemas/SubscriptionChangeResult'
         '409':
-          description: Az előfizetés közben elmozdult
+          description: Az előfizetés közben elmozdult, vagy a periódus már lezárult
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '422':
           description: A váltás nem hajtható végre
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 
 components:
   schemas:
+    Problem:
+      type: object
+      description: RFC 7807 problem+json. A `detail` sosem tartalmaz adatbázis- vagy belső hibaüzenetet.
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
     SubscriptionChangeResult:
       type: object
       required: [id, plan_version_id, state, current_period_end, proration]
@@ -124,8 +157,20 @@ components:
           $ref: '#/components/schemas/ProrationResult'
     ProrationResult:
       type: object
-      required: [lines, period_net]
+      required: [lines, period_net, amount_basis, live_discounts]
       properties:
+        amount_basis:
+          type: string
+          enum: [list_price_before_discounts]
+          description: >
+            Az összegek a katalógus listaárából számolnak. A kedvezmény a spec
+            10.3 szerint KÜLÖN dokumentumsor, nem módosított egységár — élő
+            kupon esetén tehát ezek az összegek nem azonosak azzal, amit a vevő
+            fizetni fog.
+        live_discounts:
+          type: integer
+          minimum: 0
+          description: Az előfizetés élő kedvezményeinek száma. Nullánál nagyobb érték esetén a `period_net` nem a fizetendő összeg.
         lines:
           type: array
           items:
@@ -184,7 +229,7 @@ components:
           maxLength: 3
   parameters:
     SubscriptionId:
-      name: id
+      name: subscription
       in: path
       required: true
       schema:

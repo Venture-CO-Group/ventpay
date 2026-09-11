@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Route;
 use Symfony\Component\Yaml\Yaml;
 
 /**
@@ -44,12 +45,31 @@ it('minden válasz-hivatkozás létező sémára mutat', function () {
     expect($schemas)->toContain('ProrationResult');
 });
 
+it('a dokumentált útvonalak megegyeznek a bejegyzett route-okkal', function () {
+    // A path paraméter neve `{id}` volt, a route-é `{subscription}`. A
+    // generált SDK-nak mindegy, a kézi olvasónak nem — és a kettő
+    // szétcsúszása az első jele annak, hogy a séma már nem a valóságot írja.
+    $documented = array_keys(openapi()['paths']);
+
+    $registered = collect(Route::getRoutes()->getRoutes())
+        ->map(fn ($route): string => '/'.$route->uri())
+        ->filter(fn (string $uri): bool => str_starts_with($uri, '/v1/subscriptions/'))
+        ->map(fn (string $uri): string => str_replace('/v1', '', $uri))
+        ->unique()
+        ->values()
+        ->all();
+
+    foreach ($registered as $uri) {
+        expect($documented)->toContain($uri);
+    }
+});
+
 it('a /change válasza nem a preview sémáját ígéri', function () {
     // A kontroller az előfizetés új állapotát is visszaadja, az arányosítást
     // a `proration` alatt. Korábban a séma `ProrationResult`-ot mondott, azaz
     // `{lines, period_net}`-et a gyökérben — ebből generálva az SDK rossz
     // alakot kapott volna.
-    $change = openapi()['paths']['/subscriptions/{id}/change']['post'];
+    $change = openapi()['paths']['/subscriptions/{subscription}/change']['post'];
     $schema = $change['responses']['200']['content']['application/json']['schema'];
 
     expect($schema['properties']['data']['$ref'])

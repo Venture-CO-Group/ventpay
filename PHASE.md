@@ -94,6 +94,40 @@
       `created_at`-et kapja, tehát „mi után mi történt" időbélyeg szerint véletlenszerű
       választ adott. Monoton sorszám, az alkalmazás nem írhatja felül
 
+### Ötödik biztonsági kör (2 blokkoló + 6 SHOULD, mind javítva)
+
+- [x] **a preview és a rögzített váltás ugyanabban a pillanatban 0 Ft-ot és +31 000-et mondott** —
+      az előző kör javítása csak az ÍRÓ útra került. A normalizálás mostantól **levezetett**
+      (`withTrialResolved()` a `toRef()`-ben): egy lejárt próbaidejű sor minden olvasáskor
+      úgy látszik, mintha a seprés lefutott volna. Olvasás nem ír
+- [x] **számlázható periódus nem kezdődhet a próbaidő vége előtt.** Két úton sérült: a
+      publikus `transition($id, Active, …)` — amit a Payments hív az első fizetéskor —
+      nem horgonyzott újra, és a próbaidő alatt lemondott előfizetés aktívvá vált egy
+      olyan periódusra, ami az ingyenes napokat is tartalmazta. 14 000 Ft túlszámlázás
+      egy 14 napos próbaidőn. Mindhárom kivezető út horgonyoz, a lemondott próbaidő pedig
+      a próbaidő végén **véget ér**, és `subscriptions_billable_period_after_trial` CHECK
+      zárja ki a negyedik utat
+- [x] az újrahorgonyzás **csak** a próbaidőből kivezető úton jár — minden `→ active`
+      átmenetre alkalmazva egy `past_due`-ból visszatérő, ciklus közepén lévő előfizetés
+      periódusa visszaugrott volna a próbaidő utáni hónapra
+- [x] elavult periódusra a `/change` is elutasít (`PeriodNotCurrent`), nem „ingyenez" ott,
+      ahol a preview 409-et ad. A kivétel a Subscriptions modulba költözött, mert a
+      periódus az ő fogalma
+- [x] a feladott ütemezés `revoked_at`-et is kap — különben a részleges unique index miatt
+      minden további `scheduleChange()` nyers 500 lett volna
+- [x] a `sweep()` ígérete nem függ a hibanaplózás sikerétől
+- [x] a próbaidő lezárása a **validáció után** fut és **rendszer-aktorral** — egy 400-zal
+      végződő kérés nem zár le próbaidőt mellékhatásként, és nem ír ember nevét egy
+      döntés mellé, amit az óra hozott
+- [x] a válasz kimondja: `amount_basis: list_price_before_discounts` és `live_discounts`.
+      Az arányosítás listaárból dolgozik (a spec 10.3 szerint a kedvezmény külön sor),
+      de egy élő kuponnál a `period_net` nem a fizetendő összeg
+- [x] OpenAPI: Problem séma a 409/422-re, `maximum: 100000` a quantityn, a path paraméter
+      neve a route-éval egyezik (szerződéses teszttel), és ki van mondva, hogy egy
+      újrahasznált idempotencia-kulcs elavult árat ad vissza
+- [x] a `preceding` property-teszt a **lánc közepén** is állítja az inverzet, nem csak a
+      horgonyra igazított első periódusra
+
 **Eldőlt kérdés:** a `past_due` **arányosít** — a bizonylat kiállt, csak nincs
 kifizetve; egy lemondott kártya nem jelentheti egyben azt is, hogy a vevő ingyen
 marad a drágább planen. Az `incomplete` **nem**: ott még nem érkezett pénz, amit

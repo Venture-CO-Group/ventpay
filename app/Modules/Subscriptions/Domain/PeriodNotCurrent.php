@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Modules\Billing\Domain\Proration;
+namespace App\Modules\Subscriptions\Domain;
 
 use App\Modules\Platform\Domain\Problem\Conflict;
 use Illuminate\Support\Carbon;
@@ -15,6 +15,11 @@ use RuntimeException;
  * or the subscription is past due and has not rolled forward. Answering "one
  * of your parameters is not usable" sends the caller looking in the wrong
  * place.
+ *
+ * It lives here rather than in Billing because the period is the
+ * subscription's: both the planner that reads it and the change that writes
+ * one have to refuse the same situation, and two exceptions meaning the same
+ * thing is how the two answers drift apart.
  */
 final class PeriodNotCurrent extends RuntimeException implements Conflict
 {

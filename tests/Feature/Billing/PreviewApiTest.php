@@ -206,3 +206,21 @@ it('a válasz mezőnevei megmondják, mit jelentenek — a /v1 befagy', function
         ->assertJsonMissingPath('data.net')
         ->assertJsonMissingPath('data.lines.0.days');
 });
+
+it('a válasz kimondja, hogy listaáron számol, és hány élő kedvezmény van', function () {
+    // Az arányosítás a katalógus listaárából dolgozik — a spec 10.3 szerint a
+    // kedvezmény külön dokumentumsor, nem módosított egységár. Ez így helyes,
+    // de egy 50%-os kuponnal élő előfizetésnél a `period_net` kétszerese
+    // annak, amit a vevő ténylegesen fizet. A válasznak ezt ki kell mondania,
+    // különben a fogyasztó app a rossz számot írja ki a vevőnek.
+    $response = test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson("/v1/subscriptions/{$this->subscription->id}/preview", [
+        'plan_version_id' => $this->business,
+    ]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.amount_basis', 'list_price_before_discounts')
+        ->assertJsonPath('data.live_discounts', 0);
+});

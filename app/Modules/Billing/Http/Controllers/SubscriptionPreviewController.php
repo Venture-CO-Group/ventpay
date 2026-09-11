@@ -35,11 +35,14 @@ final class SubscriptionPreviewController
         ]);
 
         return response()->json([
-            'data' => $this->toArray($this->planner->preview(
+            'data' => $this->toArray(
+                $this->planner->preview(
+                    $subscription,
+                    $validated['plan_version_id'],
+                    isset($validated['quantity']) ? (int) $validated['quantity'] : null,
+                ),
                 $subscription,
-                $validated['plan_version_id'],
-                isset($validated['quantity']) ? (int) $validated['quantity'] : null,
-            )),
+            ),
         ]);
     }
 
@@ -75,16 +78,23 @@ final class SubscriptionPreviewController
             'plan_version_id' => $updated->planVersionId,
             'state' => $updated->state->value,
             'current_period_end' => $updated->currentPeriodEnd->toIso8601String(),
-            'proration' => $this->toArray($proration),
+            'proration' => $this->toArray($proration, $subscription),
         ]]);
     }
 
     /**
      * @return array<string, mixed>
      */
-    private function toArray(ProrationResult $result): array
+    private function toArray(ProrationResult $result, string $subscriptionId): array
     {
         return [
+            // Specifikáció 10.3: the discount is its own document line, not a
+            // changed unit price, so these amounts are list price and the
+            // billing run composes the two. Said out loud, because a consumer
+            // app printing `period_net` as "what you will pay" is wrong by
+            // exactly the discount whenever one is live.
+            'amount_basis' => 'list_price_before_discounts',
+            'live_discounts' => $this->planner->liveDiscountCount($subscriptionId),
             'lines' => array_map(fn ($line): array => [
                 'kind' => $line->kind->value,
                 // Minor units on the wire, always. A decimal string is a float

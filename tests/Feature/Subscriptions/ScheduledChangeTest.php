@@ -279,3 +279,26 @@ it('a hibaoszlop csak a kivétel osztályát tárolja, üzenetet soha', function
         ->and($error)->not->toContain(' ')
         ->and($error)->not->toContain('select');
 });
+
+it('a feladott ütemezés után lehet újat kérni, nem 500-at kap a vevő', function () {
+    // A feladás eddig `applied_at IS NULL AND revoked_at IS NULL` állapotban
+    // hagyta a sort, ami a részleges unique index szerint a subscription
+    // egyetlen függő helyét foglalja — minden további `scheduleChange()`
+    // nyers unique violationnel, 500-zal esett el.
+    $this->subscriptions->scheduleChange($this->subscription->id, eur_only_version());
+
+    Carbon::setTestNow($this->subscriptions->find($this->subscription->id)->currentPeriodEnd->copy()->addMinutes(5));
+
+    $limit = (int) config('ventpay.subscriptions.max_schedule_attempts');
+
+    for ($attempt = 0; $attempt < $limit; $attempt++) {
+        $this->subscriptions->applyDueSchedules();
+    }
+
+    // És most a vevő kér egy másikat, ami rendben van.
+    $second = $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion);
+
+    expect(DB::table('subscription_schedules')->where('id', $second)->exists())->toBeTrue()
+        ->and($this->subscriptions->applyDueSchedules())->toBe(1)
+        ->and($this->subscriptions->find($this->subscription->id)->planVersionId)->toBe($this->newVersion);
+});

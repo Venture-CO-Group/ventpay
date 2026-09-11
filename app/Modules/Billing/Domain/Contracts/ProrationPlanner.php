@@ -28,4 +28,15 @@ interface ProrationPlanner
      * do when it makes the document.
      */
     public function forRecordedChange(string $subscriptionId, ?Period $period = null): ProrationResult;
+
+    /**
+     * How many live discounts the subscription has.
+     *
+     * Proration is computed from the catalogue's list price, because
+     * specifikáció 10.3 puts the discount on its own document line rather
+     * than into the unit price — composing the two is the billing run's job.
+     * The API says which basis its amounts are on so that a consumer cannot
+     * present a list-price figure as the amount the customer will be charged.
+     */
+    public function liveDiscountCount(string $subscriptionId): int;
 }

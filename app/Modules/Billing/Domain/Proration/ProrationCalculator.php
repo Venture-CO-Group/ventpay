@@ -6,6 +6,7 @@ namespace App\Modules\Billing\Domain\Proration;
 
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Subscriptions\Domain\Period;
+use App\Modules\Subscriptions\Domain\PeriodNotCurrent;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
 

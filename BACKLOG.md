@@ -19,7 +19,7 @@
 |---|---|---|---|
 | M1.1 | Katalógus | `feat/m1-catalog` | ✅ mergelve |
 | M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ✅ mergelve |
-| M1.3 | Arányosítás és preview | `feat/m1-proration` | 🟡 PR (4. review-kör javítva) |
+| M1.3 | Arányosítás és preview | `feat/m1-proration` | 🟡 PR (5. review-kör javítva) |
 | M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ⬜ |
 
 ## M2 — Stripe (Track B)
@@ -108,3 +108,16 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
   `forRecordedChange($id, $period)`-ot, és a periódusvalidáció ezt engedi. Ha a futás
   egy annál régebbi periódust számlázna utólag, a validáció elutasítja — ez szándékos,
   de a futás sorrendjét ehhez kell igazítani.
+- **M1.4: a kedvezmény és az arányosítás összefésülése.** Az arányosítási sorok listaáron
+  jönnek (spec 10.3: a kedvezmény külön dokumentumsor). A számlázási futásnak a periódusra
+  eső kedvezménysort a váltás utáni összegekre kell számolnia, különben egy 50%-os kupon
+  mellett a `period_net` kétszerese a valóban fizetendőnek. Az API ezt ma `amount_basis`
+  és `live_discounts` mezőkkel mondja ki, de a *kiszámolása* az M1.4 dolga.
+- **M1.4: az arányosítási sorok nem a lezárt bizonylatba kerülnek.** A 47 000-es
+  szerződés-teszt a periódusra vetített összeg, nem egy dokumentum végösszege — a spec 9.2
+  szerint az arányosítás a KÖVETKEZŐ számlán jelenik meg sorként, a 10.2 szerint pedig
+  `open` dokumentumon sor már nem módosítható.
+- **Teljesítmény:** a `withTrialResolved()` lejárt próbaidő esetén a tenant időzónáját
+  kérdezi (egy lekérdezés). Ma `toRef()` csak egysoros utakon hívódik; egy listázó
+  végpontnál ez N+1 lenne. A `Tenants::timezone()` kérésenkénti gyorsítótárazása az M1.4
+  teljesítménytesztjével együtt nézendő.
