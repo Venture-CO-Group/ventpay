@@ -1,0 +1,238 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Customers\Infrastructure;
+
+use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Customers\Domain\CustomerRef;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+
+final class DatabaseCustomers implements Customers
+{
+    public function __construct(
+        private readonly DatabaseManager $database,
+        private readonly TenantContext $tenants,
+        private readonly AuditLog $audit,
+        private readonly CurrentActor $actors,
+    ) {}
+
+    public function create(string $name, ?string $email = null, ?string $externalRef = null): CustomerRef
+    {
+        $id = (string) Str::uuid();
+        $now = Date::now();
+
+        $this->table('customers')->insert([
+            'id' => $id,
+            'tenant_id' => $this->tenants->id(),
+            'external_ref' => $externalRef,
+            'name' => $name,
+            'email' => $email,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $this->audit->record(
+            action: 'customer.created',
+            resourceType: 'customer',
+            resourceId: $id,
+            actor: $this->actors->actor(),
+            // The name and the address belong on the customer row, not in an
+            // eight-year audit trail; the reference is enough to find them.
+            changes: ['external_ref' => $externalRef],
+        );
+
+        return new CustomerRef($id, $name, $externalRef);
+    }
+
+    public function find(string $customerId): CustomerRef
+    {
+        $row = $this->table('customers')->where('id', $customerId)->first();
+
+        if ($row === null) {
+            throw new InvalidArgumentException("No customer {$customerId} in this tenant.");
+        }
+
+        return new CustomerRef((string) $row->id, (string) $row->name, $row->external_ref);
+    }
+
+    public function setBillingAddress(
+        string $customerId,
+        string $country,
+        ?string $postalCode = null,
+        ?string $city = null,
+        ?string $line1 = null,
+        ?string $line2 = null,
+    ): string {
+        $this->find($customerId);
+
+        if (preg_match('/^[A-Z]{2}$/', $country) !== 1) {
+            // Two letters, because that is what the tax rules read. A free
+            // text country would have to be matched later, by somebody
+            // guessing.
+            throw new InvalidArgumentException("'{$country}' is not an ISO 3166-1 alpha-2 country code.");
+        }
+
+        $id = (string) Str::uuid();
+        $now = Date::now();
+
+        $this->table('addresses')->insert([
+            'id' => $id,
+            'tenant_id' => $this->tenants->id(),
+            'customer_id' => $customerId,
+            'country' => $country,
+            'postal_code' => $postalCode,
+            'city' => $city,
+            'line1' => $line1,
+            'line2' => $line2,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $this->audit->record(
+            action: 'customer.address_added',
+            resourceType: 'customer',
+            resourceId: $customerId,
+            actor: $this->actors->actor(),
+            // The country, because the tax decision turns on it. Not the
+            // street: an eight-year audit trail is not an address book.
+            changes: ['address_id' => $id, 'country' => $country],
+        );
+
+        return $id;
+    }
+
+    public function setTaxIdentity(string $customerId, string $kind, string $value, string $country): string
+    {
+        $this->find($customerId);
+
+        $now = Date::now();
+
+        $existing = (string) $this->table('tax_identities')
+            ->where('customer_id', $customerId)
+            ->where('kind', $kind)
+            ->value('id');
+
+        if ($existing !== '') {
+            // Only the value. updateOrInsert would have written the insert
+            // branch's id and created_at on every edit: the identity a
+            // document carries would change under it, the billing profile's
+            // foreign key would break, and "when we recorded this" — which
+            // the VIES decision reads — would reset to now.
+            $this->table('tax_identities')->where('id', $existing)->update([
+                'value' => $value,
+                'country' => $country,
+                // A new number has not been checked, whatever the old one was.
+                'validated_at' => null,
+                'updated_at' => $now,
+            ]);
+
+            $id = $existing;
+        } else {
+            $id = (string) Str::uuid();
+
+            $this->table('tax_identities')->insert([
+                'id' => $id,
+                'tenant_id' => $this->tenants->id(),
+                'customer_id' => $customerId,
+                'kind' => $kind,
+                'value' => $value,
+                'country' => $country,
+                // Never validated yet, which is not the same as invalid — the
+                // tax decision has to tell those apart.
+                'validated_at' => null,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        }
+
+        $this->audit->record(
+            action: 'customer.tax_identity_set',
+            resourceType: 'customer',
+            resourceId: $customerId,
+            actor: $this->actors->actor(),
+            changes: ['kind' => $kind, 'country' => $country],
+        );
+
+        return $id;
+    }
+
+    public function setBillingProfile(
+        string $customerId,
+        string $currency,
+        ?string $billingAddressId = null,
+        ?string $taxIdentityId = null,
+        ?string $invoiceEmail = null,
+    ): string {
+        $this->find($customerId);
+
+        $now = Date::now();
+
+        $existing = (string) $this->table('customer_billing_profiles')
+            ->where('customer_id', $customerId)
+            ->value('id');
+
+        if ($existing !== '') {
+            $this->table('customer_billing_profiles')->where('id', $existing)->update([
+                'currency' => $currency,
+                'billing_address_id' => $billingAddressId,
+                'tax_identity_id' => $taxIdentityId,
+                'invoice_email' => $invoiceEmail,
+                'updated_at' => $now,
+            ]);
+
+            $id = $existing;
+        } else {
+            $id = (string) Str::uuid();
+
+            $this->table('customer_billing_profiles')->insert([
+                'id' => $id,
+                'tenant_id' => $this->tenants->id(),
+                'customer_id' => $customerId,
+                'currency' => $currency,
+                'billing_address_id' => $billingAddressId,
+                'tax_identity_id' => $taxIdentityId,
+                'invoice_email' => $invoiceEmail,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        }
+
+        $this->audit->record(
+            action: 'customer.billing_profile_set',
+            resourceType: 'customer',
+            resourceId: $customerId,
+            actor: $this->actors->actor(),
+            changes: ['currency' => $currency],
+        );
+
+        return $id;
+    }
+
+    public function billingCountry(string $customerId): ?string
+    {
+        $profile = $this->table('customer_billing_profiles')
+            ->where('customer_id', $customerId)
+            ->first();
+
+        if ($profile === null || $profile->billing_address_id === null) {
+            return null;
+        }
+
+        $country = $this->table('addresses')->where('id', $profile->billing_address_id)->value('country');
+
+        return $country === null ? null : (string) $country;
+    }
+
+    private function table(string $table): Builder
+    {
+        return $this->database->connection()->table($table);
+    }
+}

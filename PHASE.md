@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 **kész** → M1 indul (Track A)
-**Aktuális packet:** M1.2 — Ügyfél és előfizetés (`feat/m1-subscriptions`)
+**Aktuális packet:** M1.3 — Arányosítás és preview (`feat/m1-proration`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,38 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M1.2 packet állapota
+
+Ág: `feat/m1-subscriptions`
+
+- [x] `Customer`, `Address`, `TaxIdentity`, `BillingProfile` — mind tenant-scoped, összetett
+      idegen kulcsokkal (a hivatkozás nem léphet tenanthatárt)
+- [x] `SubscriptionStateMachine`: a spec 9.1 diagramja **táblázatként**, a teljes mátrix
+      tesztelve — nem mintavétel
+- [x] önmagába nem lép át, a végállapotokból nincs kiút, indok nélkül nincs átmenet
+- [x] minden átmenet `subscription_events` sort ír — **append-only granttel**
+- [x] az állapotoszlopon CHECK: a nyolc állapoton kívül semmi nem tárolható
+- [x] `PeriodCalculator`: hónapvég-szabály (jan 31 → feb 28 → **vissza** márc 31),
+      a tenant időzónája szerint számol, UTC-ben tárol, property-teszttel hézagmentesen
+- [x] próbaidő vége → aktív; 24 órán túli incomplete → lejárt
+- [x] lemondás periódusvégre (jogosultság marad) és azonnal; visszavonás a határig
+- [x] ütemezett változás a periódushatáron, addig visszavonható, egyszerre egy függő
+- [x] domain események **az outboxon**, nem közvetlen dispatch-csel
+- [x] szerződéses teszt: ez a modul pénzt nem mozgat, levelet nem küld
+- [x] a periódusvégi lemondás a határon **végre is hajtódik** (sweep + gördítés tiltása)
+- [x] az állapotváltozás DB-trigger **baleset-védője** (a hozzá tartozó eseménysort követeli meg;
+      nem kontroll — az app role tud eseményt írni, a nyers állapotírást viszont megfogja)
+- [x] a katalógust kontraktuson át kérdezi, az intervallumot megnevezve
+- [x] az ütemezett váltás az itemet is átviszi, és kétszer futtatva egyszer hajt végre
+- [x] a sweep elemenként hibatűrő, és a ténylegesen végrehajtottak számát adja vissza
+- [x] Customers: cím, adóazonosító, számlázási profil írók + 11 teszt
+- [x] `venture-reviewer` (9 blokkoló) és `venture-security` (4 blokkoló) — mind javítva
+- [x] a versenyhelyzetek feltételes UPDATE-tel zárva: elavult állapotra nem ír, lemondott
+      előfizetés periódusa nem gördül, lemondás visszavonja a függő ütemezést
+- [x] a próbaidő vége lesz az első fizetős periódus horgonya
+
+Tesztek: 916.
 
 ## M1.1 packet állapota
 

@@ -43,6 +43,15 @@ return [
             'plan_features',
             'coupons',
             'discounts',
+            'customers',
+            'addresses',
+            'tax_identities',
+            'customer_billing_profiles',
+            'subscriptions',
+            'subscription_items',
+            'subscription_schedules',
+            'subscription_phases',
+            'subscription_events',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -113,6 +122,13 @@ return [
     'tax' => [
         'vies_cache_days' => env('VIES_CACHE_DAYS', 30),
         'require_two_evidences' => true,
+    ],
+
+    'subscriptions' => [
+        // How long a subscription may wait for its first payment before it
+        // expires (spec 9.1). A day is long enough for a bank to settle and
+        // short enough that an abandoned checkout does not hold a seat.
+        'incomplete_hours' => (int) env('VENTPAY_INCOMPLETE_HOURS', 24),
     ],
 
     'entitlements' => [

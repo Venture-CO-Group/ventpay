@@ -340,6 +340,18 @@ final class DatabaseCatalogue implements Catalogue
         );
     }
 
+    public function version(string $planVersionId): PlanVersionRef
+    {
+        $row = $this->versionRow($planVersionId);
+
+        return new PlanVersionRef(
+            (string) $row->id,
+            (string) $row->plan_id,
+            (int) $row->version,
+            $row->published_at === null ? null : (string) $row->published_at,
+        );
+    }
+
     public function priceFor(string $planVersionId, string $currency, string $interval, int $intervalCount = 1): PriceRef
     {
         $version = $this->versionRow($planVersionId);

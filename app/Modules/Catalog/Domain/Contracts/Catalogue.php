@@ -53,6 +53,15 @@ interface Catalogue
 
     public function currentVersion(string $planId): ?PlanVersionRef;
 
+    /**
+     * One version by id, whether published or not.
+     *
+     * Other modules need to ask "is this version published" without reaching
+     * into the catalogue's tables — a subscription may only be sold or moved
+     * onto a version whose prices can no longer change.
+     */
+    public function version(string $planVersionId): PlanVersionRef;
+
     public function priceFor(string $planVersionId, string $currency, string $interval, int $intervalCount = 1): PriceRef;
 
     /**

@@ -1,0 +1,89 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Subscriptions\Domain\Contracts;
+
+use App\Modules\Subscriptions\Domain\SubscriptionRef;
+use App\Modules\Subscriptions\Domain\SubscriptionState;
+
+/**
+ * The subscription lifecycle (specifikáció 9).
+ *
+ * Every state change goes through here, because every state change owes an
+ * event with a reason, and a state written any other way leaves the history
+ * with a gap exactly where someone will later ask what happened.
+ *
+ * This module moves no money and sends no mail. It decides what someone is
+ * entitled to and when they are billed; the billing run and the gateway are
+ * somebody else's job.
+ */
+interface Subscriptions
+{
+    /**
+     * The interval is part of what was agreed, not something to infer: one
+     * plan version may carry a monthly and a yearly price in the same
+     * currency, and guessing between them decides what the customer pays.
+     */
+    public function create(
+        string $customerId,
+        string $planVersionId,
+        string $currency,
+        string $interval = 'month',
+        int $intervalCount = 1,
+        ?int $trialDays = null,
+        int $quantity = 1,
+    ): SubscriptionRef;
+
+    public function find(string $subscriptionId): SubscriptionRef;
+
+    public function transition(string $subscriptionId, SubscriptionState $to, string $reason): SubscriptionRef;
+
+    /**
+     * Moves the subscription into its next billing period.
+     */
+    public function advancePeriod(string $subscriptionId): SubscriptionRef;
+
+    /**
+     * @param  bool  $immediately  false ends it at the period boundary, which is the default (spec 9.4)
+     */
+    public function cancel(string $subscriptionId, bool $immediately, string $reason): SubscriptionRef;
+
+    /**
+     * Takes back a cancellation that has not happened yet.
+     */
+    public function resume(string $subscriptionId, string $reason): SubscriptionRef;
+
+    /**
+     * Turns expired trials into active subscriptions. Returns how many were
+     * actually moved — not how many were found, which would report success
+     * for work that did not happen.
+     */
+    public function endExpiredTrials(): int;
+
+    /**
+     * Ends the subscriptions whose cancellation date has arrived.
+     *
+     * Without this, "cancel at period end" is a flag nobody reads: the
+     * subscription stays active, keeps its entitlement, and is billed again at
+     * the next boundary.
+     */
+    public function endDueCancellations(): int;
+
+    /**
+     * Expires subscriptions whose first payment never arrived.
+     */
+    public function expireIncomplete(): int;
+
+    /**
+     * Schedules a plan change for the next period boundary (spec 9.3).
+     */
+    public function scheduleChange(string $subscriptionId, string $planVersionId, int $quantity = 1): string;
+
+    public function revokeSchedule(string $scheduleId): void;
+
+    /**
+     * Applies any schedule whose moment has come. Returns how many.
+     */
+    public function applyDueSchedules(): int;
+}

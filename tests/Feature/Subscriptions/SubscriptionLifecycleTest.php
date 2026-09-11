@@ -1,0 +1,469 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Pricing\PricingModel;
+use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use App\Modules\Subscriptions\Domain\ForbiddenTransition;
+use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Symfony\Component\Finder\Finder;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+afterEach(function () {
+    // In the test body, a failing assertion leaks the frozen clock into every
+    // test after it, and the failure shows up somewhere else entirely.
+    Carbon::setTestNow();
+});
+
+beforeEach(function () {
+    $this->context = app(TenantContext::class);
+    $this->catalogue = app(Catalogue::class);
+    $this->customers = app(Customers::class);
+    $this->subscriptions = app(Subscriptions::class);
+
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id);
+
+    $this->huf = new Currency('HUF', 0);
+
+    $plan = $this->catalogue->createPlan('ventstudio', 'pro', 'Pro');
+    $version = $this->catalogue->draftVersion($plan->id);
+    $this->catalogue->addPrice($version->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+    $this->catalogue->publish($version->id);
+
+    $this->planId = $plan->id;
+    $this->versionId = $version->id;
+
+    $this->customerId = $this->customers->create(name: 'Kovács Bt.', email: 'szamla@kovacsbt.test')->id;
+});
+
+it('az előfizetés incomplete állapotban születik, entitlement nélkül', function () {
+    // Az első fizetés még nem történt meg. Aki itt már jogosultságot ad,
+    // ingyen szolgáltat annak, akinek a kártyája sosem terhelődött.
+    $subscription = $this->subscriptions->create(
+        customerId: $this->customerId,
+        planVersionId: $this->versionId,
+        currency: 'HUF',
+    );
+
+    expect($subscription->state)->toBe(SubscriptionState::Incomplete)
+        ->and($subscription->state->grantsEntitlement())->toBeFalse();
+});
+
+it('próbaidővel trialing állapotban indul, teljes entitlementtel', function () {
+    $subscription = $this->subscriptions->create(
+        customerId: $this->customerId,
+        planVersionId: $this->versionId,
+        currency: 'HUF',
+        trialDays: 14,
+    );
+
+    expect($subscription->state)->toBe(SubscriptionState::Trialing)
+        ->and($subscription->state->grantsEntitlement())->toBeTrue()
+        ->and($subscription->trialEnd)->not->toBeNull();
+});
+
+it('minden átmenet eseménysort ír, okkal', function () {
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'első fizetés sikeres');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::PastDue, 'megújítás elutasítva');
+
+    $events = DB::table('subscription_events')
+        ->where('subscription_id', $subscription->id)
+        ->orderBy('occurred_at')
+        ->get();
+
+    expect($events)->toHaveCount(3)
+        ->and($events[0]->from_state)->toBeNull()
+        ->and($events[0]->to_state)->toBe('incomplete')
+        ->and($events[1]->to_state)->toBe('active')
+        ->and($events[1]->reason)->toBe('első fizetés sikeres')
+        ->and($events[2]->from_state)->toBe('active');
+});
+
+it('a tiltott átmenetet elutasítja, és nem ír eseményt', function () {
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Canceled, 'ügyfél kérése');
+
+    expect(fn () => $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'vissza'))
+        ->toThrow(ForbiddenTransition::class);
+
+    expect(DB::table('subscription_events')->where('subscription_id', $subscription->id)->count())->toBe(3);
+});
+
+it('az eseménysort nem lehet átírni', function () {
+    // A jogosultság története vitában bizonyíték; ha szerkeszthető, semmit
+    // nem bizonyít.
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+
+    expect(fn () => DB::update('update subscription_events set reason = ? where subscription_id = ?', [
+        'átírva', $subscription->id,
+    ]))->toThrow(QueryException::class);
+});
+
+it('a nyolc állapoton kívül semmit nem tárol', function () {
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+
+    expect(fn () => DB::update('update subscriptions set state = ? where id = ?', ['kitalalt', $subscription->id]))
+        ->toThrow(QueryException::class);
+});
+
+it('az állapotot csak az állapotgépen át lehet írni', function () {
+    // A CHECK a szókincset őrzi, ez a történetet: egy nyers
+    // `update … set state = 'canceled'` tökéletesen érvényes állapot és
+    // tökéletesen néma — se esemény, se indok, semmi, amivel az ügyfél
+    // kérdésére válaszolni lehetne.
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+
+    // A kényszer halasztott, hogy a szolgáltatás tetszőleges sorrendben
+    // írhassa az eseményt és az állapotot; tesztben a külső tranzakció soha
+    // nem commitol, ezért itt kell kikényszeríteni.
+    expect(fn () => DB::transaction(function () use ($subscription): void {
+        DB::update('update subscriptions set state = ? where id = ?', ['canceled', $subscription->id]);
+        DB::statement('set constraints subscriptions_state_change_recorded immediate');
+    }))->toThrow(QueryException::class);
+
+    expect($this->subscriptions->find($subscription->id)->state)->toBe(SubscriptionState::Incomplete);
+});
+
+it('a periódusvégi lemondás a határon tényleg véget ér', function () {
+    // A kapcsolót valakinek le kell futtatnia. Enélkül a lemondott
+    // előfizetés aktív marad, jogosult marad, és a következő határon újra
+    // kiszámlázzuk — a „lemondás" egy mező, amit senki nem olvas.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T10:00:00Z'));
+
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+    $this->subscriptions->cancel($subscription->id, immediately: false, reason: 'ügyfél kérése');
+
+    expect($this->subscriptions->endDueCancellations())->toBe(0)
+        ->and($this->subscriptions->find($subscription->id)->state->grantsEntitlement())->toBeTrue();
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T10:00:01Z'));
+
+    expect($this->subscriptions->endDueCancellations())->toBe(1)
+        ->and($this->subscriptions->find($subscription->id)->state)->toBe(SubscriptionState::Canceled)
+        ->and($this->subscriptions->find($subscription->id)->state->grantsEntitlement())->toBeFalse();
+});
+
+it('a lemondásra váró előfizetést nem gördíti tovább', function () {
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+    $this->subscriptions->cancel($subscription->id, immediately: false, reason: 'ügyfél kérése');
+
+    expect(fn () => $this->subscriptions->advancePeriod($subscription->id))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a lemondott előfizetés periódusát sem gördíti', function () {
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+    $this->subscriptions->cancel($subscription->id, immediately: true, reason: 'vége');
+
+    expect(fn () => $this->subscriptions->advancePeriod($subscription->id))
+        ->toThrow(ForbiddenTransition::class);
+});
+
+it('a lemondás egyetlen tranzakcióban dől el', function () {
+    // Korábban a `canceled_at` előbb commitolt, mint ahogy az állapotgép
+    // megszólalt: egy incomplete előfizetésen a hívó 409-et kapott, a sorban
+    // viszont ott maradt egy lemondási dátum, amit egy óra múlva a sweep
+    // lejárttá tett.
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+
+    expect(fn () => $this->subscriptions->cancel($subscription->id, immediately: true, reason: 'meggondolta'))
+        ->toThrow(ForbiddenTransition::class);
+
+    expect(DB::table('subscriptions')->where('id', $subscription->id)->value('canceled_at'))->toBeNull();
+});
+
+it('a periódus a tenant időzónája szerint számolódik', function () {
+    Carbon::setTestNow(Carbon::parse('2026-01-31T12:00:00', 'Europe/Budapest'));
+
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+
+    // Január 31-i kezdés: a periódus február 28-ig tart, de a horgony marad 31.
+    expect(Carbon::parse($subscription->currentPeriodEnd)->setTimezone('Europe/Budapest')->toDateString())
+        ->toBe('2026-02-28');
+});
+
+it('a megújítás visszatér a horgony napjára', function () {
+    Carbon::setTestNow(Carbon::parse('2026-01-31T12:00:00', 'Europe/Budapest'));
+
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    $february = $this->subscriptions->advancePeriod($subscription->id);
+    $march = $this->subscriptions->advancePeriod($subscription->id);
+
+    expect(Carbon::parse($february->currentPeriodEnd)->setTimezone('Europe/Budapest')->toDateString())
+        ->toBe('2026-03-31')
+        ->and(Carbon::parse($march->currentPeriodEnd)->setTimezone('Europe/Budapest')->toDateString())
+        ->toBe('2026-04-30');
+});
+
+it('a próbaidő végén magától aktívvá válik', function () {
+    Carbon::setTestNow(Carbon::parse('2026-03-01T10:00:00Z'));
+
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T10:00:01Z'));
+
+    $activated = $this->subscriptions->endExpiredTrials();
+
+    expect($activated)->toBe(1)
+        ->and($this->subscriptions->find($subscription->id)->state)->toBe(SubscriptionState::Active);
+});
+
+it('a le nem járt próbaidőt nem zárja le', function () {
+    Carbon::setTestNow(Carbon::parse('2026-03-01T10:00:00Z'));
+
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-14T10:00:00Z'));
+
+    expect($this->subscriptions->endExpiredTrials())->toBe(0)
+        ->and($this->subscriptions->find($subscription->id)->state)->toBe(SubscriptionState::Trialing);
+});
+
+it('a 24 óránál régebbi incomplete lejár', function () {
+    Carbon::setTestNow(Carbon::parse('2026-03-01T10:00:00Z'));
+
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-02T10:00:01Z'));
+
+    expect($this->subscriptions->expireIncomplete())->toBe(1)
+        ->and($this->subscriptions->find($subscription->id)->state)
+        ->toBe(SubscriptionState::IncompleteExpired);
+});
+
+it('a 24 órán belüli incomplete érintetlen', function () {
+    Carbon::setTestNow(Carbon::parse('2026-03-01T10:00:00Z'));
+
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-02T09:59:00Z'));
+
+    expect($this->subscriptions->expireIncomplete())->toBe(0)
+        ->and($this->subscriptions->find($subscription->id)->state)->toBe(SubscriptionState::Incomplete);
+});
+
+it('a periódus végére lemondás a periódus végéig jogosult marad', function () {
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    $canceled = $this->subscriptions->cancel($subscription->id, immediately: false, reason: 'ügyfél kérése');
+
+    // Az állapot marad active — a jogosultság a periódus végéig él, és a
+    // megújítás marad el, nem a szolgáltatás.
+    expect($canceled->state)->toBe(SubscriptionState::Active)
+        ->and($canceled->cancelAtPeriodEnd)->toBeTrue()
+        ->and($canceled->state->grantsEntitlement())->toBeTrue();
+});
+
+it('az azonnali lemondás azonnal megszünteti a jogosultságot', function () {
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    $canceled = $this->subscriptions->cancel($subscription->id, immediately: true, reason: 'visszaélés');
+
+    expect($canceled->state)->toBe(SubscriptionState::Canceled)
+        ->and($canceled->state->grantsEntitlement())->toBeFalse()
+        ->and($canceled->endedAt)->not->toBeNull();
+});
+
+it('az azonnali lemondás nem generál jóváírást, ha a kapcsoló hamis', function () {
+    // `prorate_on_cancel` alapból false (spec 9.4): a jóváírás pénzmozgás,
+    // és ez a modul pénzt nem mozgat.
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    $this->subscriptions->cancel($subscription->id, immediately: true, reason: 'visszaélés');
+
+    expect(DB::table('billing_documents')->exists())->toBeFalse();
+})->skip('A billing_documents tábla az M1.4-ben készül el.');
+
+it('a visszavonás a periódus végéig lehetséges', function () {
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+    $this->subscriptions->cancel($subscription->id, immediately: false, reason: 'meggondolta');
+
+    $resumed = $this->subscriptions->resume($subscription->id, 'mégis marad');
+
+    expect($resumed->cancelAtPeriodEnd)->toBeFalse()
+        ->and($resumed->state)->toBe(SubscriptionState::Active);
+});
+
+it('a lemondott előfizetést nem lehet visszaállítani', function () {
+    // Spec 9.4: a periódus után új előfizetés jön létre, nem feltámasztás —
+    // különben az új megállapodás örökölné a régi kedvezményeit és horgonyát.
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+    $this->subscriptions->cancel($subscription->id, immediately: true, reason: 'vége');
+
+    expect(fn () => $this->subscriptions->resume($subscription->id, 'mégse'))
+        ->toThrow(ForbiddenTransition::class);
+});
+
+it('a domain esemény az outboxon megy ki', function () {
+    // Közvetlen dispatch esetén lenne olyan pillanat, amikor az esemény
+    // elment, de az állapot nem — az outbox pont ezt zárja ki.
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+
+    $event = DB::table('outbox_events')->where('name', 'subscription.created')->first();
+
+    expect($event)->not->toBeNull()
+        ->and(json_decode((string) $event->payload, true)['subscription_id'])->toBe($subscription->id);
+});
+
+it('a lemondás is eseményt tesz az outboxra', function () {
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+    $this->subscriptions->cancel($subscription->id, immediately: true, reason: 'vége');
+
+    expect(DB::table('outbox_events')->where('name', 'subscription.canceled')->count())->toBe(1);
+});
+
+it('másik tenant előfizetése nem látszik', function () {
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+
+    $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
+        'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
+    ]));
+
+    $this->context->bind($beta->id);
+
+    expect(fn () => $this->subscriptions->find($subscription->id))->toThrow(InvalidArgumentException::class);
+});
+
+it('pénzt ez a modul nem mozgat', function () {
+    // A packet tiltása. Egy ledger- vagy fizetés-hívás innen a modulhatárt is
+    // átlépné, és a számlázási futás megkerülését jelentené.
+    $offenders = [];
+    $finder = (new Finder)->files()->in(base_path('app/Modules/Subscriptions'))->name('*.php');
+
+    foreach ($finder as $file) {
+        foreach (['Ledger', 'PaymentGateway', 'Invoicer', 'Mailer'] as $needle) {
+            if (str_contains($file->getContents(), $needle)) {
+                $offenders[] = $file->getRelativePathname().' → '.$needle;
+            }
+        }
+    }
+
+    expect($offenders)->toBe([]);
+});
+
+it('a próbaidő vége lesz az első fizetős periódus kezdete', function () {
+    // Máskülönben az első számla olyan periódusra szól, ami két héttel
+    // rövidebb, mint amit mond — és a `(subscription_id, period_start)` pár a
+    // számlázási futás idempotencia-kulcsa, tehát az eltérés végleges.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T10:00:00Z'));
+
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T10:00:01Z'));
+    $this->subscriptions->endExpiredTrials();
+
+    $activated = $this->subscriptions->find($subscription->id);
+
+    expect($activated->currentPeriodStart->toDateString())->toBe('2026-03-15')
+        ->and($activated->currentPeriodEnd->toDateString())->toBe('2026-04-15')
+        ->and($activated->anchorAt->toDateString())->toBe('2026-03-15');
+});
+
+it('a lemondás visszavonja a függő ütemezett váltást', function () {
+    // A lemondás és a váltás ugyanarra a határra esik. Az ütemezés végrehajtása
+    // egy halott előfizetésen nyitna fázist — és a fázisból az M1.4-ben
+    // számlasor lesz.
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    $second = $this->catalogue->draftVersion($this->planId);
+    $this->catalogue->addPrice($second->id, $this->huf, 'month', PricingModel::Flat, Money::of(14_900, $this->huf));
+    $this->catalogue->publish($second->id);
+
+    $scheduleId = $this->subscriptions->scheduleChange($subscription->id, $second->id);
+
+    $this->subscriptions->cancel($subscription->id, immediately: true, reason: 'vége');
+
+    expect(DB::table('subscription_schedules')->where('id', $scheduleId)->value('revoked_at'))->not->toBeNull()
+        ->and($this->subscriptions->applyDueSchedules())->toBe(0);
+});
+
+it('az állapotot elavult ismeret alapján nem írja felül', function () {
+    // Egy webhook-szál `active`-ként olvassa, közben az admin lemondja, és a
+    // webhook ráírná a `past_due`-t: a végállapotból kilépett előfizetés
+    // ügyfele visszakapná a hozzáférést — a trigger sem venné észre, mert az
+    // eseménysor megszületik.
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    // A verseny szimulálva: a sor állapota megváltozik a döntés után.
+    $this->subscriptions->cancel($subscription->id, immediately: true, reason: 'lemondás');
+
+    expect(fn () => $this->subscriptions->transition($subscription->id, SubscriptionState::PastDue, 'késői webhook'))
+        ->toThrow(ForbiddenTransition::class);
+
+    expect($this->subscriptions->find($subscription->id)->state)->toBe(SubscriptionState::Canceled);
+});
+
+it('a próbaidő alatt lemondott előfizetés határa nem mozdul', function () {
+    // Az újrahorgonyzás különben két héttel kitolná a lemondás esedékességét:
+    // ennyivel tovább jogosult az ügyfél, és a számlázási futás egy olyan
+    // periódust számlázna ki, amire már nem szól megállapodás.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
+
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+    $boundary = $subscription->currentPeriodEnd;
+
+    $this->subscriptions->cancel($subscription->id, immediately: false, reason: 'meggondolta');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T09:00:01Z'));
+    $this->subscriptions->endExpiredTrials();
+
+    $activated = $this->subscriptions->find($subscription->id);
+
+    expect($activated->state)->toBe(SubscriptionState::Active)
+        ->and($activated->currentPeriodEnd->toIso8601String())->toBe($boundary->toIso8601String());
+
+    // És a határon tényleg véget ér.
+    Carbon::setTestNow(Carbon::parse('2026-04-01T09:00:01Z'));
+
+    expect($this->subscriptions->endDueCancellations())->toBe(1)
+        ->and($this->subscriptions->find($subscription->id)->state)->toBe(SubscriptionState::Canceled);
+});
+
+it('a próbaidő vége és az újrahorgonyzás egyetlen írás', function () {
+    // Külön írásként egy elbukó újrahorgonyzás aktív előfizetést hagyna a
+    // próbaidő periódusán — és a következő sweep soha nem találná meg, mert
+    // már nem trialing.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
+
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T09:00:01Z'));
+
+    $events = DB::table('subscription_events')->count();
+    $this->subscriptions->endExpiredTrials();
+
+    $activated = $this->subscriptions->find($subscription->id);
+
+    expect(DB::table('subscription_events')->count())->toBe($events + 1)
+        ->and($activated->anchorAt->toDateString())->toBe('2026-03-15')
+        ->and($activated->state)->toBe(SubscriptionState::Active);
+});

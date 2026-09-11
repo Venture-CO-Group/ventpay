@@ -2,9 +2,13 @@
 
 declare(strict_types=1);
 
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Outbox\RelayOutbox;
+use App\Modules\Subscriptions\Domain\Contracts\Subscriptions as SubscriptionsContract;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
@@ -35,4 +39,37 @@ Schedule::command('ventpay:refresh-ledger-balances')
     ->name('ventpay:ledger-balances')
     // Concurrently or not, two overlapping refreshes are pure waste: the
     // second would wait for the first and then rebuild the same rows.
+    ->withoutOverlapping(30);
+
+// The lifecycle moves on its own: trials end, unpaid first attempts expire,
+// scheduled changes come due. Hourly, because the specification measures these
+// in hours and days — a minute-by-minute sweep would be noise.
+Schedule::call(function (): void {
+    $subscriptions = app(SubscriptionsContract::class);
+    $tenants = app(TenantContext::class);
+
+    // Per tenant, because row level security means a query outside a tenant
+    // sees nothing at all — the sweep would silently do nothing.
+    foreach (DB::table('tenants')->pluck('id') as $tenantId) {
+        try {
+            $tenants->runFor((string) $tenantId, function () use ($subscriptions): void {
+                $subscriptions->endExpiredTrials();
+                $subscriptions->endDueCancellations();
+                $subscriptions->expireIncomplete();
+                $subscriptions->applyDueSchedules();
+            });
+        } catch (Throwable $e) {
+            // One tenant's database error must not take the hour's sweep for
+            // every tenant behind it — silently, because a scheduled job's
+            // failure is one line in a log nobody reads until a customer
+            // calls.
+            Log::error('ventPay subscription sweep failed for one tenant.', [
+                'tenant_id' => (string) $tenantId,
+                'exception' => $e::class,
+            ]);
+        }
+    }
+})
+    ->hourly()
+    ->name('ventpay:subscription-lifecycle')
     ->withoutOverlapping(30);
