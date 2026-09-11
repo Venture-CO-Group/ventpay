@@ -19,7 +19,7 @@ interface ProrationPlanner
     /**
      * What changing to this plan version right now would cost.
      */
-    public function preview(string $subscriptionId, string $planVersionId): ProrationResult;
+    public function preview(string $subscriptionId, string $planVersionId, ?int $quantity = null): ProrationResult;
 
     /**
      * The same figures for a change that has already been recorded — read

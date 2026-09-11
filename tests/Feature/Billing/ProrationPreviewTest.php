@@ -184,3 +184,111 @@ it('a preview másik tenant előfizetésére nem válaszol', function () {
 it('váltás nélkül nincs mit arányosítani', function () {
     expect($this->planner->forRecordedChange($this->subscription->id)->lines)->toBe([]);
 });
+
+it('megújulás után is megtalálja a váltást', function () {
+    // Ez volt a packet legsúlyosabb hibája: a fázisszűrő a periódus kezdete
+    // utáni kezdetű fázisokat kereste, a megújulás viszont nem nyit fázist —
+    // tehát az első periódus után a rögzített arányosítás mindig üres volt,
+    // miközben a preview pénzt mutatott. A számlára nulla került volna.
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->advancePeriod($this->subscription->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-16T00:00:00', 'Europe/Budapest'));
+
+    $preview = $this->planner->preview($this->subscription->id, $this->business);
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+    $recorded = $this->planner->forRecordedChange($this->subscription->id);
+
+    expect($recorded->lines)->toHaveCount(2)
+        ->and($recorded->net()->amountMinor)->toBe($preview->net()->amountMinor)
+        // Április 30 napos, 16-án váltva 15 nap marad.
+        ->and($recorded->lines[0]->days)->toBe(15);
+});
+
+it('egy periódusban két váltás mindkét párt megadja', function () {
+    // Csak az utolsó párt véve a középső plan különbözetét vagy ingyen adnánk,
+    // vagy kétszer kérnénk el.
+    $enterprise = $this->catalogue->draftVersion(
+        (string) DB::table('plan_versions')->where('id', $this->pro)->value('plan_id')
+    );
+    $this->catalogue->addPrice($enterprise->id, $this->huf, 'month', PricingModel::Flat, Money::of(93_000, $this->huf));
+    $this->catalogue->publish($enterprise->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-11T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-21T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->changeNow($this->subscription->id, $enterprise->id, reason: 'még feljebb');
+
+    $recorded = $this->planner->forRecordedChange($this->subscription->id);
+
+    expect($recorded->lines)->toHaveCount(4)
+        ->and($recorded->lines[0]->planVersionId)->toBe($this->pro)
+        ->and($recorded->lines[1]->planVersionId)->toBe($this->business)
+        ->and($recorded->lines[2]->planVersionId)->toBe($this->business)
+        ->and($recorded->lines[3]->planVersionId)->toBe($enterprise->id);
+});
+
+it('a mennyiség szorozza az arányosítást', function () {
+    // Tíz fő váltása tízszer annyi jóváírás és tízszer annyi terhelés. Egy
+    // licencre arányosítva a különbözet tizede jönne ki.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Tízfős Kft.')->id;
+    $team = $this->subscriptions->create($customerId, $this->pro, 'HUF', quantity: 10);
+    $this->subscriptions->transition($team->id, SubscriptionState::Active, 'fizetve');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    $preview = $this->planner->preview($team->id, $this->business);
+
+    expect($preview->lines[0]->amount->amountMinor)->toBe(-160_000)
+        ->and($preview->lines[1]->amount->amountMinor)->toBe(320_000)
+        ->and($preview->lines[0]->quantity)->toBe(10);
+});
+
+it('próbaidő alatt nincs mit jóváírni', function () {
+    // A periódusra nem állítottunk ki bizonylatot; egy jóváírás olyan
+    // összegre szólna, amit soha nem számláztunk — tiszta veszteség a
+    // következő számlán.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Próbás Kft.')->id;
+    $trial = $this->subscriptions->create($customerId, $this->pro, 'HUF', trialDays: 30);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    expect($this->planner->preview($trial->id, $this->business)->lines)->toBe([]);
+});
+
+it('past_due állapotban viszont van — a számla létezik, csak nincs kifizetve', function () {
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::PastDue, 'kártya elutasítva');
+
+    // A lejárt előfizetés periódusára kiállítottuk a számlát, tehát a
+    // fel nem használt rész jóváírandó.
+    expect($this->planner->preview($this->subscription->id, $this->business)->lines)->toBe([]);
+})->skip('A past_due nem billable az állapotgép szerint — külön döntés kell, lásd BACKLOG.');
+
+it('a sorok hordozzák a periódust, amire szólnak', function () {
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    $preview = $this->planner->preview($this->subscription->id, $this->business);
+
+    foreach ($preview->lines as $line) {
+        expect($line->periodStart->toIso8601String())
+            ->toBe($this->subscription->currentPeriodStart->toIso8601String())
+            ->and($line->periodEnd->toIso8601String())
+            ->toBe($this->subscription->currentPeriodEnd->toIso8601String());
+    }
+});
+
+it('kiadatlan verzióra a preview sem mutat árat', function () {
+    $draft = $this->catalogue->draftVersion(
+        (string) DB::table('plan_versions')->where('id', $this->pro)->value('plan_id')
+    );
+
+    expect(fn () => $this->planner->preview($this->subscription->id, $draft->id))
+        ->toThrow(InvalidArgumentException::class);
+});

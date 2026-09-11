@@ -17,6 +17,11 @@ final readonly class SubscriptionRef
         public string $planVersionId,
         public SubscriptionState $state,
         public string $currency,
+        // The billing interval is part of what the subscription is, and every
+        // caller that prices it needs it — asking the table again from another
+        // module is how a boundary gets crossed.
+        public string $billingInterval,
+        public int $intervalCount,
         public Carbon $anchorAt,
         public Carbon $currentPeriodStart,
         public Carbon $currentPeriodEnd,

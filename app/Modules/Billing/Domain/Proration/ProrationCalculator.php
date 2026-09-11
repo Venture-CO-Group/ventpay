@@ -35,13 +35,22 @@ final class ProrationCalculator
         string $timezone,
         ?string $oldPlanVersionId = null,
         ?string $newPlanVersionId = null,
+        // Two quantities, because a change can move the seat count as well as
+        // the plan: the credit is for what was bought, the charge for what is
+        // being bought.
+        int $oldQuantity = 1,
+        int $newQuantity = 1,
     ): ProrationResult {
         if (! $oldAmount->currency->is($newAmount->currency)) {
             throw new InvalidArgumentException('A plan change cannot cross currencies.');
         }
 
         if ($changeAt->lessThan($period->start) || $changeAt->greaterThan($period->end)) {
-            throw new InvalidArgumentException('The change has to happen inside the period being prorated.');
+            // A conflict rather than a bad request: nothing the caller sent is
+            // wrong. The subscription's period has not been rolled forward —
+            // a late renewal sweep, a past_due subscription — and that is
+            // server-side state, not a parameter.
+            throw new PeriodNotCurrent($period->start, $period->end);
         }
 
         $total = $period->days($timezone);
@@ -66,15 +75,27 @@ final class ProrationCalculator
                 proratedAt: $changeAt,
                 // The original transaction happened when the period began, so
                 // that is the day whose rate reverses it.
+                //
+                // TODO M3: the real tax point is the original document line's
+                // fulfilment date, which is usually the period start but not
+                // by definition — a first period after a trial, or a corrected
+                // document, moves it. When billing_document_lines exist, this
+                // has to come from the line being reversed.
                 taxPointAt: $period->start,
+                periodStart: $period->start,
+                periodEnd: $period->end,
+                quantity: $oldQuantity,
                 planVersionId: $oldPlanVersionId,
             ),
             new ProrationLine(
-                kind: ProrationLineKind::Charge,
+                kind: ProrationLineKind::Debit,
                 amount: $this->share($newAmount, $used, $remaining),
                 days: $remaining,
                 proratedAt: $changeAt,
                 taxPointAt: $changeAt,
+                periodStart: $period->start,
+                periodEnd: $period->end,
+                quantity: $newQuantity,
                 planVersionId: $newPlanVersionId,
             ),
         ], $oldAmount->currency);

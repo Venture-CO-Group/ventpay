@@ -7,9 +7,9 @@ namespace App\Modules\Billing\Http\Controllers;
 use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
 use App\Modules\Billing\Domain\Proration\ProrationResult;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
-use Illuminate\Database\DatabaseManager;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use InvalidArgumentException;
 
 /**
  * What a plan change would cost, and applying one.
@@ -23,7 +23,6 @@ final class SubscriptionPreviewController
     public function __construct(
         private readonly ProrationPlanner $planner,
         private readonly Subscriptions $subscriptions,
-        private readonly DatabaseManager $database,
     ) {}
 
     public function preview(Request $request, string $subscription): JsonResponse
@@ -32,10 +31,15 @@ final class SubscriptionPreviewController
 
         $validated = $request->validate([
             'plan_version_id' => ['required', 'uuid'],
+            'quantity' => ['sometimes', 'integer', 'min:1', 'max:100000'],
         ]);
 
         return response()->json([
-            'data' => $this->toArray($this->planner->preview($subscription, $validated['plan_version_id'])),
+            'data' => $this->toArray($this->planner->preview(
+                $subscription,
+                $validated['plan_version_id'],
+                isset($validated['quantity']) ? (int) $validated['quantity'] : null,
+            )),
         ]);
     }
 
@@ -46,13 +50,11 @@ final class SubscriptionPreviewController
         $validated = $request->validate([
             'plan_version_id' => ['required', 'uuid'],
             'reason' => ['required', 'string', 'max:200'],
-            'quantity' => ['sometimes', 'integer', 'min:1'],
+            // A ceiling: the quantity multiplies money, and an unbounded one
+            // reaches the money arithmetic's own limit rather than a validation
+            // message.
+            'quantity' => ['sometimes', 'integer', 'min:1', 'max:100000'],
         ]);
-
-        // The proration is computed before the change, from the state the
-        // customer was shown; reading it afterwards would answer a different
-        // question.
-        $proration = $this->planner->preview($subscription, $validated['plan_version_id']);
 
         $updated = $this->subscriptions->changeNow(
             $subscription,
@@ -60,6 +62,13 @@ final class SubscriptionPreviewController
             $validated['reason'],
             (int) ($validated['quantity'] ?? 1),
         );
+
+        // Read back from the phase that was just written, not computed before
+        // it. The two would differ by a day if the change crossed midnight,
+        // and by a whole plan if two changes raced — and what goes on the
+        // invoice is what was recorded, so that is what the response has to
+        // report.
+        $proration = $this->planner->forRecordedChange($subscription);
 
         return response()->json(['data' => [
             'id' => $updated->id,
@@ -86,18 +95,25 @@ final class SubscriptionPreviewController
                 // The day whose tax rate applies — different for the two
                 // lines, and that difference is the point (spec 9.2).
                 'tax_point_at' => $line->taxPointAt->toIso8601String(),
+                'period_start' => $line->periodStart->toIso8601String(),
+                'period_end' => $line->periodEnd->toIso8601String(),
+                'quantity' => $line->quantity,
                 'plan_version_id' => $line->planVersionId,
             ], $result->lines),
             'net' => $result->net()->toArray(),
         ];
     }
 
+    /**
+     * Through the contract, not a query of another module's table: "no such
+     * subscription in this tenant" is the answer the service already gives,
+     * and row level security is what makes it true.
+     */
     private function assertVisible(string $subscriptionId): void
     {
-        // Row level security already hides other tenants' rows, so "not
-        // visible" and "does not exist" are the same question — and the same
-        // answer.
-        if (! $this->database->connection()->table('subscriptions')->where('id', $subscriptionId)->exists()) {
+        try {
+            $this->subscriptions->find($subscriptionId);
+        } catch (InvalidArgumentException) {
             abort(404);
         }
     }

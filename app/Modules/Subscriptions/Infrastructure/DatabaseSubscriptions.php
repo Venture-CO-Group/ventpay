@@ -9,6 +9,7 @@ use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Subscriptions\Domain\ConcurrentPeriodAdvance;
@@ -17,6 +18,7 @@ use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\ForbiddenTransition;
 use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\PeriodCalculator;
+use App\Modules\Subscriptions\Domain\SubscriptionPhaseRef;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use App\Modules\Subscriptions\Domain\SubscriptionStateMachine;
@@ -50,6 +52,7 @@ final class DatabaseSubscriptions implements Subscriptions
         private readonly Outbox $outbox,
         private readonly Catalogue $catalogue,
         private readonly Trace $trace,
+        private readonly Tenants $tenantDirectory,
     ) {}
 
     public function create(
@@ -158,6 +161,28 @@ final class DatabaseSubscriptions implements Subscriptions
     public function find(string $subscriptionId): SubscriptionRef
     {
         return $this->toRef($this->row($subscriptionId));
+    }
+
+    public function phasesIn(string $subscriptionId, Carbon $from, Carbon $to): array
+    {
+        // Overlapping, not "started inside": the phase a renewal inherits
+        // began in some earlier period and is still open, and it is exactly
+        // the one proration measures from.
+        return $this->table('subscription_phases')
+            ->where('subscription_id', $subscriptionId)
+            ->where('started_at', '<', $to)
+            ->where(function (Builder $query) use ($from): void {
+                $query->whereNull('ended_at')->orWhere('ended_at', '>', $from);
+            })
+            ->orderBy('started_at')
+            ->get()
+            ->map(fn (object $row): SubscriptionPhaseRef => new SubscriptionPhaseRef(
+                planVersionId: (string) $row->plan_version_id,
+                quantity: (int) $row->quantity,
+                startedAt: Carbon::parse((string) $row->started_at),
+                endedAt: $row->ended_at === null ? null : Carbon::parse((string) $row->ended_at),
+            ))
+            ->all();
     }
 
     public function transition(string $subscriptionId, SubscriptionState $to, string $reason): SubscriptionRef
@@ -983,19 +1008,11 @@ final class DatabaseSubscriptions implements Subscriptions
 
     private function timezone(): string
     {
-        $timezone = $this->database->connection()
-            ->table('tenants')
-            ->where('id', $this->tenants->id())
-            ->value('timezone');
-
-        if ($timezone === null) {
-            // Falling back to UTC would shift every boundary for that tenant
-            // and say nothing — the same silent drift the period calculator
-            // refuses for an unknown zone.
-            throw new InvalidArgumentException('This tenant has no timezone, so no period boundary can be computed.');
-        }
-
-        return (string) $timezone;
+        // Through Platform's contract: the tenants table is Platform's, and
+        // reading it here is the same boundary crossing as reading the
+        // catalogue's prices was — invisible to an import check, and just as
+        // real.
+        return $this->tenantDirectory->timezone();
     }
 
     private function row(string $subscriptionId): object
@@ -1017,6 +1034,8 @@ final class DatabaseSubscriptions implements Subscriptions
             planVersionId: (string) $row->plan_version_id,
             state: SubscriptionState::from((string) $row->state),
             currency: (string) $row->currency,
+            billingInterval: (string) $row->billing_interval,
+            intervalCount: (int) $row->interval_count,
             anchorAt: Carbon::parse((string) $row->anchor_at),
             currentPeriodStart: Carbon::parse((string) $row->current_period_start),
             currentPeriodEnd: Carbon::parse((string) $row->current_period_end),

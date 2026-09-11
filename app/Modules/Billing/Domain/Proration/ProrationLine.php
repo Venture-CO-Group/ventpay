@@ -30,6 +30,12 @@ final readonly class ProrationLine
         public int $days,
         public Carbon $proratedAt,
         public Carbon $taxPointAt,
+        // Spec 10.3: every line carries the period it belongs to. Without it
+        // the billing run cannot tell which document a line is for, and 9.2
+        // requires the two sides to name the same period.
+        public Carbon $periodStart,
+        public Carbon $periodEnd,
+        public int $quantity = 1,
         public ?string $planVersionId = null,
     ) {}
 }

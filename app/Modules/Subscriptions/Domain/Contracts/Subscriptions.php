@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Subscriptions\Domain\Contracts;
 
+use App\Modules\Subscriptions\Domain\SubscriptionPhaseRef;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Support\Carbon;
 
 /**
  * The subscription lifecycle (specifikáció 9).
@@ -36,6 +38,17 @@ interface Subscriptions
     ): SubscriptionRef;
 
     public function find(string $subscriptionId): SubscriptionRef;
+
+    /**
+     * The phases that overlap a stretch of time, oldest first.
+     *
+     * Overlap, not "started within": a subscription that has been renewing for
+     * a year has one phase that started last January and is still open, and a
+     * query for phases that began inside this period would find none of it.
+     *
+     * @return list<SubscriptionPhaseRef>
+     */
+    public function phasesIn(string $subscriptionId, Carbon $from, Carbon $to): array;
 
     public function transition(string $subscriptionId, SubscriptionState $to, string $reason): SubscriptionRef;
 

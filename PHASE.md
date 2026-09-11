@@ -31,8 +31,17 @@
 - [x] a preview és a rögzített váltás **ugyanazt a kalkulátort** hívja, bitre azonos eredménnyel
 - [x] `POST /v1/subscriptions/{id}/preview` és `/change`, scope-kapuval és idempotenciával
 - [x] a preview semmit nem módosít (teszt bizonyítja)
+- [x] a fázisok **átfedés** szerint jönnek, nem „ebben a periódusban kezdődtek" — a megújulás
+      nem nyit fázist, tehát a szűrés az első periódus után mindig üreset adott
+- [x] egy periódus **minden** váltása arányosítódik, nem csak az utolsó
+- [x] a mennyiség szorozza az arányosítást, az allokáció **előtt**
+- [x] nem számlázott periódusra (trial, incomplete) nincs jóváírás
+- [x] a `/change` a **rögzített** arányosítást adja vissza, nem a végrehajtás előttit
+- [x] a Billing kontraktusokon át olvas (`phasesIn`, `Tenants::timezone`) — és szerződéses teszt
+      fogja a nyers táblahivatkozást modulok között
+- [x] `venture-security`: 6 blokkoló — mind javítva
 
-Tesztek: 958.
+Tesztek: 970.
 
 ## M1.2 packet állapota
 

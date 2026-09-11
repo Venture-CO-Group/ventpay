@@ -10,5 +10,5 @@ namespace App\Modules\Billing\Domain\Proration;
 enum ProrationLineKind: string
 {
     case Credit = 'proration_credit';
-    case Charge = 'proration_debit';
+    case Debit = 'proration_debit';
 }

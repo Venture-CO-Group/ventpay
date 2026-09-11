@@ -68,6 +68,18 @@
 | M6.7 | Integrációs wizard (nem élesítve) | `feat/m6-wizard` | ⬜ |
 | M6.8 | v2 csontváz: KYC, payout | `feat/m6-v2-stubs` | ⬜ |
 
+## M1.4-be átvitt tételek (M1.3 review)
+
+- **`proration_behavior`** (`immediate` vs `next_invoice`, spec 9.2): a kapcsoló azt dönti el,
+  hogy az arányosításból **azonnal** bizonylat lesz-e, vagy a következő számlára kerül. Bizonylat
+  az M1.4-ben van; a kapcsoló ott kap értelmet, addig minden arányosítás a következő számlára megy.
+- **Mennyiség-váltás arányosítása** (ugyanaz a plan verzió, más darabszám): a `changeNow()` ma
+  elutasítja („már ezen a verzión van"). A fázis már hordoz mennyiséget, a kalkulátor is — a
+  hiányzó rész a váltási művelet.
+- **`past_due` arányosítása**: a számla létezik, csak nincs kifizetve, tehát a fel nem használt
+  rész elvileg jóváírandó. Az állapotgép szerint viszont nem `billable`. Döntés kell hozzá, addig
+  a jóváírás elmarad (a biztonságos irány).
+
 ## M1.3-ba átvitt review-tételek
 
 A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-réteg ott épül:

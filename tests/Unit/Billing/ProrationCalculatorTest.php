@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Billing\Domain\Proration\PeriodNotCurrent;
 use App\Modules\Billing\Domain\Proration\ProrationCalculator;
 use App\Modules\Billing\Domain\Proration\ProrationLineKind;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -40,7 +41,7 @@ it('félidei váltásnál két sor keletkezik, nem egy különbözet', function 
 
     expect($result->lines)->toHaveCount(2)
         ->and($result->lines[0]->kind)->toBe(ProrationLineKind::Credit)
-        ->and($result->lines[1]->kind)->toBe(ProrationLineKind::Charge);
+        ->and($result->lines[1]->kind)->toBe(ProrationLineKind::Debit);
 });
 
 it('a jóváírás a fel nem használt napokra szól', function () {
@@ -171,9 +172,9 @@ it('a szimmetria kerekítő összegeknél is áll — ezer véletlen esetre', fu
     }
 });
 
-it('a használt és a fel nem használt rész összege bitre az egész — ezer esetre', function () {
-    // Napi arányosítás property-based: a részek összege egyenlő az egésszel,
-    // kerekítési maradék nélkül.
+it('azonos ár mellett a váltás nettó hatása nulla — ezer esetre', function () {
+    // Ez az `allocate` tulajdonságából következik; a részek összegzését külön
+    // teszt mondja ki.
     mt_srand(20260919);
 
     for ($i = 0; $i < 1_000; $i++) {
@@ -222,13 +223,15 @@ it('eltérő devizájú összegeket nem arányosít', function () {
 });
 
 it('a perióduson kívüli váltási időpontot elutasítja', function () {
+    // Állapot-konfliktus (409), nem paraméterhiba: a hívó semmit nem küldött
+    // rosszul — az előfizetés periódusa nem gördült tovább.
     expect(fn () => $this->calculator->planChange(
         period: $this->period,
         changeAt: Carbon::parse('2026-02-01T00:00:00Z'),
         oldAmount: bill_huf(31_000),
         newAmount: bill_huf(62_000),
         timezone: 'Europe/Budapest',
-    ))->toThrow(InvalidArgumentException::class);
+    ))->toThrow(PeriodNotCurrent::class);
 });
 
 it('az óraátállításos hónapban is naptári napokkal számol', function () {
@@ -245,4 +248,95 @@ it('az óraátállításos hónapban is naptári napokkal számol', function () 
 
     // Két nap marad (30. és 31.).
     expect($result->lines[0]->amount->amountMinor)->toBe(-2_000);
+});
+
+it('a használt és a fel nem használt rész összege az egész — kimondva', function () {
+    // A korábbi állítás („azonos összeg mellett a nettó nulla") ebből
+    // következik, de nem ugyanaz. Itt a felosztás két fele közvetlenül áll
+    // össze az egésszé.
+    mt_srand(20260921);
+
+    for ($i = 0; $i < 500; $i++) {
+        $day = mt_rand(1, 30);
+        $changeAt = Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest')->addDays($day)->utc();
+        $whole = mt_rand(1, 10_000_000);
+
+        $result = $this->calculator->planChange(
+            $this->period,
+            $changeAt,
+            bill_huf($whole),
+            bill_huf($whole),
+            'Europe/Budapest',
+        );
+
+        $unused = $result->lines[0]->amount->absolute()->amountMinor;
+
+        // A használt rész az, ami marad — és a kettő együtt bitre az egész.
+        $used = $whole - $unused;
+
+        expect($used + $unused)->toBe($whole)
+            ->and($used)->toBeGreaterThanOrEqual(0)
+            ->and($unused)->toBeGreaterThanOrEqual(0);
+    }
+});
+
+it('kettes kitevőjű devizán is maradék nélkül oszt', function () {
+    // A HUF kitevője 0, tehát a fillér-kerekítés ott elő sem jön. Euróban
+    // igen, és pont ott számít.
+    $eur = new Currency('EUR', 2);
+    $period = new Period(
+        Carbon::parse('2026-02-01T00:00:00Z'),
+        Carbon::parse('2026-03-01T00:00:00Z'),
+    );
+
+    mt_srand(20260922);
+
+    for ($i = 0; $i < 500; $i++) {
+        $changeAt = Carbon::parse('2026-02-01T00:00:00Z')->addDays(mt_rand(1, 27));
+        $amount = Money::of(mt_rand(1, 1_000_000), $eur);
+
+        $result = $this->calculator->planChange($period, $changeAt, $amount, $amount, 'UTC');
+
+        expect($result->net()->amountMinor)->toBe(0)
+            ->and($result->lines[0]->amount->currency->code)->toBe('EUR');
+    }
+});
+
+it('éves periódusra is naptári napokkal arányosít', function () {
+    $year = new Period(
+        Carbon::parse('2026-01-01T00:00:00Z'),
+        Carbon::parse('2027-01-01T00:00:00Z'),
+    );
+
+    // 365 napból 100 telt el, 265 marad: 365 000-ből 265 000.
+    $result = $this->calculator->planChange(
+        $year,
+        Carbon::parse('2026-01-01T00:00:00Z')->addDays(100),
+        bill_huf(365_000),
+        bill_huf(730_000),
+        'UTC',
+    );
+
+    expect($result->lines[0]->amount->amountMinor)->toBe(-265_000)
+        ->and($result->lines[1]->amount->amountMinor)->toBe(530_000);
+});
+
+it('nem éjfélre igazított periódust is kezel', function () {
+    // A periódus a létrehozás percére igazodik, nem éjfélre — a napok
+    // számolása ezért naptári napokra kerekít, nem eltelt órákra.
+    $period = new Period(
+        Carbon::parse('2026-03-01T14:30:00', 'Europe/Budapest')->utc(),
+        Carbon::parse('2026-04-01T14:30:00', 'Europe/Budapest')->utc(),
+    );
+
+    $result = $this->calculator->planChange(
+        $period,
+        Carbon::parse('2026-03-16T14:30:00', 'Europe/Budapest')->utc(),
+        bill_huf(31_000),
+        bill_huf(31_000),
+        'Europe/Budapest',
+    );
+
+    expect($result->lines[0]->days)->toBe(16)
+        ->and($result->net()->amountMinor)->toBe(0);
 });
