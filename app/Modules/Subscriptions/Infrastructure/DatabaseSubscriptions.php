@@ -245,11 +245,16 @@ final class DatabaseSubscriptions implements Subscriptions
                     resourceType: 'subscription',
                     resourceId: $subscriptionId,
                     actor: $this->actors->actor(),
+                    // ISO-8601 with the offset, like advancePeriod writes. In
+                    // a module whose whole point is that the boundary is
+                    // computed in the tenant's zone and stored in UTC, an
+                    // audit value with no offset drops exactly the part in
+                    // question.
                     changes: [
                         'reason' => $reason,
-                        'anchor_at' => (string) ($extraColumns['anchor_at'] ?? ''),
-                        'current_period_start' => (string) ($extraColumns['current_period_start'] ?? ''),
-                        'current_period_end' => (string) ($extraColumns['current_period_end'] ?? ''),
+                        'anchor_at' => $this->iso($extraColumns['anchor_at'] ?? null),
+                        'current_period_start' => $this->iso($extraColumns['current_period_start'] ?? null),
+                        'current_period_end' => $this->iso($extraColumns['current_period_end'] ?? null),
                     ],
                 );
             }
@@ -420,13 +425,21 @@ final class DatabaseSubscriptions implements Subscriptions
         // between — and the check constraint that forbids a row being both
         // applied and revoked would fail the cancellation with a 500, exactly
         // at the boundary where both fall due.
-        $revoked = $this->table('subscription_schedules')
+        $this->table('subscription_schedules')
             ->whereIn('id', $pending->all())
             ->whereNull('applied_at')
             ->whereNull('revoked_at')
             ->update(['revoked_at' => Date::now(), 'updated_at' => Date::now()]);
 
-        if ($revoked === 0) {
+        // Which ones, not how many: "which upgrade was withdrawn" is the
+        // question this row exists to answer, and a count does not.
+        $revoked = $this->table('subscription_schedules')
+            ->whereIn('id', $pending->all())
+            ->whereNotNull('revoked_at')
+            ->pluck('id')
+            ->all();
+
+        if ($revoked === []) {
             return;
         }
 
@@ -438,7 +451,7 @@ final class DatabaseSubscriptions implements Subscriptions
             resourceType: 'subscription',
             resourceId: $subscriptionId,
             actor: $this->actors->actor(),
-            changes: ['schedules' => $revoked, 'cause' => 'cancellation'],
+            changes: ['schedule_ids' => $revoked, 'cause' => 'cancellation'],
         );
     }
 
@@ -856,6 +869,11 @@ final class DatabaseSubscriptions implements Subscriptions
             'occurred_at' => Date::now(),
             'created_at' => Date::now(),
         ]);
+    }
+
+    private function iso(mixed $moment): ?string
+    {
+        return $moment instanceof Carbon ? $moment->toIso8601String() : null;
     }
 
     private function eventNameFor(SubscriptionState $to): string

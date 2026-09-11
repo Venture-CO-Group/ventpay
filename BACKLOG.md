@@ -18,8 +18,8 @@
 | # | Packet | Ág | Állapot |
 |---|---|---|---|
 | M1.1 | Katalógus | `feat/m1-catalog` | ✅ mergelve |
-| M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | 🟡 PR |
-| M1.3 | Arányosítás és preview | `feat/m1-proration` | ⬜ |
+| M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ✅ mergelve |
+| M1.3 | Arányosítás és preview | `feat/m1-proration` | 🟡 folyamatban |
 | M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ⬜ |
 
 ## M2 — Stripe (Track B)
@@ -67,3 +67,14 @@
 | M6.6 | Második gateway adapter | `feat/m6-second-gateway` | ⬜ |
 | M6.7 | Integrációs wizard (nem élesítve) | `feat/m6-wizard` | ⬜ |
 | M6.8 | v2 csontváz: KYC, payout | `feat/m6-v2-stubs` | ⬜ |
+
+## M1.3-ba átvitt review-tételek
+
+A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-réteg ott épül:
+
+- a sweep tenant-izolációjának **mérése** (ma állítás: RLS + `with check`, de teszt nem járja)
+- hosszú (a periódusnál hosszabb) próbaidő viselkedése — nincs rá teszt
+- `find()` 404-et adjon idegen tenant azonosítójára (spec 21.3), ne 400-at
+- `scheduleChange()` tranzakcióban, és a második függő ütemezés 409 legyen, ne nyers 500
+- a `subscriptions_state_change_recorded` trigger óraeltolódás-érzékenysége
+  (`occurred_at >= old.updated_at`, mindkettő PHP-óra)
