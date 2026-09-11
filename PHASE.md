@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
-**Aktuális fázis:** M0 — Alap
-**Aktuális packet:** M0.6 — Null driverek, konfiguráció, CI kapuk (`feat/m0-null-drivers`)
+**Aktuális fázis:** M0 **kész** → M1 indul (Track A)
+**Aktuális packet:** M1.1 — Katalógus (`feat/m1-catalog`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -10,13 +10,35 @@
 
 | Fázis | Állapot | Tag |
 |---|---|---|
-| M0 — Alap | 🟡 folyamatban | — |
-| M1 — Katalógus + előfizetés (Track A) | ⬜ blokkolva M0-n | — |
-| M2 — Stripe (Track B) | ⬜ blokkolva M0-n | — |
-| M3 — Adó + FX + Számlázz.hu (Track C) | ⬜ blokkolva M0-n | — |
+| M0 — Alap | ✅ kész | `m0` |
+| M1 — Katalógus + előfizetés (Track A) | 🟡 folyamatban | — |
+| M2 — Stripe (Track B) | ⬜ indítható | — |
+| M3 — Adó + FX + Számlázz.hu (Track C) | ⬜ indítható | — |
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M0 zárás — a DoD végigfuttatva
+
+Nem kipipálva: minden sor mellett az áll, ami tényleg lefutott.
+
+| DoD | Bizonyíték |
+|---|---|
+| `make init` tiszta gépen, nulla titokkal | `.env` a példából, `ventpay:install`, `docker compose up -d --wait` — mind a 8 konténer healthy, `provision-db`, `migrate --seed`. A `/up` **200**. Szolgáltatói kulcs nulla darab. |
+| `make check` zöld | pint + Larastan 6 + titok-szkenner + 670 teszt |
+| a teljes tesztkészlet üres `.env`-vel | külön CI job (`Full suite with zero credentials`), Postgres trust-auth, nulla hitelesítő adat |
+| RLS zár nyers SQL-re | `tests/Contract/RowLevelSecurityTest.php` + `tests/Feature/Tenancy/**`; az app role nem superuser, nincs BYPASSRLS, és a teszt a **kapcsolat** `current_user`/`session_user` értékét kérdezi, nem a konfigurációt |
+| Money property-based tesztek | allokáció bitre, `netOf` független bcmath referenciával, ezer eset |
+| a ledger DB-szinten kényszerít | halasztott trigger mindkét journal táblán, deklarált sor- és összegszám, append-only grantben **és** BEFORE DELETE/TRUNCATE triggerrel |
+| `HUMAN-QUEUE.md` | 12 emberi kapu (a tervezett 9 + audit-megőrzés, éles role-topológia, titkosítatlan átmeneti archívum) + generált Null-driver szakasz |
+| CI zöld, titok-szkenner zöld | 6 check, minden PR-on |
+| `master` zöld, `m0` tag | ez a commit |
+
+Fedettség (CI): globális 94%, **Ledger 100%**, Payments 97,18%, Invoicing 98,03% — a pénzt
+számoló modulok küszöbét a `scripts/coverage-gate.php` külön kapuja hajtja be.
+
+Ami az M0-ból tudatosan kimaradt: minden éles adapter (Stripe M2, Számlázz.hu és MNB M3),
+az esemény → ledger tétel leképzés (M4), és a ventSSO élő OIDC-kötése (emberi kapu).
 
 ## M0.6 packet állapota
 

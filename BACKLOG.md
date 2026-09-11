@@ -11,7 +11,7 @@
 | M0.3 | Money kernel | `feat/m0-money` | ✅ mergelve |
 | M0.4 | Idempotencia, audit, outbox | `feat/m0-kernel` | ✅ mergelve |
 | M0.5 | Ledger csontváz | `feat/m0-ledger` | ✅ mergelve |
-| M0.6 | Null driverek, konfiguráció, CI kapuk | `feat/m0-null-drivers` | 🟡 folyamatban |
+| M0.6 | Null driverek, konfiguráció, CI kapuk | `feat/m0-null-drivers` | ✅ mergelve |
 
 ## M1 — Katalógus és előfizetés-motor (Track A)
 
