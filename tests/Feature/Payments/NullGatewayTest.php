@@ -11,7 +11,6 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\UnsupportedCapability;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
-use Illuminate\Support\Facades\Http;
 
 beforeEach(function () {
     $this->gateway = app(PaymentGateway::class);
@@ -19,15 +18,16 @@ beforeEach(function () {
 });
 
 it('a Null gateway nem megy ki a hálózatra', function () {
-    Http::fake();
-
-    $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+    // Http::fake() nélkül, szándékosan: a fake elnyelné a kimenő hívást, a
+    // globális preventStrayRequests viszont kivételt dob rá. A „nem dobott"
+    // itt maga az állítás.
+    $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
         amount: Money::of(12_700, $this->huf),
         customerReference: 'cus_alpha',
         idempotencyKey: 'op-1',
     ));
 
-    Http::assertNothingSent();
+    expect($result->reference)->not->toBeEmpty();
 });
 
 it('ugyanarra a kulcsra ugyanazt a hivatkozást adja', function () {

@@ -4,18 +4,16 @@ declare(strict_types=1);
 
 use App\Modules\Fx\Domain\Contracts\FxProvider;
 use App\Modules\Fx\Domain\UnknownFxCurrency;
-use Illuminate\Support\Facades\Http;
 
 beforeEach(function () {
     $this->fx = app(FxProvider::class);
 });
 
 it('fix árfolyamtáblát ad, hálózat nélkül', function () {
-    Http::fake();
-
+    // Fake nélkül: egy kimenő hívás a globális preventStrayRequests miatt
+    // kivételt dobna, és megbuktatná ezt a tesztet.
     $quote = $this->fx->quote('EUR', '2026-09-11');
 
-    Http::assertNothingSent();
     expect($quote->currency)->toBe('EUR')
         ->and($quote->unit)->toBe(1)
         ->and($quote->rate)->toBe('400.00')

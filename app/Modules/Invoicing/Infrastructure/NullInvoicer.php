@@ -25,16 +25,18 @@ use RuntimeException;
  * the tax authority has seen. ventPay does not generate fiscal serial numbers
  * (the sixth prohibition); this is a placeholder that announces itself.
  *
+ * The number is derived from the caller's idempotency key, not from a
+ * counter. A counter lives in one instance, and the binding is scoped: two
+ * billing runs would both start at NULL-INV-0001, collide on a unique index
+ * or — worse, without one — put two unrelated invoices under one number and
+ * overwrite each other's PDF in the archive. Derivation also means a repeated
+ * job gets the same document back, which is what the key is for.
+ *
  * The PDF is a fixture on disk — a real, tiny PDF, so the archiving path can
  * be exercised end to end without a provider.
  */
 final class NullInvoicer implements Invoicer
 {
-    private int $issued = 0;
-
-    /** @var array<string, string> externalId => number */
-    private array $documents = [];
-
     public function capabilities(): InvoicerCapabilities
     {
         // Everything except reporting to the tax authority, which is the one
@@ -44,52 +46,54 @@ final class NullInvoicer implements Invoicer
 
     public function issue(IssueInvoiceRequest $request): FiscalDocumentResult
     {
-        return $this->document(FiscalDocumentKind::Invoice);
+        return $this->document(FiscalDocumentKind::Invoice, $request->idempotencyKey);
     }
 
     public function storno(StornoRequest $request): FiscalDocumentResult
     {
-        return $this->document(FiscalDocumentKind::Storno);
+        return $this->document(FiscalDocumentKind::Storno, $request->idempotencyKey);
     }
 
     public function correct(CorrectionRequest $request): FiscalDocumentResult
     {
-        return $this->document(FiscalDocumentKind::Correction);
+        return $this->document(FiscalDocumentKind::Correction, $request->idempotencyKey);
     }
 
     public function proforma(ProformaRequest $request): FiscalDocumentResult
     {
-        return $this->document(FiscalDocumentKind::Proforma);
+        return $this->document(FiscalDocumentKind::Proforma, $request->idempotencyKey);
     }
 
     public function receipt(ReceiptRequest $request): FiscalDocumentResult
     {
-        return $this->document(FiscalDocumentKind::Receipt);
+        return $this->document(FiscalDocumentKind::Receipt, $request->idempotencyKey);
     }
 
     public function fetchPdf(string $externalId): PdfResult
     {
-        if (! array_key_exists($externalId, $this->documents)) {
-            // Not an empty PDF: a zero-byte archive entry looks like a
+        if (preg_match('/^null_doc_[0-9a-f]{16}$/', $externalId) !== 1) {
+            // Not an empty PDF: a zero-byte archive entry reads as a
             // successful download until someone opens it, years later.
-            throw new InvalidArgumentException("No null-invoicer document '{$externalId}'.");
+            throw new InvalidArgumentException("'{$externalId}' is not a null-invoicer document id.");
         }
 
         return new PdfResult($this->pdf());
     }
 
-    private function document(FiscalDocumentKind $kind): FiscalDocumentResult
+    private function document(FiscalDocumentKind $kind, string $idempotencyKey): FiscalDocumentResult
     {
-        $this->issued++;
+        if ($idempotencyKey === '') {
+            throw new InvalidArgumentException('A fiscal document needs an idempotency key.');
+        }
 
-        $number = sprintf('NULL-INV-%04d', $this->issued);
-        $externalId = 'null_doc_'.$this->issued;
-
-        $this->documents[$externalId] = $number;
+        $digest = hash('sha256', $kind->value.':'.$idempotencyKey);
 
         return new FiscalDocumentResult(
-            externalId: $externalId,
-            number: $number,
+            externalId: 'null_doc_'.substr($digest, 0, 16),
+            // Eight digits keeps the NULL-INV-0001 shape while leaving room
+            // for the derivation; a four-digit space would collide inside one
+            // month of invoices.
+            number: sprintf('NULL-INV-%08d', hexdec(substr($digest, 0, 7)) % 100_000_000),
             kind: $kind,
             isFiscal: false,
             pdf: new PdfResult($this->pdf()),

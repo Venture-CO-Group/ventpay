@@ -16,6 +16,8 @@ use App\Modules\Platform\Domain\Contracts\Mailer;
 use App\Modules\Platform\Infrastructure\Mail\NullMailer;
 use App\Modules\Platform\Infrastructure\Storage\NullFileStore;
 use App\Support\Drivers\LiveDriverDisabled;
+use Illuminate\Http\Client\StrayRequestException;
+use Illuminate\Support\Facades\Http;
 use Symfony\Component\Finder\Finder;
 
 it('mind az öt külső kontraktus mögött Null implementáció áll', function (string $contract, string $null) {
@@ -86,18 +88,30 @@ it('minden éles kapcsoló hamis alapból, és boolean', function (string $key) 
     'family.ventvault_enabled', 'family.ventmail_enabled',
 ]);
 
+it('a config alapértéke is hamis, nem csak a teszt környezeté', function (string $env) {
+    // A phpunit.xml mind a hatot force-szal hamisra állítja, tehát a futásidejű
+    // érték akkor is hamis lenne, ha a configban `env('PAYMENTS_LIVE', true)`
+    // állna. Ezért a forrásban lévő alapértéket nézzük.
+    expect(file_get_contents(base_path('config/ventpay.php')))
+        ->toMatch("/env\\('{$env}', false\\)/");
+})->with([
+    'PAYMENTS_LIVE', 'INVOICING_LIVE', 'FX_LIVE', 'LEDGER_AUTHORITATIVE',
+    'VENTVAULT_ENABLED', 'VENTMAIL_ENABLED',
+]);
+
 it('a példa env fájl mind a hat kapcsolót hamisra állítja', function (string $switch) {
-    expect(file_get_contents(base_path('.env.example')))->toContain("{$switch}=false");
+    // Sor elején: egy kikommentelt `#PAYMENTS_LIVE=false` nem beállítás.
+    expect(file_get_contents(base_path('.env.example')))->toMatch("/^{$switch}=false$/m");
 })->with([
     'PAYMENTS_LIVE', 'INVOICING_LIVE', 'FX_LIVE', 'LEDGER_AUTHORITATIVE',
     'VENTVAULT_ENABLED', 'VENTMAIL_ENABLED',
 ]);
 
 it('a tesztkészlet globálisan tiltja a kimenő hívást', function () {
-    // Nem fájlonként: egy elfelejtett Http::fake() különben valódi hálózati
-    // hívást engedne egy adapter-tesztből.
-    expect(file_get_contents(base_path('tests/TestCase.php')))
-        ->toContain('Http::preventStrayRequests()');
+    // Viselkedés, nem grep: a hívás ott lehetne egy soha le nem futó ágban is,
+    // és a forrásra néző állítás ugyanúgy zöld lenne.
+    expect(fn () => Http::get('https://nem-letezo.example.test'))
+        ->toThrow(StrayRequestException::class);
 });
 
 it('a HUMAN-QUEUE naprakész — a generátor nem írna mást', function () {
@@ -105,13 +119,71 @@ it('a HUMAN-QUEUE naprakész — a generátor nem írna mást', function () {
     expect(test()->artisan('ventpay:human-queue', ['--check' => true])->run())->toBe(0);
 });
 
-it('a generátor kétszer futtatva sem duplikál', function () {
-    $before = file_get_contents(base_path('HUMAN-QUEUE.md'));
+/**
+ * A generátor tesztjei ideiglenes fájlon futnak. Egy teszt, ami a
+ * verziókövetett HUMAN-QUEUE.md-t írja, előbb-utóbb kitöröl belőle egy sort a
+ * fejlesztő gépén — épp azért, mert a tartalom a környezettől függ.
+ */
+function human_queue_fixture(string $contents): string
+{
+    $path = tempnam(sys_get_temp_dir(), 'human-queue').'.md';
+    file_put_contents($path, $contents);
 
-    test()->artisan('ventpay:human-queue')->run();
-    test()->artisan('ventpay:human-queue')->run();
+    return $path;
+}
 
-    expect(file_get_contents(base_path('HUMAN-QUEUE.md')))->toBe($before);
+it('marker nélküli fájlhoz egyszer fűzi hozzá a blokkot', function () {
+    $path = human_queue_fixture("# Emberi kapuk\n\n| 1 | Számlatükör | ⬜ |\n");
+
+    expect(test()->artisan('ventpay:human-queue', ['--path' => $path])->run())->toBe(0);
+
+    $once = (string) file_get_contents($path);
+
+    expect(substr_count($once, '<!-- null-drivers:start -->'))->toBe(1)
+        ->and($once)->toContain('Számlatükör');
+
+    test()->artisan('ventpay:human-queue', ['--path' => $path])->run();
+
+    // Kétszer futtatva bitre ugyanaz — ez az idempotencia, nem az, hogy
+    // mindkétszer nem csinált semmit.
+    expect(file_get_contents($path))->toBe($once);
+
+    unlink($path);
+});
+
+it('sérült markerre leáll, és nem ír bele a fájlba', function (string $damaged) {
+    // Ez az eset eszi meg a kézzel írt sorokat: egy árva START és egy frissen
+    // hozzáfűzött END közé minden belefér, amit a következő futás kicserél.
+    $contents = str_replace('MARKER', $damaged, "# Kapuk\n\nMARKER\n\n| 1 | Számlatükör | ⬜ |\n");
+    $path = human_queue_fixture($contents);
+
+    expect(test()->artisan('ventpay:human-queue', ['--path' => $path])->run())->toBe(1)
+        ->and(file_get_contents($path))->toBe($contents);
+
+    unlink($path);
+})->with([
+    'árva start' => '<!-- null-drivers:start -->',
+    'árva end' => '<!-- null-drivers:end -->',
+    'fordított sorrend' => "<!-- null-drivers:end -->\n<!-- null-drivers:start -->",
+    'kétszer' => "<!-- null-drivers:start -->\n<!-- null-drivers:end -->\n"
+        ."<!-- null-drivers:start -->\n<!-- null-drivers:end -->",
+]);
+
+it('az elavult fájlt a --check hibának jelenti, és nem javítja ki', function () {
+    $stale = "# Kapuk\n\n<!-- null-drivers:start -->\nrégi tartalom\n<!-- null-drivers:end -->\n";
+    $path = human_queue_fixture($stale);
+
+    expect(test()->artisan('ventpay:human-queue', ['--path' => $path, '--check' => true])->run())->toBe(1)
+        ->and(file_get_contents($path))->toBe($stale);
+
+    unlink($path);
+});
+
+it('nem létező fájlra hibázik, nem hoz létre újat', function () {
+    $path = sys_get_temp_dir().'/nincs-ilyen-human-queue.md';
+
+    expect(test()->artisan('ventpay:human-queue', ['--path' => $path])->run())->toBe(1)
+        ->and(file_exists($path))->toBeFalse();
 });
 
 it('minden aktív Null driver benne van a HUMAN-QUEUE-ban', function (string $marker) {

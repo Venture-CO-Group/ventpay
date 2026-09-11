@@ -62,7 +62,14 @@ it('a címzettet a logba nem írja ki', function () {
 });
 
 it('a saját mailerét nem konfigurálja', function () {
-    // A Laravel mailer konfigurációja szándékosan `array`/`log`: egy valódi
-    // SMTP beállítás itt a ventMail megkerülése lenne.
-    expect(config('mail.default'))->toBeIn(['array', 'log']);
+    // A futásidejű `config('mail.default')` a phpunit.xml miatt mindig
+    // `array`, tehát semmit nem bizonyít. Az számít, mi van a repóban: egy
+    // kitöltött SMTP host és jelszó a ventMail megkerülése lenne.
+    $example = (string) file_get_contents(base_path('.env.example'));
+
+    expect($example)->toMatch('/^MAIL_MAILER=(log|array)$/m');
+
+    foreach (['MAIL_HOST', 'MAIL_USERNAME', 'MAIL_PASSWORD'] as $key) {
+        expect($example)->not->toMatch("/^{$key}=.+$/m", "A {$key} ki van töltve a példa env fájlban");
+    }
 });

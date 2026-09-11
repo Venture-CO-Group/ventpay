@@ -133,7 +133,11 @@ Amit érdemes tudni róluk:
 - **A `NULL-INV-0001` nem fiskális sorszám**, és a válasz `isFiscal: false` mezője ki is mondja.
   Fiskális sorszámot a szolgáltató ad, a ventPay soha.
 - **A HUMAN-QUEUE Null-driver szakaszát generátor írja** (`ventpay:human-queue`), a CI pedig
-  `--check`-kel őrzi, hogy naprakész maradjon.
+  `--check`-kel őrzi, hogy naprakész maradjon. Sérült markerre a parancs leáll és nem ír:
+  egy árva marker különben a kézzel írt kapukat nyelné le.
+- **A `NullFileStore` nem ír felül némán.** Egy számla PDF-je nyolc évig őrzendő; a
+  felülírás külön `overwrite: true`. A `ventvault-pending/` a **lokális** diskre megy, ami
+  konténeres deployon efemer — amíg a ventVault nincs bekötve, perzisztens kötet kell alá.
 
 ## Felépítés
 

@@ -23,7 +23,8 @@ final class VentpayHumanQueueCommand extends Command
 {
     /** @var string */
     protected $signature = 'ventpay:human-queue
-        {--check : Fail if the file is out of date, and write nothing}';
+        {--check : Fail if the file is out of date, and write nothing}
+        {--path= : The file to write (defaults to HUMAN-QUEUE.md)}';
 
     /** @var string */
     protected $description = 'Write the active Null drivers into HUMAN-QUEUE.md';
@@ -47,8 +48,29 @@ final class VentpayHumanQueueCommand extends Command
 
     public function handle(): int
     {
-        $path = base_path('HUMAN-QUEUE.md');
-        $current = (string) file_get_contents($path);
+        /** @var string|null $option */
+        $option = $this->option('path');
+        $path = $option ?? base_path('HUMAN-QUEUE.md');
+
+        $current = @file_get_contents($path);
+
+        if ($current === false) {
+            $this->components->error("Cannot read {$path}.");
+
+            return self::FAILURE;
+        }
+
+        $markers = $this->markerProblem($current);
+
+        if ($markers !== null) {
+            // Writing into a file whose markers are damaged is how the block
+            // eats the handwritten gates around it. Stop, say what is wrong,
+            // and let a person look.
+            $this->components->error($markers);
+
+            return self::FAILURE;
+        }
+
         $updated = $this->apply($current, $this->block());
 
         if ($updated === $current) {
@@ -65,8 +87,13 @@ final class VentpayHumanQueueCommand extends Command
             return self::FAILURE;
         }
 
-        file_put_contents($path, $updated);
-        $this->components->info('HUMAN-QUEUE.md updated.');
+        if (file_put_contents($path, $updated) === false) {
+            $this->components->error("Cannot write {$path}.");
+
+            return self::FAILURE;
+        }
+
+        $this->components->info(basename($path).' updated.');
 
         return self::SUCCESS;
     }
@@ -103,15 +130,49 @@ final class VentpayHumanQueueCommand extends Command
     }
 
     /**
-     * Replace the marked block, or append it once. Never twice: the markers
-     * are what makes running this a hundred times the same as running it once.
+     * The markers are what makes running this a hundred times the same as
+     * running it once, so anything but "none of them" or "exactly one pair,
+     * in order" is a stop, not a thing to work around.
+     *
+     * Each shape has a way of going wrong quietly: a lost END marker (the
+     * likely result of resolving a merge conflict) makes the next run swallow
+     * everything between the orphaned START and the freshly appended END —
+     * the handwritten gates. A lost START makes every run append another
+     * block, so the file grows and --check can never go green again. And two
+     * pairs means the second one is never updated, while the command reports
+     * the file as current.
+     */
+    private function markerProblem(string $contents): ?string
+    {
+        $starts = substr_count($contents, self::START);
+        $ends = substr_count($contents, self::END);
+
+        if ($starts === 0 && $ends === 0) {
+            return null;
+        }
+
+        if ($starts !== 1 || $ends !== 1) {
+            return "The null-driver block is damaged: {$starts} start and {$ends} end marker(s), "
+                .'expected one of each. Fix them by hand — this command will not write over them.';
+        }
+
+        if (strpos($contents, self::END) < strpos($contents, self::START)) {
+            return 'The null-driver end marker comes before its start marker. Fix them by hand.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Replace the marked block, or append it once. The caller has already
+     * established that the markers are sane.
      */
     private function apply(string $contents, string $block): string
     {
         $start = strpos($contents, self::START);
         $end = strpos($contents, self::END);
 
-        if ($start !== false && $end !== false && $end > $start) {
+        if ($start !== false && $end !== false) {
             return substr($contents, 0, $start).$block.substr($contents, $end + strlen(self::END));
         }
 

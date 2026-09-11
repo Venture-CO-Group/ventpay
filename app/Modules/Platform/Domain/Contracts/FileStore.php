@@ -15,7 +15,10 @@ use App\Modules\Platform\Domain\Storage\StoredFile;
  */
 interface FileStore
 {
-    public function put(string $path, string $contents): StoredFile;
+    /**
+     * @param  bool  $overwrite  replacing a stored file is deliberate, never a default
+     */
+    public function put(string $path, string $contents, bool $overwrite = false): StoredFile;
 
     public function get(string $path): string;
 

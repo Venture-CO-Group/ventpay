@@ -12,5 +12,6 @@ final readonly class ProformaRequest
         public string $documentReference,
         public string $buyerName,
         public Money $total,
+        public string $idempotencyKey,
     ) {}
 }

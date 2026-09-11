@@ -13,5 +13,11 @@ final readonly class CorrectionRequest
         public string $number,
         public string $reason,
         public Money $correctedTotal,
+        /**
+         * Two corrections of the same invoice are two different documents, so
+         * nothing else in this request distinguishes a retry from a second
+         * correction. Only the key does.
+         */
+        public string $idempotencyKey,
     ) {}
 }

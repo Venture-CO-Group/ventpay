@@ -15,10 +15,10 @@ use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Rounding;
 use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditLog;
 use App\Modules\Platform\Infrastructure\Idempotency\DatabaseIdempotencyStore;
-use App\Modules\Platform\Infrastructure\Mail\NullMailer;
+use App\Modules\Platform\Infrastructure\Mail\MailerFactory;
 use App\Modules\Platform\Infrastructure\Money\DatabaseCurrencies;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutbox;
-use App\Modules\Platform\Infrastructure\Storage\NullFileStore;
+use App\Modules\Platform\Infrastructure\Storage\FileStoreFactory;
 use App\Modules\Platform\Infrastructure\Tenancy\PostgresTenantContext;
 use App\Modules\Platform\Infrastructure\Tracing\ContextTrace;
 use App\Providers\ModuleServiceProvider;
@@ -45,12 +45,26 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             AuditLog::class => DatabaseAuditLog::class,
             Outbox::class => DatabaseOutbox::class,
             Trace::class => ContextTrace::class,
-            // ventMail and ventVault own these capabilities. Until they are
-            // wired up the Null implementations log a TODO and do nothing —
-            // never a temporary mailer or S3 client of our own.
-            Mailer::class => NullMailer::class,
-            FileStore::class => NullFileStore::class,
         ];
+    }
+
+    public function register(): void
+    {
+        parent::register();
+
+        // ventMail and ventVault own these capabilities, and both resolve
+        // through a factory rather than a fixed binding: a switch nothing
+        // reads is not a switch, and the day an adapter exists its live gate
+        // has to already be in the path.
+        $this->app->scoped(
+            Mailer::class,
+            fn ($app): Mailer => $app->make(MailerFactory::class)->make()
+        );
+
+        $this->app->scoped(
+            FileStore::class,
+            fn ($app): FileStore => $app->make(FileStoreFactory::class)->make()
+        );
     }
 
     public function boot(): void

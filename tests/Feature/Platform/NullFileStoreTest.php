@@ -41,8 +41,37 @@ it('a ventVaultra váró fájl külön prefixen ül', function () {
     expect($stored->path)->toStartWith('ventvault-pending/');
 });
 
-it('útvonal-kitörést nem enged', function () {
-    expect(fn () => app(FileStore::class)->put('../../.env', 'x'))->toThrow(InvalidArgumentException::class);
+it('útvonal-kitörést nem enged', function (string $path) {
+    expect(fn () => app(FileStore::class)->put($path, 'x'))->toThrow(InvalidArgumentException::class);
+})->with([
+    'szülő elöl' => '../../.env',
+    'szülő középen' => 'invoices/../../secrets.env',
+    'szülő a prefix után' => 'ventvault-pending/../escape.pdf',
+    'pont szegmens' => 'invoices/./a.pdf',
+    'üres szegmens' => 'invoices//a.pdf',
+    'nullbájt' => "invoices/a\0.pdf",
+    'üres' => '',
+    'csak perjel' => '/',
+]);
+
+it('a pont a fájlnévben nem kitörés', function () {
+    // A `str_contains($path, '..')` egy `2026..2027.pdf` nevű fájlt is
+    // elutasítana, és megállítana egy archiválási futást.
+    expect(app(FileStore::class)->put('reports/2026..2027.pdf', 'x')->path)
+        ->toBe('ventvault-pending/reports/2026..2027.pdf');
+});
+
+it('a meglévő fájlt nem írja felül némán', function () {
+    $files = app(FileStore::class);
+    $files->put('invoices/c.pdf', 'első');
+
+    expect(fn () => $files->put('invoices/c.pdf', 'második'))->toThrow(RuntimeException::class)
+        ->and($files->get('invoices/c.pdf'))->toBe('első');
+
+    // Felülírni lehet, de csak kimondva.
+    $files->put('invoices/c.pdf', 'második', overwrite: true);
+
+    expect($files->get('invoices/c.pdf'))->toBe('második');
 });
 
 it('nem létező fájlra hibázik, nem üres sztringet ad', function () {

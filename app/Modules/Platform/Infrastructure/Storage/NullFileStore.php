@@ -29,11 +29,19 @@ final class NullFileStore implements FileStore
         private readonly LoggerInterface $log,
     ) {}
 
-    public function put(string $path, string $contents): StoredFile
+    public function put(string $path, string $contents, bool $overwrite = false): StoredFile
     {
         $target = $this->prefixed($path);
+        $disk = $this->filesystem->disk(self::DISK);
 
-        $this->filesystem->disk(self::DISK)->put($target, $contents);
+        if (! $overwrite && $disk->exists($target)) {
+            // An invoice PDF has an eight-year retention. Overwriting one
+            // silently and reporting success is how an archive quietly stops
+            // being an archive.
+            throw new RuntimeException("A file already exists at '{$target}'; pass overwrite to replace it.");
+        }
+
+        $disk->put($target, $contents);
 
         $this->log->info('TODO: ventVault — file kept on the local disk.', [
             'path' => $target,
@@ -75,8 +83,17 @@ final class NullFileStore implements FileStore
             $path = substr($path, strlen(self::PREFIX));
         }
 
-        if ($path === '' || str_contains($path, '..') || str_contains($path, "\0")) {
-            throw new InvalidArgumentException("'{$path}' is not a storable path.");
+        // Segment by segment, not str_contains: a file legitimately called
+        // `2026..2027.pdf` is not an escape attempt, and refusing it would
+        // stop an archive run for no reason.
+        if ($path === '' || str_contains($path, "\0")) {
+            throw new InvalidArgumentException('That is not a storable path.');
+        }
+
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '..' || $segment === '.' || $segment === '') {
+                throw new InvalidArgumentException("'{$path}' is not a storable path.");
+            }
         }
 
         return self::PREFIX.$path;

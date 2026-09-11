@@ -10,5 +10,6 @@ final readonly class StornoRequest
     public function __construct(
         public string $number,
         public string $reason,
+        public string $idempotencyKey,
     ) {}
 }

@@ -11,5 +11,6 @@ final readonly class ReceiptRequest
     public function __construct(
         public string $documentReference,
         public Money $total,
+        public string $idempotencyKey,
     ) {}
 }
