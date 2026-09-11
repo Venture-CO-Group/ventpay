@@ -85,8 +85,8 @@ it('a preview végpont a két sort adja vissza, minor unitban', function () {
         ->assertJsonPath('data.lines.0.amount.amount_minor', -16_000)
         ->assertJsonPath('data.lines.1.kind', 'proration_debit')
         ->assertJsonPath('data.lines.1.amount.amount_minor', 32_000)
-        ->assertJsonPath('data.net.amount_minor', 16_000)
-        ->assertJsonPath('data.net.currency', 'HUF');
+        ->assertJsonPath('data.period_net.amount_minor', 16_000)
+        ->assertJsonPath('data.period_net.currency', 'HUF');
 });
 
 it('a preview nem hoz létre és nem módosít semmit', function () {
@@ -185,4 +185,24 @@ it('a válasz sosem tartalmaz tizedes összeget', function () {
 
     expect(json_encode($response->json()))->not->toContain('.00')
         ->and($response->json('data.lines.0.amount'))->toHaveKeys(['amount_minor', 'currency']);
+});
+
+it('a válasz mezőnevei megmondják, mit jelentenek — a /v1 befagy', function () {
+    // A `net` és a `days` két különböző dolgot is jelenthetett, és a
+    // fogyasztó app a rosszabbikat választotta volna: „most ennyit vonunk le"
+    // a periódus egészének nettója helyett, és eltelt napok a hátralévők
+    // helyett. Átnevezni később nem lehet, tehát most kell.
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    $response = test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson("/v1/subscriptions/{$this->subscription->id}/preview", [
+        'plan_version_id' => $this->business,
+    ]);
+
+    $response->assertOk()
+        ->assertJsonStructure(['data' => ['lines' => [['remaining_days']], 'period_net']])
+        ->assertJsonMissingPath('data.net')
+        ->assertJsonMissingPath('data.lines.0.days');
 });

@@ -38,6 +38,33 @@
 - [x] nem számlázott periódusra (trial, incomplete) nincs jóváírás
 - [x] a `/change` a **rögzített** arányosítást adja vissza, nem a végrehajtás előttit
 - [x] a Billing kontraktusokon át olvas (`phasesIn`, `Tenants::timezone`) — és szerződéses teszt
+
+### Harmadik biztonsági kör (3 blokkoló, mind javítva)
+
+- [x] a saját váltás után felsepert ütemezés nem dátumozza vissza a fázisláncot —
+      a `changeNow` visszavonja a függő ütemezést, a seprés őre pedig a fázis mögé
+      eső ütemezést visszavonja, nem alkalmazza
+- [x] `subscription_phases` CHECK: `ended_at >= started_at` — a visszafelé tartó
+      intervallumot az átfedésszűrő némán kiejtette volna
+- [x] a `prorates` a fázis **kezdő pillanatához** képest dől el, nem a késve
+      billenő állapothoz: a próbaidő vége és az órás seprés közti váltás
+      arányosítása nem vész el
+- [x] a `changeNow` feltételes UPDATE-je az állapotot is restateli — közben
+      befutó lemondásra nem nyílik fázis halott előfizetésen
+- [x] ugyanez az `applySchedule` írásán
+- [x] `forRecordedChange()` periódus-paramétere validált: csak az aktuális és az
+      épp lezárult periódus fogadható el, kitalált ablakra `422`
+- [x] a `prorates` szabálya **egy** helyen él (`SubscriptionRef::proratesAt`), és
+      szerződéses teszt fogja, hogy a preview és a leírt fázis nem térhet el
+- [x] a migráció expand → backfill → constraint sorrendben ír, a backfill a valódi
+      szabályt tükrözi (nem blanket `true`)
+- [x] `/v1` mezőnevek: `net` → `period_net`, `days` → `remaining_days`, és a két
+      végpont bekerült az OpenAPI-ba a szemantikájával együtt
+
+**Eldőlt kérdés:** a `past_due` **arányosít**. A bizonylat kiállt, csak nincs
+kifizetve — a kapu azóta nem az állapotot nézi, hanem azt, hogy a periódust
+számlázzuk-e. Ugyanezen az alapon az `incomplete` is arányosít. Az egyetlen nem
+számlázott periódus a próbaidő.
       fogja a nyers táblahivatkozást modulok között
 - [x] `venture-security`: 6 blokkoló — mind javítva
 

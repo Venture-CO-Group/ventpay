@@ -27,9 +27,28 @@ return new class extends Migration
 {
     public function up(): void
     {
+        // Expand, backfill, constrain. `prorates` says whether the period the
+        // phase began in was one that gets invoiced, and a blanket default of
+        // true would claim exactly that about every trial phase already
+        // written — inventing credits for periods nobody was charged for.
         Schema::table('subscription_phases', function (Blueprint $table): void {
-            $table->boolean('prorates')->default(true);
+            $table->boolean('prorates')->nullable();
         });
+
+        DB::statement(
+            'update subscription_phases p
+                set prorates = (
+                    s.state not in (?, ?)
+                    and (s.trial_end is null or p.started_at >= s.trial_end)
+                )
+               from subscriptions s
+              where s.id = p.subscription_id
+                and p.prorates is null',
+            ['incomplete_expired', 'canceled']
+        );
+
+        DB::statement('alter table subscription_phases alter column prorates set default true');
+        DB::statement('alter table subscription_phases alter column prorates set not null');
 
         // A named sequence rather than bigIncrements: the latter also claims
         // the primary key, which the uuid already holds.
@@ -47,10 +66,22 @@ return new class extends Migration
         DB::statement('grant usage, select on sequence subscription_phases_ordinal_seq to '.$this->appRole());
 
         DB::statement('create index subscription_phases_chain on subscription_phases (subscription_id, started_at, ordinal)');
+
+        // A phase that ends before it began is not a wrong number, it is an
+        // interval that cannot be reasoned about: the overlap filter drops it
+        // silently, so the change it records disappears rather than being
+        // visibly wrong. The application refuses to write one in two places;
+        // this is the one that also covers a migration, a data fix, and
+        // whatever writes the next phase-opening path.
+        DB::statement(
+            'alter table subscription_phases add constraint subscription_phases_interval_forward
+             check (ended_at is null or ended_at >= started_at)'
+        );
     }
 
     public function down(): void
     {
+        DB::statement('alter table subscription_phases drop constraint if exists subscription_phases_interval_forward');
         DB::statement('drop index if exists subscription_phases_chain');
 
         Schema::table('subscription_phases', function (Blueprint $table): void {

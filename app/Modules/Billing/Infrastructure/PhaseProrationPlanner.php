@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
+use App\Modules\Billing\Domain\Proration\PeriodNotOnBoundary;
 use App\Modules\Billing\Domain\Proration\ProrationCalculator;
 use App\Modules\Billing\Domain\Proration\ProrationResult;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
@@ -63,7 +64,9 @@ final class PhaseProrationPlanner implements ProrationPlanner
             // asking about a different number.
             quantity: $quantity ?? ($last === null ? 1 : $last->quantity),
             startedAt: Date::now(),
-            prorates: $subscription->state->isBillable(),
+            // The same question the written phase answers, asked at the same
+            // moment the real change would be recorded at.
+            prorates: $subscription->proratesAt(Date::now()),
         );
 
         return $this->prorateAcross($subscription, [...$phases, $hypothetical], $this->currentPeriod($subscription));
@@ -80,6 +83,8 @@ final class PhaseProrationPlanner implements ProrationPlanner
         // having done so.
         $period ??= $this->currentPeriod($subscription);
 
+        $this->assertRealPeriod($subscription, $period);
+
         return $this->prorateAcross($subscription, $this->phases($subscription, $period), $period);
     }
 
@@ -91,6 +96,28 @@ final class PhaseProrationPlanner implements ProrationPlanner
         $period ??= $this->currentPeriod($subscription);
 
         return $this->subscriptions->phasesIn($subscription->id, $period->start, $period->end);
+    }
+
+    /**
+     * The calculator prices whatever window it is handed, and a made-up one
+     * comes back looking exactly like a real answer. Since the caller chooses
+     * the window, an off-by-a-day period would invoice a wrong amount with
+     * nothing to notice. Two windows are real: the period the subscription is
+     * in, and the one it just left — which is the one the billing run is
+     * closing.
+     */
+    private function assertRealPeriod(SubscriptionRef $subscription, Period $period): void
+    {
+        if ($period->end->equalTo($subscription->currentPeriodEnd)
+            && $period->start->equalTo($subscription->currentPeriodStart)) {
+            return;
+        }
+
+        if ($period->end->equalTo($subscription->currentPeriodStart)) {
+            return;
+        }
+
+        throw new PeriodNotOnBoundary($subscription->id, $period);
     }
 
     private function currentPeriod(SubscriptionRef $subscription): Period

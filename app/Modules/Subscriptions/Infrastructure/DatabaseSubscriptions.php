@@ -13,6 +13,7 @@ use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Subscriptions\Domain\ConcurrentPeriodAdvance;
+use App\Modules\Subscriptions\Domain\ConcurrentScheduleApply;
 use App\Modules\Subscriptions\Domain\ConcurrentStateChange;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\ForbiddenTransition;
@@ -135,7 +136,11 @@ final class DatabaseSubscriptions implements Subscriptions
                 // Whether this phase's period is being invoiced, decided now.
                 // Reading the subscription's state later would let a card
                 // failing next week erase proration that was already earned.
-                'prorates' => $state->isBillable(),
+                // The subscription is being written in this same statement,
+                // so the question is asked of the values going in: a trial's
+                // first phase begins before the trial ends, and that is the
+                // one period nobody is invoiced for.
+                'prorates' => $trialDays === null,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
@@ -443,7 +448,16 @@ final class DatabaseSubscriptions implements Subscriptions
         );
     }
 
-    private function revokePendingSchedules(string $subscriptionId): void
+    /**
+     * The same question {@see SubscriptionRef::proratesAt()} answers, asked of
+     * a raw row — a phase is written before a ref exists.
+     */
+    private function proratesAt(object $row, Carbon $moment): bool
+    {
+        return $this->toRef($row)->proratesAt($moment);
+    }
+
+    private function revokePendingSchedules(string $subscriptionId, string $cause = 'cancellation'): void
     {
         $pending = $this->table('subscription_schedules')
             ->where('subscription_id', $subscriptionId)
@@ -486,7 +500,7 @@ final class DatabaseSubscriptions implements Subscriptions
             resourceType: 'subscription',
             resourceId: $subscriptionId,
             actor: $this->actors->actor(),
-            changes: ['schedule_ids' => $revoked, 'cause' => 'cancellation'],
+            changes: ['schedule_ids' => $revoked, 'cause' => $cause],
         );
     }
 
@@ -668,14 +682,27 @@ final class DatabaseSubscriptions implements Subscriptions
         ): void {
             // Conditional on the version we decided from: two changes racing
             // would otherwise both close the same phase and leave two open.
+            // And on the state, because the terminal check above ran on a row
+            // read outside this transaction: a cancellation committed since
+            // then moves neither the id nor the version, so without this the
+            // update goes through and opens a phase on a dead subscription.
             $moved = $this->table('subscriptions')
                 ->where('id', $subscriptionId)
                 ->where('plan_version_id', (string) $row->plan_version_id)
+                ->where('state', (string) $row->state)
                 ->update(['plan_version_id' => $planVersionId, 'updated_at' => $now]);
 
             if ($moved === 0) {
                 throw new ConcurrentStateChange($subscriptionId, SubscriptionState::from((string) $row->state));
             }
+
+            // The customer just said what they want now, which supersedes what
+            // they asked for at the boundary. Left standing, the pending
+            // schedule would move them back at the next sweep — and it carries
+            // an earlier effective_at than this phase, so it would also try to
+            // close this phase before it began. cancel() revokes for the same
+            // reason.
+            $this->revokePendingSchedules($subscriptionId, 'superseded by an immediate change');
 
             $this->table('subscription_items')->where('subscription_id', $subscriptionId)->delete();
 
@@ -703,7 +730,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 'plan_version_id' => $planVersionId,
                 'quantity' => $quantity,
                 'started_at' => $now,
-                'prorates' => SubscriptionState::from((string) $row->state)->isBillable(),
+                'prorates' => $this->proratesAt($row, $now),
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
@@ -807,6 +834,12 @@ final class DatabaseSubscriptions implements Subscriptions
             ->whereNull('applied_at')
             ->whereNull('revoked_at')
             ->where('effective_at', '<=', Date::now())
+            // In the order the changes were meant to happen. Unordered, a
+            // backlog of two due schedules could apply the older one last:
+            // it closes the newer phase at a moment before that phase began,
+            // and the older plan silently overwrites the newer one.
+            ->orderBy('effective_at')
+            ->orderBy('id')
             ->get();
 
         return $this->sweep($due, fn (object $schedule): bool => $this->applySchedule($schedule));
@@ -928,6 +961,39 @@ final class DatabaseSubscriptions implements Subscriptions
                 return false;
             }
 
+            // Before anything is written. A schedule can fall behind a phase
+            // opened after it was made — the customer changed plan themselves
+            // in the meantime. Closing that phase at the schedule's moment leaves an
+            // interval that runs backwards, which the overlap filter then
+            // drops entirely — the change disappears instead of being wrong
+            // loudly.
+            $openPhase = $this->table('subscription_phases')
+                ->where('subscription_id', $subscriptionId)
+                ->whereNull('ended_at')
+                ->first();
+
+            if ($openPhase !== null
+                && Carbon::parse((string) $openPhase->started_at)->greaterThan($effectiveAt)) {
+                $this->table('subscription_schedules')->where('id', (string) $schedule->id)->update([
+                    'applied_at' => null,
+                    'revoked_at' => $now,
+                    'updated_at' => $now,
+                ]);
+
+                $this->audit->record(
+                    action: 'subscription.change_revoked',
+                    resourceType: 'subscription',
+                    resourceId: $subscriptionId,
+                    actor: $this->actors->actor(),
+                    changes: [
+                        'schedule_ids' => [(string) $schedule->id],
+                        'cause' => 'a later phase already began',
+                    ],
+                );
+
+                return false;
+            }
+
             // The price the new version carries for what this subscription
             // already agreed to: same currency, same interval. Without moving
             // the item too, the subscription would say one version and its
@@ -940,10 +1006,22 @@ final class DatabaseSubscriptions implements Subscriptions
                 (int) $subscription->interval_count,
             );
 
-            $this->table('subscriptions')->where('id', $subscriptionId)->update([
-                'plan_version_id' => (string) $schedule->plan_version_id,
-                'updated_at' => $now,
-            ]);
+            // Every condition the re-read checked, restated here. READ
+            // COMMITTED means a cancellation committed after that read is
+            // invisible to it, and an unconditional update would then open a
+            // phase on a dead subscription — which is what the billing run
+            // reads.
+            $moved = $this->table('subscriptions')
+                ->where('id', $subscriptionId)
+                ->where('state', (string) $subscription->state)
+                ->update([
+                    'plan_version_id' => (string) $schedule->plan_version_id,
+                    'updated_at' => $now,
+                ]);
+
+            if ($moved === 0) {
+                throw new ConcurrentScheduleApply($subscriptionId);
+            }
 
             $this->table('subscription_items')->where('subscription_id', $subscriptionId)->delete();
 
@@ -969,7 +1047,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 'plan_version_id' => (string) $schedule->plan_version_id,
                 'quantity' => (int) $schedule->quantity,
                 'started_at' => $effectiveAt,
-                'prorates' => SubscriptionState::from((string) $subscription->state)->isBillable(),
+                'prorates' => $this->proratesAt($subscription, $effectiveAt),
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);

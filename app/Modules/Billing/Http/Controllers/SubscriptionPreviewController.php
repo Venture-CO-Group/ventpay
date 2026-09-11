@@ -90,7 +90,10 @@ final class SubscriptionPreviewController
                 // Minor units on the wire, always. A decimal string is a float
                 // in the next language that parses it.
                 'amount' => $line->amount->toArray(),
-                'days' => $line->days,
+                // Remaining, not elapsed: this is the part of the period the
+                // line is priced for. Named for what it is, because /v1 does
+                // not get renamed later.
+                'remaining_days' => $line->days,
                 'prorated_at' => $line->proratedAt->toIso8601String(),
                 // The day whose tax rate applies — different for the two
                 // lines, and that difference is the point (spec 9.2).
@@ -100,7 +103,12 @@ final class SubscriptionPreviewController
                 'quantity' => $line->quantity,
                 'plan_version_id' => $line->planVersionId,
             ], $result->lines),
-            'net' => $result->net()->toArray(),
+            // The whole period's proration, not this change's price. A
+            // second change in the same period adds two more lines and moves
+            // this number, so a consumer that prints it as "we will deduct
+            // this now" is wrong from the second change onwards. The name says
+            // which of the two it is, because /v1 freezes.
+            'period_net' => $result->net()->toArray(),
         ];
     }
 

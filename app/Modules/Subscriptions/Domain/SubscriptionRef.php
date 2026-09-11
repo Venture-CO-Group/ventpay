@@ -29,4 +29,33 @@ final readonly class SubscriptionRef
         public bool $cancelAtPeriodEnd = false,
         public ?Carbon $endedAt = null,
     ) {}
+
+    /**
+     * Whether a phase beginning at this moment lands in an invoiced period.
+     *
+     * Not `state->isBillable()`, and not the subscription's current period
+     * either. Both lag: the trial's end is flipped by a sweep that runs
+     * hourly, and it is the same sweep that moves the period onto the first
+     * paid one. A change made in that window used to write a phase marked
+     * "never invoiced", and the credit for it was lost for good — a whole
+     * period's plan difference, per subscription, with nothing in the data
+     * saying it had happened.
+     *
+     * The moment is what decides, because the moment is what the trial's end
+     * can be compared against without waiting for anything to be swept.
+     *
+     * The only period nobody is invoiced for is the trial. `incomplete` and
+     * `past_due` both have a document — one is waiting for its first payment,
+     * the other for a retry — and a phase in either still measures against
+     * money that was charged. A terminal subscription is never invoiced
+     * again, so nothing it records can reach a document.
+     */
+    public function proratesAt(Carbon $moment): bool
+    {
+        if ($this->state->isTerminal()) {
+            return false;
+        }
+
+        return $this->trialEnd === null || ! $moment->lessThan($this->trialEnd);
+    }
 }
