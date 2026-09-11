@@ -18,6 +18,11 @@ use Illuminate\Support\Facades\Schema;
  * grandfathering, and it cannot be added later, because the rows it needs are
  * the ones that would have been overwritten.
  *
+ * One consequence worth stating: the owner can read plan_versions and prices
+ * across every tenant, because the freeze lookup has to. Owner-connection code
+ * — a reporting snapshot, the M4 ledger mapping — therefore sees everyone
+ * unless it scopes itself, exactly as the ledger balances snapshot does.
+ *
  * So immutability lives in the database. A published version and everything
  * hanging off it is frozen by trigger, so a data migration, a console script
  * and a stray UPDATE all fail the same way the application does. The owner of
@@ -178,6 +183,17 @@ return new class extends Migration
         DB::statement(
             'alter table plan_features add constraint plan_features_version_same_tenant
              foreign key (tenant_id, plan_version_id) references plan_versions (tenant_id, id) on delete cascade'
+        );
+
+        // The feature too. Without it one tenant could attach another's
+        // feature to its own published version — and then that feature could
+        // not be deleted by its owner, because the freeze would refuse on
+        // behalf of a version they cannot even see.
+        DB::statement('alter table features add constraint features_tenant_id_unique unique (tenant_id, id)');
+
+        DB::statement(
+            'alter table plan_features add constraint plan_features_feature_same_tenant
+             foreign key (tenant_id, feature_id) references features (tenant_id, id) on delete cascade'
         );
 
         $this->createImmutabilityTriggers();

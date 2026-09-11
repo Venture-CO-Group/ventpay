@@ -377,3 +377,63 @@ it('a hibás modell–mező párosítást elutasítja', function () {
 
     expect(DB::table('prices')->count())->toBe(0);
 });
+
+it('az ütemkorlát kliensenként külön vödörben számol', function () {
+    // A kulcs kliens-komponense korábban néma no-op volt: az aktort a
+    // jogosultság-middleware kötötte be, ami a limiter *mögött* fut, tehát
+    // minden kérés `tenant:<uuid>`-re esett. Egy integráció elszabadult
+    // retry-loopja így kizárta volna a tenant összes többi kliensét.
+    config()->set('ventpay.api.rate_limit_per_minute', 1);
+
+    $this->context->bind($this->alpha->id);
+    ServiceClient::create([
+        'client_id' => 'reporting',
+        'name' => 'Reporting',
+        'scopes' => ['catalog.read'],
+    ]);
+    $this->context->forget();
+
+    $adminToken = admin_token($this->alpha->id);
+    $reportingToken = 'dev.'.base64_encode((string) json_encode([
+        'aud' => 'ventpay', 'azp' => 'reporting', 'tenant_id' => $this->alpha->id, 'scope' => 'catalog.read',
+    ]));
+
+    test()->withHeaders(['Authorization' => 'Bearer '.$adminToken])->getJson('/v1/catalog/plans')->assertOk();
+    test()->withHeaders(['Authorization' => 'Bearer '.$adminToken])->getJson('/v1/catalog/plans')->assertStatus(429);
+
+    // A másik kliens saját vödre még nyitva van.
+    test()->withHeaders(['Authorization' => 'Bearer '.$reportingToken])->getJson('/v1/catalog/plans')->assertOk();
+});
+
+it('a tenant-vödör a tenant feloldása után számol', function () {
+    // A keret prioritási listája a throttle-t a route middleware elé rakja,
+    // tehát a tenant-kulcsú limiter a kötés *előtt* futott, és mindenki az
+    // IP-vödörben ült: a tenantonkénti plafon nem létezett. Saját middleware,
+    // mert a leszármazott sem kerüli el a listát (a rendező a szülőket is
+    // nézi).
+    config()->set('ventpay.api.rate_limit_per_minute', 1);
+
+    test()->withHeaders(['Authorization' => 'Bearer '.admin_token($this->alpha->id)])
+        ->getJson('/v1/catalog/plans')->assertOk();
+
+    test()->withHeaders(['Authorization' => 'Bearer '.admin_token($this->alpha->id)])
+        ->getJson('/v1/catalog/plans')->assertStatus(429);
+
+    // Másik tenant ugyanazzal a klienssel: külön vödör, nem közös.
+    test()->withHeaders(['Authorization' => 'Bearer '.admin_token($this->beta->id)])
+        ->getJson('/v1/catalog/plans')->assertOk();
+});
+
+it('a túllépés problem+json alakban jön, Retry-After fejléccel', function () {
+    config()->set('ventpay.api.rate_limit_per_minute', 1);
+
+    test()->withHeaders(['Authorization' => 'Bearer '.admin_token($this->alpha->id)])
+        ->getJson('/v1/catalog/plans')->assertOk();
+
+    test()->withHeaders(['Authorization' => 'Bearer '.admin_token($this->alpha->id)])
+        ->getJson('/v1/catalog/plans')
+        ->assertStatus(429)
+        ->assertHeader('Content-Type', 'application/problem+json')
+        ->assertHeader('Retry-After')
+        ->assertJsonPath('status', 429);
+});

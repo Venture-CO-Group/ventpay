@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Identity\Http\Middleware;
 
 use App\Modules\Identity\Domain\ServiceIdentity;
-use App\Modules\Platform\Domain\Audit\AuditActor;
-use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantResolver;
 use Closure;
 use Illuminate\Http\Request;
@@ -27,8 +25,6 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final class RequireScope
 {
-    public function __construct(private readonly CurrentActor $actors) {}
-
     public function handle(Request $request, Closure $next, string $scope): Response
     {
         $identity = $request->attributes->get(TenantResolver::IDENTITY_ATTRIBUTE);
@@ -38,17 +34,7 @@ final class RequireScope
                 abort(403);
             }
 
-            // Every write this request makes is signed with the client that
-            // made it. An audit row that says "system" for an admin action is
-            // a timestamp, not an audit — and it cannot be corrected later,
-            // because the table is append-only.
-            $this->actors->bind(AuditActor::serviceClient($identity->clientId));
-
-            try {
-                return $next($request);
-            } finally {
-                $this->actors->forget();
-            }
+            return $next($request);
         }
 
         // No service identity means a person's session — and ventSSO is not

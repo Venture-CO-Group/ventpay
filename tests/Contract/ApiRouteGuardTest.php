@@ -71,7 +71,7 @@ it('minden /v1 route korlátozott ütemű', function () {
     foreach (v1_routes() as $route) {
         $throttled = array_filter(
             $route->gatherMiddleware(),
-            fn (mixed $middleware): bool => is_string($middleware) && str_starts_with($middleware, 'throttle:'),
+            fn (mixed $middleware): bool => is_string($middleware) && str_starts_with($middleware, 'throttle'),
         );
 
         if ($throttled === []) {

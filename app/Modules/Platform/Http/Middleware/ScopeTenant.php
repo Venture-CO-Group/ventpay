@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Http\Middleware;
 
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantResolver;
 use Closure;
@@ -26,6 +27,7 @@ final class ScopeTenant
     public function __construct(
         private readonly TenantContext $tenants,
         private readonly TenantResolver $resolver,
+        private readonly CurrentActor $actors,
     ) {}
 
     public function handle(Request $request, Closure $next): Response
@@ -55,6 +57,9 @@ final class ScopeTenant
             return $next($request);
         } finally {
             $this->tenants->forget();
+            // The resolver bound the caller; this is where the request ends,
+            // so this is where it stops being bound.
+            $this->actors->forget();
         }
     }
 }
