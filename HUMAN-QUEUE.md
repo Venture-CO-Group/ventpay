@@ -17,6 +17,7 @@ teljesen működik nélkülük; ezek az élesítés feltételei.
 | 8 | **Visszatérítési politika** — mikor sztornó, mikor helyesbítő, ki hagyja jóvá | M3 élesítés | ⬜ |
 | 9 | **PCI SAQ-A önértékelés** kitöltése és évenkénti megújítása | v1 launch | ⬜ |
 | 10 | **Audit-megőrzés kimondása** — az `audit_logs.changes` szabad szövegű mezői ügyfélre utaló adatot fognak vinni, és a `config/ventpay.php` `retention` blokkjában ma nincs rájuk szabály. Jogi döntés: hány év, és mi a törlési út a fiskális megőrzés mellett. | valós adat betöltése | ⬜ |
+| 12 | **A `ventvault-pending/` átmeneti archívum megőrzése és törlése** — amíg a ventVault nincs bekötve, a számla PDF-ek **titkosítatlanul** ülnek a lokális köteten (a ventVault per-objektum DEK / per-tenant KEK borítékolása épp ez lenne), és a `retention` blokkban nincs rájuk szabály. Ugyanaz a jogi döntés, mint a #10. | valós számla archiválása | ⬜ |
 | 11 | **Éles DB role-topológia ellenőrzése** — ki futtatja a migrációt, ki a ledger-egyenleg frissítést, és superuser-e ott az owner. Dev/CI-ben igen, ezért a `ledger_snapshot_refresh` policy ága futásidőben nincs tesztelve (ADR 0002). | éles telepítés | ⬜ |
 
 ## Tulajdonosi döntések — naplózva
@@ -43,3 +44,19 @@ Ezek hetekbe kerülnek, és nem a kód blokkolja őket. **Az M0 első napján in
 | OSS-regisztráció megbeszélése az adótanácsadóval | jogi átfutás, negyedéves bevallási ciklus |
 | MNB árfolyamválasztás bejelentése a NAV felé | adótanácsadói egyeztetés után |
 | Könyvelői egyeztetés a számlatükörről | a #1 tétel előfeltétele |
+
+<!-- null-drivers:start -->
+
+## Null driverek — amíg ezek futnak, nincs élesítés
+
+> Ezt a szakaszt a `php artisan ventpay:human-queue` írja. Kézzel ne szerkeszd.
+
+| Képesség | Aktív driver | Kapcsoló | Mi kell az élesítéshez |
+|---|---|---|---|
+| Fizetés | `null` | `PAYMENTS_LIVE` | Stripe adapter (M2) és éles kulcsok — #2 |
+| Számlázás | `null` | `INVOICING_LIVE` | Számlázz.hu Agent adapter (M3) és agent kulcs — #3 |
+| Árfolyam | `null` | `FX_LIVE` | MNB adapter (M3) és a hívási forma ellenőrzése — #5 |
+| E-mail | `null` | `VENTMAIL_ENABLED` | ventMail bekötése — a ventPay saját mailert nem épít |
+| Fájltárolás | `null` | `VENTVAULT_ENABLED` | ventVault bekötése — a PDF-archívum nyolc éves megőrzésű |
+
+<!-- null-drivers:end -->

@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 — Alap
-**Aktuális packet:** M0.5 — Ledger csontváz (`feat/m0-ledger`, PR)
+**Aktuális packet:** M0.6 — Null driverek, konfiguráció, CI kapuk (`feat/m0-null-drivers`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,28 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M0.6 packet állapota
+
+Ág: `feat/m0-null-drivers`
+
+- [x] Null implementáció mind az öt külső kontraktusra, a `Domain/Contracts` mögé
+- [x] `NullGateway`: determinisztikus, az azonosító az idempotencia-kulcsból, nincs hálózat
+- [x] a Null gateway **soha nem hitelesít** webhookot — nincs aláírás-sémája
+- [x] `NullInvoicer`: `NULL-INV-0001`, `isFiscal: false`, PDF fixture-ből, nincs NAV-hívás
+- [x] `NullFxProvider`: fix tábla, sztring árfolyam (nem float), determinisztikus quote_date
+- [x] `NullMailer`: log `TODO: ventMail` előtaggal, címzett nélkül, felvevővel
+- [x] `NullFileStore`: lokális disk `ventvault-pending/` prefixen, útvonal-kitörés nélkül
+- [x] gyárak: éles driver kapcsoló nélkül `LiveDriverDisabled`, kapcsolóval „még nincs adapter"
+- [x] hat éles kapcsoló, mind hamis, mind boolean; kódból billenteni szerződéses teszt tiltja
+- [x] `ventpay:human-queue` generátor, idempotens, `--check` a CI-ban
+- [x] a teljes tesztkészlet nulla hitelesítő adattal zöld (külön CI job)
+- [x] a Null azonosítók **tenant-scope-oltak** — egy idempotencia-kulcs csak tenanton belül egyedi
+- [x] a fájltár hangosan bukik írási és olvasási hibán (a `local` disk `throw => false`)
+- [x] modulonkénti fedettségi kapu (`scripts/coverage-gate.php`): a pénzt számoló modulok 95%
+- [x] `venture-reviewer` (2 blokkoló) és `venture-security` (2 blokkoló) — mind javítva
+
+Tesztek: 669.
 
 ## M0.5 packet állapota
 

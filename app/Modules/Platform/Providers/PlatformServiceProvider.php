@@ -6,21 +6,27 @@ namespace App\Modules\Platform\Providers;
 
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Contracts\FileStore;
 use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
+use App\Modules\Platform\Domain\Contracts\Mailer;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Rounding;
 use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditLog;
 use App\Modules\Platform\Infrastructure\Idempotency\DatabaseIdempotencyStore;
+use App\Modules\Platform\Infrastructure\Mail\MailerFactory;
 use App\Modules\Platform\Infrastructure\Money\DatabaseCurrencies;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutbox;
+use App\Modules\Platform\Infrastructure\Storage\FileStoreFactory;
 use App\Modules\Platform\Infrastructure\Tenancy\PostgresTenantContext;
 use App\Modules\Platform\Infrastructure\Tracing\ContextTrace;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use RuntimeException;
 
@@ -29,6 +35,9 @@ use RuntimeException;
  */
 final class PlatformServiceProvider extends ModuleServiceProvider
 {
+    /** @see warnAboutNullDriversInProduction() — once per process, not per request. */
+    private static bool $warnedAboutNullDrivers = false;
+
     /**
      * @return array<class-string, class-string>
      */
@@ -44,6 +53,55 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         ];
     }
 
+    public function register(): void
+    {
+        parent::register();
+
+        // ventMail and ventVault own these capabilities, and both resolve
+        // through a factory rather than a fixed binding: a switch nothing
+        // reads is not a switch, and the day an adapter exists its live gate
+        // has to already be in the path.
+        $this->app->scoped(
+            Mailer::class,
+            fn ($app): Mailer => $app->make(MailerFactory::class)->make()
+        );
+
+        $this->app->scoped(
+            FileStore::class,
+            fn ($app): FileStore => $app->make(FileStoreFactory::class)->make()
+        );
+    }
+
+    /**
+     * A Null driver in production is not a configuration nuance: every
+     * payment "succeeds" without money moving, every invoice gets a
+     * placeholder number, and entitlements stay open. The switches guard the
+     * live direction; nothing guards this one, so at least it says so.
+     *
+     * Once per process, not once per request. A critical line that arrives a
+     * few thousand times a minute gets filtered within a fortnight, and then
+     * the critical lines that matter are filtered with it.
+     */
+    public function warnAboutNullDriversInProduction(): void
+    {
+        if (self::$warnedAboutNullDrivers || ! $this->app->environment('production')) {
+            return;
+        }
+
+        self::$warnedAboutNullDrivers = true;
+
+        $null = array_keys(array_filter([
+            'payments' => Config::get('ventpay.payments.driver') === 'null',
+            'invoicing' => Config::get('ventpay.invoicing.driver') === 'null',
+            'fx' => Config::get('ventpay.fx.provider') === 'null',
+        ]));
+
+        if ($null !== []) {
+            Log::critical('ventPay is running with null drivers in production: '.implode(', ', $null).
+                '. No money moves and no fiscal document is issued.');
+        }
+    }
+
     public function boot(): void
     {
         parent::boot();
@@ -51,6 +109,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         $this->refuseDatabaseSessions();
         $this->releaseTenantBetweenJobs();
         $this->assertSupportedRounding();
+        $this->warnAboutNullDriversInProduction();
     }
 
     /**

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Providers;
 
+use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Providers\ModuleServiceProvider;
 
 /**
@@ -11,11 +13,16 @@ use App\Providers\ModuleServiceProvider;
  */
 final class PaymentsServiceProvider extends ModuleServiceProvider
 {
-    /**
-     * @return array<class-string, class-string>
-     */
-    public function contractBindings(): array
+    public function register(): void
     {
-        return [];
+        parent::register();
+
+        // Through the factory, never directly: which adapter answers is a
+        // configuration question with a human gate in front of it, and a
+        // direct binding would route around that gate.
+        $this->app->scoped(
+            PaymentGateway::class,
+            fn ($app): PaymentGateway => $app->make(GatewayFactory::class)->make()
+        );
     }
 }

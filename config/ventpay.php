@@ -53,6 +53,35 @@ return [
         'roles' => ['owner', 'admin', 'finance', 'support', 'readonly'],
     ],
 
+    /*
+     * Which adapter answers for each external capability. 'null' everywhere by
+     * default: the system builds, boots and runs its whole test suite with
+     * zero credentials (vezérelv 2.9). A non-null driver additionally needs
+     * its live switch, which is a human decision.
+     */
+    /*
+     * `?:` rather than an env() default: an empty PAYMENTS_DRIVER= line in a
+     * .env file reaches config as '', which is neither 'null' nor a driver —
+     * every payment request would then fail with a message about a switch.
+     */
+    'payments' => [
+        'driver' => env('PAYMENTS_DRIVER') ?: 'null',
+    ],
+
+    'invoicing' => [
+        'driver' => env('INVOICING_DRIVER') ?: 'null',
+    ],
+
+    'mail' => [
+        // ventMail's, when it is wired up. Until then the Null mailer logs.
+        'driver' => env('VENTPAY_MAIL_DRIVER') ?: 'null',
+    ],
+
+    'files' => [
+        // ventVault's, when it is wired up. Until then a local disk.
+        'driver' => env('VENTPAY_FILE_DRIVER') ?: 'null',
+    ],
+
     'money' => [
         'ledger_currency' => 'HUF',
         'rounding' => 'half_up',
@@ -67,7 +96,7 @@ return [
     ],
 
     'fx' => [
-        'provider' => env('FX_PROVIDER', 'null'),
+        'provider' => env('FX_PROVIDER') ?: 'null',
         'max_stale_days' => env('FX_MAX_STALE_DAYS', 3),
         'fallback_enabled_default' => false,
     ],

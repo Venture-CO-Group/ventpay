@@ -61,6 +61,7 @@ make install   # fejlesztői titkok generálása/pótlása a .env-be
 ```bash
 php artisan ventpay:prune-kernel              # lejárt idempotencia-kulcs + kiszállított outbox
 php artisan ventpay:refresh-ledger-balances   # a riportok egyenleg-snapshotja (15 percenként)
+php artisan ventpay:human-queue               # a Null driverek szakasza a HUMAN-QUEUE.md-ben
 ```
 
 Mindkettő **owner kapcsolaton** fut: az elsőnek `DELETE` kell olyan táblákon, amiken az
@@ -106,6 +107,37 @@ Identitás: **ventSSO**. A `sso_sub` az egyetlen identitás-hivatkozás, jelszó
 nincs a sémában. Amíg a ventSSO nincs bekötve, a token-ellenőrzés fejlesztői seam
 (`Dev*TokenVerifier`), ami **megtagadja a futást**, ha issuer van beállítva vagy éles a
 környezet — `TODO ventSSO`.
+
+## Külső szolgáltatók — Null driverek
+
+Mind az öt külső képesség mögött Null implementáció áll, és a rendszer **nulla
+hitelesítő adattal** felépül, elindul és lefuttatja a teljes tesztkészletet.
+
+| Képesség | Kontraktus | Null | Kapcsoló | Éles adapter |
+|---|---|---|---|---|
+| Fizetés | `Payments\Domain\Contracts\PaymentGateway` | `NullGateway` | `PAYMENTS_LIVE` | Stripe, M2 |
+| Számlázás | `Invoicing\Domain\Contracts\Invoicer` | `NullInvoicer` | `INVOICING_LIVE` | Számlázz.hu, M3 |
+| Árfolyam | `Fx\Domain\Contracts\FxProvider` | `NullFxProvider` | `FX_LIVE` | MNB, M3 |
+| E-mail | `Platform\Domain\Contracts\Mailer` | `NullMailer` | `VENTMAIL_ENABLED` | ventMail |
+| Fájl | `Platform\Domain\Contracts\FileStore` | `NullFileStore` | `VENTVAULT_ENABLED` | ventVault |
+
+Amit érdemes tudni róluk:
+
+- **A feloldás gyárakon megy** (`GatewayFactory`, `InvoicerFactory`, `FxProviderFactory`).
+  Nem-null drivert kapcsoló nélkül kérni `LiveDriverDisabled`. A kapcsolót kódból billenteni
+  tilos, és szerződéses teszt fogja meg.
+- **A Null driver unalmas, nem „majdnem éles".** Determinisztikus, az azonosítók az
+  idempotencia-kulcsból származnak, hálózatra nem megy. A `NullGateway` webhookot **soha nem
+  hitelesít** — aláírás-séma híján a „rendben" válasz azt tanítaná a rendszernek, hogy
+  aláíratlan payloadban megbízhat.
+- **A `NULL-INV-0001` nem fiskális sorszám**, és a válasz `isFiscal: false` mezője ki is mondja.
+  Fiskális sorszámot a szolgáltató ad, a ventPay soha.
+- **A HUMAN-QUEUE Null-driver szakaszát generátor írja** (`ventpay:human-queue`), a CI pedig
+  `--check`-kel őrzi, hogy naprakész maradjon. Sérült markerre a parancs leáll és nem ír:
+  egy árva marker különben a kézzel írt kapukat nyelné le.
+- **A `NullFileStore` nem ír felül némán.** Egy számla PDF-je nyolc évig őrzendő; a
+  felülírás külön `overwrite: true`. A `ventvault-pending/` a **lokális** diskre megy, ami
+  konténeres deployon efemer — amíg a ventVault nincs bekötve, perzisztens kötet kell alá.
 
 ## Felépítés
 

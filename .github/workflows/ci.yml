@@ -69,7 +69,13 @@ jobs:
       # and Metering (CLAUDE.md 8.) becomes enforceable once those modules carry
       # code — M0.5 and M3.
       - name: Pest
-        run: ./vendor/bin/pest --coverage --min=85
+        run: ./vendor/bin/pest --coverage --min=85 --coverage-clover=coverage.xml
+
+      # 85 percent globally is not the whole rule: the modules that compute
+      # money owe 95, and one number for the suite lets a well-covered kernel
+      # carry an untested billing path.
+      - name: Per-module coverage thresholds
+        run: php scripts/coverage-gate.php coverage.xml
 
   migrations:
     name: migrate and migrate:refresh on Postgres 17
@@ -168,6 +174,12 @@ jobs:
       # job's own database environment stays in charge.
       - name: Database role
         run: php artisan ventpay:provision-db
+
+      # Before the suite, not after: the tests exercise the generator, and a
+      # gate that runs behind them would be checking their work rather than
+      # the committed file.
+      - name: HUMAN-QUEUE is current
+        run: php artisan ventpay:human-queue --check
 
       - name: Pest
         run: ./vendor/bin/pest

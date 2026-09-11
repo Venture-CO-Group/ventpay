@@ -1,0 +1,137 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Payments\Infrastructure;
+
+use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
+use App\Modules\Payments\Domain\Gateway\GatewayEvent;
+use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
+use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
+use App\Modules\Payments\Domain\Gateway\PaymentIntentResult;
+use App\Modules\Payments\Domain\Gateway\PaymentIntentStatus;
+use App\Modules\Payments\Domain\Gateway\RefundRequest;
+use App\Modules\Payments\Domain\Gateway\RefundResult;
+use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
+use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
+use App\Modules\Payments\Domain\Gateway\WebhookVerification;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use InvalidArgumentException;
+use JsonException;
+
+/**
+ * The gateway that does nothing, predictably.
+ *
+ * Deliberately boring: everything succeeds, every reference is derived from
+ * the caller's own idempotency key, and no clock or random source is involved.
+ * A Null driver that simulates failures, delays or 3DS challenges would let a
+ * test pass against behaviour no real provider promises.
+ *
+ * The one thing it refuses is webhook verification. There is no signature
+ * scheme here, so saying "verified" would teach the system to trust an
+ * unsigned payload — which is the fourth prohibition.
+ */
+final class NullGateway implements PaymentGateway
+{
+    public function __construct(private readonly TenantContext $tenants) {}
+
+    public function capabilities(): GatewayCapabilities
+    {
+        // Enough to exercise the subscription path, and honestly missing the
+        // things a fake cannot do.
+        return new GatewayCapabilities(['recurring', 'mit', 'partial_refund', 'multi_currency']);
+    }
+
+    public function createSetupIntent(SetupIntentRequest $request): SetupIntentResult
+    {
+        return new SetupIntentResult(
+            reference: $this->reference('seti', $request->idempotencyKey),
+            status: PaymentIntentStatus::Succeeded,
+        );
+    }
+
+    public function createPaymentIntent(PaymentIntentRequest $request): PaymentIntentResult
+    {
+        return new PaymentIntentResult(
+            reference: $this->reference('pi', $request->idempotencyKey),
+            status: PaymentIntentStatus::Succeeded,
+            amount: $request->amount,
+        );
+    }
+
+    public function confirmOffSession(OffSessionRequest $request): PaymentIntentResult
+    {
+        return new PaymentIntentResult(
+            reference: $this->reference('pi', $request->idempotencyKey),
+            status: PaymentIntentStatus::Succeeded,
+            amount: $request->amount,
+        );
+    }
+
+    public function refund(RefundRequest $request): RefundResult
+    {
+        return new RefundResult(
+            reference: $this->reference('re', $request->idempotencyKey),
+            amount: $request->amount,
+            status: PaymentIntentStatus::Succeeded,
+        );
+    }
+
+    public function detachPaymentMethod(string $token): void
+    {
+        // Nothing is stored, so nothing is detached.
+    }
+
+    public function verifyWebhook(string $payload, array $headers): WebhookVerification
+    {
+        return WebhookVerification::rejected(
+            'The null gateway has no signature scheme, so no webhook can be verified against it.'
+        );
+    }
+
+    public function parseEvent(string $payload): GatewayEvent
+    {
+        try {
+            /** @var array<string, mixed> $decoded */
+            $decoded = json_decode($payload, true, 8, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            throw new InvalidArgumentException('The payload is not JSON.');
+        }
+
+        foreach (['id', 'type', 'object_reference', 'occurred_at'] as $field) {
+            if (! isset($decoded[$field]) || ! is_string($decoded[$field])) {
+                throw new InvalidArgumentException("The payload has no '{$field}'.");
+            }
+        }
+
+        return new GatewayEvent(
+            id: (string) $decoded['id'],
+            type: (string) $decoded['type'],
+            objectReference: (string) $decoded['object_reference'],
+            occurredAt: (string) $decoded['occurred_at'],
+        );
+    }
+
+    /**
+     * The same operation gets the same reference, because that is what an
+     * idempotency key is for — and a random one would let a broken retry path
+     * look correct in every test.
+     *
+     * Scoped by tenant, because an idempotency key is only unique within one:
+     * the store's unique index is (tenant_id, idempotency_key, endpoint), so
+     * two tenants may legitimately send the same key. Without the tenant in
+     * the digest they would get the same gateway reference, and a lookup by
+     * reference — which is exactly what webhook processing does — could cross
+     * the boundary.
+     *
+     * A gateway call outside a tenant context is a bug rather than an edge
+     * case, so the missing binding raises here instead of being papered over.
+     */
+    private function reference(string $kind, string $idempotencyKey): string
+    {
+        $digest = hash('sha256', $this->tenants->id().':'.$kind.':'.$idempotencyKey);
+
+        return 'null_'.$kind.'_'.substr($digest, 0, 24);
+    }
+}
