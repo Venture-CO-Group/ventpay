@@ -49,20 +49,35 @@ beforeEach(function () {
 
 /**
  * Egyszer fut le, közvetlenül az első `update "subscriptions"` előtt.
+ *
+ * A `beforeExecuting` hookról nem lehet leiratkozni, ezért a beavatkozás egy
+ * tesztenként nullázott jelzőn is múlik: ha a kapcsolat valaha teszteken át
+ * él, egy elszabadult hook egy idegen teszt első írásába nyúlna bele.
  */
 function race(callable $interference): void
 {
-    $fired = false;
+    $armed = new stdClass;
+    $armed->fired = false;
 
-    DB::beforeExecuting(function (string $query) use (&$fired, $interference): void {
-        if ($fired || ! str_contains($query, 'update "subscriptions"')) {
+    test()->raceArmed = $armed;
+
+    DB::beforeExecuting(function (string $query) use ($armed, $interference): void {
+        if ($armed->fired || ! str_contains($query, 'update "subscriptions"')) {
             return;
         }
 
-        $fired = true;
+        $armed->fired = true;
         $interference();
     });
 }
+
+afterEach(function () {
+    // A hook a kapcsolaton marad; a jelző elsütve marad, tehát többé nem
+    // avatkozik be.
+    if (isset($this->raceArmed)) {
+        $this->raceArmed->fired = true;
+    }
+});
 
 it('az elavult állapotra írás elbukik, nem írja felül a valóságot', function () {
     // A webhook-szál `active`-ként dönt, közben az admin lemondja. A régi kód
@@ -164,4 +179,30 @@ it('az elutasított lemondás nem vonja vissza az ütemezett váltást', functio
         ->toThrow(ConcurrentStateChange::class);
 
     expect(DB::table('subscription_schedules')->where('id', $scheduleId)->value('revoked_at'))->toBeNull();
+});
+
+it('a periódusvégi lemondás a döntés után sem csúszik át az újrahorgonyzáson', function () {
+    // A `cancel(immediately: false)` nem változtat állapotot, tehát a
+    // feltételes UPDATE state-feltétele önmagában átengedné: a határ
+    // elmozdulna, a lemondás pedig egy periódussal későbbre csúszna — két hét
+    // plusz jogosultság és egy periódus, amire nincs megállapodás.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
+
+    $customerId = app(Customers::class)->create('Trial Bt.')->id;
+    $trial = $this->subscriptions->create($customerId, $this->subscription->planVersionId, 'HUF', trialDays: 14);
+    $boundary = $trial->currentPeriodEnd;
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T09:00:01Z'));
+
+    race(function () use ($trial): void {
+        DB::table('subscriptions')->where('id', $trial->id)->update(['cancel_at_period_end' => true]);
+    });
+
+    // A sweep elemenként hibatűrő: a visszautasított írás egy kihagyott elem.
+    expect($this->subscriptions->endExpiredTrials())->toBe(0);
+
+    expect($this->subscriptions->find($trial->id)->currentPeriodEnd->toIso8601String())
+        ->toBe($boundary->toIso8601String());
+
+    Carbon::setTestNow();
 });

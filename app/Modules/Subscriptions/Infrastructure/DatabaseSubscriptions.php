@@ -160,11 +160,23 @@ final class DatabaseSubscriptions implements Subscriptions
         return $this->toRef($this->row($subscriptionId));
     }
 
+    public function transition(string $subscriptionId, SubscriptionState $to, string $reason): SubscriptionRef
+    {
+        return $this->applyTransition($subscriptionId, $to, $reason);
+    }
+
     /**
-     * @param  array<string, mixed>  $extraColumns  written in the same transaction as the state;
-     *                                              only the lifecycle's own columns are accepted
+     * A transition that may carry the columns belonging to the same decision.
+     *
+     * Private, and no longer behind a whitelist: a public parameter that
+     * accepts period columns is a second, unguarded way to move the billing
+     * period — one that skips every check advancePeriod() makes and leaves no
+     * audit row. The two legitimate callers are a cancellation and a trial
+     * ending, and both are in this class.
+     *
+     * @param  array<string, mixed>  $extraColumns
      */
-    public function transition(
+    private function applyTransition(
         string $subscriptionId,
         SubscriptionState $to,
         string $reason,
@@ -175,25 +187,15 @@ final class DatabaseSubscriptions implements Subscriptions
 
         $this->machine->assert($from, $to, $reason);
 
-        $unexpected = array_diff(array_keys($extraColumns), [
-            'canceled_at',
-            'trial_end',
-            // A trial ending re-anchors the billing period, and that has to
-            // happen in the same write as the state change.
-            'anchor_at',
-            'current_period_start',
-            'current_period_end',
-        ]);
+        $movesPeriod = array_intersect_key($extraColumns, [
+            'anchor_at' => true,
+            'current_period_start' => true,
+            'current_period_end' => true,
+        ]) !== [];
 
-        if ($unexpected !== []) {
-            // An open door into the row would let a caller write anything
-            // under cover of a state change — including the period boundary.
-            throw new InvalidArgumentException(
-                'A transition may only carry lifecycle columns, not '.implode(', ', $unexpected).'.'
-            );
-        }
-
-        $this->database->connection()->transaction(function () use ($subscriptionId, $from, $to, $reason, $extraColumns): void {
+        $this->database->connection()->transaction(function () use (
+            $subscriptionId, $from, $to, $reason, $extraColumns, $movesPeriod
+        ): void {
             $changes = $extraColumns + ['state' => $to->value, 'updated_at' => Date::now()];
 
             if ($to->isTerminal()) {
@@ -205,10 +207,20 @@ final class DatabaseSubscriptions implements Subscriptions
             // that happened in between — a terminal state left behind, and a
             // cancelled customer entitled again. The database trigger would
             // not notice: the event row exists, it is just no longer true.
-            $moved = $this->table('subscriptions')
+            $write = $this->table('subscriptions')
                 ->where('id', $subscriptionId)
-                ->where('state', $from->value)
-                ->update($changes);
+                ->where('state', $from->value);
+
+            if ($movesPeriod) {
+                // A cancellation at period end changes no state, so restating
+                // the state would let one arriving between the read and the
+                // write slip through — and the boundary it was made against
+                // would move out from under it. Every condition the decision
+                // depended on, restated here.
+                $write->where('cancel_at_period_end', false);
+            }
+
+            $moved = $write->update($changes);
 
             if ($moved === 0) {
                 throw new ConcurrentStateChange($subscriptionId, $from);
@@ -222,6 +234,25 @@ final class DatabaseSubscriptions implements Subscriptions
                 'to' => $to->value,
                 'reason' => $reason,
             ]));
+
+            if ($movesPeriod) {
+                // The event says the trial ended; it does not say where the
+                // billing day went. "Why is my renewal on the 15th" has to be
+                // answerable six months later, and advancePeriod — a smaller
+                // change — already records exactly this.
+                $this->audit->record(
+                    action: 'subscription.reanchored',
+                    resourceType: 'subscription',
+                    resourceId: $subscriptionId,
+                    actor: $this->actors->actor(),
+                    changes: [
+                        'reason' => $reason,
+                        'anchor_at' => (string) ($extraColumns['anchor_at'] ?? ''),
+                        'current_period_start' => (string) ($extraColumns['current_period_start'] ?? ''),
+                        'current_period_end' => (string) ($extraColumns['current_period_end'] ?? ''),
+                    ],
+                );
+            }
 
             // The guard is deferred so the event and the state can be written
             // in either order; forcing it here means a violation surfaces at
@@ -365,7 +396,7 @@ final class DatabaseSubscriptions implements Subscriptions
             function () use ($subscriptionId, $reason): SubscriptionRef {
                 $this->revokePendingSchedules($subscriptionId);
 
-                return $this->transition($subscriptionId, SubscriptionState::Canceled, $reason, [
+                return $this->applyTransition($subscriptionId, SubscriptionState::Canceled, $reason, [
                     'canceled_at' => Date::now(),
                 ]);
             }
@@ -384,9 +415,20 @@ final class DatabaseSubscriptions implements Subscriptions
             return;
         }
 
-        $this->table('subscription_schedules')
+        // The predicates stay on the UPDATE. Reading the ids first and then
+        // writing by id alone would set revoked_at on a schedule applied in
+        // between — and the check constraint that forbids a row being both
+        // applied and revoked would fail the cancellation with a 500, exactly
+        // at the boundary where both fall due.
+        $revoked = $this->table('subscription_schedules')
             ->whereIn('id', $pending->all())
+            ->whereNull('applied_at')
+            ->whereNull('revoked_at')
             ->update(['revoked_at' => Date::now(), 'updated_at' => Date::now()]);
+
+        if ($revoked === 0) {
+            return;
+        }
 
         // "Who withdrew the customer's upgrade" is a question somebody will
         // ask, and a cancellation doing it silently is no better than a person
@@ -396,7 +438,7 @@ final class DatabaseSubscriptions implements Subscriptions
             resourceType: 'subscription',
             resourceId: $subscriptionId,
             actor: $this->actors->actor(),
-            changes: ['schedule_ids' => $pending->all(), 'cause' => 'cancellation'],
+            changes: ['schedules' => $revoked, 'cause' => 'cancellation'],
         );
     }
 
@@ -683,7 +725,7 @@ final class DatabaseSubscriptions implements Subscriptions
             return false;
         }
 
-        $this->transition($subscriptionId, $to, $reason, $extraColumns === null ? [] : $extraColumns($row));
+        $this->applyTransition($subscriptionId, $to, $reason, $extraColumns === null ? [] : $extraColumns($row));
 
         return true;
     }
