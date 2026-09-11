@@ -1,0 +1,206 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\PlanVersionPublished;
+use App\Modules\Catalog\Domain\Pricing\PricingModel;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+/**
+ * A grandfathering azon áll, hogy egy kiadott verzió sorai nem változnak. Ez
+ * nem alkalmazáslogikai ígéret: aki nyers SQL-lel vagy egy adatmigrációval
+ * átírná az árat, visszamenőleg írná át azt, amiben az ügyfél megállapodott.
+ */
+beforeEach(function () {
+    $this->context = app(TenantContext::class);
+    $this->catalogue = app(Catalogue::class);
+
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id);
+
+    $this->huf = new Currency('HUF', 0);
+    $this->eur = new Currency('EUR', 2);
+
+    $this->plan = $this->catalogue->createPlan(productKey: 'ventstudio', planKey: 'pro', name: 'Pro');
+});
+
+it('a kiadott verzió ársorát nem lehet átírni', function () {
+    $version = $this->catalogue->draftVersion($this->plan->id);
+    $this->catalogue->addPrice($version->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+    $this->catalogue->publish($version->id);
+
+    expect(fn () => DB::update('update prices set amount_minor = 1 where plan_version_id = ?', [$version->id]))
+        ->toThrow(QueryException::class);
+});
+
+it('a kiadott verzió árát törölni sem lehet', function () {
+    $version = $this->catalogue->draftVersion($this->plan->id);
+    $this->catalogue->addPrice($version->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+    $this->catalogue->publish($version->id);
+
+    expect(fn () => DB::delete('delete from prices where plan_version_id = ?', [$version->id]))
+        ->toThrow(QueryException::class);
+});
+
+it('kiadott verzióhoz új árat sem lehet fűzni', function () {
+    // Egy utólag hozzáadott deviza ugyanúgy megváltoztatja, mit jelent a
+    // verzió, mint egy átírt összeg.
+    $version = $this->catalogue->draftVersion($this->plan->id);
+    $this->catalogue->addPrice($version->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+    $this->catalogue->publish($version->id);
+
+    expect(fn () => $this->catalogue->addPrice(
+        $version->id, $this->eur, 'month', PricingModel::Flat, Money::of(2_900, $this->eur)
+    ))->toThrow(PlanVersionPublished::class);
+});
+
+it('a kiadott verziót nem lehet visszavonni piszkozatba', function () {
+    $version = $this->catalogue->draftVersion($this->plan->id);
+    $this->catalogue->addPrice($version->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+    $this->catalogue->publish($version->id);
+
+    expect(fn () => DB::update('update plan_versions set published_at = null where id = ?', [$version->id]))
+        ->toThrow(QueryException::class);
+});
+
+it('a piszkozat még szabadon alakítható', function () {
+    $version = $this->catalogue->draftVersion($this->plan->id);
+    $price = $this->catalogue->addPrice($version->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+
+    DB::update('update prices set amount_minor = 12900 where id = ?', [$price->id]);
+
+    expect((int) DB::table('prices')->where('id', $price->id)->value('amount_minor'))->toBe(12_900);
+});
+
+it('árat kiadatlan verzió nélkül nem lehet felvenni', function () {
+    expect(fn () => $this->catalogue->addPrice(
+        (string) Str::uuid(), $this->huf, 'month', PricingModel::Flat, Money::of(1, $this->huf)
+    ))->toThrow(InvalidArgumentException::class);
+});
+
+it('egy verzión egy deviza és egy periódus egyszer szerepel', function () {
+    $version = $this->catalogue->draftVersion($this->plan->id);
+    $this->catalogue->addPrice($version->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+
+    expect(fn () => $this->catalogue->addPrice(
+        $version->id, $this->huf, 'month', PricingModel::Flat, Money::of(9_900, $this->huf)
+    ))->toThrow(QueryException::class);
+});
+
+it('devizánként külön sor áll, nem átváltás', function () {
+    // A katalógus per-deviza árat tart (spec 7.4). Az EUR ár nem a HUF ár
+    // árfolyamon átszámolt mása.
+    $version = $this->catalogue->draftVersion($this->plan->id);
+    $this->catalogue->addPrice($version->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+    $this->catalogue->addPrice($version->id, $this->eur, 'month', PricingModel::Flat, Money::of(2_900, $this->eur));
+    $this->catalogue->publish($version->id);
+
+    expect($this->catalogue->priceFor($version->id, 'HUF', 'month')->amount->amountMinor)->toBe(11_900)
+        ->and($this->catalogue->priceFor($version->id, 'EUR', 'month')->amount->amountMinor)->toBe(2_900);
+});
+
+it('nem létező devizára nincs ár, és ezt kimondja', function () {
+    $version = $this->catalogue->draftVersion($this->plan->id);
+    $this->catalogue->addPrice($version->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+    $this->catalogue->publish($version->id);
+
+    expect(fn () => $this->catalogue->priceFor($version->id, 'USD', 'month'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('az új verzió a régit érintetlenül hagyja', function () {
+    $first = $this->catalogue->draftVersion($this->plan->id);
+    $this->catalogue->addPrice($first->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+    $this->catalogue->publish($first->id);
+
+    $second = $this->catalogue->draftVersion($this->plan->id);
+    $this->catalogue->addPrice($second->id, $this->huf, 'month', PricingModel::Flat, Money::of(14_900, $this->huf));
+    $this->catalogue->publish($second->id);
+
+    // Ez a grandfathering alapja: egy futó előfizetés a saját verzióazonosítóját
+    // őrzi, és azon a verzión ugyanaz az ár áll, mint a megkötés napján.
+    expect($this->catalogue->priceFor($first->id, 'HUF', 'month')->amount->amountMinor)->toBe(11_900)
+        ->and($this->catalogue->priceFor($second->id, 'HUF', 'month')->amount->amountMinor)->toBe(14_900)
+        ->and($second->version)->toBe($first->version + 1);
+});
+
+it('a plan aktuális verziója a legutóbb kiadott', function () {
+    $first = $this->catalogue->draftVersion($this->plan->id);
+    $this->catalogue->addPrice($first->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+    $this->catalogue->publish($first->id);
+
+    $draft = $this->catalogue->draftVersion($this->plan->id);
+
+    // A piszkozat nem aktuális verzió: amíg nincs kiadva, senki nem
+    // fizethet rajta.
+    expect($this->catalogue->currentVersion($this->plan->id)->id)->toBe($first->id)
+        ->and($draft->publishedAt)->toBeNull();
+});
+
+it('kiadatlan verzióra nem lehet árat lekérdezni', function () {
+    $draft = $this->catalogue->draftVersion($this->plan->id);
+    $this->catalogue->addPrice($draft->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+
+    expect(fn () => $this->catalogue->priceFor($draft->id, 'HUF', 'month'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('ár nélküli verziót nem lehet kiadni', function () {
+    // Egy ár nélküli kiadott verzióra elő lehetne fizetni, és a számlázási
+    // futás állna meg rajta.
+    $version = $this->catalogue->draftVersion($this->plan->id);
+
+    expect(fn () => $this->catalogue->publish($version->id))->toThrow(InvalidArgumentException::class);
+});
+
+it('a feature-ök a verzióhoz tartoznak, és ők adják az entitlement alapját', function () {
+    $version = $this->catalogue->draftVersion($this->plan->id);
+    $this->catalogue->addPrice($version->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+    $this->catalogue->setFeature($version->id, 'projects', 50);
+    $this->catalogue->setFeature($version->id, 'storage_gb', 100);
+    $this->catalogue->setFeature($version->id, 'ai_credits', null);
+    $this->catalogue->publish($version->id);
+
+    $features = $this->catalogue->featuresFor($version->id);
+
+    expect($features)->toHaveCount(3)
+        ->and($features['projects'])->toBe(50)
+        // A null a korlátlan, nem a nulla. Nulla kvótával a funkció nem
+        // használható, korlátlannal pedig szabadon — a kettő ellentét.
+        ->and($features['ai_credits'])->toBeNull();
+});
+
+it('a kiadott verzió feature-ét sem lehet átírni', function () {
+    $version = $this->catalogue->draftVersion($this->plan->id);
+    $this->catalogue->addPrice($version->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+    $this->catalogue->setFeature($version->id, 'projects', 50);
+    $this->catalogue->publish($version->id);
+
+    expect(fn () => DB::update('update plan_features set limit_value = 500 where plan_version_id = ?', [$version->id]))
+        ->toThrow(QueryException::class);
+});
+
+it('a katalógus tenantonként külön áll', function () {
+    $version = $this->catalogue->draftVersion($this->plan->id);
+    $this->catalogue->addPrice($version->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+    $this->catalogue->publish($version->id);
+
+    $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
+        'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
+    ]));
+
+    $this->context->bind($beta->id);
+
+    expect(fn () => $this->catalogue->priceFor($version->id, 'HUF', 'month'))
+        ->toThrow(InvalidArgumentException::class);
+});

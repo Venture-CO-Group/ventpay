@@ -1,0 +1,103 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Catalog\Domain\Pricing;
+
+use App\Modules\Platform\Domain\Money\Money;
+
+/**
+ * Turns a price and a quantity into an amount.
+ *
+ * The only place any of the six models is implemented. A second copy — a
+ * "preview" calculator, a reporting estimate — is how a quote and an invoice
+ * start disagreeing, and the customer is always shown the cheaper one first.
+ *
+ * Money throughout: integer minor units, no float, no intermediate rounding.
+ */
+final class PriceCalculator
+{
+    public function total(PriceDefinition $price, int $quantity): Money
+    {
+        if ($quantity < 0) {
+            throw UnpriceableQuantity::negative($quantity);
+        }
+
+        return match ($price->model) {
+            PricingModel::Flat => $this->amount($price),
+            PricingModel::PerUnit, PricingModel::Metered => $this->amount($price)->times($quantity),
+            PricingModel::Package => $this->packages($price, $quantity),
+            PricingModel::TieredGraduated => $this->graduated($price, $quantity),
+            PricingModel::TieredVolume => $this->volume($price, $quantity),
+        };
+    }
+
+    /**
+     * A started package is a whole package: half of one cannot be delivered,
+     * and rounding the count down would hand out the remainder for free.
+     */
+    private function packages(PriceDefinition $price, int $quantity): Money
+    {
+        $size = (int) $price->packageSize;
+
+        return $this->amount($price)->times(intdiv($quantity + $size - 1, $size));
+    }
+
+    /**
+     * Graduated: each tier prices only the units that fall inside it.
+     */
+    private function graduated(PriceDefinition $price, int $quantity): Money
+    {
+        $total = Money::zero($price->currency);
+        $remaining = $quantity;
+        $previous = 0;
+
+        foreach ($price->tiers as $tier) {
+            if ($remaining <= 0) {
+                break;
+            }
+
+            $capacity = $tier->isUnbounded() ? $remaining : $tier->upTo - $previous;
+            $inTier = min($remaining, $capacity);
+
+            $total = $total
+                ->plus(Money::of($tier->flatAmountMinor, $price->currency))
+                ->plus(Money::of($tier->unitAmountMinor, $price->currency)->times($inTier));
+
+            $remaining -= $inTier;
+            $previous = $tier->upTo ?? $previous;
+        }
+
+        if ($remaining > 0) {
+            throw UnpriceableQuantity::aboveTopTier($quantity, $previous);
+        }
+
+        return $total;
+    }
+
+    /**
+     * Volume: the whole quantity is priced at the rate of the tier it reaches.
+     */
+    private function volume(PriceDefinition $price, int $quantity): Money
+    {
+        foreach ($price->tiers as $tier) {
+            if ($tier->isUnbounded() || $quantity <= $tier->upTo) {
+                return Money::of($tier->flatAmountMinor, $price->currency)
+                    ->plus(Money::of($tier->unitAmountMinor, $price->currency)->times($quantity));
+            }
+        }
+
+        $top = 0;
+
+        foreach ($price->tiers as $tier) {
+            $top = max($top, $tier->upTo ?? $top);
+        }
+
+        throw UnpriceableQuantity::aboveTopTier($quantity, $top);
+    }
+
+    private function amount(PriceDefinition $price): Money
+    {
+        return $price->amount ?? Money::zero($price->currency);
+    }
+}

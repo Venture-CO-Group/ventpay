@@ -1,0 +1,99 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Catalog\Http\Controllers;
+
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
+use App\Modules\Catalog\Domain\Pricing\PricingModel;
+use App\Modules\Catalog\Domain\Pricing\Tier;
+use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Money\Money;
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+
+/**
+ * Prices arrive in minor units and leave in minor units.
+ *
+ * `"amount_minor": 11900` and never `"119.00"`: a decimal string on the wire
+ * is a float in the next language that parses it.
+ */
+final class PriceController
+{
+    public function __construct(
+        private readonly Catalogue $catalogue,
+        private readonly Currencies $currencies,
+        private readonly DatabaseManager $database,
+    ) {}
+
+    public function store(Request $request, string $version): JsonResponse
+    {
+        if (! $this->database->connection()->table('plan_versions')->where('id', $version)->exists()) {
+            abort(404);
+        }
+
+        $validated = $request->validate([
+            'currency' => ['required', 'string', 'size:3'],
+            'interval' => ['required', Rule::in(['day', 'week', 'month', 'year'])],
+            'interval_count' => ['sometimes', 'integer', 'min:1', 'max:365'],
+            'model' => ['required', Rule::enum(PricingModel::class)],
+            'amount_minor' => ['required_without:tiers', 'nullable', 'integer', 'min:0'],
+            'package_size' => ['sometimes', 'integer', 'min:1'],
+            'meter_key' => ['sometimes', 'string', 'max:64'],
+            'tiers' => ['required_if:model,tiered_graduated,tiered_volume', 'array', 'min:1'],
+            'tiers.*.up_to' => ['present', 'nullable', 'integer', 'min:1'],
+            'tiers.*.unit_amount_minor' => ['required', 'integer', 'min:0'],
+            'tiers.*.flat_amount_minor' => ['sometimes', 'integer', 'min:0'],
+        ]);
+
+        $currency = $this->currencies->get(strtoupper($validated['currency']));
+        $model = PricingModel::from($validated['model']);
+        $amount = isset($validated['amount_minor'])
+            ? Money::of((int) $validated['amount_minor'], $currency)
+            : null;
+
+        $definition = match (true) {
+            $model->isTiered() => PriceDefinition::tiered($model, $currency, array_map(
+                fn (array $tier): Tier => new Tier(
+                    upTo: $tier['up_to'] === null ? null : (int) $tier['up_to'],
+                    unitAmountMinor: (int) $tier['unit_amount_minor'],
+                    flatAmountMinor: (int) ($tier['flat_amount_minor'] ?? 0),
+                ),
+                $validated['tiers'],
+            )),
+            $model === PricingModel::Package => PriceDefinition::package(
+                $amount ?? Money::zero($currency),
+                (int) ($validated['package_size'] ?? 0),
+            ),
+            $model === PricingModel::Metered => PriceDefinition::metered(
+                $amount ?? Money::zero($currency),
+                (string) ($validated['meter_key'] ?? ''),
+            ),
+            $model === PricingModel::PerUnit => PriceDefinition::perUnit($amount ?? Money::zero($currency)),
+            default => PriceDefinition::flat($amount ?? Money::zero($currency)),
+        };
+
+        $price = $this->catalogue->addPrice(
+            planVersionId: $version,
+            currency: $currency,
+            interval: $validated['interval'],
+            model: $model,
+            amount: $amount,
+            definition: $definition,
+            intervalCount: (int) ($validated['interval_count'] ?? 1),
+        );
+
+        return response()->json(['data' => [
+            'id' => $price->id,
+            'plan_version_id' => $price->planVersionId,
+            'currency' => $price->currency,
+            'interval' => $price->interval,
+            'interval_count' => $price->intervalCount,
+            'model' => $model->value,
+            'amount' => $price->amount?->toArray(),
+        ]], 201);
+    }
+}

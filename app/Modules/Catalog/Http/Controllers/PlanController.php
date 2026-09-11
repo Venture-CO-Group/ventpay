@@ -1,0 +1,74 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Catalog\Http\Controllers;
+
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Support\Http\CursorPage;
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+/**
+ * Plans: the admin surface of the catalogue.
+ *
+ * Reads are cursor-paginated, never offset — a plan added while someone walks
+ * the list must not make a page repeat or skip.
+ */
+final class PlanController
+{
+    public function __construct(
+        private readonly Catalogue $catalogue,
+        private readonly DatabaseManager $database,
+    ) {}
+
+    public function index(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'limit' => ['sometimes', 'integer', 'min:1', 'max:'.CursorPage::MAX_LIMIT],
+            'cursor' => ['sometimes', 'string'],
+        ]);
+
+        $page = CursorPage::from(
+            $this->database->connection()->table('plans')->select(['id', 'product_id', 'key', 'name', 'active']),
+            cursor: $validated['cursor'] ?? null,
+            limit: (int) ($validated['limit'] ?? 50),
+            column: 'key',
+            tiebreak: 'id',
+        );
+
+        return response()->json([
+            'data' => $page->items->map(fn (object $plan): array => [
+                'id' => (string) $plan->id,
+                'product_id' => (string) $plan->product_id,
+                'key' => (string) $plan->key,
+                'name' => (string) $plan->name,
+                'active' => (bool) $plan->active,
+            ])->all(),
+            'meta' => ['next_cursor' => $page->nextCursor, 'limit' => $page->limit],
+        ]);
+    }
+
+    public function store(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'product_key' => ['required', 'string', 'max:64', 'regex:/^[a-z0-9_-]+$/'],
+            'plan_key' => ['required', 'string', 'max:64', 'regex:/^[a-z0-9_-]+$/'],
+            'name' => ['required', 'string', 'max:200'],
+        ]);
+
+        $plan = $this->catalogue->createPlan(
+            $validated['product_key'],
+            $validated['plan_key'],
+            $validated['name'],
+        );
+
+        return response()->json(['data' => [
+            'id' => $plan->id,
+            'product_id' => $plan->productId,
+            'key' => $plan->key,
+            'name' => $plan->name,
+        ]], 201);
+    }
+}

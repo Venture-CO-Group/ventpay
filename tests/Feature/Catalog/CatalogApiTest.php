@@ -1,0 +1,246 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+beforeEach(function () {
+    $this->context = app(TenantContext::class);
+
+    $this->alpha = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    $this->beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'UTC']);
+
+    foreach ([$this->alpha, $this->beta] as $tenant) {
+        $this->context->bind($tenant->id);
+        ServiceClient::create([
+            'client_id' => 'admin',
+            'name' => 'Admin console',
+            'scopes' => ['catalog.read', 'catalog.write'],
+        ]);
+    }
+
+    $this->context->forget();
+});
+
+/**
+ * A fejlesztői service token — a ventSSO bekötéséig ez a seam.
+ *
+ * @param  array<string, mixed>  $overrides
+ */
+function admin_token(string $tenantId, array $overrides = []): string
+{
+    return 'dev.'.base64_encode((string) json_encode(array_merge([
+        'aud' => 'ventpay',
+        'azp' => 'admin',
+        'tenant_id' => $tenantId,
+        'scope' => 'catalog.read catalog.write',
+    ], $overrides)));
+}
+
+/**
+ * @param  array<string, mixed>  $payload
+ */
+function post_catalog(string $uri, array $payload, string $tenantId, ?string $key = null): TestResponse
+{
+    return test()->withHeaders([
+        'Authorization' => 'Bearer '.admin_token($tenantId),
+        'Idempotency-Key' => $key ?? (string) Str::uuid(),
+    ])->postJson($uri, $payload);
+}
+
+it('planből verzió, árból kiadás — a katalógus végigvihető az API-n', function () {
+    $plan = post_catalog('/v1/catalog/plans', [
+        'product_key' => 'ventstudio',
+        'plan_key' => 'pro',
+        'name' => 'Pro',
+    ], $this->alpha->id);
+
+    $plan->assertCreated()->assertJsonPath('data.key', 'pro');
+
+    $planId = $plan->json('data.id');
+
+    $version = post_catalog("/v1/catalog/plans/{$planId}/versions", [], $this->alpha->id);
+    $version->assertCreated()->assertJsonPath('data.version', 1);
+
+    $versionId = $version->json('data.id');
+
+    post_catalog("/v1/catalog/plan-versions/{$versionId}/prices", [
+        'currency' => 'HUF',
+        'interval' => 'month',
+        'model' => 'flat',
+        'amount_minor' => 11_900,
+    ], $this->alpha->id)->assertCreated();
+
+    post_catalog("/v1/catalog/plan-versions/{$versionId}/features", [
+        'feature_key' => 'projects',
+        'limit' => 50,
+    ], $this->alpha->id)->assertOk();
+
+    post_catalog("/v1/catalog/plan-versions/{$versionId}/publish", [], $this->alpha->id)
+        ->assertOk()
+        ->assertJsonPath('data.published', true);
+});
+
+it('a pénz minor unitban megy át a dróton, soha nem tizedes sztringként', function () {
+    $planId = post_catalog('/v1/catalog/plans', [
+        'product_key' => 'ventstudio', 'plan_key' => 'pro', 'name' => 'Pro',
+    ], $this->alpha->id)->json('data.id');
+
+    $versionId = post_catalog("/v1/catalog/plans/{$planId}/versions", [], $this->alpha->id)->json('data.id');
+
+    $price = post_catalog("/v1/catalog/plan-versions/{$versionId}/prices", [
+        'currency' => 'HUF', 'interval' => 'month', 'model' => 'flat', 'amount_minor' => 11_900,
+    ], $this->alpha->id);
+
+    $price->assertCreated()
+        ->assertJsonPath('data.amount.amount_minor', 11_900)
+        ->assertJsonPath('data.amount.currency', 'HUF');
+
+    expect($price->json('data.amount'))->not->toHaveKey('amount')
+        ->and(json_encode($price->json('data.amount')))->not->toContain('119.00');
+});
+
+it('idempotencia-kulcs nélkül nem hoz létre semmit', function () {
+    $response = test()->withHeaders(['Authorization' => 'Bearer '.admin_token($this->alpha->id)])
+        ->postJson('/v1/catalog/plans', ['product_key' => 'p', 'plan_key' => 'k', 'name' => 'K']);
+
+    $response->assertStatus(400);
+
+    expect(DB::table('plans')->count())->toBe(0);
+});
+
+it('ugyanaz a kulcs ugyanazt a választ adja, nem második plant', function () {
+    $key = (string) Str::uuid();
+    $payload = ['product_key' => 'ventstudio', 'plan_key' => 'pro', 'name' => 'Pro'];
+
+    $first = post_catalog('/v1/catalog/plans', $payload, $this->alpha->id, $key);
+    $second = post_catalog('/v1/catalog/plans', $payload, $this->alpha->id, $key);
+
+    expect($second->json('data.id'))->toBe($first->json('data.id'));
+
+    $this->context->bind($this->alpha->id);
+    expect(DB::table('plans')->count())->toBe(1);
+});
+
+it('token nélkül nincs katalógus', function () {
+    expect(test()->postJson('/v1/catalog/plans', [])->status())->toBe(401);
+});
+
+it('másik tenant planjét nem látja — 404, nem 403', function () {
+    // A 403 megerősítené, hogy a plan létezik. Másik tenant erőforrása innen
+    // nézve nincs.
+    $planId = post_catalog('/v1/catalog/plans', [
+        'product_key' => 'ventstudio', 'plan_key' => 'pro', 'name' => 'Pro',
+    ], $this->alpha->id)->json('data.id');
+
+    post_catalog("/v1/catalog/plans/{$planId}/versions", [], $this->beta->id)->assertNotFound();
+});
+
+it('a hibát RFC 7807 alakban adja vissza', function () {
+    $response = post_catalog('/v1/catalog/plans', ['plan_key' => 'pro'], $this->alpha->id);
+
+    $response->assertStatus(422)
+        ->assertHeader('Content-Type', 'application/problem+json')
+        ->assertJsonStructure(['type', 'title', 'status', 'trace_id']);
+});
+
+it('a lista cursor-alapú, nem offset', function () {
+    foreach (['pro', 'team', 'enterprise'] as $key) {
+        post_catalog('/v1/catalog/plans', [
+            'product_key' => 'ventstudio', 'plan_key' => $key, 'name' => ucfirst($key),
+        ], $this->alpha->id);
+    }
+
+    $response = test()->withHeaders(['Authorization' => 'Bearer '.admin_token($this->alpha->id)])
+        ->getJson('/v1/catalog/plans?limit=2');
+
+    $response->assertOk()->assertJsonCount(2, 'data');
+
+    $cursor = $response->json('meta.next_cursor');
+
+    expect($cursor)->not->toBeNull();
+
+    $next = test()->withHeaders(['Authorization' => 'Bearer '.admin_token($this->alpha->id)])
+        ->getJson('/v1/catalog/plans?limit=2&cursor='.$cursor);
+
+    $next->assertOk()->assertJsonCount(1, 'data');
+
+    // Az oldalak nem fedik egymást.
+    $first = array_column($response->json('data'), 'id');
+    expect(array_column($next->json('data'), 'id'))->not->toContain($first[0]);
+});
+
+it('a kiadott verzióhoz az API sem enged árat adni', function () {
+    $planId = post_catalog('/v1/catalog/plans', [
+        'product_key' => 'ventstudio', 'plan_key' => 'pro', 'name' => 'Pro',
+    ], $this->alpha->id)->json('data.id');
+
+    $versionId = post_catalog("/v1/catalog/plans/{$planId}/versions", [], $this->alpha->id)->json('data.id');
+
+    post_catalog("/v1/catalog/plan-versions/{$versionId}/prices", [
+        'currency' => 'HUF', 'interval' => 'month', 'model' => 'flat', 'amount_minor' => 11_900,
+    ], $this->alpha->id)->assertCreated();
+
+    post_catalog("/v1/catalog/plan-versions/{$versionId}/publish", [], $this->alpha->id)->assertOk();
+
+    post_catalog("/v1/catalog/plan-versions/{$versionId}/prices", [
+        'currency' => 'EUR', 'interval' => 'month', 'model' => 'flat', 'amount_minor' => 2_900,
+    ], $this->alpha->id)->assertStatus(409);
+});
+
+it('a sávos árat a tábláival együtt veszi fel', function () {
+    $planId = post_catalog('/v1/catalog/plans', [
+        'product_key' => 'ventstudio', 'plan_key' => 'usage', 'name' => 'Usage',
+    ], $this->alpha->id)->json('data.id');
+
+    $versionId = post_catalog("/v1/catalog/plans/{$planId}/versions", [], $this->alpha->id)->json('data.id');
+
+    post_catalog("/v1/catalog/plan-versions/{$versionId}/prices", [
+        'currency' => 'HUF',
+        'interval' => 'month',
+        'model' => 'tiered_graduated',
+        'tiers' => [
+            ['up_to' => 10, 'unit_amount_minor' => 100],
+            ['up_to' => null, 'unit_amount_minor' => 50],
+        ],
+    ], $this->alpha->id)->assertCreated();
+
+    post_catalog("/v1/catalog/plan-versions/{$versionId}/publish", [], $this->alpha->id)->assertOk();
+
+    $show = test()->withHeaders(['Authorization' => 'Bearer '.admin_token($this->alpha->id)])
+        ->getJson("/v1/catalog/plan-versions/{$versionId}");
+
+    $show->assertOk()
+        ->assertJsonPath('data.prices.0.model', 'tiered_graduated')
+        ->assertJsonCount(2, 'data.prices.0.tiers');
+});
+
+it('a rossz árazási modellt nem engedi be', function () {
+    $planId = post_catalog('/v1/catalog/plans', [
+        'product_key' => 'ventstudio', 'plan_key' => 'pro', 'name' => 'Pro',
+    ], $this->alpha->id)->json('data.id');
+
+    $versionId = post_catalog("/v1/catalog/plans/{$planId}/versions", [], $this->alpha->id)->json('data.id');
+
+    post_catalog("/v1/catalog/plan-versions/{$versionId}/prices", [
+        'currency' => 'HUF', 'interval' => 'month', 'model' => 'kitalalt', 'amount_minor' => 100,
+    ], $this->alpha->id)->assertStatus(422);
+});
+
+it('a művelet auditsort hagy', function () {
+    post_catalog('/v1/catalog/plans', [
+        'product_key' => 'ventstudio', 'plan_key' => 'pro', 'name' => 'Pro',
+    ], $this->alpha->id);
+
+    $this->context->bind($this->alpha->id);
+
+    expect(DB::table('audit_logs')->where('resource_type', 'plan')->count())->toBe(1);
+});

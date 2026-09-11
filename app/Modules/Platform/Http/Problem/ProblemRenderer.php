@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Platform\Http\Problem;
 
 use App\Modules\Platform\Domain\Money\CurrencyMismatch;
+use App\Modules\Platform\Domain\Problem\Conflict;
+use App\Modules\Platform\Domain\Problem\Unprocessable;
 use App\Modules\Platform\Domain\Tenancy\TenantContextMissing;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -58,6 +60,20 @@ final class ProblemRenderer
                 'forbidden',
                 'Forbidden',
                 'This caller may not perform that operation.',
+            ),
+            // Marker interfaces, so the kernel stays ignorant of the modules
+            // while still answering their refusals properly.
+            $e instanceof Conflict => Problem::response(
+                409,
+                $e->problemType(),
+                'Conflict',
+                'The resource is not in a state that allows this operation.',
+            ),
+            $e instanceof Unprocessable => Problem::response(
+                422,
+                $e->problemType(),
+                'Cannot be processed',
+                $e->problemDetail(),
             ),
             $e instanceof TenantContextMissing => Problem::response(
                 400,

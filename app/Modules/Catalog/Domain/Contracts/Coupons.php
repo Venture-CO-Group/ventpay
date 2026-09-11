@@ -1,0 +1,49 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Catalog\Domain\Contracts;
+
+use App\Modules\Catalog\Domain\Coupons\CouponDuration;
+use App\Modules\Catalog\Domain\Coupons\CouponTerms;
+use App\Modules\Catalog\Domain\Coupons\GrantedDiscount;
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\Percentage;
+use DateTimeInterface;
+
+/**
+ * Coupons, and granting discounts from them.
+ *
+ * Redeeming is the only way a discount comes into being, and it freezes the
+ * coupon's terms into the grant (specifikáció 8.4).
+ */
+interface Coupons
+{
+    public function create(
+        string $code,
+        CouponDuration $duration,
+        ?Percentage $percentage = null,
+        ?Money $amount = null,
+        ?int $durationInPeriods = null,
+        ?DateTimeInterface $redeemBy = null,
+        ?int $maxRedemptions = null,
+        bool $stackable = false,
+        ?string $planId = null,
+    ): string;
+
+    public function deactivate(string $code): void;
+
+    public function redeem(
+        string $code,
+        string $subscriptionId,
+        ?string $planId = null,
+        ?string $currency = null,
+    ): GrantedDiscount;
+
+    /**
+     * The terms a subscription's live discounts were granted on.
+     *
+     * @return list<CouponTerms>
+     */
+    public function termsFor(string $subscriptionId): array;
+}

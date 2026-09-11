@@ -1,0 +1,121 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Catalog\Http\Controllers;
+
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+final class PlanVersionController
+{
+    public function __construct(
+        private readonly Catalogue $catalogue,
+        private readonly DatabaseManager $database,
+    ) {}
+
+    public function store(Request $request, string $plan): JsonResponse
+    {
+        // Another tenant's plan is not found, not forbidden: 403 would confirm
+        // that it exists.
+        $this->assertVisible('plans', $plan);
+
+        $version = $this->catalogue->draftVersion($plan);
+
+        return response()->json(['data' => [
+            'id' => $version->id,
+            'plan_id' => $version->planId,
+            'version' => $version->version,
+            'published' => false,
+        ]], 201);
+    }
+
+    public function show(string $version): JsonResponse
+    {
+        $this->assertVisible('plan_versions', $version);
+
+        $row = $this->database->connection()->table('plan_versions')->where('id', $version)->first();
+
+        $prices = $this->database->connection()->table('prices')
+            ->where('plan_version_id', $version)
+            ->orderBy('currency')
+            ->get()
+            ->map(function (object $price): array {
+                $tiers = $this->database->connection()->table('price_tiers')
+                    ->where('price_id', $price->id)
+                    ->orderBy('tier_order')
+                    ->get()
+                    ->map(fn (object $tier): array => [
+                        'up_to' => $tier->up_to === null ? null : (int) $tier->up_to,
+                        'unit_amount_minor' => (int) $tier->unit_amount_minor,
+                        'flat_amount_minor' => (int) $tier->flat_amount_minor,
+                    ])->all();
+
+                return [
+                    'id' => (string) $price->id,
+                    'currency' => (string) $price->currency,
+                    'interval' => (string) $price->billing_interval,
+                    'interval_count' => (int) $price->interval_count,
+                    'model' => (string) $price->model,
+                    'amount_minor' => $price->amount_minor === null ? null : (int) $price->amount_minor,
+                    'tiers' => $tiers,
+                ];
+            })->all();
+
+        return response()->json(['data' => [
+            'id' => (string) $row->id,
+            'plan_id' => (string) $row->plan_id,
+            'version' => (int) $row->version,
+            'published' => $row->published_at !== null,
+            'prices' => $prices,
+            'features' => $this->catalogue->featuresFor($version),
+        ]]);
+    }
+
+    public function setFeature(Request $request, string $version): JsonResponse
+    {
+        $this->assertVisible('plan_versions', $version);
+
+        $validated = $request->validate([
+            'feature_key' => ['required', 'string', 'max:64', 'regex:/^[a-z0-9_]+$/'],
+            // Null is unlimited; absent is not the same as null, so the field
+            // is required and nullable rather than optional.
+            'limit' => ['present', 'nullable', 'integer', 'min:0'],
+        ]);
+
+        $this->catalogue->setFeature($version, $validated['feature_key'], $validated['limit']);
+
+        return response()->json(['data' => [
+            'plan_version_id' => $version,
+            'features' => $this->catalogue->featuresFor($version),
+        ]]);
+    }
+
+    public function publish(string $version): JsonResponse
+    {
+        $this->assertVisible('plan_versions', $version);
+
+        $published = $this->catalogue->publish($version);
+
+        return response()->json(['data' => [
+            'id' => $published->id,
+            'plan_id' => $published->planId,
+            'version' => $published->version,
+            'published' => true,
+            'published_at' => $published->publishedAt,
+        ]]);
+    }
+
+    /**
+     * Row level security already hides other tenants' rows, so "not visible"
+     * and "does not exist" are the same query — and the same answer.
+     */
+    private function assertVisible(string $table, string $id): void
+    {
+        if (! $this->database->connection()->table($table)->where('id', $id)->exists()) {
+            abort(404);
+        }
+    }
+}

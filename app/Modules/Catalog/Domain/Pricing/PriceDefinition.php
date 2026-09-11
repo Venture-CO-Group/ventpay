@@ -1,0 +1,101 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Catalog\Domain\Pricing;
+
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
+use InvalidArgumentException;
+
+/**
+ * A price, as the catalogue holds it: one model, one currency, and whatever
+ * that model needs.
+ *
+ * Validated on construction, because a malformed tier table is cheap to catch
+ * here and expensive to find in a billing run.
+ */
+final readonly class PriceDefinition
+{
+    /**
+     * @param  list<Tier>  $tiers
+     */
+    private function __construct(
+        public PricingModel $model,
+        public Currency $currency,
+        public ?Money $amount = null,
+        public array $tiers = [],
+        public ?int $packageSize = null,
+        public ?string $meterKey = null,
+    ) {
+        if ($model->isTiered()) {
+            $this->assertTiersAreSane();
+        }
+    }
+
+    public static function flat(Money $amount): self
+    {
+        return new self(PricingModel::Flat, $amount->currency, $amount);
+    }
+
+    public static function perUnit(Money $unitAmount): self
+    {
+        return new self(PricingModel::PerUnit, $unitAmount->currency, $unitAmount);
+    }
+
+    /**
+     * @param  list<Tier>  $tiers
+     */
+    public static function tiered(PricingModel $model, Currency $currency, array $tiers): self
+    {
+        if (! $model->isTiered()) {
+            throw new InvalidArgumentException("'{$model->value}' is not a tiered model.");
+        }
+
+        return new self($model, $currency, tiers: $tiers);
+    }
+
+    public static function package(Money $packageAmount, int $packageSize): self
+    {
+        if ($packageSize <= 0) {
+            throw new InvalidArgumentException('A package has to contain at least one unit.');
+        }
+
+        return new self(PricingModel::Package, $packageAmount->currency, $packageAmount, packageSize: $packageSize);
+    }
+
+    public static function metered(Money $unitAmount, string $meterKey): self
+    {
+        if ($meterKey === '') {
+            throw new InvalidArgumentException('A metered price needs the meter it reads.');
+        }
+
+        return new self(PricingModel::Metered, $unitAmount->currency, $unitAmount, meterKey: $meterKey);
+    }
+
+    /**
+     * The tier table has to be ordered, gapless and closed at exactly one end.
+     * Every one of those is a wrong invoice if it slips through.
+     */
+    private function assertTiersAreSane(): void
+    {
+        if ($this->tiers === []) {
+            throw new InvalidArgumentException('A tiered price needs at least one tier.');
+        }
+
+        $previous = 0;
+        $last = count($this->tiers) - 1;
+
+        foreach ($this->tiers as $index => $tier) {
+            if ($tier->isUnbounded() && $index !== $last) {
+                throw new InvalidArgumentException('Only the last tier may be unbounded.');
+            }
+
+            if (! $tier->isUnbounded() && $tier->upTo <= $previous) {
+                throw new InvalidArgumentException('Tier boundaries have to increase.');
+            }
+
+            $previous = $tier->upTo ?? $previous;
+        }
+    }
+}
