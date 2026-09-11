@@ -596,6 +596,106 @@ final class DatabaseSubscriptions implements Subscriptions
         ));
     }
 
+    public function changeNow(
+        string $subscriptionId,
+        string $planVersionId,
+        string $reason,
+        int $quantity = 1,
+    ): SubscriptionRef {
+        $row = $this->row($subscriptionId);
+        $state = SubscriptionState::from((string) $row->state);
+
+        if ($state->isTerminal()) {
+            throw ForbiddenTransition::between($state, $state);
+        }
+
+        if ((string) $row->plan_version_id === $planVersionId) {
+            throw new InvalidArgumentException('That subscription is already on this plan version.');
+        }
+
+        if (! $this->catalogue->version($planVersionId)->isPublished()) {
+            throw new InvalidArgumentException(
+                "Plan version {$planVersionId} is not published, so nothing can move onto it."
+            );
+        }
+
+        $price = $this->catalogue->priceFor(
+            $planVersionId,
+            (string) $row->currency,
+            (string) $row->billing_interval,
+            (int) $row->interval_count,
+        );
+
+        $now = Date::now();
+
+        $this->database->connection()->transaction(function () use (
+            $subscriptionId, $planVersionId, $price, $quantity, $reason, $now, $row
+        ): void {
+            // Conditional on the version we decided from: two changes racing
+            // would otherwise both close the same phase and leave two open.
+            $moved = $this->table('subscriptions')
+                ->where('id', $subscriptionId)
+                ->where('plan_version_id', (string) $row->plan_version_id)
+                ->update(['plan_version_id' => $planVersionId, 'updated_at' => $now]);
+
+            if ($moved === 0) {
+                throw new ConcurrentStateChange($subscriptionId, SubscriptionState::from((string) $row->state));
+            }
+
+            $this->table('subscription_items')->where('subscription_id', $subscriptionId)->delete();
+
+            $this->table('subscription_items')->insert([
+                'id' => (string) Str::uuid(),
+                'tenant_id' => $this->tenants->id(),
+                'subscription_id' => $subscriptionId,
+                'price_id' => $price->id,
+                'quantity' => $quantity,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            // The phase boundary is what proration is computed from, on both
+            // the preview path and the billing run's.
+            $this->table('subscription_phases')
+                ->where('subscription_id', $subscriptionId)
+                ->whereNull('ended_at')
+                ->update(['ended_at' => $now, 'updated_at' => $now]);
+
+            $this->table('subscription_phases')->insert([
+                'id' => (string) Str::uuid(),
+                'tenant_id' => $this->tenants->id(),
+                'subscription_id' => $subscriptionId,
+                'plan_version_id' => $planVersionId,
+                'quantity' => $quantity,
+                'started_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            $this->outbox->record(new OutboxEvent('subscription.changed', [
+                'subscription_id' => $subscriptionId,
+                'change' => 'plan_version',
+                'plan_version_id' => $planVersionId,
+                'effective' => 'immediately',
+            ]));
+
+            $this->audit->record(
+                action: 'subscription.changed_now',
+                resourceType: 'subscription',
+                resourceId: $subscriptionId,
+                actor: $this->actors->actor(),
+                changes: [
+                    'from_plan_version_id' => (string) $row->plan_version_id,
+                    'to_plan_version_id' => $planVersionId,
+                    'reason' => $reason,
+                    'quantity' => $quantity,
+                ],
+            );
+        });
+
+        return $this->find($subscriptionId);
+    }
+
     public function scheduleChange(string $subscriptionId, string $planVersionId, int $quantity = 1): string
     {
         $row = $this->row($subscriptionId);

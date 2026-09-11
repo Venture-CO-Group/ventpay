@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 **kész** → M1 indul (Track A)
-**Aktuális packet:** M1.3 — Arányosítás és preview (`feat/m1-proration`)
+**Aktuális packet:** M1.4 — Számlázási futás (`feat/m1-billing-run`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,22 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M1.3 packet állapota
+
+Ág: `feat/m1-proration`
+
+- [x] félidei váltás → **két sor**: jóváírás a régire, terhelés az újra, soha nem nettó különbözet
+- [x] a jóváírás adópontja az eredeti ügyleté (a periódus kezdete), a terhelésé a váltás napja
+- [x] mindkét sor ugyanazt a `proration_date`-et hordozza
+- [x] oda-vissza váltva ugyanazon a napon a nettó hatás **bitre nulla** (1000 véletlen eset)
+- [x] napi arányosítás `Money::allocate`-tel: a részek összege maradék nélkül az egész
+- [x] naptári napok a tenant zónájában — az óraátállítás nem mozdítja a napi díjat
+- [x] a preview és a rögzített váltás **ugyanazt a kalkulátort** hívja, bitre azonos eredménnyel
+- [x] `POST /v1/subscriptions/{id}/preview` és `/change`, scope-kapuval és idempotenciával
+- [x] a preview semmit nem módosít (teszt bizonyítja)
+
+Tesztek: 958.
 
 ## M1.2 packet állapota
 

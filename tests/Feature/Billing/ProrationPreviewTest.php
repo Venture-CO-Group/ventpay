@@ -1,0 +1,186 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
+use App\Modules\Billing\Domain\Proration\ProrationLineKind;
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Pricing\PricingModel;
+use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+beforeEach(function () {
+    $this->context = app(TenantContext::class);
+    $this->catalogue = app(Catalogue::class);
+    $this->subscriptions = app(Subscriptions::class);
+    $this->planner = app(ProrationPlanner::class);
+
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id);
+
+    $this->huf = new Currency('HUF', 0);
+
+    $plan = $this->catalogue->createPlan('ventstudio', 'pro', 'Pro');
+
+    $pro = $this->catalogue->draftVersion($plan->id);
+    $this->catalogue->addPrice($pro->id, $this->huf, 'month', PricingModel::Flat, Money::of(31_000, $this->huf));
+    $this->catalogue->publish($pro->id);
+
+    $business = $this->catalogue->draftVersion($plan->id);
+    $this->catalogue->addPrice($business->id, $this->huf, 'month', PricingModel::Flat, Money::of(62_000, $this->huf));
+    $this->catalogue->publish($business->id);
+
+    $this->pro = $pro->id;
+    $this->business = $business->id;
+
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Kovács Bt.')->id;
+    $this->subscription = $this->subscriptions->create($customerId, $pro->id, 'HUF');
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'fizetve');
+});
+
+afterEach(fn () => Carbon::setTestNow());
+
+it('a preview két sort ad, jóváírást és terhelést', function () {
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    $preview = $this->planner->preview($this->subscription->id, $this->business);
+
+    expect($preview->lines)->toHaveCount(2)
+        ->and($preview->lines[0]->kind)->toBe(ProrationLineKind::Credit)
+        ->and($preview->lines[0]->amount->amountMinor)->toBe(-16_000)
+        ->and($preview->lines[1]->amount->amountMinor)->toBe(32_000)
+        ->and($preview->net()->amountMinor)->toBe(16_000);
+});
+
+it('a preview és a ténylegesen rögzített váltás bitre ugyanazt adja', function () {
+    // A packet tiltása: külön „preview" kalkulátort írni. Ez a teszt az, ami
+    // ezt észreveszi — ugyanaz a bemenet, ugyanaz a kód, bitre ugyanaz a
+    // válasz, azután is, hogy a váltás megtörtént.
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    $preview = $this->planner->preview($this->subscription->id, $this->business);
+
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+
+    $recorded = $this->planner->forRecordedChange($this->subscription->id);
+
+    expect(array_map(fn ($line) => [
+        $line->kind->value,
+        $line->amount->amountMinor,
+        $line->days,
+        $line->proratedAt->toIso8601String(),
+        $line->taxPointAt->toIso8601String(),
+    ], $recorded->lines))->toBe(array_map(fn ($line) => [
+        $line->kind->value,
+        $line->amount->amountMinor,
+        $line->days,
+        $line->proratedAt->toIso8601String(),
+        $line->taxPointAt->toIso8601String(),
+    ], $preview->lines));
+});
+
+it('a váltás azonnal hat, a periódushatár nem mozdul', function () {
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    $before = $this->subscriptions->find($this->subscription->id);
+    $after = $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+
+    expect($after->planVersionId)->toBe($this->business)
+        ->and($after->currentPeriodEnd->toIso8601String())->toBe($before->currentPeriodEnd->toIso8601String());
+});
+
+it('a váltás fázist zár és fázist nyit', function () {
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+
+    $phases = DB::table('subscription_phases')
+        ->where('subscription_id', $this->subscription->id)
+        ->orderBy('started_at')
+        ->get();
+
+    expect($phases)->toHaveCount(2)
+        ->and($phases[0]->plan_version_id)->toBe($this->pro)
+        ->and($phases[0]->ended_at)->not->toBeNull()
+        ->and($phases[1]->plan_version_id)->toBe($this->business);
+});
+
+it('az item is az új ár alá kerül', function () {
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+
+    $priceId = DB::table('subscription_items')
+        ->where('subscription_id', $this->subscription->id)
+        ->value('price_id');
+
+    expect(DB::table('prices')->where('id', $priceId)->value('plan_version_id'))->toBe($this->business);
+});
+
+it('a váltás eseményt tesz az outboxra és auditsort hagy', function () {
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+
+    expect(DB::table('outbox_events')->whereRaw("payload->>'change' = ?", ['plan_version'])->count())->toBe(1)
+        ->and(DB::table('audit_logs')->where('action', 'subscription.changed_now')->count())->toBe(1);
+});
+
+it('a nem publikált verzióra váltást elutasítja', function () {
+    $draft = $this->catalogue->draftVersion(
+        (string) DB::table('plan_versions')->where('id', $this->pro)->value('plan_id')
+    );
+
+    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $draft->id, reason: 'upgrade'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('ugyanarra a verzióra váltani nem váltás', function () {
+    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->pro, reason: 'ugyanaz'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a preview nem változtat semmit', function () {
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    $before = DB::table('subscription_phases')->count();
+
+    $this->planner->preview($this->subscription->id, $this->business);
+
+    expect(DB::table('subscription_phases')->count())->toBe($before)
+        ->and($this->subscriptions->find($this->subscription->id)->planVersionId)->toBe($this->pro);
+});
+
+it('a lemondott előfizetést nem lehet átváltani', function () {
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'vége');
+
+    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade'))
+        ->toThrow(RuntimeException::class);
+});
+
+it('a preview másik tenant előfizetésére nem válaszol', function () {
+    $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
+        'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
+    ]));
+
+    $this->context->bind($beta->id);
+
+    expect(fn () => $this->planner->preview($this->subscription->id, $this->business))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('váltás nélkül nincs mit arányosítani', function () {
+    expect($this->planner->forRecordedChange($this->subscription->id)->lines)->toBe([]);
+});

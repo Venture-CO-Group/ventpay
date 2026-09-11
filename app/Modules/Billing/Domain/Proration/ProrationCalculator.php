@@ -1,0 +1,108 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Billing\Domain\Proration;
+
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Subscriptions\Domain\Period;
+use Illuminate\Support\Carbon;
+use InvalidArgumentException;
+
+/**
+ * What a mid-period plan change costs (specifikáció 9.2).
+ *
+ * The one calculator. A preview that computed the same thing separately would
+ * agree until the day it did not, and the customer would have been shown the
+ * cheaper of the two.
+ *
+ * Two lines, never one. A net difference hides which plan the money belongs
+ * to, and the two sides carry different tax points — the credit reverses a
+ * transaction from the start of the period, the charge is happening today. A
+ * single netted line cannot be taxed correctly and cannot be reversed later.
+ *
+ * Calendar days in the tenant's timezone, because that is what the customer
+ * counts. Elapsed hours would make a March change cost differently from an
+ * April one for reasons nobody can explain at the counter.
+ */
+final class ProrationCalculator
+{
+    public function planChange(
+        Period $period,
+        Carbon $changeAt,
+        Money $oldAmount,
+        Money $newAmount,
+        string $timezone,
+        ?string $oldPlanVersionId = null,
+        ?string $newPlanVersionId = null,
+    ): ProrationResult {
+        if (! $oldAmount->currency->is($newAmount->currency)) {
+            throw new InvalidArgumentException('A plan change cannot cross currencies.');
+        }
+
+        if ($changeAt->lessThan($period->start) || $changeAt->greaterThan($period->end)) {
+            throw new InvalidArgumentException('The change has to happen inside the period being prorated.');
+        }
+
+        $total = $period->days($timezone);
+        $remaining = $this->remainingDays($period, $changeAt, $timezone);
+
+        if ($remaining === 0 || $total === 0) {
+            // Nothing left to prorate: the change takes effect with the next
+            // period, and that period is billed in full.
+            return new ProrationResult([], $oldAmount->currency);
+        }
+
+        $used = $total - $remaining;
+
+        return new ProrationResult([
+            new ProrationLine(
+                kind: ProrationLineKind::Credit,
+                // Negative, and the same split as the charge: allocate divides
+                // the whole amount into used and unused parts that add back to
+                // it exactly, so no rounding remainder is invented or lost.
+                amount: $this->share($oldAmount, $used, $remaining)->negate(),
+                days: $remaining,
+                proratedAt: $changeAt,
+                // The original transaction happened when the period began, so
+                // that is the day whose rate reverses it.
+                taxPointAt: $period->start,
+                planVersionId: $oldPlanVersionId,
+            ),
+            new ProrationLine(
+                kind: ProrationLineKind::Charge,
+                amount: $this->share($newAmount, $used, $remaining),
+                days: $remaining,
+                proratedAt: $changeAt,
+                taxPointAt: $changeAt,
+                planVersionId: $newPlanVersionId,
+            ),
+        ], $oldAmount->currency);
+    }
+
+    /**
+     * The unused part of an amount, split by days.
+     *
+     * Through allocate rather than a multiplication: the two parts of a
+     * largest-remainder allocation add back to the whole exactly, which is
+     * what makes an upgrade followed by an immediate downgrade come to zero
+     * instead of a forint one way or the other.
+     */
+    private function share(Money $amount, int $usedDays, int $remainingDays): Money
+    {
+        [, $unused] = $amount->allocate([$usedDays, $remainingDays]);
+
+        return $unused;
+    }
+
+    /**
+     * Calendar days from the change to the end of the period.
+     */
+    private function remainingDays(Period $period, Carbon $changeAt, string $timezone): int
+    {
+        $change = $changeAt->copy()->setTimezone($timezone)->startOfDay();
+        $end = $period->end->copy()->setTimezone($timezone)->startOfDay();
+
+        return max(0, (int) round($change->diffInDays($end)));
+    }
+}

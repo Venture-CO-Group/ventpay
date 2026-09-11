@@ -1,0 +1,30 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Billing\Domain\Contracts;
+
+use App\Modules\Billing\Domain\Proration\ProrationResult;
+
+/**
+ * What a mid-period change costs — before it happens, and after.
+ *
+ * Both questions go through this one object, because the specification's
+ * requirement is that the preview and the invoice cannot disagree. Two code
+ * paths agree until the day they do not, and the customer will have been shown
+ * whichever was cheaper.
+ */
+interface ProrationPlanner
+{
+    /**
+     * What changing to this plan version right now would cost.
+     */
+    public function preview(string $subscriptionId, string $planVersionId): ProrationResult;
+
+    /**
+     * The same figures for a change that has already been recorded — read
+     * back from the subscription's phases, which is what the billing run will
+     * do when it makes the document.
+     */
+    public function forRecordedChange(string $subscriptionId): ProrationResult;
+}

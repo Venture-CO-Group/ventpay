@@ -76,6 +76,20 @@ interface Subscriptions
     public function expireIncomplete(): int;
 
     /**
+     * Moves the subscription onto another plan version now, mid-period.
+     *
+     * The period boundary does not move: what the change costs is settled by
+     * proration (spec 9.2), and the billing run reads it off the phases this
+     * leaves behind.
+     */
+    public function changeNow(
+        string $subscriptionId,
+        string $planVersionId,
+        string $reason,
+        int $quantity = 1,
+    ): SubscriptionRef;
+
+    /**
      * Schedules a plan change for the next period boundary (spec 9.3).
      */
     public function scheduleChange(string $subscriptionId, string $planVersionId, int $quantity = 1): string;

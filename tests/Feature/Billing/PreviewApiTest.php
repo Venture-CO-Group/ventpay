@@ -1,0 +1,188 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Pricing\PricingModel;
+use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+beforeEach(function () {
+    $this->context = app(TenantContext::class);
+    $catalogue = app(Catalogue::class);
+    $this->subscriptions = app(Subscriptions::class);
+
+    $this->alpha = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    $this->beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'UTC']);
+
+    foreach ([$this->alpha, $this->beta] as $tenant) {
+        $this->context->bind($tenant->id);
+        ServiceClient::create([
+            'client_id' => 'admin',
+            'name' => 'Admin console',
+            'scopes' => ['subscriptions.read', 'subscriptions.write', 'catalog.read'],
+        ]);
+    }
+
+    $this->context->bind($this->alpha->id);
+
+    $huf = new Currency('HUF', 0);
+    $plan = $catalogue->createPlan('ventstudio', 'pro', 'Pro');
+
+    $pro = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice($pro->id, $huf, 'month', PricingModel::Flat, Money::of(31_000, $huf));
+    $catalogue->publish($pro->id);
+
+    $business = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice($business->id, $huf, 'month', PricingModel::Flat, Money::of(62_000, $huf));
+    $catalogue->publish($business->id);
+
+    $this->business = $business->id;
+
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Kovács Bt.')->id;
+    $this->subscription = $this->subscriptions->create($customerId, $pro->id, 'HUF');
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'fizetve');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+});
+
+afterEach(fn () => Carbon::setTestNow());
+
+function subscription_token(string $tenantId): string
+{
+    return 'dev.'.base64_encode((string) json_encode([
+        'aud' => 'ventpay',
+        'azp' => 'admin',
+        'tenant_id' => $tenantId,
+        'scope' => 'subscriptions.read subscriptions.write catalog.read',
+    ]));
+}
+
+it('a preview végpont a két sort adja vissza, minor unitban', function () {
+    $response = test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson("/v1/subscriptions/{$this->subscription->id}/preview", [
+        'plan_version_id' => $this->business,
+    ]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.lines.0.kind', 'proration_credit')
+        ->assertJsonPath('data.lines.0.amount.amount_minor', -16_000)
+        ->assertJsonPath('data.lines.1.kind', 'proration_debit')
+        ->assertJsonPath('data.lines.1.amount.amount_minor', 32_000)
+        ->assertJsonPath('data.net.amount_minor', 16_000)
+        ->assertJsonPath('data.net.currency', 'HUF');
+});
+
+it('a preview nem hoz létre és nem módosít semmit', function () {
+    $phases = DB::table('subscription_phases')->count();
+    $events = DB::table('subscription_events')->count();
+
+    test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson("/v1/subscriptions/{$this->subscription->id}/preview", [
+        'plan_version_id' => $this->business,
+    ])->assertOk();
+
+    // A kérés a végén elengedi a tenant-kötést, tehát innen minden lekérdezés
+    // nulla sort látna — az RLS pont ezt csinálja. Vissza kell kötni ahhoz,
+    // hogy a teszt egyáltalán lásson valamit.
+    $this->context->bind($this->alpha->id);
+
+    expect(DB::table('subscription_phases')->count())->toBe($phases)
+        ->and(DB::table('subscription_events')->count())->toBe($events);
+});
+
+it('a preview és a végrehajtott váltás ugyanazt az összeget adja', function () {
+    // A packet elfogadási kritériuma: a visszaadott összeg bitre egyezik
+    // azzal, amit később ténylegesen kiszámlázunk.
+    $preview = test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson("/v1/subscriptions/{$this->subscription->id}/preview", [
+        'plan_version_id' => $this->business,
+    ]);
+
+    $applied = test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
+        'plan_version_id' => $this->business,
+        'reason' => 'upgrade',
+    ]);
+
+    $applied->assertOk();
+
+    expect($applied->json('data.proration'))->toBe($preview->json('data'));
+});
+
+it('idempotencia-kulcs nélkül nem fut le a váltás', function () {
+    test()->withHeaders(['Authorization' => 'Bearer '.subscription_token($this->alpha->id)])
+        ->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
+            'plan_version_id' => $this->business,
+            'reason' => 'upgrade',
+        ])->assertStatus(400);
+});
+
+it('másik tenant előfizetésére 404', function () {
+    test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->beta->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson("/v1/subscriptions/{$this->subscription->id}/preview", [
+        'plan_version_id' => $this->business,
+    ])->assertNotFound();
+});
+
+it('írási jog nélkül nem lehet váltani, olvasni viszont lehet previewt', function () {
+    $readOnly = 'dev.'.base64_encode((string) json_encode([
+        'aud' => 'ventpay', 'azp' => 'admin', 'tenant_id' => $this->alpha->id,
+        'scope' => 'subscriptions.read',
+    ]));
+
+    test()->withHeaders(['Authorization' => 'Bearer '.$readOnly, 'Idempotency-Key' => (string) Str::uuid()])
+        ->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
+            'plan_version_id' => $this->business, 'reason' => 'upgrade',
+        ])->assertStatus(403);
+
+    test()->withHeaders(['Authorization' => 'Bearer '.$readOnly, 'Idempotency-Key' => (string) Str::uuid()])
+        ->postJson("/v1/subscriptions/{$this->subscription->id}/preview", [
+            'plan_version_id' => $this->business,
+        ])->assertOk();
+});
+
+it('ismeretlen plan verzióra 400-at ad, nem 500-at', function () {
+    test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson("/v1/subscriptions/{$this->subscription->id}/preview", [
+        'plan_version_id' => (string) Str::uuid(),
+    ])->assertStatus(400);
+});
+
+it('a válasz sosem tartalmaz tizedes összeget', function () {
+    $response = test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson("/v1/subscriptions/{$this->subscription->id}/preview", [
+        'plan_version_id' => $this->business,
+    ]);
+
+    expect(json_encode($response->json()))->not->toContain('.00')
+        ->and($response->json('data.lines.0.amount'))->toHaveKeys(['amount_minor', 'currency']);
+});
