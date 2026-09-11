@@ -60,6 +60,10 @@ interface Coupons
      * A `once` coupon stops here, a `repeating` one counts down, a `forever`
      * one is untouched. Without this every discount would apply for ever —
      * the duration would be a field nobody reads.
+     *
+     * The period is a parameter, and calling it twice for the same one does
+     * nothing the second time. A billing run is restartable by design, and a
+     * discount counted down twice takes a period the customer paid for.
      */
-    public function consumePeriod(string $subscriptionId): void;
+    public function consumePeriod(string $subscriptionId, DateTimeInterface $periodStart): void;
 }

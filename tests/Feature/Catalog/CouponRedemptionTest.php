@@ -12,6 +12,7 @@ use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\Percentage;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -28,6 +29,7 @@ beforeEach(function () {
 
     $this->huf = new Currency('HUF', 0);
     $this->subscriptionId = (string) Str::uuid();
+    $this->periodStart = Date::parse('2026-09-01T00:00:00+00:00');
 });
 
 it('a kupon kódja tenantonként egyedi', function () {
@@ -199,7 +201,7 @@ it('a once kupon a periódus zárása után nem jár tovább', function () {
 
     expect($this->coupons->termsFor($this->subscriptionId))->toHaveCount(1);
 
-    $this->coupons->consumePeriod($this->subscriptionId);
+    $this->coupons->consumePeriod($this->subscriptionId, $this->periodStart);
 
     expect($this->coupons->termsFor($this->subscriptionId))->toBe([]);
 });
@@ -214,10 +216,12 @@ it('a repeating kupon annyi periódust él, amennyit ígért', function () {
 
     $this->coupons->redeem('THREE', $this->subscriptionId);
 
-    // Három periódusra szól: az első a beváltásé, utána még kettő.
-    foreach ([2, 1, 0] as $remaining) {
+    // Három periódusra szól: az első a beváltásé, utána még kettő. Minden
+    // ciklus a saját periódusával — ugyanaz a periódus kétszer szándékosan
+    // nem fogyaszt.
+    foreach ([2, 1, 0] as $index => $remaining) {
         expect($this->coupons->grantsFor($this->subscriptionId)[0]->periodsRemaining)->toBe($remaining);
-        $this->coupons->consumePeriod($this->subscriptionId);
+        $this->coupons->consumePeriod($this->subscriptionId, $this->periodStart->copy()->addMonths($index));
     }
 
     expect($this->coupons->grantsFor($this->subscriptionId))->toBe([]);
@@ -227,8 +231,8 @@ it('a forever kupont a perióduszárás nem fogyasztja', function () {
     $this->coupons->create('FOREVER', percentage: Percentage::fromPercent(15), duration: CouponDuration::Forever);
     $this->coupons->redeem('FOREVER', $this->subscriptionId);
 
-    foreach (range(1, 5) as $ignored) {
-        $this->coupons->consumePeriod($this->subscriptionId);
+    foreach (range(1, 5) as $month) {
+        $this->coupons->consumePeriod($this->subscriptionId, $this->periodStart->copy()->addMonths($month));
     }
 
     expect($this->coupons->grantsFor($this->subscriptionId))->toHaveCount(1)
@@ -240,7 +244,7 @@ it('az elhasznált kedvezmény sora megmarad', function () {
     // készült.
     $this->coupons->create('ONCE', percentage: Percentage::fromPercent(20), duration: CouponDuration::Once);
     $this->coupons->redeem('ONCE', $this->subscriptionId);
-    $this->coupons->consumePeriod($this->subscriptionId);
+    $this->coupons->consumePeriod($this->subscriptionId, $this->periodStart);
 
     expect(DB::table('discounts')->where('subscription_id', $this->subscriptionId)->count())->toBe(1);
 });
@@ -284,4 +288,46 @@ it('a sikertelen beváltás nem használ el egy helyet a limitből', function ()
         ->toThrow(CouponNotApplicable::class);
 
     expect((int) DB::table('coupons')->where('code', 'LIMITED')->value('times_redeemed'))->toBe(1);
+});
+
+it('ugyanarra a periódusra kétszer futtatva egy periódus fogy', function () {
+    // A számlázási futás tervezetten újraindítható. Ha a fogyasztás a hívás
+    // tényéhez kötődne, egy megszakadt és újraindított futás elvenne egy
+    // periódust abból, amit az ügyfél megvásárolt — csendben, és a sorból
+    // utólag nem is lenne megállapítható.
+    $this->coupons->create(
+        'THREE',
+        percentage: Percentage::fromPercent(10),
+        duration: CouponDuration::Repeating,
+        durationInPeriods: 3,
+    );
+
+    $this->coupons->redeem('THREE', $this->subscriptionId);
+
+    $this->coupons->consumePeriod($this->subscriptionId, $this->periodStart);
+    $this->coupons->consumePeriod($this->subscriptionId, $this->periodStart);
+    $this->coupons->consumePeriod($this->subscriptionId, $this->periodStart);
+
+    expect($this->coupons->grantsFor($this->subscriptionId)[0]->periodsRemaining)->toBe(1);
+
+    // A következő periódus viszont fogyaszt.
+    $this->coupons->consumePeriod($this->subscriptionId, $this->periodStart->copy()->addMonth());
+
+    expect($this->coupons->grantsFor($this->subscriptionId)[0]->periodsRemaining)->toBe(0);
+});
+
+it('a megadott kedvezmény feltételeit a DB sem engedi átírni', function () {
+    // A befagyasztás eddig alkalmazásszintű volt: a `discounts` teljes UPDATE
+    // jogot kap, hogy a periódusszám mozoghasson, és ugyanazzal a joggal a
+    // százalék is átírható lett volna.
+    $this->coupons->create('WELCOME', percentage: Percentage::fromPercent(20), duration: CouponDuration::Forever);
+    $this->coupons->redeem('WELCOME', $this->subscriptionId);
+
+    expect(fn () => DB::transaction(fn () => DB::update(
+        'update discounts set percent_bp = 9000 where subscription_id = ?',
+        [$this->subscriptionId]
+    )))->toThrow(QueryException::class);
+
+    expect((int) DB::table('discounts')->where('subscription_id', $this->subscriptionId)->value('percent_bp'))
+        ->toBe(2_000);
 });

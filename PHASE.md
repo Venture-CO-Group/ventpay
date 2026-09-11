@@ -33,8 +33,13 @@
 - [x] halmozás alapból tilos; halmozásnál a sorrend rögzített (előbb összeg, aztán százalék)
 - [x] Admin API `/v1/catalog`: tenant-scoped, idempotens, auditált, cursor-lapozás, RFC 7807
 - [x] a domain-konfliktusok 409/422 választ adnak, nem 500-at (marker interfészek a Platformban)
+- [x] **scope-kapu** minden `/v1` végponton + szerződéses teszt, ami a hiányzó őrt megfogja
+- [x] az auditsor a hívó klienst nevezi meg, nem „system"-et (`CurrentActor`)
+- [x] a kedvezmény periódusai a **periódushoz** kötve fogynak — újrafuttatás nem vesz el egyet
+- [x] a kiadott verzió a `TRUNCATE`-et is elutasítja; a tulajdonos viszont le tud zárni egy tenantot
+- [x] `venture-reviewer` (5 blokkoló) és `venture-security` (2 blokkoló) — mind javítva
 
-Tesztek: 746.
+Tesztek: 788.
 
 ## M0 zárás — a DoD végigfuttatva
 

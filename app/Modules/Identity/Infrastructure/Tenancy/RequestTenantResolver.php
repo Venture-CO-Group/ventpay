@@ -22,8 +22,6 @@ final class RequestTenantResolver implements TenantResolver
 {
     public const SESSION_KEY = 'ventpay.tenant_id';
 
-    public const IDENTITY_ATTRIBUTE = 'ventpay.service_identity';
-
     public function __construct(
         private readonly ServiceTokenVerifier $serviceTokens,
         private readonly Container $container,
@@ -43,7 +41,7 @@ final class RequestTenantResolver implements TenantResolver
                 return null;
             }
 
-            $request->attributes->set(self::IDENTITY_ATTRIBUTE, $identity);
+            $request->attributes->set(TenantResolver::IDENTITY_ATTRIBUTE, $identity);
 
             return $identity->tenantId;
         }

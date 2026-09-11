@@ -300,3 +300,80 @@ it('a jogosulatlan hívó 403-at kap, nem 404-et', function () {
         ->assertStatus(403)
         ->assertHeader('Content-Type', 'application/problem+json');
 });
+
+it('az auditsor megmondja, melyik kliens tette', function () {
+    // Az audit tábla append-only és évekig áll: egy rosszul attribuált sor
+    // örökre rosszul attribuált. „Ki adta ki ezt a verziót, aminek az árát az
+    // ügyfél most vitatja" — erre a „system" nem válasz.
+    post_catalog('/v1/catalog/plans', [
+        'product_key' => 'ventstudio', 'plan_key' => 'pro', 'name' => 'Pro',
+    ], $this->alpha->id);
+
+    $this->context->bind($this->alpha->id);
+
+    $row = DB::table('audit_logs')->where('resource_type', 'plan')->first();
+
+    expect($row->actor_type)->toBe('service_client')
+        ->and($row->actor_id)->toBe('admin');
+});
+
+it('a katalógus minden írása auditsort hagy', function () {
+    $planId = post_catalog('/v1/catalog/plans', [
+        'product_key' => 'ventstudio', 'plan_key' => 'pro', 'name' => 'Pro',
+    ], $this->alpha->id)->json('data.id');
+
+    $versionId = post_catalog("/v1/catalog/plans/{$planId}/versions", [], $this->alpha->id)->json('data.id');
+
+    post_catalog("/v1/catalog/plan-versions/{$versionId}/prices", [
+        'currency' => 'HUF', 'interval' => 'month', 'model' => 'flat', 'amount_minor' => 11_900,
+    ], $this->alpha->id);
+
+    post_catalog("/v1/catalog/plan-versions/{$versionId}/features", [
+        'feature_key' => 'projects', 'limit' => 50,
+    ], $this->alpha->id);
+
+    post_catalog("/v1/catalog/plan-versions/{$versionId}/publish", [], $this->alpha->id);
+
+    $this->context->bind($this->alpha->id);
+
+    expect(DB::table('audit_logs')->orderBy('created_at')->pluck('action')->all())->toBe([
+        'plan.created',
+        'plan_version.drafted',
+        'price.added',
+        'plan_feature.set',
+        'plan_version.published',
+    ]);
+});
+
+it('másik tenant planjére kötött kupont nem lehet felvenni', function () {
+    // A validáció RLS alatt fut, tehát idegen plan azonosítója itt egyszerűen
+    // nem létezik — nem 500-as idegenkulcs-hiba, amiből a hívó megtudná,
+    // hogy máshol létezik.
+    $planId = post_catalog('/v1/catalog/plans', [
+        'product_key' => 'ventstudio', 'plan_key' => 'pro', 'name' => 'Pro',
+    ], $this->alpha->id)->json('data.id');
+
+    post_catalog('/v1/catalog/coupons', [
+        'code' => 'CROSS', 'duration' => 'once', 'percent_bp' => 1_000, 'plan_id' => $planId,
+    ], $this->beta->id)->assertStatus(422);
+});
+
+it('a hibás modell–mező párosítást elutasítja', function () {
+    // A per_unit sávokkal és összeg nélkül korábban átment, és nulla
+    // egységárú — azaz ingyenes — plant hozott létre, kiadás után
+    // javíthatatlanul.
+    $planId = post_catalog('/v1/catalog/plans', [
+        'product_key' => 'ventstudio', 'plan_key' => 'pro', 'name' => 'Pro',
+    ], $this->alpha->id)->json('data.id');
+
+    $versionId = post_catalog("/v1/catalog/plans/{$planId}/versions", [], $this->alpha->id)->json('data.id');
+
+    post_catalog("/v1/catalog/plan-versions/{$versionId}/prices", [
+        'currency' => 'HUF',
+        'interval' => 'month',
+        'model' => 'per_unit',
+        'tiers' => [['up_to' => null, 'unit_amount_minor' => 100]],
+    ], $this->alpha->id)->assertStatus(422);
+
+    expect(DB::table('prices')->count())->toBe(0);
+});

@@ -175,10 +175,23 @@ return new class extends Migration
         );
 
         $this->createImmutabilityTriggers();
+        $this->createTruncateGuards();
 
         foreach (['products', 'plans', 'plan_versions', 'prices', 'price_tiers', 'features', 'plan_features'] as $table) {
             TenantPolicy::apply($table);
         }
+
+        // The freeze lookup has to see every tenant's versions, and the owner
+        // is not exempt from FORCE ROW LEVEL SECURITY. SECURITY DEFINER alone
+        // only works while the owner happens to be a superuser — true in the
+        // development stack, usually false on a managed database, where the
+        // freeze would then quietly stop checking. Same pattern as
+        // ledger_snapshot_refresh.
+        DB::statement(
+            'create policy catalog_freeze_lookup on plan_versions
+             for select to current_user using (true)'
+        );
+
     }
 
     public function down(): void
@@ -191,7 +204,12 @@ return new class extends Migration
 
         DB::statement('drop function if exists ventpay_refuse_published_version_change()');
         DB::statement('drop function if exists ventpay_refuse_published_child_change()');
-        DB::statement('drop function if exists ventpay_assert_version_open(uuid)');
+
+        foreach (['plan_versions', 'prices', 'price_tiers', 'plan_features'] as $table) {
+            DB::statement("drop trigger if exists {$table}_no_truncate on {$table}");
+        }
+
+        DB::statement('drop function if exists ventpay_refuse_catalog_truncate()');
 
         Schema::dropIfExists('plan_features');
         Schema::dropIfExists('features');
@@ -200,6 +218,32 @@ return new class extends Migration
         Schema::dropIfExists('plan_versions');
         Schema::dropIfExists('plans');
         Schema::dropIfExists('products');
+    }
+
+    /**
+     * A row trigger never sees a TRUNCATE, and a data migration runs as the
+     * owner — which can truncate. Every published price would vanish from
+     * under its running subscriptions, and the freeze would not have fired
+     * once. The journal tables already carry this guard; the catalogue's
+     * docblock claimed it without having it.
+     */
+    private function createTruncateGuards(): void
+    {
+        DB::unprepared(<<<'SQL'
+            create or replace function ventpay_refuse_catalog_truncate() returns trigger as $ventpay$
+            begin
+              raise exception 'The catalogue is versioned: % cannot be truncated', tg_table_name
+                using errcode = 'insufficient_privilege';
+            end;
+            $ventpay$ language plpgsql;
+        SQL);
+
+        foreach (['plan_versions', 'prices', 'price_tiers', 'plan_features'] as $table) {
+            DB::statement(
+                "create trigger {$table}_no_truncate before truncate on {$table}
+                 for each statement execute function ventpay_refuse_catalog_truncate()"
+            );
+        }
     }
 
     /**
@@ -213,31 +257,21 @@ return new class extends Migration
     private function createImmutabilityTriggers(): void
     {
         DB::unprepared(<<<'SQL'
-            -- SECURITY DEFINER: this lookup must not run under row level
-            -- security. As the caller, a tenant that cannot see another
-            -- tenant's version gets no row, reads published_at as null, and
-            -- the freeze silently lets the write through.
-            create or replace function ventpay_assert_version_open(version_id uuid) returns void as $ventpay$
-            declare
-              published timestamptz;
-            begin
-              if version_id is null then
-                return;
-              end if;
-
-              select pv.published_at into published from plan_versions pv where pv.id = version_id;
-
-              if published is not null then
-                raise exception 'Plan version % is published and its rows cannot be changed', version_id
-                  using errcode = 'check_violation';
-              end if;
-            end;
-            $ventpay$ language plpgsql security definer set search_path = public, pg_temp;
-
             create or replace function ventpay_refuse_published_version_change() returns trigger as $ventpay$
             begin
               if tg_op = 'DELETE' then
-                if old.published_at is not null then
+                -- session_user, not current_user: inside a cascade from
+                -- tenants the referential action already runs as the owner,
+                -- so current_user would let everyone through.
+                --
+                -- The owner may delete a published version, because ending a
+                -- tenant has to be possible — an offboarding or an erasure
+                -- request cannot be blocked by the catalogue's own history.
+                -- The application role may not, which is the boundary that
+                -- matters: no request path can erase a version a running
+                -- subscription is priced on.
+                if old.published_at is not null
+                   and session_user <> (select pg_get_userbyid(relowner) from pg_class where oid = tg_relid) then
                   raise exception 'Plan version % is published and cannot be deleted', old.id
                     using errcode = 'check_violation';
                 end if;
@@ -257,10 +291,17 @@ return new class extends Migration
             end;
             $ventpay$ language plpgsql;
 
+            -- SECURITY DEFINER, and no separate helper: the lookups must not
+            -- run under row level security (a tenant that cannot see a version
+            -- would read published_at as null and the freeze would let the
+            -- write through), and a trigger function cannot be called directly
+            -- with an id, so it cannot become a "is this version published"
+            -- oracle the way a plain function would.
             create or replace function ventpay_refuse_published_child_change() returns trigger as $ventpay$
             declare
               old_version uuid;
               new_version uuid;
+              published timestamptz;
             begin
               -- Separate branches, not a CASE expression: plpgsql resolves every
               -- record field in an assignment, so `new.price_id` would be looked
@@ -268,6 +309,14 @@ return new class extends Migration
               if tg_op <> 'INSERT' then
                 if tg_table_name = 'price_tiers' then
                   select p.plan_version_id into old_version from prices p where p.id = old.price_id;
+
+                  -- Fail closed. This lookup runs as the caller, so a price
+                  -- the caller cannot see would come back as null — and a
+                  -- freeze whose default is "allow" is not a freeze.
+                  if old_version is null then
+                    raise exception 'The price % of this tier is not visible', old.price_id
+                      using errcode = 'check_violation';
+                  end if;
                 else
                   old_version := old.plan_version_id;
                 end if;
@@ -276,6 +325,11 @@ return new class extends Migration
               if tg_op <> 'DELETE' then
                 if tg_table_name = 'price_tiers' then
                   select p.plan_version_id into new_version from prices p where p.id = new.price_id;
+
+                  if new_version is null then
+                    raise exception 'The price % of this tier is not visible', new.price_id
+                      using errcode = 'check_violation';
+                  end if;
                 else
                   new_version := new.plan_version_id;
                 end if;
@@ -285,8 +339,23 @@ return new class extends Migration
               -- row be moved *out* from under a published version — the price
               -- would simply vanish from a version a running subscription is
               -- priced on, with no error at all.
-              perform ventpay_assert_version_open(old_version);
-              perform ventpay_assert_version_open(new_version);
+              if old_version is not null then
+                select pv.published_at into published from plan_versions pv where pv.id = old_version;
+
+                if published is not null then
+                  raise exception 'Plan version % is published and its rows cannot be changed', old_version
+                    using errcode = 'check_violation';
+                end if;
+              end if;
+
+              if new_version is not null then
+                select pv.published_at into published from plan_versions pv where pv.id = new_version;
+
+                if published is not null then
+                  raise exception 'Plan version % is published and its rows cannot be changed', new_version
+                    using errcode = 'check_violation';
+                end if;
+              end if;
 
               if tg_op = 'DELETE' then
                 return old;
@@ -294,7 +363,7 @@ return new class extends Migration
 
               return new;
             end;
-            $ventpay$ language plpgsql;
+            $ventpay$ language plpgsql security definer set search_path = public, pg_temp;
         SQL);
 
         DB::statement(

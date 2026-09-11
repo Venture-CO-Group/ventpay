@@ -29,12 +29,16 @@ final class CouponController
             'duration_in_periods' => ['required_if:duration,repeating', 'nullable', 'integer', 'min:1'],
             // Basis points on the wire too: 20 percent is 2000, never 0.2.
             'percent_bp' => ['required_without:amount_minor', 'nullable', 'integer', 'min:1', 'max:10000'],
-            'amount_minor' => ['required_without:percent_bp', 'nullable', 'integer', 'min:1'],
+            'amount_minor' => ['required_without:percent_bp', 'nullable', 'integer', 'min:1', 'max:1000000000000000'],
             'currency' => ['required_with:amount_minor', 'nullable', 'string', 'size:3'],
             'redeem_by' => ['sometimes', 'nullable', 'date'],
             'max_redemptions' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'stackable' => ['sometimes', 'boolean'],
-            'plan_id' => ['sometimes', 'nullable', 'uuid'],
+            // exists() runs under row level security, so another tenant's
+            // plan id fails validation rather than reaching a foreign key —
+            // where the difference between 201 and a constraint violation
+            // would have answered whether that plan exists.
+            'plan_id' => ['sometimes', 'nullable', 'uuid', Rule::exists('plans', 'id')],
         ]);
 
         $id = $this->coupons->create(

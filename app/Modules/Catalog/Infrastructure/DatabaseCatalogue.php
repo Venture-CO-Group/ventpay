@@ -7,20 +7,22 @@ namespace App\Modules\Catalog\Infrastructure;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\DuplicateCatalogEntry;
 use App\Modules\Catalog\Domain\PlanRef;
+use App\Modules\Catalog\Domain\PlanVersionNotPublishable;
 use App\Modules\Catalog\Domain\PlanVersionPublished;
 use App\Modules\Catalog\Domain\PlanVersionRef;
 use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Catalog\Domain\Pricing\Tier;
-use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -42,6 +44,7 @@ final class DatabaseCatalogue implements Catalogue
         private readonly TenantContext $tenants,
         private readonly Currencies $currencies,
         private readonly AuditLog $audit,
+        private readonly CurrentActor $actors,
     ) {}
 
     public function createPlan(string $productKey, string $planKey, string $name): PlanRef
@@ -86,7 +89,7 @@ final class DatabaseCatalogue implements Catalogue
             action: 'plan.created',
             resourceType: 'plan',
             resourceId: $planId,
-            actor: AuditActor::system(),
+            actor: $this->actors->actor(),
             changes: ['product_key' => $productKey, 'plan_key' => $planKey, 'name' => $name],
         );
 
@@ -103,20 +106,26 @@ final class DatabaseCatalogue implements Catalogue
         $id = (string) Str::uuid();
         $now = Date::now();
 
-        $this->table('plan_versions')->insert([
-            'id' => $id,
-            'tenant_id' => $this->tenants->id(),
-            'plan_id' => $planId,
-            'version' => $next,
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
+        try {
+            $this->table('plan_versions')->insert([
+                'id' => $id,
+                'tenant_id' => $this->tenants->id(),
+                'plan_id' => $planId,
+                'version' => $next,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            // Two drafts racing for the same number. A conflict, not a 500:
+            // the caller can simply ask again.
+            throw DuplicateCatalogEntry::planVersion($next);
+        }
 
         $this->audit->record(
             action: 'plan_version.drafted',
             resourceType: 'plan_version',
             resourceId: $id,
-            actor: AuditActor::system(),
+            actor: $this->actors->actor(),
             changes: ['plan_id' => $planId, 'version' => $next],
         );
 
@@ -188,7 +197,7 @@ final class DatabaseCatalogue implements Catalogue
                 action: 'price.added',
                 resourceType: 'price',
                 resourceId: $id,
-                actor: AuditActor::system(),
+                actor: $this->actors->actor(),
                 changes: [
                     'plan_version_id' => $planVersionId,
                     'currency' => $currency->code,
@@ -228,22 +237,37 @@ final class DatabaseCatalogue implements Catalogue
         // updateOrInsert on a draft: correcting a limit before publishing is
         // the most ordinary thing an editor does, and a unique violation
         // turned into a 500. The freeze still guards a published version.
-        $this->table('plan_features')->updateOrInsert(
-            ['plan_version_id' => $planVersionId, 'feature_id' => $featureId],
-            [
+        $existing = (string) $this->table('plan_features')
+            ->where('plan_version_id', $planVersionId)
+            ->where('feature_id', $featureId)
+            ->value('id');
+
+        if ($existing !== '') {
+            // Only what changed. updateOrInsert would have written the id and
+            // created_at from the insert branch on every edit, giving the row
+            // a new identity and lying about when it appeared — and the M4
+            // entitlements will reference these rows.
+            $this->table('plan_features')->where('id', $existing)->update([
+                'limit_value' => $limit,
+                'updated_at' => $now,
+            ]);
+        } else {
+            $this->table('plan_features')->insert([
                 'id' => (string) Str::uuid(),
                 'tenant_id' => $tenantId,
+                'plan_version_id' => $planVersionId,
+                'feature_id' => $featureId,
                 'limit_value' => $limit,
                 'created_at' => $now,
                 'updated_at' => $now,
-            ],
-        );
+            ]);
+        }
 
         $this->audit->record(
             action: 'plan_feature.set',
             resourceType: 'plan_version',
             resourceId: $planVersionId,
-            actor: AuditActor::system(),
+            actor: $this->actors->actor(),
             changes: ['feature_key' => $featureKey, 'limit' => $limit],
         );
     }
@@ -259,7 +283,7 @@ final class DatabaseCatalogue implements Catalogue
         if (! $this->table('prices')->where('plan_version_id', $planVersionId)->exists()) {
             // A published version with no price can be subscribed to, and the
             // billing run is where that would surface — long after the sale.
-            throw new InvalidArgumentException('A plan version needs at least one price before it is published.');
+            throw PlanVersionNotPublishable::withoutPrice($planVersionId);
         }
 
         $tierlessTiered = $this->table('prices')
@@ -273,7 +297,7 @@ final class DatabaseCatalogue implements Catalogue
         if ($tierlessTiered) {
             // Publishing freezes it, so a tiered price with no tiers would
             // fail every lookup for ever with no way to repair it.
-            throw new InvalidArgumentException('A tiered price needs its tiers before the version is published.');
+            throw PlanVersionNotPublishable::withoutTiers($planVersionId);
         }
 
         $now = Date::now();
@@ -288,7 +312,7 @@ final class DatabaseCatalogue implements Catalogue
             action: 'plan_version.published',
             resourceType: 'plan_version',
             resourceId: $planVersionId,
-            actor: AuditActor::system(),
+            actor: $this->actors->actor(),
             changes: ['plan_id' => (string) $version->plan_id, 'version' => (int) $version->version],
         );
 

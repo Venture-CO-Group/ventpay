@@ -154,6 +154,10 @@ return [
         // Per tenant, per minute. Generous enough for a catalogue import,
         // small enough that a retry loop cannot become an outage.
         'rate_limit_per_minute' => (int) env('VENTPAY_API_RATE_LIMIT', 300),
+        // Before authentication there is no tenant to charge, so this one is
+        // by address and deliberately tight: nothing legitimate needs many
+        // requests to fail authentication.
+        'unauthenticated_rate_limit_per_minute' => (int) env('VENTPAY_API_ANON_RATE_LIMIT', 60),
     ],
 
     'idempotency' => [

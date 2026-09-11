@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\PlanVersionNotPublishable;
 use App\Modules\Catalog\Domain\PlanVersionPublished;
 use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
@@ -159,10 +160,49 @@ it('kiadatlan verzióra nem lehet árat lekérdezni', function () {
 
 it('ár nélküli verziót nem lehet kiadni', function () {
     // Egy ár nélküli kiadott verzióra elő lehetne fizetni, és a számlázási
-    // futás állna meg rajta.
+    // futás állna meg rajta. Állapot-konfliktus, tehát 409 — a kérésben
+    // semmi nem volt hibás.
     $version = $this->catalogue->draftVersion($this->plan->id);
 
-    expect(fn () => $this->catalogue->publish($version->id))->toThrow(InvalidArgumentException::class);
+    expect(fn () => $this->catalogue->publish($version->id))->toThrow(PlanVersionNotPublishable::class);
+});
+
+it('sáv nélküli sávos árral sem adható ki', function () {
+    // A kiadás befagyaszt: egy sáv nélküli sávos ár onnantól minden
+    // lekérdezésnél hibázna, és javítani sem lehetne.
+    $version = $this->catalogue->draftVersion($this->plan->id);
+
+    DB::table('prices')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'plan_version_id' => $version->id,
+        'currency' => 'HUF',
+        'billing_interval' => 'month',
+        'interval_count' => 1,
+        'model' => 'tiered_graduated',
+        'amount_minor' => null,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    expect(fn () => $this->catalogue->publish($version->id))->toThrow(PlanVersionNotPublishable::class);
+});
+
+it('a feature javítása nem ad új azonosítót a sornak', function () {
+    // Az M4 entitlement ezekre a sorokra fog hivatkozni; egy szerkesztésnél
+    // cserélt azonosító csendes adatvesztés.
+    $version = $this->catalogue->draftVersion($this->plan->id);
+    $this->catalogue->setFeature($version->id, 'projects', 50);
+
+    $before = DB::table('plan_features')->where('plan_version_id', $version->id)->first();
+
+    $this->catalogue->setFeature($version->id, 'projects', 100);
+
+    $after = DB::table('plan_features')->where('plan_version_id', $version->id)->first();
+
+    expect($after->id)->toBe($before->id)
+        ->and($after->created_at)->toBe($before->created_at)
+        ->and((int) $after->limit_value)->toBe(100);
 });
 
 it('a feature-ök a verzióhoz tartoznak, és ők adják az entitlement alapját', function () {
@@ -275,7 +315,7 @@ it('másik tenant nem írhat ársort a mi kiadott verziónk alá', function () {
     expect(DB::table('prices')->where('plan_version_id', $version->id)->count())->toBe(1);
 });
 
-it('a sávot sem lehet másik ár alá mozgatni a kiadás után', function () {
+it('a kiadott ár sávjának összegét sem lehet átírni', function () {
     $version = $this->catalogue->draftVersion($this->plan->id);
     $tiered = $this->catalogue->addPrice(
         $version->id, $this->huf, 'month', PricingModel::TieredGraduated,
@@ -289,4 +329,31 @@ it('a sávot sem lehet másik ár alá mozgatni a kiadás után', function () {
 
     expect(fn () => DB::update('update price_tiers set unit_amount_minor = 1 where price_id = ?', [$tiered->id]))
         ->toThrow(QueryException::class);
+});
+
+it('a sávot nem lehet másik ár alá mozgatni', function () {
+    // A korábbi teszt neve ezt ígérte, a törzse viszont az összeget írta át.
+    // A mozgatás volt az első review blokkolója az árak szintjén, tehát a
+    // sávokon is bizonyítani kell.
+    $version = $this->catalogue->draftVersion($this->plan->id);
+    $first = $this->catalogue->addPrice(
+        $version->id, $this->huf, 'month', PricingModel::TieredGraduated,
+        definition: PriceDefinition::tiered(PricingModel::TieredGraduated, $this->huf, [
+            new Tier(upTo: null, unitAmountMinor: 100),
+        ]),
+    );
+    $second = $this->catalogue->addPrice(
+        $version->id, $this->eur, 'month', PricingModel::TieredGraduated,
+        definition: PriceDefinition::tiered(PricingModel::TieredGraduated, $this->eur, [
+            new Tier(upTo: null, unitAmountMinor: 10),
+        ]),
+    );
+    $this->catalogue->publish($version->id);
+
+    expect(fn () => DB::transaction(fn () => DB::update(
+        'update price_tiers set price_id = ? where price_id = ?',
+        [$second->id, $first->id]
+    )))->toThrow(QueryException::class);
+
+    expect(DB::table('price_tiers')->where('price_id', $first->id)->count())->toBe(1);
 });

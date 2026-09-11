@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Identity\Http\Middleware;
 
 use App\Modules\Identity\Domain\ServiceIdentity;
-use App\Modules\Identity\Infrastructure\Tenancy\RequestTenantResolver;
+use App\Modules\Platform\Domain\Audit\AuditActor;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\TenantResolver;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -25,60 +27,36 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final class RequireScope
 {
-    /**
-     * Which ventPay role satisfies which scope. Ordered from most to least
-     * authority; a role grants everything listed under it.
-     *
-     * @var array<string, list<string>>
-     */
-    private const ROLE_SCOPES = [
-        'owner' => ['catalog.read', 'catalog.write', 'billing.read', 'billing.write', 'subscriptions.read', 'subscriptions.write'],
-        'admin' => ['catalog.read', 'catalog.write', 'billing.read', 'billing.write', 'subscriptions.read', 'subscriptions.write'],
-        'finance' => ['catalog.read', 'billing.read', 'billing.write', 'subscriptions.read'],
-        'support' => ['catalog.read', 'billing.read', 'subscriptions.read'],
-        'readonly' => ['catalog.read', 'billing.read', 'subscriptions.read'],
-    ];
+    public function __construct(private readonly CurrentActor $actors) {}
 
     public function handle(Request $request, Closure $next, string $scope): Response
     {
-        $identity = $request->attributes->get(RequestTenantResolver::IDENTITY_ATTRIBUTE);
+        $identity = $request->attributes->get(TenantResolver::IDENTITY_ATTRIBUTE);
 
         if ($identity instanceof ServiceIdentity) {
             if (! $identity->allows($scope)) {
                 abort(403);
             }
 
-            return $next($request);
-        }
+            // Every write this request makes is signed with the client that
+            // made it. An audit row that says "system" for an admin action is
+            // a timestamp, not an audit — and it cannot be corrected later,
+            // because the table is append-only.
+            $this->actors->bind(AuditActor::serviceClient($identity->clientId));
 
-        if (! $this->sessionRoleAllows($request, $scope)) {
-            abort(403);
-        }
-
-        return $next($request);
-    }
-
-    /**
-     * A person's roles come from ventSSO and were recorded at sign-in.
-     */
-    private function sessionRoleAllows(Request $request, string $scope): bool
-    {
-        if (! $request->hasSession()) {
-            return false;
-        }
-
-        $roles = $request->session()->get(RequestTenantResolver::SESSION_KEY.'.roles', []);
-
-        if (! is_array($roles)) {
-            return false;
-        }
-
-        foreach ($roles as $role) {
-            if (is_string($role) && in_array($scope, self::ROLE_SCOPES[$role] ?? [], true)) {
-                return true;
+            try {
+                return $next($request);
+            } finally {
+                $this->actors->forget();
             }
         }
 
-        return false;
+        // No service identity means a person's session — and ventSSO is not
+        // wired up yet, so no roles are recorded at sign-in and nothing can
+        // satisfy a scope. Refusing is the honest answer; a role table
+        // consulted here would be code that never runs, and an assertion
+        // about it would be vacuously true. It arrives with the ventSSO
+        // integration (TODO ventSSO), together with its own tests.
+        abort(403);
     }
 }

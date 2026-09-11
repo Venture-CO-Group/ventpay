@@ -54,7 +54,10 @@ trait CommitsToDatabase
         // audit_logs, outbox_events and the journal — everything with a
         // tenant_id. The seeded reference tables (currencies, ledger_accounts)
         // have none and stay.
-        $owner->statement('truncate table tenants cascade');
+        // Delete rather than truncate: the catalogue tables refuse TRUNCATE
+        // on purpose (a published version's rows are not disposable), and a
+        // tenant delete cascades through products → plans → plan_versions.
+        $owner->table('tenants')->delete();
         $owner->statement('refresh materialized view ledger_balances_snapshot');
     }
 }

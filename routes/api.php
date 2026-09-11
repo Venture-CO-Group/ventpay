@@ -19,7 +19,10 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1')
     // Per tenant and per client, because an admin API with no ceiling is a
     // denial of service waiting for a broken retry loop (spec 18.2).
-    ->middleware(['tenant.scope', 'throttle:ventpay-api'])
+    // The unauthenticated ceiling comes first: ScopeTenant aborts with 401
+    // before anything after it runs, so a limiter behind it never sees a
+    // request with a bad token.
+    ->middleware(['throttle:ventpay-unauthenticated', 'tenant.scope', 'throttle:ventpay-api'])
     ->group(function (): void {
         Route::prefix('catalog')->group(function (): void {
             Route::middleware('scope:catalog.read')->group(function (): void {

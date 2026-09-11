@@ -194,3 +194,53 @@ it('a százalék nem lehet nulla vagy száz fölött', function () {
         ->and(fn () => CouponTerms::percent('OVER', Percentage::fromPercent(101), CouponDuration::Once))
         ->toThrow(InvalidArgumentException::class);
 });
+
+it('két százalékos kupon sorrendje nem a hívón múlik', function () {
+    // Ezek valódi számok: 1002-ből 5% és 25% egymás után 288 vagy 289,
+    // attól függően, melyik megy előbb. A sorok felosztása pedig akkor is
+    // eltér, ha a végösszeg történetesen egyezik — és a jóváírás meg a vita
+    // ezekből a sorokból megy.
+    $five = CouponTerms::percent('AAA5', Percentage::fromPercent(5), CouponDuration::Once)->stackable();
+    $twentyFive = CouponTerms::percent('BBB25', Percentage::fromPercent(25), CouponDuration::Once)->stackable();
+
+    $oneWay = $this->applier->apply(coupon_huf(1_002), [$five, $twentyFive]);
+    $otherWay = $this->applier->apply(coupon_huf(1_002), [$twentyFive, $five]);
+
+    expect($oneWay->discount->amountMinor)->toBe($otherWay->discount->amountMinor)
+        ->and(array_map(fn ($line) => [$line->code, $line->amount->amountMinor], $oneWay->lines))
+        ->toBe(array_map(fn ($line) => [$line->code, $line->amount->amountMinor], $otherWay->lines));
+});
+
+it('a halmozott kedvezmény összege független referenciával is stimmel', function () {
+    // A kétszeres kerekítés tudatos döntés (minden kedvezmény valós levonás
+    // valós összegből), de eddig nem volt rá teszt: az egyetlen halmozott
+    // példa pont osztható volt, tehát kerekítés nem is történt benne. Ez a
+    // referencia kívülről, bcmath-tal követi a szekvenciális alkalmazást.
+    mt_srand(20260915);
+
+    $round = function (string $exact): int {
+        return (int) bcadd($exact, bccomp($exact, '0', 4) >= 0 ? '0.5' : '-0.5', 0);
+    };
+
+    for ($i = 0; $i < 500; $i++) {
+        $minor = mt_rand(1, 1_000_000);
+        $amountOff = mt_rand(1, 1_000);
+        $percent = mt_rand(1, 90);
+
+        $afterAmount = max(0, $minor - $amountOff);
+        $percentCut = $round(bcdiv(bcmul((string) $afterAmount, (string) $percent, 4), '100', 4));
+
+        $result = $this->applier->apply(coupon_huf($minor), [
+            CouponTerms::amount('AAA', coupon_huf($amountOff), CouponDuration::Once)->stackable(),
+            CouponTerms::percent('BBB', Percentage::fromPercent($percent), CouponDuration::Once)->stackable(),
+        ]);
+
+        expect($result->total->amountMinor)->toBe($afterAmount - $percentCut)
+            ->and($result->discount->amountMinor)->toBe(min($minor, $amountOff) + $percentCut);
+    }
+});
+
+it('negatív részösszegre nem ad kedvezményt', function () {
+    expect(fn () => $this->applier->apply(coupon_huf(-1_000), [percent_coupon(20)]))
+        ->toThrow(InvalidArgumentException::class);
+});

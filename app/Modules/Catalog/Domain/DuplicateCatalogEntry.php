@@ -20,6 +20,11 @@ final class DuplicateCatalogEntry extends RuntimeException implements Conflict
         return new self("A plan with the key '{$key}' already exists for this product.");
     }
 
+    public static function planVersion(int $version): self
+    {
+        return new self("Version {$version} of this plan is already being drafted.");
+    }
+
     public static function coupon(string $code): self
     {
         return new self("A coupon with the code '{$code}' already exists.");

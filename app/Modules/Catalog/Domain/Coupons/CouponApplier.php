@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Catalog\Domain\Coupons;
 
 use App\Modules\Platform\Domain\Money\Money;
+use InvalidArgumentException;
 
 /**
  * Applies coupons to a subtotal.
@@ -16,9 +17,13 @@ use App\Modules\Platform\Domain\Money\Money;
  * set refuses the whole combination — a coupon that says it cannot be combined
  * means it, whichever order the caller passed them in.
  *
- * Amounts first, then percentages. The order shows up in the total: 1 000 off
- * 10 000 and then 20 percent is 2 800; the other way round it is 3 000. The
- * caller's ordering is ignored precisely so that it cannot decide the price.
+ * Amounts first, then percentages, and inside each group by code. The order
+ * shows up in the total: 1 000 off 10 000 and then 20 percent is 2 800; the
+ * other way round it is 3 000. Two percentages differ more quietly — 5 and 25
+ * percent off 1 002 is 288 or 289 depending which goes first — and the split
+ * between the discount lines differs even when the total does not, which is
+ * the number a credit note and a dispute are argued from. So the caller's
+ * ordering is ignored entirely, not merely partitioned.
  *
  * Each coupon applies to what is left after the ones before it, and each
  * rounds its own result. Two stacked percentages therefore round twice — the
@@ -35,6 +40,13 @@ final class CouponApplier
      */
     public function apply(Money $subtotal, array $coupons): AppliedDiscounts
     {
+        if ($subtotal->isNegative()) {
+            // A credit note is not a thing to discount: the amount coupon
+            // branch would hand back the whole negative remainder as a
+            // "discount" and zero the credit.
+            throw new InvalidArgumentException('A discount applies to a positive subtotal, not a credit.');
+        }
+
         if ($coupons === []) {
             return new AppliedDiscounts(Money::zero($subtotal->currency), $subtotal, []);
         }
@@ -72,6 +84,13 @@ final class CouponApplier
     {
         $amounts = array_values(array_filter($coupons, fn (CouponTerms $c): bool => ! $c->isPercentage()));
         $percentages = array_values(array_filter($coupons, fn (CouponTerms $c): bool => $c->isPercentage()));
+
+        // By code inside each group: partitioning alone left the order of two
+        // percentages — and therefore the price — in the caller's hands.
+        $byCode = fn (CouponTerms $a, CouponTerms $b): int => strcmp($a->code, $b->code);
+
+        usort($amounts, $byCode);
+        usort($percentages, $byCode);
 
         return [...$amounts, ...$percentages];
     }

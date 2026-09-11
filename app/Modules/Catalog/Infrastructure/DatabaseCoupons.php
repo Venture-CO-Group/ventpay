@@ -10,9 +10,9 @@ use App\Modules\Catalog\Domain\Coupons\CouponNotApplicable;
 use App\Modules\Catalog\Domain\Coupons\CouponTerms;
 use App\Modules\Catalog\Domain\Coupons\GrantedDiscount;
 use App\Modules\Catalog\Domain\DuplicateCatalogEntry;
-use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\Percentage;
@@ -38,6 +38,7 @@ final class DatabaseCoupons implements Coupons
         private readonly TenantContext $tenants,
         private readonly Currencies $currencies,
         private readonly AuditLog $audit,
+        private readonly CurrentActor $actors,
     ) {}
 
     public function create(
@@ -91,7 +92,7 @@ final class DatabaseCoupons implements Coupons
             action: 'coupon.created',
             resourceType: 'coupon',
             resourceId: $id,
-            actor: AuditActor::system(),
+            actor: $this->actors->actor(),
             changes: [
                 'code' => $code,
                 'percent_bp' => $terms->percentage?->basisPoints,
@@ -124,7 +125,7 @@ final class DatabaseCoupons implements Coupons
             action: 'coupon.deactivated',
             resourceType: 'coupon',
             resourceId: $couponId,
-            actor: AuditActor::system(),
+            actor: $this->actors->actor(),
             changes: ['code' => $code],
         );
     }
@@ -202,7 +203,7 @@ final class DatabaseCoupons implements Coupons
             action: 'discount.granted',
             resourceType: 'discount',
             resourceId: $id,
-            actor: AuditActor::system(),
+            actor: $this->actors->actor(),
             changes: ['code' => $code, 'subscription_id' => $subscriptionId],
         );
 
@@ -242,7 +243,7 @@ final class DatabaseCoupons implements Coupons
             ->all();
     }
 
-    public function consumePeriod(string $subscriptionId): void
+    public function consumePeriod(string $subscriptionId, DateTimeInterface $periodStart): void
     {
         $now = Date::now();
 
@@ -252,21 +253,22 @@ final class DatabaseCoupons implements Coupons
                 continue;
             }
 
-            if ($grant->periodsRemaining > 0) {
-                $this->table('discounts')->where('id', $grant->id)->update([
-                    'periods_remaining' => $grant->periodsRemaining - 1,
-                    'updated_at' => $now,
-                ]);
+            $columns = $grant->periodsRemaining > 0
+                ? ['periods_remaining' => $grant->periodsRemaining - 1]
+                // Zero meant "this period and no more", so the period that
+                // just closed was its last.
+                : ['ended_at' => $now];
 
-                continue;
-            }
-
-            // Zero meant "this period and no more", so the period that just
-            // closed was its last.
-            $this->table('discounts')->where('id', $grant->id)->update([
-                'ended_at' => $now,
-                'updated_at' => $now,
-            ]);
+            // The condition is the idempotency: a restarted billing run
+            // reaching the same period again matches nothing and changes
+            // nothing. Without it a retry would take a period of discount the
+            // customer paid for, silently and unreconstructably.
+            $this->table('discounts')
+                ->where('id', $grant->id)
+                ->where(function (Builder $query) use ($periodStart): void {
+                    $query->whereNull('consumed_through')->orWhere('consumed_through', '<', $periodStart);
+                })
+                ->update($columns + ['consumed_through' => $periodStart, 'updated_at' => $now]);
         }
     }
 

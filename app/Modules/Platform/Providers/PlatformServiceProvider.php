@@ -4,16 +4,20 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Providers;
 
+use App\Modules\Identity\Domain\ServiceIdentity;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\FileStore;
 use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
 use App\Modules\Platform\Domain\Contracts\Mailer;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\TenantResolver;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Rounding;
 use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditLog;
+use App\Modules\Platform\Infrastructure\Audit\RequestActor;
 use App\Modules\Platform\Infrastructure\Idempotency\DatabaseIdempotencyStore;
 use App\Modules\Platform\Infrastructure\Mail\MailerFactory;
 use App\Modules\Platform\Infrastructure\Money\DatabaseCurrencies;
@@ -53,6 +57,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             AuditLog::class => DatabaseAuditLog::class,
             Outbox::class => DatabaseOutbox::class,
             Trace::class => ContextTrace::class,
+            CurrentActor::class => RequestActor::class,
         ];
     }
 
@@ -125,12 +130,24 @@ final class PlatformServiceProvider extends ModuleServiceProvider
      */
     private function defineApiRateLimit(): void
     {
+        // Two buckets, because they protect different things. The tenant one
+        // runs after authentication and keeps one integration from spending
+        // another's allowance; the address one runs before it, and is the only
+        // thing standing in front of a caller with no valid token at all —
+        // which is where token guessing and cheap database load come from.
         RateLimiter::for('ventpay-api', function (Request $request): Limit {
             $tenants = $this->app->make(TenantContext::class);
-            $key = $tenants->has() ? 'tenant:'.$tenants->id() : 'ip:'.$request->ip();
+            $identity = $request->attributes->get(TenantResolver::IDENTITY_ATTRIBUTE);
+            $client = $identity instanceof ServiceIdentity ? ':'.$identity->clientId : '';
+
+            $key = $tenants->has() ? 'tenant:'.$tenants->id().$client : 'ip:'.$request->ip();
 
             return Limit::perMinute((int) Config::get('ventpay.api.rate_limit_per_minute'))->by($key);
         });
+
+        RateLimiter::for('ventpay-unauthenticated', fn (Request $request): Limit => Limit::perMinute(
+            (int) Config::get('ventpay.api.unauthenticated_rate_limit_per_minute')
+        )->by('ip:'.$request->ip()));
     }
 
     /**

@@ -33,8 +33,11 @@ final class CouponNotApplicable extends RuntimeException implements Unprocessabl
     }
 
     /**
-     * Only what the caller sent us: the code they tried. The reason stays in
-     * the type slug, which is fixed text.
+     * Only what the caller sent us: the code they tried.
+     *
+     * The reason — unknown, expired, exhausted, wrong plan — stays in the log
+     * and never reaches the response. The API answer is the same for all of
+     * them on purpose, so it cannot be used to find out which codes exist.
      */
     public function problemParameters(): array
     {

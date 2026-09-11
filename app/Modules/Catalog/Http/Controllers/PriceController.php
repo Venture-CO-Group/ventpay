@@ -44,7 +44,11 @@ final class PriceController
             // let a per_unit price arrive with tiers and no amount, and the
             // fallback to zero turned a typo into a free plan — published,
             // frozen, unfixable.
-            'amount_minor' => ['required_if:model,flat,per_unit,package,metered', 'integer', 'min:0'],
+            // A ceiling, because publishing freezes the row: an amount that
+            // overflows the money arithmetic would make the plan permanently
+            // unbillable with no way to correct it. 10^15 minor units is a
+            // billion euros a period.
+            'amount_minor' => ['required_if:model,flat,per_unit,package,metered', 'integer', 'min:0', 'max:1000000000000000'],
             'package_size' => ['required_if:model,package', 'prohibited_unless:model,package', 'integer', 'min:1'],
             'meter_key' => ['required_if:model,metered', 'prohibited_unless:model,metered', 'string', 'max:64'],
             'tiers' => [
@@ -52,10 +56,12 @@ final class PriceController
                 'prohibited_unless:model,tiered_graduated,tiered_volume',
                 'array',
                 'min:1',
+                // One request, one transaction, one bounded number of inserts.
+                'max:50',
             ],
             'tiers.*.up_to' => ['present', 'nullable', 'integer', 'min:1'],
-            'tiers.*.unit_amount_minor' => ['required', 'integer', 'min:0'],
-            'tiers.*.flat_amount_minor' => ['sometimes', 'integer', 'min:0'],
+            'tiers.*.unit_amount_minor' => ['required', 'integer', 'min:0', 'max:1000000000000000'],
+            'tiers.*.flat_amount_minor' => ['sometimes', 'integer', 'min:0', 'max:1000000000000000'],
         ]);
 
         $currency = $this->currencies->get(strtoupper($validated['currency']));

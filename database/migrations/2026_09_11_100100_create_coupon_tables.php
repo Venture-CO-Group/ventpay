@@ -44,6 +44,17 @@ return new class extends Migration
             $table->unique(['tenant_id', 'code']);
         });
 
+        // Referential checks bypass row level security, so a plain foreign key
+        // would let a coupon point at another tenant's plan — and the response
+        // code alone (201 or a constraint violation) would answer whether that
+        // plan exists.
+        DB::statement('alter table plans add constraint plans_tenant_id_unique unique (tenant_id, id)');
+
+        DB::statement(
+            'alter table coupons add constraint coupons_plan_same_tenant
+             foreign key (tenant_id, plan_id) references plans (tenant_id, id) on delete set null'
+        );
+
         DB::statement(
             'alter table coupons add constraint coupons_percent_or_amount check (
                 (percent_bp is not null and percent_bp between 1 and 10000
@@ -87,13 +98,46 @@ return new class extends Migration
             // Set when the last period it applied to has closed. The row
             // stays: a past invoice was calculated from it.
             $table->timestampTz('ended_at')->nullable();
+            // The billing period this grant has already been counted for. A
+            // billing run that is interrupted and restarted must not spend a
+            // second period of a customer's discount.
+            $table->timestampTz('consumed_through')->nullable();
             $table->timestampsTz();
 
             // One coupon is granted to one subscription once. A second grant
             // is a double discount nobody decided on.
-            $table->unique(['subscription_id', 'coupon_id']);
+            $table->unique(['tenant_id', 'subscription_id', 'coupon_id']);
             $table->index(['tenant_id', 'subscription_id']);
         });
+
+        // Only the three columns that are supposed to move may move. The
+        // frozen terms are the point of this table, and a plain UPDATE grant
+        // would let the percentage itself be rewritten.
+        DB::unprepared(<<<'SQL'
+            create or replace function ventpay_refuse_discount_terms_change() returns trigger as $ventpay$
+            begin
+              if new.coupon_id is distinct from old.coupon_id
+                 or new.subscription_id is distinct from old.subscription_id
+                 or new.code is distinct from old.code
+                 or new.percent_bp is distinct from old.percent_bp
+                 or new.amount_minor is distinct from old.amount_minor
+                 or new.currency is distinct from old.currency
+                 or new.duration is distinct from old.duration
+                 or new.stackable is distinct from old.stackable
+                 or new.applied_at is distinct from old.applied_at then
+                raise exception 'A granted discount keeps the terms it was granted on'
+                  using errcode = 'check_violation';
+              end if;
+
+              return new;
+            end;
+            $ventpay$ language plpgsql;
+        SQL);
+
+        DB::statement(
+            'create trigger discounts_terms_frozen before update on discounts
+             for each row execute function ventpay_refuse_discount_terms_change()'
+        );
 
         TenantPolicy::apply('coupons');
         TenantPolicy::apply('discounts', ['select', 'insert', 'update']);
@@ -101,6 +145,9 @@ return new class extends Migration
 
     public function down(): void
     {
+        DB::statement('drop trigger if exists discounts_terms_frozen on discounts');
+        DB::statement('drop function if exists ventpay_refuse_discount_terms_change()');
+
         Schema::dropIfExists('discounts');
         Schema::dropIfExists('coupons');
     }
