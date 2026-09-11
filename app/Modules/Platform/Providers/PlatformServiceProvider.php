@@ -6,15 +6,19 @@ namespace App\Modules\Platform\Providers;
 
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Contracts\FileStore;
 use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
+use App\Modules\Platform\Domain\Contracts\Mailer;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Rounding;
 use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditLog;
 use App\Modules\Platform\Infrastructure\Idempotency\DatabaseIdempotencyStore;
+use App\Modules\Platform\Infrastructure\Mail\NullMailer;
 use App\Modules\Platform\Infrastructure\Money\DatabaseCurrencies;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutbox;
+use App\Modules\Platform\Infrastructure\Storage\NullFileStore;
 use App\Modules\Platform\Infrastructure\Tenancy\PostgresTenantContext;
 use App\Modules\Platform\Infrastructure\Tracing\ContextTrace;
 use App\Providers\ModuleServiceProvider;
@@ -41,6 +45,11 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             AuditLog::class => DatabaseAuditLog::class,
             Outbox::class => DatabaseOutbox::class,
             Trace::class => ContextTrace::class,
+            // ventMail and ventVault own these capabilities. Until they are
+            // wired up the Null implementations log a TODO and do nothing —
+            // never a temporary mailer or S3 client of our own.
+            Mailer::class => NullMailer::class,
+            FileStore::class => NullFileStore::class,
         ];
     }
 

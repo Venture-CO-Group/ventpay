@@ -43,3 +43,19 @@ Ezek hetekbe kerülnek, és nem a kód blokkolja őket. **Az M0 első napján in
 | OSS-regisztráció megbeszélése az adótanácsadóval | jogi átfutás, negyedéves bevallási ciklus |
 | MNB árfolyamválasztás bejelentése a NAV felé | adótanácsadói egyeztetés után |
 | Könyvelői egyeztetés a számlatükörről | a #1 tétel előfeltétele |
+
+<!-- null-drivers:start -->
+
+## Null driverek — amíg ezek futnak, nincs élesítés
+
+> Ezt a szakaszt a `php artisan ventpay:human-queue` írja. Kézzel ne szerkeszd.
+
+| Képesség | Aktív driver | Kapcsoló | Mi kell az élesítéshez |
+|---|---|---|---|
+| Fizetés | `null` | `PAYMENTS_LIVE` | Stripe adapter (M2) és éles kulcsok — #2 |
+| Számlázás | `null` | `INVOICING_LIVE` | Számlázz.hu Agent adapter (M3) és agent kulcs — #3 |
+| Árfolyam | `null` | `FX_LIVE` | MNB adapter (M3) és a hívási forma ellenőrzése — #5 |
+| E-mail | `null` | `VENTMAIL_ENABLED` | ventMail bekötése — a ventPay saját mailert nem épít |
+| Fájltárolás | `null` | `VENTVAULT_ENABLED` | ventVault bekötése — a PDF-archívum nyolc éves megőrzésű |
+
+<!-- null-drivers:end -->

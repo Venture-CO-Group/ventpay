@@ -1,0 +1,45 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Payments\Domain\Contracts;
+
+use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
+use App\Modules\Payments\Domain\Gateway\GatewayEvent;
+use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
+use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
+use App\Modules\Payments\Domain\Gateway\PaymentIntentResult;
+use App\Modules\Payments\Domain\Gateway\RefundRequest;
+use App\Modules\Payments\Domain\Gateway\RefundResult;
+use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
+use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
+use App\Modules\Payments\Domain\Gateway\WebhookVerification;
+
+/**
+ * Specifikáció 12.1. Everything a provider can do, in the core's own words.
+ *
+ * Nothing provider-specific crosses this line — no Stripe field, no Stripe
+ * status, no Stripe error string. That is the whole reason the interface
+ * exists, and the reason a second gateway is an adapter rather than a project.
+ */
+interface PaymentGateway
+{
+    public function capabilities(): GatewayCapabilities;
+
+    public function createSetupIntent(SetupIntentRequest $request): SetupIntentResult;
+
+    public function createPaymentIntent(PaymentIntentRequest $request): PaymentIntentResult;
+
+    public function confirmOffSession(OffSessionRequest $request): PaymentIntentResult;
+
+    public function refund(RefundRequest $request): RefundResult;
+
+    public function detachPaymentMethod(string $token): void;
+
+    /**
+     * @param  array<string, string>  $headers
+     */
+    public function verifyWebhook(string $payload, array $headers): WebhookVerification;
+
+    public function parseEvent(string $payload): GatewayEvent;
+}

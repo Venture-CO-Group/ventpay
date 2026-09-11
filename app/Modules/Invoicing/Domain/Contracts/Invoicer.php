@@ -1,0 +1,38 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Invoicing\Domain\Contracts;
+
+use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
+use App\Modules\Invoicing\Domain\Invoicing\InvoicerCapabilities;
+use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
+use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
+use App\Modules\Invoicing\Domain\Invoicing\ProformaRequest;
+use App\Modules\Invoicing\Domain\Invoicing\ReceiptRequest;
+use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
+
+/**
+ * Specifikáció 13.1. Fiscal documents, issued by somebody else.
+ *
+ * ventPay never generates a fiscal serial number and never calls the tax
+ * authority: both belong to the invoicing provider, and the sixth prohibition
+ * says so. What comes back is stored, not produced.
+ */
+interface Invoicer
+{
+    public function capabilities(): InvoicerCapabilities;
+
+    public function issue(IssueInvoiceRequest $request): FiscalDocumentResult;
+
+    public function storno(StornoRequest $request): FiscalDocumentResult;
+
+    public function correct(CorrectionRequest $request): FiscalDocumentResult;
+
+    public function proforma(ProformaRequest $request): FiscalDocumentResult;
+
+    public function receipt(ReceiptRequest $request): FiscalDocumentResult;
+
+    public function fetchPdf(string $externalId): PdfResult;
+}

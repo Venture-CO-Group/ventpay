@@ -172,6 +172,12 @@ jobs:
       - name: Pest
         run: ./vendor/bin/pest
 
+      # The Null driver list in HUMAN-QUEUE.md is generated. A stale one is a
+      # promise nobody made: an adapter that went live and kept its "waiting
+      # for a person" row, or a new Null driver with no row at all.
+      - name: HUMAN-QUEUE is current
+        run: php artisan ventpay:human-queue --check
+
   secret-scan:
     name: Secret and card-data scan
     runs-on: ubuntu-latest

@@ -53,6 +53,30 @@ return [
         'roles' => ['owner', 'admin', 'finance', 'support', 'readonly'],
     ],
 
+    /*
+     * Which adapter answers for each external capability. 'null' everywhere by
+     * default: the system builds, boots and runs its whole test suite with
+     * zero credentials (vezérelv 2.9). A non-null driver additionally needs
+     * its live switch, which is a human decision.
+     */
+    'payments' => [
+        'driver' => env('PAYMENTS_DRIVER', 'null'),
+    ],
+
+    'invoicing' => [
+        'driver' => env('INVOICING_DRIVER', 'null'),
+    ],
+
+    'mail' => [
+        // ventMail's, when it is wired up. Until then the Null mailer logs.
+        'driver' => env('VENTPAY_MAIL_DRIVER', 'null'),
+    ],
+
+    'files' => [
+        // ventVault's, when it is wired up. Until then a local disk.
+        'driver' => env('VENTPAY_FILE_DRIVER', 'null'),
+    ],
+
     'money' => [
         'ledger_currency' => 'HUF',
         'rounding' => 'half_up',
