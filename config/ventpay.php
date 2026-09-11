@@ -154,10 +154,12 @@ return [
         // Per tenant, per minute. Generous enough for a catalogue import,
         // small enough that a retry loop cannot become an outage.
         'rate_limit_per_minute' => (int) env('VENTPAY_API_RATE_LIMIT', 300),
-        // Before authentication there is no tenant to charge, so this one is
-        // by address and deliberately tight: nothing legitimate needs many
-        // requests to fail authentication.
-        'unauthenticated_rate_limit_per_minute' => (int) env('VENTPAY_API_ANON_RATE_LIMIT', 60),
+        // This one runs before authentication, so it sees every request —
+        // including the family applications, which all arrive from one
+        // gateway address. It is an abuse ceiling, not a shaping limit: the
+        // per-tenant bucket does the shaping, and a tight number here would
+        // have looked like an outage on launch day.
+        'unauthenticated_rate_limit_per_minute' => (int) env('VENTPAY_API_ANON_RATE_LIMIT', 600),
     ],
 
     'idempotency' => [

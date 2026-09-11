@@ -263,6 +263,11 @@ final class DatabaseCoupons implements Coupons
             // reaching the same period again matches nothing and changes
             // nothing. Without it a retry would take a period of discount the
             // customer paid for, silently and unreconstructably.
+            //
+            // A backdated period — a correction run, a backfill — is also a
+            // no-op, deliberately: never taking a period twice is the safe
+            // direction, and a discount that should have ended earlier is
+            // corrected by ending it, not by replaying the countdown.
             $this->table('discounts')
                 ->where('id', $grant->id)
                 ->where(function (Builder $query) use ($periodStart): void {

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Providers;
 
-use App\Modules\Identity\Domain\ServiceIdentity;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -13,7 +12,6 @@ use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
 use App\Modules\Platform\Domain\Contracts\Mailer;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
-use App\Modules\Platform\Domain\Contracts\TenantResolver;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Rounding;
 use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditLog;
@@ -137,8 +135,12 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         // which is where token guessing and cheap database load come from.
         RateLimiter::for('ventpay-api', function (Request $request): Limit {
             $tenants = $this->app->make(TenantContext::class);
-            $identity = $request->attributes->get(TenantResolver::IDENTITY_ATTRIBUTE);
-            $client = $identity instanceof ServiceIdentity ? ':'.$identity->clientId : '';
+            // The caller's own identifier comes from the actor the auth
+            // middleware bound — not from Identity's ServiceIdentity, because
+            // the kernel importing a module is the dependency this whole
+            // arrangement exists to avoid.
+            $actor = $this->app->make(CurrentActor::class)->actor();
+            $client = $actor->id === null ? '' : ':'.$actor->id;
 
             $key = $tenants->has() ? 'tenant:'.$tenants->id().$client : 'ip:'.$request->ip();
 

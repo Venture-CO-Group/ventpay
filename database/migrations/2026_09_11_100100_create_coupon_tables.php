@@ -114,17 +114,18 @@ return new class extends Migration
         // frozen terms are the point of this table, and a plain UPDATE grant
         // would let the percentage itself be rewritten.
         DB::unprepared(<<<'SQL'
+            -- An allow-list, not a deny-list: only the four columns that are
+            -- supposed to move may move, so a column added later is frozen by
+            -- default rather than by someone remembering to name it here.
             create or replace function ventpay_refuse_discount_terms_change() returns trigger as $ventpay$
+            declare
+              frozen_old jsonb;
+              frozen_new jsonb;
             begin
-              if new.coupon_id is distinct from old.coupon_id
-                 or new.subscription_id is distinct from old.subscription_id
-                 or new.code is distinct from old.code
-                 or new.percent_bp is distinct from old.percent_bp
-                 or new.amount_minor is distinct from old.amount_minor
-                 or new.currency is distinct from old.currency
-                 or new.duration is distinct from old.duration
-                 or new.stackable is distinct from old.stackable
-                 or new.applied_at is distinct from old.applied_at then
+              frozen_old := to_jsonb(old) - 'periods_remaining' - 'ended_at' - 'consumed_through' - 'updated_at';
+              frozen_new := to_jsonb(new) - 'periods_remaining' - 'ended_at' - 'consumed_through' - 'updated_at';
+
+              if frozen_old is distinct from frozen_new then
                 raise exception 'A granted discount keeps the terms it was granted on'
                   using errcode = 'check_violation';
               end if;

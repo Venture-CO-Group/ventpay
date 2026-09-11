@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Support\Database\TenantPolicy;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -27,6 +28,11 @@ return new class extends Migration
 {
     public function up(): void
     {
+        // Same guard as the ledger balances migration: this migration creates
+        // a `using (true)` policy, and run as the application role it would
+        // hand *that* role unfiltered access, ORed with tenant_isolation.
+        $this->refuseApplicationRole();
+
         Schema::create('products', function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->foreignUuid('tenant_id')->constrained('tenants')->cascadeOnDelete();
@@ -187,11 +193,50 @@ return new class extends Migration
         // development stack, usually false on a managed database, where the
         // freeze would then quietly stop checking. Same pattern as
         // ledger_snapshot_refresh.
-        DB::statement(
-            'create policy catalog_freeze_lookup on plan_versions
-             for select to current_user using (true)'
+        // Both tables the freeze reads: the price_tiers branch resolves its
+        // version through prices, and an owner that cannot see the price is
+        // the same silent failure as one that cannot see the version.
+        //
+        // The role comes from the table's owner rather than from current_user:
+        // a migration run under some third deploy role would otherwise attach
+        // the policy to that role, and the lookup would go quiet under the
+        // owner it is meant for.
+        foreach (['plan_versions', 'prices'] as $table) {
+            DB::statement(
+                "create policy catalog_freeze_lookup on {$table}
+                 for select to ".$this->tableOwner($table).' using (true)'
+            );
+        }
+
+    }
+
+    private function refuseApplicationRole(): void
+    {
+        /** @var object{me: string} $role */
+        $role = DB::selectOne('select current_user as me');
+        $appRole = (string) Config::get('ventpay.tenancy.app_role');
+
+        if ($role->me === $appRole) {
+            throw new RuntimeException(
+                'Refusing to migrate as the application role: this migration grants a policy to '
+                .'the table owner. Use --database=pgsql_owner.'
+            );
+        }
+    }
+
+    private function tableOwner(string $table): string
+    {
+        /** @var object{owner: string}|null $row */
+        $row = DB::selectOne(
+            'select pg_get_userbyid(relowner) as owner from pg_class where relname = ? and relkind = ?',
+            [$table, 'r']
         );
 
+        if ($row === null || preg_match('/^[a-z_][a-z0-9_]*$/', $row->owner) !== 1) {
+            throw new RuntimeException("Cannot determine a usable owner for {$table}.");
+        }
+
+        return $row->owner;
     }
 
     public function down(): void
@@ -310,10 +355,12 @@ return new class extends Migration
                 if tg_table_name = 'price_tiers' then
                   select p.plan_version_id into old_version from prices p where p.id = old.price_id;
 
-                  -- Fail closed. This lookup runs as the caller, so a price
-                  -- the caller cannot see would come back as null — and a
-                  -- freeze whose default is "allow" is not a freeze.
-                  if old_version is null then
+                  -- Fail closed on INSERT and UPDATE, where the parent has to
+                  -- exist. On DELETE it usually does not: a cascade removes
+                  -- the price first and then tells us to remove its tiers, so
+                  -- raising here made every tiered draft undeletable — and
+                  -- made a tenant that had ever had one impossible to close.
+                  if old_version is null and tg_op <> 'DELETE' then
                     raise exception 'The price % of this tier is not visible', old.price_id
                       using errcode = 'check_violation';
                   end if;
@@ -333,6 +380,17 @@ return new class extends Migration
                 else
                   new_version := new.plan_version_id;
                 end if;
+              end if;
+
+              -- Ending a tenant has to stay possible, and a correction on an
+              -- erasure request with it. The owner may delete these rows; the
+              -- application role may not, which is the boundary that matters.
+              -- Without this the cascade only worked by accident — whichever
+              -- referential trigger fired first decided whether the lookup
+              -- still found the version.
+              if tg_op = 'DELETE'
+                 and session_user = (select pg_get_userbyid(relowner) from pg_class where oid = tg_relid) then
+                return old;
               end if;
 
               -- Both sides of an UPDATE. Checking only the new one would let a
