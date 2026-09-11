@@ -1,0 +1,62 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Catalog\Domain\Contracts;
+
+use App\Modules\Catalog\Domain\PlanRef;
+use App\Modules\Catalog\Domain\PlanVersionRef;
+use App\Modules\Catalog\Domain\PriceRef;
+use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
+use App\Modules\Catalog\Domain\Pricing\PricingModel;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
+
+/**
+ * What the catalogue offers the rest of the system.
+ *
+ * Reads are by version id, never by plan id: a running subscription is priced
+ * on the version it was signed on, and an interface that only answered "the
+ * current price" would make grandfathering impossible to express
+ * (specifikáció 8.2).
+ */
+interface Catalogue
+{
+    public function createPlan(string $productKey, string $planKey, string $name): PlanRef;
+
+    /**
+     * A new draft version of a plan. Numbered from the last one, whether that
+     * one was published or not.
+     */
+    public function draftVersion(string $planId): PlanVersionRef;
+
+    public function addPrice(
+        string $planVersionId,
+        Currency $currency,
+        string $interval,
+        PricingModel $model,
+        ?Money $amount = null,
+        ?PriceDefinition $definition = null,
+        int $intervalCount = 1,
+    ): PriceRef;
+
+    /**
+     * @param  int|null  $limit  null is unlimited, which is not the same as zero
+     */
+    public function setFeature(string $planVersionId, string $featureKey, ?int $limit): void;
+
+    /**
+     * Freezes the version. From here the rows behind it cannot change, which
+     * is what lets a subscription keep pointing at them for years.
+     */
+    public function publish(string $planVersionId): PlanVersionRef;
+
+    public function currentVersion(string $planId): ?PlanVersionRef;
+
+    public function priceFor(string $planVersionId, string $currency, string $interval, int $intervalCount = 1): PriceRef;
+
+    /**
+     * @return array<string, int|null> feature key => limit, null meaning unlimited
+     */
+    public function featuresFor(string $planVersionId): array;
+}

@@ -13,5 +13,16 @@ namespace App\Modules\Platform\Domain\Contracts;
  */
 interface TenantResolver
 {
+    /**
+     * Where the resolved caller is left on the request.
+     *
+     * The key lives on the contract rather than in the implementation,
+     * because everything downstream — rate limiting, audit attribution —
+     * needs to read it, and importing Identity's infrastructure to learn a
+     * string is exactly the module boundary crossing the contract tests
+     * forbid.
+     */
+    public const IDENTITY_ATTRIBUTE = 'ventpay.service_identity';
+
     public function resolve(): ?string;
 }

@@ -6,6 +6,7 @@ namespace App\Modules\Platform\Providers;
 
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\FileStore;
 use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
 use App\Modules\Platform\Domain\Contracts\Mailer;
@@ -14,6 +15,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Rounding;
 use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditLog;
+use App\Modules\Platform\Infrastructure\Audit\RequestActor;
 use App\Modules\Platform\Infrastructure\Idempotency\DatabaseIdempotencyStore;
 use App\Modules\Platform\Infrastructure\Mail\MailerFactory;
 use App\Modules\Platform\Infrastructure\Money\DatabaseCurrencies;
@@ -22,12 +24,15 @@ use App\Modules\Platform\Infrastructure\Storage\FileStoreFactory;
 use App\Modules\Platform\Infrastructure\Tenancy\PostgresTenantContext;
 use App\Modules\Platform\Infrastructure\Tracing\ContextTrace;
 use App\Providers\ModuleServiceProvider;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\RateLimiter;
 use RuntimeException;
 
 /**
@@ -50,6 +55,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             AuditLog::class => DatabaseAuditLog::class,
             Outbox::class => DatabaseOutbox::class,
             Trace::class => ContextTrace::class,
+            CurrentActor::class => RequestActor::class,
         ];
     }
 
@@ -110,6 +116,40 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         $this->releaseTenantBetweenJobs();
         $this->assertSupportedRounding();
         $this->warnAboutNullDriversInProduction();
+        $this->defineApiRateLimit();
+    }
+
+    /**
+     * The /v1 ceiling (specifikáció 18.2).
+     *
+     * Keyed by tenant where one is bound, and by client or address otherwise,
+     * so one noisy integration cannot spend another tenant's allowance — a
+     * single global bucket would let a broken retry loop lock everyone out.
+     */
+    private function defineApiRateLimit(): void
+    {
+        // Two buckets, because they protect different things. The tenant one
+        // runs after authentication and keeps one integration from spending
+        // another's allowance; the address one runs before it, and is the only
+        // thing standing in front of a caller with no valid token at all —
+        // which is where token guessing and cheap database load come from.
+        RateLimiter::for('ventpay-api', function (Request $request): Limit {
+            $tenants = $this->app->make(TenantContext::class);
+            // The caller's own identifier comes from the actor the auth
+            // middleware bound — not from Identity's ServiceIdentity, because
+            // the kernel importing a module is the dependency this whole
+            // arrangement exists to avoid.
+            $actor = $this->app->make(CurrentActor::class)->actor();
+            $client = $actor->id === null ? '' : ':'.$actor->id;
+
+            $key = $tenants->has() ? 'tenant:'.$tenants->id().$client : 'ip:'.$request->ip();
+
+            return Limit::perMinute((int) Config::get('ventpay.api.rate_limit_per_minute'))->by($key);
+        });
+
+        RateLimiter::for('ventpay-unauthenticated', fn (Request $request): Limit => Limit::perMinute(
+            (int) Config::get('ventpay.api.unauthenticated_rate_limit_per_minute')
+        )->by('ip:'.$request->ip()));
     }
 
     /**

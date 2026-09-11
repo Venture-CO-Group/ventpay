@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Platform\Http\Problem;
 
 use App\Modules\Platform\Domain\Money\CurrencyMismatch;
+use App\Modules\Platform\Domain\Problem\Conflict;
+use App\Modules\Platform\Domain\Problem\Unprocessable;
 use App\Modules\Platform\Domain\Tenancy\TenantContextMissing;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -59,6 +61,22 @@ final class ProblemRenderer
                 'Forbidden',
                 'This caller may not perform that operation.',
             ),
+            // Marker interfaces, so the kernel stays ignorant of the modules
+            // while still answering their refusals properly.
+            $e instanceof Conflict => Problem::response(
+                409,
+                $e->problemType(),
+                'Conflict',
+                'The resource is not in a state that allows this operation.',
+            ),
+            $e instanceof Unprocessable => Problem::response(
+                422,
+                $e->problemType(),
+                'Cannot be processed',
+                'The request was understood and refused by a rule.',
+                // The caller's own parameters, echoed; never the message.
+                $e->problemParameters(),
+            ),
             $e instanceof TenantContextMissing => Problem::response(
                 400,
                 'tenant-required',
@@ -82,6 +100,9 @@ final class ProblemRenderer
                 'http-error',
                 self::titleFor($e->getStatusCode()),
                 self::detailFor($e->getStatusCode()),
+                // The exception's own headers, because some of them are the
+                // answer: a 429 without Retry-After tells the caller to guess.
+                headers: self::safeHeaders($e->getHeaders()),
             ),
             // Everything else is a 500, and a 500 says nothing but its trace id.
             default => Problem::response(
@@ -97,6 +118,24 @@ final class ProblemRenderer
      * An API caller gets problem+json even when it accepts any content type,
      * because a JSON client handed an HTML error page has nothing to work with.
      */
+    /**
+     * Only headers that are part of the protocol answer. Anything an
+     * exception carried for its own reasons stays out of the response.
+     *
+     * @param  array<string, string>  $headers
+     * @return array<string, string>
+     */
+    private static function safeHeaders(array $headers): array
+    {
+        $allowed = ['retry-after', 'x-ratelimit-limit', 'x-ratelimit-remaining', 'allow', 'www-authenticate'];
+
+        return array_filter(
+            $headers,
+            fn (string $name): bool => in_array(strtolower($name), $allowed, true),
+            ARRAY_FILTER_USE_KEY,
+        );
+    }
+
     private static function wantsProblem(Request $request): bool
     {
         return $request->expectsJson()

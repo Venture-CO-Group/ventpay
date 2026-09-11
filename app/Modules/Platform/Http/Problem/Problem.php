@@ -19,6 +19,7 @@ final class Problem
 
     /**
      * @param  array<string, mixed>  $extensions
+     * @param  array<string, string>  $headers
      */
     public static function response(
         int $status,
@@ -26,6 +27,9 @@ final class Problem
         string $title,
         string $detail,
         array $extensions = [],
+        // Protocol headers that belong with the status — Retry-After on a
+        // 429, Allow on a 405. The Content-Type stays ours.
+        array $headers = [],
     ): JsonResponse {
         return new JsonResponse(
             [
@@ -36,7 +40,7 @@ final class Problem
                 'trace_id' => self::traceId(),
             ] + $extensions,
             $status,
-            ['Content-Type' => self::CONTENT_TYPE]
+            $headers + ['Content-Type' => self::CONTENT_TYPE]
         );
     }
 

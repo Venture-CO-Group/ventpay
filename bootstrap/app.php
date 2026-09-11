@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Modules\Identity\Http\Middleware\RequireScope;
 use App\Modules\Platform\Http\Middleware\RequireIdempotencyKey;
 use App\Modules\Platform\Http\Middleware\ScopeTenant;
 use App\Modules\Platform\Http\Middleware\StartTrace;
+use App\Modules\Platform\Http\Middleware\ThrottleByTenant;
 use App\Modules\Platform\Http\Problem\Problem;
 use App\Modules\Platform\Http\Problem\ProblemRenderer;
 use Illuminate\Foundation\Application;
@@ -15,6 +17,8 @@ use Illuminate\Http\Request;
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',
+        api: __DIR__.'/../routes/api.php',
+        apiPrefix: '',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
@@ -28,6 +32,12 @@ return Application::configure(basePath: dirname(__DIR__))
             // Every state-changing request carries a key, and a repeat gets the
             // first answer instead of a second charge.
             'idempotency' => RequireIdempotencyKey::class,
+            // What the caller is allowed to do. Without it a token that names
+            // a tenant can do anything inside it.
+            'scope' => RequireScope::class,
+            // Laravel's throttle runs ahead of route middleware by priority,
+            // so a per-tenant limit needs one that does not.
+            'throttle.tenant' => ThrottleByTenant::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

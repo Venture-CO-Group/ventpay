@@ -34,6 +34,15 @@ return [
             'outbox_events',
             'journal_entries',
             'journal_lines',
+            'products',
+            'plans',
+            'plan_versions',
+            'prices',
+            'price_tiers',
+            'features',
+            'plan_features',
+            'coupons',
+            'discounts',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -139,6 +148,18 @@ return [
         // Specifikáció 19.2: 1 m, 5 m, 30 m, 2 h, 6 h, 24 h, then dead letter.
         'retry_minutes' => [1, 5, 30, 120, 360, 1440],
         'batch' => 100,
+    ],
+
+    'api' => [
+        // Per tenant, per minute. Generous enough for a catalogue import,
+        // small enough that a retry loop cannot become an outage.
+        'rate_limit_per_minute' => (int) env('VENTPAY_API_RATE_LIMIT', 300),
+        // This one runs before authentication, so it sees every request —
+        // including the family applications, which all arrive from one
+        // gateway address. It is an abuse ceiling, not a shaping limit: the
+        // per-tenant bucket does the shaping, and a tight number here would
+        // have looked like an outage on launch day.
+        'unauthenticated_rate_limit_per_minute' => (int) env('VENTPAY_API_ANON_RATE_LIMIT', 600),
     ],
 
     'idempotency' => [

@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 **kész** → M1 indul (Track A)
-**Aktuális packet:** M1.1 — Katalógus (`feat/m1-catalog`)
+**Aktuális packet:** M1.2 — Ügyfél és előfizetés (`feat/m1-subscriptions`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,29 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M1.1 packet állapota
+
+Ág: `feat/m1-catalog`
+
+- [x] `Product` → `Plan` → `PlanVersion` → `Price`/`PriceTier`/`PlanFeature` hierarchia
+- [x] a kiadott verzió **DB-szinten** befagy: trigger tiltja az UPDATE-et, a DELETE-et és az
+      új sor felvételét is — a grandfathering nem ígéret, hanem kényszer
+- [x] devizánként külön ársor; `(plan_version, currency, interval, interval_count)` egyedi
+- [x] mind a hat árazási modell egyetlen `PriceCalculator`-ban, property-based tesztekkel
+- [x] a graduated és a volume ugyanazon a sávtáblán bizonyítottan eltér (a hiba pénzben látszik)
+- [x] kupon: percent/amount, once/repeating/forever, lejárat, limit, plan- és deviza-kötés
+- [x] az alkalmazás **befagyasztja a feltételeket** — a kupon utólagos változása nem hat rá
+- [x] halmozás alapból tilos; halmozásnál a sorrend rögzített (előbb összeg, aztán százalék)
+- [x] Admin API `/v1/catalog`: tenant-scoped, idempotens, auditált, cursor-lapozás, RFC 7807
+- [x] a domain-konfliktusok 409/422 választ adnak, nem 500-at (marker interfészek a Platformban)
+- [x] **scope-kapu** minden `/v1` végponton + szerződéses teszt, ami a hiányzó őrt megfogja
+- [x] az auditsor a hívó klienst nevezi meg, nem „system"-et (`CurrentActor`)
+- [x] a kedvezmény periódusai a **periódushoz** kötve fogynak — újrafuttatás nem vesz el egyet
+- [x] a kiadott verzió a `TRUNCATE`-et is elutasítja; a tulajdonos viszont le tud zárni egy tenantot
+- [x] `venture-reviewer` (5 blokkoló) és `venture-security` (2 blokkoló) — mind javítva
+
+Tesztek: 788.
 
 ## M0 zárás — a DoD végigfuttatva
 
