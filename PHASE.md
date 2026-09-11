@@ -37,14 +37,18 @@
 - [x] domain események **az outboxon**, nem közvetlen dispatch-csel
 - [x] szerződéses teszt: ez a modul pénzt nem mozgat, levelet nem küld
 - [x] a periódusvégi lemondás a határon **végre is hajtódik** (sweep + gördítés tiltása)
-- [x] az állapotváltozás DB-triggerrel követeli meg a hozzá tartozó eseménysort
+- [x] az állapotváltozás DB-trigger **baleset-védője** (a hozzá tartozó eseménysort követeli meg;
+      nem kontroll — az app role tud eseményt írni, a nyers állapotírást viszont megfogja)
 - [x] a katalógust kontraktuson át kérdezi, az intervallumot megnevezve
 - [x] az ütemezett váltás az itemet is átviszi, és kétszer futtatva egyszer hajt végre
 - [x] a sweep elemenként hibatűrő, és a ténylegesen végrehajtottak számát adja vissza
 - [x] Customers: cím, adóazonosító, számlázási profil írók + 11 teszt
-- [x] `venture-reviewer`: 9 blokkoló — mind javítva
+- [x] `venture-reviewer` (9 blokkoló) és `venture-security` (4 blokkoló) — mind javítva
+- [x] a versenyhelyzetek feltételes UPDATE-tel zárva: elavult állapotra nem ír, lemondott
+      előfizetés periódusa nem gördül, lemondás visszavonja a függő ütemezést
+- [x] a próbaidő vége lesz az első fizetős periódus horgonya
 
-Tesztek: 908.
+Tesztek: 916.
 
 ## M1.1 packet állapota
 
