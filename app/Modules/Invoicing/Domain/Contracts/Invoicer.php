@@ -19,6 +19,12 @@ use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
  * ventPay never generates a fiscal serial number and never calls the tax
  * authority: both belong to the invoicing provider, and the sixth prohibition
  * says so. What comes back is stored, not produced.
+ *
+ * An external id is a name, not a permission. Nothing here checks that a
+ * document belongs to the bound tenant — knowing the id of one is not the
+ * right to read it, and the application service that calls fetchPdf() has to
+ * have established that from its own records first. It matters from M3
+ * onward, when the PDF that comes back carries a real customer's data.
  */
 interface Invoicer
 {

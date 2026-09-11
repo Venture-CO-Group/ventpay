@@ -17,6 +17,7 @@ teljesen működik nélkülük; ezek az élesítés feltételei.
 | 8 | **Visszatérítési politika** — mikor sztornó, mikor helyesbítő, ki hagyja jóvá | M3 élesítés | ⬜ |
 | 9 | **PCI SAQ-A önértékelés** kitöltése és évenkénti megújítása | v1 launch | ⬜ |
 | 10 | **Audit-megőrzés kimondása** — az `audit_logs.changes` szabad szövegű mezői ügyfélre utaló adatot fognak vinni, és a `config/ventpay.php` `retention` blokkjában ma nincs rájuk szabály. Jogi döntés: hány év, és mi a törlési út a fiskális megőrzés mellett. | valós adat betöltése | ⬜ |
+| 12 | **A `ventvault-pending/` átmeneti archívum megőrzése és törlése** — amíg a ventVault nincs bekötve, a számla PDF-ek **titkosítatlanul** ülnek a lokális köteten (a ventVault per-objektum DEK / per-tenant KEK borítékolása épp ez lenne), és a `retention` blokkban nincs rájuk szabály. Ugyanaz a jogi döntés, mint a #10. | valós számla archiválása | ⬜ |
 | 11 | **Éles DB role-topológia ellenőrzése** — ki futtatja a migrációt, ki a ledger-egyenleg frissítést, és superuser-e ott az owner. Dev/CI-ben igen, ezért a `ledger_snapshot_refresh` policy ága futásidőben nincs tesztelve (ADR 0002). | éles telepítés | ⬜ |
 
 ## Tulajdonosi döntések — naplózva

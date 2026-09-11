@@ -236,4 +236,28 @@ it('éles környezetben hangosan kimondja, hogy Null driverekkel fut', function 
     Log::shouldHaveReceived('critical')
         ->withArgs(fn (string $message): bool => str_contains($message, 'null drivers in production')
             && str_contains($message, 'payments'));
-})->after(fn () => app()->detectEnvironment(fn (): string => 'testing'));
+})->after(function () {
+    app()->detectEnvironment(fn (): string => 'testing');
+
+    $warned = new ReflectionProperty(PlatformServiceProvider::class, 'warnedAboutNullDrivers');
+    $warned->setValue(null, false);
+});
+
+it('a figyelmeztetés processzenként egyszer szól', function () {
+    // Percenként több ezer critical sor két hét alatt kiszűrésre kerül — és
+    // vele az a critical is, ami valódi.
+    $provider = new PlatformServiceProvider(app());
+    app()->detectEnvironment(fn (): string => 'production');
+
+    $provider->warnAboutNullDriversInProduction();
+
+    Log::spy();
+    $provider->warnAboutNullDriversInProduction();
+
+    Log::shouldNotHaveReceived('critical');
+})->after(function () {
+    app()->detectEnvironment(fn (): string => 'testing');
+
+    $warned = new ReflectionProperty(PlatformServiceProvider::class, 'warnedAboutNullDrivers');
+    $warned->setValue(null, false);
+});

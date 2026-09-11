@@ -52,6 +52,10 @@ final class NullFileStore implements FileStore
             throw new RuntimeException('Could not store the file at '.basename($target).'.');
         }
 
+        // The full path in the log context is deliberate: this line exists so
+        // the pending-migration set can be reconstructed from logs alone. If
+        // a path ever carries a customer identifier, this is the line to
+        // revisit.
         $this->log->info('TODO: ventVault — file kept on the local disk.', [
             'path' => $target,
             'bytes' => strlen($contents),

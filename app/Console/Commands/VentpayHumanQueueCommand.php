@@ -52,18 +52,21 @@ final class VentpayHumanQueueCommand extends Command
         $option = $this->option('path');
         $path = $option ?? base_path('HUMAN-QUEUE.md');
 
-        if (! $this->insideRepository($path)) {
-            // A generator that appends to any writable file is a surprising
-            // thing to have lying around, even in a developer tool.
-            $this->components->error('The path has to be a Markdown file inside the repository.');
-
-            return self::FAILURE;
-        }
-
+        // Existence first, so a missing file says so rather than being
+        // reported as a path outside the repository — both refuse, but only
+        // one of the two messages would be true.
         $current = @file_get_contents($path);
 
         if ($current === false) {
             $this->components->error("Cannot read {$path}.");
+
+            return self::FAILURE;
+        }
+
+        if (! $this->insideRepository($path)) {
+            // A generator that appends to any writable file is a surprising
+            // thing to have lying around, even in a developer tool.
+            $this->components->error('The path has to be a Markdown file inside the repository.');
 
             return self::FAILURE;
         }
@@ -153,9 +156,14 @@ final class VentpayHumanQueueCommand extends Command
     private function insideRepository(string $path): bool
     {
         $resolved = realpath($path);
+        // realpath on both sides: a symlinked checkout (/var/www → /data/app,
+        // or macOS /tmp → /private/tmp) resolves the file but not the base,
+        // and the command would refuse a file inside its own repository.
+        $root = realpath(base_path());
 
         return $resolved !== false
-            && str_starts_with($resolved, base_path().DIRECTORY_SEPARATOR)
+            && $root !== false
+            && str_starts_with($resolved, $root.DIRECTORY_SEPARATOR)
             && str_ends_with($resolved, '.md');
     }
 

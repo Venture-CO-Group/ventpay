@@ -86,10 +86,24 @@ foreach (THRESHOLDS as $module => $threshold) {
         // A renamed directory, a narrowed <source>, or a stray
         // @codeCoverageIgnore would otherwise turn this gate green.
         $directory = dirname(__DIR__).'/app/Modules/'.$module;
-        $files = glob($directory.'/{,*/,*/*/,*/*/*/}*.php', GLOB_BRACE) ?: [];
+        // Not glob with GLOB_BRACE: that constant does not exist on musl
+        // (Alpine), where the script would die with an undefined-constant
+        // error instead of its own message — and the brace pattern misses
+        // anything deeper than four levels anyway.
+        $files = 0;
 
-        if ($files !== []) {
-            printf("  %-12s %d file(s) on disk, nothing measured  FAIL\n", $module, count($files));
+        if (is_dir($directory)) {
+            $tree = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory));
+
+            foreach ($tree as $entry) {
+                if ($entry instanceof SplFileInfo && $entry->getExtension() === 'php') {
+                    $files++;
+                }
+            }
+        }
+
+        if ($files > 0) {
+            printf("  %-12s %d file(s) on disk, nothing measured  FAIL\n", $module, $files);
             $failed = true;
 
             continue;

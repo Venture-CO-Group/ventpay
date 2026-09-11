@@ -21,6 +21,10 @@ use App\Modules\Payments\Domain\Gateway\WebhookVerification;
  * Nothing provider-specific crosses this line — no Stripe field, no Stripe
  * status, no Stripe error string. That is the whole reason the interface
  * exists, and the reason a second gateway is an adapter rather than a project.
+ *
+ * A gateway reference is a name, not a permission: refund() and
+ * detachPaymentMethod() take one and check nothing about which tenant it
+ * belongs to. Proving that is the caller's job, from its own records.
  */
 interface PaymentGateway
 {

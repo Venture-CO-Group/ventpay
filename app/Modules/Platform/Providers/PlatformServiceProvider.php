@@ -35,6 +35,9 @@ use RuntimeException;
  */
 final class PlatformServiceProvider extends ModuleServiceProvider
 {
+    /** @see warnAboutNullDriversInProduction() — once per process, not per request. */
+    private static bool $warnedAboutNullDrivers = false;
+
     /**
      * @return array<class-string, class-string>
      */
@@ -73,14 +76,19 @@ final class PlatformServiceProvider extends ModuleServiceProvider
      * A Null driver in production is not a configuration nuance: every
      * payment "succeeds" without money moving, every invoice gets a
      * placeholder number, and entitlements stay open. The switches guard the
-     * live direction; nothing guards this one, so at least it says so at
-     * every boot.
+     * live direction; nothing guards this one, so at least it says so.
+     *
+     * Once per process, not once per request. A critical line that arrives a
+     * few thousand times a minute gets filtered within a fortnight, and then
+     * the critical lines that matter are filtered with it.
      */
-    private function warnAboutNullDriversInProduction(): void
+    public function warnAboutNullDriversInProduction(): void
     {
-        if (! $this->app->environment('production')) {
+        if (self::$warnedAboutNullDrivers || ! $this->app->environment('production')) {
             return;
         }
+
+        self::$warnedAboutNullDrivers = true;
 
         $null = array_keys(array_filter([
             'payments' => Config::get('ventpay.payments.driver') === 'null',

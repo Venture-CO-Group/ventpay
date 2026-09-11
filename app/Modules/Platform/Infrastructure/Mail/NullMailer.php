@@ -29,6 +29,9 @@ final class NullMailer implements Mailer
      * How many suppressed messages are kept. A dunning run would otherwise
      * hold every recipient address of the batch in memory, where a crash
      * report or a core dump can carry them out.
+     *
+     * The buffer exists for tests. A real ventMail adapter has no business
+     * inheriting it — when one arrives, this class and its recorder go.
      */
     private const KEEP = 50;
 
