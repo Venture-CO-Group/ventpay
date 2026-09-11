@@ -17,8 +17,8 @@
 
 | # | Packet | Ág | Állapot |
 |---|---|---|---|
-| M1.1 | Katalógus | `feat/m1-catalog` | 🟡 PR |
-| M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ⬜ |
+| M1.1 | Katalógus | `feat/m1-catalog` | ✅ mergelve |
+| M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | 🟡 PR |
 | M1.3 | Arányosítás és preview | `feat/m1-proration` | ⬜ |
 | M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ⬜ |
 

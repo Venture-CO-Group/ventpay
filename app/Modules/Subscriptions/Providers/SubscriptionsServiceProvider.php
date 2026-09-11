@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Subscriptions\Providers;
 
+use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use App\Modules\Subscriptions\Infrastructure\DatabaseSubscriptions;
 use App\Providers\ModuleServiceProvider;
 
 /**
@@ -16,6 +18,8 @@ final class SubscriptionsServiceProvider extends ModuleServiceProvider
      */
     public function contractBindings(): array
     {
-        return [];
+        return [
+            Subscriptions::class => DatabaseSubscriptions::class,
+        ];
     }
 }

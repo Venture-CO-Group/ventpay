@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 **kész** → M1 indul (Track A)
-**Aktuális packet:** M1.2 — Ügyfél és előfizetés (`feat/m1-subscriptions`)
+**Aktuális packet:** M1.3 — Arányosítás és preview (`feat/m1-proration`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,27 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M1.2 packet állapota
+
+Ág: `feat/m1-subscriptions`
+
+- [x] `Customer`, `Address`, `TaxIdentity`, `BillingProfile` — mind tenant-scoped, összetett
+      idegen kulcsokkal (a hivatkozás nem léphet tenanthatárt)
+- [x] `SubscriptionStateMachine`: a spec 9.1 diagramja **táblázatként**, a teljes mátrix
+      tesztelve — nem mintavétel
+- [x] önmagába nem lép át, a végállapotokból nincs kiút, indok nélkül nincs átmenet
+- [x] minden átmenet `subscription_events` sort ír — **append-only granttel**
+- [x] az állapotoszlopon CHECK: a nyolc állapoton kívül semmi nem tárolható
+- [x] `PeriodCalculator`: hónapvég-szabály (jan 31 → feb 28 → **vissza** márc 31),
+      a tenant időzónája szerint számol, UTC-ben tárol, property-teszttel hézagmentesen
+- [x] próbaidő vége → aktív; 24 órán túli incomplete → lejárt
+- [x] lemondás periódusvégre (jogosultság marad) és azonnal; visszavonás a határig
+- [x] ütemezett változás a periódushatáron, addig visszavonható, egyszerre egy függő
+- [x] domain események **az outboxon**, nem közvetlen dispatch-csel
+- [x] szerződéses teszt: ez a modul pénzt nem mozgat, levelet nem küld
+
+Tesztek: 883.
 
 ## M1.1 packet állapota
 
