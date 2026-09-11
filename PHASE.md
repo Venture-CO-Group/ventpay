@@ -61,13 +61,48 @@
 - [x] `/v1` mezőnevek: `net` → `period_net`, `days` → `remaining_days`, és a két
       végpont bekerült az OpenAPI-ba a szemantikájával együtt
 
-**Eldőlt kérdés:** a `past_due` **arányosít**. A bizonylat kiállt, csak nincs
-kifizetve — a kapu azóta nem az állapotot nézi, hanem azt, hogy a periódust
-számlázzuk-e. Ugyanezen az alapon az `incomplete` is arányosít. Az egyetlen nem
-számlázott periódus a próbaidő.
-      fogja a nyers táblahivatkozást modulok között
-- [x] `venture-security`: 6 blokkoló — mind javítva
+### Negyedik biztonsági kör (5 blokkoló, mind javítva)
 
+- [x] **a rögzített váltás ára nem függ attól, mikor kérdezik** — a próbaidő lejárta
+      és az órás seprés között az előfizetés még a próbaidő periódusát hordozta, így
+      ugyanaz az egy leírt fázis 17 000-et és 31 000-et is adott, és az API a
+      rosszabbikat mondta a vevőnek. A `changeNow()` mostantól lezárja a lejárt
+      próbaidőt, mielőtt bármit eldöntene belőle — nem a seprésre vár
+- [x] a `prorates` szabálya **kimondott allow-list** a `SubscriptionState`-en, minden
+      ághoz indoklással. A korábbi „nem végállapot" megfogalmazás két olyan állapotot is
+      átengedett, amiről senki nem döntött: `unpaid` (a dunning kimerült, a számla
+      leírás felé megy) és `paused` (épp azért szünetel, hogy ne számlázzunk)
+- [x] az `incomplete` **nem** arányosít: leértékelésnél nettó jóváírást termelt olyannak,
+      aki egy fillért sem fizetett, és az `expireIncomplete()` nem vette vissza
+- [x] a záruló periódus őre a periódust **levezeti** (`PeriodCalculator::preceding`,
+      1000 esetes inverz property-teszttel), nem csak a végét hasonlítja: egy évre
+      nyújtott ablak korábban átment, és tizedannyi pénzt adott hibátlan formában
+- [x] az OpenAPI a `/change` válaszára rossz sémát írt (a preview alakját ígérte);
+      új `SubscriptionChangeResult`, és szerződéses teszt köti a sémát a válaszhoz
+- [x] zárolási sorrend: az `applySchedule()` a `subscriptions` sort veszi fel előbb,
+      ahogy a `changeNow()` — fordítva tankönyvi deadlock volt, újrapróbálkozás nélkül
+- [x] `subscription_phases_one_open` részleges unique index — a „pontosan egy nyitott
+      fázis" invariáns eddig csak PHP-ban élt
+- [x] a beragadt ütemezés **felad**: `attempts`, `last_attempt_at`, `last_error`, és a
+      limit elérésekor `subscription.change_abandoned` auditsor. Eddig óránként, némán,
+      örökre újrapróbálkozott
+- [x] `revokeSchedule()` feltételes UPDATE-tel ír, nem PHP-ban ellenőriz
+- [x] a `preview` végállapotú előfizetésre hibát ad, nem üres listát („ingyen van")
+- [x] a migráció backfillje nem a MAI állapotból számol — egy ma lemondott előfizetés
+      minden történelmi fázisát „soha nem számlázott"-ra állította volna
+- [x] **`audit_logs.sequence`**: egy kérésen belül minden auditsor ugyanazt a
+      `created_at`-et kapja, tehát „mi után mi történt" időbélyeg szerint véletlenszerű
+      választ adott. Monoton sorszám, az alkalmazás nem írhatja felül
+
+**Eldőlt kérdés:** a `past_due` **arányosít** — a bizonylat kiállt, csak nincs
+kifizetve; egy lemondott kártya nem jelentheti egyben azt is, hogy a vevő ingyen
+marad a drágább planen. Az `incomplete` **nem**: ott még nem érkezett pénz, amit
+jóváírni lehetne. Az `unpaid` és a `paused` szintén nem. A trial az egyetlen
+periódus, amire soha nem áll ki bizonylat.
+
+**Az M1.4 szerződése, tesztbe írva:** az alapsor a periódus **eleji** fázis planjéé,
+és a váltásokat az arányosítás igazítja hozzá (31 000 − 16 000 + 32 000 = 47 000).
+Ha az M1.4 az alapsort a mai planből venné, minden itteni összeg duplán számolna.
 Tesztek: 970.
 
 ## M1.2 packet állapota

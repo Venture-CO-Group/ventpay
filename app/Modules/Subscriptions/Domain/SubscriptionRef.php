@@ -44,18 +44,19 @@ final readonly class SubscriptionRef
      * The moment is what decides, because the moment is what the trial's end
      * can be compared against without waiting for anything to be swept.
      *
-     * The only period nobody is invoiced for is the trial. `incomplete` and
-     * `past_due` both have a document — one is waiting for its first payment,
-     * the other for a retry — and a phase in either still measures against
-     * money that was charged. A terminal subscription is never invoiced
-     * again, so nothing it records can reach a document.
+     * Which states have a document is an allow-list on the enum itself, with
+     * a reason on every arm — said as "not terminal" the rule silently let
+     * `unpaid` and `paused` through, and neither had been decided.
      */
     public function proratesAt(Carbon $moment): bool
     {
-        if ($this->state->isTerminal()) {
+        if (! $this->state->hasDocumentForPeriod()) {
             return false;
         }
 
+        // And the trial's own days, which the state column can still be an
+        // hour behind on: a phase beginning before the trial ends is in the
+        // period nobody is invoiced for, whatever the state says yet.
         return $this->trialEnd === null || ! $moment->lessThan($this->trialEnd);
     }
 }

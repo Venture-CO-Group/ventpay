@@ -13,7 +13,9 @@ use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use App\Modules\Subscriptions\Domain\ForbiddenTransition;
 use App\Modules\Subscriptions\Domain\Period;
+use App\Modules\Subscriptions\Domain\PeriodCalculator;
 use App\Modules\Subscriptions\Domain\SubscriptionPhaseRef;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use Illuminate\Support\Facades\Date;
@@ -41,11 +43,19 @@ final class PhaseProrationPlanner implements ProrationPlanner
         private readonly Currencies $currencies,
         private readonly Tenants $tenants,
         private readonly ProrationCalculator $calculator,
+        private readonly PeriodCalculator $periods,
     ) {}
 
     public function preview(string $subscriptionId, string $planVersionId, ?int $quantity = null): ProrationResult
     {
         $subscription = $this->subscriptions->find($subscriptionId);
+
+        if ($subscription->state->isTerminal()) {
+            // A terminal subscription cannot change plan at all, and /change
+            // says so. Answering 200 with an empty line list here reads as
+            // "this change is free" — the one reading a customer would act on.
+            throw ForbiddenTransition::between($subscription->state, $subscription->state);
+        }
 
         if (! $this->catalogue->version($planVersionId)->isPublished()) {
             // Showing a price for a draft would be showing a change that
@@ -113,7 +123,18 @@ final class PhaseProrationPlanner implements ProrationPlanner
             return;
         }
 
-        if ($period->end->equalTo($subscription->currentPeriodStart)) {
+        // Derived, not merely "ends where the current one starts": a window
+        // stretched back a year ends there too, and came back priced at a
+        // tenth of the right amount with nothing marking it as fiction.
+        $closing = $this->periods->preceding(
+            $this->currentPeriod($subscription),
+            $subscription->anchorAt,
+            $subscription->billingInterval,
+            $subscription->intervalCount,
+            $this->tenants->timezone(),
+        );
+
+        if ($period->start->equalTo($closing->start) && $period->end->equalTo($closing->end)) {
             return;
         }
 
@@ -160,9 +181,10 @@ final class PhaseProrationPlanner implements ProrationPlanner
                 // state now, so a card failing next week cannot erase money
                 // that was already earned.
                 //
-                // past_due is the interesting case and is deliberately left
-                // out for now: the document exists and is merely unpaid, so
-                // the argument runs both ways. BACKLOG carries the decision.
+                // Which states count is an allow-list on SubscriptionState,
+                // with a reason on each arm. past_due does prorate: its
+                // document exists and is merely unpaid, and a failed card must
+                // not also mean a free month on the dearer plan.
                 continue;
             }
 

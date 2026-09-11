@@ -35,16 +35,21 @@ return new class extends Migration
             $table->boolean('prorates')->nullable();
         });
 
+        // Only the trial is read from the subscription, because trial_end is
+        // a fixed moment that the phase's own start can be compared against.
+        // The state deliberately is not: a subscription cancelled today would
+        // otherwise mark every phase it ever had as "never invoiced",
+        // including ones written in active, invoiced periods — the very
+        // pattern of a later event deleting money already earned that this
+        // column exists to stop. Historical states live in
+        // subscription_events; this migration runs against zero rows, and the
+        // day it does not, it should read them.
         DB::statement(
             'update subscription_phases p
-                set prorates = (
-                    s.state not in (?, ?)
-                    and (s.trial_end is null or p.started_at >= s.trial_end)
-                )
+                set prorates = (s.trial_end is null or p.started_at >= s.trial_end)
                from subscriptions s
               where s.id = p.subscription_id
-                and p.prorates is null',
-            ['incomplete_expired', 'canceled']
+                and p.prorates is null'
         );
 
         DB::statement('alter table subscription_phases alter column prorates set default true');
@@ -77,10 +82,21 @@ return new class extends Migration
             'alter table subscription_phases add constraint subscription_phases_interval_forward
              check (ended_at is null or ended_at >= started_at)'
         );
+
+        // The whole `whereNull('ended_at')` logic assumes exactly one open
+        // phase per subscription, and until now only the conditional UPDATEs
+        // in PHP held it up. subscription_schedules has had the same partial
+        // index since it was created; this is its missing pair.
+        DB::statement(
+            'create unique index subscription_phases_one_open
+             on subscription_phases (subscription_id)
+             where ended_at is null'
+        );
     }
 
     public function down(): void
     {
+        DB::statement('drop index if exists subscription_phases_one_open');
         DB::statement('alter table subscription_phases drop constraint if exists subscription_phases_interval_forward');
         DB::statement('drop index if exists subscription_phases_chain');
 

@@ -207,3 +207,75 @@ it('egy hibás elem nem viszi el az egész sweepet', function () {
     expect($this->subscriptions->applyDueSchedules())->toBe(1)
         ->and($this->subscriptions->find($second->id)->planVersionId)->toBe($this->newVersion);
 });
+
+/**
+ * Egy publikált verzió HUF ár nélkül. Az ütemezés felvehető rá (a szabály csak
+ * a publikáltságot nézi), de az alkalmazás minden körben ugyanazon a hiányzó
+ * áron hasal el — pont a javíthatatlan, ismétlődő hiba, amit a számláló fog.
+ */
+function eur_only_version(): string
+{
+    $version = test()->catalogue->draftVersion(
+        DB::table('plan_versions')->where('id', test()->newVersion)->value('plan_id')
+    );
+
+    test()->catalogue->addPrice(
+        $version->id,
+        new Currency('EUR', 2),
+        'month',
+        PricingModel::Flat,
+        Money::of(3_900, new Currency('EUR', 2)),
+    );
+
+    test()->catalogue->publish($version->id);
+
+    return $version->id;
+}
+
+it('a sokadszor is hibázó ütemezés feladja, és nem némán', function () {
+    // A seprés eddig elkapta a hibát, naplózott és továbbment — a rollback
+    // viszont a claim-et is visszaadta, tehát a következő óra ugyanígy járt.
+    // Örökre újrapróbálkozó, néma hiba: a váltás sosem történik meg, és
+    // senki nem tud róla.
+    // Egy publikált verzió, aminek nincs HUF ára: az ütemezés felvehető, de
+    // az alkalmazás minden körben ugyanúgy elhasal rajta.
+    $scheduleId = $this->subscriptions->scheduleChange($this->subscription->id, eur_only_version());
+
+    Carbon::setTestNow($this->subscriptions->find($this->subscription->id)->currentPeriodEnd->copy()->addMinutes(5));
+
+    $limit = (int) config('ventpay.subscriptions.max_schedule_attempts');
+
+    for ($attempt = 0; $attempt < $limit + 2; $attempt++) {
+        expect($this->subscriptions->applyDueSchedules())->toBe(0);
+    }
+
+    $schedule = DB::table('subscription_schedules')->where('id', $scheduleId)->first();
+
+    // Pontosan a limitig próbálkozott, nem tovább.
+    expect((int) $schedule->attempts)->toBe($limit)
+        ->and($schedule->applied_at)->toBeNull()
+        ->and($schedule->last_error)->not->toBeNull()
+        // És a feladás nyomot hagy, amire riasztani lehet.
+        ->and(DB::table('audit_logs')
+            ->where('action', 'subscription.change_abandoned')
+            ->where('resource_id', $this->subscription->id)
+            ->count())->toBe(1);
+});
+
+it('a hibaoszlop csak a kivétel osztályát tárolja, üzenetet soha', function () {
+    // Egy QueryException üzenete a lekérdezést hordozza a behelyettesített
+    // paraméterekkel — ez az oszlop pedig emberi szemnek készül.
+    $this->subscriptions->scheduleChange($this->subscription->id, eur_only_version());
+
+    Carbon::setTestNow($this->subscriptions->find($this->subscription->id)->currentPeriodEnd->copy()->addMinutes(5));
+
+    $this->subscriptions->applyDueSchedules();
+
+    $error = (string) DB::table('subscription_schedules')
+        ->where('subscription_id', $this->subscription->id)
+        ->value('last_error');
+
+    expect(class_exists($error) || interface_exists($error))->toBeTrue()
+        ->and($error)->not->toContain(' ')
+        ->and($error)->not->toContain('select');
+});

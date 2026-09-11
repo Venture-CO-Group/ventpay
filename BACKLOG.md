@@ -19,7 +19,7 @@
 |---|---|---|---|
 | M1.1 | Katalógus | `feat/m1-catalog` | ✅ mergelve |
 | M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ✅ mergelve |
-| M1.3 | Arányosítás és preview | `feat/m1-proration` | 🟡 PR (3. review-kör javítva) |
+| M1.3 | Arányosítás és preview | `feat/m1-proration` | 🟡 PR (4. review-kör javítva) |
 | M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ⬜ |
 
 ## M2 — Stripe (Track B)
@@ -93,11 +93,17 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
 
 ## Átvitt tételek
 
-- **M1.4-ben ellenőrizendő:** a `prorates` ma abból indul ki, hogy a próbaidőn kívül
-  minden periódusra kiáll bizonylat. Amint a `billing_documents` létezik, a szabályt
-  a tényleges bizonylat létezéséhez kell kötni, és az `incomplete` → `incomplete_expired`
-  úton keletkezett arányosítási sorokat ellenőrizni kell (ma nem érhetik el a számlát,
-  mert terminál állapotban nincs több futás — de ez következmény, nem kényszer).
+- **M1.4-ben ellenőrizendő:** a `prorates` ma a `SubscriptionState::hasDocumentForPeriod()`
+  allow-listjéből jön, ami *állítás* a bizonylatokról, nem lekérdezés. Amint a
+  `billing_documents` létezik, a szabálynak a tényleges bizonylatra kell kérdeznie, és
+  az allow-list minden ágát szembe kell állítani a valósággal. A reviewer joggal
+  jelezte: amíg az Invoicing nem él, ez a döntés nem verifikálható, csak elhihető.
+- **M1.4 szerződése:** az alapsor a periódus ELEJI fázis planjéé (lásd a
+  `ProrationPreviewTest` „az M1.4 szerződése" tesztjét, 31 000 − 16 000 + 32 000 = 47 000).
+  Ha az alapsor a mai planből jönne, minden arányosítási összeg duplán számolna.
+- **A `ProrationCalculator` jóváírása katalógusárból számol**, nem abból, amit ténylegesen
+  kiszámláztunk. Amint a `billing_document_lines` létezik, a jóváírásnak az ellentételezett
+  sorból kell jönnie (a kalkulátor saját TODO-ja is ezt mondja az adópontról).
 - **M1.4-ben ellenőrizendő:** a számlázási futás a *záruló* periódusra hívja a
   `forRecordedChange($id, $period)`-ot, és a periódusvalidáció ezt engedi. Ha a futás
   egy annál régebbi periódust számlázna utólag, a validáció elutasítja — ez szándékos,

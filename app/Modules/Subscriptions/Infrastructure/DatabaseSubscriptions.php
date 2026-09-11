@@ -645,12 +645,55 @@ final class DatabaseSubscriptions implements Subscriptions
         ));
     }
 
+    /**
+     * Ends a trial that is already over, before anything is decided from it.
+     *
+     * The sweep runs hourly, so for up to an hour a subscription whose trial
+     * has ended still reads `trialing` and still carries the trial's period.
+     * Anything deciding money from that row decides it from a period that is
+     * over: the same recorded change priced against the trial's window came
+     * back at +17 000 and against the real one at +31 000, depending only on
+     * whether the sweep had run yet — and the API had already told the
+     * customer the first number.
+     *
+     * Rather than teach every reader to distrust the row, the writer brings it
+     * up to date first. Idempotent, and a no-op for every subscription that is
+     * not a trial past its end.
+     */
+    private function endTrialIfOver(string $subscriptionId): void
+    {
+        $row = $this->row($subscriptionId);
+
+        if ((string) $row->state !== SubscriptionState::Trialing->value) {
+            return;
+        }
+
+        if ($row->trial_end === null || Carbon::parse((string) $row->trial_end)->greaterThan(Date::now())) {
+            return;
+        }
+
+        // The same transition and the same re-anchor the sweep would perform,
+        // tolerant of the sweep having just performed it.
+        $this->tryTransition(
+            $subscriptionId,
+            SubscriptionState::Active,
+            'trial ended',
+            SubscriptionState::Trialing,
+            $this->reanchorColumns(...),
+        );
+    }
+
     public function changeNow(
         string $subscriptionId,
         string $planVersionId,
         string $reason,
         int $quantity = 1,
     ): SubscriptionRef {
+        // Before the row is read for anything: a trial that ended an hour ago
+        // still reads `trialing` until the sweep catches up, and every number
+        // below would come from the period that trial was in.
+        $this->endTrialIfOver($subscriptionId);
+
         $row = $this->row($subscriptionId);
         $state = SubscriptionState::from((string) $row->state);
 
@@ -814,10 +857,19 @@ final class DatabaseSubscriptions implements Subscriptions
             throw new InvalidArgumentException('That change has already been applied.');
         }
 
-        $this->table('subscription_schedules')->where('id', $scheduleId)->update([
-            'revoked_at' => Date::now(),
-            'updated_at' => Date::now(),
-        ]);
+        // The predicate stays on the UPDATE. Checked only in PHP, a schedule
+        // applied between the read and the write would be marked revoked as
+        // well, and the constraint forbidding both raises a 500 — exactly at
+        // the boundary where the two fall due together.
+        $revoked = $this->table('subscription_schedules')
+            ->where('id', $scheduleId)
+            ->whereNull('applied_at')
+            ->whereNull('revoked_at')
+            ->update(['revoked_at' => Date::now(), 'updated_at' => Date::now()]);
+
+        if ($revoked === 0) {
+            throw new InvalidArgumentException('That change has already been applied.');
+        }
 
         $this->audit->record(
             action: 'subscription.change_revoked',
@@ -833,6 +885,7 @@ final class DatabaseSubscriptions implements Subscriptions
         $due = $this->table('subscription_schedules')
             ->whereNull('applied_at')
             ->whereNull('revoked_at')
+            ->where('attempts', '<', (int) Config::get('ventpay.subscriptions.max_schedule_attempts'))
             ->where('effective_at', '<=', Date::now())
             // In the order the changes were meant to happen. Unordered, a
             // backlog of two due schedules could apply the older one last:
@@ -842,7 +895,57 @@ final class DatabaseSubscriptions implements Subscriptions
             ->orderBy('id')
             ->get();
 
-        return $this->sweep($due, fn (object $schedule): bool => $this->applySchedule($schedule));
+        return $this->sweep(
+            $due,
+            fn (object $schedule): bool => $this->applySchedule($schedule),
+            function (object $schedule, Throwable $e): void {
+                $this->recordScheduleFailure($schedule, $e);
+            },
+        );
+    }
+
+    /**
+     * Counts one failed attempt, and gives up out loud once there have been
+     * enough of them.
+     *
+     * Written on its own connection-level statement after the rollback, not
+     * inside the failed transaction — that transaction took the count with it
+     * when it went back, which is exactly how the sweep came to retry the same
+     * row for ever.
+     */
+    private function recordScheduleFailure(object $schedule, Throwable $e): void
+    {
+        $limit = (int) Config::get('ventpay.subscriptions.max_schedule_attempts');
+
+        $attempts = (int) $this->table('subscription_schedules')
+            ->where('id', (string) $schedule->id)
+            ->value('attempts') + 1;
+
+        $this->table('subscription_schedules')->where('id', (string) $schedule->id)->update([
+            'attempts' => $attempts,
+            'last_attempt_at' => Date::now(),
+            // The class, never the message: a QueryException's carries the
+            // statement with its bindings interpolated, and this column is
+            // read by people.
+            'last_error' => $e::class,
+            'updated_at' => Date::now(),
+        ]);
+
+        if ($attempts < $limit) {
+            return;
+        }
+
+        $this->audit->record(
+            action: 'subscription.change_abandoned',
+            resourceType: 'subscription',
+            resourceId: (string) $schedule->subscription_id,
+            actor: $this->actors->actor(),
+            changes: [
+                'schedule_id' => (string) $schedule->id,
+                'attempts' => $attempts,
+                'last_error' => $e::class,
+            ],
+        );
     }
 
     /**
@@ -855,8 +958,9 @@ final class DatabaseSubscriptions implements Subscriptions
      *
      * @param  iterable<mixed>  $items
      * @param  callable(mixed): bool  $handle
+     * @param  (callable(mixed, Throwable): void)|null  $onFailure
      */
-    private function sweep(iterable $items, callable $handle): int
+    private function sweep(iterable $items, callable $handle, ?callable $onFailure = null): int
     {
         $moved = 0;
 
@@ -866,6 +970,13 @@ final class DatabaseSubscriptions implements Subscriptions
                     $moved++;
                 }
             } catch (Throwable $e) {
+                if ($onFailure !== null) {
+                    // After the rollback, so the count survives the failure
+                    // that caused it. Inside, it would roll back too — and an
+                    // attempt that is not counted is an hourly retry for ever.
+                    $onFailure($item, $e);
+                }
+
                 // The class and nothing else. A QueryException's message
                 // carries the statement with its bindings interpolated, and a
                 // sweep's log is not a place for customer data — today the
@@ -923,6 +1034,15 @@ final class DatabaseSubscriptions implements Subscriptions
         $effectiveAt = Carbon::parse((string) $schedule->effective_at);
 
         return (bool) $this->database->connection()->transaction(function () use ($schedule, $now, $effectiveAt): bool {
+            // The subscription row first, then the schedule — the same order
+            // changeNow() takes them in. Reversed, the two paths hold one
+            // lock each and wait for the other's: a deadlock, and with no
+            // retry the customer gets a 500 at the moment they change plan.
+            $this->table('subscriptions')
+                ->where('id', (string) $schedule->subscription_id)
+                ->lockForUpdate()
+                ->first();
+
             // Re-read inside the transaction and take the row: two sweeps
             // running at once would otherwise both apply it, closing each
             // other's phase and sending the event twice.

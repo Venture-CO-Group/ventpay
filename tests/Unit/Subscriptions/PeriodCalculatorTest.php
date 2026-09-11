@@ -234,3 +234,30 @@ it('ismeretlen időzónára hibázik, nem esik vissza UTC-re', function () {
     expect(fn () => $this->calculator->next(utc('2026-03-15T00:00:00Z'), 'month', 1, 'Mars/Olympus'))
         ->toThrow(InvalidArgumentException::class);
 });
+
+it('a preceding a following pontos inverze — ezer véletlen eset', function () {
+    // Property: bármely periódusra, bármely horgonnyal, a „megelőző" periódus
+    // előregördítve pontosan visszaadja az eredetit. A hónapvégi csonkolás
+    // nem szimmetrikus, ezért ez nem magától értetődő — és a záruló periódus
+    // őre épp erre épül.
+    mt_srand(20260912);
+
+    $calculator = new PeriodCalculator;
+
+    for ($i = 0; $i < 1_000; $i++) {
+        $interval = ['day', 'week', 'month', 'year'][mt_rand(0, 3)];
+        $count = mt_rand(1, 3);
+        $zone = ['Europe/Budapest', 'UTC', 'America/New_York'][mt_rand(0, 2)];
+
+        $anchor = Carbon::parse('2025-01-01T00:00:00', $zone)
+            ->addDays(mt_rand(0, 900))
+            ->addHours(mt_rand(0, 23));
+
+        $period = $calculator->next($anchor, $interval, $count, $zone);
+        $previous = $calculator->preceding($period, $anchor, $interval, $count, $zone);
+        $rolled = $calculator->following($previous, $anchor, $interval, $count, $zone);
+
+        expect($rolled->start->toIso8601String())->toBe($period->start->toIso8601String())
+            ->and($rolled->end->toIso8601String())->toBe($period->end->toIso8601String());
+    }
+});

@@ -64,7 +64,8 @@ paths:
       description: >
         A választ a MÁR RÖGZÍTETT állapotból olvassa vissza, nem a végrehajtás
         előtti számításból — a kettő eltérése volna az a hiba, amit senki nem
-        venne észre. A `data` alakja azonos a preview-éval.
+        venne észre. Az arányosítás a `data.proration` alatt van, az előfizetés
+        új állapota mellett.
       operationId: changeSubscriptionPlan
       parameters:
         - $ref: '#/components/parameters/SubscriptionId'
@@ -88,7 +89,7 @@ paths:
                   maxLength: 200
       responses:
         '200':
-          description: A rögzített arányosítás
+          description: A rögzített váltás és az arányosítása
           content:
             application/json:
               schema:
@@ -96,7 +97,7 @@ paths:
                 required: [data]
                 properties:
                   data:
-                    $ref: '#/components/schemas/ProrationResult'
+                    $ref: '#/components/schemas/SubscriptionChangeResult'
         '409':
           description: Az előfizetés közben elmozdult
         '422':
@@ -104,6 +105,23 @@ paths:
 
 components:
   schemas:
+    SubscriptionChangeResult:
+      type: object
+      required: [id, plan_version_id, state, current_period_end, proration]
+      properties:
+        id:
+          type: string
+          format: uuid
+        plan_version_id:
+          type: string
+          format: uuid
+        state:
+          type: string
+        current_period_end:
+          type: string
+          format: date-time
+        proration:
+          $ref: '#/components/schemas/ProrationResult'
     ProrationResult:
       type: object
       required: [lines, period_net]

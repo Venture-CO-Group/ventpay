@@ -13,6 +13,7 @@ use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use App\Modules\Subscriptions\Domain\ForbiddenTransition;
 use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Database\QueryException;
@@ -632,4 +633,141 @@ it('a prorates szabálya egy helyen él — a ref és a leírt fázis nem térhe
 
         Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
     }
+});
+
+it('a rögzített váltás ára nem függ attól, mikor kérdezik — összegre', function () {
+    // Ez a lényegi állítás, és darabszámmal nem mérhető. A seprés előtt az
+    // előfizetés a próbaidő periódusát hordozta, utána a fizetettét — ugyanaz
+    // az EGY leírt fázis így 17 000-et és 31 000-et is adott, és az API a
+    // rosszabbikat mondta meg a vevőnek.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Váltó Kft.')->id;
+    $trial = $this->subscriptions->create($customerId, $this->pro, 'HUF', trialDays: 14);
+    $trialEnd = $this->subscriptions->find($trial->id)->trialEnd;
+
+    // Fél órával a próbaidő vége után, a seprés előtt.
+    Carbon::setTestNow($trialEnd->copy()->addMinutes(30));
+    $this->subscriptions->changeNow($trial->id, $this->business, 'váltás');
+
+    $before = array_map(
+        fn ($line) => $line->amount->amountMinor,
+        $this->planner->forRecordedChange($trial->id)->lines
+    );
+
+    // És most fut a seprés.
+    Carbon::setTestNow($trialEnd->copy()->addHour());
+    $this->subscriptions->endExpiredTrials();
+
+    $after = array_map(fn ($line) => $line->amount->amountMinor, $this->planner->forRecordedChange($trial->id)->lines);
+
+    expect($before)->toBe($after)
+        // És az összeg a fizetett periódusé: a váltás a periódus legelején
+        // történt, tehát a teljes periódus jóváírása és terhelése.
+        ->and($after)->toBe([-31_000, 62_000]);
+});
+
+it('az arányosítás a periódus eleji fázis alapdíjához mér — ez az M1.4 szerződése', function () {
+    // Az arányosítás önmagában értelmetlen: csak az alapsorral együtt adja ki
+    // a helyes számlát. A modell az, hogy az alapsor a periódus ELEJI fázis
+    // planjéé, és a váltásokat az arányosítás igazítja hozzá. Ha az M1.4 az
+    // alapsort a mai planből venné, minden itteni összeg duplán számolna.
+    //
+    // A periódus legelején történt váltás ezért ad teljes periódusnyi
+    // jóváírást és terhelést: 31 000 (alap, Pro) − 31 000 + 62 000 = 62 000,
+    // azaz pontosan egy hónap Business. A számokat itt írjuk ki, hogy az
+    // M1.4 ne térhessen el tőlük némán.
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, 'félidei váltás');
+
+    $lines = $this->planner->forRecordedChange($this->subscription->id)->lines;
+    $proration = array_sum(array_map(fn ($line) => $line->amount->amountMinor, $lines));
+
+    // Március: 31 nap, a váltás a 16-án, tehát 16 nap marad.
+    expect(array_map(fn ($line) => $line->amount->amountMinor, $lines))->toBe([-16_000, 32_000]);
+
+    // Alapsor (Pro, a periódus eleji fázis) + arányosítás.
+    expect(31_000 + $proration)->toBe(47_000);
+});
+
+it('az egy évre nyújtott ablakot is elutasítja, nem csak a rossz véget', function () {
+    // Az őr korábban csak a periódus VÉGÉT nézte. Egy évre nyújtott ablak
+    // ugyanoda ért véget, és hibátlannak látszó, tizedannyi pénzt adott:
+    // -1 359 / +2 718 a helyes -16 000 / +32 000 helyett.
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, 'félidei váltás');
+
+    $subscription = $this->subscriptions->find($this->subscription->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T02:00:00', 'Europe/Budapest'));
+    $this->subscriptions->advancePeriod($this->subscription->id);
+
+    $stretched = new Period(
+        $subscription->currentPeriodStart->copy()->subYear(),
+        $subscription->currentPeriodEnd,
+    );
+
+    expect(fn () => $this->planner->forRecordedChange($this->subscription->id, $stretched))
+        ->toThrow(PeriodNotOnBoundary::class);
+});
+
+it('minden előfizetés-állapotra kimondott, összeggel mért döntés van', function (
+    array $path,
+    array $expected,
+) {
+    // A szabály korábban „nem végállapot" volt, és így két olyan állapot is
+    // arányosított, amiről senki nem döntött: az `unpaid` (a dunning kimerült,
+    // a számla leírás felé megy) és a `paused` (épp azért szünetel, hogy ne
+    // számlázzunk). Minden ághoz összeg tartozik, nem darabszám.
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    foreach ($path as $state) {
+        $this->subscriptions->transition($this->subscription->id, $state, 'teszt');
+    }
+
+    $lines = $this->planner->preview($this->subscription->id, $this->business)->lines;
+
+    expect(array_map(fn ($line) => $line->amount->amountMinor, $lines))->toBe($expected);
+})->with([
+    'active — kiszámlázva' => [[], [-16_000, 32_000]],
+    'past_due — a bizonylat kiállt, csak nincs fizetve' => [
+        [SubscriptionState::PastDue], [-16_000, 32_000],
+    ],
+    'unpaid — a dunning kimerült, leírás felé megy' => [
+        [SubscriptionState::PastDue, SubscriptionState::Unpaid], [],
+    ],
+    'paused — épp azért szünetel, hogy ne számlázzunk' => [
+        [SubscriptionState::Paused], [],
+    ],
+]);
+
+it('az első fizetésre váró előfizetés leértékelése nem termel nettó jóváírást', function () {
+    // A reviewer mérése: `incomplete` állapotban egy Business → Pro váltás
+    // -32 000 / +16 000, azaz NETTÓ -16 000 jóváírás olyannak, aki egy
+    // fillért sem fizetett. Az `expireIncomplete()` semmit nem vesz vissza,
+    // tehát az adatban benne marad.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Nem fizetett Kft.')->id;
+    $pending = $this->subscriptions->create($customerId, $this->business, 'HUF');
+
+    expect($this->subscriptions->find($pending->id)->state)->toBe(SubscriptionState::Incomplete);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->changeNow($pending->id, $this->pro, 'leértékelés fizetés előtt');
+
+    $lines = $this->planner->forRecordedChange($pending->id)->lines;
+
+    expect(array_map(fn ($line) => $line->amount->amountMinor, $lines))->toBe([]);
+});
+
+it('lemondott előfizetésre a preview hibát ad, nem üres listát', function () {
+    // Az üres sorlista 200-cal azt jelenti, hogy „ez a váltás ingyen van" —
+    // a `/change` közben `ForbiddenTransition`-nel utasítja el. A kettő
+    // eltérése épp a vevő felé látszik.
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'a vevő felmondott');
+
+    expect(fn () => $this->planner->preview($this->subscription->id, $this->business))
+        ->toThrow(ForbiddenTransition::class);
 });
