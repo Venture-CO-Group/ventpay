@@ -19,6 +19,13 @@ use InvalidArgumentException;
  * day twice a year, and a monthly invoice would carry a day of the wrong
  * month.
  *
+ * One consequence of working in local time: on the day the clocks go forward
+ * an hour does not exist. A subscription anchored at 02:30 in Budapest has no
+ * 02:30 on the last Sunday of March, and its boundary lands at 03:30 that
+ * once — forward, never backward, so the period is never shortened and never
+ * duplicated. On the autumn change the hour happens twice and the earlier one
+ * is taken, for the same reason.
+ *
  * The month-end rule anchors on the original day of month, not on the last
  * boundary. A subscription that starts on the 31st bills to the 28th in
  * February and then back to the 31st in March. Anchoring on the previous

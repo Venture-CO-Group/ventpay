@@ -182,6 +182,8 @@ return new class extends Migration
              foreign key (tenant_id, subscription_id) references subscriptions (tenant_id, id) on delete cascade'
         );
 
+        $this->createStateChangeGuard();
+
         foreach (['subscriptions', 'subscription_items', 'subscription_schedules', 'subscription_phases'] as $table) {
             TenantPolicy::apply($table);
         }
@@ -193,11 +195,59 @@ return new class extends Migration
 
     public function down(): void
     {
+        DB::statement('drop trigger if exists subscriptions_state_change_recorded on subscriptions');
+        DB::statement('drop function if exists ventpay_assert_subscription_event()');
+
         Schema::dropIfExists('subscription_events');
         Schema::dropIfExists('subscription_phases');
         Schema::dropIfExists('subscription_schedules');
         Schema::dropIfExists('subscription_items');
         Schema::dropIfExists('subscriptions');
+    }
+
+    /**
+     * A state change has to leave a record of itself.
+     *
+     * The check constraint keeps the vocabulary; this keeps the history. A
+     * raw `update subscriptions set state = 'canceled'` is a perfectly valid
+     * state and a perfectly silent one: no event, no reason, nothing to answer
+     * with when the customer asks why their access ended.
+     *
+     * Deferred, so the service can write the row and the event in either
+     * order within its transaction.
+     */
+    private function createStateChangeGuard(): void
+    {
+        DB::unprepared(<<<'SQL'
+            create or replace function ventpay_assert_subscription_event() returns trigger as $ventpay$
+            begin
+              if new.state = old.state then
+                return new;
+              end if;
+
+              if not exists (
+                select 1 from subscription_events e
+                 where e.subscription_id = new.id
+                   and e.to_state = new.state
+                   and e.occurred_at >= old.updated_at
+              ) then
+                raise exception
+                  'Subscription % changed state to % with no subscription_events row to explain it',
+                  new.id, new.state
+                  using errcode = 'check_violation';
+              end if;
+
+              return new;
+            end;
+            $ventpay$ language plpgsql;
+        SQL);
+
+        DB::statement(
+            'create constraint trigger subscriptions_state_change_recorded
+             after update on subscriptions
+             deferrable initially deferred
+             for each row execute function ventpay_assert_subscription_event()'
+        );
     }
 
     private function stateList(): string

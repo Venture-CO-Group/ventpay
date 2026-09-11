@@ -63,6 +63,127 @@ final class DatabaseCustomers implements Customers
         return new CustomerRef((string) $row->id, (string) $row->name, $row->external_ref);
     }
 
+    public function setBillingAddress(
+        string $customerId,
+        string $country,
+        ?string $postalCode = null,
+        ?string $city = null,
+        ?string $line1 = null,
+        ?string $line2 = null,
+    ): string {
+        $this->find($customerId);
+
+        if (preg_match('/^[A-Z]{2}$/', $country) !== 1) {
+            // Two letters, because that is what the tax rules read. A free
+            // text country would have to be matched later, by somebody
+            // guessing.
+            throw new InvalidArgumentException("'{$country}' is not an ISO 3166-1 alpha-2 country code.");
+        }
+
+        $id = (string) Str::uuid();
+        $now = Date::now();
+
+        $this->table('addresses')->insert([
+            'id' => $id,
+            'tenant_id' => $this->tenants->id(),
+            'customer_id' => $customerId,
+            'country' => $country,
+            'postal_code' => $postalCode,
+            'city' => $city,
+            'line1' => $line1,
+            'line2' => $line2,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $this->audit->record(
+            action: 'customer.address_added',
+            resourceType: 'customer',
+            resourceId: $customerId,
+            actor: $this->actors->actor(),
+            // The country, because the tax decision turns on it. Not the
+            // street: an eight-year audit trail is not an address book.
+            changes: ['address_id' => $id, 'country' => $country],
+        );
+
+        return $id;
+    }
+
+    public function setTaxIdentity(string $customerId, string $kind, string $value, string $country): string
+    {
+        $this->find($customerId);
+
+        $id = (string) Str::uuid();
+        $now = Date::now();
+
+        $this->table('tax_identities')->updateOrInsert(
+            ['customer_id' => $customerId, 'kind' => $kind],
+            [
+                'id' => $id,
+                'tenant_id' => $this->tenants->id(),
+                'value' => $value,
+                'country' => $country,
+                // Never validated yet, which is not the same as invalid — the
+                // tax decision has to tell those apart.
+                'validated_at' => null,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+        );
+
+        $this->audit->record(
+            action: 'customer.tax_identity_set',
+            resourceType: 'customer',
+            resourceId: $customerId,
+            actor: $this->actors->actor(),
+            changes: ['kind' => $kind, 'country' => $country],
+        );
+
+        return (string) $this->table('tax_identities')
+            ->where('customer_id', $customerId)
+            ->where('kind', $kind)
+            ->value('id');
+    }
+
+    public function setBillingProfile(
+        string $customerId,
+        string $currency,
+        ?string $billingAddressId = null,
+        ?string $taxIdentityId = null,
+        ?string $invoiceEmail = null,
+    ): string {
+        $this->find($customerId);
+
+        $id = (string) Str::uuid();
+        $now = Date::now();
+
+        $this->table('customer_billing_profiles')->updateOrInsert(
+            ['customer_id' => $customerId],
+            [
+                'id' => $id,
+                'tenant_id' => $this->tenants->id(),
+                'currency' => $currency,
+                'billing_address_id' => $billingAddressId,
+                'tax_identity_id' => $taxIdentityId,
+                'invoice_email' => $invoiceEmail,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+        );
+
+        $this->audit->record(
+            action: 'customer.billing_profile_set',
+            resourceType: 'customer',
+            resourceId: $customerId,
+            actor: $this->actors->actor(),
+            changes: ['currency' => $currency],
+        );
+
+        return (string) $this->table('customer_billing_profiles')
+            ->where('customer_id', $customerId)
+            ->value('id');
+    }
+
     public function billingCountry(string $customerId): ?string
     {
         $profile = $this->table('customer_billing_profiles')

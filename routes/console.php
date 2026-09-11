@@ -52,6 +52,7 @@ Schedule::call(function (): void {
     foreach (DB::table('tenants')->pluck('id') as $tenantId) {
         $tenants->runFor((string) $tenantId, function () use ($subscriptions): void {
             $subscriptions->endExpiredTrials();
+            $subscriptions->endDueCancellations();
             $subscriptions->expireIncomplete();
             $subscriptions->applyDueSchedules();
         });

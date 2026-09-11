@@ -1,0 +1,101 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+beforeEach(function () {
+    $this->context = app(TenantContext::class);
+    $this->customers = app(Customers::class);
+
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id);
+
+    $this->customerId = $this->customers->create('Kovács Bt.', 'szamla@kovacsbt.test', 'ventos-42')->id;
+});
+
+it('az ügyfél a külső hivatkozásával kereshető vissza', function () {
+    expect($this->customers->find($this->customerId)->externalRef)->toBe('ventos-42');
+});
+
+it('a külső hivatkozás tenantonként egyedi', function () {
+    expect(fn () => $this->customers->create('Másik', null, 'ventos-42'))
+        ->toThrow(QueryException::class);
+});
+
+it('cím nélkül nincs számlázási ország', function () {
+    // A Tax modul döntési fája ezen indul (spec 11.1), és a „nem tudjuk"
+    // nem ugyanaz, mint a „belföldi".
+    expect($this->customers->billingCountry($this->customerId))->toBeNull();
+});
+
+it('a számlázási profil a címhez köti az országot', function () {
+    $addressId = $this->customers->setBillingAddress($this->customerId, 'HU', '1052', 'Budapest', 'Váci utca 1.');
+    $this->customers->setBillingProfile($this->customerId, 'HUF', billingAddressId: $addressId);
+
+    expect($this->customers->billingCountry($this->customerId))->toBe('HU');
+});
+
+it('nem ISO országkódot nem fogad el', function () {
+    expect(fn () => $this->customers->setBillingAddress($this->customerId, 'Magyarország'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('az adóazonosító validálatlanul kerül be', function () {
+    // A VIES-ellenőrzés külön aktus, saját dátummal. Az „ellenőrizetlen" nem
+    // lehet megkülönböztethetetlen az „ellenőrzött és érvényes"-től.
+    $id = $this->customers->setTaxIdentity($this->customerId, 'eu_vat', 'HU12345678', 'HU');
+
+    expect(DB::table('tax_identities')->where('id', $id)->value('validated_at'))->toBeNull();
+});
+
+it('ugyanabból a fajtából egy adóazonosító van', function () {
+    $this->customers->setTaxIdentity($this->customerId, 'eu_vat', 'HU12345678', 'HU');
+    $this->customers->setTaxIdentity($this->customerId, 'eu_vat', 'HU87654321', 'HU');
+
+    expect(DB::table('tax_identities')->where('customer_id', $this->customerId)->count())->toBe(1)
+        ->and(DB::table('tax_identities')->where('customer_id', $this->customerId)->value('value'))
+        ->toBe('HU87654321');
+});
+
+it('egy ügyfélnek egy számlázási profilja van', function () {
+    $this->customers->setBillingProfile($this->customerId, 'HUF');
+    $this->customers->setBillingProfile($this->customerId, 'EUR');
+
+    expect(DB::table('customer_billing_profiles')->where('customer_id', $this->customerId)->count())->toBe(1)
+        ->and(DB::table('customer_billing_profiles')->where('customer_id', $this->customerId)->value('currency'))
+        ->toBe('EUR');
+});
+
+it('másik tenant ügyfeléhez nem lehet címet írni', function () {
+    $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
+        'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
+    ]));
+
+    $this->context->bind($beta->id);
+
+    expect(fn () => $this->customers->setBillingAddress($this->customerId, 'HU'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('az auditsor az országot viszi, az utcát nem', function () {
+    // Az audit nyolc évig áll és nem törölhető; egy címjegyzék nem való bele.
+    $this->customers->setBillingAddress($this->customerId, 'HU', '1052', 'Budapest', 'Váci utca 1.');
+
+    $changes = (string) DB::table('audit_logs')->where('action', 'customer.address_added')->value('changes');
+
+    expect($changes)->toContain('HU')->not->toContain('Váci utca');
+});
+
+it('az ügyfél nevét sem írja az auditba', function () {
+    $changes = (string) DB::table('audit_logs')->where('action', 'customer.created')->value('changes');
+
+    expect($changes)->not->toContain('Kovács');
+});

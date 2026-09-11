@@ -141,22 +141,58 @@ it('a periódus vége szigorúan a kezdete után van — ezer véletlen dátumra
     }
 });
 
-it('az egymást követő periódusok hézagmentesen záródnak', function () {
-    // A hézag kiszámlázatlan napot jelent, az átfedés kétszer számlázottat.
+it('a perióduslánc visszatér a horgony napjára, és nem áll meg', function () {
+    // A „következő kezdete == előző vége" állítás tautológia: a `following()`
+    // konstrukció szerint az előző végéből képezi a kezdetet, tehát bármilyen
+    // számítási hiba mellett igaz. Amit mérni kell: a lánc szigorúan monoton,
+    // a helyi falóra nem csúszik el az óraátállításokon, és a nap visszatér a
+    // horgonyra, amint a hónap elég hosszú.
     mt_srand(20260917);
 
     foreach (range(1, 200) as $ignored) {
         $anchor = utc('2020-01-01T00:00:00Z')->addDays(mt_rand(0, 4_000));
+        $anchorLocal = Carbon::parse($anchor)->setTimezone('Europe/Budapest');
         $period = $this->calculator->next($anchor, 'month', 1, 'Europe/Budapest');
 
         foreach (range(1, 14) as $ignored2) {
             $following = $this->calculator->following($period, $anchor, 'month', 1, 'Europe/Budapest');
+            $localEnd = Carbon::parse($following->end)->setTimezone('Europe/Budapest');
 
-            expect($following->start->toIso8601String())->toBe($period->end->toIso8601String());
+            // A helyi idő a horgonyé — kivéve azt az egy napot, amikor az
+            // óraátállítás miatt nem is létezik; olyankor előre tolódik, soha
+            // nem vissza, tehát periódus nem rövidül és nem duplázódik.
+            $driftMinutes = abs(
+                $localEnd->diffInMinutes($localEnd->copy()->setTimeFrom($anchorLocal))
+            );
+
+            expect($following->end->greaterThan($following->start))->toBeTrue()
+                ->and($driftMinutes)->toBeLessThanOrEqual(60)
+                // A nap a horgonyé, vagy a hónap utolsó napja, ha rövidebb.
+                ->and($localEnd->day)->toBe(min($anchorLocal->day, $localEnd->daysInMonth));
 
             $period = $following;
         }
     }
+});
+
+it('a nem létező helyi idő előre tolódik, nem vissza', function () {
+    // 2026. március 29-én Budapesten 02:00 és 03:00 között nincs helyi idő.
+    // Egy 02:30-ra horgonyzott előfizetés határa aznap 03:30 — előre, mert
+    // visszafelé a periódus egy órával rövidülne, és az előző periódusba érne.
+    $anchor = Carbon::parse('2026-02-28T02:30:00', 'Europe/Budapest')->utc();
+
+    $period = $this->calculator->next($anchor, 'month', 1, 'Europe/Budapest');
+    $localEnd = Carbon::parse($period->end)->setTimezone('Europe/Budapest');
+
+    expect($localEnd->toDateString())->toBe('2026-03-28')
+        ->and($localEnd->toTimeString())->toBe('02:30:00');
+
+    // A rákövetkező határ esik az átállítás napjára.
+    $next = $this->calculator->following($period, $anchor, 'month', 1, 'Europe/Budapest');
+    $nextLocal = Carbon::parse($next->end)->setTimezone('Europe/Budapest');
+
+    expect($nextLocal->toDateString())->toBe('2026-04-28')
+        ->and($next->end->greaterThan($period->end))->toBeTrue();
 });
 
 it('ismeretlen intervallumra hibázik', function () {

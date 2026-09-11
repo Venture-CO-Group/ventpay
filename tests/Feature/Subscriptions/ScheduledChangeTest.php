@@ -148,3 +148,62 @@ it('kiadatlan verzióra nem lehet váltást ütemezni', function () {
     expect(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $draft->id))
         ->toThrow(InvalidArgumentException::class);
 });
+
+it('a végrehajtás az itemet is átviszi az új ár alá', function () {
+    // Enélkül az előfizetés azt mondja, hogy az új verzión van, az item
+    // viszont a régi verzió árára mutat — és a számlázási futás attól függően
+    // számláz 11 900-at vagy 14 900-at, melyik forrást olvassa.
+    $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T10:00:01Z'));
+    $this->subscriptions->applyDueSchedules();
+
+    $priceId = DB::table('subscription_items')
+        ->where('subscription_id', $this->subscription->id)
+        ->value('price_id');
+
+    expect(DB::table('prices')->where('id', $priceId)->value('plan_version_id'))->toBe($this->newVersion)
+        ->and((int) DB::table('prices')->where('id', $priceId)->value('amount_minor'))->toBe(14_900);
+});
+
+it('kétszer futtatva egyszer hajtja végre', function () {
+    // A sweep óránként fut és megszakítható. Két párhuzamos futás egyébként
+    // egymás fázisát zárná le, és kétszer küldené ki az eseményt.
+    $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T10:00:01Z'));
+
+    expect($this->subscriptions->applyDueSchedules())->toBe(1)
+        ->and($this->subscriptions->applyDueSchedules())->toBe(0)
+        ->and(DB::table('subscription_phases')->where('subscription_id', $this->subscription->id)->count())
+        ->toBe(2)
+        // Csak a verzióváltás eseményét számoljuk: a `subscription.changed`
+        // nevet az aktiválás is használja. A payload jsonb, tehát a
+        // tartalmára kérdezünk, nem a szövegére.
+        ->and(DB::table('outbox_events')
+            ->where('name', 'subscription.changed')
+            ->whereRaw("payload->>'change' = ?", ['plan_version'])
+            ->count())->toBe(1);
+});
+
+it('egy hibás elem nem viszi el az egész sweepet', function () {
+    // A kivétel korábban kibuborékolt a tenant-cikluson át, és az adott
+    // órában minden soron következő tenant sweepje kimaradt — némán.
+    $other = app(Customers::class)->create('Másik Kft.');
+
+    $second = $this->subscriptions->create($other->id, $this->oldVersion, 'HUF');
+    $this->subscriptions->transition($second->id, SubscriptionState::Active, 'fizetve');
+
+    $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion);
+    $this->subscriptions->scheduleChange($second->id, $this->newVersion);
+
+    // Az egyik ütemezés alól kivesszük az árat: a katalógus nem tud árat
+    // adni, tehát a végrehajtás elbukik rajta.
+    DB::table('subscriptions')->where('id', $this->subscription->id)->update(['currency' => 'EUR']);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T10:00:01Z'));
+
+    // A másik viszont lefut.
+    expect($this->subscriptions->applyDueSchedules())->toBe(1)
+        ->and($this->subscriptions->find($second->id)->planVersionId)->toBe($this->newVersion);
+});

@@ -20,6 +20,34 @@ interface Customers
     public function find(string $customerId): CustomerRef;
 
     /**
+     * Records where the customer is, which is what decides the tax treatment
+     * (spec 11.1) and what appears on the invoice.
+     */
+    public function setBillingAddress(
+        string $customerId,
+        string $country,
+        ?string $postalCode = null,
+        ?string $city = null,
+        ?string $line1 = null,
+        ?string $line2 = null,
+    ): string;
+
+    /**
+     * A VAT number or equivalent. Recorded unvalidated: VIES confirmation is
+     * a separate act with its own date (spec 11.3), and "never checked" must
+     * not look like "checked and valid".
+     */
+    public function setTaxIdentity(string $customerId, string $kind, string $value, string $country): string;
+
+    public function setBillingProfile(
+        string $customerId,
+        string $currency,
+        ?string $billingAddressId = null,
+        ?string $taxIdentityId = null,
+        ?string $invoiceEmail = null,
+    ): string;
+
+    /**
      * The billing country, which the tax decision needs (spec 11.1). Null when
      * no address has been recorded yet.
      */

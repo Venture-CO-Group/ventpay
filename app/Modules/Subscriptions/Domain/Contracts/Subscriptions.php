@@ -20,10 +20,17 @@ use App\Modules\Subscriptions\Domain\SubscriptionState;
  */
 interface Subscriptions
 {
+    /**
+     * The interval is part of what was agreed, not something to infer: one
+     * plan version may carry a monthly and a yearly price in the same
+     * currency, and guessing between them decides what the customer pays.
+     */
     public function create(
         string $customerId,
         string $planVersionId,
         string $currency,
+        string $interval = 'month',
+        int $intervalCount = 1,
         ?int $trialDays = null,
         int $quantity = 1,
     ): SubscriptionRef;
@@ -48,9 +55,20 @@ interface Subscriptions
     public function resume(string $subscriptionId, string $reason): SubscriptionRef;
 
     /**
-     * Turns expired trials into active subscriptions. Returns how many.
+     * Turns expired trials into active subscriptions. Returns how many were
+     * actually moved — not how many were found, which would report success
+     * for work that did not happen.
      */
     public function endExpiredTrials(): int;
+
+    /**
+     * Ends the subscriptions whose cancellation date has arrived.
+     *
+     * Without this, "cancel at period end" is a flag nobody reads: the
+     * subscription stays active, keeps its entitlement, and is billed again at
+     * the next boundary.
+     */
+    public function endDueCancellations(): int;
 
     /**
      * Expires subscriptions whose first payment never arrived.

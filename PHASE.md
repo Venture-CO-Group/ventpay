@@ -36,8 +36,15 @@
 - [x] ütemezett változás a periódushatáron, addig visszavonható, egyszerre egy függő
 - [x] domain események **az outboxon**, nem közvetlen dispatch-csel
 - [x] szerződéses teszt: ez a modul pénzt nem mozgat, levelet nem küld
+- [x] a periódusvégi lemondás a határon **végre is hajtódik** (sweep + gördítés tiltása)
+- [x] az állapotváltozás DB-triggerrel követeli meg a hozzá tartozó eseménysort
+- [x] a katalógust kontraktuson át kérdezi, az intervallumot megnevezve
+- [x] az ütemezett váltás az itemet is átviszi, és kétszer futtatva egyszer hajt végre
+- [x] a sweep elemenként hibatűrő, és a ténylegesen végrehajtottak számát adja vissza
+- [x] Customers: cím, adóazonosító, számlázási profil írók + 11 teszt
+- [x] `venture-reviewer`: 9 blokkoló — mind javítva
 
-Tesztek: 883.
+Tesztek: 908.
 
 ## M1.1 packet állapota
 

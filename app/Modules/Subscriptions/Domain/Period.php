@@ -25,8 +25,20 @@ final readonly class Period
         return $moment->greaterThanOrEqualTo($this->start) && $moment->lessThan($this->end);
     }
 
-    public function days(): int
+    /**
+     * Calendar days in the tenant's own timezone.
+     *
+     * Not the elapsed hours divided by 24: a period that crosses the spring
+     * change is 23 hours short, and `diffInDays` truncates that to one day
+     * fewer. Proration multiplies money by this number, so a March period
+     * would come out a day cheap every year — in the customer's favour once
+     * and against them the other way round in October.
+     */
+    public function days(string $timezone): int
     {
-        return (int) $this->start->diffInDays($this->end);
+        $start = $this->start->copy()->setTimezone($timezone)->startOfDay();
+        $end = $this->end->copy()->setTimezone($timezone)->startOfDay();
+
+        return (int) round($start->diffInDays($end));
     }
 }

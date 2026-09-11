@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Subscriptions\Infrastructure;
 
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Subscriptions\Domain\ConcurrentPeriodAdvance;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\ForbiddenTransition;
 use App\Modules\Subscriptions\Domain\Period;
@@ -21,8 +23,10 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use Throwable;
 
 /**
  * The lifecycle, on PostgreSQL.
@@ -42,12 +46,15 @@ final class DatabaseSubscriptions implements Subscriptions
         private readonly AuditLog $audit,
         private readonly CurrentActor $actors,
         private readonly Outbox $outbox,
+        private readonly Catalogue $catalogue,
     ) {}
 
     public function create(
         string $customerId,
         string $planVersionId,
         string $currency,
+        string $interval = 'month',
+        int $intervalCount = 1,
         ?int $trialDays = null,
         int $quantity = 1,
     ): SubscriptionRef {
@@ -55,11 +62,20 @@ final class DatabaseSubscriptions implements Subscriptions
             throw new InvalidArgumentException('A trial lasts at least a day, or there is no trial.');
         }
 
-        $price = $this->priceFor($planVersionId, $currency);
+        if ($quantity < 1) {
+            // A subscription to nothing bills nothing, and nobody meant to
+            // create one.
+            throw new InvalidArgumentException('A subscription needs a quantity of at least one.');
+        }
+
+        // Through the catalogue's own contract: reading its tables here would
+        // cross a module boundary, and a query without the interval would pick
+        // between a monthly and a yearly price at random.
+        $price = $this->catalogue->priceFor($planVersionId, $currency, $interval, $intervalCount);
         $now = Date::now();
         $timezone = $this->timezone();
 
-        $period = $this->periods->next($now, (string) $price->billing_interval, (int) $price->interval_count, $timezone);
+        $period = $this->periods->next($now, $interval, $intervalCount, $timezone);
 
         // A trial is a state, not a discount: the customer has full
         // entitlement and owes nothing until it ends.
@@ -67,7 +83,8 @@ final class DatabaseSubscriptions implements Subscriptions
         $id = (string) Str::uuid();
 
         $this->database->connection()->transaction(function () use (
-            $id, $customerId, $planVersionId, $currency, $price, $period, $state, $trialDays, $quantity, $now
+            $id, $customerId, $planVersionId, $currency, $price, $period, $state,
+            $trialDays, $quantity, $now, $interval, $intervalCount
         ): void {
             $this->table('subscriptions')->insert([
                 'id' => $id,
@@ -76,8 +93,8 @@ final class DatabaseSubscriptions implements Subscriptions
                 'plan_version_id' => $planVersionId,
                 'state' => $state->value,
                 'currency' => $currency,
-                'billing_interval' => (string) $price->billing_interval,
-                'interval_count' => (int) $price->interval_count,
+                'billing_interval' => $interval,
+                'interval_count' => $intervalCount,
                 'anchor_at' => $period->start,
                 'current_period_start' => $period->start,
                 'current_period_end' => $period->end,
@@ -91,7 +108,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 'id' => (string) Str::uuid(),
                 'tenant_id' => $this->tenants->id(),
                 'subscription_id' => $id,
-                'price_id' => (string) $price->id,
+                'price_id' => $price->id,
                 'quantity' => $quantity,
                 'created_at' => $now,
                 'updated_at' => $now,
@@ -135,15 +152,22 @@ final class DatabaseSubscriptions implements Subscriptions
         return $this->toRef($this->row($subscriptionId));
     }
 
-    public function transition(string $subscriptionId, SubscriptionState $to, string $reason): SubscriptionRef
-    {
+    /**
+     * @param  array<string, mixed>  $extraColumns  written in the same transaction as the state
+     */
+    public function transition(
+        string $subscriptionId,
+        SubscriptionState $to,
+        string $reason,
+        array $extraColumns = [],
+    ): SubscriptionRef {
         $row = $this->row($subscriptionId);
         $from = SubscriptionState::from((string) $row->state);
 
         $this->machine->assert($from, $to, $reason);
 
-        $this->database->connection()->transaction(function () use ($subscriptionId, $from, $to, $reason): void {
-            $changes = ['state' => $to->value, 'updated_at' => Date::now()];
+        $this->database->connection()->transaction(function () use ($subscriptionId, $from, $to, $reason, $extraColumns): void {
+            $changes = $extraColumns + ['state' => $to->value, 'updated_at' => Date::now()];
 
             if ($to->isTerminal()) {
                 $changes['ended_at'] = Date::now();
@@ -159,6 +183,13 @@ final class DatabaseSubscriptions implements Subscriptions
                 'to' => $to->value,
                 'reason' => $reason,
             ]));
+
+            // The guard is deferred so the event and the state can be written
+            // in either order; forcing it here means a violation surfaces at
+            // the write site rather than at some outer commit.
+            $connection = $this->database->connection();
+            $connection->statement('set constraints subscriptions_state_change_recorded immediate');
+            $connection->statement('set constraints subscriptions_state_change_recorded deferred');
         });
 
         return $this->find($subscriptionId);
@@ -167,6 +198,19 @@ final class DatabaseSubscriptions implements Subscriptions
     public function advancePeriod(string $subscriptionId): SubscriptionRef
     {
         $row = $this->row($subscriptionId);
+        $state = SubscriptionState::from((string) $row->state);
+
+        if ($state->isTerminal()) {
+            throw ForbiddenTransition::between($state, $state);
+        }
+
+        if ((bool) $row->cancel_at_period_end) {
+            // Rolling a cancelled subscription into another period is how a
+            // customer who cancelled gets billed again.
+            throw new InvalidArgumentException(
+                'That subscription ends at the period boundary and cannot be rolled forward.'
+            );
+        }
 
         $current = new Period(
             Carbon::parse((string) $row->current_period_start),
@@ -181,11 +225,29 @@ final class DatabaseSubscriptions implements Subscriptions
             $this->timezone(),
         );
 
-        $this->table('subscriptions')->where('id', $subscriptionId)->update([
-            'current_period_start' => $next->start,
-            'current_period_end' => $next->end,
-            'updated_at' => Date::now(),
-        ]);
+        // Conditional on the period we read: two billing runs that both read
+        // the same boundary would otherwise both advance it, and the
+        // subscription would skip a period that never gets invoiced.
+        $moved = $this->table('subscriptions')
+            ->where('id', $subscriptionId)
+            ->where('current_period_end', $row->current_period_end)
+            ->update([
+                'current_period_start' => $next->start,
+                'current_period_end' => $next->end,
+                'updated_at' => Date::now(),
+            ]);
+
+        if ($moved === 0) {
+            throw new ConcurrentPeriodAdvance($subscriptionId);
+        }
+
+        $this->audit->record(
+            action: 'subscription.period_advanced',
+            resourceType: 'subscription',
+            resourceId: $subscriptionId,
+            actor: $this->actors->actor(),
+            changes: ['period_start' => $next->start->toIso8601String(), 'period_end' => $next->end->toIso8601String()],
+        );
 
         return $this->find($subscriptionId);
     }
@@ -222,16 +284,17 @@ final class DatabaseSubscriptions implements Subscriptions
             return $this->find($subscriptionId);
         }
 
-        $this->database->connection()->transaction(function () use ($subscriptionId): void {
-            $this->table('subscriptions')->where('id', $subscriptionId)->update([
-                'canceled_at' => Date::now(),
-                'updated_at' => Date::now(),
-            ]);
-        });
+        // One transaction, and the refusal first: writing canceled_at before
+        // asking the state machine left a subscription that had been refused a
+        // cancellation carrying a cancellation date, with no event to explain
+        // it — and an hour later the sweep expired it.
+        $this->machine->assert($from, SubscriptionState::Canceled, $reason);
 
         // No proration credit: `prorate_on_cancel` defaults to false, and a
         // credit is money — which this module does not move.
-        return $this->transition($subscriptionId, SubscriptionState::Canceled, $reason);
+        return $this->transition($subscriptionId, SubscriptionState::Canceled, $reason, [
+            'canceled_at' => Date::now(),
+        ]);
     }
 
     public function resume(string $subscriptionId, string $reason): SubscriptionRef
@@ -277,11 +340,30 @@ final class DatabaseSubscriptions implements Subscriptions
             ->where('trial_end', '<=', Date::now())
             ->pluck('id');
 
-        foreach ($due as $id) {
-            $this->transition((string) $id, SubscriptionState::Active, 'trial ended');
-        }
+        return $this->sweep($due, fn (string $id): bool => $this->tryTransition(
+            $id,
+            SubscriptionState::Active,
+            'trial ended',
+            SubscriptionState::Trialing,
+        ));
+    }
 
-        return $due->count();
+    public function endDueCancellations(): int
+    {
+        // The other half of "cancel at period end". Without it the flag is
+        // read by nobody: the subscription stays active, keeps its
+        // entitlement, and is billed again at the next boundary.
+        $due = $this->table('subscriptions')
+            ->where('cancel_at_period_end', true)
+            ->whereNull('ended_at')
+            ->where('current_period_end', '<=', Date::now())
+            ->pluck('id');
+
+        return $this->sweep($due, fn (string $id): bool => $this->tryTransition(
+            $id,
+            SubscriptionState::Canceled,
+            'cancellation at period end',
+        ));
     }
 
     public function expireIncomplete(): int
@@ -293,23 +375,19 @@ final class DatabaseSubscriptions implements Subscriptions
             ->where('created_at', '<=', $cutoff)
             ->pluck('id');
 
-        foreach ($due as $id) {
-            $this->transition((string) $id, SubscriptionState::IncompleteExpired, 'first payment never arrived');
-        }
-
-        return $due->count();
+        return $this->sweep($due, fn (string $id): bool => $this->tryTransition(
+            $id,
+            SubscriptionState::IncompleteExpired,
+            'first payment never arrived',
+            SubscriptionState::Incomplete,
+        ));
     }
 
     public function scheduleChange(string $subscriptionId, string $planVersionId, int $quantity = 1): string
     {
         $row = $this->row($subscriptionId);
 
-        $published = $this->table('plan_versions')
-            ->where('id', $planVersionId)
-            ->whereNotNull('published_at')
-            ->exists();
-
-        if (! $published) {
+        if (! $this->catalogue->version($planVersionId)->isPublished()) {
             // A draft's price can still change. Scheduling a move onto one
             // would mean agreeing to something that is not settled yet.
             throw new InvalidArgumentException(
@@ -332,6 +410,19 @@ final class DatabaseSubscriptions implements Subscriptions
             'updated_at' => $now,
         ]);
 
+        $this->audit->record(
+            action: 'subscription.change_scheduled',
+            resourceType: 'subscription',
+            resourceId: $subscriptionId,
+            actor: $this->actors->actor(),
+            changes: [
+                'schedule_id' => $id,
+                'plan_version_id' => $planVersionId,
+                'quantity' => $quantity,
+                'effective_at' => (string) $row->current_period_end,
+            ],
+        );
+
         return $id;
     }
 
@@ -351,6 +442,14 @@ final class DatabaseSubscriptions implements Subscriptions
             'revoked_at' => Date::now(),
             'updated_at' => Date::now(),
         ]);
+
+        $this->audit->record(
+            action: 'subscription.change_revoked',
+            resourceType: 'subscription',
+            resourceId: (string) $schedule->subscription_id,
+            actor: $this->actors->actor(),
+            changes: ['schedule_id' => $scheduleId],
+        );
     }
 
     public function applyDueSchedules(): int
@@ -361,32 +460,123 @@ final class DatabaseSubscriptions implements Subscriptions
             ->where('effective_at', '<=', Date::now())
             ->get();
 
-        foreach ($due as $schedule) {
-            $this->applySchedule($schedule);
-        }
-
-        return $due->count();
+        return $this->sweep($due, fn (object $schedule): bool => $this->applySchedule($schedule));
     }
 
-    private function applySchedule(object $schedule): void
+    /**
+     * Runs one sweep item at a time, and keeps going.
+     *
+     * A single subscription that was activated by a request between the query
+     * and the write raises a ForbiddenTransition — and unhandled, that
+     * exception ends the whole sweep, taking every tenant after it with it,
+     * silently. The count is of what actually moved, not of what was found.
+     *
+     * @param  iterable<mixed>  $items
+     * @param  callable(mixed): bool  $handle
+     */
+    private function sweep(iterable $items, callable $handle): int
+    {
+        $moved = 0;
+
+        foreach ($items as $item) {
+            try {
+                if ($handle(is_object($item) ? $item : (string) $item)) {
+                    $moved++;
+                }
+            } catch (Throwable $e) {
+                // The type and the message, never the row: a sweep's log is
+                // not a place for customer data.
+                Log::warning('ventPay subscription sweep skipped one item.', [
+                    'exception' => $e::class,
+                    'reason' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $moved;
+    }
+
+    /**
+     * A transition that tolerates the row having moved on already.
+     */
+    private function tryTransition(
+        string $subscriptionId,
+        SubscriptionState $to,
+        string $reason,
+        ?SubscriptionState $expected = null,
+    ): bool {
+        $state = SubscriptionState::from((string) $this->row($subscriptionId)->state);
+
+        if ($expected !== null && $state !== $expected) {
+            // Something else got there first — a payment, a cancellation. Not
+            // an error; the sweep's job is already done.
+            return false;
+        }
+
+        $this->transition($subscriptionId, $to, $reason);
+
+        return true;
+    }
+
+    private function applySchedule(object $schedule): bool
     {
         $now = Date::now();
 
-        $this->database->connection()->transaction(function () use ($schedule, $now): void {
-            $this->table('subscriptions')->where('id', (string) $schedule->subscription_id)->update([
+        return (bool) $this->database->connection()->transaction(function () use ($schedule, $now): bool {
+            // Re-read inside the transaction and take the row: two sweeps
+            // running at once would otherwise both apply it, closing each
+            // other's phase and sending the event twice.
+            $claimed = $this->table('subscription_schedules')
+                ->where('id', (string) $schedule->id)
+                ->whereNull('applied_at')
+                ->whereNull('revoked_at')
+                ->update(['applied_at' => $now, 'updated_at' => $now]);
+
+            if ($claimed === 0) {
+                return false;
+            }
+
+            $subscriptionId = (string) $schedule->subscription_id;
+            $subscription = $this->row($subscriptionId);
+
+            // The price the new version carries for what this subscription
+            // already agreed to: same currency, same interval. Without moving
+            // the item too, the subscription would say one version and its
+            // item would point at the old version's price — and the billing
+            // run would charge whichever of the two it happened to read.
+            $price = $this->catalogue->priceFor(
+                (string) $schedule->plan_version_id,
+                (string) $subscription->currency,
+                (string) $subscription->billing_interval,
+                (int) $subscription->interval_count,
+            );
+
+            $this->table('subscriptions')->where('id', $subscriptionId)->update([
                 'plan_version_id' => (string) $schedule->plan_version_id,
                 'updated_at' => $now,
             ]);
 
+            $this->table('subscription_items')->where('subscription_id', $subscriptionId)->delete();
+
+            $this->table('subscription_items')->insert([
+                'id' => (string) Str::uuid(),
+                'tenant_id' => $this->tenants->id(),
+                'subscription_id' => $subscriptionId,
+                'price_id' => $price->id,
+                'quantity' => (int) $schedule->quantity,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
             $this->table('subscription_phases')
-                ->where('subscription_id', (string) $schedule->subscription_id)
+                ->where('subscription_id', $subscriptionId)
                 ->whereNull('ended_at')
                 ->update(['ended_at' => $now, 'updated_at' => $now]);
 
             $this->table('subscription_phases')->insert([
                 'id' => (string) Str::uuid(),
                 'tenant_id' => $this->tenants->id(),
-                'subscription_id' => (string) $schedule->subscription_id,
+                'subscription_id' => $subscriptionId,
                 'plan_version_id' => (string) $schedule->plan_version_id,
                 'quantity' => (int) $schedule->quantity,
                 'started_at' => $now,
@@ -394,16 +584,25 @@ final class DatabaseSubscriptions implements Subscriptions
                 'updated_at' => $now,
             ]);
 
-            $this->table('subscription_schedules')->where('id', (string) $schedule->id)->update([
-                'applied_at' => $now,
-                'updated_at' => $now,
-            ]);
-
             $this->outbox->record(new OutboxEvent('subscription.changed', [
-                'subscription_id' => (string) $schedule->subscription_id,
+                'subscription_id' => $subscriptionId,
                 'change' => 'plan_version',
                 'plan_version_id' => (string) $schedule->plan_version_id,
             ]));
+
+            $this->audit->record(
+                action: 'subscription.schedule_applied',
+                resourceType: 'subscription',
+                resourceId: $subscriptionId,
+                actor: $this->actors->actor(),
+                changes: [
+                    'schedule_id' => (string) $schedule->id,
+                    'plan_version_id' => (string) $schedule->plan_version_id,
+                    'price_id' => $price->id,
+                ],
+            );
+
+            return true;
         });
     }
 
@@ -430,22 +629,6 @@ final class DatabaseSubscriptions implements Subscriptions
         return $to === SubscriptionState::Canceled ? 'subscription.canceled' : 'subscription.changed';
     }
 
-    private function priceFor(string $planVersionId, string $currency): object
-    {
-        $price = $this->table('prices')
-            ->where('plan_version_id', $planVersionId)
-            ->where('currency', $currency)
-            ->first();
-
-        if ($price === null) {
-            throw new InvalidArgumentException(
-                "Plan version {$planVersionId} has no {$currency} price in this tenant."
-            );
-        }
-
-        return $price;
-    }
-
     private function timezone(): string
     {
         $timezone = $this->database->connection()
@@ -453,7 +636,14 @@ final class DatabaseSubscriptions implements Subscriptions
             ->where('id', $this->tenants->id())
             ->value('timezone');
 
-        return $timezone === null ? 'UTC' : (string) $timezone;
+        if ($timezone === null) {
+            // Falling back to UTC would shift every boundary for that tenant
+            // and say nothing — the same silent drift the period calculator
+            // refuses for an unknown zone.
+            throw new InvalidArgumentException('This tenant has no timezone, so no period boundary can be computed.');
+        }
+
+        return (string) $timezone;
     }
 
     private function row(string $subscriptionId): object
