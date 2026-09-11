@@ -77,10 +77,15 @@ final class PeriodCalculator
     private function advance(Carbon $from, Carbon $anchor, string $interval, int $count): Carbon
     {
         if ($interval === 'day' || $interval === 'week') {
-            // No month to overflow, so nothing to anchor.
-            return $interval === 'day'
+            // No month to overflow, but the anchor's local time still has to
+            // come back: across a clock change a daily subscription would
+            // otherwise keep the shifted hour for ever, and the comment above
+            // promises "that once".
+            $advanced = $interval === 'day'
                 ? $from->copy()->addDays($count)
                 : $from->copy()->addWeeks($count);
+
+            return $advanced->setTimeFrom($anchor);
         }
 
         $target = $interval === 'month'

@@ -9,8 +9,10 @@ use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Subscriptions\Domain\ConcurrentPeriodAdvance;
+use App\Modules\Subscriptions\Domain\ConcurrentStateChange;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\ForbiddenTransition;
 use App\Modules\Subscriptions\Domain\Period;
@@ -47,6 +49,7 @@ final class DatabaseSubscriptions implements Subscriptions
         private readonly CurrentActor $actors,
         private readonly Outbox $outbox,
         private readonly Catalogue $catalogue,
+        private readonly Trace $trace,
     ) {}
 
     public function create(
@@ -153,7 +156,8 @@ final class DatabaseSubscriptions implements Subscriptions
     }
 
     /**
-     * @param  array<string, mixed>  $extraColumns  written in the same transaction as the state
+     * @param  array<string, mixed>  $extraColumns  written in the same transaction as the state;
+     *                                              only the lifecycle's own columns are accepted
      */
     public function transition(
         string $subscriptionId,
@@ -166,6 +170,16 @@ final class DatabaseSubscriptions implements Subscriptions
 
         $this->machine->assert($from, $to, $reason);
 
+        $unexpected = array_diff(array_keys($extraColumns), ['canceled_at', 'trial_end']);
+
+        if ($unexpected !== []) {
+            // An open door into the row would let a caller write anything
+            // under cover of a state change — including the period boundary.
+            throw new InvalidArgumentException(
+                'A transition may only carry lifecycle columns, not '.implode(', ', $unexpected).'.'
+            );
+        }
+
         $this->database->connection()->transaction(function () use ($subscriptionId, $from, $to, $reason, $extraColumns): void {
             $changes = $extraColumns + ['state' => $to->value, 'updated_at' => Date::now()];
 
@@ -173,7 +187,19 @@ final class DatabaseSubscriptions implements Subscriptions
                 $changes['ended_at'] = Date::now();
             }
 
-            $this->table('subscriptions')->where('id', $subscriptionId)->update($changes);
+            // Conditional on the state we decided from. Without it a webhook
+            // that read `active` could write `past_due` over a cancellation
+            // that happened in between — a terminal state left behind, and a
+            // cancelled customer entitled again. The database trigger would
+            // not notice: the event row exists, it is just no longer true.
+            $moved = $this->table('subscriptions')
+                ->where('id', $subscriptionId)
+                ->where('state', $from->value)
+                ->update($changes);
+
+            if ($moved === 0) {
+                throw new ConcurrentStateChange($subscriptionId, $from);
+            }
 
             $this->recordEvent($subscriptionId, $from, $to, $reason);
 
@@ -228,26 +254,41 @@ final class DatabaseSubscriptions implements Subscriptions
         // Conditional on the period we read: two billing runs that both read
         // the same boundary would otherwise both advance it, and the
         // subscription would skip a period that never gets invoiced.
-        $moved = $this->table('subscriptions')
-            ->where('id', $subscriptionId)
-            ->where('current_period_end', $row->current_period_end)
-            ->update([
-                'current_period_start' => $next->start,
-                'current_period_end' => $next->end,
-                'updated_at' => Date::now(),
-            ]);
+        $this->database->connection()->transaction(function () use ($subscriptionId, $row, $next): void {
+            // Every condition the read checked, restated here. Checking them
+            // only in PHP left a cancellation that arrived in between with no
+            // effect: the period rolled forward anyway, so the cancellation
+            // fell due a whole period later — an extra period of entitlement,
+            // and an extra invoice.
+            $moved = $this->table('subscriptions')
+                ->where('id', $subscriptionId)
+                ->where('current_period_end', $row->current_period_end)
+                ->where('cancel_at_period_end', false)
+                ->whereNotIn('state', [
+                    SubscriptionState::Canceled->value,
+                    SubscriptionState::IncompleteExpired->value,
+                ])
+                ->update([
+                    'current_period_start' => $next->start,
+                    'current_period_end' => $next->end,
+                    'updated_at' => Date::now(),
+                ]);
 
-        if ($moved === 0) {
-            throw new ConcurrentPeriodAdvance($subscriptionId);
-        }
+            if ($moved === 0) {
+                throw new ConcurrentPeriodAdvance($subscriptionId);
+            }
 
-        $this->audit->record(
-            action: 'subscription.period_advanced',
-            resourceType: 'subscription',
-            resourceId: $subscriptionId,
-            actor: $this->actors->actor(),
-            changes: ['period_start' => $next->start->toIso8601String(), 'period_end' => $next->end->toIso8601String()],
-        );
+            $this->audit->record(
+                action: 'subscription.period_advanced',
+                resourceType: 'subscription',
+                resourceId: $subscriptionId,
+                actor: $this->actors->actor(),
+                changes: [
+                    'period_start' => $next->start->toIso8601String(),
+                    'period_end' => $next->end->toIso8601String(),
+                ],
+            );
+        });
 
         return $this->find($subscriptionId);
     }
@@ -269,6 +310,10 @@ final class DatabaseSubscriptions implements Subscriptions
                     'canceled_at' => Date::now(),
                     'updated_at' => Date::now(),
                 ]);
+
+                // A plan change scheduled for the boundary this cancellation
+                // ends on has nothing left to change.
+                $this->revokePendingSchedules($subscriptionId);
 
                 // An event even though the state is unchanged: the customer's
                 // intent is part of the history, and the billing run reads it.
@@ -292,9 +337,20 @@ final class DatabaseSubscriptions implements Subscriptions
 
         // No proration credit: `prorate_on_cancel` defaults to false, and a
         // credit is money — which this module does not move.
+        $this->revokePendingSchedules($subscriptionId);
+
         return $this->transition($subscriptionId, SubscriptionState::Canceled, $reason, [
             'canceled_at' => Date::now(),
         ]);
+    }
+
+    private function revokePendingSchedules(string $subscriptionId): void
+    {
+        $this->table('subscription_schedules')
+            ->where('subscription_id', $subscriptionId)
+            ->whereNull('applied_at')
+            ->whereNull('revoked_at')
+            ->update(['revoked_at' => Date::now(), 'updated_at' => Date::now()]);
     }
 
     public function resume(string $subscriptionId, string $reason): SubscriptionRef
@@ -340,12 +396,48 @@ final class DatabaseSubscriptions implements Subscriptions
             ->where('trial_end', '<=', Date::now())
             ->pluck('id');
 
-        return $this->sweep($due, fn (string $id): bool => $this->tryTransition(
-            $id,
-            SubscriptionState::Active,
-            'trial ended',
-            SubscriptionState::Trialing,
-        ));
+        return $this->sweep($due, function (string $id): bool {
+            if (! $this->tryTransition($id, SubscriptionState::Active, 'trial ended', SubscriptionState::Trialing)) {
+                return false;
+            }
+
+            // The first paid period starts when the trial ends, not when the
+            // subscription was created. Otherwise the customer's first invoice
+            // covers a period that is fourteen days shorter than it says —
+            // and (subscription_id, period_start) is the billing run's
+            // idempotency key, so the mismatch would be permanent.
+            $this->reanchorFromTrialEnd($id);
+
+            return true;
+        });
+    }
+
+    /**
+     * Moves the billing anchor to the moment the trial ended.
+     */
+    private function reanchorFromTrialEnd(string $subscriptionId): void
+    {
+        $row = $this->row($subscriptionId);
+
+        if ($row->trial_end === null) {
+            return;
+        }
+
+        $trialEnd = Carbon::parse((string) $row->trial_end);
+
+        $period = $this->periods->next(
+            $trialEnd,
+            (string) $row->billing_interval,
+            (int) $row->interval_count,
+            $this->timezone(),
+        );
+
+        $this->table('subscriptions')->where('id', $subscriptionId)->update([
+            'anchor_at' => $period->start,
+            'current_period_start' => $period->start,
+            'current_period_end' => $period->end,
+            'updated_at' => Date::now(),
+        ]);
     }
 
     public function endDueCancellations(): int
@@ -484,11 +576,13 @@ final class DatabaseSubscriptions implements Subscriptions
                     $moved++;
                 }
             } catch (Throwable $e) {
-                // The type and the message, never the row: a sweep's log is
-                // not a place for customer data.
+                // The class and nothing else. A QueryException's message
+                // carries the statement with its bindings interpolated, and a
+                // sweep's log is not a place for customer data — today the
+                // bindings happen to be ids, which is luck, not a rule.
                 Log::warning('ventPay subscription sweep skipped one item.', [
                     'exception' => $e::class,
-                    'reason' => $e->getMessage(),
+                    'trace_id' => $this->trace->id(),
                 ]);
             }
         }
@@ -538,6 +632,20 @@ final class DatabaseSubscriptions implements Subscriptions
 
             $subscriptionId = (string) $schedule->subscription_id;
             $subscription = $this->row($subscriptionId);
+
+            if (SubscriptionState::from((string) $subscription->state)->isTerminal()) {
+                // The subscription ended before its change came due — the
+                // sweep cancels both in the same hour. Applying it would open
+                // a phase on a dead subscription, and a phase is what the
+                // billing run reads. Revoked, not applied: it never happened.
+                $this->table('subscription_schedules')->where('id', (string) $schedule->id)->update([
+                    'applied_at' => null,
+                    'revoked_at' => $now,
+                    'updated_at' => $now,
+                ]);
+
+                return false;
+            }
 
             // The price the new version carries for what this subscription
             // already agreed to: same currency, same interval. Without moving

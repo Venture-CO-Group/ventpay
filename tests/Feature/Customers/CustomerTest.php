@@ -99,3 +99,46 @@ it('az ügyfél nevét sem írja az auditba', function () {
 
     expect($changes)->not->toContain('Kovács');
 });
+
+it('az adóazonosító azonosítója a javításkor sem változik', function () {
+    // A bizonylatra kerülő hivatkozásnak stabilnak kell lennie, a „mikor
+    // rögzítettük" pedig a VIES-döntés bemenete — az `updateOrInsert` mindkettőt
+    // újraírta, és a profil idegen kulcsát is eltörte volna.
+    $first = $this->customers->setTaxIdentity($this->customerId, 'eu_vat', 'HU12345678', 'HU');
+    $before = DB::table('tax_identities')->where('id', $first)->first();
+
+    $second = $this->customers->setTaxIdentity($this->customerId, 'eu_vat', 'HU87654321', 'HU');
+
+    $after = DB::table('tax_identities')->where('id', $first)->first();
+
+    expect($second)->toBe($first)
+        ->and($after->created_at)->toBe($before->created_at)
+        ->and($after->value)->toBe('HU87654321');
+});
+
+it('a profilhoz kötött adóazonosító javítása nem töri el a hivatkozást', function () {
+    $taxId = $this->customers->setTaxIdentity($this->customerId, 'eu_vat', 'HU12345678', 'HU');
+    $this->customers->setBillingProfile($this->customerId, 'HUF', taxIdentityId: $taxId);
+
+    $this->customers->setTaxIdentity($this->customerId, 'eu_vat', 'HU87654321', 'HU');
+
+    expect(DB::table('customer_billing_profiles')->where('customer_id', $this->customerId)->value('tax_identity_id'))
+        ->toBe($taxId);
+});
+
+it('az új adószám újra ellenőrizetlen', function () {
+    // Egy kicserélt szám nem örökölheti az előző VIES-igazolását.
+    $id = $this->customers->setTaxIdentity($this->customerId, 'eu_vat', 'HU12345678', 'HU');
+    DB::table('tax_identities')->where('id', $id)->update(['validated_at' => now()]);
+
+    $this->customers->setTaxIdentity($this->customerId, 'eu_vat', 'HU87654321', 'HU');
+
+    expect(DB::table('tax_identities')->where('id', $id)->value('validated_at'))->toBeNull();
+});
+
+it('a számlázási profil azonosítója sem változik szerkesztéskor', function () {
+    $first = $this->customers->setBillingProfile($this->customerId, 'HUF');
+    $second = $this->customers->setBillingProfile($this->customerId, 'EUR');
+
+    expect($second)->toBe($first);
+});

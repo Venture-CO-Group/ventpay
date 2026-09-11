@@ -113,8 +113,24 @@ it('február 29-i éves kezdés a következő évben február 28', function () {
     $second = $this->calculator->following($first, $anchor, 'year', 1, 'UTC');
 
     expect($first->end->toDateString())->toBe('2029-02-28')
-        // És négy év múlva visszatér 29-re.
         ->and($second->end->toDateString())->toBe('2030-02-28');
+
+    // És a következő szökőévben tényleg visszatér 29-re — a horgony nem
+    // veszett el a három közbeeső vágás alatt.
+    $period = $first;
+
+    foreach (range(1, 5) as $ignored) {
+        $period = $this->calculator->following($period, $anchor, 'year', 1, 'UTC');
+    }
+
+    expect($period->end->toDateString())->toBe('2034-02-28')
+        ->and($this->calculator->following(
+            $this->calculator->following($first, $anchor, 'year', 1, 'UTC'),
+            $anchor,
+            'year',
+            1,
+            'UTC',
+        )->end->toDateString())->toBe('2031-02-28');
 });
 
 it('a heti és napi periódus egyszerű hozzáadás', function () {
@@ -159,14 +175,15 @@ it('a perióduslánc visszatér a horgony napjára, és nem áll meg', function 
             $localEnd = Carbon::parse($following->end)->setTimezone('Europe/Budapest');
 
             // A helyi idő a horgonyé — kivéve azt az egy napot, amikor az
-            // óraátállítás miatt nem is létezik; olyankor előre tolódik, soha
-            // nem vissza, tehát periódus nem rövidül és nem duplázódik.
-            $driftMinutes = abs(
-                $localEnd->diffInMinutes($localEnd->copy()->setTimeFrom($anchorLocal))
-            );
+            // óraátállítás miatt nem is létezik; olyankor pontosan egy órával
+            // később, soha nem korábban. A referencia az elvárt óra:perc
+            // sztringje, nem egy ugyanazon a függvényen átvezetett Carbon,
+            // ami ugyanúgy elcsúszna, és a hasonlítás mindig igaz lenne.
+            $anchorTime = $anchorLocal->format('H:i');
+            $shifted = $anchorLocal->copy()->addHour()->format('H:i');
 
             expect($following->end->greaterThan($following->start))->toBeTrue()
-                ->and($driftMinutes)->toBeLessThanOrEqual(60)
+                ->and($localEnd->format('H:i'))->toBeIn([$anchorTime, $shifted])
                 // A nap a horgonyé, vagy a hónap utolsó napja, ha rövidebb.
                 ->and($localEnd->day)->toBe(min($anchorLocal->day, $localEnd->daysInMonth));
 
@@ -177,22 +194,33 @@ it('a perióduslánc visszatér a horgony napjára, és nem áll meg', function 
 
 it('a nem létező helyi idő előre tolódik, nem vissza', function () {
     // 2026. március 29-én Budapesten 02:00 és 03:00 között nincs helyi idő.
-    // Egy 02:30-ra horgonyzott előfizetés határa aznap 03:30 — előre, mert
-    // visszafelé a periódus egy órával rövidülne, és az előző periódusba érne.
-    $anchor = Carbon::parse('2026-02-28T02:30:00', 'Europe/Budapest')->utc();
+    // Az a horgony kell, aminek a határa **aznap** van: január 29., 02:30 →
+    // februárban 28-ra vág, a rákövetkező határ pedig épp március 29.
+    $anchor = Carbon::parse('2026-01-29T02:30:00', 'Europe/Budapest')->utc();
+
+    $february = $this->calculator->next($anchor, 'month', 1, 'Europe/Budapest');
+    $march = $this->calculator->following($february, $anchor, 'month', 1, 'Europe/Budapest');
+
+    $localMarch = Carbon::parse($march->end)->setTimezone('Europe/Budapest');
+
+    expect($localMarch->toDateString())->toBe('2026-03-29')
+        // Előre, egy órával: visszafelé a periódus rövidülne, és az előzőbe érne.
+        ->and($localMarch->toTimeString())->toBe('03:30:00')
+        ->and($localMarch->offsetHours)->toBe(2)
+        ->and($march->end->greaterThan($february->end))->toBeTrue();
+});
+
+it('az őszi kétszer létező órát a korábbi előfordulásra oldja', function () {
+    // 2026. október 25-én Budapesten a 02:30 kétszer van meg (CEST és CET).
+    // A korábbi a helyes: a későbbi egy órával megtoldaná a periódust.
+    $anchor = Carbon::parse('2026-09-25T02:30:00', 'Europe/Budapest')->utc();
 
     $period = $this->calculator->next($anchor, 'month', 1, 'Europe/Budapest');
     $localEnd = Carbon::parse($period->end)->setTimezone('Europe/Budapest');
 
-    expect($localEnd->toDateString())->toBe('2026-03-28')
-        ->and($localEnd->toTimeString())->toBe('02:30:00');
-
-    // A rákövetkező határ esik az átállítás napjára.
-    $next = $this->calculator->following($period, $anchor, 'month', 1, 'Europe/Budapest');
-    $nextLocal = Carbon::parse($next->end)->setTimezone('Europe/Budapest');
-
-    expect($nextLocal->toDateString())->toBe('2026-04-28')
-        ->and($next->end->greaterThan($period->end))->toBeTrue();
+    expect($localEnd->toDateString())->toBe('2026-10-25')
+        ->and($localEnd->toTimeString())->toBe('02:30:00')
+        ->and($localEnd->offsetHours)->toBe(2);
 });
 
 it('ismeretlen intervallumra hibázik', function () {

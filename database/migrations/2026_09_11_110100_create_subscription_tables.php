@@ -130,6 +130,13 @@ return new class extends Migration
              foreign key (tenant_id, subscription_id) references subscriptions (tenant_id, id) on delete cascade'
         );
 
+        // The version too: this layer is the net, and a net with a hole in it
+        // is the shape of every cross-tenant reference found so far.
+        DB::statement(
+            'alter table subscription_schedules add constraint schedules_version_same_tenant
+             foreign key (tenant_id, plan_version_id) references plan_versions (tenant_id, id)'
+        );
+
         // One pending change per subscription: two would race at the period
         // boundary, and whichever applied second would decide the price.
         DB::statement(
@@ -154,6 +161,11 @@ return new class extends Migration
         DB::statement(
             'alter table subscription_phases add constraint phases_subscription_same_tenant
              foreign key (tenant_id, subscription_id) references subscriptions (tenant_id, id) on delete cascade'
+        );
+
+        DB::statement(
+            'alter table subscription_phases add constraint phases_version_same_tenant
+             foreign key (tenant_id, plan_version_id) references plan_versions (tenant_id, id)'
         );
 
         Schema::create('subscription_events', function (Blueprint $table): void {

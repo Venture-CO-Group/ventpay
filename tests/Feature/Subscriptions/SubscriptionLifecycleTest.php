@@ -367,3 +367,57 @@ it('pénzt ez a modul nem mozgat', function () {
 
     expect($offenders)->toBe([]);
 });
+
+it('a próbaidő vége lesz az első fizetős periódus kezdete', function () {
+    // Máskülönben az első számla olyan periódusra szól, ami két héttel
+    // rövidebb, mint amit mond — és a `(subscription_id, period_start)` pár a
+    // számlázási futás idempotencia-kulcsa, tehát az eltérés végleges.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T10:00:00Z'));
+
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T10:00:01Z'));
+    $this->subscriptions->endExpiredTrials();
+
+    $activated = $this->subscriptions->find($subscription->id);
+
+    expect($activated->currentPeriodStart->toDateString())->toBe('2026-03-15')
+        ->and($activated->currentPeriodEnd->toDateString())->toBe('2026-04-15')
+        ->and($activated->anchorAt->toDateString())->toBe('2026-03-15');
+});
+
+it('a lemondás visszavonja a függő ütemezett váltást', function () {
+    // A lemondás és a váltás ugyanarra a határra esik. Az ütemezés végrehajtása
+    // egy halott előfizetésen nyitna fázist — és a fázisból az M1.4-ben
+    // számlasor lesz.
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    $second = $this->catalogue->draftVersion($this->planId);
+    $this->catalogue->addPrice($second->id, $this->huf, 'month', PricingModel::Flat, Money::of(14_900, $this->huf));
+    $this->catalogue->publish($second->id);
+
+    $scheduleId = $this->subscriptions->scheduleChange($subscription->id, $second->id);
+
+    $this->subscriptions->cancel($subscription->id, immediately: true, reason: 'vége');
+
+    expect(DB::table('subscription_schedules')->where('id', $scheduleId)->value('revoked_at'))->not->toBeNull()
+        ->and($this->subscriptions->applyDueSchedules())->toBe(0);
+});
+
+it('az állapotot elavult ismeret alapján nem írja felül', function () {
+    // Egy webhook-szál `active`-ként olvassa, közben az admin lemondja, és a
+    // webhook ráírná a `past_due`-t: a végállapotból kilépett előfizetés
+    // ügyfele visszakapná a hozzáférést — a trigger sem venné észre, mert az
+    // eseménysor megszületik.
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    // A verseny szimulálva: a sor állapota megváltozik a döntés után.
+    $this->subscriptions->cancel($subscription->id, immediately: true, reason: 'lemondás');
+
+    expect(fn () => $this->subscriptions->transition($subscription->id, SubscriptionState::PastDue, 'késői webhook'))
+        ->toThrow(ForbiddenTransition::class);
+
+    expect($this->subscriptions->find($subscription->id)->state)->toBe(SubscriptionState::Canceled);
+});

@@ -113,14 +113,36 @@ final class DatabaseCustomers implements Customers
     {
         $this->find($customerId);
 
-        $id = (string) Str::uuid();
         $now = Date::now();
 
-        $this->table('tax_identities')->updateOrInsert(
-            ['customer_id' => $customerId, 'kind' => $kind],
-            [
+        $existing = (string) $this->table('tax_identities')
+            ->where('customer_id', $customerId)
+            ->where('kind', $kind)
+            ->value('id');
+
+        if ($existing !== '') {
+            // Only the value. updateOrInsert would have written the insert
+            // branch's id and created_at on every edit: the identity a
+            // document carries would change under it, the billing profile's
+            // foreign key would break, and "when we recorded this" — which
+            // the VIES decision reads — would reset to now.
+            $this->table('tax_identities')->where('id', $existing)->update([
+                'value' => $value,
+                'country' => $country,
+                // A new number has not been checked, whatever the old one was.
+                'validated_at' => null,
+                'updated_at' => $now,
+            ]);
+
+            $id = $existing;
+        } else {
+            $id = (string) Str::uuid();
+
+            $this->table('tax_identities')->insert([
                 'id' => $id,
                 'tenant_id' => $this->tenants->id(),
+                'customer_id' => $customerId,
+                'kind' => $kind,
                 'value' => $value,
                 'country' => $country,
                 // Never validated yet, which is not the same as invalid — the
@@ -128,8 +150,8 @@ final class DatabaseCustomers implements Customers
                 'validated_at' => null,
                 'created_at' => $now,
                 'updated_at' => $now,
-            ],
-        );
+            ]);
+        }
 
         $this->audit->record(
             action: 'customer.tax_identity_set',
@@ -139,10 +161,7 @@ final class DatabaseCustomers implements Customers
             changes: ['kind' => $kind, 'country' => $country],
         );
 
-        return (string) $this->table('tax_identities')
-            ->where('customer_id', $customerId)
-            ->where('kind', $kind)
-            ->value('id');
+        return $id;
     }
 
     public function setBillingProfile(
@@ -154,22 +173,37 @@ final class DatabaseCustomers implements Customers
     ): string {
         $this->find($customerId);
 
-        $id = (string) Str::uuid();
         $now = Date::now();
 
-        $this->table('customer_billing_profiles')->updateOrInsert(
-            ['customer_id' => $customerId],
-            [
+        $existing = (string) $this->table('customer_billing_profiles')
+            ->where('customer_id', $customerId)
+            ->value('id');
+
+        if ($existing !== '') {
+            $this->table('customer_billing_profiles')->where('id', $existing)->update([
+                'currency' => $currency,
+                'billing_address_id' => $billingAddressId,
+                'tax_identity_id' => $taxIdentityId,
+                'invoice_email' => $invoiceEmail,
+                'updated_at' => $now,
+            ]);
+
+            $id = $existing;
+        } else {
+            $id = (string) Str::uuid();
+
+            $this->table('customer_billing_profiles')->insert([
                 'id' => $id,
                 'tenant_id' => $this->tenants->id(),
+                'customer_id' => $customerId,
                 'currency' => $currency,
                 'billing_address_id' => $billingAddressId,
                 'tax_identity_id' => $taxIdentityId,
                 'invoice_email' => $invoiceEmail,
                 'created_at' => $now,
                 'updated_at' => $now,
-            ],
-        );
+            ]);
+        }
 
         $this->audit->record(
             action: 'customer.billing_profile_set',
@@ -179,9 +213,7 @@ final class DatabaseCustomers implements Customers
             changes: ['currency' => $currency],
         );
 
-        return (string) $this->table('customer_billing_profiles')
-            ->where('customer_id', $customerId)
-            ->value('id');
+        return $id;
     }
 
     public function billingCountry(string $customerId): ?string
