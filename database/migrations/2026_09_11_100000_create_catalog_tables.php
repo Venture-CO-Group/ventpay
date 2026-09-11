@@ -18,8 +18,10 @@ use Illuminate\Support\Facades\Schema;
  * the ones that would have been overwritten.
  *
  * So immutability lives in the database. A published version and everything
- * hanging off it is frozen by trigger: not "the application does not do that",
- * but "a data migration, a console script and a stray UPDATE all fail".
+ * hanging off it is frozen by trigger, so a data migration, a console script
+ * and a stray UPDATE all fail the same way the application does. The owner of
+ * the tables can still disable its own triggers — that is what being the owner
+ * means — and the application role, which cannot, is the one that matters.
  */
 return new class extends Migration
 {
@@ -64,6 +66,13 @@ return new class extends Migration
             $table->index(['tenant_id', 'plan_id']);
         });
 
+        // The pair a child row has to reference. A plain foreign key on
+        // plan_version_id alone lets one tenant hang a price off another
+        // tenant's version: referential checks run with row level security
+        // bypassed, so the reference succeeds, and the freeze trigger — which
+        // does run under RLS — cannot see the version to refuse it.
+        DB::statement('alter table plan_versions add constraint plan_versions_tenant_id_unique unique (tenant_id, id)');
+
         Schema::create('prices', function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->foreignUuid('tenant_id')->constrained('tenants')->cascadeOnDelete();
@@ -83,6 +92,13 @@ return new class extends Migration
             // A second one would make "the price" ambiguous at billing time.
             $table->unique(['plan_version_id', 'currency', 'billing_interval', 'interval_count']);
         });
+
+        // Tenant and version together: a price can only belong to a version of
+        // its own tenant.
+        DB::statement(
+            'alter table prices add constraint prices_version_same_tenant
+             foreign key (tenant_id, plan_version_id) references plan_versions (tenant_id, id) on delete cascade'
+        );
 
         DB::statement(
             "alter table prices add constraint prices_amount_matches_model check (
@@ -118,6 +134,13 @@ return new class extends Migration
             $table->unique(['price_id', 'tier_order']);
         });
 
+        DB::statement('alter table prices add constraint prices_tenant_id_unique unique (tenant_id, id)');
+
+        DB::statement(
+            'alter table price_tiers add constraint price_tiers_price_same_tenant
+             foreign key (tenant_id, price_id) references prices (tenant_id, id) on delete cascade'
+        );
+
         DB::statement(
             'alter table price_tiers add constraint price_tiers_amounts_non_negative
              check (unit_amount_minor >= 0 and flat_amount_minor >= 0)'
@@ -146,6 +169,11 @@ return new class extends Migration
             $table->unique(['plan_version_id', 'feature_id']);
         });
 
+        DB::statement(
+            'alter table plan_features add constraint plan_features_version_same_tenant
+             foreign key (tenant_id, plan_version_id) references plan_versions (tenant_id, id) on delete cascade'
+        );
+
         $this->createImmutabilityTriggers();
 
         foreach (['products', 'plans', 'plan_versions', 'prices', 'price_tiers', 'features', 'plan_features'] as $table) {
@@ -163,6 +191,7 @@ return new class extends Migration
 
         DB::statement('drop function if exists ventpay_refuse_published_version_change()');
         DB::statement('drop function if exists ventpay_refuse_published_child_change()');
+        DB::statement('drop function if exists ventpay_assert_version_open(uuid)');
 
         Schema::dropIfExists('plan_features');
         Schema::dropIfExists('features');
@@ -184,6 +213,27 @@ return new class extends Migration
     private function createImmutabilityTriggers(): void
     {
         DB::unprepared(<<<'SQL'
+            -- SECURITY DEFINER: this lookup must not run under row level
+            -- security. As the caller, a tenant that cannot see another
+            -- tenant's version gets no row, reads published_at as null, and
+            -- the freeze silently lets the write through.
+            create or replace function ventpay_assert_version_open(version_id uuid) returns void as $ventpay$
+            declare
+              published timestamptz;
+            begin
+              if version_id is null then
+                return;
+              end if;
+
+              select pv.published_at into published from plan_versions pv where pv.id = version_id;
+
+              if published is not null then
+                raise exception 'Plan version % is published and its rows cannot be changed', version_id
+                  using errcode = 'check_violation';
+              end if;
+            end;
+            $ventpay$ language plpgsql security definer set search_path = public, pg_temp;
+
             create or replace function ventpay_refuse_published_version_change() returns trigger as $ventpay$
             begin
               if tg_op = 'DELETE' then
@@ -200,44 +250,43 @@ return new class extends Migration
                   using errcode = 'check_violation';
               end if;
 
-              -- Publishing is the one allowed change, and it only goes one way.
-              if new.published_at is null and old.published_at is not null then
-                raise exception 'A published plan version cannot go back to draft'
-                  using errcode = 'check_violation';
-              end if;
-
+              -- Publishing is the one allowed change; the check above has
+              -- already refused every update to an already published row, so
+              -- draft → published is all that can reach here.
               return new;
             end;
             $ventpay$ language plpgsql;
 
             create or replace function ventpay_refuse_published_child_change() returns trigger as $ventpay$
             declare
-              version_id uuid;
-              published timestamptz;
+              old_version uuid;
+              new_version uuid;
             begin
               -- Separate branches, not a CASE expression: plpgsql resolves every
               -- record field in an assignment, so `new.price_id` would be looked
               -- up on tables that have no such column and fail there.
-              if tg_table_name = 'price_tiers' then
-                if tg_op = 'DELETE' then
-                  select p.plan_version_id into version_id from prices p where p.id = old.price_id;
+              if tg_op <> 'INSERT' then
+                if tg_table_name = 'price_tiers' then
+                  select p.plan_version_id into old_version from prices p where p.id = old.price_id;
                 else
-                  select p.plan_version_id into version_id from prices p where p.id = new.price_id;
-                end if;
-              else
-                if tg_op = 'DELETE' then
-                  version_id := old.plan_version_id;
-                else
-                  version_id := new.plan_version_id;
+                  old_version := old.plan_version_id;
                 end if;
               end if;
 
-              select pv.published_at into published from plan_versions pv where pv.id = version_id;
-
-              if published is not null then
-                raise exception 'Plan version % is published: its % cannot be changed', version_id, tg_table_name
-                  using errcode = 'check_violation';
+              if tg_op <> 'DELETE' then
+                if tg_table_name = 'price_tiers' then
+                  select p.plan_version_id into new_version from prices p where p.id = new.price_id;
+                else
+                  new_version := new.plan_version_id;
+                end if;
               end if;
+
+              -- Both sides of an UPDATE. Checking only the new one would let a
+              -- row be moved *out* from under a published version — the price
+              -- would simply vanish from a version a running subscription is
+              -- priced on, with no error at all.
+              perform ventpay_assert_version_open(old_version);
+              perform ventpay_assert_version_open(new_version);
 
               if tg_op = 'DELETE' then
                 return old;

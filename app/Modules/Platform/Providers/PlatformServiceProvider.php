@@ -22,12 +22,15 @@ use App\Modules\Platform\Infrastructure\Storage\FileStoreFactory;
 use App\Modules\Platform\Infrastructure\Tenancy\PostgresTenantContext;
 use App\Modules\Platform\Infrastructure\Tracing\ContextTrace;
 use App\Providers\ModuleServiceProvider;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\RateLimiter;
 use RuntimeException;
 
 /**
@@ -110,6 +113,24 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         $this->releaseTenantBetweenJobs();
         $this->assertSupportedRounding();
         $this->warnAboutNullDriversInProduction();
+        $this->defineApiRateLimit();
+    }
+
+    /**
+     * The /v1 ceiling (specifikáció 18.2).
+     *
+     * Keyed by tenant where one is bound, and by client or address otherwise,
+     * so one noisy integration cannot spend another tenant's allowance — a
+     * single global bucket would let a broken retry loop lock everyone out.
+     */
+    private function defineApiRateLimit(): void
+    {
+        RateLimiter::for('ventpay-api', function (Request $request): Limit {
+            $tenants = $this->app->make(TenantContext::class);
+            $key = $tenants->has() ? 'tenant:'.$tenants->id() : 'ip:'.$request->ip();
+
+            return Limit::perMinute((int) Config::get('ventpay.api.rate_limit_per_minute'))->by($key);
+        });
     }
 
     /**

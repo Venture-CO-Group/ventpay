@@ -16,18 +16,24 @@ use Illuminate\Support\Facades\Route;
  * Idempotency-Key — a retried POST must not create a second plan any more than
  * it may take a second payment.
  */
-Route::prefix('v1')->middleware('tenant.scope')->group(function (): void {
-    Route::prefix('catalog')->group(function (): void {
-        Route::get('plans', [PlanController::class, 'index']);
-        Route::get('plan-versions/{version}', [PlanVersionController::class, 'show']);
+Route::prefix('v1')
+    // Per tenant and per client, because an admin API with no ceiling is a
+    // denial of service waiting for a broken retry loop (spec 18.2).
+    ->middleware(['tenant.scope', 'throttle:ventpay-api'])
+    ->group(function (): void {
+        Route::prefix('catalog')->group(function (): void {
+            Route::middleware('scope:catalog.read')->group(function (): void {
+                Route::get('plans', [PlanController::class, 'index']);
+                Route::get('plan-versions/{version}', [PlanVersionController::class, 'show']);
+            });
 
-        Route::middleware('idempotency')->group(function (): void {
-            Route::post('plans', [PlanController::class, 'store']);
-            Route::post('plans/{plan}/versions', [PlanVersionController::class, 'store']);
-            Route::post('plan-versions/{version}/prices', [PriceController::class, 'store']);
-            Route::post('plan-versions/{version}/features', [PlanVersionController::class, 'setFeature']);
-            Route::post('plan-versions/{version}/publish', [PlanVersionController::class, 'publish']);
-            Route::post('coupons', [CouponController::class, 'store']);
+            Route::middleware(['scope:catalog.write', 'idempotency'])->group(function (): void {
+                Route::post('plans', [PlanController::class, 'store']);
+                Route::post('plans/{plan}/versions', [PlanVersionController::class, 'store']);
+                Route::post('plan-versions/{version}/prices', [PriceController::class, 'store']);
+                Route::post('plan-versions/{version}/features', [PlanVersionController::class, 'setFeature']);
+                Route::post('plan-versions/{version}/publish', [PlanVersionController::class, 'publish']);
+                Route::post('coupons', [CouponController::class, 'store']);
+            });
         });
     });
-});

@@ -19,6 +19,14 @@ use App\Modules\Platform\Domain\Money\Money;
  * Amounts first, then percentages. The order shows up in the total: 1 000 off
  * 10 000 and then 20 percent is 2 800; the other way round it is 3 000. The
  * caller's ordering is ignored precisely so that it cannot decide the price.
+ *
+ * Each coupon applies to what is left after the ones before it, and each
+ * rounds its own result. Two stacked percentages therefore round twice — the
+ * specification fixes the order but not the base, and this is the reading:
+ * every discount is a real deduction from a real amount, so it rounds like
+ * one. The alternative (summing the percentages first) would make two 5
+ * percent coupons indistinguishable from one 10 percent coupon, which they
+ * are not — they have separate durations and separate lines on the document.
  */
 final class CouponApplier
 {

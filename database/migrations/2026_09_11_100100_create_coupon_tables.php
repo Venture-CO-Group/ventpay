@@ -84,6 +84,9 @@ return new class extends Migration
             $table->integer('periods_remaining')->nullable();
             $table->boolean('stackable')->default(false);
             $table->timestampTz('applied_at');
+            // Set when the last period it applied to has closed. The row
+            // stays: a past invoice was calculated from it.
+            $table->timestampTz('ended_at')->nullable();
             $table->timestampsTz();
 
             // One coupon is granted to one subscription once. A second grant

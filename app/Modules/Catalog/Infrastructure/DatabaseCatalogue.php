@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Catalog\Infrastructure;
 
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\DuplicateCatalogEntry;
 use App\Modules\Catalog\Domain\PlanRef;
 use App\Modules\Catalog\Domain\PlanVersionPublished;
 use App\Modules\Catalog\Domain\PlanVersionRef;
@@ -64,6 +65,10 @@ final class DatabaseCatalogue implements Catalogue
             ]);
         }
 
+        if ($this->table('plans')->where('product_id', $productId)->where('key', $planKey)->exists()) {
+            throw DuplicateCatalogEntry::plan($planKey);
+        }
+
         $planId = (string) Str::uuid();
 
         $this->table('plans')->insert([
@@ -107,6 +112,14 @@ final class DatabaseCatalogue implements Catalogue
             'updated_at' => $now,
         ]);
 
+        $this->audit->record(
+            action: 'plan_version.drafted',
+            resourceType: 'plan_version',
+            resourceId: $id,
+            actor: AuditActor::system(),
+            changes: ['plan_id' => $planId, 'version' => $next],
+        );
+
         return new PlanVersionRef($id, $planId, $next);
     }
 
@@ -134,36 +147,58 @@ final class DatabaseCatalogue implements Catalogue
         $id = (string) Str::uuid();
         $now = Date::now();
 
-        $this->table('prices')->insert([
-            'id' => $id,
-            'tenant_id' => $this->tenants->id(),
-            'plan_version_id' => $planVersionId,
-            'currency' => $currency->code,
-            'billing_interval' => $interval,
-            'interval_count' => $intervalCount,
-            'model' => $model->value,
-            // A tiered price carries its amounts on the tiers; anything else
-            // has one, and the definition guaranteed it above.
-            'amount_minor' => $model->isTiered() ? null : $definition->amount?->amountMinor,
-            'package_size' => $definition->packageSize,
-            'meter_key' => $definition->meterKey,
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
-
-        foreach ($definition->tiers as $order => $tier) {
-            $this->table('price_tiers')->insert([
-                'id' => (string) Str::uuid(),
+        // The price and its tiers are one write. Half a tiered price — a row
+        // with no tiers — would publish happily and then fail every lookup,
+        // and the freeze means it could never be repaired.
+        $this->database->connection()->transaction(function () use (
+            $id, $planVersionId, $currency, $interval, $intervalCount, $model, $amount, $definition, $now
+        ): void {
+            $this->table('prices')->insert([
+                'id' => $id,
                 'tenant_id' => $this->tenants->id(),
-                'price_id' => $id,
-                'tier_order' => $order + 1,
-                'up_to' => $tier->upTo,
-                'unit_amount_minor' => $tier->unitAmountMinor,
-                'flat_amount_minor' => $tier->flatAmountMinor,
+                'plan_version_id' => $planVersionId,
+                'currency' => $currency->code,
+                'billing_interval' => $interval,
+                'interval_count' => $intervalCount,
+                'model' => $model->value,
+                // A tiered price carries its amounts on the tiers; anything
+                // else has one, and the definition guaranteed it above.
+                'amount_minor' => $model->isTiered() ? null : $definition->amount?->amountMinor,
+                'package_size' => $definition->packageSize,
+                'meter_key' => $definition->meterKey,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
-        }
+
+            foreach ($definition->tiers as $order => $tier) {
+                $this->table('price_tiers')->insert([
+                    'id' => (string) Str::uuid(),
+                    'tenant_id' => $this->tenants->id(),
+                    'price_id' => $id,
+                    'tier_order' => $order + 1,
+                    'up_to' => $tier->upTo,
+                    'unit_amount_minor' => $tier->unitAmountMinor,
+                    'flat_amount_minor' => $tier->flatAmountMinor,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+            }
+
+            $this->audit->record(
+                action: 'price.added',
+                resourceType: 'price',
+                resourceId: $id,
+                actor: AuditActor::system(),
+                changes: [
+                    'plan_version_id' => $planVersionId,
+                    'currency' => $currency->code,
+                    'interval' => $interval,
+                    'model' => $model->value,
+                    'amount_minor' => $amount?->amountMinor,
+                    'tiers' => count($definition->tiers),
+                ],
+            );
+        });
 
         return new PriceRef($id, $planVersionId, $currency->code, $interval, $intervalCount, $definition, $amount);
     }
@@ -190,15 +225,27 @@ final class DatabaseCatalogue implements Catalogue
             ]);
         }
 
-        $this->table('plan_features')->insert([
-            'id' => (string) Str::uuid(),
-            'tenant_id' => $tenantId,
-            'plan_version_id' => $planVersionId,
-            'feature_id' => $featureId,
-            'limit_value' => $limit,
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
+        // updateOrInsert on a draft: correcting a limit before publishing is
+        // the most ordinary thing an editor does, and a unique violation
+        // turned into a 500. The freeze still guards a published version.
+        $this->table('plan_features')->updateOrInsert(
+            ['plan_version_id' => $planVersionId, 'feature_id' => $featureId],
+            [
+                'id' => (string) Str::uuid(),
+                'tenant_id' => $tenantId,
+                'limit_value' => $limit,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+        );
+
+        $this->audit->record(
+            action: 'plan_feature.set',
+            resourceType: 'plan_version',
+            resourceId: $planVersionId,
+            actor: AuditActor::system(),
+            changes: ['feature_key' => $featureKey, 'limit' => $limit],
+        );
     }
 
     public function publish(string $planVersionId): PlanVersionRef
@@ -213,6 +260,20 @@ final class DatabaseCatalogue implements Catalogue
             // A published version with no price can be subscribed to, and the
             // billing run is where that would surface — long after the sale.
             throw new InvalidArgumentException('A plan version needs at least one price before it is published.');
+        }
+
+        $tierlessTiered = $this->table('prices')
+            ->where('plan_version_id', $planVersionId)
+            ->whereIn('model', ['tiered_graduated', 'tiered_volume'])
+            ->whereNotExists(fn ($query) => $query
+                ->from('price_tiers')
+                ->whereColumn('price_tiers.price_id', 'prices.id'))
+            ->exists();
+
+        if ($tierlessTiered) {
+            // Publishing freezes it, so a tiered price with no tiers would
+            // fail every lookup for ever with no way to repair it.
+            throw new InvalidArgumentException('A tiered price needs its tiers before the version is published.');
         }
 
         $now = Date::now();

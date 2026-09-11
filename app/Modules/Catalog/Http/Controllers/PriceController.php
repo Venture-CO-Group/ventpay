@@ -40,10 +40,19 @@ final class PriceController
             'interval' => ['required', Rule::in(['day', 'week', 'month', 'year'])],
             'interval_count' => ['sometimes', 'integer', 'min:1', 'max:365'],
             'model' => ['required', Rule::enum(PricingModel::class)],
-            'amount_minor' => ['required_without:tiers', 'nullable', 'integer', 'min:0'],
-            'package_size' => ['sometimes', 'integer', 'min:1'],
-            'meter_key' => ['sometimes', 'string', 'max:64'],
-            'tiers' => ['required_if:model,tiered_graduated,tiered_volume', 'array', 'min:1'],
+            // Tied to the model, not merely "one of the two". `required_without`
+            // let a per_unit price arrive with tiers and no amount, and the
+            // fallback to zero turned a typo into a free plan — published,
+            // frozen, unfixable.
+            'amount_minor' => ['required_if:model,flat,per_unit,package,metered', 'integer', 'min:0'],
+            'package_size' => ['required_if:model,package', 'prohibited_unless:model,package', 'integer', 'min:1'],
+            'meter_key' => ['required_if:model,metered', 'prohibited_unless:model,metered', 'string', 'max:64'],
+            'tiers' => [
+                'required_if:model,tiered_graduated,tiered_volume',
+                'prohibited_unless:model,tiered_graduated,tiered_volume',
+                'array',
+                'min:1',
+            ],
             'tiers.*.up_to' => ['present', 'nullable', 'integer', 'min:1'],
             'tiers.*.unit_amount_minor' => ['required', 'integer', 'min:0'],
             'tiers.*.flat_amount_minor' => ['sometimes', 'integer', 'min:0'],

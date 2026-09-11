@@ -38,20 +38,28 @@ final class PlanVersionController
 
         $row = $this->database->connection()->table('plan_versions')->where('id', $version)->first();
 
-        $prices = $this->database->connection()->table('prices')
+        $priceRows = $this->database->connection()->table('prices')
             ->where('plan_version_id', $version)
             ->orderBy('currency')
+            ->get();
+
+        // One query for every tier of the version, grouped here: a query per
+        // price is a pattern that gets copied, and the next copy is on a list
+        // endpoint.
+        $tiersByPrice = $this->database->connection()->table('price_tiers')
+            ->whereIn('price_id', $priceRows->pluck('id')->all())
+            ->orderBy('tier_order')
             ->get()
-            ->map(function (object $price): array {
-                $tiers = $this->database->connection()->table('price_tiers')
-                    ->where('price_id', $price->id)
-                    ->orderBy('tier_order')
-                    ->get()
+            ->groupBy('price_id');
+
+        $prices = $priceRows
+            ->map(function (object $price) use ($tiersByPrice): array {
+                $tiers = $tiersByPrice->get((string) $price->id, collect())
                     ->map(fn (object $tier): array => [
                         'up_to' => $tier->up_to === null ? null : (int) $tier->up_to,
                         'unit_amount_minor' => (int) $tier->unit_amount_minor,
                         'flat_amount_minor' => (int) $tier->flat_amount_minor,
-                    ])->all();
+                    ])->values()->all();
 
                 return [
                     'id' => (string) $price->id,

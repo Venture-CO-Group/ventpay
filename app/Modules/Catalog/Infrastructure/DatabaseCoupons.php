@@ -9,6 +9,7 @@ use App\Modules\Catalog\Domain\Coupons\CouponDuration;
 use App\Modules\Catalog\Domain\Coupons\CouponNotApplicable;
 use App\Modules\Catalog\Domain\Coupons\CouponTerms;
 use App\Modules\Catalog\Domain\Coupons\GrantedDiscount;
+use App\Modules\Catalog\Domain\DuplicateCatalogEntry;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
@@ -60,6 +61,10 @@ final class DatabaseCoupons implements Coupons
             ? CouponTerms::percent($code, $percentage, $duration, $durationInPeriods)
             : CouponTerms::amount($code, $amount, $duration, $durationInPeriods);
 
+        if ($this->table('coupons')->where('code', $code)->exists()) {
+            throw DuplicateCatalogEntry::coupon($code);
+        }
+
         $id = (string) Str::uuid();
         $now = Date::now();
 
@@ -82,15 +87,46 @@ final class DatabaseCoupons implements Coupons
             'updated_at' => $now,
         ]);
 
+        $this->audit->record(
+            action: 'coupon.created',
+            resourceType: 'coupon',
+            resourceId: $id,
+            actor: AuditActor::system(),
+            changes: [
+                'code' => $code,
+                'percent_bp' => $terms->percentage?->basisPoints,
+                'amount_minor' => $terms->amount?->amountMinor,
+                'duration' => $duration->value,
+                'max_redemptions' => $maxRedemptions,
+            ],
+        );
+
         return $id;
     }
 
     public function deactivate(string $code): void
     {
-        $this->table('coupons')->where('code', $code)->update([
+        $couponId = (string) $this->table('coupons')->where('code', $code)->value('id');
+
+        if ($couponId === '') {
+            return;
+        }
+
+        $this->table('coupons')->where('id', $couponId)->update([
             'active' => false,
             'updated_at' => Date::now(),
         ]);
+
+        // Withdrawing a coupon does not withdraw the discounts already
+        // granted from it — which is exactly why this needs a record of who
+        // did it and when.
+        $this->audit->record(
+            action: 'coupon.deactivated',
+            resourceType: 'coupon',
+            resourceId: $couponId,
+            actor: AuditActor::system(),
+            changes: ['code' => $code],
+        );
     }
 
     public function redeem(
@@ -116,35 +152,48 @@ final class DatabaseCoupons implements Coupons
             throw CouponNotApplicable::wrongPlan($code);
         }
 
-        if ($coupon->currency !== null && $currency !== null && $coupon->currency !== $currency) {
-            throw CouponNotApplicable::wrongCurrency($code, (string) $coupon->currency, $currency);
+        if ($coupon->currency !== null && $coupon->currency !== $currency) {
+            // Including when the caller passed nothing: an amount coupon that
+            // does not know which currency it is discounting would only fail
+            // later, inside the billing run.
+            throw CouponNotApplicable::wrongCurrency(
+                $code,
+                (string) $coupon->currency,
+                $currency ?? 'an unspecified currency'
+            );
         }
-
-        $this->claimRedemption($coupon);
 
         $terms = $this->termsOf($coupon);
         $id = (string) Str::uuid();
         $now = Date::now();
 
+        // One transaction: the counter went up before the grant was written,
+        // so a refused grant — a retry hitting the unique index — spent a
+        // redemption anyway. A retrying job could exhaust a coupon for
+        // everyone while creating a single discount.
         try {
-            $this->table('discounts')->insert([
-                'id' => $id,
-                'tenant_id' => $this->tenants->id(),
-                'coupon_id' => (string) $coupon->id,
-                'subscription_id' => $subscriptionId,
-                // The terms, copied: from here the coupon row may change
-                // without changing what this subscription was granted.
-                'code' => $code,
-                'percent_bp' => $terms->percentage?->basisPoints,
-                'amount_minor' => $terms->amount?->amountMinor,
-                'currency' => $terms->amount?->currency->code,
-                'duration' => $terms->duration->value,
-                'periods_remaining' => $terms->periodsRemainingAfterFirstUse(),
-                'stackable' => (bool) $coupon->stackable,
-                'applied_at' => $now,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
+            $this->database->connection()->transaction(function () use ($coupon, $id, $subscriptionId, $code, $terms, $now): void {
+                $this->claimRedemption($coupon);
+
+                $this->table('discounts')->insert([
+                    'id' => $id,
+                    'tenant_id' => $this->tenants->id(),
+                    'coupon_id' => (string) $coupon->id,
+                    'subscription_id' => $subscriptionId,
+                    // The terms, copied: from here the coupon row may change
+                    // without changing what this subscription was granted.
+                    'code' => $code,
+                    'percent_bp' => $terms->percentage?->basisPoints,
+                    'amount_minor' => $terms->amount?->amountMinor,
+                    'currency' => $terms->amount?->currency->code,
+                    'duration' => $terms->duration->value,
+                    'periods_remaining' => $terms->periodsRemainingAfterFirstUse(),
+                    'stackable' => (bool) $coupon->stackable,
+                    'applied_at' => $now,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+            });
         } catch (UniqueConstraintViolationException) {
             throw CouponNotApplicable::alreadyRedeemed($code);
         }
@@ -168,12 +217,57 @@ final class DatabaseCoupons implements Coupons
 
     public function termsFor(string $subscriptionId): array
     {
+        return array_map(
+            fn (GrantedDiscount $grant): CouponTerms => $grant->terms,
+            $this->grantsFor($subscriptionId),
+        );
+    }
+
+    public function grantsFor(string $subscriptionId): array
+    {
         return $this->table('discounts')
             ->where('subscription_id', $subscriptionId)
+            // Spent grants stay in the table — they are what a past invoice
+            // was calculated from — but they no longer discount anything.
+            ->whereNull('ended_at')
             ->orderBy('applied_at')
             ->get()
-            ->map(fn (object $row): CouponTerms => $this->termsOf($row))
+            ->map(fn (object $row): GrantedDiscount => new GrantedDiscount(
+                id: (string) $row->id,
+                code: (string) $row->code,
+                subscriptionId: $subscriptionId,
+                terms: $this->termsOf($row),
+                periodsRemaining: $row->periods_remaining === null ? null : (int) $row->periods_remaining,
+            ))
             ->all();
+    }
+
+    public function consumePeriod(string $subscriptionId): void
+    {
+        $now = Date::now();
+
+        foreach ($this->grantsFor($subscriptionId) as $grant) {
+            if ($grant->periodsRemaining === null) {
+                // Forever has no counter to move.
+                continue;
+            }
+
+            if ($grant->periodsRemaining > 0) {
+                $this->table('discounts')->where('id', $grant->id)->update([
+                    'periods_remaining' => $grant->periodsRemaining - 1,
+                    'updated_at' => $now,
+                ]);
+
+                continue;
+            }
+
+            // Zero meant "this period and no more", so the period that just
+            // closed was its last.
+            $this->table('discounts')->where('id', $grant->id)->update([
+                'ended_at' => $now,
+                'updated_at' => $now,
+            ]);
+        }
     }
 
     /**
@@ -203,7 +297,9 @@ final class DatabaseCoupons implements Coupons
         $periods = $row->duration_in_periods ?? null;
 
         if ($duration === CouponDuration::Repeating && $periods === null) {
-            // A discount row stores what is left, not the original length.
+            // A discount row records what is left, not the original length;
+            // the terms only need a positive number to be well formed, and
+            // how many periods actually remain is on the grant.
             $periods = ((int) ($row->periods_remaining ?? 0)) + 1;
         }
 

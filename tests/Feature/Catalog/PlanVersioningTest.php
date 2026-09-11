@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\PlanVersionPublished;
+use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
+use App\Modules\Catalog\Domain\Pricing\Tier;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -203,4 +205,88 @@ it('a katalógus tenantonként külön áll', function () {
 
     expect(fn () => $this->catalogue->priceFor($version->id, 'HUF', 'month'))
         ->toThrow(InvalidArgumentException::class);
+});
+
+it('kiadott verzió alól nem lehet kimozdítani az ársort', function () {
+    // A fagyasztás nem csak az összegről szól: ha az ársort át lehet írni egy
+    // piszkozat verzióra, akkor a futó előfizetés verziójáról egyszerűen
+    // eltűnik az ár — hibaüzenet nélkül, és a trigger csak az új verziót
+    // nézve ezt engedte.
+    $published = $this->catalogue->draftVersion($this->plan->id);
+    $price = $this->catalogue->addPrice($published->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+    $this->catalogue->publish($published->id);
+
+    $draft = $this->catalogue->draftVersion($this->plan->id);
+
+    // Savepointon belül: egy elbukott állítás megmérgezi a tranzakciót, és a
+    // teszt utána már semmit nem tudna lekérdezni.
+    expect(fn () => DB::transaction(fn () => DB::update(
+        'update prices set plan_version_id = ? where id = ?',
+        [$draft->id, $price->id]
+    )))->toThrow(QueryException::class);
+
+    expect((int) DB::table('prices')->where('plan_version_id', $published->id)->count())->toBe(1);
+});
+
+it('piszkozat ársorát sem lehet kiadott verzió alá tolni', function () {
+    $published = $this->catalogue->draftVersion($this->plan->id);
+    $this->catalogue->addPrice($published->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+    $this->catalogue->publish($published->id);
+
+    $draft = $this->catalogue->draftVersion($this->plan->id);
+    $draftPrice = $this->catalogue->addPrice($draft->id, $this->eur, 'month', PricingModel::Flat, Money::of(2_900, $this->eur));
+
+    expect(fn () => DB::update(
+        'update prices set plan_version_id = ? where id = ?',
+        [$published->id, $draftPrice->id]
+    ))->toThrow(QueryException::class);
+});
+
+it('másik tenant nem írhat ársort a mi kiadott verziónk alá', function () {
+    // A hivatkozás ellenőrzése megkerüli az RLS-t, a fagyasztó trigger viszont
+    // — ha a hívó jogán fut — nem látja a verziót, nulla sort olvas, és
+    // engedélyez. Két dolog zárja: a triggerfüggvény security definer, és a
+    // gyerektábla összetett idegen kulccsal a saját tenantjához köti a verziót.
+    $version = $this->catalogue->draftVersion($this->plan->id);
+    $this->catalogue->addPrice($version->id, $this->huf, 'month', PricingModel::Flat, Money::of(11_900, $this->huf));
+    $this->catalogue->publish($version->id);
+
+    $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
+        'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
+    ]));
+
+    $this->context->bind($beta->id);
+
+    expect(fn () => DB::transaction(fn () => DB::table('prices')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $beta->id,
+        'plan_version_id' => $version->id,
+        'currency' => 'EUR',
+        'billing_interval' => 'month',
+        'interval_count' => 1,
+        'model' => 'flat',
+        'amount_minor' => 1,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ])))->toThrow(QueryException::class);
+
+    $this->context->bind($this->tenant->id);
+
+    expect(DB::table('prices')->where('plan_version_id', $version->id)->count())->toBe(1);
+});
+
+it('a sávot sem lehet másik ár alá mozgatni a kiadás után', function () {
+    $version = $this->catalogue->draftVersion($this->plan->id);
+    $tiered = $this->catalogue->addPrice(
+        $version->id, $this->huf, 'month', PricingModel::TieredGraduated,
+        definition: PriceDefinition::tiered(
+            PricingModel::TieredGraduated,
+            $this->huf,
+            [new Tier(upTo: null, unitAmountMinor: 100)],
+        ),
+    );
+    $this->catalogue->publish($version->id);
+
+    expect(fn () => DB::update('update price_tiers set unit_amount_minor = 1 where price_id = ?', [$tiered->id]))
+        ->toThrow(QueryException::class);
 });

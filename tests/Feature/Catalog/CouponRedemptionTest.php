@@ -6,12 +6,12 @@ use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Contracts\Coupons;
 use App\Modules\Catalog\Domain\Coupons\CouponDuration;
 use App\Modules\Catalog\Domain\Coupons\CouponNotApplicable;
+use App\Modules\Catalog\Domain\DuplicateCatalogEntry;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\Percentage;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -34,7 +34,7 @@ it('a kupon kódja tenantonként egyedi', function () {
     $this->coupons->create('WELCOME', percentage: Percentage::fromPercent(20), duration: CouponDuration::Once);
 
     expect(fn () => $this->coupons->create('WELCOME', percentage: Percentage::fromPercent(30), duration: CouponDuration::Once))
-        ->toThrow(QueryException::class);
+        ->toThrow(DuplicateCatalogEntry::class);
 });
 
 it('az alkalmazás befagyasztja a feltételeket — a kupon utólagos változása nem hat rá', function () {
@@ -134,6 +134,8 @@ it('az összegkupon devizája a beváltáskor is számít', function () {
 
     expect(fn () => $this->coupons->redeem('EUR10', $this->subscriptionId, currency: 'HUF'))
         ->toThrow(CouponNotApplicable::class);
+    expect(fn () => $this->coupons->redeem('EUR10', $this->subscriptionId, currency: 'EUR'))
+        ->not->toThrow(CouponNotApplicable::class);
 });
 
 it('ismeretlen kódra nem mond igent', function () {
@@ -187,4 +189,99 @@ it('a beváltás auditsort hagy', function () {
     $this->coupons->redeem('WELCOME', $this->subscriptionId);
 
     expect(DB::table('audit_logs')->where('resource_type', 'discount')->count())->toBe(1);
+});
+
+it('a once kupon a periódus zárása után nem jár tovább', function () {
+    // A hátralévő periódusokat valaki le kell hogy számolja, különben a
+    // „once" és a „forever" ugyanaz: a kedvezmény örökké tart.
+    $this->coupons->create('ONCE', percentage: Percentage::fromPercent(20), duration: CouponDuration::Once);
+    $this->coupons->redeem('ONCE', $this->subscriptionId);
+
+    expect($this->coupons->termsFor($this->subscriptionId))->toHaveCount(1);
+
+    $this->coupons->consumePeriod($this->subscriptionId);
+
+    expect($this->coupons->termsFor($this->subscriptionId))->toBe([]);
+});
+
+it('a repeating kupon annyi periódust él, amennyit ígért', function () {
+    $this->coupons->create(
+        'THREE',
+        percentage: Percentage::fromPercent(10),
+        duration: CouponDuration::Repeating,
+        durationInPeriods: 3,
+    );
+
+    $this->coupons->redeem('THREE', $this->subscriptionId);
+
+    // Három periódusra szól: az első a beváltásé, utána még kettő.
+    foreach ([2, 1, 0] as $remaining) {
+        expect($this->coupons->grantsFor($this->subscriptionId)[0]->periodsRemaining)->toBe($remaining);
+        $this->coupons->consumePeriod($this->subscriptionId);
+    }
+
+    expect($this->coupons->grantsFor($this->subscriptionId))->toBe([]);
+});
+
+it('a forever kupont a perióduszárás nem fogyasztja', function () {
+    $this->coupons->create('FOREVER', percentage: Percentage::fromPercent(15), duration: CouponDuration::Forever);
+    $this->coupons->redeem('FOREVER', $this->subscriptionId);
+
+    foreach (range(1, 5) as $ignored) {
+        $this->coupons->consumePeriod($this->subscriptionId);
+    }
+
+    expect($this->coupons->grantsFor($this->subscriptionId))->toHaveCount(1)
+        ->and($this->coupons->grantsFor($this->subscriptionId)[0]->periodsRemaining)->toBeNull();
+});
+
+it('az elhasznált kedvezmény sora megmarad', function () {
+    // A sor törlése elvenné annak a bizonyítékát, amiből egy korábbi számla
+    // készült.
+    $this->coupons->create('ONCE', percentage: Percentage::fromPercent(20), duration: CouponDuration::Once);
+    $this->coupons->redeem('ONCE', $this->subscriptionId);
+    $this->coupons->consumePeriod($this->subscriptionId);
+
+    expect(DB::table('discounts')->where('subscription_id', $this->subscriptionId)->count())->toBe(1);
+});
+
+it('a kupon létrehozása és kikapcsolása is auditsort hagy', function () {
+    $this->coupons->create('WELCOME', percentage: Percentage::fromPercent(20), duration: CouponDuration::Once);
+    $this->coupons->deactivate('WELCOME');
+
+    expect(DB::table('audit_logs')->where('resource_type', 'coupon')->pluck('action')->all())
+        ->toBe(['coupon.created', 'coupon.deactivated']);
+});
+
+it('ugyanazt a kódot nem lehet kétszer felvenni — 409, nem 500', function () {
+    $this->coupons->create('WELCOME', percentage: Percentage::fromPercent(20), duration: CouponDuration::Once);
+
+    expect(fn () => $this->coupons->create('WELCOME', percentage: Percentage::fromPercent(30), duration: CouponDuration::Once))
+        ->toThrow(DuplicateCatalogEntry::class);
+});
+
+it('a deviza-kötött kupon deviza megadása nélkül sem váltható be', function () {
+    // Korábban a hiányzó paraméter átengedte, és a hiba csak a számlázási
+    // futásban derült volna ki.
+    $this->coupons->create('EUR10', amount: Money::of(1_000, new Currency('EUR', 2)), duration: CouponDuration::Once);
+
+    expect(fn () => $this->coupons->redeem('EUR10', $this->subscriptionId))
+        ->toThrow(CouponNotApplicable::class);
+});
+
+it('a sikertelen beváltás nem használ el egy helyet a limitből', function () {
+    $this->coupons->create(
+        'LIMITED',
+        percentage: Percentage::fromPercent(10),
+        duration: CouponDuration::Once,
+        maxRedemptions: 2,
+    );
+
+    $this->coupons->redeem('LIMITED', $this->subscriptionId);
+
+    // Ugyanarra az előfizetésre másodszor: elutasítva, és a számláló nem nő.
+    expect(fn () => $this->coupons->redeem('LIMITED', $this->subscriptionId))
+        ->toThrow(CouponNotApplicable::class);
+
+    expect((int) DB::table('coupons')->where('code', 'LIMITED')->value('times_redeemed'))->toBe(1);
 });

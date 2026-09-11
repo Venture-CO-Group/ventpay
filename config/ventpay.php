@@ -150,6 +150,12 @@ return [
         'batch' => 100,
     ],
 
+    'api' => [
+        // Per tenant, per minute. Generous enough for a catalogue import,
+        // small enough that a retry loop cannot become an outage.
+        'rate_limit_per_minute' => (int) env('VENTPAY_API_RATE_LIMIT', 300),
+    ],
+
     'idempotency' => [
         // How long a stored response stays replayable.
         'ttl_hours' => 24,

@@ -16,8 +16,14 @@ interface Unprocessable
     public function problemType(): string;
 
     /**
-     * Safe to show the caller: it explains their own input back to them, and
-     * says nothing about anyone else's data.
+     * Parameters the caller already sent, echoed back so the message can be
+     * built from a fixed sentence rather than from an exception message.
+     *
+     * An interface that accepted free text would sooner or later carry a
+     * database error into an API response — the renderer's whole premise is
+     * that nothing from a message reaches the body.
+     *
+     * @return array<string, scalar|null>
      */
-    public function problemDetail(): string;
+    public function problemParameters(): array;
 }

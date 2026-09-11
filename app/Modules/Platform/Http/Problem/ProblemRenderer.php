@@ -73,7 +73,9 @@ final class ProblemRenderer
                 422,
                 $e->problemType(),
                 'Cannot be processed',
-                $e->problemDetail(),
+                'The request was understood and refused by a rule.',
+                // The caller's own parameters, echoed; never the message.
+                $e->problemParameters(),
             ),
             $e instanceof TenantContextMissing => Problem::response(
                 400,

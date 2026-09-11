@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Identity\Http\Middleware\RequireScope;
 use App\Modules\Platform\Http\Middleware\RequireIdempotencyKey;
 use App\Modules\Platform\Http\Middleware\ScopeTenant;
 use App\Modules\Platform\Http\Middleware\StartTrace;
@@ -30,6 +31,9 @@ return Application::configure(basePath: dirname(__DIR__))
             // Every state-changing request carries a key, and a repeat gets the
             // first answer instead of a second charge.
             'idempotency' => RequireIdempotencyKey::class,
+            // What the caller is allowed to do. Without it a token that names
+            // a tenant can do anything inside it.
+            'scope' => RequireScope::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

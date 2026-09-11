@@ -40,7 +40,11 @@ final class PriceCalculator
     {
         $size = (int) $price->packageSize;
 
-        return $this->amount($price)->times(intdiv($quantity + $size - 1, $size));
+        // intdiv on the raw sum would overflow into a float near PHP_INT_MAX
+        // and then raise a TypeError; this form cannot overflow at all.
+        $packages = intdiv($quantity, $size) + ($quantity % $size === 0 ? 0 : 1);
+
+        return $this->amount($price)->times($packages);
     }
 
     /**
@@ -77,9 +81,18 @@ final class PriceCalculator
 
     /**
      * Volume: the whole quantity is priced at the rate of the tier it reaches.
+     *
+     * Nothing used, nothing charged — including the tier's flat fee. The
+     * graduated model reaches that conclusion by having no units to price, and
+     * the two must not answer differently for the same zero usage: that is one
+     * invoice or another for a customer who did nothing.
      */
     private function volume(PriceDefinition $price, int $quantity): Money
     {
+        if ($quantity === 0) {
+            return Money::zero($price->currency);
+        }
+
         foreach ($price->tiers as $tier) {
             if ($tier->isUnbounded() || $quantity <= $tier->upTo) {
                 return Money::of($tier->flatAmountMinor, $price->currency)

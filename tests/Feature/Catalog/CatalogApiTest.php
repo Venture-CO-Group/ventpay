@@ -244,3 +244,59 @@ it('a művelet auditsort hagy', function () {
 
     expect(DB::table('audit_logs')->where('resource_type', 'plan')->count())->toBe(1);
 });
+
+it('a scope nélküli token nem írhat katalógust', function () {
+    // A scope-ok eddig dekorációk voltak: a ServiceIdentity::allows() sehol
+    // nem hívódott meg, tehát bármelyik tenant-token bármit megtehetett.
+    $token = 'dev.'.base64_encode((string) json_encode([
+        'aud' => 'ventpay',
+        'azp' => 'admin',
+        'tenant_id' => $this->alpha->id,
+        'scope' => 'usage.write',
+    ]));
+
+    test()->withHeaders([
+        'Authorization' => 'Bearer '.$token,
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson('/v1/catalog/plans', [
+        'product_key' => 'ventstudio', 'plan_key' => 'pro', 'name' => 'Pro',
+    ])->assertStatus(403);
+
+    expect(DB::table('plans')->count())->toBe(0);
+});
+
+it('az olvasó scope nem elég íráshoz', function () {
+    $token = 'dev.'.base64_encode((string) json_encode([
+        'aud' => 'ventpay',
+        'azp' => 'admin',
+        'tenant_id' => $this->alpha->id,
+        'scope' => 'catalog.read',
+    ]));
+
+    test()->withHeaders([
+        'Authorization' => 'Bearer '.$token,
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson('/v1/catalog/plans', [
+        'product_key' => 'ventstudio', 'plan_key' => 'pro', 'name' => 'Pro',
+    ])->assertStatus(403);
+
+    // Olvasni viszont tud.
+    test()->withHeaders(['Authorization' => 'Bearer '.$token])
+        ->getJson('/v1/catalog/plans')->assertOk();
+});
+
+it('a jogosulatlan hívó 403-at kap, nem 404-et', function () {
+    // Ő már tudja, hogy a tenant létezik — benne van. Az elrejtés semmit nem
+    // véd, a magyarázatot viszont elveszi.
+    // Üres scope-igény az OAuth konvenció szerint a kliens teljes készletét
+    // jelenti, ezért itt olyat kérünk, amit a kliens nem tart — a metszet
+    // üres, és a hívónak nincs joga semmihez.
+    $token = 'dev.'.base64_encode((string) json_encode([
+        'aud' => 'ventpay', 'azp' => 'admin', 'tenant_id' => $this->alpha->id, 'scope' => 'usage.write',
+    ]));
+
+    test()->withHeaders(['Authorization' => 'Bearer '.$token])
+        ->getJson('/v1/catalog/plans')
+        ->assertStatus(403)
+        ->assertHeader('Content-Type', 'application/problem+json');
+});

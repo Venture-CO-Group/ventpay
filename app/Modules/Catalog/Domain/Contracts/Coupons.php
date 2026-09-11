@@ -46,4 +46,20 @@ interface Coupons
      * @return list<CouponTerms>
      */
     public function termsFor(string $subscriptionId): array;
+
+    /**
+     * The live grants themselves, which know how much longer they last.
+     *
+     * @return list<GrantedDiscount>
+     */
+    public function grantsFor(string $subscriptionId): array;
+
+    /**
+     * Records that a billing period has closed.
+     *
+     * A `once` coupon stops here, a `repeating` one counts down, a `forever`
+     * one is untouched. Without this every discount would apply for ever —
+     * the duration would be a field nobody reads.
+     */
+    public function consumePeriod(string $subscriptionId): void;
 }

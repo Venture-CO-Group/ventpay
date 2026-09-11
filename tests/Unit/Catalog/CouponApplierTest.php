@@ -131,14 +131,38 @@ it('a százalékos kedvezmény kerekítése egyszer történik', function () {
         ->and($result->discount->plus($result->total)->amountMinor)->toBe(3_333);
 });
 
-it('a kedvezmény és a maradék összege bitre a részösszeg — ezer véletlen esetre', function () {
+it('a százalékos kedvezmény összege független referenciával is stimmel', function () {
+    // A „kedvezmény + maradék = részösszeg" állítás önmagában tautológia: a
+    // kettő konstrukció szerint egymás komplementere, tehát akkor is teljesül,
+    // ha a százalékszámítás teljesen rossz. Itt bcmath-tal, a kódtól
+    // függetlenül számoljuk ki, mennyinek kell lennie — nullától elfelé
+    // kerekítve, ahogy az ADR 0001 rögzíti.
     mt_srand(20260913);
 
     for ($i = 0; $i < 1_000; $i++) {
-        $subtotal = coupon_huf(mt_rand(0, 10_000_000));
-        $result = $this->applier->apply($subtotal, [percent_coupon(mt_rand(1, 100))]);
+        $minor = mt_rand(0, 10_000_000);
+        $percent = mt_rand(1, 100);
 
-        expect($result->discount->plus($result->total)->amountMinor)->toBe($subtotal->amountMinor);
+        $exact = bcdiv(bcmul((string) $minor, (string) $percent, 4), '100', 4);
+        $expected = (int) bcadd($exact, bccomp($exact, '0', 4) >= 0 ? '0.5' : '-0.5', 0);
+
+        $result = $this->applier->apply(coupon_huf($minor), [percent_coupon($percent)]);
+
+        expect($result->discount->amountMinor)->toBe($expected)
+            ->and($result->total->amountMinor)->toBe($minor - $expected);
+    }
+});
+
+it('a kedvezmény monoton nő a százalékkal', function () {
+    // Egy második, olcsó invariáns: 10% soha nem vihet többet, mint 20%
+    // ugyanazon az összegen.
+    mt_srand(20260914);
+
+    for ($i = 0; $i < 200; $i++) {
+        $subtotal = coupon_huf(mt_rand(1, 1_000_000));
+
+        expect($this->applier->apply($subtotal, [percent_coupon(10)])->discount->amountMinor)
+            ->toBeLessThanOrEqual($this->applier->apply($subtotal, [percent_coupon(20)])->discount->amountMinor);
     }
 });
 

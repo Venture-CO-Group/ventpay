@@ -130,33 +130,54 @@ it('a végtelen sáv nélküli sávos ár a legnagyobb sáv fölött hibázik', 
 });
 
 it('a sávos összeg a sávonkénti részek összege — ezer véletlen mennyiségre', function () {
-    // Property-based: a graduated modell definíció szerint a sávokra bontott
-    // mennyiségek árának összege. Független referenciával számolva.
+    // A referencia szándékosan naiv: minden egyes egységhez külön megkeresi a
+    // saját sávját, és összeadja. Nem ugyanaz az algoritmus újragépelve —
+    // egy elcsúszott sávhatár (inkluzív/exkluzív) a két oldalon másképp
+    // csúszna el, tehát ez a teszt látja, az implementáció tükre nem látná.
     mt_srand(20260911);
 
     $price = PriceDefinition::tiered(PricingModel::TieredGraduated, $this->huf, tiers());
 
+    $rateForUnit = function (int $unitIndex): int {
+        // A hányadik egységet árazzuk (1-től): a sáv a felső határa szerint
+        // fogja be.
+        return match (true) {
+            $unitIndex <= 10 => 100,
+            $unitIndex <= 100 => 80,
+            default => 50,
+        };
+    };
+
     for ($i = 0; $i < 1_000; $i++) {
-        $quantity = mt_rand(0, 5_000);
+        $quantity = mt_rand(0, 300);
 
         $expected = 0;
-        $remaining = $quantity;
-        $previous = 0;
 
-        foreach ([[10, 100], [100, 80], [PHP_INT_MAX, 50]] as [$upTo, $unit]) {
-            $inTier = min($remaining, $upTo - $previous);
-
-            if ($inTier <= 0) {
-                break;
-            }
-
-            $expected += $inTier * $unit;
-            $remaining -= $inTier;
-            $previous = $upTo;
+        for ($unit = 1; $unit <= $quantity; $unit++) {
+            $expected += $rateForUnit($unit);
         }
 
         expect($this->calculator->total($price, $quantity)->amountMinor)->toBe($expected);
     }
+});
+
+it('a sáv fix díja csak akkor jár, ha a sávba esik egység', function () {
+    // Nulla mennyiségnél a két modell könnyen eltér: a graduated azonnal
+    // kilép, a volume viszont „eléri" az első sávot. Ugyanarra a nulla
+    // használatra két különböző számla nem mehet ki.
+    $tiers = [
+        new Tier(upTo: 10, unitAmountMinor: 100, flatAmountMinor: 500),
+        new Tier(upTo: null, unitAmountMinor: 50, flatAmountMinor: 1_000),
+    ];
+
+    $graduated = PriceDefinition::tiered(PricingModel::TieredGraduated, $this->huf, $tiers);
+    $volume = PriceDefinition::tiered(PricingModel::TieredVolume, $this->huf, $tiers);
+
+    expect($this->calculator->total($graduated, 0)->amountMinor)->toBe(0)
+        ->and($this->calculator->total($volume, 0)->amountMinor)->toBe(0)
+        // Egy egységnél már jár az első sáv fix díja, mindkét modellben.
+        ->and($this->calculator->total($graduated, 1)->amountMinor)->toBe(600)
+        ->and($this->calculator->total($volume, 1)->amountMinor)->toBe(600);
 });
 
 it('a graduated soha nem olcsóbb a volume-nál ugyanazon a sávtáblán', function () {

@@ -16,30 +16,39 @@ use RuntimeException;
  */
 final class CouponNotApplicable extends RuntimeException implements Unprocessable
 {
+    /** Not $code: Exception already owns that property, and it is an int there. */
+    private string $couponCode = '';
+
+    private static function withCode(string $code, string $message): self
+    {
+        $exception = new self($message);
+        $exception->couponCode = $code;
+
+        return $exception;
+    }
+
     public function problemType(): string
     {
         return 'coupon-not-applicable';
     }
 
     /**
-     * The message is about the caller's own coupon and amount, so it can go
-     * back to them as-is — no other tenant's data appears in any of them.
+     * Only what the caller sent us: the code they tried. The reason stays in
+     * the type slug, which is fixed text.
      */
-    public function problemDetail(): string
+    public function problemParameters(): array
     {
-        return $this->getMessage();
+        return ['code' => $this->couponCode];
     }
 
     public static function wrongCurrency(string $code, string $couponCurrency, string $subtotalCurrency): self
     {
-        return new self(
-            "Coupon {$code} is in {$couponCurrency} and cannot discount a {$subtotalCurrency} amount."
-        );
+        return self::withCode($code, "Coupon {$code} is in {$couponCurrency} and cannot discount a {$subtotalCurrency} amount.");
     }
 
     public static function notStackable(string $code): self
     {
-        return new self("Coupon {$code} cannot be combined with another coupon.");
+        return self::withCode($code, "Coupon {$code} cannot be combined with another coupon.");
     }
 
     public static function unknown(string $code): self
@@ -47,26 +56,26 @@ final class CouponNotApplicable extends RuntimeException implements Unprocessabl
         // Deliberately the same answer for "no such code", "another tenant's
         // code" and "withdrawn": none of them should confirm that a code
         // exists somewhere.
-        return new self("Coupon {$code} cannot be redeemed.");
+        return self::withCode($code, "Coupon {$code} cannot be redeemed.");
     }
 
     public static function expired(string $code): self
     {
-        return new self("Coupon {$code} is past its redemption date.");
+        return self::withCode($code, "Coupon {$code} is past its redemption date.");
     }
 
     public static function exhausted(string $code): self
     {
-        return new self("Coupon {$code} has reached its redemption limit.");
+        return self::withCode($code, "Coupon {$code} has reached its redemption limit.");
     }
 
     public static function wrongPlan(string $code): self
     {
-        return new self("Coupon {$code} does not apply to this plan.");
+        return self::withCode($code, "Coupon {$code} does not apply to this plan.");
     }
 
     public static function alreadyRedeemed(string $code): self
     {
-        return new self("Coupon {$code} is already applied to this subscription.");
+        return self::withCode($code, "Coupon {$code} is already applied to this subscription.");
     }
 }
