@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Domain\Contracts;
 
 use App\Modules\Billing\Domain\Proration\ProrationResult;
+use App\Modules\Subscriptions\Domain\Period;
 
 /**
  * What a mid-period change costs — before it happens, and after.
@@ -26,5 +27,5 @@ interface ProrationPlanner
      * back from the subscription's phases, which is what the billing run will
      * do when it makes the document.
      */
-    public function forRecordedChange(string $subscriptionId): ProrationResult;
+    public function forRecordedChange(string $subscriptionId, ?Period $period = null): ProrationResult;
 }

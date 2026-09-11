@@ -63,28 +63,39 @@ final class PhaseProrationPlanner implements ProrationPlanner
             // asking about a different number.
             quantity: $quantity ?? ($last === null ? 1 : $last->quantity),
             startedAt: Date::now(),
+            prorates: $subscription->state->isBillable(),
         );
 
-        return $this->prorateAcross($subscription, [...$phases, $hypothetical]);
+        return $this->prorateAcross($subscription, [...$phases, $hypothetical], $this->currentPeriod($subscription));
     }
 
-    public function forRecordedChange(string $subscriptionId): ProrationResult
+    public function forRecordedChange(string $subscriptionId, ?Period $period = null): ProrationResult
     {
         $subscription = $this->subscriptions->find($subscriptionId);
 
-        return $this->prorateAcross($subscription, $this->phases($subscription));
+        // The period is a parameter because the billing run invoices the one
+        // that is closing, and by the time it reads this the subscription may
+        // already have rolled into the next — in which case defaulting to
+        // "current" would answer about the wrong month and say nothing about
+        // having done so.
+        $period ??= $this->currentPeriod($subscription);
+
+        return $this->prorateAcross($subscription, $this->phases($subscription, $period), $period);
     }
 
     /**
      * @return list<SubscriptionPhaseRef>
      */
-    private function phases(SubscriptionRef $subscription): array
+    private function phases(SubscriptionRef $subscription, ?Period $period = null): array
     {
-        return $this->subscriptions->phasesIn(
-            $subscription->id,
-            $subscription->currentPeriodStart,
-            $subscription->currentPeriodEnd,
-        );
+        $period ??= $this->currentPeriod($subscription);
+
+        return $this->subscriptions->phasesIn($subscription->id, $period->start, $period->end);
+    }
+
+    private function currentPeriod(SubscriptionRef $subscription): Period
+    {
+        return new Period($subscription->currentPeriodStart, $subscription->currentPeriodEnd);
     }
 
     /**
@@ -97,20 +108,9 @@ final class PhaseProrationPlanner implements ProrationPlanner
      *
      * @param  list<SubscriptionPhaseRef>  $phases
      */
-    private function prorateAcross(SubscriptionRef $subscription, array $phases): ProrationResult
+    private function prorateAcross(SubscriptionRef $subscription, array $phases, Period $period): ProrationResult
     {
         $currency = $this->currencies->get($subscription->currency);
-
-        if (! $subscription->state->isBillable()) {
-            // Nothing was invoiced for this period, so there is nothing to
-            // credit. A trial that upgrades mid-period would otherwise produce
-            // a credit for money nobody ever charged — a straight loss on the
-            // next invoice. past_due is billable's other side: the document
-            // exists, it is simply unpaid, and that does get prorated.
-            return new ProrationResult([], $currency);
-        }
-
-        $period = new Period($subscription->currentPeriodStart, $subscription->currentPeriodEnd);
         $timezone = $this->tenants->timezone();
         $lines = [];
 
@@ -119,8 +119,31 @@ final class PhaseProrationPlanner implements ProrationPlanner
             $current = $phases[$i];
 
             if ($current->startedAt->lessThanOrEqualTo($period->start)) {
-                // A boundary at or before the period's start belongs to an
-                // earlier period, which has been billed already.
+                // Not a mid-period change: a scheduled change takes effect
+                // exactly at the boundary, and the new period is simply billed
+                // in full.
+                continue;
+            }
+
+            if (! $current->prorates) {
+                // The period this change happened in was not being invoiced —
+                // a trial, a first payment still pending. Nothing was charged,
+                // so there is nothing to credit. The flag was decided when the
+                // change happened rather than read from the subscription's
+                // state now, so a card failing next week cannot erase money
+                // that was already earned.
+                //
+                // past_due is the interesting case and is deliberately left
+                // out for now: the document exists and is merely unpaid, so
+                // the argument runs both ways. BACKLOG carries the decision.
+                continue;
+            }
+
+            if ($previous->planVersionId === $current->planVersionId
+                && $previous->quantity === $current->quantity) {
+                // Nothing changed. Two lines that cancel out today still carry
+                // two different tax points, and after a rate change they stop
+                // cancelling.
                 continue;
             }
 

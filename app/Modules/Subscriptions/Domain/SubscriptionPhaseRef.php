@@ -20,5 +20,14 @@ final readonly class SubscriptionPhaseRef
         public int $quantity,
         public Carbon $startedAt,
         public ?Carbon $endedAt = null,
+        /**
+         * Whether the period this phase began in was being invoiced.
+         *
+         * Decided when the phase is written, not read back from the
+         * subscription's state later: a trial that upgrades owes no credit,
+         * and a card failing next week must not erase a charge that was
+         * already earned.
+         */
+        public bool $prorates = true,
     ) {}
 }

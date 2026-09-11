@@ -292,3 +292,77 @@ it('kiadatlan verzióra a preview sem mutat árat', function () {
     expect(fn () => $this->planner->preview($this->subscription->id, $draft->id))
         ->toThrow(InvalidArgumentException::class);
 });
+
+it('a határra ütemezett váltás nem arányosít', function () {
+    // A seprés óránként fut, tehát a fázis a határ után néhány perccel
+    // nyílna — és onnan nézve egy teljes periódusnyi jóváírás és terhelés
+    // keletkezne olyan periódusra, amit a régi planen soha nem számláztunk.
+    // A fázis ezért az `effective_at`-tel nyílik, nem a seprés idejével.
+    $this->subscriptions->scheduleChange($this->subscription->id, $this->business);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:15:00', 'Europe/Budapest'));
+    $this->subscriptions->advancePeriod($this->subscription->id);
+    $this->subscriptions->applyDueSchedules();
+
+    expect($this->subscriptions->find($this->subscription->id)->planVersionId)->toBe($this->business)
+        ->and($this->planner->forRecordedChange($this->subscription->id)->lines)->toBe([]);
+});
+
+it('a váltás után bekövetkező fizetési hiba nem törli a már megkeresett arányosítást', function () {
+    // A kapu korábban az olvasás pillanatának állapotát nézte: egy három
+    // nappal későbbi kártyahiba a terhelést is eltüntette, nem csak a
+    // jóváírást.
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-20T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::PastDue, 'kártya elutasítva');
+
+    expect($this->planner->forRecordedChange($this->subscription->id)->lines)->toHaveCount(2);
+});
+
+it('két váltás összegei is stimmelnek, nem csak a verziók', function () {
+    // Verziókat ellenőrizni kevés: egy előjelhiba vagy egy elcsúszott naptár
+    // a középső páron átmenne.
+    $enterprise = $this->catalogue->draftVersion(
+        (string) DB::table('plan_versions')->where('id', $this->pro)->value('plan_id')
+    );
+    $this->catalogue->addPrice($enterprise->id, $this->huf, 'month', PricingModel::Flat, Money::of(93_000, $this->huf));
+    $this->catalogue->publish($enterprise->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-11T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-21T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->changeNow($this->subscription->id, $enterprise->id, reason: 'még feljebb');
+
+    $lines = $this->planner->forRecordedChange($this->subscription->id)->lines;
+
+    // 03-11: 21 nap marad a 31-ből → −21 000 / +42 000.
+    // 03-21: 11 nap marad → −22 000 / +33 000. Nettó 32 000.
+    expect(array_map(fn ($line) => $line->amount->amountMinor, $lines))
+        ->toBe([-21_000, 42_000, -22_000, 33_000])
+        ->and($this->planner->forRecordedChange($this->subscription->id)->net()->amountMinor)->toBe(32_000);
+});
+
+it('ugyanarra a verzióra ugyanannyi darabbal nem keletkezik sor', function () {
+    // Két kioltó sor is két különböző adópontot hordozna, és egy kulcsváltás
+    // után már nem oltanák ki egymást.
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    expect($this->planner->preview($this->subscription->id, $this->pro)->lines)->toBe([]);
+});
+
+it('a preview a periódus korábbi váltásait is tartalmazza', function () {
+    // Ez a szerződés: a válasz a **következő számla arányosítási blokkja**,
+    // nem csak ennek az egy váltásnak az ára. A `net` ezért a periódus egészére
+    // vonatkozik.
+    Carbon::setTestNow(Carbon::parse('2026-03-11T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-21T00:00:00', 'Europe/Budapest'));
+
+    $preview = $this->planner->preview($this->subscription->id, $this->pro);
+
+    expect($preview->lines)->toHaveCount(4);
+});

@@ -132,6 +132,10 @@ final class DatabaseSubscriptions implements Subscriptions
                 'plan_version_id' => $planVersionId,
                 'quantity' => $quantity,
                 'started_at' => $period->start,
+                // Whether this phase's period is being invoiced, decided now.
+                // Reading the subscription's state later would let a card
+                // failing next week erase proration that was already earned.
+                'prorates' => $state->isBillable(),
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
@@ -174,13 +178,19 @@ final class DatabaseSubscriptions implements Subscriptions
             ->where(function (Builder $query) use ($from): void {
                 $query->whereNull('ended_at')->orWhere('ended_at', '>', $from);
             })
+            // By the sequence as well as the timestamp: started_at is stored
+            // to the second, and two changes inside one second would otherwise
+            // come back in whatever order Postgres liked — pairing the wrong
+            // plans, and pricing the wrong difference.
             ->orderBy('started_at')
+            ->orderBy('ordinal')
             ->get()
             ->map(fn (object $row): SubscriptionPhaseRef => new SubscriptionPhaseRef(
                 planVersionId: (string) $row->plan_version_id,
                 quantity: (int) $row->quantity,
                 startedAt: Carbon::parse((string) $row->started_at),
                 endedAt: $row->ended_at === null ? null : Carbon::parse((string) $row->ended_at),
+                prorates: (bool) $row->prorates,
             ))
             ->all();
     }
@@ -693,6 +703,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 'plan_version_id' => $planVersionId,
                 'quantity' => $quantity,
                 'started_at' => $now,
+                'prorates' => SubscriptionState::from((string) $row->state)->isBillable(),
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
@@ -871,8 +882,14 @@ final class DatabaseSubscriptions implements Subscriptions
     private function applySchedule(object $schedule): bool
     {
         $now = Date::now();
+        // The moment the change was scheduled for, not the moment the sweep
+        // happened to run. An hourly sweep opening the phase at 00:15 puts the
+        // boundary a quarter of an hour inside the new period, and proration
+        // then bills a whole period's credit and charge for a change that was
+        // supposed to cost nothing.
+        $effectiveAt = Carbon::parse((string) $schedule->effective_at);
 
-        return (bool) $this->database->connection()->transaction(function () use ($schedule, $now): bool {
+        return (bool) $this->database->connection()->transaction(function () use ($schedule, $now, $effectiveAt): bool {
             // Re-read inside the transaction and take the row: two sweeps
             // running at once would otherwise both apply it, closing each
             // other's phase and sending the event twice.
@@ -943,7 +960,7 @@ final class DatabaseSubscriptions implements Subscriptions
             $this->table('subscription_phases')
                 ->where('subscription_id', $subscriptionId)
                 ->whereNull('ended_at')
-                ->update(['ended_at' => $now, 'updated_at' => $now]);
+                ->update(['ended_at' => $effectiveAt, 'updated_at' => $now]);
 
             $this->table('subscription_phases')->insert([
                 'id' => (string) Str::uuid(),
@@ -951,7 +968,8 @@ final class DatabaseSubscriptions implements Subscriptions
                 'subscription_id' => $subscriptionId,
                 'plan_version_id' => (string) $schedule->plan_version_id,
                 'quantity' => (int) $schedule->quantity,
-                'started_at' => $now,
+                'started_at' => $effectiveAt,
+                'prorates' => SubscriptionState::from((string) $subscription->state)->isBillable(),
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
