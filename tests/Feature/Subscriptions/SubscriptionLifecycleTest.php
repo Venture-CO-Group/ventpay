@@ -421,3 +421,49 @@ it('az állapotot elavult ismeret alapján nem írja felül', function () {
 
     expect($this->subscriptions->find($subscription->id)->state)->toBe(SubscriptionState::Canceled);
 });
+
+it('a próbaidő alatt lemondott előfizetés határa nem mozdul', function () {
+    // Az újrahorgonyzás különben két héttel kitolná a lemondás esedékességét:
+    // ennyivel tovább jogosult az ügyfél, és a számlázási futás egy olyan
+    // periódust számlázna ki, amire már nem szól megállapodás.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
+
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+    $boundary = $subscription->currentPeriodEnd;
+
+    $this->subscriptions->cancel($subscription->id, immediately: false, reason: 'meggondolta');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T09:00:01Z'));
+    $this->subscriptions->endExpiredTrials();
+
+    $activated = $this->subscriptions->find($subscription->id);
+
+    expect($activated->state)->toBe(SubscriptionState::Active)
+        ->and($activated->currentPeriodEnd->toIso8601String())->toBe($boundary->toIso8601String());
+
+    // És a határon tényleg véget ér.
+    Carbon::setTestNow(Carbon::parse('2026-04-01T09:00:01Z'));
+
+    expect($this->subscriptions->endDueCancellations())->toBe(1)
+        ->and($this->subscriptions->find($subscription->id)->state)->toBe(SubscriptionState::Canceled);
+});
+
+it('a próbaidő vége és az újrahorgonyzás egyetlen írás', function () {
+    // Külön írásként egy elbukó újrahorgonyzás aktív előfizetést hagyna a
+    // próbaidő periódusán — és a következő sweep soha nem találná meg, mert
+    // már nem trialing.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
+
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T09:00:01Z'));
+
+    $events = DB::table('subscription_events')->count();
+    $this->subscriptions->endExpiredTrials();
+
+    $activated = $this->subscriptions->find($subscription->id);
+
+    expect(DB::table('subscription_events')->count())->toBe($events + 1)
+        ->and($activated->anchorAt->toDateString())->toBe('2026-03-15')
+        ->and($activated->state)->toBe(SubscriptionState::Active);
+});
