@@ -176,6 +176,14 @@ final class DatabaseSubscriptions implements Subscriptions
         return $this->toRef($this->row($subscriptionId));
     }
 
+    public function existedAt(string $subscriptionId, Carbon $moment): bool
+    {
+        return $this->table('subscription_phases')
+            ->where('subscription_id', $subscriptionId)
+            ->where('started_at', '<=', $moment)
+            ->exists();
+    }
+
     public function phasesIn(string $subscriptionId, Carbon $from, Carbon $to): array
     {
         // Overlapping, not "started inside": the phase a renewal inherits

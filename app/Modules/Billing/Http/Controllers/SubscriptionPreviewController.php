@@ -87,9 +87,15 @@ final class SubscriptionPreviewController
         } catch (PeriodNotOnBoundary) {
             // The change is committed. A failure reading it back must not come
             // out as a 4xx, because that says "your request was refused" about
-            // something that happened. This one means the subscription rolled
-            // its period twice while the request was in flight; the current
-            // period is then the honest thing to report.
+            // something that happened.
+            //
+            // Defensive, and unreachable as things stand: a period rolling
+            // under the request — even twice — still leaves the phase inside
+            // a window the guard accepts, so no mutation of this arm fails a
+            // test. Kept rather than tested, because what it protects is the
+            // meaning of a status code on a path that has already written,
+            // and the next caller of forLastRecordedChange() will not know
+            // that.
             $proration = $this->planner->forRecordedChange($subscription);
         }
 

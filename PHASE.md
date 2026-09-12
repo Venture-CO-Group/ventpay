@@ -274,6 +274,30 @@ A szüneteltetés és a számlázható periódusok viszonya M1.4-es döntés, a 
 - [x] a két ma elérhetetlen fázis-őr kommentje kimondja, hogy védekező redundancia — a
       teszt nem tud rájuk harapni, és ezt jobb leírni, mint tesztet színlelni
 
+### Tizenegyedik biztonsági kör (1 blokkoló + 4 SHOULD, mind javítva)
+
+- [x] **visszavontam a tizedik körös „halott kód" mérésemet.** A preview árazás-ellenőrzését
+      arra vettem ki, hogy a kivétele egy tesztet sem mozdít. A mérés nem a kód halottságát
+      mutatta, hanem a **teszt hiányát**: az `amountOf()` csak azt a párt látja, ameddig a
+      ciklus eljut, a ciklus pedig a nem arányosító fázisnál — **minden próbaidőnél** —
+      korábban kilép. Próbaidőben a preview 200-at adott üres listával („ingyen"), a
+      `/change` ugyanarra 422-t. Visszatéve, mindkét irányra teszttel
+- [x] a `proratesAt()` próbaidő-ága pénzt döntött el, és semmi nem mérte: `return true`-ra
+      cserélve a teljes készlet zöld maradt. Az ág elérhető — korán beeső első fizetésnél
+      az állapot már `active`, a `trial_end` még a jövőben
+- [x] a `ProrationPlanner` Domain-kontraktus, tehát modulhatár: a darabszám alsó korlátját
+      a preview-n is kikényszeríti. Nulla férőhelyre 16 000 jóváírást adott nulla terhelés
+      ellenében, negatívra 176 000 kitalált jóváírást
+- [x] **az előfizetés születése előtti ablakot nem fogadja el záruló periódusnak.** A
+      horgony mozog: a próbaidő vége a saját végére horgonyoz, tehát az „első fizetett
+      periódus előtti" ablak két hét, amit az előfizetés nem élt meg — és az M1.4 futása
+      ezt kapta volna meg. Új kontraktus-lekérdezés: `Subscriptions::existedAt()`
+- [x] az OpenAPI dokumentálja a 400-at és a 422 mindkét okát, és kimondja: az elutasítás
+      **garantáltan** azt jelenti, hogy a váltás nem történt meg
+- [x] a kontroller visszaesési ága és az `amount === null` ág **védekező redundanciának
+      jelölve** — mérés szerint egyik sem érhető el ma, és jobb ezt leírni, mint tesztet
+      színlelni rájuk
+
 **Eldőlt kérdés:** a `past_due` **arányosít** — a bizonylat kiállt, csak nincs
 kifizetve; egy lemondott kártya nem jelentheti egyben azt is, hogy a vevő ingyen
 marad a drágább planen. Az `incomplete` **nem**: ott még nem érkezett pénz, amit

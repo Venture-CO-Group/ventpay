@@ -19,7 +19,7 @@
 |---|---|---|---|
 | M1.1 | Katalógus | `feat/m1-catalog` | ✅ mergelve |
 | M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ✅ mergelve |
-| M1.3 | Arányosítás és preview | `feat/m1-proration` | 🟡 PR (10. review-kör javítva) |
+| M1.3 | Arányosítás és preview | `feat/m1-proration` | 🟡 PR (11. review-kör javítva) |
 | M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ⬜ |
 
 ## M2 — Stripe (Track B)

@@ -396,3 +396,39 @@ it('a tiszta darabszám-váltást a preview sem árazza be, ha a /change elutas�
     expect($preview->status())->toBe($changed->status())
         ->and($preview->status())->toBeIn([400, 422]);
 });
+
+it('kétszeri periódusgördülés mellett is 200-at ad a rögzített váltásra', function () {
+    // A rögzítés utáni visszaolvasásnak soha nem szabad elutasításként
+    // érkeznie egy már véglegesített váltásra. Ez a forgatókönyv méri, hogy
+    // két, a kérés alatt bekövetkező periódusgördülés sem billenti át — a
+    // kontroller `PeriodNotOnBoundary`-ágát maga NEM éri el (a fázis ilyenkor
+    // is az őr által elfogadott ablakban marad), ezért az az ág védekező
+    // redundanciaként van megjelölve, nem tesztelve.
+    $rolls = 0;
+
+    DB::listen(function ($query) use (&$rolls): void {
+        if ($rolls >= 2 || ! str_contains($query->sql, 'insert into "subscription_phases"')) {
+            return;
+        }
+
+        $rolls = 2;
+
+        $subscriptions = app(Subscriptions::class);
+        $subscriptions->advancePeriod($this->subscription->id);
+        $subscriptions->advancePeriod($this->subscription->id);
+    });
+
+    $response = test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
+        'plan_version_id' => $this->business,
+        'reason' => 'váltás két periódusgördülés közben',
+    ]);
+
+    // A váltás megtörtént, tehát a válasz nem lehet elutasítás.
+    $response->assertOk()
+        ->assertJsonPath('data.plan_version_id', $this->business);
+
+    expect($rolls)->toBe(2);
+});

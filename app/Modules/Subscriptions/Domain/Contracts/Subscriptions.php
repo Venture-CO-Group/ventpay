@@ -50,6 +50,18 @@ interface Subscriptions
      */
     public function phasesIn(string $subscriptionId, Carbon $from, Carbon $to): array;
 
+    /**
+     * Whether the subscription already had a phase open at this moment.
+     *
+     * "Did it exist yet" — asked because a period can be derived from the
+     * anchor for a moment before the subscription was created, and answering
+     * about such a window is answering about nothing. A trial that re-anchors
+     * makes this ordinary rather than exotic: the anchor moves to the trial's
+     * end, and the period "before" it is two weeks the subscription did not
+     * live through.
+     */
+    public function existedAt(string $subscriptionId, Carbon $moment): bool;
+
     public function transition(string $subscriptionId, SubscriptionState $to, string $reason): SubscriptionRef;
 
     /**

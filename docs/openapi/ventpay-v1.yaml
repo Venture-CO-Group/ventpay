@@ -63,6 +63,14 @@ paths:
                 properties:
                   data:
                     $ref: '#/components/schemas/ProrationResult'
+        '400':
+          description: >
+            A kérés nem hajtható végre: az előfizetés már ezen a plan verzión
+            van, vagy a verzió nincs publikálva.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
           description: A váltás nem a jelenlegi periódusba esik
           content:
@@ -70,7 +78,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '422':
-          description: A kért periódus nem az előfizetés határaira esik
+          description: >
+            A kért periódus nem az előfizetés határaira esik
+            (`period-not-on-boundary`), vagy a plan ára nem periodikus díj,
+            tehát naponta nem osztható fel (`not-proratable-by-day`) — ez
+            utóbbi a használatalapú és a sávos árakra áll, mindkét irányban.
+            Ilyen váltás a periódushatárra **ütemezhető**.
           content:
             application/problem+json:
               schema:
@@ -122,6 +135,14 @@ paths:
                 properties:
                   data:
                     $ref: '#/components/schemas/SubscriptionChangeResult'
+        '400':
+          description: >
+            A kérés nem hajtható végre: az előfizetés már ezen a plan verzión
+            van, vagy a verzió nincs publikálva.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
           description: Az előfizetés közben elmozdult, vagy a periódus már lezárult
           content:
@@ -129,7 +150,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '422':
-          description: A váltás nem hajtható végre
+          description: >
+            A váltás nem hajtható végre — jellemzően azért, mert a régi vagy az
+            új plan ára nem periodikus díj (`not-proratable-by-day`). A válasz
+            garantáltan azt jelenti, hogy a váltás NEM történt meg: minden
+            elutasítás az írás előtt keletkezik.
           content:
             application/problem+json:
               schema:

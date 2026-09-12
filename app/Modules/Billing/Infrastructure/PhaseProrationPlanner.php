@@ -10,6 +10,7 @@ use App\Modules\Billing\Domain\Proration\ProrationCalculator;
 use App\Modules\Billing\Domain\Proration\ProrationResult;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Contracts\Coupons;
+use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Catalog\Domain\Pricing\NotProratableByDay;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\Tenants;
@@ -93,12 +94,26 @@ final class PhaseProrationPlanner implements ProrationPlanner
             );
         }
 
-        // No explicit proratable check here. The preview writes nothing, so
-        // a refusal raised deep in amountOf() — which asks the same question
-        // of both sides of every pair, including the hypothetical one — is as
-        // good as one raised at the top, and one place asking beats two.
-        // changeNow() cannot do the same: by the time the splitting runs, it
-        // has already written.
+        // Both sides, the same as changeNow() asks before it writes.
+        //
+        // This was taken out once on the measurement that removing it failed
+        // no test, and that measurement was wrong about what it meant:
+        // amountOf() only sees a pair the loop reaches, and the loop leaves
+        // early on a phase that does not prorate — every trial — and at a
+        // boundary. So during a trial the preview answered 200 with an empty
+        // line list, which reads as "this change is free", while /change
+        // refused the same request. The missing test, not the missing need,
+        // was what the measurement found.
+        foreach ([$planVersionId, $subscription->planVersionId] as $version) {
+            $this->assertProratable($this->catalogue->priceFor(
+                $version,
+                $subscription->currency,
+                $subscription->billingInterval,
+                $subscription->intervalCount,
+            ));
+        }
+
+        $this->assertQuantity($quantity);
         if ($subscription->planVersionId === $planVersionId) {
             // The same refusal changeNow() gives, in the same words. Priced
             // instead, a seat-only change came back with a real amount on it
@@ -174,7 +189,11 @@ final class PhaseProrationPlanner implements ProrationPlanner
             ? $subscription->currentPeriodStart
             : $phases[count($phases) - 1]->startedAt;
 
-        if (! $at->lessThan($subscription->currentPeriodStart)) {
+        if (! $at->lessThan($subscription->currentPeriodStart)
+            || ! $this->subscriptions->existedAt(
+                $subscriptionId,
+                $this->closingPeriod($subscription)->start,
+            )) {
             return $this->forRecordedChange($subscriptionId);
         }
 
@@ -195,6 +214,28 @@ final class PhaseProrationPlanner implements ProrationPlanner
         );
     }
 
+    private function assertProratable(PriceRef $price): void
+    {
+        if (! $price->definition->model->isProratableByDay() || $price->amount === null) {
+            throw new NotProratableByDay($price->planVersionId, $price->definition->model);
+        }
+    }
+
+    /**
+     * The same floor the change enforces.
+     *
+     * This is a Domain contract, so a console script or another module
+     * reaches it without passing the HTTP validator — and a zero quantity
+     * came back as a 16 000 HUF credit against a charge of nothing, while a
+     * negative one invented a 176 000 HUF credit outright.
+     */
+    private function assertQuantity(?int $quantity): void
+    {
+        if ($quantity !== null && $quantity < 1) {
+            throw new InvalidArgumentException('A plan change needs a quantity of at least one.');
+        }
+    }
+
     private function assertRealPeriod(SubscriptionRef $subscription, Period $period): void
     {
         if ($period->end->equalTo($subscription->currentPeriodEnd)
@@ -208,6 +249,15 @@ final class PhaseProrationPlanner implements ProrationPlanner
         $closing = $this->closingPeriod($subscription);
 
         if ($period->start->equalTo($closing->start) && $period->end->equalTo($closing->end)) {
+            if (! $this->subscriptions->existedAt($subscription->id, $period->start)) {
+                // Derived from the anchor, and the anchor moves: a trial that
+                // ends re-anchors onto its own end, so the period "before" the
+                // first paid one is a fortnight the subscription did not live
+                // through. Answering about it is answering about nothing, and
+                // the billing run would be handed that window.
+                throw new PeriodNotOnBoundary($subscription->id, $period);
+            }
+
             return;
         }
 
@@ -323,11 +373,11 @@ final class PhaseProrationPlanner implements ProrationPlanner
             // price. Splitting it by day credited a whole month's flat fee
             // against a charge of twenty-six forints.
             //
-            // This is the only place the question is asked on the read path,
-            // and it covers both ends of every pair: the plan being left as
-            // well as the one being moved to. The writing path asks it again
-            // before it writes, because a refusal it raised here would arrive
-            // after the change had already happened.
+            // The `amount === null` half is unreachable: only a tiered price
+            // stores nothing, and tiered is already refused by the model. It
+            // stays because the two facts are independent — a future model
+            // could store nothing and still claim to be periodic — and
+            // because what it guards is a `times()` on null.
             throw new NotProratableByDay($phase->planVersionId, $price->definition->model);
         }
 

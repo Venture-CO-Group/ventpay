@@ -1458,3 +1458,123 @@ it('az elutasított váltás nem zárja le a próbaidőt — a mennyiség és az
         ->toBe(SubscriptionState::Trialing->value)
         ->and(DB::table('subscription_events')->where('subscription_id', $trial->id)->count())->toBe($events);
 });
+
+it('próbaidő alatt is ugyanaz a válasz: a preview nem ingyenez, ahol a váltás elutasít', function (
+    bool $awayFromUsage,
+) {
+    // A preview árazás-ellenőrzését egyszer kivettem arra a mérésre, hogy a
+    // kivétele egy tesztet sem mozdít. A mérés nem a kód halottságát mutatta,
+    // hanem a teszt hiányát: az `amountOf()` csak azt a párt látja, ameddig a
+    // ciklus eljut, és a ciklus a nem arányosító fázisnál — minden
+    // próbaidőnél — korábban kilép. Próbaidőben a preview így 200-at adott
+    // üres listával („ingyen"), a `/change` ugyanarra 422-t.
+    $planId = DB::table('plan_versions')->where('id', $this->pro)->value('plan_id');
+
+    $metered = $this->catalogue->draftVersion($planId);
+    $this->catalogue->addPrice(
+        $metered->id,
+        $this->huf,
+        'month',
+        PricingModel::Metered,
+        Money::of(50, $this->huf),
+        PriceDefinition::metered(Money::of(50, $this->huf), 'api_calls'),
+    );
+    $this->catalogue->publish($metered->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Próbás használatalapú Kft.')->id;
+
+    [$from, $to] = $awayFromUsage ? [$metered->id, $this->business] : [$this->pro, $metered->id];
+
+    $trial = $this->subscriptions->create($customerId, $from, 'HUF', trialDays: 14);
+
+    expect($this->subscriptions->find($trial->id)->state)->toBe(SubscriptionState::Trialing);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-07T00:00:00', 'Europe/Budapest'));
+
+    // Ugyanaz a kivétel mindkét végponton, egy állításban.
+    expect(fn () => $this->planner->preview($trial->id, $to))
+        ->toThrow(NotProratableByDay::class)
+        ->and(fn () => $this->subscriptions->changeNow($trial->id, $to, 'váltás'))
+        ->toThrow(NotProratableByDay::class);
+})->with([
+    'használatalapúRÓL' => [true],
+    'használatalapúRA' => [false],
+]);
+
+it('a kontraktus a darabszám alsó korlátját a preview-n is kikényszeríti', function () {
+    // A `ProrationPlanner` Domain-kontraktus, tehát kifejezetten a modulhatár:
+    // egy konzolszkript vagy egy másik modul a HTTP-validátor nélkül éri el.
+    // Nulla férőhelyre 16 000 jóváírást adott nulla terhelés ellenében,
+    // negatívra 176 000 kitalált jóváírást.
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    expect(fn () => $this->planner->preview($this->subscription->id, $this->business, 0))
+        ->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $this->planner->preview($this->subscription->id, $this->business, -5))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a próbaidőn belüli váltás nem arányosít, akkor sem, ha a fizetés korán beesett', function () {
+    // A `proratesAt()` próbaidő-ága pénzt dönt el, és semmi nem mérte:
+    // `return true`-ra cserélve a teljes készlet zöld maradt. Az ág elérhető —
+    // az első fizetés a próbaidő harmadik napján beesik, tehát az állapot már
+    // `active`, a `trial_end` viszont még a jövőben van.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Korán fizető Kft.')->id;
+    $trial = $this->subscriptions->create($customerId, $this->pro, 'HUF', trialDays: 14);
+
+    // Az első fizetés a harmadik napon.
+    Carbon::setTestNow(Carbon::parse('2026-03-04T00:00:00', 'Europe/Budapest'));
+    $activated = $this->subscriptions->transition($trial->id, SubscriptionState::Active, 'első fizetés');
+
+    expect($activated->state)->toBe(SubscriptionState::Active)
+        ->and($activated->trialEnd->greaterThan(Carbon::now()))->toBeTrue();
+
+    // Váltás az ötödik napon, még a próbaidőn belül.
+    Carbon::setTestNow(Carbon::parse('2026-03-06T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->changeNow($trial->id, $this->business, 'váltás a próbaidő alatt');
+
+    $phase = DB::table('subscription_phases')
+        ->where('subscription_id', $trial->id)
+        ->whereNull('ended_at')
+        ->first();
+
+    // A jelzés a fázison, és a belőle következő üres sorlista: arra a
+    // periódusra soha nem állt ki bizonylat.
+    expect((bool) $phase->prorates)->toBeFalse()
+        ->and($this->planner->forLastRecordedChange($trial->id)->lines)->toBe([]);
+});
+
+it('az előfizetés születése előtti ablakot nem fogadja el záruló periódusnak', function () {
+    // A záruló periódus a horgonyból vezetődik le, a horgony viszont mozog: a
+    // próbaidő vége a saját végére horgonyoz, tehát az „első fizetett periódus
+    // előtti" ablak két hét, amit az előfizetés nem élt meg. A
+    // `forLastRecordedChange()` erről az ablakról felelt, és az M1.4 futása
+    // ezt kapta volna meg.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Újszülött Kft.')->id;
+    $trial = $this->subscriptions->create($customerId, $this->pro, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T00:00:01', 'Europe/Budapest'));
+    $this->subscriptions->endExpiredTrials();
+
+    $subscription = $this->subscriptions->find($trial->id);
+
+    // A horgonyból levezetett „megelőző" ablak február közepe — az előfizetés
+    // akkor még nem létezett.
+    $beforeBirth = new Period(
+        $subscription->currentPeriodStart->copy()->subMonth(),
+        $subscription->currentPeriodStart,
+    );
+
+    expect($this->subscriptions->existedAt($trial->id, $beforeBirth->start))->toBeFalse()
+        ->and(fn () => $this->planner->forRecordedChange($trial->id, $beforeBirth))
+        ->toThrow(PeriodNotOnBoundary::class);
+
+    // És a visszaolvasás az aktuális periódusról felel, nem a nem létezőről.
+    expect($this->planner->forLastRecordedChange($trial->id)->lines)->toBe([]);
+});
