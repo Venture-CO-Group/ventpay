@@ -193,6 +193,37 @@
 - [x] az OpenAPI kimondja, mit jelent az elhagyott `quantity`
 - [x] hat pénzügyi állítás darabszámról **összegre** cserélve
 
+### Nyolcadik biztonsági kör (2 blokkoló + 6 SHOULD, mind javítva)
+
+- [x] **a próbaidőn BELÜL visszatérő, szüneteltetett előfizetés determinisztikus 500-at
+      kapott** — az előző kör „MOST kezd fizetni" horgonya a próbaidő ELÉ tette a
+      periódust, amit a saját CHECK kényszerünk elutasított, és a sor a próbaidő végéig
+      beragadt. A horgony `max(now, trial_end)`: a hátralévő próbanapok megmaradnak
+- [x] a ciklus közepén, hónapokig szünetelő előfizetés visszatéréskor **friss periódust**
+      kap — eddig a lejárt periódus maradt, és az M1.4 számlázási futása egyesével
+      végiggörgette volna a szünetelésben töltött hónapokat
+- [x] **a preview beárazott egy tiszta darabszám-váltást, amit a `/change` elutasít** — a
+      vevő kapott egy számot, amire nem tud rákattintani. A preview ugyanazzal a
+      szabállyal utasít el; a férőhely-váltás külön packet
+- [x] **az explicit `quantity` ág nulla lefedettségű volt** — sem a `changeNow()`, sem a
+      `scheduleChange()` nem volt hívva darabszámmal. Most a kontraktuson át, összeggel
+      mérve (3 → 5 fő, Pro → Business: −48 000 / +160 000)
+- [x] a darabszám alsó korlátja a **domainbe és az adatbázisba** került — eddig csak a
+      HTTP-validátorban élt, tehát egy szkript nulla férőhelyes fázist írhatott
+- [x] a `/change` válasza a **leírt fázis** pillanatából dolgozik, nem a kontroller írás
+      előtti óraállásából — élesben a kettő nem azonos, és a közéjük eső periódushatár
+      üres sorlistát adott volna
+- [x] az OpenAPI **most már tényleg** kimondja az elhagyott `quantity` jelentését (az
+      előző köri szerkesztésem nem landolt)
+- [x] az ár-teszt az összeget, a devizát és az intervallumot is állítja — a
+      verzióazonosító önmagában zöld maradt volna egy éves árra is
+
+**Amit nem javítottam, mert a védelem nem védett volna:** az `assertRealPeriod()` a
+szünetelésben töltött hónapot „valódi záruló periódusnak" fogadja el. Írtam rá őrt, majd
+visszavettem: a fázis a szünetelésen át nyitva marad, tehát az ablak nem üres, és az
+összegek fázispárokból jönnek — egy át nem élt hónapban nincs pár, tehát hibás összeg sem.
+A szüneteltetés és a számlázható periódusok viszonya M1.4-es döntés, a BACKLOG hordozza.
+
 **Eldőlt kérdés:** a `past_due` **arányosít** — a bizonylat kiállt, csak nincs
 kifizetve; egy lemondott kártya nem jelentheti egyben azt is, hogy a vevő ingyen
 marad a drágább planen. Az `incomplete` **nem**: ott még nem érkezett pénz, amit

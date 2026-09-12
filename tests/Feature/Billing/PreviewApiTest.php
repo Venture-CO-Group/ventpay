@@ -52,6 +52,7 @@ beforeEach(function () {
     $catalogue->addPrice($business->id, $huf, 'month', PricingModel::Flat, Money::of(62_000, $huf));
     $catalogue->publish($business->id);
 
+    $this->pro = $pro->id;
     $this->business = $business->id;
 
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
@@ -364,4 +365,34 @@ it('a válasz a rögzítés periódusáról felel, akkor is, ha közben gördül
 
     // A rögzítés periódusának arányosítása, nem a következőé.
     expect($amounts)->toBe([-16_000, 32_000]);
+});
+
+it('a tiszta darabszám-váltást a preview sem árazza be, ha a /change elutasítja', function () {
+    // A preview nem nézte, hogy a verzió változik-e: egy jelenlegi verzióra
+    // küldött, csak darabszámot módosító kérésre 200-at és valódi összeget
+    // adott, a `/change` ugyanarra 400-at. A vevő kapott egy számot, amire
+    // nem tud rákattintani — pontosan az a szétcsúszás, ami ellen ez a
+    // packet készült. A férőhely-váltás külön packet (BACKLOG).
+    $headers = fn (): array => [
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ];
+
+    $preview = test()->withHeaders($headers())
+        ->postJson("/v1/subscriptions/{$this->subscription->id}/preview", [
+            'plan_version_id' => $this->pro,
+            'quantity' => 20,
+        ]);
+
+    $changed = test()->withHeaders($headers())
+        ->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
+            'plan_version_id' => $this->pro,
+            'quantity' => 20,
+            'reason' => 'férőhely-bővítés',
+        ]);
+
+    // Ugyanaz a válasz mindkét végponton, nem ár az egyiken és elutasítás a
+    // másikon.
+    expect($preview->status())->toBe($changed->status())
+        ->and($preview->status())->toBeIn([400, 422]);
 });

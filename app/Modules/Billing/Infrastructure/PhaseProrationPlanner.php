@@ -19,7 +19,6 @@ use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\PeriodCalculator;
 use App\Modules\Subscriptions\Domain\SubscriptionPhaseRef;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
 
@@ -81,6 +80,16 @@ final class PhaseProrationPlanner implements ProrationPlanner
             );
         }
 
+        if ($subscription->planVersionId === $planVersionId) {
+            // The same refusal changeNow() gives, in the same words. Priced
+            // instead, a seat-only change came back with a real amount on it
+            // and then failed with a 400 when the customer accepted it —
+            // a number nobody can act on, which is the exact divergence this
+            // packet exists to close. Seat changes are their own packet
+            // (BACKLOG); until then neither endpoint pretends to do them.
+            throw new InvalidArgumentException('That subscription is already on this plan version.');
+        }
+
         $phases = $this->phases($subscription);
         $last = $phases === [] ? null : $phases[count($phases) - 1];
 
@@ -132,9 +141,19 @@ final class PhaseProrationPlanner implements ProrationPlanner
      * in, and the one it just left — which is the one the billing run is
      * closing.
      */
-    public function forChangeRecordedAt(string $subscriptionId, Carbon $at): ProrationResult
+    public function forLastRecordedChange(string $subscriptionId): ProrationResult
     {
         $subscription = $this->subscriptions->find($subscriptionId);
+
+        $phases = $this->subscriptions->phasesIn(
+            $subscriptionId,
+            $subscription->currentPeriodStart->copy()->subYears(2),
+            $subscription->currentPeriodEnd,
+        );
+
+        $at = $phases === []
+            ? $subscription->currentPeriodStart
+            : $phases[count($phases) - 1]->startedAt;
 
         if (! $at->lessThan($subscription->currentPeriodStart)) {
             return $this->forRecordedChange($subscriptionId);

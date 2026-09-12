@@ -19,7 +19,7 @@
 |---|---|---|---|
 | M1.1 | Katalógus | `feat/m1-catalog` | ✅ mergelve |
 | M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ✅ mergelve |
-| M1.3 | Arányosítás és preview | `feat/m1-proration` | 🟡 PR (7. review-kör javítva) |
+| M1.3 | Arányosítás és preview | `feat/m1-proration` | 🟡 PR (8. review-kör javítva) |
 | M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ⬜ |
 
 ## M2 — Stripe (Track B)
@@ -124,3 +124,13 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
   kérdezi (egy lekérdezés). Ma `toRef()` csak egysoros utakon hívódik; egy listázó
   végpontnál ez N+1 lenne. A `Tenants::timezone()` kérésenkénti gyorsítótárazása az M1.4
   teljesítménytesztjével együtt nézendő.
+- **Az `assertRealPeriod()` két ablakot enged: az aktuálisat és a horgonyból levezetett
+  zárulót.** Egy szünetelésben töltött hónapra kérdezve ez utóbbi „valódinak" számít, és
+  nulla sort ad. Ma ez nem termel hibás összeget — az összegek fázispárokból jönnek, és
+  egy át nem élt hónapban nincs pár —, de az M1.4 számlázási futásnak ki kell mondania,
+  hogy mely periódusokra állít ki bizonylatot: a szünetelésben töltöttekre nem. A
+  szüneteltetés és a számlázható periódusok viszonya M1.4-es döntés.
+- **Férőhely-váltás (quantity-only change) külön packet.** Ma sem a `/preview`, sem a
+  `/change` nem fogadja: mindkettő ugyanazzal a szabállyal utasít el („már ezen a
+  verzión van"). A valódi termékigény az, hogy a darabszám önmagában is változhasson,
+  arányosítással — ez az M1.5-be tartozik, és a `/v1`-en additív bővítés.

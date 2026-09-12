@@ -355,3 +355,30 @@ it('a fel nem sepert, próbaidő alatt lemondott előfizetésre a seprés sem ny
         ->where('plan_version_id', $this->newVersion)
         ->count())->toBe(0);
 });
+
+it('nulla férőhelyet a domain utasít el, nem csak a HTTP-validáció', function () {
+    // A szabály eddig csak a kontroller validátorában élt: egy konzolszkript,
+    // egy job vagy egy másik modul nulla férőhelyes fázist írhatott — semmit
+    // nem számlázunk, semmit nem írunk jóvá, a vevő meg nulla licencet tart,
+    // miközben az előfizetés aktívnak látszik.
+    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->newVersion, 'nulla', 0))
+        ->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion, 0))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a nulla férőhelyet az adatbázis is elutasítja', function () {
+    // És ez az, ami miatt egy migráció vagy egy adatjavítás sem tudja
+    // megkerülni.
+    DB::statement('savepoint before_zero');
+
+    expect(fn () => DB::table('subscription_phases')
+        ->where('subscription_id', $this->subscription->id)
+        ->update(['quantity' => 0]))->toThrow(QueryException::class);
+
+    DB::statement('rollback to savepoint before_zero');
+
+    expect((int) DB::table('subscription_phases')
+        ->where('subscription_id', $this->subscription->id)
+        ->value('quantity'))->toBe(1);
+});

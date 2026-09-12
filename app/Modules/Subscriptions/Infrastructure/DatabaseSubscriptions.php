@@ -238,13 +238,8 @@ final class DatabaseSubscriptions implements Subscriptions
             throw ForbiddenTransition::between(SubscriptionState::Trialing, SubscriptionState::Active);
         }
 
-        // From the trial's end when the trial is what just ended, so the
-        // value is the same however often it is derived. From now when the
-        // subscription is coming back from a pause, because a period computed
-        // from a trial that ended six months ago would start in the past and
-        // bill for the months it spent paused.
-        $extra = $to === SubscriptionState::Active && $coversTrial
-            ? $this->reanchorColumns($row, $leavingTrial ? null : Date::now())
+        $extra = $to === SubscriptionState::Active
+            ? $this->periodOnActivation($row, $leavingTrial, $coversTrial)
             : [];
 
         return $this->applyTransition($subscriptionId, $to, $reason, $extra);
@@ -733,9 +728,71 @@ final class DatabaseSubscriptions implements Subscriptions
      *
      * @return array<string, mixed>
      */
+    /**
+     * The period columns a subscription gets when it becomes active, or none.
+     *
+     * Three cases, and the wrong answer to any of them is an invoice.
+     *
+     * Leaving a trial: the first paid period starts when the trial ends, and
+     * from that moment rather than from the clock, so the value is the same
+     * however often it is derived.
+     *
+     * Coming back from a pause: from now, because a period computed from a
+     * trial that ended six months ago would start in the past and bill for
+     * the months spent paused. Never before the trial's end, though — a
+     * customer who pauses on day four of a fortnight's trial and returns on
+     * day nine still has five free days coming, and anchoring at "now" both
+     * took them away and wrote a period the check constraint refuses, which
+     * left the subscription unable to be activated at all until the trial ran
+     * out.
+     *
+     * Anything else: nothing moves. Re-anchoring a past_due subscription
+     * recovering mid-cycle would throw its boundary forward over a period it
+     * has not paid for yet.
+     *
+     * @return array<string, mixed>
+     */
+    private function periodOnActivation(object $row, bool $leavingTrial, bool $coversTrial): array
+    {
+        if ($leavingTrial) {
+            return $this->reanchorColumns($row);
+        }
+
+        $resuming = (string) $row->state === SubscriptionState::Paused->value;
+
+        if (! $resuming) {
+            return [];
+        }
+
+        $spent = Carbon::parse((string) $row->current_period_end)->lessThanOrEqualTo(Date::now());
+
+        if (! $coversTrial && ! $spent) {
+            // Mid-cycle, and the cycle is still running: the customer comes
+            // back to the boundary they already have.
+            return [];
+        }
+
+        $trialEnd = $row->trial_end === null ? null : Carbon::parse((string) $row->trial_end);
+        $from = Date::now();
+
+        if ($trialEnd !== null && $trialEnd->greaterThan($from)) {
+            $from = $trialEnd;
+        }
+
+        return $this->reanchorColumns($row, $from);
+    }
+
+    /**
+     * The period columns a trial's end moves, or nothing.
+     *
+     * @return array<string, mixed>
+     */
     private function reanchorColumns(object $row, ?Carbon $from = null): array
     {
-        if ($row->trial_end === null) {
+        if ($row->trial_end === null && $from === null) {
+            // Nothing to anchor to. A caller that names the moment itself —
+            // a subscription coming back from a pause — does not need a trial
+            // to have existed.
             return [];
         }
 
@@ -885,6 +942,7 @@ final class DatabaseSubscriptions implements Subscriptions
         $row = $this->row($subscriptionId);
 
         $quantity ??= $this->currentQuantity($subscriptionId);
+        $this->assertQuantity($quantity);
 
         $now = Date::now();
 
@@ -978,6 +1036,22 @@ final class DatabaseSubscriptions implements Subscriptions
      * phase is what proration measures across and the two must not be able to
      * disagree.
      */
+    /**
+     * A quantity a change may carry.
+     *
+     * The rule lived only in the HTTP validator, so anything that was not a
+     * request — a console script, a job, another module — could write a phase
+     * with no seats on it: nothing to bill, nothing to credit, and a customer
+     * silently holding zero licences. That is the shape the omitted-quantity
+     * bug had, and it should not be reachable a second way.
+     */
+    private function assertQuantity(int $quantity): void
+    {
+        if ($quantity < 1) {
+            throw new InvalidArgumentException('A subscription change needs a quantity of at least one.');
+        }
+    }
+
     private function currentQuantity(string $subscriptionId): int
     {
         $quantity = $this->table('subscription_phases')
@@ -1026,6 +1100,7 @@ final class DatabaseSubscriptions implements Subscriptions
         $boundary = $subscription->currentPeriodEnd;
 
         $quantity ??= $this->currentQuantity($subscriptionId);
+        $this->assertQuantity($quantity);
 
         $id = (string) Str::uuid();
         $now = Date::now();

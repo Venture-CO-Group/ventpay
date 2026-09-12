@@ -9,7 +9,6 @@ use App\Modules\Billing\Domain\Proration\ProrationResult;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -61,11 +60,6 @@ final class SubscriptionPreviewController
             'quantity' => ['sometimes', 'integer', 'min:1', 'max:100000'],
         ]);
 
-        // Captured before the write, because it is what identifies the period
-        // the change lands in — and the subscription may roll forward between
-        // the write and the read-back.
-        $at = Date::now();
-
         $updated = $this->subscriptions->changeNow(
             $subscription,
             $validated['plan_version_id'],
@@ -87,7 +81,7 @@ final class SubscriptionPreviewController
         // without one, an advancePeriod() landing between the two calls would
         // make this answer about the next period — an empty line list, on a
         // response reporting a change that just cost money.
-        $proration = $this->planner->forChangeRecordedAt($subscription, $at);
+        $proration = $this->planner->forLastRecordedChange($subscription);
 
         return response()->json(['data' => [
             'id' => $updated->id,

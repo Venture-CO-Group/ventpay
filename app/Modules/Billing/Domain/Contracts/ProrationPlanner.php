@@ -6,7 +6,6 @@ namespace App\Modules\Billing\Domain\Contracts;
 
 use App\Modules\Billing\Domain\Proration\ProrationResult;
 use App\Modules\Subscriptions\Domain\Period;
-use Illuminate\Support\Carbon;
 
 /**
  * What a mid-period change costs — before it happens, and after.
@@ -31,16 +30,20 @@ interface ProrationPlanner
     public function forRecordedChange(string $subscriptionId, ?Period $period = null): ProrationResult;
 
     /**
-     * The proration for the period a change recorded at this moment fell in.
+     * The proration for the period the last recorded change actually fell in.
      *
      * A caller that writes a change and then reads it back cannot simply ask
      * about "the current period": the subscription may have rolled forward
      * between the two, and the answer would then be about the period after
      * the one the change is in — an empty line list, on a response reporting
-     * a change that just cost money. The moment is what identifies the
-     * period, so the moment is what is passed.
+     * a change that just cost money.
+     *
+     * The moment comes from the phase that was written, not from the
+     * caller's clock. A clock read before the call is always a little earlier
+     * than the phase, and a period boundary falling in that gap put the
+     * answer on the wrong side of it.
      */
-    public function forChangeRecordedAt(string $subscriptionId, Carbon $at): ProrationResult;
+    public function forLastRecordedChange(string $subscriptionId): ProrationResult;
 
     /**
      * Whether a discount will change what this subscription is actually

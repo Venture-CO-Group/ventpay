@@ -132,7 +132,17 @@ it('az item is az új ár alá kerül', function () {
         ->where('subscription_id', $this->subscription->id)
         ->value('price_id');
 
-    expect(DB::table('prices')->where('id', $priceId)->value('plan_version_id'))->toBe($this->business);
+    // Az összeget, a devizát és az intervallumot is: egy plan verzió több
+    // árat hordozhat (deviza × intervallum), tehát a verzióazonosító
+    // önmagában zöld maradna akkor is, ha a `priceFor()` egy éves árat
+    // választana egy havi előfizetéshez.
+    $price = DB::table('prices')->where('id', $priceId)->first();
+
+    expect($price->plan_version_id)->toBe($this->business)
+        ->and((int) $price->amount_minor)->toBe(62_000)
+        ->and($price->currency)->toBe('HUF')
+        ->and($price->billing_interval)->toBe('month')
+        ->and((int) $price->interval_count)->toBe(1);
 });
 
 it('a váltás eseményt tesz az outboxra és auditsort hagy', function () {
@@ -363,12 +373,16 @@ it('két váltás összegei is stimmelnek, nem csak a verziók', function () {
         ->and($this->planner->forRecordedChange($this->subscription->id)->net()->amountMinor)->toBe(32_000);
 });
 
-it('ugyanarra a verzióra ugyanannyi darabbal nem keletkezik sor', function () {
-    // Két kioltó sor is két különböző adópontot hordozna, és egy kulcsváltás
-    // után már nem oltanák ki egymást.
+it('ugyanarra a verzióra a preview elutasít, nem üres listát ad', function () {
+    // Korábban üres listát adott — ami igaz volt (két kioltó sor két külön
+    // adópontot hordozna, és egy kulcsváltás után már nem oltanák ki
+    // egymást), de a `/change` ugyanerre 400-at ad. Egy 200-as üres válasz
+    // „ez a váltás ingyen van"-ként olvasódik, miközben a váltás egyáltalán
+    // nem hajtható végre.
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
 
-    expect($this->planner->preview($this->subscription->id, $this->pro)->lines)->toBe([]);
+    expect(fn () => $this->planner->preview($this->subscription->id, $this->pro))
+        ->toThrow(InvalidArgumentException::class);
 });
 
 it('a preview a periódus korábbi váltásait is tartalmazza', function () {
@@ -1161,4 +1175,63 @@ it('a próbaidő alatt ütemezett váltás a próbaidő vége után is a határo
             ->where('action', 'subscription.change_rescheduled')
             ->where('resource_id', $trial->id)
             ->count())->toBe(1);
+});
+
+it('a megadott darabszám a kontraktuson át is szorozza az arányosítást', function () {
+    // Az explicit `quantity` ág eddig NULLA lefedettségű volt: sem a
+    // `changeNow()`, sem a `scheduleChange()` nem lett hívva darabszámmal.
+    // A darabszám szorozza a pénzt, tehát a repó saját szabálya szerint
+    // összeggel mért teszt jár neki.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Csapat Kft.')->id;
+    $subscription = $this->subscriptions->create($customerId, $this->pro, 'HUF', quantity: 3);
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    // Háromról ötre, Pro-ról Business-re, a hónap felénél.
+    $previewed = array_map(
+        fn ($line) => $line->amount->amountMinor,
+        $this->planner->preview($subscription->id, $this->business, 5)->lines
+    );
+
+    $this->subscriptions->changeNow($subscription->id, $this->business, 'bővítés', 5);
+
+    $recorded = array_map(
+        fn ($line) => $line->amount->amountMinor,
+        $this->planner->forRecordedChange($subscription->id)->lines
+    );
+
+    // Jóváírás: 3 × 31 000 × 16/31 = 48 000. Terhelés: 5 × 62 000 × 16/31 = 160 000.
+    expect($previewed)->toBe($recorded)
+        ->toBe([-48_000, 160_000])
+        ->and((int) DB::table('subscription_phases')
+            ->where('subscription_id', $subscription->id)
+            ->whereNull('ended_at')
+            ->value('quantity'))->toBe(5);
+});
+
+it('az ütemezett váltás is viszi a megadott darabszámot', function () {
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Ütemező csapat Kft.')->id;
+    $subscription = $this->subscriptions->create($customerId, $this->pro, 'HUF', quantity: 3);
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    $this->subscriptions->scheduleChange($subscription->id, $this->business, 5);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
+    $this->subscriptions->advancePeriod($subscription->id);
+    $this->subscriptions->applyDueSchedules();
+
+    expect((int) DB::table('subscription_phases')
+        ->where('subscription_id', $subscription->id)
+        ->whereNull('ended_at')
+        ->value('quantity'))->toBe(5)
+        ->and((int) DB::table('subscription_items')
+            ->where('subscription_id', $subscription->id)
+            ->value('quantity'))->toBe(5)
+        // A határon történt váltás nem arányosít.
+        ->and($this->planner->forRecordedChange($subscription->id)->lines)->toBe([]);
 });

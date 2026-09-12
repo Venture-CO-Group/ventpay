@@ -46,6 +46,12 @@ paths:
                 quantity:
                   type: integer
                   minimum: 1
+                  maximum: 100000
+                  description: >
+                    Elhagyva az előfizetés JELENLEGI darabszámát jelenti, nem
+                    egyet. A csomagváltás a csomagról szól; aki nem mond
+                    darabszámot, az nem mondott le licencekről. A megadott
+                    érték a váltás utáni darabszám.
       responses:
         '200':
           description: Az arányosítás sorai
@@ -96,6 +102,12 @@ paths:
                 quantity:
                   type: integer
                   minimum: 1
+                  maximum: 100000
+                  description: >
+                    Elhagyva az előfizetés JELENLEGI darabszámát jelenti, nem
+                    egyet. A csomagváltás a csomagról szól; aki nem mond
+                    darabszámot, az nem mondott le licencekről. A megadott
+                    érték a váltás utáni darabszám.
                 reason:
                   type: string
                   maxLength: 200
