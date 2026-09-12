@@ -210,14 +210,25 @@ final class DatabaseSubscriptions implements Subscriptions
         // first payment lands: without the re-anchor the period kept covering
         // the free trial days, and proration then priced them. A fortnight of
         // a fourteen-day trial, invoiced.
-        // Only out of `trialing`. Applied to every route to `active`, a
-        // past_due or paused subscription coming back would have its period
-        // reset to the month after a trial that ended long ago — a period
-        // moved backwards under a customer who is mid-cycle.
         $row = $this->row($subscriptionId);
         $leavingTrial = (string) $row->state === SubscriptionState::Trialing->value;
 
-        if ($to === SubscriptionState::Active && $leavingTrial && (bool) $row->cancel_at_period_end) {
+        // Not "are we leaving the trial", but "does the period still cover
+        // it". Keyed on the state we came from, a subscription paused during
+        // its trial came back with the trial's period still in place: the
+        // check constraint then refused the write, and because the trial sweep
+        // only looks at `trialing` rows, nothing would ever fix it — the
+        // subscription could not be activated again, ever.
+        //
+        // A past_due or paused subscription whose period is already past its
+        // trial is left alone, which is the case the previous version was
+        // protecting: re-anchoring there would throw a mid-cycle customer's
+        // period back to the month after a trial that ended long ago.
+        $coversTrial = $row->trial_end !== null
+            && Carbon::parse((string) $row->current_period_start)
+                ->lessThan(Carbon::parse((string) $row->trial_end));
+
+        if ($to === SubscriptionState::Active && $coversTrial && (bool) $row->cancel_at_period_end) {
             // The customer asked not to be renewed, and a trial ending is when
             // billing would start — endExpiredTrials() ends such a
             // subscription rather than activating it. Activating it here would
@@ -227,8 +238,13 @@ final class DatabaseSubscriptions implements Subscriptions
             throw ForbiddenTransition::between(SubscriptionState::Trialing, SubscriptionState::Active);
         }
 
-        $extra = $to === SubscriptionState::Active && $leavingTrial
-            ? $this->reanchorColumns($row)
+        // From the trial's end when the trial is what just ended, so the
+        // value is the same however often it is derived. From now when the
+        // subscription is coming back from a pause, because a period computed
+        // from a trial that ended six months ago would start in the past and
+        // bill for the months it spent paused.
+        $extra = $to === SubscriptionState::Active && $coversTrial
+            ? $this->reanchorColumns($row, $leavingTrial ? null : Date::now())
             : [];
 
         return $this->applyTransition($subscriptionId, $to, $reason, $extra);
@@ -243,6 +259,57 @@ final class DatabaseSubscriptions implements Subscriptions
      * audit row. The two legitimate callers are a cancellation and a trial
      * ending, and both are in this class.
      *
+     * @param  array<string, mixed>  $extraColumns
+     */
+    /**
+     * Moves a pending schedule to the boundary that just moved under it.
+     *
+     * A change scheduled during a trial is scheduled for the trial period's
+     * end, and the trial ending re-anchors that boundary a fortnight or more
+     * away. Left where it was, the schedule fell due inside the new period:
+     * the customer was told the switch happens at renewal and costs nothing,
+     * and instead got moved early and prorated for it.
+     *
+     * The customer's intent was "at the boundary", so the boundary is what
+     * follows them. Audited, because a moment somebody agreed to has changed.
+     */
+    private function moveSchedulesToBoundary(string $subscriptionId, Carbon $boundary, AuditActor $actor): void
+    {
+        $pending = $this->table('subscription_schedules')
+            ->where('subscription_id', $subscriptionId)
+            ->whereNull('applied_at')
+            ->whereNull('revoked_at')
+            ->get(['id', 'effective_at']);
+
+        foreach ($pending as $schedule) {
+            $was = Carbon::parse((string) $schedule->effective_at);
+
+            if ($was->equalTo($boundary)) {
+                continue;
+            }
+
+            $this->table('subscription_schedules')
+                ->where('id', (string) $schedule->id)
+                ->whereNull('applied_at')
+                ->whereNull('revoked_at')
+                ->update(['effective_at' => $boundary, 'updated_at' => Date::now()]);
+
+            $this->audit->record(
+                action: 'subscription.change_rescheduled',
+                resourceType: 'subscription',
+                resourceId: $subscriptionId,
+                actor: $actor,
+                changes: [
+                    'schedule_id' => (string) $schedule->id,
+                    'was_effective_at' => $was->toIso8601String(),
+                    'now_effective_at' => $boundary->toIso8601String(),
+                    'cause' => 'the period boundary moved when the trial ended',
+                ],
+            );
+        }
+    }
+
+    /**
      * @param  array<string, mixed>  $extraColumns
      */
     private function applyTransition(
@@ -310,6 +377,13 @@ final class DatabaseSubscriptions implements Subscriptions
             ]));
 
             if ($movesPeriod) {
+                // A schedule made against the old boundary follows it.
+                $this->moveSchedulesToBoundary(
+                    $subscriptionId,
+                    Carbon::parse((string) $extraColumns['current_period_end']),
+                    $actor,
+                );
+
                 // The event says the trial ended; it does not say where the
                 // billing day went. "Why is my renewal on the 15th" has to be
                 // answerable six months later, and advancePeriod — a smaller
@@ -659,7 +733,7 @@ final class DatabaseSubscriptions implements Subscriptions
      *
      * @return array<string, mixed>
      */
-    private function reanchorColumns(object $row): array
+    private function reanchorColumns(object $row, ?Carbon $from = null): array
     {
         if ($row->trial_end === null) {
             return [];
@@ -675,7 +749,7 @@ final class DatabaseSubscriptions implements Subscriptions
         }
 
         $period = $this->periods->next(
-            Carbon::parse((string) $row->trial_end),
+            $from ?? Carbon::parse((string) $row->trial_end),
             (string) $row->billing_interval,
             (int) $row->interval_count,
             $this->timezone(),
@@ -755,7 +829,7 @@ final class DatabaseSubscriptions implements Subscriptions
         string $subscriptionId,
         string $planVersionId,
         string $reason,
-        int $quantity = 1,
+        ?int $quantity = null,
     ): SubscriptionRef {
         // Decided from the resolved view, written from the stored row. A
         // trial that ended before the sweep noticed still carries the trial's
@@ -809,6 +883,8 @@ final class DatabaseSubscriptions implements Subscriptions
         // because it is exactly the period columns below that it moves.
         $this->endTrialIfOver($subscriptionId);
         $row = $this->row($subscriptionId);
+
+        $quantity ??= $this->currentQuantity($subscriptionId);
 
         $now = Date::now();
 
@@ -894,7 +970,25 @@ final class DatabaseSubscriptions implements Subscriptions
         return $this->find($subscriptionId);
     }
 
-    public function scheduleChange(string $subscriptionId, string $planVersionId, int $quantity = 1): string
+    /**
+     * The seats a change should carry when the caller did not say.
+     *
+     * "However many it has now" is the only thing an omitted quantity can
+     * mean. Read from the open phase rather than from the item, because the
+     * phase is what proration measures across and the two must not be able to
+     * disagree.
+     */
+    private function currentQuantity(string $subscriptionId): int
+    {
+        $quantity = $this->table('subscription_phases')
+            ->where('subscription_id', $subscriptionId)
+            ->whereNull('ended_at')
+            ->value('quantity');
+
+        return $quantity === null ? 1 : (int) $quantity;
+    }
+
+    public function scheduleChange(string $subscriptionId, string $planVersionId, ?int $quantity = null): string
     {
         $row = $this->row($subscriptionId);
 
@@ -910,7 +1004,28 @@ final class DatabaseSubscriptions implements Subscriptions
         // subscription here — a request to schedule something for later has no
         // business ending a trial — but the moment it schedules for has to be
         // the one the customer was quoted.
-        $boundary = $this->find($subscriptionId)->currentPeriodEnd;
+        $subscription = $this->find($subscriptionId);
+
+        if ($subscription->state->isTerminal()) {
+            // preview() and changeNow() both refuse this; scheduling was the
+            // one writer that did not. It wrote an audit row and took the
+            // subscription's single pending slot on a subscription that has
+            // ended — and the sweep then applied it, moving the plan version
+            // and the item on something nobody can use.
+            throw ForbiddenTransition::between($subscription->state, $subscription->state);
+        }
+
+        if ($subscription->cancelAtPeriodEnd) {
+            // There is no next period to change at: the boundary this would be
+            // scheduled for is when the subscription ends.
+            throw new InvalidArgumentException(
+                'That subscription ends at the period boundary, so nothing can be scheduled for it.'
+            );
+        }
+
+        $boundary = $subscription->currentPeriodEnd;
+
+        $quantity ??= $this->currentQuantity($subscriptionId);
 
         $id = (string) Str::uuid();
         $now = Date::now();
@@ -1194,7 +1309,7 @@ final class DatabaseSubscriptions implements Subscriptions
             $subscriptionId = (string) $schedule->subscription_id;
             $subscription = $this->row($subscriptionId);
 
-            if (SubscriptionState::from((string) $subscription->state)->isTerminal()) {
+            if ($this->toRef($subscription)->state->isTerminal()) {
                 // The subscription ended before its change came due — the
                 // sweep cancels both in the same hour. Applying it would open
                 // a phase on a dead subscription, and a phase is what the

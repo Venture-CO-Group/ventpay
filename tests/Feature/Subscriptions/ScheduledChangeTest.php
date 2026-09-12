@@ -10,6 +10,7 @@ use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use App\Modules\Subscriptions\Domain\ForbiddenTransition;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -48,6 +49,7 @@ beforeEach(function () {
 
     Carbon::setTestNow(Carbon::parse('2026-03-01T10:00:00Z'));
 
+    $this->customerId = $customerId;
     $this->subscription = $this->subscriptions->create($customerId, $first->id, 'HUF');
     $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'fizetve');
 });
@@ -301,4 +303,55 @@ it('a feladott ütemezés után lehet újat kérni, nem 500-at kap a vevő', fun
     expect(DB::table('subscription_schedules')->where('id', $second)->exists())->toBeTrue()
         ->and($this->subscriptions->applyDueSchedules())->toBe(1)
         ->and($this->subscriptions->find($this->subscription->id)->planVersionId)->toBe($this->newVersion);
+});
+
+it('lemondott előfizetésre nem lehet váltást ütemezni', function () {
+    // Az ütemezés volt az egyetlen író állapot-ellenőrzés nélkül: egy
+    // azonnal lemondott előfizetésre is sikeresen ütemezett, auditsort írt,
+    // elfoglalta az egyetlen függő slotot — és a seprés alkalmazta is, tehát
+    // a `plan_version_id` és az item átállt egy halott előfizetésen.
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'vége');
+
+    expect(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion))
+        ->toThrow(ForbiddenTransition::class);
+
+    expect(DB::table('subscription_schedules')->where('subscription_id', $this->subscription->id)->count())->toBe(0);
+});
+
+it('a periódusvégén megszűnő előfizetésre sincs mit ütemezni', function () {
+    // A határ, amire ütemeznénk, épp az a pillanat, amikor az előfizetés
+    // véget ér. Ütemezni rá azt jelentené, hogy egy meg nem újuló
+    // előfizetésen állítjuk át a csomagot.
+    $this->subscriptions->cancel($this->subscription->id, immediately: false, reason: 'nem újítom meg');
+
+    expect(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a fel nem sepert, próbaidő alatt lemondott előfizetésre a seprés sem nyit fázist', function () {
+    // Az `applySchedule()` terminál-ellenőrzése a TÁROLT sorból dolgozott: egy
+    // próbaidő alatt lemondott, fel nem sepert előfizetésnél a tárolt állapot
+    // `trialing`, a `find()` szerint viszont `canceled` — az őr tehát nem
+    // fogott, és fázis nyílt azon, amit minden olvasó halottnak lát.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T10:00:00Z'));
+
+    $trial = $this->subscriptions->create($this->customerId, $this->oldVersion, 'HUF', trialDays: 14);
+    $scheduleId = $this->subscriptions->scheduleChange($trial->id, $this->newVersion);
+
+    $this->subscriptions->cancel($trial->id, immediately: false, reason: 'meggondolta');
+
+    // A próbaidő lejárt, a seprés még nem futott — az ütemezés viszont esedékes.
+    DB::table('subscription_schedules')->where('id', $scheduleId)->update([
+        'effective_at' => Carbon::parse('2026-03-15T10:00:00Z'),
+        'revoked_at' => null,
+    ]);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T10:30:00Z'));
+
+    $this->subscriptions->applyDueSchedules();
+
+    expect(DB::table('subscription_phases')
+        ->where('subscription_id', $trial->id)
+        ->where('plan_version_id', $this->newVersion)
+        ->count())->toBe(0);
 });

@@ -610,3 +610,51 @@ it('a lemondott próbaidő visszavonása a seprés előtt is elutasít', functio
     expect(fn () => $this->subscriptions->resume($trial->id, 'mégis maradok'))
         ->toThrow(ForbiddenTransition::class);
 });
+
+it('a próbaidő alatt szüneteltetett előfizetés visszatérhet, és most kezd fizetni', function () {
+    // Az újrahorgonyzás a „honnan jövünk" állapotra volt kötve, tehát a
+    // `paused → active` visszaúton elmaradt — és az `active` írás a CHECK
+    // kényszerbe ütközött. Nem versenyhelyzet: MINDEN próbaidő alatt
+    // szüneteltetett előfizetésen, mindig. És véglegesen: a próbaidő-seprés
+    // csak `trialing` sorokat keres, tehát a sor soha többé nem aktiválható.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
+
+    $trial = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-05T09:00:00Z'));
+    $this->subscriptions->transition($trial->id, SubscriptionState::Paused, 'a vevő kérte');
+
+    // Fél évvel később tér vissza.
+    Carbon::setTestNow(Carbon::parse('2026-09-01T09:00:00Z'));
+    $resumed = $this->subscriptions->transition($trial->id, SubscriptionState::Active, 'visszatért');
+
+    expect($resumed->state)->toBe(SubscriptionState::Active)
+        // A fizetett periódus MOST kezdődik, nem a fél éve lejárt próbaidőnél:
+        // különben a szünetelés hónapjait is kiszámláznánk.
+        ->and($resumed->currentPeriodStart->toIso8601String())
+        ->toBe(Carbon::parse('2026-09-01T09:00:00Z')->toIso8601String())
+        ->and($resumed->currentPeriodEnd->toIso8601String())
+        ->toBe(Carbon::parse('2026-10-01T09:00:00Z')->toIso8601String());
+});
+
+it('a ciklus közepén szüneteltetett előfizetés periódusa a visszatéréskor nem mozdul', function () {
+    // A másik oldal: egy régen lejárt próbaidejű, fizetett periódusban lévő
+    // előfizetés visszatérésekor a határ marad, ahol volt. Az újrahorgonyzás
+    // itt a vevő alól mozdítaná el a fordulónapot.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
+
+    $trial = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T09:00:01Z'));
+    $this->subscriptions->endExpiredTrials();
+
+    Carbon::setTestNow(Carbon::parse('2026-03-20T09:00:00Z'));
+    $before = $this->subscriptions->find($trial->id);
+    $this->subscriptions->transition($trial->id, SubscriptionState::Paused, 'szünet');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-25T09:00:00Z'));
+    $resumed = $this->subscriptions->transition($trial->id, SubscriptionState::Active, 'vissza');
+
+    expect($resumed->currentPeriodStart->toIso8601String())->toBe($before->currentPeriodStart->toIso8601String())
+        ->and($resumed->currentPeriodEnd->toIso8601String())->toBe($before->currentPeriodEnd->toIso8601String());
+});

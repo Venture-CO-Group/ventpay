@@ -278,7 +278,10 @@ it('past_due állapotban viszont van — a számla létezik, csak nincs kifizetv
 
     $this->subscriptions->transition($this->subscription->id, SubscriptionState::PastDue, 'kártya elutasítva');
 
-    expect($this->planner->preview($this->subscription->id, $this->business)->lines)->toHaveCount(2);
+    expect(array_map(
+        fn ($line) => $line->amount->amountMinor,
+        $this->planner->preview($this->subscription->id, $this->business)->lines
+    ))->toBe([-16_000, 32_000]);
 });
 
 it('a sorok hordozzák a periódust, amire szólnak', function () {
@@ -328,7 +331,12 @@ it('a váltás után bekövetkező fizetési hiba nem törli a már megkeresett 
     Carbon::setTestNow(Carbon::parse('2026-03-20T00:00:00', 'Europe/Budapest'));
     $this->subscriptions->transition($this->subscription->id, SubscriptionState::PastDue, 'kártya elutasítva');
 
-    expect($this->planner->forRecordedChange($this->subscription->id)->lines)->toHaveCount(2);
+    // Összeggel: a jóváírás a periódus hátralévő 12 napjára jár, a terhelés
+    // ugyanannyira. Darabszámmal egy elcsúszott naptár is átmenne.
+    expect(array_map(
+        fn ($line) => $line->amount->amountMinor,
+        $this->planner->forRecordedChange($this->subscription->id)->lines
+    ))->toBe([-16_000, 32_000]);
 });
 
 it('két váltás összegei is stimmelnek, nem csak a verziók', function () {
@@ -374,7 +382,11 @@ it('a preview a periódus korábbi váltásait is tartalmazza', function () {
 
     $preview = $this->planner->preview($this->subscription->id, $this->pro);
 
-    expect($preview->lines)->toHaveCount(4);
+    // A szerződés lényege a nettó: a preview a periódus EGÉSZ arányosítási
+    // blokkját adja, nem ennek az egy váltásnak az árát.
+    expect(array_map(fn ($line) => $line->amount->amountMinor, $preview->lines))
+        ->toBe([-21_000, 42_000, -22_000, 11_000])
+        ->and($preview->net()->amountMinor)->toBe(10_000);
 });
 
 it('a saját váltás után felsepert ütemezés nem dátumozza vissza a fázisláncot', function () {
@@ -414,7 +426,12 @@ it('a saját váltás után felsepert ütemezés nem dátumozza vissza a fázisl
 
     // A vevő saját, későbbi szándéka áll, és nem tűnik el némán.
     expect($this->subscriptions->find($this->subscription->id)->planVersionId)->toBe($enterprise->id)
-        ->and($this->planner->forRecordedChange($this->subscription->id)->lines)->toHaveCount(2);
+        ->and(array_map(
+            fn ($line) => $line->amount->amountMinor,
+            $this->planner->forRecordedChange($this->subscription->id)->lines
+            // A váltás a periódus első húsz percében történt, tehát teljes
+            // periódusnyi jóváírás a Pro-ra és teljes terhelés az Enterprise-ra.
+        ))->toBe([-31_000, 93_000]);
 });
 
 it('a próbaidő vége és a seprés közti váltás arányosítása nem vész el', function () {
@@ -446,8 +463,15 @@ it('a próbaidő vége és a seprés közti váltás arányosítása nem vész e
     Carbon::setTestNow($trialEnd->copy()->addHour());
     $this->subscriptions->endExpiredTrials();
 
+    // Összeggel, nem darabszámmal: a váltás a fizetett periódus első
+    // félórájában történt, tehát teljes periódusnyi jóváírás és terhelés jár.
+    // Egy elcsúszott periódusablak — például a régi, próbaidős — ugyanígy két
+    // sort adna, csak más összeggel.
     expect($this->subscriptions->find($trial->id)->state)->toBe(SubscriptionState::Active)
-        ->and($this->planner->forRecordedChange($trial->id)->lines)->toHaveCount(2);
+        ->and(array_map(
+            fn ($line) => $line->amount->amountMinor,
+            $this->planner->forRecordedChange($trial->id)->lines
+        ))->toBe([-31_000, 62_000]);
 });
 
 it('a próbaidő alatti váltásra továbbra sincs jóváírás', function () {
@@ -1094,4 +1118,47 @@ it('a fázislekérdezés kimondja a sorszám szerinti rendezést', function () {
 
     expect($statements)->not->toBeEmpty()
         ->and($statements[0])->toContain('order by "started_at" asc, "ordinal" asc');
+});
+
+it('a próbaidő alatt ütemezett váltás a próbaidő vége után is a határon nyílik', function () {
+    // A `find()` határa próbaidő alatt a próbaidős periódusé, és a próbaidő
+    // vége ezt a határt elmozdítja — az ütemezés `effective_at`-jét viszont
+    // nem vitte magával. A váltás így két héttel korábban ütött be, a
+    // periódus KÖZEPÉN: −14 000 / +28 000, azaz 14 000 HUF egy váltásért,
+    // amiről azt mondtuk, megújuláskor történik és nem kerül semmibe.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Próbás ütemező Kft.')->id;
+    $trial = $this->subscriptions->create($customerId, $this->pro, 'HUF', trialDays: 14);
+
+    // Ütemezés a próbaidő KÖZBEN.
+    Carbon::setTestNow(Carbon::parse('2026-03-05T00:00:00', 'Europe/Budapest'));
+    $scheduleId = $this->subscriptions->scheduleChange($trial->id, $this->business);
+
+    // A próbaidő lejár, a periódus elmozdul.
+    Carbon::setTestNow(Carbon::parse('2026-03-15T00:00:01', 'Europe/Budapest'));
+    $this->subscriptions->endExpiredTrials();
+
+    $subscription = $this->subscriptions->find($trial->id);
+    $effectiveAt = Carbon::parse(
+        (string) DB::table('subscription_schedules')->where('id', $scheduleId)->value('effective_at')
+    );
+
+    expect($effectiveAt->toIso8601String())->toBe($subscription->currentPeriodEnd->toIso8601String());
+
+    // És a határon alkalmazva semmibe nem kerül.
+    Carbon::setTestNow($effectiveAt->copy()->addMinutes(5));
+    $this->subscriptions->advancePeriod($trial->id);
+    $this->subscriptions->applyDueSchedules();
+
+    expect(array_map(
+        fn ($line) => $line->amount->amountMinor,
+        $this->planner->forRecordedChange($trial->id)->lines
+    ))->toBe([])
+        // És az elmozdítás nyomot hagy: egy pillanat változott meg, amiben
+        // megállapodtunk.
+        ->and(DB::table('audit_logs')
+            ->where('action', 'subscription.change_rescheduled')
+            ->where('resource_id', $trial->id)
+            ->count())->toBe(1);
 });

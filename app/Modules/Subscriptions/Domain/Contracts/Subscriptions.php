@@ -95,17 +95,26 @@ interface Subscriptions
      * proration (spec 9.2), and the billing run reads it off the phases this
      * leaves behind.
      */
+    /**
+     * A null quantity means "however many seats it has now", which is the
+     * only thing an omitted quantity can honestly mean. Defaulting to one
+     * silently cancelled nine of a ten-seat subscription's licences and moved
+     * the proration by the difference — a plan change is a question about the
+     * plan, and nobody asking it has said anything about seats.
+     */
     public function changeNow(
         string $subscriptionId,
         string $planVersionId,
         string $reason,
-        int $quantity = 1,
+        ?int $quantity = null,
     ): SubscriptionRef;
 
     /**
      * Schedules a plan change for the next period boundary (spec 9.3).
+     *
+     * A null quantity keeps the seats the subscription has, as above.
      */
-    public function scheduleChange(string $subscriptionId, string $planVersionId, int $quantity = 1): string;
+    public function scheduleChange(string $subscriptionId, string $planVersionId, ?int $quantity = null): string;
 
     public function revokeSchedule(string $scheduleId): void;
 

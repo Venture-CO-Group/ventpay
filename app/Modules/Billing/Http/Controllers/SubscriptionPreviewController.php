@@ -9,6 +9,7 @@ use App\Modules\Billing\Domain\Proration\ProrationResult;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -60,11 +61,20 @@ final class SubscriptionPreviewController
             'quantity' => ['sometimes', 'integer', 'min:1', 'max:100000'],
         ]);
 
+        // Captured before the write, because it is what identifies the period
+        // the change lands in — and the subscription may roll forward between
+        // the write and the read-back.
+        $at = Date::now();
+
         $updated = $this->subscriptions->changeNow(
             $subscription,
             $validated['plan_version_id'],
             $validated['reason'],
-            (int) ($validated['quantity'] ?? 1),
+            // Null, not one. An omitted quantity means "the seats it has",
+            // the same as on /preview — filling in 1 here cancelled nine of a
+            // ten-seat subscription's licences and moved the proration by the
+            // difference, on a request that said nothing about seats.
+            isset($validated['quantity']) ? (int) $validated['quantity'] : null,
         );
 
         // Read back from the phase that was just written, not computed before
@@ -72,7 +82,12 @@ final class SubscriptionPreviewController
         // and by a whole plan if two changes raced — and what goes on the
         // invoice is what was recorded, so that is what the response has to
         // report.
-        $proration = $this->planner->forRecordedChange($subscription);
+        //
+        // With the period the change was actually recorded in. Read back
+        // without one, an advancePeriod() landing between the two calls would
+        // make this answer about the next period — an empty line list, on a
+        // response reporting a change that just cost money.
+        $proration = $this->planner->forChangeRecordedAt($subscription, $at);
 
         return response()->json(['data' => [
             'id' => $updated->id,

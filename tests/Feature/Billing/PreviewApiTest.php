@@ -279,3 +279,89 @@ it('élő kedvezménynél kimondja, hogy a period_net nem a fizetendő összeg',
         ->assertJsonPath('data.discounts_apply', true)
         ->assertJsonPath('data.amount_basis', 'list_price_before_discounts');
 });
+
+it('mennyiség nélkül a preview és a /change ugyanazt a négy számot adja — tíz licencen', function () {
+    // Az elhagyott `quantity` a preview-n „amennyi most van"-t jelentett, a
+    // `/change`-en „egy"-et. Egy tízfős előfizetés Business-re váltásakor a
+    // preview +160 000 nettót mutatott, a `/change` −128 000-et rögzített —
+    // 288 000 HUF elmozdulás —, és a vevő kilenc licencet némán elvesztett.
+    DB::table('subscription_items')->where('subscription_id', $this->subscription->id)->update(['quantity' => 10]);
+    DB::table('subscription_phases')->where('subscription_id', $this->subscription->id)->update(['quantity' => 10]);
+
+    $headers = fn (): array => [
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ];
+
+    $preview = test()->withHeaders($headers())
+        ->postJson("/v1/subscriptions/{$this->subscription->id}/preview", [
+            'plan_version_id' => $this->business,
+        ]);
+
+    $changed = test()->withHeaders($headers())
+        ->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
+            'plan_version_id' => $this->business,
+            'reason' => 'váltás mennyiség megadása nélkül',
+        ]);
+
+    $preview->assertOk();
+    $changed->assertOk();
+
+    // A kérés a `finally` ágban elengedi a tenant kötést, tehát utána az RLS
+    // mögött nulla sort látnánk.
+    app(TenantContext::class)->bind($this->alpha->id);
+
+    $amounts = fn (array $lines): array => array_map(fn (array $line): int => $line['amount']['amount_minor'], $lines);
+
+    expect($amounts($preview->json('data.lines')))
+        ->toBe($amounts($changed->json('data.proration.lines')))
+        ->toBe([-160_000, 320_000])
+        // És a licencek megmaradtak.
+        ->and((int) DB::table('subscription_items')
+            ->where('subscription_id', $this->subscription->id)
+            ->value('quantity'))->toBe(10);
+});
+
+it('a válasz a rögzítés periódusáról felel, akkor is, ha közben gördül a periódus', function () {
+    // A `/change` a választ az írás UTÁN olvassa vissza. Periódus nélkül egy
+    // közbeeső `advancePeriod()` azt eredményezné, hogy a válasz a KÖVETKEZŐ
+    // periódusról felel — üres sorlistával, egy épp rögzített, pénzbe kerülő
+    // váltásra.
+    $rolled = false;
+
+    DB::beforeExecuting(function (string $query) use (&$rolled): void {
+        // A váltás megírása után, a visszaolvasás előtt.
+        if ($rolled || ! str_contains($query, 'insert into "subscription_phases"')) {
+            return;
+        }
+
+        $rolled = true;
+    });
+
+    DB::listen(function ($query) use (&$rolled): void {
+        if (! $rolled || ! str_contains($query->sql, 'insert into "subscription_phases"')) {
+            return;
+        }
+
+        $rolled = false;
+        app(Subscriptions::class)->advancePeriod($this->subscription->id);
+    });
+
+    $response = test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
+        'plan_version_id' => $this->business,
+        'reason' => 'félidei váltás, közben gördül a periódus',
+    ]);
+
+    $response->assertOk();
+
+    $amounts = array_map(
+        fn (array $line): int => $line['amount']['amount_minor'],
+        $response->json('data.proration.lines')
+    );
+
+    // A rögzítés periódusának arányosítása, nem a következőé.
+    expect($amounts)->toBe([-16_000, 32_000]);
+});

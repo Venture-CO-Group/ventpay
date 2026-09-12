@@ -19,6 +19,7 @@ use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\PeriodCalculator;
 use App\Modules\Subscriptions\Domain\SubscriptionPhaseRef;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
 
@@ -131,6 +132,31 @@ final class PhaseProrationPlanner implements ProrationPlanner
      * in, and the one it just left — which is the one the billing run is
      * closing.
      */
+    public function forChangeRecordedAt(string $subscriptionId, Carbon $at): ProrationResult
+    {
+        $subscription = $this->subscriptions->find($subscriptionId);
+
+        if (! $at->lessThan($subscription->currentPeriodStart)) {
+            return $this->forRecordedChange($subscriptionId);
+        }
+
+        // The subscription rolled forward between the change and this read.
+        // The change is in the period that just closed, which is the one the
+        // billing run will invoice it on.
+        return $this->forRecordedChange($subscriptionId, $this->closingPeriod($subscription));
+    }
+
+    private function closingPeriod(SubscriptionRef $subscription): Period
+    {
+        return $this->periods->preceding(
+            $this->currentPeriod($subscription),
+            $subscription->anchorAt,
+            $subscription->billingInterval,
+            $subscription->intervalCount,
+            $this->tenants->timezone(),
+        );
+    }
+
     private function assertRealPeriod(SubscriptionRef $subscription, Period $period): void
     {
         if ($period->end->equalTo($subscription->currentPeriodEnd)
@@ -141,13 +167,7 @@ final class PhaseProrationPlanner implements ProrationPlanner
         // Derived, not merely "ends where the current one starts": a window
         // stretched back a year ends there too, and came back priced at a
         // tenth of the right amount with nothing marking it as fiction.
-        $closing = $this->periods->preceding(
-            $this->currentPeriod($subscription),
-            $subscription->anchorAt,
-            $subscription->billingInterval,
-            $subscription->intervalCount,
-            $this->tenants->timezone(),
-        );
+        $closing = $this->closingPeriod($subscription);
 
         if ($period->start->equalTo($closing->start) && $period->end->equalTo($closing->end)) {
             return;

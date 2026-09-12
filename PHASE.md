@@ -164,6 +164,35 @@
       nem lehet megbízhatóan előidézni, mert ma az index adja a rendezést)
 - [x] a próbaidő rendszer-aktoros lezárása mindhárom úton tesztelve
 
+### Hetedik biztonsági kör (3 blokkoló + 6 SHOULD, mind javítva)
+
+- [x] **az elhagyott `quantity` két különbözőt jelentett a két végponton** — a preview-n
+      „amennyi most van", a `/change`-en „egy". Egy tízfős előfizetés Business-re
+      váltásakor a preview +160 000 nettót mutatott, a `/change` −128 000-et rögzített
+      (**288 000 HUF elmozdulás**), és a vevő kilenc licencet némán elvesztett. A
+      kontraktusban `?int $quantity = null`, a null a nyitott fázis darabszáma
+- [x] **a `trialing → paused → active` út minden ilyen előfizetést véglegesen beragasztott.**
+      Az újrahorgonyzás a „honnan jövünk" állapotra volt kötve, tehát a visszaúton
+      elmaradt, és a CHECK kényszer elutasította az írást — a próbaidő-seprés viszont csak
+      `trialing` sorokat keres, tehát a sor soha többé nem lett volna aktiválható. Az
+      újrahorgonyzást mostantól az dönti el, hogy a periódus **fedi-e még a próbaidőt**
+- [x] **terméki döntés:** a szünetelésből visszatérő, próbaidős periódusú előfizetés
+      **most** kezd fizetni (a periódus a visszatéréskor indul), nem a fél éve lejárt
+      próbaidőnél — különben a szünetelés hónapjait is kiszámláznánk
+- [x] **a próbaidő alatt ütemezett váltás a próbaidő vége után a periódus közepén nyílt.**
+      A próbaidő vége elmozdítja a határt, de az ütemezés `effective_at`-jét nem vitte
+      magával: −14 000 / +28 000 egy váltásért, amiről azt mondtuk, megújuláskor történik
+      és nem kerül semmibe. A függő ütemezés mostantól követi a határt, auditsorral
+- [x] a `scheduleChange()` volt az egyetlen író állapot-ellenőrzés nélkül: lemondott
+      előfizetésre is ütemezett, elfoglalta az egyetlen függő slotot, és a seprés
+      alkalmazta is
+- [x] az `applySchedule()` terminál-őre a levezetett nézetből dönt — ez volt az utolsó író,
+      ami a tárolt sorból
+- [x] a `/change` válasza a **rögzítés** periódusáról felel: egy közbeeső periódusgördülés
+      különben üres sorlistát adott volna egy épp pénzbe került váltásra
+- [x] az OpenAPI kimondja, mit jelent az elhagyott `quantity`
+- [x] hat pénzügyi állítás darabszámról **összegre** cserélve
+
 **Eldőlt kérdés:** a `past_due` **arányosít** — a bizonylat kiállt, csak nincs
 kifizetve; egy lemondott kártya nem jelentheti egyben azt is, hogy a vevő ingyen
 marad a drágább planen. Az `incomplete` **nem**: ott még nem érkezett pénz, amit
