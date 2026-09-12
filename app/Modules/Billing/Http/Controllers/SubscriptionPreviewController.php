@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Http\Controllers;
 
 use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
+use App\Modules\Billing\Domain\Proration\PeriodNotOnBoundary;
 use App\Modules\Billing\Domain\Proration\ProrationResult;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use Illuminate\Http\JsonResponse;
@@ -81,7 +82,16 @@ final class SubscriptionPreviewController
         // without one, an advancePeriod() landing between the two calls would
         // make this answer about the next period — an empty line list, on a
         // response reporting a change that just cost money.
-        $proration = $this->planner->forLastRecordedChange($subscription);
+        try {
+            $proration = $this->planner->forLastRecordedChange($subscription);
+        } catch (PeriodNotOnBoundary) {
+            // The change is committed. A failure reading it back must not come
+            // out as a 4xx, because that says "your request was refused" about
+            // something that happened. This one means the subscription rolled
+            // its period twice while the request was in flight; the current
+            // period is then the honest thing to report.
+            $proration = $this->planner->forRecordedChange($subscription);
+        }
 
         return response()->json(['data' => [
             'id' => $updated->id,

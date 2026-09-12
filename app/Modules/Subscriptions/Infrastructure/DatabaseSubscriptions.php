@@ -936,16 +936,31 @@ final class DatabaseSubscriptions implements Subscriptions
             (int) $row->interval_count,
         );
 
-        // After every refusal, so a request that ends in a 400 does not also
-        // end a trial, re-anchor a period and put a subscription.changed event
-        // on the outbox as a side effect of failing. Re-read afterwards,
-        // because it is exactly the period columns below that it moves.
-        $this->endTrialIfOver($subscriptionId);
-        $row = $this->row($subscriptionId);
-
         $quantity ??= $this->currentQuantity($subscriptionId);
         $this->assertQuantity($quantity);
+
+        // Both sides of the change, because proration needs a periodic fee at
+        // each end: the credit comes from the plan being left. Checking only
+        // the target let a subscription move off a metered plan, write its
+        // phase, tell the family on the outbox — and then be refused with a
+        // 422 by the proration the controller reads back. A refused request
+        // that happened anyway, and a period that could never be priced
+        // afterwards.
         $this->assertProratable($price);
+        $this->assertProratable($this->catalogue->priceFor(
+            (string) $row->plan_version_id,
+            (string) $row->currency,
+            (string) $row->billing_interval,
+            (int) $row->interval_count,
+        ));
+
+        // After every refusal, so a request that ends in a refusal does not
+        // also end a trial, re-anchor a period and put a subscription.changed
+        // event on the outbox as a side effect of failing. Re-read
+        // afterwards, because it is exactly the period columns below that it
+        // moves.
+        $this->endTrialIfOver($subscriptionId);
+        $row = $this->row($subscriptionId);
 
         $now = Date::now();
 
@@ -1122,15 +1137,26 @@ final class DatabaseSubscriptions implements Subscriptions
         $quantity ??= $this->currentQuantity($subscriptionId);
         $this->assertQuantity($quantity);
 
-        // The same refusal the immediate change gives, at the moment the
-        // customer asks — not an hour later inside a sweep, where nobody is
-        // listening and the only trace is a warning line.
-        $this->assertProratable($this->catalogue->priceFor(
+        // Nor a refusal for scheduling the same plan version with a
+        // different quantity, which changeNow() and preview() both give: a
+        // seat change at the boundary costs a full period at the new count
+        // and needs no proration either. That is the rule, stated rather than
+        // fallen into — mid-period seat changes wait for their own packet
+        // because they need proration; boundary ones do not.
+        //
+        // No proration check here, unlike changeNow(). A change that takes
+        // effect exactly at a boundary is never prorated — the phase opens
+        // where the period does, so there is no pair to split — which makes
+        // this the way a move onto or off a usage-priced plan can still be
+        // made. Refusing it would remove the capability and buy nothing.
+        // The price is still looked up, because a version with no price in
+        // this currency and interval cannot be scheduled at all.
+        $this->catalogue->priceFor(
             $planVersionId,
             $subscription->currency,
             $subscription->billingInterval,
             $subscription->intervalCount,
-        ));
+        );
 
         $id = (string) Str::uuid();
         $now = Date::now();

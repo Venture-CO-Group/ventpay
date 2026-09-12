@@ -10,7 +10,6 @@ use App\Modules\Billing\Domain\Proration\ProrationCalculator;
 use App\Modules\Billing\Domain\Proration\ProrationResult;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Contracts\Coupons;
-use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Catalog\Domain\Pricing\NotProratableByDay;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\Tenants;
@@ -94,15 +93,12 @@ final class PhaseProrationPlanner implements ProrationPlanner
             );
         }
 
-        // The same question the change asks before it writes, so a preview
-        // never prices something /change would refuse.
-        $this->assertProratable($this->catalogue->priceFor(
-            $planVersionId,
-            $subscription->currency,
-            $subscription->billingInterval,
-            $subscription->intervalCount,
-        ));
-
+        // No explicit proratable check here. The preview writes nothing, so
+        // a refusal raised deep in amountOf() — which asks the same question
+        // of both sides of every pair, including the hypothetical one — is as
+        // good as one raised at the top, and one place asking beats two.
+        // changeNow() cannot do the same: by the time the splitting runs, it
+        // has already written.
         if ($subscription->planVersionId === $planVersionId) {
             // The same refusal changeNow() gives, in the same words. Priced
             // instead, a seat-only change came back with a real amount on it
@@ -199,13 +195,6 @@ final class PhaseProrationPlanner implements ProrationPlanner
         );
     }
 
-    private function assertProratable(PriceRef $price): void
-    {
-        if (! $price->definition->model->isProratableByDay()) {
-            throw new NotProratableByDay($price->planVersionId, $price->definition->model);
-        }
-    }
-
     private function assertRealPeriod(SubscriptionRef $subscription, Period $period): void
     {
         if ($period->end->equalTo($subscription->currentPeriodEnd)
@@ -254,6 +243,13 @@ final class PhaseProrationPlanner implements ProrationPlanner
                 // Not a mid-period change: a scheduled change takes effect
                 // exactly at the boundary, and the new period is simply billed
                 // in full.
+                //
+                // Belt and braces today: phasesIn()'s overlap filter drops the
+                // closed phase before this can see it, so relaxing the
+                // comparison to `lessThan` changes no test. Kept because the
+                // filter is about which phases are in the window and this is
+                // about what a boundary means, and because the seat-change
+                // packet will pair phases the filter does keep.
                 continue;
             }
 
@@ -277,6 +273,12 @@ final class PhaseProrationPlanner implements ProrationPlanner
                 // Nothing changed. Two lines that cancel out today still carry
                 // two different tax points, and after a rate change they stop
                 // cancelling.
+                //
+                // The quantity half is unreachable at present — a mid-period
+                // seat change is refused before a phase is written, and a
+                // boundary one is dropped by the check above — so dropping it
+                // changes no test. It becomes live with the seat-change
+                // packet, which is why it is written now rather than then.
                 continue;
             }
 
@@ -320,6 +322,12 @@ final class PhaseProrationPlanner implements ProrationPlanner
             // metered or package price stores one too, and it is a unit
             // price. Splitting it by day credited a whole month's flat fee
             // against a charge of twenty-six forints.
+            //
+            // This is the only place the question is asked on the read path,
+            // and it covers both ends of every pair: the plan being left as
+            // well as the one being moved to. The writing path asks it again
+            // before it writes, because a refusal it raised here would arrive
+            // after the change had already happened.
             throw new NotProratableByDay($phase->planVersionId, $price->definition->model);
         }
 

@@ -19,7 +19,7 @@
 |---|---|---|---|
 | M1.1 | Katalógus | `feat/m1-catalog` | ✅ mergelve |
 | M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ✅ mergelve |
-| M1.3 | Arányosítás és preview | `feat/m1-proration` | 🟡 PR (9. review-kör javítva) |
+| M1.3 | Arányosítás és preview | `feat/m1-proration` | 🟡 PR (10. review-kör javítva) |
 | M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ⬜ |
 
 ## M2 — Stripe (Track B)
@@ -137,10 +137,14 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
 - **Férőhely-váltás (quantity-only change) külön packet.** Ma sem a `/preview`, sem a
   `/change` nem fogadja: mindkettő ugyanazzal a szabállyal utasít el („már ezen a
   verzión van"). A valódi termékigény az, hogy a darabszám önmagában is változhasson,
-  arányosítással — ez az M1.5-be tartozik, és a `/v1`-en additív bővítés.
+  arányosítással — ez az M1.5-be tartozik, és a `/v1`-en additív bővítés. A **határra
+  ütemezett** férőhely-váltás viszont már ma megengedett (teljes periódus az új
+  darabszámon), mert arányosítást nem igényel.
 - **Használatalapú plan-váltás (`metered`, `package`, sávos).** Ma mindhárom végpont
   elutasítja (`NotProratableByDay`, 422), mert a jóváírás alapja egy egységár volna, nem
   periódusdíj — naponta felosztva ez egy teljes havi flat díj jóváírását adta huszonhat
   forint terhelés ellenében. Helyesen ehhez a mérés (metering) kell: a használatalapú
   rész arányosítása nem naptári napokkal, hanem a tényleges fogyasztással történik.
-  M4-es packet; a `per_unit` viszont periodikus férőhelydíj, azt arányosítjuk.
+  M4-es packet; a `per_unit` viszont periodikus férőhelydíj, azt arányosítjuk. A
+  **határra ütemezett** váltás mindkét irányban megengedett, mert ott nincs mit
+  arányosítani — ez ma az egyetlen út egy használatalapú csomagra vagy arról elfelé.

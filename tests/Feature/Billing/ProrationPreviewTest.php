@@ -1268,20 +1268,25 @@ it('használatalapú árra nem arányosít — sem a preview, sem a váltás, se
 
     $changedEvents = DB::table('outbox_events')->where('name', 'subscription.changed')->count();
 
+    // A FÉLIDEI váltás az, ami arányosítást kívánna — azt utasítjuk el.
     expect(fn () => $this->planner->preview($this->subscription->id, $usage->id))
         ->toThrow(NotProratableByDay::class)
         ->and(fn () => $this->subscriptions->changeNow($this->subscription->id, $usage->id, 'váltás'))
-        ->toThrow(NotProratableByDay::class)
-        ->and(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $usage->id))
         ->toThrow(NotProratableByDay::class);
 
     // És az elutasított váltás tényleg nem történt meg: se plan, se fázis,
     // se outbox esemény.
     expect($this->subscriptions->find($this->subscription->id)->planVersionId)->toBe($this->pro)
         ->and(DB::table('subscription_phases')->where('subscription_id', $this->subscription->id)->count())->toBe(1)
-        ->and(DB::table('subscription_schedules')->where('subscription_id', $this->subscription->id)->count())->toBe(0)
         ->and(DB::table('outbox_events')->where('name', 'subscription.changed')->count())
         ->toBe($changedEvents);
+
+    // A HATÁRRA ütemezve viszont megengedett: ott nincs mit arányosítani,
+    // mert a fázis ott nyílik, ahol a periódus. Ez az egyetlen út, amin egy
+    // használatalapú csomagra váltás ma végigmehet.
+    $scheduleId = $this->subscriptions->scheduleChange($this->subscription->id, $usage->id);
+
+    expect(DB::table('subscription_schedules')->where('id', $scheduleId)->exists())->toBeTrue();
 })->with([
     'metered — a használat a periódus végén derül ki' => [PricingModel::Metered, 50],
     'package — egységcsomagonkénti ár, nem havidíj' => [PricingModel::Package, 1_000],
@@ -1372,4 +1377,84 @@ it('az ütemezett fázis prorates jelzése a határ pillanatából dől el', fun
         ->first();
 
     expect((bool) $phase->prorates)->toBeFalse();
+});
+
+it('használatalapú csomagRÓL sem arányosít, és a váltás nem történik meg', function () {
+    // A kapu csak a CÉL csomag árát kérdezte. A jóváírás viszont a MEGELŐZŐ
+    // fázis árából jön: egy metered csomagról flatre váltásnál a `/change`
+    // végigírta a váltást — plan, item, fázis, outbox esemény —, és csak
+    // utána, a visszaolvasásban utasított el 422-vel. Egy elutasított kérés,
+    // ami megtörtént; és a rögzített fázispár utána örökre árazhatatlan,
+    // tehát az M1.4 azt a periódust soha nem tudta volna kiszámlázni.
+    $planId = DB::table('plan_versions')->where('id', $this->pro)->value('plan_id');
+
+    $metered = $this->catalogue->draftVersion($planId);
+    $this->catalogue->addPrice(
+        $metered->id,
+        $this->huf,
+        'month',
+        PricingModel::Metered,
+        Money::of(50, $this->huf),
+        PriceDefinition::metered(Money::of(50, $this->huf), 'api_calls'),
+    );
+    $this->catalogue->publish($metered->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Használatalapú Kft.')->id;
+    $subscription = $this->subscriptions->create($customerId, $metered->id, 'HUF');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    $changedEvents = DB::table('outbox_events')->where('name', 'subscription.changed')->count();
+
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    expect(fn () => $this->planner->preview($subscription->id, $this->business))
+        ->toThrow(NotProratableByDay::class)
+        ->and(fn () => $this->subscriptions->changeNow($subscription->id, $this->business, 'flatre'))
+        ->toThrow(NotProratableByDay::class);
+
+    // Semmi nem történt meg.
+    expect($this->subscriptions->find($subscription->id)->planVersionId)->toBe($metered->id)
+        ->and(DB::table('subscription_phases')->where('subscription_id', $subscription->id)->count())->toBe(1)
+        ->and((string) DB::table('subscription_items')
+            ->where('subscription_id', $subscription->id)
+            ->value('price_id'))
+        ->toBe((string) DB::table('prices')->where('plan_version_id', $metered->id)->value('id'))
+        ->and(DB::table('outbox_events')->where('name', 'subscription.changed')->count())
+        ->toBe($changedEvents);
+
+    // A határra ütemezve viszont megy, és ott nem is kell arányosítani.
+    $this->subscriptions->scheduleChange($subscription->id, $this->business);
+
+    $boundary = $this->subscriptions->find($subscription->id)->currentPeriodEnd;
+    Carbon::setTestNow($boundary->copy()->addMinutes(5));
+    $this->subscriptions->advancePeriod($subscription->id);
+    $this->subscriptions->applyDueSchedules();
+
+    expect($this->subscriptions->find($subscription->id)->planVersionId)->toBe($this->business)
+        ->and($this->planner->forRecordedChange($subscription->id)->lines)->toBe([]);
+});
+
+it('az elutasított váltás nem zárja le a próbaidőt — a mennyiség és az árazás miatt sem', function () {
+    // A komment azt ígérte, hogy a próbaidő lezárása MINDEN elutasítás után
+    // fut — de az `assertQuantity()` és az `assertProratable()` alá került.
+    // Egy elutasított kérés így is lezárta a próbaidőt, újrahorgonyzott,
+    // eseményt írt és outboxra tett. A pénz nem romlott el tőle, de az
+    // ígéret nem volt igaz.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Elutasított próbás Kft.')->id;
+    $trial = $this->subscriptions->create($customerId, $this->pro, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow($this->subscriptions->find($trial->id)->trialEnd->copy()->addMinutes(30));
+
+    $events = DB::table('subscription_events')->where('subscription_id', $trial->id)->count();
+
+    expect(fn () => $this->subscriptions->changeNow($trial->id, $this->business, 'nulla férőhely', 0))
+        ->toThrow(InvalidArgumentException::class);
+
+    expect(DB::table('subscriptions')->where('id', $trial->id)->value('state'))
+        ->toBe(SubscriptionState::Trialing->value)
+        ->and(DB::table('subscription_events')->where('subscription_id', $trial->id)->count())->toBe($events);
 });

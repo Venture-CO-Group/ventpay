@@ -251,6 +251,29 @@ A szüneteltetés és a számlázható periódusok viszonya M1.4-es döntés, a 
 - [x] **a seprések tenant-izolációja mérve** (három packet óta hordozott tétel): az
       izolációt kizárólag az RLS tartja, és ez eddig állítás volt, nem mérés
 
+### Tizedik biztonsági kör (1 blokkoló + 4 SHOULD, mind javítva)
+
+- [x] **a kapu csak a CÉL csomag árát kérdezte, a régiét nem.** A jóváírás a megelőző
+      fázis árából jön: egy `metered` csomagról flatre váltásnál a `/change` végigírta a
+      váltást — plan, item, fázis, outbox esemény —, és csak utána, a visszaolvasásban
+      utasított el 422-vel. Elutasított kérés, ami megtörtént; és a rögzített fázispár
+      utána **örökre árazhatatlan**, tehát az M1.4 azt a periódust soha nem tudta volna
+      kiszámlázni. Mindkét oldal ellenőrizve, minden írás előtt
+- [x] **visszavont döntés:** a kilencedik körben az ütemezést is elutasítottam
+      használatalapú árra. Ez túl szigorú volt: a határra ütemezett váltás soha nem
+      arányosít (a fázis ott nyílik, ahol a periódus), tehát nincs mit kiszámolni — és ez
+      az egyetlen út, amin egy használatalapú csomagra váltás ma végigmehet
+- [x] ugyanezen az alapon a **határra ütemezett férőhely-váltás megengedett**, a félidei
+      nem — ez mostantól kimondott szabály, nem véletlen
+- [x] az elutasított váltás nem zárja le a próbaidőt: a mennyiség- és árazás-ellenőrzés a
+      próbaidő-felzárkóztatás ELÉ került
+- [x] a rögzítés utáni visszaolvasás hibája nem jöhet vissza 4xx-ként — az „elutasítottuk"
+      jelentést hordozna egy már megtörtént váltásra
+- [x] a preview duplikált őre **kikerült**: az `amountOf()` mindkét oldalt elkapja, és a
+      teljes blokk halott kód volt. Egy helyen élő kérdés jobb, mint két helyen
+- [x] a két ma elérhetetlen fázis-őr kommentje kimondja, hogy védekező redundancia — a
+      teszt nem tud rájuk harapni, és ezt jobb leírni, mint tesztet színlelni
+
 **Eldőlt kérdés:** a `past_due` **arányosít** — a bizonylat kiállt, csak nincs
 kifizetve; egy lemondott kártya nem jelentheti egyben azt is, hogy a vevő ingyen
 marad a drágább planen. Az `incomplete` **nem**: ott még nem érkezett pénz, amit

@@ -428,3 +428,29 @@ it('a seprések csak a saját tenant előfizetéseit mozdítják', function () {
         ->toBe(SubscriptionState::Trialing->value)
         ->and(DB::table('subscription_schedules')->where('id', $betaSchedule)->value('applied_at'))->toBeNull();
 });
+
+it('a határra ütemezett férőhely-váltás megengedett, a félidei nem', function () {
+    // A `changeNow()` és a `preview()` az azonos verzióra szóló váltást
+    // elutasítja, mert félidőben arányosítani kellene, és a férőhely-váltás
+    // arányosítása külön packet. A határon viszont nincs mit arányosítani:
+    // a következő periódus teljes áron, az új darabszámon számlázódik.
+    $scheduleId = $this->subscriptions->scheduleChange($this->subscription->id, $this->oldVersion, 5);
+
+    Carbon::setTestNow($this->subscriptions->find($this->subscription->id)->currentPeriodEnd->copy()->addMinutes(5));
+    $this->subscriptions->advancePeriod($this->subscription->id);
+
+    expect($this->subscriptions->applyDueSchedules())->toBe(1);
+
+    expect((int) DB::table('subscription_phases')
+        ->where('subscription_id', $this->subscription->id)
+        ->whereNull('ended_at')
+        ->value('quantity'))->toBe(5)
+        ->and((int) DB::table('subscription_items')
+            ->where('subscription_id', $this->subscription->id)
+            ->value('quantity'))->toBe(5)
+        ->and(DB::table('subscription_schedules')->where('id', $scheduleId)->value('applied_at'))->not->toBeNull();
+
+    // Félidőben viszont ugyanez elutasítva.
+    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->oldVersion, 'félidei bővítés', 9))
+        ->toThrow(InvalidArgumentException::class);
+});
