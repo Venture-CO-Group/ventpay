@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 **kész** → M1 indul (Track A)
-**Aktuális packet:** M1.4 — Számlázási futás (`feat/m1-billing-run`)
+**Aktuális packet:** M1.3 ✅ → M1.4 — Számlázási futás (`feat/m1-billing-run`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -297,6 +297,19 @@ A szüneteltetés és a számlázható periódusok viszonya M1.4-es döntés, a 
 - [x] a kontroller visszaesési ága és az `amount === null` ág **védekező redundanciának
       jelölve** — mérés szerint egyik sem érhető el ma, és jobb ezt leírni, mint tesztet
       színlelni rájuk
+
+### Tizenkettedik biztonsági kör — **blokkoló nincs**
+
+- [x] a `changeNow()` állapot-őrére is van teszt (a testvérének, az `applySchedule()`-nek
+      volt, neki nem — a tagot kivéve a teljes készlet zöld maradt)
+- [x] a preview és a `/change` az elutasítások **sorrendjében** is egyezik: használatalapú
+      áron álló előfizetés a saját verziójára ugyanazt a hibát kapja mindkét végponton.
+      Eddig a preview azt tanácsolta, „ütemezd a határra", a `/change` azt, „már ezen vagy"
+- [x] a kalkulátor felső korlátja (periódus vége utáni váltási időpont) unit teszttel
+
+A reviewer a saját első mérését is visszavonta: elavult másolaton futtatta a mutánsokat,
+és a friss példányon más jött ki. Ugyanaz a tanulság, mint a tizenegyedik körben — a mérés
+érvényessége maga is bizonyítást kíván.
 
 **Eldőlt kérdés:** a `past_due` **arányosít** — a bizonylat kiállt, csak nincs
 kifizetve; egy lemondott kártya nem jelentheti egyben azt is, hogy a vevő ingyen

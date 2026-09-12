@@ -340,3 +340,21 @@ it('nem éjfélre igazított periódust is kezel', function () {
     expect($result->lines[0]->days)->toBe(16)
         ->and($result->net()->amountMinor)->toBe(0);
 });
+
+it('a periódus vége utáni váltási időpontot is elutasítja', function () {
+    // A felső korlát a kalkulátor publikus Domain-osztályán van, és a saját
+    // unit tesztje eddig csak az alsót mérte. Egy periódus vége utáni
+    // pillanatra arányosítani annyi, mint egy már lezárt hónapot újraosztani.
+    $period = new Period(
+        Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'),
+        Carbon::parse('2026-04-01T00:00:00', 'Europe/Budapest'),
+    );
+
+    expect(fn () => (new ProrationCalculator)->planChange(
+        $period,
+        Carbon::parse('2026-04-02T00:00:00', 'Europe/Budapest'),
+        bill_huf(31_000),
+        bill_huf(62_000),
+        'Europe/Budapest',
+    ))->toThrow(PeriodNotCurrent::class);
+});

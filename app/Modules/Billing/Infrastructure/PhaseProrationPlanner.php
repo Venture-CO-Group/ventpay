@@ -94,6 +94,23 @@ final class PhaseProrationPlanner implements ProrationPlanner
             );
         }
 
+        if ($subscription->planVersionId === $planVersionId) {
+            // The same refusal changeNow() gives, in the same words, and in
+            // the same order — asked after publication and before pricing,
+            // because a subscription already on a usage-priced plan asked
+            // about its own version otherwise got "this price cannot be
+            // split" here and "you are already on it" there. Both refuse, but
+            // the first tells a consumer to schedule the change at the
+            // boundary, which is not the advice it needs.
+            //
+            // Priced instead, a seat-only change came back with a real amount
+            // and then failed with a 400 when the customer accepted it —
+            // a number nobody can act on, which is the exact divergence this
+            // packet exists to close. Seat changes are their own packet
+            // (BACKLOG); until then neither endpoint pretends to do them.
+            throw new InvalidArgumentException('That subscription is already on this plan version.');
+        }
+
         // Both sides, the same as changeNow() asks before it writes.
         //
         // This was taken out once on the measurement that removing it failed
@@ -114,16 +131,6 @@ final class PhaseProrationPlanner implements ProrationPlanner
         }
 
         $this->assertQuantity($quantity);
-        if ($subscription->planVersionId === $planVersionId) {
-            // The same refusal changeNow() gives, in the same words. Priced
-            // instead, a seat-only change came back with a real amount on it
-            // and then failed with a 400 when the customer accepted it —
-            // a number nobody can act on, which is the exact divergence this
-            // packet exists to close. Seat changes are their own packet
-            // (BACKLOG); until then neither endpoint pretends to do them.
-            throw new InvalidArgumentException('That subscription is already on this plan version.');
-        }
-
         $phases = $this->phases($subscription);
         $last = $phases === [] ? null : $phases[count($phases) - 1];
 

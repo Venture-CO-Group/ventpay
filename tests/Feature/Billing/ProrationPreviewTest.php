@@ -14,6 +14,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Subscriptions\Domain\ConcurrentStateChange;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\ForbiddenTransition;
 use App\Modules\Subscriptions\Domain\Period;
@@ -1577,4 +1578,83 @@ it('az előfizetés születése előtti ablakot nem fogadja el záruló periódu
 
     // És a visszaolvasás az aktuális periódusról felel, nem a nem létezőről.
     expect($this->planner->forLastRecordedChange($trial->id)->lines)->toBe([]);
+});
+
+it('használatalapú áron álló előfizetés a saját verziójára ugyanazt a hibát kapja mindkét végponton', function () {
+    // A `preview()` az árazás-ellenőrzést a „már ezen a verzión van" elé
+    // tette, a `changeNow()` fordítva: a preview 422-t adott („ez az ár nem
+    // osztható fel, ütemezd a határra"), a `/change` 400-at („már ezen vagy").
+    // Mindkettő elutasít, de a preview rossz tanácsot ad — és ez az állapot
+    // valóságos, mert a határra ütemezett váltás használatalapú csomagra
+    // kifejezetten megengedett.
+    $planId = DB::table('plan_versions')->where('id', $this->pro)->value('plan_id');
+
+    $metered = $this->catalogue->draftVersion($planId);
+    $this->catalogue->addPrice(
+        $metered->id,
+        $this->huf,
+        'month',
+        PricingModel::Metered,
+        Money::of(50, $this->huf),
+        PriceDefinition::metered(Money::of(50, $this->huf), 'api_calls'),
+    );
+    $this->catalogue->publish($metered->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Használaton álló Kft.')->id;
+    $subscription = $this->subscriptions->create($customerId, $metered->id, 'HUF');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    $previewError = null;
+    $changeError = null;
+
+    try {
+        $this->planner->preview($subscription->id, $metered->id);
+    } catch (Throwable $e) {
+        $previewError = $e::class;
+    }
+
+    try {
+        $this->subscriptions->changeNow($subscription->id, $metered->id, 'ugyanaz');
+    } catch (Throwable $e) {
+        $changeError = $e::class;
+    }
+
+    expect($previewError)->not->toBeNull()
+        ->and($previewError)->toBe($changeError);
+});
+
+it('a döntés és az írás közé érkező lemondásra a saját váltás sem nyit fázist', function () {
+    // Az `applySchedule()` ugyanezt az őrt hordozza, és arra VAN teszt; a
+    // `changeNow()`-éra nem volt — az állapot-tagot a feltételes UPDATE-ből
+    // kivéve a teljes készlet zöld maradt. A két ág ugyanazt a veszélyt
+    // védi: a terminál-ellenőrzés a tranzakción kívül olvasott soron fut, és
+    // READ COMMITTED alatt egy azután commitolt lemondás láthatatlan.
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    $cancelled = false;
+
+    DB::beforeExecuting(function (string $query) use (&$cancelled): void {
+        if ($cancelled || ! str_contains($query, 'update "subscriptions" set "plan_version_id"')) {
+            return;
+        }
+
+        $cancelled = true;
+
+        DB::table('subscriptions')->where('id', $this->subscription->id)->update([
+            'state' => 'canceled',
+            'ended_at' => Carbon::now(),
+        ]);
+    });
+
+    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->business, 'váltás'))
+        ->toThrow(ConcurrentStateChange::class);
+
+    expect(DB::table('subscription_phases')
+        ->where('subscription_id', $this->subscription->id)
+        ->where('plan_version_id', $this->business)
+        ->count())->toBe(0);
 });
