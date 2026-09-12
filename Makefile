@@ -48,7 +48,7 @@ stan:
 # CREATEDB, and the application role deliberately has neither that nor
 # BYPASSRLS. A privilege is not worth a second of test time.
 test:
-	./vendor/bin/pest
+	./vendor/bin/pest --exclude-group=nightly
 
 secrets:
 	./scripts/secret-scan.sh
@@ -66,3 +66,6 @@ openapi:
 
 human:
 	@grep -n "⬜" HUMAN-QUEUE.md || echo "Nincs nyitott emberi kapu."
+
+nightly: ## a nightly mérések (tízezer előfizetés < 10 perc)
+	./vendor/bin/pest --group=nightly

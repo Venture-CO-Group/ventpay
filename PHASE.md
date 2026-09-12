@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 **kész** → M1 indul (Track A)
-**Aktuális packet:** M1.3 ✅ → M1.4 — Számlázási futás (`feat/m1-billing-run`)
+**Aktuális packet:** M1.4 — Számlázási futás (`feat/m1-billing-run`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,214 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M1.4 packet állapota
+
+Ág: `feat/m1-billing-run`
+
+- [x] `billing_documents`, `billing_document_lines`, `billing_runs`, `billing_run_items`,
+      mind RLS alatt, `(tenant_id, id)` összetett kulcsokkal a kereszthivatkozásokhoz
+- [x] **idempotencia:** `UNIQUE (subscription_id, period_start)` — a futás nap közben is
+      újraindítható
+- [x] a megszakított futás folytatható: saját `billing_run_items` naplója van, tehát a
+      folytatás azt olvassa, ami hátravan, nem kezdi újra
+- [x] a sorrend fordítottja annak, aminek látszik: előbb a bizonylat a **záruló**
+      periódusra, és csak utána a periódusgörgetés — fordítva a záruló periódus már nem
+      olvasható az előfizetésről
+- [x] az alapsor a periódus **eleji** fázis planjéé, az arányosítás igazítja hozzá — ez az
+      M1.3-ban tesztbe írt szerződés (31 000 − 16 000 + 32 000 = 47 000)
+- [x] **fagyasztás DB-triggerrel:** `open` bizonylat összegei és sorai nem módosíthatók,
+      csak a státusz mozdulhat tovább (paid / void / uncollectible)
+- [x] `void`: az eredeti sorai bitre ugyanazok, a ledger ellentételezését **esemény** kéri
+- [x] draftot nem lehet sztornózni — nincs mit ellentételezni
+- [x] a zár a Subscriptions kontraktusán át (`lockAndFind`), nem a Billingből nyersen
+- [x] **nightly mérés: tízezer előfizetés < 10 perc** (mért: a teljes teszt 74 mp,
+      fixture-építéssel együtt). A mérés valódi hibát talált: az elemek egyetlen
+      beszúrásban 70 000 paramétert kötöttek volna, ami átlépi a Postgres 65 535-ös
+      korlátját — a futás ~9 000 előfizetés fölött **el sem indult volna**
+- [x] a nightly teszt nem fut egyetlen óriás tranzakcióban, mert az nem azt mérné, amit az
+      éles futás csinál (a beágyazott tranzakciók mentőpontjai elfogyasztják a
+      subtransaction-slotokat)
+
+### Hetedik biztonsági kör — **blokkoló nincs**
+
+- [x] a periódus közben váltó **és** korán véget érő előfizetés hangos hibája tesztelve:
+      az őr nélkül 35 000 Ft-os bizonylat ment volna ki, benne 32 000 Ft terheléssel egy
+      le nem szolgált időszakra — némán
+- [x] a fagyasztás oszloplistája a periódusra, a felekre és a véglegesítés pillanatára is
+      tesztelve. A `period_start` a futás idempotencia-kulcsa: ha mozgatható, a
+      `(subscription_id, period_start)` egyediség többé nem véd
+- [x] a `billed_through` előre-mutató triggere tesztelve — a PHASE.md eddig állította,
+      teszt nélkül
+- [x] **a metszés élesben némán nulla sort törölt volna.** Mind a négy tábláján
+      `force row level security` van, tehát a policy a tulajdonosra is vonatkozik:
+      session-változó nélkül a predikátum NULL-lal hasonlít. Fejlesztésben ez csak azért
+      nem látszik, mert ott az owner superuser. A parancs mostantól **tenantonként állítja
+      a hatókört**, és a végén el is engedi — egy pool-olt kapcsolat, ami az előző tenant
+      azonosítóját viszi tovább, kereszt-tenant olvasás
+- [x] a futásnapló sorát egy második munkás nem írhatja felül befejezett állapot fölött
+- [x] a pontosan a fordulónapon induló szünet esete tesztelve — a #18 szabálya épp ott
+      kétértelmű
+
+**Amit mérni nem lehet, és ezért ki van mondva:** a trigger `tax_minor` záradéka
+önmagában elérhetetlen (az adó mozgása vagy a `total`-t is mozdítja, amit az őr fog, vagy
+a kényszert sérti), és a metszés hatóköre fejlesztésben azért nem mérhető, mert az owner
+superuser — a garanciát a kód szerkezete adja, az éles role-topológia pedig a
+HUMAN-QUEUE #11 alatt van.
+
+### Hatodik biztonsági kör (1 blokkoló + 3 SHOULD)
+
+- [x] **az előző körben hozzáadott megőrzési út véglegesített bizonylat mellett elhasalt** —
+      a `SET NULL` közönséges UPDATE, tehát a fagyasztó trigger a futáshivatkozás mozgását
+      is tiltotta. A tesztem pont azt az egy státuszt használta (`draft`), amire a szabály
+      nem vonatkozik. A nullázás megengedett, az **átirányítás** nem: „melyik futás
+      állította ki" üzemi metaadat, „egy másik" viszont már állítás a pénzről
+- [x] **az alapsor adópontja sehol nem volt állítva.** A tesztem 1-től indexelt egy
+      nulla-alapú gyűjteményen, tehát az alapsort kihagyta — és mivel a jóváírás adópontja
+      történetesen ugyanaz, a teszt igaznak olvasódott. A `tax_point_at` dönti el, melyik
+      adókulcs és árfolyam vonatkozik a sorra, és véglegesítéskor befagy
+- [x] a végállapotú frontier-továbbvitel és a kiválasztási predikátum is tesztelve — eddig
+      mindkettő törölhető volt zöld készlet mellett
+- [x] **a HUMAN-QUEUE #18 szövege még mindig nem azt írta le, amit a kód csinál.** A valódi
+      szabály: **a fordulónapi állapot dönt** — aki a periódus közben szüneteltet, de a
+      fordulónapon aktív, a teljes hónapot fizeti, a szüneteltetett napokkal együtt. Ez
+      most teszttel is rögzítve van, hogy a termékdöntés ne hamis premisszán szülessen
+
+### Ötödik biztonsági kör (1 blokkoló + 3 SHOULD)
+
+- [x] **a fordulónap UTÁN indított szünet a végig leszolgált hónapot némán eltüntette.**
+      Az ügyfél minden fordulónap után egy perccel szüneteltet, kettővel később visszatér:
+      három hónap megszakítás nélküli szolgáltatás, **nulla bizonylat, nulla forint**,
+      egyetlen hibás elem és egyetlen logsor sem — havonta ismételhetően, az ügyfél
+      kezében
+- [x] **a határvonal, amit elmulasztottam:** ha a szünet a periódus lezárulta UTÁN
+      kezdődik, abban a hónapban **nulla szüneteltetett nap** van — a teljes periódus
+      `active` alatt telt, és az adat, ami ezt eldönti, már ma is ott van az
+      eseménytörténetben. Ez nem termékkérdés, hanem hiba volt. A HUMAN-QUEUE #18 szövege
+      többet állított, mint ami igaz; a határvonal most ki van mondva benne
+- [x] a futás nem terminális, nem számlázható állapotnál megkérdezi, **mikor** lépett ki a
+      számlázható állapotból (`leftBillableStateAt()`) — ugyanaz a mechanizmus, amit a
+      `stateWhenEnded()` már használt
+- [x] **minden kihagyás megmondja, miért** (`billing_run_items.skip_reason`): egy elveszett
+      hónap eddig megkülönböztethetetlen volt attól, hogy „nem volt dolgom"
+- [x] a végállapotú, soha nem járó előfizetés frontiere is elmozdul — eddig minden órában
+      újra kiválasztódott, a tenant életének végéig
+- [x] az unique-ütközés `skipped` lesz, nem `done` bizonylat nélkül
+- [x] **a megőrzési szabálynak végrehajtója lett**: a `ventpay:prune-kernel` metszi a
+      lezárult futásokat, az elemek a kaszkádon mennek, a bizonylat marad — a futásra
+      mutató hivatkozása nullázódik. Enélkül a szabály ígéret volt törlési út nélkül, egy
+      `subscription_id`-vel kulcsozott soron
+
+### Negyedik biztonsági kör (1 blokkoló + 6 SHOULD)
+
+- [x] **a `resume()` a továbbgördítési döntést zár nélküli olvasásból hozta**, és a
+      feltételes UPDATE nem mondta újra: egy közben commitoló futás `billed_through`-ja
+      után a resume nem gördített, és az előfizetés ugyanúgy befagyott — csak
+      versenyhelyzetben. A döntés mostantól a zárolt újraolvasásból születik
+- [x] a periódus első pillanatában lemondó nem hagy örökre hibás futáselemet: nulla
+      szélességű ablakra a kényszer elutasít, és az elem minden órában újra elhasalt volna.
+      Nem szolgáltunk semmit — kihagyás a helyes válasz
+- [x] a `billed_through` mozgása bekerült a bizonylat auditsorába: enélkül egy később
+      sztornózott bizonylat után a „meddig van rendezve" nem rekonstruálható
+- [x] a `stateWhenEnded()` rendezése **védekező** — egy előfizetés nem tud kétszer véget
+      érni, tehát a mutáció nem harap. Kimondva, nem tesztet színlelve
+
+**Emberi kapuba emelve (#18):** a szüneteltetéssel végződő periódus ma kiszámlázhatatlanná
+válik — aki a hónap utolsó napján szüneteltet, ingyen kapja az egész hónapot, havonta
+ismételhetően. A kézenfekvő kódjavítás (ne horgonyozzunk újra) **túlkorrigál**: akkor a
+teljes periódus kiszámlázódna a szüneteltetett napokkal együtt, és utána minden
+végigszünetelt hónap is. A helyes válasz a ténylegesen leszolgált intervallumok ismerete,
+amit a fázisok nem tartanak nyilván — és előtte egy termékdöntés arról, hogy egy
+szüneteltetéssel végződő periódus díjköteles-e egyáltalán.
+
+### Harmadik biztonsági kör (2 blokkoló + 6 SHOULD, mind javítva)
+
+- [x] **ingyenes próbaidőt számláztunk ki.** Az előző kör javítása minden lemondott
+      előfizetést számlázhatónak mondott, függetlenül attól, milyen állapotban telt a
+      leszolgált ablak — a próbaidő alatt nemet mondó vevő 14 000 Ft-os bizonylatot kapott
+      egy ingyenes próbaidőről, és a mechanizmus a lemondási seprés, tehát tömegesen.
+      Alulszámlázásból túlszámlázás lett: **a vevő pénze ment rossz irányba**
+- [x] a kérdés nem az, hogy MOST mi az állapot, hanem hogy a leszolgált ablakot milyen
+      állapotban szolgáltuk le. A lezáró esemény maga rögzíti, honnan jött
+      (`stateWhenEnded()`) — pillanat-alapú rekonstrukció helyett, ami épp akkor
+      kétértelmű, amikor számít: szünetel és lemond egy órajelre
+- [x] `subscription_events.sequence` — uuid-vel rendezve a válasz véletlen volt; ugyanaz a
+      hiány, amit a fázisok és az auditnapló már megkapott
+- [x] **a futás után visszavont lemondás örökre befagyasztotta az előfizetést.** A
+      `billed_through` a periódus végén állt, a periódus nem gördült, és a kiválasztás
+      feltétele soha többé nem teljesült: jogosult, kiszolgáljuk, és soha nem számlázunk
+      neki. A `resume()` mostantól továbbgördíti a már kiszámlázott periódust — ez az az
+      út, ami nem a számlázáson keresztül megy
+- [x] a periódus első napján lemondó **egy napot** fizet, nem nullát (a nulla forintos
+      bizonylatra az M2 fizetési kísérletet indítana)
+- [x] a rövidített ablak is viszi a férőhelyeket (10 × 31 000 × 15/31 = 150 000)
+- [x] a sorfagyasztó trigger `for share`-rel olvas — enélkül `draft`-ot láthat, miközben a
+      `finalize()` épp `open`-t commitál, és az M3 adósora pont ezen az úton érkezik
+- [x] a `void()` is zár alatt olvas, mint a `finalize()`
+- [x] megőrzési szabály a futás naplójára (`retention.billing_run_log_days`)
+
+### Második biztonsági kör (3 blokkoló + 8 SHOULD, mind javítva)
+
+- [x] **minden lemondó vevő utolsó, már leszolgált hónapja elveszett.** A futás
+      hátralékos, tehát a záruló periódus valódi árbevétel — és mind a három lemondási
+      úton elveszett: a futás megírta a bizonylatot, majd a periódusgörgetés elutasított
+      egy olyan előfizetést, ami épp nem gördül, és a kész számlát visszavitte magával;
+      ha a seprés ment előbb, a kiválasztás az állapot alapján zárta ki, némán
+- [x] **a gyökér: két különböző tény volt egy.** A `billed_through` mondja meg, meddig
+      számláztunk; a periódus azt, mire jogosult a vevő. Amíg a görgetés volt az egyetlen
+      jelölés, egy véget érő előfizetést nem lehetett „kiszámlázottnak" jelölni
+- [x] az azonnal lemondó vevő a **leszolgált napokat** fizeti (31 000 × 15/31 = 15 000),
+      `Money::allocate`-tel, nem a teljes hónapot és nem nullát
+- [x] a futás nem gördíti el a periódust a lemondás alól — így a lemondási seprés a
+      határon még megtalálja
+- [x] **a `finalize()` a beolvasott összeget fagyasztotta és küldte ki.** Egy adósor — pont
+      az, amit az M3 a draftba ír — a beolvasás és az írás közé esve olyan bizonylatot
+      hagyott, ami 40 000-et fagyasztott be, miközben az M2 fizetési utasítása és az
+      auditsor 31 000-et mondott. Az esemény mostantól a **befagyasztás utáni** sorból
+      épül, amikor a trigger már semmit nem enged mozdulni
+- [x] **három pénzt számoló ág mutációja túlélte a készletet**, mind megkapta a maga,
+      összeggel mért tesztjét: az alapsor férőhelyszorzása (egy tízfős előfizetés
+      tizedáron számlázódott volna), a periódus-feltétel a létezés-ellenőrzésben (minden
+      előfizetés az ÉLETÉBEN egyetlen számlát kapott volna), és a nulla soros bizonylat
+      hangos hibája
+- [x] az arányosítási sor adópontja a kalkulátorból jön, nem újraszámolva — az M3 pont
+      ezt az oszlopot olvassa
+- [x] a `billed_through` csak előre mozdulhat, DB-triggerrel: visszafelé egy periódust
+      nyitna meg másodszori számlázásra
+
+### Első biztonsági kör (4 blokkoló + 13 SHOULD, mind javítva)
+
+- [x] **a véglegesített bizonylat törölhető volt** — a fagyasztó trigger csak UPDATE-re
+      védett, a törlési jog megvolt, és a sorok kaszkádon mentek volna vele. Egy `delete`
+      nyomtalanul eltüntetett volna egy kiállított pénzügyi bizonylatot. A jog elvéve,
+      ahogy a ledger és az auditnapló is kapja a megváltoztathatatlanságot
+- [x] **a futás a visszatekintő kérdést tette fel** (`hasDocumentForPeriod()`) a magáé
+      helyett (`isBillable()`). A kettő a `past_due`-n tér el: a márciusban elutasított
+      kártyájú vevő májusban kapott egy MÁSODIK bizonylatot, miközben a dunning még az
+      elsőt kergette. A mutáció **mindkét irányban** túlélte a készletet — tehát nem rossz
+      döntés született, hanem semmilyen
+- [x] **eldőlt:** az előfizetés akkor kap új periódust, ha az előzőt kiszámláztuk. A nem
+      számlázott állapotok periódusa **nem gördül** — különben ott maradna egy hónap, amit
+      soha senki nem számlázott ki, és utólag nem is tudna
+- [x] a `void()` a `paid` bizonylatot is elfogadta, és kiment az ellentételezési esemény
+      ténylegesen beszedett pénzre. Csak `open`-ből lehet sztornózni
+- [x] **a státuszgráf az adatbázisba került** — nyers UPDATE-tel eddig a `void → open`
+      vissza-sztornózás is átcsúszott
+- [x] a bizonylat kiállítása **auditsort hagy** (a platform blokkoló szabálya: minden
+      domain-írás auditba). A `billing_run_items` üzemi napló, nem audit
+- [x] `check (total = subtotal + discount + tax)` és `check (amount = unit × quantity)` —
+      az arányosítási sorok `quantity`-je ezért 1, az egységár a teljes összeg: az
+      arányosítás már fel van szorozva a férőhelyekkel, majd napokra vágva
+- [x] a sor pénzneme a bizonylatéhoz kötve, összetett idegen kulccsal
+- [x] a véglegesítés ellenőrzi, hogy a sorok kiadják-e a fejet — az utolsó pillanat, ahol
+      ez egy összeadás áráért megtehető, és még az írás előtt
+- [x] nulla soros bizonylat helyett hangos hiba: a 0 forintos dokumentumra az M2 fizetési
+      kísérletet indítana
+- [x] `Str::limit($e::class, 120)` — egy hosszabb osztálynév a hibakezelőből dobott volna,
+      megölve a futást, amit a `catch` épp megelőzni hivatott
+- [x] a zár garanciája a kibocsátott lekérdezésre állítva (valódi többfolyamatos versenyt
+      tesztben nem lehet futtatni; a `for update` eltávolítása eddig semmit nem tört el)
+- [x] a paraméterkorlát PR-on is őrizve: a nightly mérés megtalálta, de éjszaka
 
 ## M1.3 packet állapota
 

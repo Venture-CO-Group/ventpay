@@ -20,7 +20,7 @@
 | M1.1 | Katalógus | `feat/m1-catalog` | ✅ mergelve |
 | M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ✅ mergelve |
 | M1.3 | Arányosítás és preview | `feat/m1-proration` | ✅ mergelve (12 review-kör) |
-| M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ⬜ |
+| M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ✅ mergelve (7 review-kör) |
 
 ## M2 — Stripe (Track B)
 
@@ -148,3 +148,54 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
   M4-es packet; a `per_unit` viszont periodikus férőhelydíj, azt arányosítjuk. A
   **határra ütemezett** váltás mindkét irányban megengedett, mert ott nincs mit
   arányosítani — ez ma az egyetlen út egy használatalapú csomagra vagy arról elfelé.
+
+## M1.4-ből átvitt tételek
+
+- **A sztornózott periódus soha nem számlázható újra** — a `UNIQUE (subscription_id,
+  period_start)` és a `void` végállapota együtt. Jóváíró bizonylat még nincs; a döntést
+  az M2 (fizetés) előtt ki kell mondani.
+- **A `paid` és `uncollectible` átmenetekre nincs út** — a fizetés az M2, a leírás az M4
+  (dunning). A státuszgráf DB-ben kész, a hívók hiányoznak.
+- **A `BillingRun::execute()`-nak nincs hívója** — sem route, sem ütemezett parancs. Ez
+  tudatos: az ütemezés bekötése az M2-vel jár, amikor a futásnak fizetési kísérletet is
+  kell indítania. Addig a futás tesztből hívható, éles ütemezésből nem.
+- **Jogosultsági kapu a `finalize`/`void` hívásokon** — ma nincs rájuk publikus út, de az
+  M5 admin UI-ban kötelező kapu lesz.
+- **Az arányosítási sor férőhelyszáma** ma nem jelenik meg a soron (`quantity = 1`), mert
+  az összeg már fel van szorozva. Hogy egy fiskális bizonylaton hogyan kell ezt
+  megjeleníteni, a Számlázz.hu adapter formátumkérdése (M3).
+- **Megőrzés és törlés:** a `billing_documents.customer_id` `restrictOnDelete`, tehát amíg
+  bizonylat van, az ügyfél nem törölhető. Számviteli megőrzési alapon védhető, de a
+  törlési út anonimizálás, és ez sehol nincs leírva — ugyanaz a jogi kör, mint a
+  HUMAN-QUEUE #10 és #15.
+- **Több periódussal elmaradt előfizetés** futásonként egy periódust hoz be. Óránkénti
+  ütemezéssel ez rendben van, de ki kell mondani az M2 ütemezés-bekötésénél.
+- **A periódus közben szüneteltetett, majd a periódus vége ELŐTT visszatérő előfizetés a
+  teljes havi díjat fizeti** — a szünetelés napjait nem vonjuk le. A helyes válasz a
+  szünetelés-tudatos arányosítás; a `paused` állapot és a számlázható napok viszonya
+  külön packet.
+- **A periódus közben véget ért ÉS közben plan-t is váltó előfizetést a futás nem tudja
+  beárazni** — hangos hibát ad. A ciklikus díjat a leszolgált napokra kellene vágni ÉS a
+  váltást ezen a rövidített ablakon belül arányosítani, amit az arányosítás (egész
+  periódusokra épült) ma elutasítana.
+- **`claimRun()` másodperc-pontosságú**: 00:05:00 és 00:05:30 két külön futás. Ma nincs
+  hívó (az ütemezés bekötése az M2), de az „ugyanarra az órára két futás ugyanaz a futás"
+  csak akkor áll, ha a hívó órára csonkol — vagy a `claimRun` teszi.
+- **A kedvezménysor és a `subtotal` viszonya**: a `finalize()` invariánsa
+  `sum(lines) == subtotal_minor`, a spec 10.3 viszont a kedvezményt külön negatív SORNAK
+  írja, a fej meg külön `discount_minor` oszlopot visz. Az M3 előtt ki kell mondani, hogy
+  a kedvezménysor a subtotal része-e.
+- **A futás hibái némák**: `failed` elem, `failed_count` és egy `Log::warning`, de nincs
+  kapu. Kell egy „n. sikertelen kísérlet után emberi kapu" tétel, ahogy a
+  `subscription_schedules` megkapta.
+- **A `billing_runs` metszése bekötve** (`ventpay:prune-kernel`), de az ütemezéséről az M2
+  ütemezés-bekötésnél kell dönteni — ma a parancsot semmi nem hívja rendszeresen.
+- **A `paused` / `unpaid` alatt leszolgált napok árazása** a HUMAN-QUEUE #18-ba került:
+  termékdöntés kell hozzá, nem kódjavítás.
+- **A futás belépési pontja hiányzik, és ez tudatos.** Sem `Schedule`, sem console parancs
+  nem hívja a `BillingRun::execute()`-ot — ma csak tesztből fut. Aki beköti (M2), kötelezően
+  tenantonkénti `runFor` ciklusban tegye, ahogy a `routes/console.php` életciklus-seprése:
+  RLS alatt egy scope nélküli futás némán semmit nem csinál. Ugyanide tartozik a
+  `failed_count`-ra szóló riasztás — a „hangos hiba" ágak minden órában újra elbuknak, és
+  ma semmi nem öregíti ki őket. (A `ventpay:prune-kernel` **ütemezve van** a
+  `routes/console.php`-ban, naponta 03:20-kor — ezt korábban tévesen írtam ide.)

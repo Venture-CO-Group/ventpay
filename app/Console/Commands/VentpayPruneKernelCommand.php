@@ -12,15 +12,27 @@ use Illuminate\Support\Facades\Date;
 /**
  * Deletes the kernel's expired working data.
  *
- * idempotency_keys hold a stored response body, and outbox_events hold a
- * payload: both will contain customer data, so both need a retention period
+ * idempotency_keys hold a stored response body, outbox_events hold a payload,
+ * and the billing run's own log is keyed by subscription_id: all of them will
+ * contain or point at customer data, so all of them need a retention period
  * and a way to end it. Without one, "we keep it forever" is the policy by
- * default, which is not a policy anyone chose.
+ * default, which is not a policy anyone chose — and a retention rule in a
+ * config file with nothing that acts on it is the same policy wearing a
+ * better hat.
  *
  * It runs on the owner connection deliberately. Giving the application role
  * DELETE on these tables to enable a prune would also give it DELETE on the
  * request path, and an audit-adjacent record that the request path can remove
  * is not a record.
+ *
+ * And it scopes itself per tenant, which is not belt and braces. Every one of
+ * these tables has FORCE ROW LEVEL SECURITY, so the policy applies to the
+ * owner as well — without the session variable set the predicate compares
+ * against NULL and nothing matches. In development the owner happens to be a
+ * superuser and the policy is skipped, so the command appears to work; on a
+ * deployment where it is not, the same command would report "Deleted 0" and
+ * succeed, for ever. A retention rule that silently deletes nothing is the
+ * worst of the three possible outcomes, because it looks like the good one.
  */
 final class VentpayPruneKernelCommand extends Command
 {
@@ -30,7 +42,7 @@ final class VentpayPruneKernelCommand extends Command
         {--dry-run : Report what would be deleted and delete nothing}';
 
     /** @var string */
-    protected $description = 'Delete expired idempotency keys and delivered outbox events';
+    protected $description = 'Delete expired idempotency keys, delivered outbox events and old billing run logs';
 
     public function handle(DatabaseManager $database): int
     {
@@ -40,30 +52,63 @@ final class VentpayPruneKernelCommand extends Command
 
         $dryRun = (bool) $this->option('dry-run');
 
+        $variable = (string) Config::get('ventpay.tenancy.session_variable');
+        $tenants = $connection->table('tenants')->orderBy('id')->pluck('id');
+
         $keysBefore = Date::now()->subHours((int) Config::get('ventpay.retention.idempotency_grace_hours'));
         $eventsBefore = Date::now()->subDays((int) Config::get('ventpay.retention.outbox_days'));
+        $runsBefore = Date::now()->subDays((int) Config::get('ventpay.retention.billing_run_log_days'));
 
-        $keys = $connection->table('idempotency_keys')->where('expires_at', '<', $keysBefore);
-        // Delivered events only: an unpublished or dead-lettered event is
-        // unfinished business, and pruning it would lose it.
-        $events = $connection->table('outbox_events')
-            ->whereNotNull('published_at')
-            ->where('published_at', '<', $eventsBefore);
+        $deletedKeys = 0;
+        $deletedEvents = 0;
+        $deletedRuns = 0;
+        $wouldDelete = 0;
+
+        foreach ($tenants as $tenantId) {
+            // The policy reads this, and the owner is not exempt from it.
+            $connection->statement('select set_config(?, ?, false)', [$variable, (string) $tenantId]);
+
+            $keys = $connection->table('idempotency_keys')->where('expires_at', '<', $keysBefore);
+            // Delivered events only: an unpublished or dead-lettered event is
+            // unfinished business, and pruning it would lose it.
+            $events = $connection->table('outbox_events')
+                ->whereNotNull('published_at')
+                ->where('published_at', '<', $eventsBefore);
+
+            // Finished runs only, and the items go with them through the
+            // cascade. A run still in flight is not old, however long ago it
+            // started. Defensive rather than measured: a run that started a
+            // year ago and never finished is a bug somewhere else, and this
+            // is here so the prune is not the thing that hides it.
+            $runs = $connection->table('billing_runs')
+                ->whereNotNull('finished_at')
+                ->where('finished_at', '<', $runsBefore);
+
+            if ($dryRun) {
+                $wouldDelete += $keys->count() + $events->count() + $runs->count();
+
+                continue;
+            }
+
+            $deletedKeys += $keys->delete();
+            $deletedEvents += $events->delete();
+            $deletedRuns += $runs->delete();
+        }
+
+        // Whatever happens, leave the connection unscoped: a pooled owner
+        // connection carrying the last tenant's id into the next command is a
+        // cross-tenant read waiting to happen.
+        $connection->statement('select set_config(?, ?, false)', [$variable, '']);
 
         if ($dryRun) {
-            $this->components->info(
-                $keys->count().' idempotency key(s) and '.$events->count()
-                .' delivered outbox event(s) would be deleted.'
-            );
+            $this->components->info("{$wouldDelete} expired row(s) would be deleted.");
 
             return self::SUCCESS;
         }
 
-        $deletedKeys = $keys->delete();
-        $deletedEvents = $events->delete();
-
         $this->components->info(
-            "Deleted {$deletedKeys} idempotency key(s) and {$deletedEvents} delivered outbox event(s)."
+            "Deleted {$deletedKeys} idempotency key(s), {$deletedEvents} delivered outbox event(s) "
+            ."and {$deletedRuns} finished billing run(s) across ".count($tenants).' tenant(s).'
         );
 
         return self::SUCCESS;

@@ -52,6 +52,10 @@ return [
             'subscription_schedules',
             'subscription_phases',
             'subscription_events',
+            'billing_runs',
+            'billing_documents',
+            'billing_document_lines',
+            'billing_run_items',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -165,6 +169,14 @@ return [
         'gateway_events_months' => 24,
         'webhook_log_days' => 90,
         'entitlement_snapshot_months' => 24,
+
+        // The billing run's own working log — which subscription it looked at
+        // in which hour. Operational, not fiscal: the documents it produced
+        // are kept for `fiscal_years`, and this says how they were produced.
+        // It grows by one row per subscription per hour, and it is keyed by
+        // subscription_id, so it is personal data with no reason to outlive
+        // the question "why did last quarter's run behave like that".
+        'billing_run_log_days' => env('VENTPAY_BILLING_RUN_LOG_RETENTION_DAYS', 180),
     ],
 
     'outbox' => [

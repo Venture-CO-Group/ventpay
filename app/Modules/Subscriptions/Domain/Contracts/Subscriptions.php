@@ -40,6 +40,20 @@ interface Subscriptions
     public function find(string $subscriptionId): SubscriptionRef;
 
     /**
+     * The same read, with the row held until the caller's transaction ends.
+     *
+     * The billing run needs this: two runs reading the same closing period
+     * would both roll it forward, and the period they skipped would never be
+     * invoiced. The lock lives here rather than in the caller because the
+     * table does — a module reaching across to lock another's rows is a
+     * boundary crossing that no import check would see.
+     *
+     * Only meaningful inside a transaction; outside one the lock is released
+     * immediately and this is just find().
+     */
+    public function lockAndFind(string $subscriptionId): SubscriptionRef;
+
+    /**
      * The phases that overlap a stretch of time, oldest first.
      *
      * Overlap, not "started within": a subscription that has been renewing for
@@ -61,6 +75,71 @@ interface Subscriptions
      * live through.
      */
     public function existedAt(string $subscriptionId, Carbon $moment): bool;
+
+    /**
+     * The subscriptions with a served period that has closed and has not been
+     * invoiced yet.
+     *
+     * "Closed" is the earlier of the period's end and the moment the
+     * subscription ended: a cancellation mid-period closes the served window
+     * there, and that window is real revenue. Reading `current_period_end`
+     * alone answered a different question — when entitlement runs out — and
+     * every cancelled customer's last month fell through the difference.
+     *
+     * Terminal subscriptions are included for the same reason. What keeps
+     * them from being selected for ever afterwards is `billed_through`, not
+     * their state.
+     *
+     * Selection only — whether a document is actually raised is decided per
+     * subscription, from the resolved view, because the stored row can be an
+     * hour behind on a trial. A broad select and a precise decision beat a
+     * clever query: the query runs once for a tenant, the decision runs once
+     * per customer's money.
+     *
+     * @return list<string>
+     */
+    public function dueForBilling(Carbon $moment): array;
+
+    /**
+     * Records that everything up to this moment has been invoiced.
+     *
+     * Separate from advancing the period, and deliberately allowed on a
+     * subscription that has ended: it does not grant anybody another period,
+     * it says the last one is settled. Only ever moves forward, which the
+     * database enforces — moving it back would re-open a period for a second
+     * invoice.
+     */
+    public function billedThrough(string $subscriptionId, Carbon $moment): void;
+
+    /**
+     * The state a subscription was in when it ended, or null if it has not.
+     *
+     * Read from the ending transition itself, which records what it came
+     * from — not reconstructed from timestamps, because several transitions
+     * in one request share a clock reading and "the state just before the
+     * end" is then ambiguous exactly when it matters: pausing and then
+     * cancelling in the same breath.
+     *
+     * The current state cannot answer it. A trial cancelled at its boundary
+     * and an active subscription cancelled at its boundary look identical
+     * afterwards, and one of them owes a month while the other owes nothing —
+     * and billing a free trial is money leaving the customer's pocket, which
+     * is the direction that gets noticed.
+     */
+    public function stateWhenEnded(string $subscriptionId): ?SubscriptionState;
+
+    /**
+     * When the subscription last stopped being billable, or null if it never
+     * has been.
+     *
+     * The billing run asks it to tell two situations apart that look
+     * identical from the current state: a subscription paused halfway through
+     * a month, and one paused a minute after that month closed. The second
+     * served the whole period under `active` and owes for it in full — and
+     * without this, pausing just after every renewal gave the customer month
+     * after month for nothing.
+     */
+    public function leftBillableStateAt(string $subscriptionId): ?Carbon;
 
     public function transition(string $subscriptionId, SubscriptionState $to, string $reason): SubscriptionRef;
 

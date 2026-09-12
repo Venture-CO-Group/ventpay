@@ -176,6 +176,84 @@ final class DatabaseSubscriptions implements Subscriptions
         return $this->toRef($this->row($subscriptionId));
     }
 
+    public function lockAndFind(string $subscriptionId): SubscriptionRef
+    {
+        $this->table('subscriptions')->where('id', $subscriptionId)->lockForUpdate()->first();
+
+        // Re-read through the ordinary path, so the caller gets the resolved
+        // view rather than the stored row — the lock is about holding it, not
+        // about what it says.
+        return $this->find($subscriptionId);
+    }
+
+    public function dueForBilling(Carbon $moment): array
+    {
+        // The end of the window actually served: a subscription that ended
+        // mid-period served up to that moment and no further.
+        $servedEnd = 'least(current_period_end, coalesce(ended_at, current_period_end))';
+
+        return $this->table('subscriptions')
+            ->whereRaw("{$servedEnd} <= ?", [$moment])
+            // Not yet invoiced that far. This, rather than the state, is what
+            // stops an ended subscription being selected for ever — and what
+            // lets it be selected at all, which is the whole of the last
+            // month's revenue for every customer who leaves.
+            ->whereRaw("(billed_through is null or billed_through < {$servedEnd})")
+            // A first payment that never arrived served nothing.
+            ->where('state', '!=', SubscriptionState::IncompleteExpired->value)
+            // Oldest first, so a run that is killed halfway has caught up the
+            // furthest-behind subscriptions rather than a random half.
+            ->orderByRaw($servedEnd)
+            ->orderBy('id')
+            ->pluck('id')
+            ->map(fn (mixed $id): string => (string) $id)
+            ->all();
+    }
+
+    public function stateWhenEnded(string $subscriptionId): ?SubscriptionState
+    {
+        $from = $this->table('subscription_events')
+            ->where('subscription_id', $subscriptionId)
+            ->whereIn('to_state', [
+                SubscriptionState::Canceled->value,
+                SubscriptionState::IncompleteExpired->value,
+            ])
+            // By the sequence, not the timestamp: a subscription can only end
+            // once, but a re-read has to be deterministic, and several events
+            // in one request share a clock reading.
+            ->orderByDesc('sequence')
+            ->value('from_state');
+
+        return $from === null ? null : SubscriptionState::from((string) $from);
+    }
+
+    public function leftBillableStateAt(string $subscriptionId): ?Carbon
+    {
+        $billable = array_values(array_filter(
+            SubscriptionState::cases(),
+            fn (SubscriptionState $state): bool => $state->isBillable(),
+        ));
+
+        $moment = $this->table('subscription_events')
+            ->where('subscription_id', $subscriptionId)
+            ->whereIn('from_state', array_map(fn (SubscriptionState $s): string => $s->value, $billable))
+            ->whereNotIn('to_state', array_map(fn (SubscriptionState $s): string => $s->value, $billable))
+            // By the sequence: several transitions in one request share a
+            // clock reading, and the latest one is the whole question.
+            ->orderByDesc('sequence')
+            ->value('occurred_at');
+
+        return $moment === null ? null : Carbon::parse((string) $moment);
+    }
+
+    public function billedThrough(string $subscriptionId, Carbon $moment): void
+    {
+        $this->table('subscriptions')->where('id', $subscriptionId)->update([
+            'billed_through' => $moment,
+            'updated_at' => Date::now(),
+        ]);
+    }
+
     public function existedAt(string $subscriptionId, Carbon $moment): bool
     {
         return $this->table('subscription_phases')
@@ -646,6 +724,26 @@ final class DatabaseSubscriptions implements Subscriptions
         }
 
         $this->database->connection()->transaction(function () use ($subscriptionId, $reason, $state): void {
+            // Re-read with the row held, and decide here. Computed from the
+            // unlocked read above, the answer was a snapshot: a billing run
+            // holding this row could commit `billed_through` in between, and
+            // the resume would then decline to roll a period that had just
+            // been settled — leaving the subscription entitled, served, and
+            // never billable again. The same silent, permanent freeze the
+            // unlocked version was written to fix, one race away.
+            $held = $this->table('subscriptions')->where('id', $subscriptionId)->lockForUpdate()->first();
+
+            // If the period it was ending in has already been invoiced, it has
+            // to move on: the billing run deliberately does not roll a
+            // subscription that is ending, so a cancellation withdrawn after
+            // the final invoice would otherwise sit at a boundary it never
+            // crosses. Rolling it is what the run would have done had the
+            // customer not been leaving.
+            $rollForward = $held !== null
+                && $held->billed_through !== null
+                && ! Carbon::parse((string) $held->billed_through)->lessThan(
+                    Carbon::parse((string) $held->current_period_end)
+                );
             // Conditional as well: resuming a subscription that was cancelled
             // outright in between would clear its cancellation date and leave
             // a terminal row with an ended_at and no reason for it.
@@ -661,6 +759,14 @@ final class DatabaseSubscriptions implements Subscriptions
 
             if ($resumed === 0) {
                 throw new ConcurrentStateChange($subscriptionId, $state);
+            }
+
+            if ($rollForward) {
+                // The same roll the run performs for a subscription that is
+                // continuing, done here because the run could not: it does not
+                // move a period out from under a cancellation, or the
+                // cancellation sweep would never find the boundary.
+                $this->advancePeriod($subscriptionId);
             }
 
             $this->recordEvent($subscriptionId, $state, $state, 'cancellation revoked: '.$reason);
@@ -775,6 +881,18 @@ final class DatabaseSubscriptions implements Subscriptions
         }
 
         $spent = Carbon::parse((string) $row->current_period_end)->lessThanOrEqualTo(Date::now());
+
+        // A period that ran out while the subscription was paused is left
+        // behind here, and that loses a month somebody may have served most
+        // of. Not re-anchoring is not the fix: the run would then bill the
+        // whole period, paused days and all, and every fully-paused month
+        // after it — over-billing to cure under-billing.
+        //
+        // Billing it correctly means knowing which parts of the period were
+        // actually served, which is an interval history the phases do not
+        // keep: they track plan changes, not pauses. That is a packet, and
+        // before it a business decision about whether a pause at the end of a
+        // served month is chargeable at all. HUMAN-QUEUE #18.
 
         if (! $coversTrial && ! $spent) {
             // Mid-cycle, and the cycle is still running: the customer comes
@@ -1700,6 +1818,7 @@ final class DatabaseSubscriptions implements Subscriptions
             trialEnd: $row->trial_end === null ? null : Carbon::parse((string) $row->trial_end),
             cancelAtPeriodEnd: (bool) $row->cancel_at_period_end,
             endedAt: $row->ended_at === null ? null : Carbon::parse((string) $row->ended_at),
+            billedThrough: $row->billed_through === null ? null : Carbon::parse((string) $row->billed_through),
         );
     }
 
