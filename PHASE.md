@@ -46,6 +46,40 @@
       éles futás csinál (a beágyazott tranzakciók mentőpontjai elfogyasztják a
       subtransaction-slotokat)
 
+### Első biztonsági kör (4 blokkoló + 13 SHOULD, mind javítva)
+
+- [x] **a véglegesített bizonylat törölhető volt** — a fagyasztó trigger csak UPDATE-re
+      védett, a törlési jog megvolt, és a sorok kaszkádon mentek volna vele. Egy `delete`
+      nyomtalanul eltüntetett volna egy kiállított pénzügyi bizonylatot. A jog elvéve,
+      ahogy a ledger és az auditnapló is kapja a megváltoztathatatlanságot
+- [x] **a futás a visszatekintő kérdést tette fel** (`hasDocumentForPeriod()`) a magáé
+      helyett (`isBillable()`). A kettő a `past_due`-n tér el: a márciusban elutasított
+      kártyájú vevő májusban kapott egy MÁSODIK bizonylatot, miközben a dunning még az
+      elsőt kergette. A mutáció **mindkét irányban** túlélte a készletet — tehát nem rossz
+      döntés született, hanem semmilyen
+- [x] **eldőlt:** az előfizetés akkor kap új periódust, ha az előzőt kiszámláztuk. A nem
+      számlázott állapotok periódusa **nem gördül** — különben ott maradna egy hónap, amit
+      soha senki nem számlázott ki, és utólag nem is tudna
+- [x] a `void()` a `paid` bizonylatot is elfogadta, és kiment az ellentételezési esemény
+      ténylegesen beszedett pénzre. Csak `open`-ből lehet sztornózni
+- [x] **a státuszgráf az adatbázisba került** — nyers UPDATE-tel eddig a `void → open`
+      vissza-sztornózás is átcsúszott
+- [x] a bizonylat kiállítása **auditsort hagy** (a platform blokkoló szabálya: minden
+      domain-írás auditba). A `billing_run_items` üzemi napló, nem audit
+- [x] `check (total = subtotal + discount + tax)` és `check (amount = unit × quantity)` —
+      az arányosítási sorok `quantity`-je ezért 1, az egységár a teljes összeg: az
+      arányosítás már fel van szorozva a férőhelyekkel, majd napokra vágva
+- [x] a sor pénzneme a bizonylatéhoz kötve, összetett idegen kulccsal
+- [x] a véglegesítés ellenőrzi, hogy a sorok kiadják-e a fejet — az utolsó pillanat, ahol
+      ez egy összeadás áráért megtehető, és még az írás előtt
+- [x] nulla soros bizonylat helyett hangos hiba: a 0 forintos dokumentumra az M2 fizetési
+      kísérletet indítana
+- [x] `Str::limit($e::class, 120)` — egy hosszabb osztálynév a hibakezelőből dobott volna,
+      megölve a futást, amit a `catch` épp megelőzni hivatott
+- [x] a zár garanciája a kibocsátott lekérdezésre állítva (valódi többfolyamatos versenyt
+      tesztben nem lehet futtatni; a `for update` eltávolítása eddig semmit nem tört el)
+- [x] a paraméterkorlát PR-on is őrizve: a nightly mérés megtalálta, de éjszaka
+
 ## M1.3 packet állapota
 
 Ág: `feat/m1-proration`

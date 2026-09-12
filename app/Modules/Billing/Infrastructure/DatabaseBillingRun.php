@@ -9,7 +9,9 @@ use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Documents\LineKind;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Money;
@@ -23,6 +25,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -59,6 +62,8 @@ final class DatabaseBillingRun implements BillingRun
         private readonly ProrationPlanner $proration,
         private readonly Currencies $currencies,
         private readonly Trace $trace,
+        private readonly AuditLog $audit,
+        private readonly CurrentActor $actors,
     ) {}
 
     public function execute(Carbon $scheduledFor): int
@@ -234,11 +239,25 @@ final class DatabaseBillingRun implements BillingRun
                 return false;
             }
 
-            if (! $subscription->state->hasDocumentForPeriod()) {
-                // A trial, a first payment still pending, a paused
-                // subscription: the period exists and nobody is billed for it.
+            if (! $subscription->state->isBillable()) {
+                // `isBillable()`, not `hasDocumentForPeriod()`. The two answer
+                // different questions and only one of them is this caller's:
+                // "should a document be raised for this period" against "was
+                // one raised for a period spent in this state", which is what
+                // proration asks looking backwards. They differ on `past_due`,
+                // and getting it wrong meant a customer whose card failed in
+                // March was handed a second invoice in May while dunning was
+                // still chasing the first.
+                //
+                // And the period does not roll either. A subscription gets its
+                // next period when the last one has been invoiced; rolling a
+                // past_due one forward would leave a month nobody ever billed
+                // and nobody could bill afterwards, because the run only ever
+                // looks at the period a subscription is in. A trial's period
+                // is moved by the trial ending, and a paused subscription's by
+                // its resuming — both of which are theirs to do, not this
+                // run's.
                 $this->markItem($runId, $subscriptionId, 'skipped');
-                $this->subscriptions->advancePeriod($subscriptionId);
 
                 return false;
             }
@@ -263,6 +282,17 @@ final class DatabaseBillingRun implements BillingRun
         $now = Date::now();
 
         $lines = $this->linesFor($subscription, $closing, $currency);
+
+        if ($lines === []) {
+            // No phase in the period, or a plan with no periodic amount. A
+            // zero-forint document would be raised, finalised and then handed
+            // to a payment attempt — better a failed item somebody can see
+            // than an invoice for nothing.
+            throw new RuntimeException(
+                "Subscription {$subscription->id} has nothing to bill for the period starting "
+                .$closing->start->toIso8601String().'.'
+            );
+        }
 
         $subtotal = array_reduce(
             $lines,
@@ -323,6 +353,28 @@ final class DatabaseBillingRun implements BillingRun
             ]);
         }
 
+        // Every domain write goes into the audit (venture-platform rules).
+        // A billing document coming into existence is the most domain-ish
+        // write in this packet, and `billing_run_items` is an operational log
+        // — it says what the run did, not what happened to a customer's money.
+        // One row per document a night is a cost worth paying for being able
+        // to answer "where did this amount come from" a year later.
+        $this->audit->record(
+            action: 'billing_document.raised',
+            resourceType: 'billing_document',
+            resourceId: $id,
+            actor: $this->actors->actor(),
+            changes: [
+                'subscription_id' => $subscription->id,
+                'billing_run_id' => $runId,
+                'period_start' => $closing->start->toIso8601String(),
+                'period_end' => $closing->end->toIso8601String(),
+                'total_minor' => $subtotal->amountMinor,
+                'currency' => $currency->code,
+                'line_count' => count($lines),
+            ],
+        );
+
         return $id;
     }
 
@@ -371,7 +423,15 @@ final class DatabaseBillingRun implements BillingRun
         foreach ($this->proration->forRecordedChange($subscription->id, $closing)->lines as $line) {
             $lines[] = [
                 'kind' => LineKind::fromProration($line->kind),
-                'quantity' => $line->quantity,
+                // One, and the unit is the whole amount. The proration is
+                // already multiplied by the seats and then cut to the days
+                // left, so there is no unit price left in it that times the
+                // seat count gives the amount — and a line claiming otherwise
+                // is one the invoicer would re-price by its own arithmetic.
+                // The seat count for the period lives on the phase, and how a
+                // fiscal document should present it is the invoicer's format
+                // question (BACKLOG).
+                'quantity' => 1,
                 'unit' => $line->amount,
                 'amount' => $line->amount,
                 'period_start' => $line->periodStart,
@@ -403,7 +463,11 @@ final class DatabaseBillingRun implements BillingRun
             ->update([
                 'status' => $status,
                 'billing_document_id' => $documentId,
-                'last_error' => $error,
+                // Truncated: a class name longer than the column would make
+                // the failure handler itself throw, outside the transaction —
+                // killing the whole run, which is the one thing the catch
+                // around it exists to prevent.
+                'last_error' => $error === null ? null : Str::limit($error, 120, ''),
                 'updated_at' => Date::now(),
             ]);
     }

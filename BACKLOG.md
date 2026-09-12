@@ -20,7 +20,7 @@
 | M1.1 | Katalógus | `feat/m1-catalog` | ✅ mergelve |
 | M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ✅ mergelve |
 | M1.3 | Arányosítás és preview | `feat/m1-proration` | ✅ mergelve (12 review-kör) |
-| M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | 🟡 PR |
+| M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | 🟡 PR (1. review-kör javítva) |
 
 ## M2 — Stripe (Track B)
 
@@ -148,3 +148,25 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
   M4-es packet; a `per_unit` viszont periodikus férőhelydíj, azt arányosítjuk. A
   **határra ütemezett** váltás mindkét irányban megengedett, mert ott nincs mit
   arányosítani — ez ma az egyetlen út egy használatalapú csomagra vagy arról elfelé.
+
+## M1.4-ből átvitt tételek
+
+- **A sztornózott periódus soha nem számlázható újra** — a `UNIQUE (subscription_id,
+  period_start)` és a `void` végállapota együtt. Jóváíró bizonylat még nincs; a döntést
+  az M2 (fizetés) előtt ki kell mondani.
+- **A `paid` és `uncollectible` átmenetekre nincs út** — a fizetés az M2, a leírás az M4
+  (dunning). A státuszgráf DB-ben kész, a hívók hiányoznak.
+- **A `BillingRun::execute()`-nak nincs hívója** — sem route, sem ütemezett parancs. Ez
+  tudatos: az ütemezés bekötése az M2-vel jár, amikor a futásnak fizetési kísérletet is
+  kell indítania. Addig a futás tesztből hívható, éles ütemezésből nem.
+- **Jogosultsági kapu a `finalize`/`void` hívásokon** — ma nincs rájuk publikus út, de az
+  M5 admin UI-ban kötelező kapu lesz.
+- **Az arányosítási sor férőhelyszáma** ma nem jelenik meg a soron (`quantity = 1`), mert
+  az összeg már fel van szorozva. Hogy egy fiskális bizonylaton hogyan kell ezt
+  megjeleníteni, a Számlázz.hu adapter formátumkérdése (M3).
+- **Megőrzés és törlés:** a `billing_documents.customer_id` `restrictOnDelete`, tehát amíg
+  bizonylat van, az ügyfél nem törölhető. Számviteli megőrzési alapon védhető, de a
+  törlési út anonimizálás, és ez sehol nincs leírva — ugyanaz a jogi kör, mint a
+  HUMAN-QUEUE #10 és #15.
+- **Több periódussal elmaradt előfizetés** futásonként egy periódust hoz be. Óránkénti
+  ütemezéssel ez rendben van, de ki kell mondani az M2 ütemezés-bekötésénél.

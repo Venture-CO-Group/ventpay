@@ -28,6 +28,30 @@ return new class extends Migration
             language plpgsql
             as $$
             begin
+                -- The status graph of specifikáció 10.2, in the one place
+                -- nothing can go round. Written as an allow-list: stated as
+                -- "not backwards" it would have to anticipate every status
+                -- anybody ever adds.
+                if new.status is distinct from old.status then
+                    if not (
+                        (old.status = 'draft' and new.status in ('open', 'void'))
+                        or (old.status = 'open' and new.status in ('paid', 'void', 'uncollectible'))
+                    ) then
+                        raise exception
+                            'A billing document cannot go from % to %.', old.status, new.status
+                            using errcode = 'restrict_violation';
+                    end if;
+                end if;
+
+                -- A voided document stays voided, and a document that was
+                -- never voided cannot acquire a moment of it. Un-voiding is
+                -- how a reversal already sent to the ledger gets forgotten.
+                if new.voided_at is distinct from old.voided_at and old.voided_at is not null then
+                    raise exception
+                        'Billing document % has already been voided.', old.id
+                        using errcode = 'restrict_violation';
+                end if;
+
                 if old.status = 'draft' then
                     return new;
                 end if;
@@ -44,6 +68,8 @@ return new class extends Migration
                     or new.subscription_id is distinct from old.subscription_id
                     or new.customer_id is distinct from old.customer_id
                     or new.finalized_at is distinct from old.finalized_at
+                    or new.billing_run_id is distinct from old.billing_run_id
+                    or new.voids_document_id is distinct from old.voids_document_id
                 then
                     raise exception
                         'Billing document % is %, so its amounts are frozen.', old.id, old.status

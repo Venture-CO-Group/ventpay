@@ -52,6 +52,25 @@ final class DatabaseBillingDocuments implements BillingDocuments
             throw new InvalidArgumentException("Billing document {$documentId} is already {$status->value}.");
         }
 
+        $lineTotal = (int) $this->database->connection()
+            ->table('billing_document_lines')
+            ->where('billing_document_id', $documentId)
+            ->sum('amount_minor');
+
+        if ($lineTotal !== (int) $row->subtotal_minor) {
+            // The freeze closes in whatever the head says, and the head is
+            // written once by the run while the lines are written after it.
+            // This is the last moment the two can be held to each other for
+            // the cost of one sum — and it is before the write, where a
+            // refusal still means nothing happened.
+            throw new InvalidArgumentException(sprintf(
+                'Billing document %s says %d but its lines add up to %d.',
+                $documentId,
+                (int) $row->subtotal_minor,
+                $lineTotal,
+            ));
+        }
+
         $now = Date::now();
 
         $this->database->connection()->transaction(function () use ($documentId, $row, $now): void {
@@ -100,17 +119,22 @@ final class DatabaseBillingDocuments implements BillingDocuments
         $row = $this->row($documentId);
         $status = DocumentStatus::from((string) $row->status);
 
-        if ($status === DocumentStatus::Draft) {
-            // Nothing has been issued, so there is nothing to reverse. A draft
-            // that should not exist is a run that should be fixed, not a void
-            // that leaves a permanent record of an issue that never happened.
+        if ($status !== DocumentStatus::Open) {
+            // Only an issued document can be voided, and only once.
+            //
+            // A draft has nothing to reverse: nothing was issued, and a
+            // permanent record of a reversal that never happened is worse
+            // than a run somebody fixes. A paid one has money behind it and is
+            // a refund, not a void — voiding it sent the ledger a reversal for
+            // cash that had actually been collected. An uncollectible one has
+            // already been written off, and an already-void one would ask the
+            // ledger twice.
+            //
+            // Specifikáció 10.2's diagram has one edge into void from a live
+            // document, and this is it.
             throw new InvalidArgumentException(
-                "Billing document {$documentId} is still a draft, so there is nothing to void."
+                "Billing document {$documentId} is {$status->value}, and only an open document can be voided."
             );
-        }
-
-        if ($status === DocumentStatus::Void) {
-            throw new InvalidArgumentException("Billing document {$documentId} is already void.");
         }
 
         if (trim($reason) === '') {

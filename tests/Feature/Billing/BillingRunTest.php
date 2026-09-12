@@ -332,3 +332,302 @@ it('a bizonylat és a görgetés közt kilőtt futás folytatásakor kihagy, nem
             Carbon::parse('2026-04-01T00:00:00', 'Europe/Budapest')
         ))->toBeTrue();
 });
+
+it('minden előfizetés-állapotra kimondott, összeggel mért számlázási döntés van', function (
+    array $path,
+    int $expectedDocuments,
+    int $expectedTotal,
+) {
+    // A futás korábban a visszatekintő kérdést tette fel
+    // (`hasDocumentForPeriod()`) a magáé helyett (`isBillable()`). A kettő a
+    // `past_due`-n tér el: a márciusban elutasított kártyájú vevő májusban
+    // kapott egy MÁSODIK bizonylatot, miközben a dunning még az elsőt
+    // kergette. A mutáció mindkét irányban túlélte a készletet — tehát nem
+    // rossz döntés született, hanem semmilyen.
+    foreach ($path as $state) {
+        $this->subscriptions->transition($this->subscription->id, $state, 'teszt');
+    }
+
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe($expectedDocuments);
+
+    $documents = DB::table('billing_documents')->where('subscription_id', $this->subscription->id);
+
+    expect($documents->count())->toBe($expectedDocuments)
+        ->and((int) $documents->sum('total_minor'))->toBe($expectedTotal);
+})->with([
+    'active — számlázunk' => [[], 1, 31_000],
+    'past_due — a meglévőt kergetjük, nem adunk másikat' => [[SubscriptionState::PastDue], 0, 0],
+    'unpaid — a dunning kimerült' => [[SubscriptionState::PastDue, SubscriptionState::Unpaid], 0, 0],
+    'paused — épp azért szünetel' => [[SubscriptionState::Paused], 0, 0],
+]);
+
+it('a nem számlázott előfizetés periódusa nem gördül tovább', function () {
+    // Az előfizetés akkor kap új periódust, ha az előzőt kiszámláztuk. Egy
+    // past_due előfizetést továbbgörgetve ott maradna egy hónap, amit soha
+    // senki nem számlázott ki — és utólag nem is tudna, mert a futás mindig
+    // csak azt a periódust nézi, amiben az előfizetés éppen van.
+    $before = $this->subscriptions->find($this->subscription->id);
+
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::PastDue, 'kártya elutasítva');
+
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(0);
+
+    $after = $this->subscriptions->find($this->subscription->id);
+
+    expect($after->currentPeriodStart->equalTo($before->currentPeriodStart))->toBeTrue()
+        ->and($after->currentPeriodEnd->equalTo($before->currentPeriodEnd))->toBeTrue();
+
+    // És amint kifizeti, a periódus kiszámlázódik — nem veszett el.
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'fizetés beérkezett');
+
+    expect(sweep_at('2026-04-01T02:05:00'))->toBe(1)
+        ->and((int) DB::table('billing_documents')
+            ->where('subscription_id', $this->subscription->id)
+            ->sum('total_minor'))->toBe(31_000);
+});
+
+it('a véglegesített bizonylatot nem lehet törölni — a jog sincs meg hozzá', function () {
+    // A fagyasztó trigger UPDATE-re véd. Törlésre nem — és a soroké kaszkád,
+    // tehát egy `delete` nyomtalanul eltüntetett volna egy kiállított
+    // pénzügyi bizonylatot. A ledger, az auditnapló és az előfizetés-események
+    // mind ugyanígy, a jog hiányával kapják a megváltoztathatatlanságot.
+    foreach (['billing_documents', 'billing_document_lines'] as $table) {
+        $granted = DB::selectOne(
+            'select has_table_privilege(current_user, ?, ?) as granted',
+            [$table, 'delete']
+        );
+
+        expect($granted->granted)->toBeFalse("{$table}: van törlési jog");
+    }
+
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->first();
+    $this->documents->finalize($document->id);
+
+    DB::statement('savepoint before_delete');
+
+    expect(fn () => DB::table('billing_documents')->where('id', $document->id)->delete())
+        ->toThrow(QueryException::class);
+
+    DB::statement('rollback to savepoint before_delete');
+
+    expect(DB::table('billing_documents')->where('id', $document->id)->exists())->toBeTrue()
+        ->and(DB::table('billing_document_lines')->where('billing_document_id', $document->id)->count())->toBe(1);
+});
+
+it('a státuszgráfot az adatbázis őrzi, nem csak a szolgáltatás', function (
+    string $from,
+    string $to,
+    bool $allowed,
+) {
+    // A `void()` a `paid` bizonylatot is elfogadta, és kiment az
+    // ellentételezési esemény ténylegesen beszedett pénzre. A DB-ben
+    // ugyanakkor semmi nem zárta le a gráfot: nyers UPDATE-tel a `void → open`
+    // vissza-sztornózás is átcsúszott.
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->first();
+
+    if ($from !== 'draft') {
+        $this->documents->finalize($document->id);
+    }
+
+    if ($from !== 'draft' && $from !== 'open') {
+        DB::table('billing_documents')->where('id', $document->id)->update([
+            'status' => $from,
+            'voided_at' => $from === 'void' ? Carbon::now() : null,
+        ]);
+    }
+
+    DB::statement('savepoint before_move');
+
+    // A `finalized_at`-et is állítjuk, mert a
+    // `billing_documents_finalized_consistently` kényszer előbb fogna, mint a
+    // trigger — és akkor nem azt mérnénk, amit hiszünk.
+    $move = fn () => DB::table('billing_documents')->where('id', $document->id)->update([
+        'status' => $to,
+        'finalized_at' => $to === 'draft' ? null : Carbon::now(),
+        'voided_at' => $to === 'void' ? Carbon::now() : null,
+    ]);
+
+    if ($allowed) {
+        $move();
+        expect(DB::table('billing_documents')->where('id', $document->id)->value('status'))->toBe($to);
+    } else {
+        expect($move)->toThrow(QueryException::class);
+    }
+
+    DB::statement('rollback to savepoint before_move');
+})->with([
+    'draft → open' => ['draft', 'open', true],
+    'draft → paid — kihagyja a kiállítást' => ['draft', 'paid', false],
+    'open → paid' => ['open', 'paid', true],
+    'open → uncollectible' => ['open', 'uncollectible', true],
+    'paid → void — az beszedett pénz, az visszatérítés' => ['paid', 'void', false],
+    'void → open — vissza-sztornózás' => ['void', 'open', false],
+]);
+
+it('kiállított bizonylatot csak nyitott állapotból lehet sztornózni', function () {
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->first();
+    $this->documents->finalize($document->id);
+
+    DB::table('billing_documents')->where('id', $document->id)->update(['status' => 'paid']);
+
+    expect(fn () => $this->documents->void($document->id, 'mégsem'))
+        ->toThrow(InvalidArgumentException::class);
+
+    expect(DB::table('outbox_events')->where('name', 'billing_document.voided')->count())->toBe(0);
+});
+
+it('a bizonylat kiállítása auditsort hagy, az összeggel együtt', function () {
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->first();
+
+    $audit = DB::table('audit_logs')
+        ->where('action', 'billing_document.raised')
+        ->where('resource_id', $document->id)
+        ->first();
+
+    expect($audit)->not->toBeNull()
+        ->and($audit->changes)->toContain('31000')
+        ->and($audit->changes)->toContain('HUF');
+});
+
+it('a véglegesítés elutasítja azt a bizonylatot, aminek a sorai nem adják ki a fejét', function () {
+    // A fagyasztás azt zárja be, amit a FEJ állít — a sorok külön íródnak. Ez
+    // az utolsó pillanat, amikor a kettő egy összeadás áráért egymáshoz
+    // köthető, és az elutasítás itt még azt jelenti, hogy semmi nem történt.
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->first();
+
+    // Egy sor eltűnik a draftból — amit a draft állapot megenged.
+    DB::table('billing_document_lines')->where('billing_document_id', $document->id)->update([
+        'unit_amount_minor' => 1,
+        'amount_minor' => 1,
+    ]);
+
+    expect(fn () => $this->documents->finalize($document->id))
+        ->toThrow(InvalidArgumentException::class);
+
+    expect(DB::table('billing_documents')->where('id', $document->id)->value('status'))->toBe('draft')
+        ->and(DB::table('billing_documents')->where('id', $document->id)->value('finalized_at'))->toBeNull();
+});
+
+it('a véglegesítés feltételes: közben megsztornózott bizonylatot nem nyit ki', function () {
+    // A `where status = 'draft'` a döntés és az írás közé érkező sztornóra
+    // való: nélküle a véglegesítés felülírná, és egy sztornózott bizonylat
+    // visszatérne fizetendőnek.
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->first();
+
+    $voided = false;
+
+    DB::beforeExecuting(function (string $query) use (&$voided, $document): void {
+        if ($voided || ! str_contains($query, 'update "billing_documents" set "status" = ?, "finalized_at"')) {
+            return;
+        }
+
+        $voided = true;
+
+        DB::table('billing_documents')->where('id', $document->id)->update([
+            'status' => 'void',
+            'voided_at' => Carbon::now(),
+        ]);
+    });
+
+    expect(fn () => $this->documents->finalize($document->id))
+        ->toThrow(InvalidArgumentException::class);
+
+    // A bizonylat NEM nyílt ki. A beékelt sztornó maga is visszagördül a
+    // tranzakcióval — ezért marad `draft` —, de épp ez a lényeg: a feltételes
+    // UPDATE nélkül a véglegesítés felülírta volna, és minden más írása
+    // (auditsor, outbox esemény) meg is maradt volna.
+    expect(DB::table('billing_documents')->where('id', $document->id)->value('status'))->toBe('draft')
+        ->and(DB::table('billing_documents')->where('id', $document->id)->value('finalized_at'))->toBeNull()
+        ->and(DB::table('outbox_events')->where('name', 'billing_document.finalized')->count())->toBe(0);
+});
+
+it('a zár a lekérdezésben is ott van — a futás központi versenyvédelme', function () {
+    // Valódi többfolyamatos versenyt egy tesztben nem lehet futtatni, tehát a
+    // garanciát magára a kibocsátott lekérdezésre állítjuk. A `for update`
+    // eltávolítása eddig egyetlen tesztet sem tört el, pedig ez az, ami miatt
+    // két futás nem gördíti át ugyanazt a periódust.
+    $statements = [];
+
+    DB::listen(function ($query) use (&$statements): void {
+        if (str_contains($query->sql, 'from "subscriptions"')) {
+            $statements[] = $query->sql;
+        }
+    });
+
+    $this->subscriptions->lockAndFind($this->subscription->id);
+
+    expect(collect($statements)->contains(fn (string $sql): bool => str_contains($sql, 'for update')))
+        ->toBeTrue();
+});
+
+it('a sor összege az egységár és a darabszám szorzata — a DB is ezt mondja', function () {
+    // A számlázó az egységárat szorozza a darabszámmal. Egy sor, aminek az
+    // összege nem ez a szorzat, olyan sor, amit valaki más aritmetikája
+    // újraáraz — és az arányosítási sorok pont ilyenek voltak: a darabszámmal
+    // már felszorzott, majd napokra vágott összeg mellett a `quantity` a
+    // férőhelyszámot mondta.
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->first();
+
+    DB::statement('savepoint before_bad_line');
+
+    expect(fn () => DB::table('billing_document_lines')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'billing_document_id' => $document->id,
+        'line_number' => 99,
+        'kind' => 'one_time',
+        'quantity' => 5,
+        'unit_amount_minor' => 1_000,
+        // Ötezernek kellene lennie.
+        'amount_minor' => 1_000,
+        'currency' => 'HUF',
+        'period_start' => $document->period_start,
+        'period_end' => $document->period_end,
+        'tax_point_at' => $document->period_start,
+        'created_at' => Carbon::now(),
+        'updated_at' => Carbon::now(),
+    ]))->toThrow(QueryException::class);
+
+    DB::statement('rollback to savepoint before_bad_line');
+
+    // És a bizonylat feje is: total = subtotal + discount + tax.
+    expect(fn () => DB::table('billing_documents')->where('id', $document->id)->update([
+        'subtotal_minor' => 10_000,
+    ]))->toThrow(QueryException::class);
+
+    DB::statement('rollback to savepoint before_bad_line');
+
+    // A sor pénzneme a bizonylaté, és ezt is a DB tartja.
+    expect(fn () => DB::table('billing_document_lines')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'billing_document_id' => $document->id,
+        'line_number' => 98,
+        'kind' => 'one_time',
+        'quantity' => 1,
+        'unit_amount_minor' => 1_000,
+        'amount_minor' => 1_000,
+        'currency' => 'EUR',
+        'period_start' => $document->period_start,
+        'period_end' => $document->period_end,
+        'tax_point_at' => $document->period_start,
+        'created_at' => Carbon::now(),
+        'updated_at' => Carbon::now(),
+    ]))->toThrow(QueryException::class);
+
+    DB::statement('rollback to savepoint before_bad_line');
+});

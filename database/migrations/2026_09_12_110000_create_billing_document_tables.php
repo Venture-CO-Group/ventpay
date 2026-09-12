@@ -100,12 +100,21 @@ return new class extends Migration
              check (status in ('.$this->values(['draft', 'open', 'paid', 'void', 'uncollectible']).'))'
         );
 
-        // A document that says it is finalised has to carry the moment, and
-        // one that does not must not. The amounts freeze at that moment
-        // (specifikáció 10.2), so "when" is not decoration.
+        // A document that says it is finalised has to carry the moment, and a
+        // draft must not. The amounts freeze at that moment (specifikáció
+        // 10.2), so "when" is not decoration.
+        //
+        // `void` is deliberately outside both halves: the diagram in 10.2 has
+        // an edge from draft to void as well as from open, so a voided
+        // document may or may not have been finalised first, and which one it
+        // was is exactly what `finalized_at` records.
         DB::statement(
             "alter table billing_documents add constraint billing_documents_finalized_consistently
-             check ((status = 'draft') = (finalized_at is null))"
+             check (
+                 (status = 'draft' and finalized_at is null)
+                 or status = 'void'
+                 or (status in ('open', 'paid', 'uncollectible') and finalized_at is not null)
+             )"
         );
 
         DB::statement(
@@ -121,6 +130,14 @@ return new class extends Migration
         DB::statement(
             'alter table billing_documents add constraint billing_documents_discount_not_positive
              check (discount_minor <= 0)'
+        );
+
+        // The head has to add up. M3 writes tax into a draft, and without this
+        // nothing makes the total follow it — and the finalising freeze would
+        // then close a wrong number in for good.
+        DB::statement(
+            'alter table billing_documents add constraint billing_documents_total_adds_up
+             check (total_minor = subtotal_minor + discount_minor + tax_minor)'
         );
 
         DB::statement(
@@ -147,7 +164,12 @@ return new class extends Migration
              foreign key (tenant_id, voids_document_id) references billing_documents (tenant_id, id)'
         );
 
-        TenantPolicy::apply('billing_documents');
+        // No delete. The freeze trigger covers UPDATE, and without this a
+        // finalised financial document could simply be removed — taking its
+        // lines with it through the cascade, leaving nothing at all. The
+        // ledger, the audit log and the subscription events all get their
+        // immutability the same way: by not holding the privilege.
+        TenantPolicy::apply('billing_documents', ['select', 'insert', 'update']);
 
         Schema::create('billing_document_lines', function (Blueprint $table): void {
             $table->uuid('id')->primary();
@@ -192,13 +214,36 @@ return new class extends Migration
              check (quantity >= 1)'
         );
 
+        // A line has to add up too. The invoicer multiplies the unit price by
+        // the quantity, so a line whose amount is not that product is a line
+        // that will be re-priced by somebody else's arithmetic.
+        DB::statement(
+            'alter table billing_document_lines add constraint billing_document_lines_amount_adds_up
+             check (amount_minor = unit_amount_minor * quantity)'
+        );
+
+        // And in the document's currency. Money::plus() refuses to mix them in
+        // PHP; this is the same refusal for everything that is not PHP.
+        DB::statement(
+            'alter table billing_documents add constraint billing_documents_id_currency_unique
+             unique (id, currency)'
+        );
+
+        DB::statement(
+            'alter table billing_document_lines add constraint billing_document_lines_same_currency
+             foreign key (billing_document_id, currency) references billing_documents (id, currency)'
+        );
+
         DB::statement(
             'alter table billing_document_lines add constraint billing_document_lines_document_same_tenant
              foreign key (tenant_id, billing_document_id) references billing_documents (tenant_id, id)
              on delete cascade'
         );
 
-        TenantPolicy::apply('billing_document_lines');
+        // Nor here. A line of a finalised document is refused by the trigger;
+        // a line of a draft has no reason to be deleted either, because a
+        // draft is written once by the run that raises it.
+        TenantPolicy::apply('billing_document_lines', ['select', 'insert', 'update']);
 
         Schema::create('billing_run_items', function (Blueprint $table): void {
             $table->uuid('id')->primary();
