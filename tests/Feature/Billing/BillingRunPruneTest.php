@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingRun;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
@@ -12,6 +13,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Tests\Concerns\RebuildsSchemaWithoutTransaction;
@@ -55,6 +57,11 @@ it('a futás naplója metszhető, a bizonylat marad', function () {
 
     $documentId = DB::table('billing_documents')->where('subscription_id', $subscription->id)->value('id');
 
+    // VÉGLEGESÍTVE. A draft az egyetlen státusz, amire a fagyasztó trigger nem
+    // vonatkozik — az előző változat pont azt használta, és ezért nem vette
+    // észre, hogy a metszés minden éles bizonylaton elhasal.
+    app(BillingDocuments::class)->finalize($documentId);
+
     expect(DB::table('billing_runs')->count())->toBe(1)
         ->and(DB::table('billing_run_items')->count())->toBe(1);
 
@@ -72,6 +79,49 @@ it('a futás naplója metszhető, a bizonylat marad', function () {
         // vesztette: a napló üzemi és metszhető, a bizonylat fiskális és marad.
         ->and(DB::table('billing_documents')->where('id', $documentId)->exists())->toBeTrue()
         ->and(DB::table('billing_documents')->where('id', $documentId)->value('billing_run_id'))->toBeNull();
+
+    Carbon::setTestNow();
+});
+
+it('a futáshivatkozás nullázható, de nem átirányítható', function () {
+    // A fagyasztás lényege az összeg, nem az üzemi metaadat — de „melyik
+    // futás állította ki" átírása már állítás a pénzről, nem a naplóról.
+    $context = app(TenantContext::class);
+    $catalogue = app(Catalogue::class);
+    $subscriptions = app(Subscriptions::class);
+
+    $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    $context->bind($tenant->id);
+
+    $huf = new Currency('HUF', 0);
+    $plan = $catalogue->createPlan('ventstudio', 'pro', 'Pro');
+    $version = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice($version->id, $huf, 'month', PricingModel::Flat, Money::of(31_000, $huf));
+    $catalogue->publish($version->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Átirányítás Kft.')->id;
+    $subscription = $subscriptions->create($customerId, $version->id, 'HUF');
+    $subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
+    app(BillingRun::class)->execute(Carbon::now());
+
+    Carbon::setTestNow(Carbon::parse('2026-05-01T00:05:00', 'Europe/Budapest'));
+    app(BillingRun::class)->execute(Carbon::now());
+
+    $document = DB::table('billing_documents')->orderBy('period_start')->first();
+    app(BillingDocuments::class)->finalize($document->id);
+
+    $otherRun = DB::table('billing_runs')->where('id', '!=', $document->billing_run_id)->value('id');
+
+    expect(fn () => DB::table('billing_documents')->where('id', $document->id)->update([
+        'billing_run_id' => $otherRun,
+    ]))->toThrow(QueryException::class);
+
+    expect(DB::table('billing_documents')->where('id', $document->id)->value('billing_run_id'))
+        ->toBe($document->billing_run_id);
 
     Carbon::setTestNow();
 });

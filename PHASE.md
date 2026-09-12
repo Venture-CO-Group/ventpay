@@ -46,6 +46,24 @@
       éles futás csinál (a beágyazott tranzakciók mentőpontjai elfogyasztják a
       subtransaction-slotokat)
 
+### Hatodik biztonsági kör (1 blokkoló + 3 SHOULD)
+
+- [x] **az előző körben hozzáadott megőrzési út véglegesített bizonylat mellett elhasalt** —
+      a `SET NULL` közönséges UPDATE, tehát a fagyasztó trigger a futáshivatkozás mozgását
+      is tiltotta. A tesztem pont azt az egy státuszt használta (`draft`), amire a szabály
+      nem vonatkozik. A nullázás megengedett, az **átirányítás** nem: „melyik futás
+      állította ki" üzemi metaadat, „egy másik" viszont már állítás a pénzről
+- [x] **az alapsor adópontja sehol nem volt állítva.** A tesztem 1-től indexelt egy
+      nulla-alapú gyűjteményen, tehát az alapsort kihagyta — és mivel a jóváírás adópontja
+      történetesen ugyanaz, a teszt igaznak olvasódott. A `tax_point_at` dönti el, melyik
+      adókulcs és árfolyam vonatkozik a sorra, és véglegesítéskor befagy
+- [x] a végállapotú frontier-továbbvitel és a kiválasztási predikátum is tesztelve — eddig
+      mindkettő törölhető volt zöld készlet mellett
+- [x] **a HUMAN-QUEUE #18 szövege még mindig nem azt írta le, amit a kód csinál.** A valódi
+      szabály: **a fordulónapi állapot dönt** — aki a periódus közben szüneteltet, de a
+      fordulónapon aktív, a teljes hónapot fizeti, a szüneteltetett napokkal együtt. Ez
+      most teszttel is rögzítve van, hogy a termékdöntés ne hamis premisszán szülessen
+
 ### Ötödik biztonsági kör (1 blokkoló + 3 SHOULD)
 
 - [x] **a fordulónap UTÁN indított szünet a végig leszolgált hónapot némán eltüntette.**

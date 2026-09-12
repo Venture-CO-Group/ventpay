@@ -785,8 +785,19 @@ it('az arányosítási sor adópontját a kalkulátorból viszi, nem újraszámo
 
     $taxPoint = fn (int $index): Carbon => Carbon::parse((string) $lines[$index]->tax_point_at);
 
-    // Alapsor és jóváírás: a periódus kezdete. Terhelés: a váltás napja.
-    expect($taxPoint(1)->equalTo(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest')))->toBeTrue()
+    // A gyűjtemény NULLA alapú: az alapsor a 0. A korábbi változat 1-től
+    // indexelt, tehát az alapsor adópontját SOHA nem állította — és mivel a
+    // jóváírásé történetesen szintén a periódus kezdete, a teszt igaznak
+    // olvasódott. Az alapsor adópontját a `$closing->end`-re cserélve a teljes
+    // készlet zöld maradt.
+    //
+    // Ez nem kozmetika: a `tax_point_at` dönti el, melyik adókulcs-érvényességi
+    // ablak és melyik napi árfolyam vonatkozik a sorra, és a véglegesítéskor
+    // befagy. Egy hónapnyi elcsúszás egy január 1-i kulcsváltásnál a decemberi
+    // periódust januári kulcsra teszi.
+    expect($taxPoint(0)->equalTo(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest')))->toBeTrue()
+        ->and($lines[0]->kind)->toBe('subscription')
+        ->and($taxPoint(1)->equalTo(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest')))->toBeTrue()
         ->and($taxPoint(2)->equalTo(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest')))->toBeTrue()
         ->and($taxPoint(1)->equalTo($taxPoint(2)))->toBeFalse();
 });
@@ -1072,4 +1083,63 @@ it('a periódus KÖZEPÉN indított szünet továbbra sem számlázódik — a #
     expect(sweep_at('2026-04-01T00:05:00'))->toBe(0);
 
     expect(DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->count())->toBe(0);
+});
+
+it('a rendezett előfizetést a következő futás nem választja újra', function () {
+    // A kiválasztási predikátumra magára nem volt teszt: a
+    // `billed_through < servedEnd` feltétel `<=`-re lazítva a készlet zöld
+    // maradt, pedig az az, ami miatt egy kiszámlázott periódus nem kerül
+    // vissza a sorba.
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    expect(sweep_at('2026-04-01T01:05:00'))->toBe(0);
+
+    // A második futás egyáltalán nem is vette fel a listájára.
+    $secondRun = DB::table('billing_runs')->orderByDesc('scheduled_for')->value('id');
+
+    expect(DB::table('billing_run_items')->where('billing_run_id', $secondRun)->count())->toBe(0);
+});
+
+it('a soha nem járó végállapotú előfizetés frontiere elmozdul, hogy kikerüljön a sorból', function () {
+    // Enélkül minden órában újra kiválasztódna, a tenant életének végéig — a
+    // futásnapló pedig `subscription_id`-vel kulcsozott személyes adat.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $trial = $this->subscriptions->create($this->customerId, $this->pro, 'HUF', trialDays: 14);
+    $this->subscriptions->cancel($trial->id, immediately: false, reason: 'a próbaidő alatt nemet mondott');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T00:00:01', 'Europe/Budapest'));
+    $this->subscriptions->endExpiredTrials();
+
+    expect(sweep_at('2026-03-15T01:00:00'))->toBe(0);
+
+    expect($this->subscriptions->find($trial->id)->billedThrough)->not->toBeNull();
+
+    // A következő futás már fel sem veszi.
+    expect(sweep_at('2026-03-15T02:00:00'))->toBe(0);
+
+    $latest = DB::table('billing_runs')->orderByDesc('scheduled_for')->value('id');
+
+    expect(DB::table('billing_run_items')
+        ->where('billing_run_id', $latest)
+        ->where('subscription_id', $trial->id)
+        ->count())->toBe(0);
+});
+
+it('a periódus közben szünetelő, de a fordulónapon aktív előfizetés teljes hónapot fizet', function () {
+    // A mai szabály kimondva: a FORDULÓNAPI állapot dönt. Aki 03-10-én
+    // szüneteltet és 03-20-án visszatér, a teljes márciust fizeti — a tíz
+    // szüneteltetett nappal együtt. Ez a HUMAN-QUEUE #18 termékdöntése, és
+    // amíg nincs meg, ez a viselkedés — leírva, nem véletlenül.
+    Carbon::setTestNow(Carbon::parse('2026-03-10T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Paused, 'szünet');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-20T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'vissza');
+
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    expect((int) DB::table('billing_documents')
+        ->where('subscription_id', $this->subscription->id)
+        ->sum('total_minor'))->toBe(31_000);
 });

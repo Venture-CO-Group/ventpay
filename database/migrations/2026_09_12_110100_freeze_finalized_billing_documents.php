@@ -68,7 +68,16 @@ return new class extends Migration
                     or new.subscription_id is distinct from old.subscription_id
                     or new.customer_id is distinct from old.customer_id
                     or new.finalized_at is distinct from old.finalized_at
-                    or new.billing_run_id is distinct from old.billing_run_id
+                    -- Nulling the run reference is allowed; re-pointing it is
+                    -- not. The run log is operational and has a retention
+                    -- rule, so pruning it has to be able to detach a document
+                    -- that names a run being deleted — and a frozen document
+                    -- that cannot be detached makes the retention rule
+                    -- unenforceable the first time anybody finalises anything.
+                    -- Saying which run raised it is metadata; saying a
+                    -- different one did would be a claim about the money.
+                    or (new.billing_run_id is distinct from old.billing_run_id
+                        and new.billing_run_id is not null)
                     or new.voids_document_id is distinct from old.voids_document_id
                 then
                     raise exception
