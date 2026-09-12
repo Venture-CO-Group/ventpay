@@ -46,6 +46,32 @@
       éles futás csinál (a beágyazott tranzakciók mentőpontjai elfogyasztják a
       subtransaction-slotokat)
 
+### Hetedik biztonsági kör — **blokkoló nincs**
+
+- [x] a periódus közben váltó **és** korán véget érő előfizetés hangos hibája tesztelve:
+      az őr nélkül 35 000 Ft-os bizonylat ment volna ki, benne 32 000 Ft terheléssel egy
+      le nem szolgált időszakra — némán
+- [x] a fagyasztás oszloplistája a periódusra, a felekre és a véglegesítés pillanatára is
+      tesztelve. A `period_start` a futás idempotencia-kulcsa: ha mozgatható, a
+      `(subscription_id, period_start)` egyediség többé nem véd
+- [x] a `billed_through` előre-mutató triggere tesztelve — a PHASE.md eddig állította,
+      teszt nélkül
+- [x] **a metszés élesben némán nulla sort törölt volna.** Mind a négy tábláján
+      `force row level security` van, tehát a policy a tulajdonosra is vonatkozik:
+      session-változó nélkül a predikátum NULL-lal hasonlít. Fejlesztésben ez csak azért
+      nem látszik, mert ott az owner superuser. A parancs mostantól **tenantonként állítja
+      a hatókört**, és a végén el is engedi — egy pool-olt kapcsolat, ami az előző tenant
+      azonosítóját viszi tovább, kereszt-tenant olvasás
+- [x] a futásnapló sorát egy második munkás nem írhatja felül befejezett állapot fölött
+- [x] a pontosan a fordulónapon induló szünet esete tesztelve — a #18 szabálya épp ott
+      kétértelmű
+
+**Amit mérni nem lehet, és ezért ki van mondva:** a trigger `tax_minor` záradéka
+önmagában elérhetetlen (az adó mozgása vagy a `total`-t is mozdítja, amit az őr fog, vagy
+a kényszert sérti), és a metszés hatóköre fejlesztésben azért nem mérhető, mert az owner
+superuser — a garanciát a kód szerkezete adja, az éles role-topológia pedig a
+HUMAN-QUEUE #11 alatt van.
+
 ### Hatodik biztonsági kör (1 blokkoló + 3 SHOULD)
 
 - [x] **az előző körben hozzáadott megőrzési út véglegesített bizonylat mellett elhasalt** —

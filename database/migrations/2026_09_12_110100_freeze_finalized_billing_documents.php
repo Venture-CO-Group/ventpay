@@ -58,6 +58,12 @@ return new class extends Migration
 
                 -- The status and the moments that record a status change are
                 -- the only columns a finalised document may move on.
+                -- `tax_minor` is in the list and is unreachable on its own:
+                -- a tax change that keeps the head consistent must move
+                -- `total_minor` too, which is guarded below, and one that does
+                -- not is refused by the total-adds-up constraint before this
+                -- ever runs. It stays named because M3 writes that column and
+                -- the next person reading this list will look for it.
                 if new.subtotal_minor is distinct from old.subtotal_minor
                     or new.discount_minor is distinct from old.discount_minor
                     or new.tax_minor is distinct from old.tax_minor

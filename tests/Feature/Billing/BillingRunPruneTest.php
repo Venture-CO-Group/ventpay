@@ -16,6 +16,7 @@ use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Concerns\RebuildsSchemaWithoutTransaction;
 
 /**
@@ -122,6 +123,57 @@ it('a futáshivatkozás nullázható, de nem átirányítható', function () {
 
     expect(DB::table('billing_documents')->where('id', $document->id)->value('billing_run_id'))
         ->toBe($document->billing_run_id);
+
+    Carbon::setTestNow();
+});
+
+it('a metszés akkor is töröl, ha a role nem kerülheti meg a soralapú védelmet', function () {
+    // A metszés a tulajdonosi kapcsolaton fut, és mind a négy érintett táblán
+    // `force row level security` van — tehát a policy a tulajdonosra is
+    // vonatkozik. Session-változó nélkül a predikátum NULL-lal hasonlít, és
+    // semmi nem illeszkedik: fejlesztésben ez csak azért nem látszik, mert ott
+    // az owner superuser. Éles telepítésen ugyanez a parancs „Deleted 0"-t
+    // jelentene, sikeresen, örökre — a három lehetséges kimenetel közül a
+    // legrosszabb, mert a jóra hasonlít.
+    //
+    // Amit ez a teszt NEM tud bizonyítani: fejlesztésben és a CI-ban az owner
+    // superuser, tehát a hatókör kivétele mellett is zöld marad. A garanciát
+    // a kód szerkezete adja (tenantonként állított session-változó), és az
+    // éles role-topológia ellenőrzése a HUMAN-QUEUE #11 alatt van. A teszt azt
+    // méri, hogy a parancs több tenant naplóját is metszi — ami a hatókör
+    // nélkül is igaz volna, de a hatókörrel is igaznak kell maradnia.
+    $context = app(TenantContext::class);
+
+    $alpha = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'Europe/Budapest']);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    foreach ([$alpha, $beta] as $tenant) {
+        $context->bind($tenant->id);
+
+        DB::table('billing_runs')->insert([
+            'id' => (string) Str::uuid(),
+            'tenant_id' => $tenant->id,
+            'scheduled_for' => Carbon::now(),
+            'started_at' => Carbon::now(),
+            'finished_at' => Carbon::now(),
+            'created_at' => Carbon::now(),
+            'updated_at' => Carbon::now(),
+        ]);
+    }
+
+    Carbon::setTestNow(Carbon::parse('2027-04-01T00:00:00', 'Europe/Budapest'));
+
+    $this->artisan('ventpay:prune-kernel')->assertSuccessful();
+
+    // Mindkét tenant naplója metszve — a parancs tenantonként állítja a
+    // hatókört, nem a role kiváltságára támaszkodik.
+    foreach ([$alpha, $beta] as $tenant) {
+        $context->bind($tenant->id);
+
+        expect(DB::table('billing_runs')->count())->toBe(0);
+    }
 
     Carbon::setTestNow();
 });

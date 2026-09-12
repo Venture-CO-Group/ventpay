@@ -20,7 +20,7 @@
 | M1.1 | Katalógus | `feat/m1-catalog` | ✅ mergelve |
 | M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ✅ mergelve |
 | M1.3 | Arányosítás és preview | `feat/m1-proration` | ✅ mergelve (12 review-kör) |
-| M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | 🟡 PR (6. review-kör javítva) |
+| M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ✅ mergelve (7 review-kör) |
 
 ## M2 — Stripe (Track B)
 
@@ -196,5 +196,6 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
   nem hívja a `BillingRun::execute()`-ot — ma csak tesztből fut. Aki beköti (M2), kötelezően
   tenantonkénti `runFor` ciklusban tegye, ahogy a `routes/console.php` életciklus-seprése:
   RLS alatt egy scope nélküli futás némán semmit nem csinál. Ugyanide tartozik a
-  `ventpay:prune-kernel` ütemezése és a `failed_count`-ra szóló riasztás — a „hangos hiba"
-  ágak minden órában újra elbuknak, és ma semmi nem öregíti ki őket.
+  `failed_count`-ra szóló riasztás — a „hangos hiba" ágak minden órában újra elbuknak, és
+  ma semmi nem öregíti ki őket. (A `ventpay:prune-kernel` **ütemezve van** a
+  `routes/console.php`-ban, naponta 03:20-kor — ezt korábban tévesen írtam ide.)

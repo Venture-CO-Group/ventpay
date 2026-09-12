@@ -1143,3 +1143,106 @@ it('a periódus közben szünetelő, de a fordulónapon aktív előfizetés telj
         ->where('subscription_id', $this->subscription->id)
         ->sum('total_minor'))->toBe(31_000);
 });
+
+it('a periódus közben váltó ÉS korán véget érő előfizetés hangos hiba, nem hibás bizonylat', function () {
+    // A ciklikus díjat a leszolgált napokra kellene vágni ÉS a váltást ezen a
+    // rövidített ablakon belül arányosítani — amit az arányosítás (egész
+    // periódusokra épült) elutasítana. Az őr nélkül a futás 35 000 Ft-os
+    // bizonylatot állított ki, benne 32 000 Ft terheléssel egy időszakra,
+    // amit az ügyfél soha nem szolgált le — némán, hibás elem nélkül.
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, 'félidei váltás');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-20T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'vége');
+
+    expect(sweep_at('2026-03-20T01:00:00'))->toBe(0);
+
+    expect(DB::table('billing_documents')->count())->toBe(0)
+        ->and(DB::table('billing_run_items')->where('subscription_id', $this->subscription->id)->value('status'))
+        ->toBe('failed')
+        // És a periódus nem gördült el alóla: a hiba javítható.
+        ->and($this->subscriptions->find($this->subscription->id)->billedThrough)->toBeNull();
+});
+
+it('a fagyasztás az adót, a periódust és a feleket is tartja, nem csak az összeget', function (
+    string $column,
+    mixed $value,
+    ?string $alsoColumn = null,
+    mixed $alsoValue = null,
+) {
+    // A teszt eddig csak a `total_minor`-t próbálta, tehát a trigger
+    // oszloplistájának többi tagja törölhető volt zöld készlet mellett. A
+    // `tax_minor` az adószabály DB-szintű őre — az M3 pont ezt az oszlopot
+    // írja —, a `period_start` pedig a futás idempotencia-kulcsa: ha
+    // mozgatható, a `(subscription_id, period_start)` egyediség többé nem véd.
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->first();
+    $this->documents->finalize($document->id);
+
+    DB::statement('savepoint before_frozen_write');
+
+    $changes = [$column => $value];
+
+    if ($alsoColumn !== null) {
+        $changes[$alsoColumn] = $alsoValue;
+    }
+
+    expect(fn () => DB::table('billing_documents')->where('id', $document->id)->update($changes))
+        ->toThrow(QueryException::class);
+
+    DB::statement('rollback to savepoint before_frozen_write');
+})->with([
+    // Az adóval a fejösszeg is mozdul, különben a
+    // `total = subtotal + discount + tax` kényszer utasítana el előbb. Ez az
+    // eset ezért a `total_minor` őrét méri, nem a `tax_minor`-ét: utóbbi
+    // önmagában elérhetetlen, és a trigger kommentje ezt ki is mondja.
+    'tax_minor — az M3 ezt írja' => ['tax_minor', 2_700, 'total_minor', 33_700],
+    'period_start — a futás idempotencia-kulcsa' => ['period_start', '2026-02-01T00:00:00+01:00'],
+    'period_end' => ['period_end', '2026-05-01T00:00:00+02:00'],
+    'subscription_id' => ['subscription_id', '00000000-0000-4000-8000-000000000001'],
+    'customer_id' => ['customer_id', '00000000-0000-4000-8000-000000000002'],
+    'finalized_at — a fagyasztás pillanata' => ['finalized_at', '2026-01-01T00:00:00+01:00'],
+]);
+
+it('a számlázási frontier csak előre mozdulhat', function () {
+    // Visszafelé mozgatva egy már kiszámlázott periódus nyílna meg másodszori
+    // számlázásra, és az egyediségi index lenne az egyetlen, ami a vevőt
+    // megvédi a dupla számlától.
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    $frontier = $this->subscriptions->find($this->subscription->id)->billedThrough;
+
+    expect($frontier)->not->toBeNull();
+
+    DB::statement('savepoint before_rewind');
+
+    expect(fn () => DB::table('subscriptions')->where('id', $this->subscription->id)->update([
+        'billed_through' => $frontier->copy()->subMonth(),
+    ]))->toThrow(QueryException::class);
+
+    DB::statement('rollback to savepoint before_rewind');
+
+    expect(fn () => DB::table('subscriptions')->where('id', $this->subscription->id)->update([
+        'billed_through' => null,
+    ]))->toThrow(QueryException::class);
+
+    DB::statement('rollback to savepoint before_rewind');
+});
+
+it('a pontosan a fordulónapon induló szünet még a lezárult hónapot fizeti', function () {
+    // A #18 szabálya — „a fordulónapi állapot dönt" — pont ezen a ponton
+    // kétértelmű: a szünet a periódus végének PILLANATÁBAN indul. A lezárult
+    // hónapot végig aktívan szolgáltuk le, tehát jár érte a díj.
+    $end = $this->subscriptions->find($this->subscription->id)->currentPeriodEnd;
+
+    Carbon::setTestNow($end);
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Paused, 'szünet a határon');
+
+    expect(sweep_at('2026-04-01T01:00:00'))->toBe(1);
+
+    expect((int) DB::table('billing_documents')
+        ->where('subscription_id', $this->subscription->id)
+        ->sum('total_minor'))->toBe(31_000);
+});

@@ -647,6 +647,12 @@ final class DatabaseBillingRun implements BillingRun
         $this->table('billing_run_items')
             ->where('billing_run_id', $runId)
             ->where('subscription_id', $subscriptionId)
+            // Not over a finished one. Two workers on the same run would
+            // otherwise let the second write `skipped` with no document over
+            // the first's `done` — the money is untouched either way, but the
+            // run's own log would then say something that did not happen, and
+            // that log is what an operator reads six months later.
+            ->whereIn('status', ['pending', 'failed'])
             ->update([
                 'status' => $status,
                 'billing_document_id' => $documentId,
