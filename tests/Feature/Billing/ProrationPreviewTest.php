@@ -6,6 +6,8 @@ use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
 use App\Modules\Billing\Domain\Proration\PeriodNotOnBoundary;
 use App\Modules\Billing\Domain\Proration\ProrationLineKind;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Pricing\NotProratableByDay;
+use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -1234,4 +1236,140 @@ it('az ütemezett váltás is viszi a megadott darabszámot', function () {
             ->value('quantity'))->toBe(5)
         // A határon történt váltás nem arányosít.
         ->and($this->planner->forRecordedChange($subscription->id)->lines)->toBe([]);
+});
+
+it('használatalapú árra nem arányosít — sem a preview, sem a váltás, sem az ütemezés', function (
+    PricingModel $model,
+    int $unitAmount,
+) {
+    // A kapu korábban azt kérdezte, van-e tárolt összeg — ami csak a sávos
+    // árat fogta meg. A `metered` és a `package` is tárol összeget, csak az
+    // EGYSÉGÁR, nem havidíj. Naponta felosztva ez egy teljes havi flat díj
+    // jóváírását adta huszonhat forint terhelés ellenében: nettó ~16 000 HUF
+    // kifolyás egy olyan csomagra váltásért, aminek soha nem volt havidíja.
+    $planId = DB::table('plan_versions')->where('id', $this->pro)->value('plan_id');
+
+    $definition = $model === PricingModel::Metered
+        ? PriceDefinition::metered(Money::of($unitAmount, $this->huf), 'api_calls')
+        : PriceDefinition::package(Money::of($unitAmount, $this->huf), 100);
+
+    $usage = $this->catalogue->draftVersion($planId);
+    $this->catalogue->addPrice(
+        $usage->id,
+        $this->huf,
+        'month',
+        $model,
+        Money::of($unitAmount, $this->huf),
+        $definition,
+    );
+    $this->catalogue->publish($usage->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    $changedEvents = DB::table('outbox_events')->where('name', 'subscription.changed')->count();
+
+    expect(fn () => $this->planner->preview($this->subscription->id, $usage->id))
+        ->toThrow(NotProratableByDay::class)
+        ->and(fn () => $this->subscriptions->changeNow($this->subscription->id, $usage->id, 'váltás'))
+        ->toThrow(NotProratableByDay::class)
+        ->and(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $usage->id))
+        ->toThrow(NotProratableByDay::class);
+
+    // És az elutasított váltás tényleg nem történt meg: se plan, se fázis,
+    // se outbox esemény.
+    expect($this->subscriptions->find($this->subscription->id)->planVersionId)->toBe($this->pro)
+        ->and(DB::table('subscription_phases')->where('subscription_id', $this->subscription->id)->count())->toBe(1)
+        ->and(DB::table('subscription_schedules')->where('subscription_id', $this->subscription->id)->count())->toBe(0)
+        ->and(DB::table('outbox_events')->where('name', 'subscription.changed')->count())
+        ->toBe($changedEvents);
+})->with([
+    'metered — a használat a periódus végén derül ki' => [PricingModel::Metered, 50],
+    'package — egységcsomagonkénti ár, nem havidíj' => [PricingModel::Package, 1_000],
+]);
+
+it('a férőhelyenkénti díj viszont arányosítható — az a periódus díja', function () {
+    // A `per_unit` egy férőhely periódusonkénti díja: a darabszámmal szorozva
+    // pontosan a periódus díja, tehát naponta felosztható. A kapunak ezt nem
+    // szabad a használatalapúakkal együtt kitiltania.
+    $planId = DB::table('plan_versions')->where('id', $this->pro)->value('plan_id');
+
+    $perSeat = $this->catalogue->draftVersion($planId);
+    $this->catalogue->addPrice($perSeat->id, $this->huf, 'month', PricingModel::PerUnit, Money::of(20_000, $this->huf));
+    $this->catalogue->publish($perSeat->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+
+    // Pro 31 000 → 20 000/fő, egy férőhelyen, a hónap 16 hátralévő napjára.
+    expect(array_map(
+        fn ($line) => $line->amount->amountMinor,
+        $this->planner->preview($this->subscription->id, $perSeat->id)->lines
+    ))->toBe([-16_000, 10_323]);
+});
+
+it('a periódushatár pillanatában a preview és a váltás ugyanúgy dönt', function () {
+    // A kalkulátor `greaterThan(period->end)`-et néz, a `changeNow()`
+    // `lessThanOrEqualTo(now)`-t: pontosan a határon a preview 200-at adott
+    // üres listával („ingyen"), a `/change` 409-et. Éles órával majdnem
+    // elérhetetlen, a befagyasztott órájú tesztek viszont pont ilyen
+    // pillanatokat használnak.
+    $end = $this->subscriptions->find($this->subscription->id)->currentPeriodEnd;
+
+    Carbon::setTestNow($end);
+
+    expect(fn () => $this->planner->preview($this->subscription->id, $this->business))
+        ->toThrow(PeriodNotCurrent::class)
+        ->and(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->business, 'váltás'))
+        ->toThrow(PeriodNotCurrent::class);
+});
+
+it('a jóváírás a RÉGI darabszámot hordozza, a terhelés az újat', function () {
+    // A sorok `quantity` mezőjét semmi nem mérte: a jóváírás „5 férőhely"
+    // néven hordozhatott egy 3 férőhelyre számolt összeget, amiből az M1.4-ben
+    // önmagában ellentmondó bizonylatsor lesz.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Bővülő Kft.')->id;
+    $subscription = $this->subscriptions->create($customerId, $this->pro, 'HUF', quantity: 3);
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->changeNow($subscription->id, $this->business, 'bővítés', 5);
+
+    $lines = $this->planner->forRecordedChange($subscription->id)->lines;
+
+    expect($lines)->toHaveCount(2)
+        // A jóváírás azt írja vissza, amit kiszámláztunk: három férőhelyet.
+        ->and($lines[0]->quantity)->toBe(3)
+        ->and($lines[0]->amount->amountMinor)->toBe(-48_000)
+        // A terhelés az újat.
+        ->and($lines[1]->quantity)->toBe(5)
+        ->and($lines[1]->amount->amountMinor)->toBe(160_000);
+});
+
+it('az ütemezett fázis prorates jelzése a határ pillanatából dől el', function () {
+    // Tárolt jelzés, amit az M1.4 tekintélyként olvas — `true`-ra írva ma
+    // nem termel pénzt (a határon nyílt fázisnak nincs párja), tehát semmi
+    // nem fogta. A próbaidőn belüli határra ütemezett váltásnál viszont
+    // `false` a helyes: arra a periódusra nem állt ki bizonylat.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Jelzés Kft.')->id;
+    $trial = $this->subscriptions->create($customerId, $this->pro, 'HUF', trialDays: 40);
+
+    // A periódus vége a próbaidőn BELÜL van, tehát az oda ütemezett váltás
+    // egy nem számlázott periódusban nyílik.
+    $this->subscriptions->scheduleChange($trial->id, $this->business);
+
+    $boundary = $this->subscriptions->find($trial->id)->currentPeriodEnd;
+
+    Carbon::setTestNow($boundary->copy()->addMinutes(5));
+    $this->subscriptions->advancePeriod($trial->id);
+    $this->subscriptions->applyDueSchedules();
+
+    $phase = DB::table('subscription_phases')
+        ->where('subscription_id', $trial->id)
+        ->whereNull('ended_at')
+        ->first();
+
+    expect((bool) $phase->prorates)->toBeFalse();
 });

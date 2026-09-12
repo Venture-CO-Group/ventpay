@@ -211,27 +211,28 @@ it('egy hibás elem nem viszi el az egész sweepet', function () {
 });
 
 /**
- * Egy publikált verzió HUF ár nélkül. Az ütemezés felvehető rá (a szabály csak
- * a publikáltságot nézi), de az alkalmazás minden körben ugyanazon a hiányzó
- * áron hasal el — pont a javíthatatlan, ismétlődő hiba, amit a számláló fog.
+ * Egy determinisztikusan, minden körben ugyanúgy elbukó seprés.
+ *
+ * Korábban egy HUF ár nélküli verzióra ütemeztünk, de a `scheduleChange()`
+ * azóta az ütemezéskor megkérdezi az árat — ami helyes, csak épp a hibát a
+ * seprés elől viszi el. A hiba itt a fázis írásánál keletkezik, tehát a
+ * tranzakció visszagördül, ahogy egy valódi, javíthatatlan hibánál is.
  */
-function eur_only_version(): string
+function make_sweep_fail(): void
 {
-    $version = test()->catalogue->draftVersion(
-        DB::table('plan_versions')->where('id', test()->newVersion)->value('plan_id')
-    );
+    test()->sweepFails = true;
 
-    test()->catalogue->addPrice(
-        $version->id,
-        new Currency('EUR', 2),
-        'month',
-        PricingModel::Flat,
-        Money::of(3_900, new Currency('EUR', 2)),
-    );
+    DB::beforeExecuting(function (string $query): void {
+        if (test()->sweepFails && str_contains($query, 'insert into "subscription_phases"')) {
+            throw new RuntimeException('a fázis nem írható');
+        }
+    });
+}
 
-    test()->catalogue->publish($version->id);
-
-    return $version->id;
+/** Ugyanaz a seprés, javítás után. */
+function let_sweep_succeed(): void
+{
+    test()->sweepFails = false;
 }
 
 it('a sokadszor is hibázó ütemezés feladja, és nem némán', function () {
@@ -241,7 +242,8 @@ it('a sokadszor is hibázó ütemezés feladja, és nem némán', function () {
     // senki nem tud róla.
     // Egy publikált verzió, aminek nincs HUF ára: az ütemezés felvehető, de
     // az alkalmazás minden körben ugyanúgy elhasal rajta.
-    $scheduleId = $this->subscriptions->scheduleChange($this->subscription->id, eur_only_version());
+    $scheduleId = $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion);
+    make_sweep_fail();
 
     Carbon::setTestNow($this->subscriptions->find($this->subscription->id)->currentPeriodEnd->copy()->addMinutes(5));
 
@@ -267,7 +269,8 @@ it('a sokadszor is hibázó ütemezés feladja, és nem némán', function () {
 it('a hibaoszlop csak a kivétel osztályát tárolja, üzenetet soha', function () {
     // Egy QueryException üzenete a lekérdezést hordozza a behelyettesített
     // paraméterekkel — ez az oszlop pedig emberi szemnek készül.
-    $this->subscriptions->scheduleChange($this->subscription->id, eur_only_version());
+    $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion);
+    make_sweep_fail();
 
     Carbon::setTestNow($this->subscriptions->find($this->subscription->id)->currentPeriodEnd->copy()->addMinutes(5));
 
@@ -287,7 +290,8 @@ it('a feladott ütemezés után lehet újat kérni, nem 500-at kap a vevő', fun
     // hagyta a sort, ami a részleges unique index szerint a subscription
     // egyetlen függő helyét foglalja — minden további `scheduleChange()`
     // nyers unique violationnel, 500-zal esett el.
-    $this->subscriptions->scheduleChange($this->subscription->id, eur_only_version());
+    $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion);
+    make_sweep_fail();
 
     Carbon::setTestNow($this->subscriptions->find($this->subscription->id)->currentPeriodEnd->copy()->addMinutes(5));
 
@@ -297,7 +301,9 @@ it('a feladott ütemezés után lehet újat kérni, nem 500-at kap a vevő', fun
         $this->subscriptions->applyDueSchedules();
     }
 
-    // És most a vevő kér egy másikat, ami rendben van.
+    // A hiba okát megjavítják, és a vevő kér egy másik váltást.
+    let_sweep_succeed();
+
     $second = $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion);
 
     expect(DB::table('subscription_schedules')->where('id', $second)->exists())->toBeTrue()
@@ -381,4 +387,44 @@ it('a nulla férőhelyet az adatbázis is elutasítja', function () {
     expect((int) DB::table('subscription_phases')
         ->where('subscription_id', $this->subscription->id)
         ->value('quantity'))->toBe(1);
+});
+
+it('a seprések csak a saját tenant előfizetéseit mozdítják', function () {
+    // Három packet óta hordozott tétel: a seprések `tenant_id`-szűrés nélkül
+    // kérdeznek, és az izolációt kizárólag az RLS tartja. Ez eddig állítás
+    // volt, nem mérés — egy elrontott policy vagy egy BYPASSRLS-t kapó role
+    // némán számlázna át tenantok között.
+    $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
+        'slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'Europe/Budapest',
+    ]));
+
+    // A béta tenant saját katalógusa és próbaidős előfizetése.
+    $this->context->bind($beta->id);
+
+    $huf = new Currency('HUF', 0);
+    $betaPlan = $this->catalogue->createPlan('ventstudio', 'pro', 'Pro');
+    $betaVersion = $this->catalogue->draftVersion($betaPlan->id);
+    $this->catalogue->addPrice($betaVersion->id, $huf, 'month', PricingModel::Flat, Money::of(9_900, $huf));
+    $this->catalogue->publish($betaVersion->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-01T10:00:00Z'));
+    $betaCustomer = app(Customers::class)->create('Beta ügyfél')->id;
+    $betaTrial = $this->subscriptions->create($betaCustomer, $betaVersion->id, 'HUF', trialDays: 14);
+    $betaSchedule = $this->subscriptions->scheduleChange($betaTrial->id, $betaVersion->id);
+
+    // Az alfa tenant is kap egy esedékes ütemezést és egy lejáró próbaidőt.
+    $this->context->bind($this->tenant->id);
+    $alphaTrial = $this->subscriptions->create($this->customerId, $this->oldVersion, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T10:00:01Z'));
+
+    // Az alfa kötésével futtatva egyetlen béta sor sem mozdulhat.
+    expect($this->subscriptions->endExpiredTrials())->toBe(1)
+        ->and($this->subscriptions->applyDueSchedules())->toBe(0);
+
+    $this->context->bind($beta->id);
+
+    expect(DB::table('subscriptions')->where('id', $betaTrial->id)->value('state'))
+        ->toBe(SubscriptionState::Trialing->value)
+        ->and(DB::table('subscription_schedules')->where('id', $betaSchedule)->value('applied_at'))->toBeNull();
 });

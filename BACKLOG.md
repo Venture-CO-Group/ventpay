@@ -19,7 +19,7 @@
 |---|---|---|---|
 | M1.1 | Katalógus | `feat/m1-catalog` | ✅ mergelve |
 | M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ✅ mergelve |
-| M1.3 | Arányosítás és preview | `feat/m1-proration` | 🟡 PR (8. review-kör javítva) |
+| M1.3 | Arányosítás és preview | `feat/m1-proration` | 🟡 PR (9. review-kör javítva) |
 | M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ⬜ |
 
 ## M2 — Stripe (Track B)
@@ -115,7 +115,7 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
   jönnek (spec 10.3: a kedvezmény külön dokumentumsor). A számlázási futásnak a periódusra
   eső kedvezménysort a váltás utáni összegekre kell számolnia, különben egy 50%-os kupon
   mellett a `period_net` kétszerese a valóban fizetendőnek. Az API ezt ma `amount_basis`
-  és `live_discounts` mezőkkel mondja ki, de a *kiszámolása* az M1.4 dolga.
+  és `discounts_apply` mezőkkel mondja ki, de a *kiszámolása* az M1.4 dolga.
 - **M1.4: az arányosítási sorok nem a lezárt bizonylatba kerülnek.** A 47 000-es
   szerződés-teszt a periódusra vetített összeg, nem egy dokumentum végösszege — a spec 9.2
   szerint az arányosítás a KÖVETKEZŐ számlán jelenik meg sorként, a 10.2 szerint pedig
@@ -126,11 +126,21 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
   teljesítménytesztjével együtt nézendő.
 - **Az `assertRealPeriod()` két ablakot enged: az aktuálisat és a horgonyból levezetett
   zárulót.** Egy szünetelésben töltött hónapra kérdezve ez utóbbi „valódinak" számít, és
-  nulla sort ad. Ma ez nem termel hibás összeget — az összegek fázispárokból jönnek, és
-  egy át nem élt hónapban nincs pár —, de az M1.4 számlázási futásnak ki kell mondania,
-  hogy mely periódusokra állít ki bizonylatot: a szünetelésben töltöttekre nem. A
-  szüneteltetés és a számlázható periódusok viszonya M1.4-es döntés.
+  nulla sort ad. Ez nem termel hibás összeget — az összegek fázispárokból jönnek, és egy
+  át nem élt hónapban nincs pár —, **de a szünet ELŐTTI periódus arányosítása a hosszú
+  szünet utáni újrahorgonyzás után lekérdezhetetlenné válik**: sem a `forRecordedChange()`
+  aktuálisra, sem a zárulóra, sem a `forLastRecordedChange()` nem adja vissza, a régi
+  ablakra pedig `PeriodNotOnBoundary` jön. Ha az M1.4 futása a szünet előtt nem számlázta
+  ki, az a pénz semmilyen hívóval nem hozható elő. Az M1.4-nek ki kell mondania, mely
+  periódusokra állít ki bizonylatot, és a szünet előttieket le kell zárnia, MIELŐTT a
+  visszatérés újrahorgonyoz.
 - **Férőhely-váltás (quantity-only change) külön packet.** Ma sem a `/preview`, sem a
   `/change` nem fogadja: mindkettő ugyanazzal a szabállyal utasít el („már ezen a
   verzión van"). A valódi termékigény az, hogy a darabszám önmagában is változhasson,
   arányosítással — ez az M1.5-be tartozik, és a `/v1`-en additív bővítés.
+- **Használatalapú plan-váltás (`metered`, `package`, sávos).** Ma mindhárom végpont
+  elutasítja (`NotProratableByDay`, 422), mert a jóváírás alapja egy egységár volna, nem
+  periódusdíj — naponta felosztva ez egy teljes havi flat díj jóváírását adta huszonhat
+  forint terhelés ellenében. Helyesen ehhez a mérés (metering) kell: a használatalapú
+  rész arányosítása nem naptári napokkal, hanem a tényleges fogyasztással történik.
+  M4-es packet; a `per_unit` viszont periodikus férőhelydíj, azt arányosítjuk.

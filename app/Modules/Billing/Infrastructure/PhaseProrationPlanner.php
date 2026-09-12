@@ -10,6 +10,8 @@ use App\Modules\Billing\Domain\Proration\ProrationCalculator;
 use App\Modules\Billing\Domain\Proration\ProrationResult;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Contracts\Coupons;
+use App\Modules\Catalog\Domain\PriceRef;
+use App\Modules\Catalog\Domain\Pricing\NotProratableByDay;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Money\Money;
@@ -17,6 +19,7 @@ use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\ForbiddenTransition;
 use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\PeriodCalculator;
+use App\Modules\Subscriptions\Domain\PeriodNotCurrent;
 use App\Modules\Subscriptions\Domain\SubscriptionPhaseRef;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use Illuminate\Support\Facades\Date;
@@ -65,6 +68,17 @@ final class PhaseProrationPlanner implements ProrationPlanner
     {
         $subscription = $this->subscriptions->find($subscriptionId);
 
+        if ($subscription->state->hasDocumentForPeriod()
+            && ! $subscription->currentPeriodEnd->greaterThan(Date::now())) {
+            // The same boundary test changeNow() applies, to the microsecond.
+            // The calculator's own check is `greaterThan(period->end)`, which
+            // lets the exact boundary through so that a change scheduled for
+            // it prorates to nothing — right there, wrong here, and the gap
+            // showed up as /preview answering "free" where /change answers
+            // 409.
+            throw new PeriodNotCurrent($subscription->currentPeriodStart, $subscription->currentPeriodEnd);
+        }
+
         if ($subscription->state->isTerminal()) {
             // A terminal subscription cannot change plan at all, and /change
             // says so. Answering 200 with an empty line list here reads as
@@ -79,6 +93,15 @@ final class PhaseProrationPlanner implements ProrationPlanner
                 "Plan version {$planVersionId} is not published, so nothing can move onto it."
             );
         }
+
+        // The same question the change asks before it writes, so a preview
+        // never prices something /change would refuse.
+        $this->assertProratable($this->catalogue->priceFor(
+            $planVersionId,
+            $subscription->currency,
+            $subscription->billingInterval,
+            $subscription->intervalCount,
+        ));
 
         if ($subscription->planVersionId === $planVersionId) {
             // The same refusal changeNow() gives, in the same words. Priced
@@ -174,6 +197,13 @@ final class PhaseProrationPlanner implements ProrationPlanner
             $subscription->intervalCount,
             $this->tenants->timezone(),
         );
+    }
+
+    private function assertProratable(PriceRef $price): void
+    {
+        if (! $price->definition->model->isProratableByDay()) {
+            throw new NotProratableByDay($price->planVersionId, $price->definition->model);
+        }
     }
 
     private function assertRealPeriod(SubscriptionRef $subscription, Period $period): void
@@ -284,13 +314,13 @@ final class PhaseProrationPlanner implements ProrationPlanner
             $subscription->intervalCount,
         );
 
-        if ($price->amount === null) {
-            // A tiered or metered price has no single periodic amount, so
-            // there is nothing to split by day. Usage is prorated by usage,
-            // and that arrives with metering.
-            throw new InvalidArgumentException(
-                "Plan version {$phase->planVersionId} is priced by usage, which cannot be prorated by day."
-            );
+        if (! $price->definition->model->isProratableByDay() || $price->amount === null) {
+            // Asked of the model. The old test was whether a single amount
+            // was stored, which only ever caught the tiered prices — a
+            // metered or package price stores one too, and it is a unit
+            // price. Splitting it by day credited a whole month's flat fee
+            // against a charge of twenty-six forints.
+            throw new NotProratableByDay($phase->planVersionId, $price->definition->model);
         }
 
         return $price->amount->times($phase->quantity);

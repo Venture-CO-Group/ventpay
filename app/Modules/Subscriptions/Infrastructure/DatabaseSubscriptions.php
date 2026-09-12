@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Subscriptions\Infrastructure;
 
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\PriceRef;
+use App\Modules\Catalog\Domain\Pricing\NotProratableByDay;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -943,6 +945,7 @@ final class DatabaseSubscriptions implements Subscriptions
 
         $quantity ??= $this->currentQuantity($subscriptionId);
         $this->assertQuantity($quantity);
+        $this->assertProratable($price);
 
         $now = Date::now();
 
@@ -1045,6 +1048,23 @@ final class DatabaseSubscriptions implements Subscriptions
      * silently holding zero licences. That is the shape the omitted-quantity
      * bug had, and it should not be reachable a second way.
      */
+    /**
+     * Refuses a change onto a price that cannot be split by day.
+     *
+     * Asked here, before anything is written, rather than where the splitting
+     * happens. The controller reads the proration back after the change has
+     * committed, so a refusal raised there reached the caller as a 400 while
+     * the plan had already moved, the item had been replaced, a phase had
+     * opened and the family had been told on the outbox. A request that ends
+     * in a refusal must not also have happened.
+     */
+    private function assertProratable(PriceRef $price): void
+    {
+        if (! $price->definition->model->isProratableByDay()) {
+            throw new NotProratableByDay($price->planVersionId, $price->definition->model);
+        }
+    }
+
     private function assertQuantity(int $quantity): void
     {
         if ($quantity < 1) {
@@ -1101,6 +1121,16 @@ final class DatabaseSubscriptions implements Subscriptions
 
         $quantity ??= $this->currentQuantity($subscriptionId);
         $this->assertQuantity($quantity);
+
+        // The same refusal the immediate change gives, at the moment the
+        // customer asks — not an hour later inside a sweep, where nobody is
+        // listening and the only trace is a warning line.
+        $this->assertProratable($this->catalogue->priceFor(
+            $planVersionId,
+            $subscription->currency,
+            $subscription->billingInterval,
+            $subscription->intervalCount,
+        ));
 
         $id = (string) Str::uuid();
         $now = Date::now();

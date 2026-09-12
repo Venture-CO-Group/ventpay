@@ -224,6 +224,33 @@ visszavettem: a fázis a szünetelésen át nyitva marad, tehát az ablak nem ü
 összegek fázispárokból jönnek — egy át nem élt hónapban nincs pár, tehát hibás összeg sem.
 A szüneteltetés és a számlázható periódusok viszonya M1.4-es döntés, a BACKLOG hordozza.
 
+### Kilencedik biztonsági kör (2 blokkoló + 6 SHOULD, mind javítva)
+
+- [x] **a használatalapú árat periodikus díjként áraztam.** A kapu azt kérdezte, van-e
+      TÁROLT összeg — ami csak a sávos árat fogta meg. A `metered` és a `package` is tárol
+      összeget, csak az EGYSÉGÁR: naponta felosztva ez egy teljes havi flat díj
+      jóváírását adta **huszonhat forint** terhelés ellenében. Nettó ~16 000 HUF kifolyás
+      egy olyan csomagra váltásért, aminek soha nem volt havidíja. A kérdés mostantól a
+      **modellről** szól (`PricingModel::isProratableByDay()`, allow-list indoklással)
+- [x] **tulajdonosi döntés kimondva:** a `per_unit` periodikus **férőhelydíj**, tehát
+      arányosítható; a `metered`, a `package` és a sávos nem
+- [x] **a `/change` végrehajtotta a váltást, majd 400-at adott rá.** A kivétel a commit
+      UTÁNI visszaolvasásban keletkezett: a hívó elutasítást kapott, miközben a plan
+      elmozdult, az item kicserélődött, fázis nyílt és az outboxra került az esemény. A
+      kérdés mostantól **minden írás előtt** hangzik el, mind a három úton
+- [x] a periódushatár pillanatában a preview és a `/change` ugyanúgy dönt — eddig a
+      kalkulátor `greaterThan`-je és a `changeNow()` `lessThanOrEqualTo`-ja között a
+      preview „ingyen"-t adott, a `/change` 409-et
+- [x] **a `preceding` property-tesztje tautológia volt**: a horgonynap-csonkolást kivéve a
+      teljes készlet zöld maradt, miközben a február–márciusi ablak 28 nap helyett 31-re
+      nőtt. Most a másik irányt is állítja (`preceding(following(P)) == P`), és külön
+      tesztet kapott a hónapvégi horgony
+- [x] a jóváírás sorának darabszáma mérve: a régit hordozza, a terhelés az újat
+- [x] az ütemezett fázis `prorates` jelzése mérve — tárolt jelzés, amit az M1.4
+      tekintélyként olvas
+- [x] **a seprések tenant-izolációja mérve** (három packet óta hordozott tétel): az
+      izolációt kizárólag az RLS tartja, és ez eddig állítás volt, nem mérés
+
 **Eldőlt kérdés:** a `past_due` **arányosít** — a bizonylat kiállt, csak nincs
 kifizetve; egy lemondott kártya nem jelentheti egyben azt is, hogy a vevő ingyen
 marad a drágább planen. Az `incomplete` **nem**: ott még nem érkezett pénz, amit
