@@ -973,3 +973,62 @@ it('a rövidített ablak is viszi a férőhelyeket', function () {
         ->and((int) $line->unit_amount_minor)->toBe(150_000)
         ->and((int) $line->quantity)->toBe(1);
 });
+
+it('a futás és a visszavont lemondás versenyében sem fagy be az előfizetés', function () {
+    // A `resume()` a továbbgördítési döntést zár nélküli olvasásból hozta, és
+    // a feltételes UPDATE nem mondta újra: egy közben commitoló futás
+    // `billed_through`-ja után a resume nem gördített, és az előfizetés
+    // ugyanúgy befagyott — jogosult, kiszolgáljuk, soha nem számlázunk —,
+    // csak versenyhelyzetben.
+    $this->subscriptions->cancel($this->subscription->id, immediately: false, reason: 'nem újítom meg');
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
+
+    $raced = false;
+
+    DB::beforeExecuting(function (string $query) use (&$raced): void {
+        // A zárolt újraolvasás ELÉ: a futás épp most commitolta a frontiert.
+        // A javítás előtt a döntés egy zár nélküli olvasásból született, ami
+        // ezt a beékelést nem látta.
+        if ($raced || ! str_contains($query, 'for update')) {
+            return;
+        }
+
+        $raced = true;
+
+        DB::table('subscriptions')->where('id', $this->subscription->id)->update([
+            'billed_through' => Carbon::parse('2026-04-01T00:00:00', 'Europe/Budapest'),
+        ]);
+    });
+
+    $resumed = $this->subscriptions->resume($this->subscription->id, 'mégis maradok');
+
+    expect($raced)->toBeTrue()
+        // A periódus akkor is továbbgördült, ha a frontier a döntés UTÁN
+        // került a helyére.
+        ->and($resumed->currentPeriodStart->equalTo(Carbon::parse('2026-04-01T00:00:00', 'Europe/Budapest')))
+        ->toBeTrue();
+
+    // És a következő hónap számlázódik.
+    expect(sweep_at('2026-05-01T00:05:00'))->toBe(1);
+});
+
+it('a periódus első pillanatában lemondó nem hagy örökre hibás futáselemet', function () {
+    // Nulla szélességű ablakra a `billing_documents_period_forward` kényszer
+    // elutasít, és az elem minden órában újra elhasalna. Nem szolgáltunk
+    // semmit: kihagyás a helyes válasz, nem örök hiba.
+    $start = $this->subscriptions->find($this->subscription->id)->currentPeriodStart;
+
+    Carbon::setTestNow($start);
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'azonnal');
+
+    expect(sweep_at('2026-03-01T02:00:00'))->toBe(0);
+
+    expect(DB::table('billing_documents')->count())->toBe(0)
+        ->and(DB::table('billing_run_items')->where('subscription_id', $this->subscription->id)->value('status'))
+        ->toBe('skipped');
+
+    // És nem próbálkozik újra a végtelenségig.
+    expect(sweep_at('2026-03-01T03:00:00'))->toBe(0)
+        ->and(DB::table('billing_run_items')->where('status', 'failed')->count())->toBe(0);
+});

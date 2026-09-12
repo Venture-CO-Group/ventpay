@@ -46,6 +46,28 @@
       éles futás csinál (a beágyazott tranzakciók mentőpontjai elfogyasztják a
       subtransaction-slotokat)
 
+### Negyedik biztonsági kör (1 blokkoló + 6 SHOULD)
+
+- [x] **a `resume()` a továbbgördítési döntést zár nélküli olvasásból hozta**, és a
+      feltételes UPDATE nem mondta újra: egy közben commitoló futás `billed_through`-ja
+      után a resume nem gördített, és az előfizetés ugyanúgy befagyott — csak
+      versenyhelyzetben. A döntés mostantól a zárolt újraolvasásból születik
+- [x] a periódus első pillanatában lemondó nem hagy örökre hibás futáselemet: nulla
+      szélességű ablakra a kényszer elutasít, és az elem minden órában újra elhasalt volna.
+      Nem szolgáltunk semmit — kihagyás a helyes válasz
+- [x] a `billed_through` mozgása bekerült a bizonylat auditsorába: enélkül egy később
+      sztornózott bizonylat után a „meddig van rendezve" nem rekonstruálható
+- [x] a `stateWhenEnded()` rendezése **védekező** — egy előfizetés nem tud kétszer véget
+      érni, tehát a mutáció nem harap. Kimondva, nem tesztet színlelve
+
+**Emberi kapuba emelve (#18):** a szüneteltetéssel végződő periódus ma kiszámlázhatatlanná
+válik — aki a hónap utolsó napján szüneteltet, ingyen kapja az egész hónapot, havonta
+ismételhetően. A kézenfekvő kódjavítás (ne horgonyozzunk újra) **túlkorrigál**: akkor a
+teljes periódus kiszámlázódna a szüneteltetett napokkal együtt, és utána minden
+végigszünetelt hónap is. A helyes válasz a ténylegesen leszolgált intervallumok ismerete,
+amit a fázisok nem tartanak nyilván — és előtte egy termékdöntés arról, hogy egy
+szüneteltetéssel végződő periódus díjköteles-e egyáltalán.
+
 ### Harmadik biztonsági kör (2 blokkoló + 6 SHOULD, mind javítva)
 
 - [x] **ingyenes próbaidőt számláztunk ki.** Az előző kör javítása minden lemondott

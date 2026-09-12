@@ -235,6 +235,17 @@ final class DatabaseBillingRun implements BillingRun
                 return false;
             }
 
+            if (! $servedEnd->greaterThan($subscription->currentPeriodStart)) {
+                // Cancelled in the very first instant of a period: nothing was
+                // served, so there is nothing to bill — and a document whose
+                // window has no width is refused by the database, which would
+                // have left the item failing for ever instead.
+                $this->subscriptions->billedThrough($subscriptionId, $servedEnd);
+                $this->markItem($runId, $subscriptionId, 'skipped');
+
+                return false;
+            }
+
             $closing = new Period($subscription->currentPeriodStart, $servedEnd);
 
             if (! $this->owesForServedPeriod($subscription)) {
@@ -447,6 +458,11 @@ final class DatabaseBillingRun implements BillingRun
                 'total_minor' => $subtotal->amountMinor,
                 'currency' => $currency->code,
                 'line_count' => count($lines),
+                // Where this leaves the subscription's settled-up-to mark.
+                // Without it, a document later voided leaves no trace of how
+                // the frontier moved, and "what is still owed" becomes a
+                // question nobody can answer from the record.
+                'billed_through' => $closing->end->toIso8601String(),
             ],
         );
 

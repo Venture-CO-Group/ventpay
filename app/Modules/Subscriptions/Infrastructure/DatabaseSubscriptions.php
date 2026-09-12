@@ -704,19 +704,27 @@ final class DatabaseSubscriptions implements Subscriptions
             throw new InvalidArgumentException('That subscription is not scheduled to be cancelled.');
         }
 
-        // If the period it was ending in has already been invoiced, it has to
-        // move on: the billing run deliberately does not roll a subscription
-        // that is ending, so a cancellation withdrawn after the final invoice
-        // left the row settled up to a boundary it would never cross —
-        // entitled, served, and never billed again, silently and for ever.
-        // Rolling the period is what the run would have done had the customer
-        // not been leaving.
-        $rollForward = $row->billed_through !== null
-            && ! Carbon::parse((string) $row->billed_through)->lessThan(
-                Carbon::parse((string) $row->current_period_end)
-            );
+        $this->database->connection()->transaction(function () use ($subscriptionId, $reason, $state): void {
+            // Re-read with the row held, and decide here. Computed from the
+            // unlocked read above, the answer was a snapshot: a billing run
+            // holding this row could commit `billed_through` in between, and
+            // the resume would then decline to roll a period that had just
+            // been settled — leaving the subscription entitled, served, and
+            // never billable again. The same silent, permanent freeze the
+            // unlocked version was written to fix, one race away.
+            $held = $this->table('subscriptions')->where('id', $subscriptionId)->lockForUpdate()->first();
 
-        $this->database->connection()->transaction(function () use ($subscriptionId, $reason, $state, $rollForward): void {
+            // If the period it was ending in has already been invoiced, it has
+            // to move on: the billing run deliberately does not roll a
+            // subscription that is ending, so a cancellation withdrawn after
+            // the final invoice would otherwise sit at a boundary it never
+            // crosses. Rolling it is what the run would have done had the
+            // customer not been leaving.
+            $rollForward = $held !== null
+                && $held->billed_through !== null
+                && ! Carbon::parse((string) $held->billed_through)->lessThan(
+                    Carbon::parse((string) $held->current_period_end)
+                );
             // Conditional as well: resuming a subscription that was cancelled
             // outright in between would clear its cancellation date and leave
             // a terminal row with an ended_at and no reason for it.
@@ -854,6 +862,18 @@ final class DatabaseSubscriptions implements Subscriptions
         }
 
         $spent = Carbon::parse((string) $row->current_period_end)->lessThanOrEqualTo(Date::now());
+
+        // A period that ran out while the subscription was paused is left
+        // behind here, and that loses a month somebody may have served most
+        // of. Not re-anchoring is not the fix: the run would then bill the
+        // whole period, paused days and all, and every fully-paused month
+        // after it — over-billing to cure under-billing.
+        //
+        // Billing it correctly means knowing which parts of the period were
+        // actually served, which is an interval history the phases do not
+        // keep: they track plan changes, not pauses. That is a packet, and
+        // before it a business decision about whether a pause at the end of a
+        // served month is chargeable at all. HUMAN-QUEUE #18.
 
         if (! $coversTrial && ! $spent) {
             // Mid-cycle, and the cycle is still running: the customer comes
