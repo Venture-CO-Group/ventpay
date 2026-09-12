@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [master, main]
+  schedule:
+    # 02:40 UTC. A nightly mérések, és semmi más.
+    - cron: '40 2 * * *'
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -68,8 +71,13 @@ jobs:
       # Global floor is 85%. The 95% floor for Ledger, Payments, Tax, Invoicing
       # and Metering (CLAUDE.md 8.) becomes enforceable once those modules carry
       # code — M0.5 and M3.
+      # Without the nightly group: the ten-thousand-subscription measurement
+      # builds its own fixture and rebuilds the schema without a transaction,
+      # which is minutes on every pull request to re-measure something that
+      # changes only when the run's query shape does. It has its own schedule
+      # below.
       - name: Pest
-        run: ./vendor/bin/pest --coverage --min=85 --coverage-clover=coverage.xml
+        run: ./vendor/bin/pest --exclude-group=nightly --coverage --min=85 --coverage-clover=coverage.xml
 
       # 85 percent globally is not the whole rule: the modules that compute
       # money owe 95, and one number for the suite lets a well-covered kernel
@@ -182,7 +190,52 @@ jobs:
         run: php artisan ventpay:human-queue --check
 
       - name: Pest
-        run: ./vendor/bin/pest
+        run: ./vendor/bin/pest --exclude-group=nightly
+
+  nightly:
+    name: Nightly measurements
+    # Only on the schedule: the ten-thousand-subscription run takes minutes and
+    # measures the shape of the run's queries, which does not change per pull
+    # request. Left on every PR it would be a tax on every change; left out
+    # entirely it would be a measurement that exists only in a Makefile.
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: ventpay_test
+          POSTGRES_USER: ventpay
+          POSTGRES_HOST_AUTH_METHOD: trust
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+        ports:
+          - 127.0.0.1:5432:5432
+    env:
+      APP_ENV: testing
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: ventpay_test
+      DB_USERNAME: ventpay_app
+      DB_PASSWORD: ''
+      DB_OWNER_USERNAME: ventpay
+      DB_OWNER_PASSWORD: ''
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
+
+      - name: Composer install
+        run: composer install --prefer-dist --no-progress --no-interaction
+
+      - name: Database role
+        run: php artisan ventpay:provision-db
+
+      - name: Nightly measurements
+        run: ./vendor/bin/pest --group=nightly
 
   secret-scan:
     name: Secret and card-data scan
