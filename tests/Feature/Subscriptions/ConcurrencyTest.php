@@ -201,8 +201,12 @@ it('a periódusvégi lemondás a döntés után sem csúszik át az újrahorgony
     // A sweep elemenként hibatűrő: a visszautasított írás egy kihagyott elem.
     expect($this->subscriptions->endExpiredTrials())->toBe(0);
 
-    expect($this->subscriptions->find($trial->id)->currentPeriodEnd->toIso8601String())
-        ->toBe($boundary->toIso8601String());
+    // A TÁROLT határ, nem az olvasáskor levezetett: ez a teszt arról szól,
+    // hogy a seprés nem írt. A `find()` egy lejárt próbaidőt levezetve már
+    // felsepertnek mutat — az helyes, de itt nem azt kérdezzük.
+    expect(Carbon::parse(
+        (string) DB::table('subscriptions')->where('id', $trial->id)->value('current_period_end')
+    )->toIso8601String())->toBe($boundary->toIso8601String());
 
     Carbon::setTestNow();
 });

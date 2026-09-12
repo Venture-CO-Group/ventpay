@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Subscriptions\Domain\Contracts;
 
+use App\Modules\Subscriptions\Domain\SubscriptionPhaseRef;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Support\Carbon;
 
 /**
  * The subscription lifecycle (specifikáció 9).
@@ -36,6 +38,29 @@ interface Subscriptions
     ): SubscriptionRef;
 
     public function find(string $subscriptionId): SubscriptionRef;
+
+    /**
+     * The phases that overlap a stretch of time, oldest first.
+     *
+     * Overlap, not "started within": a subscription that has been renewing for
+     * a year has one phase that started last January and is still open, and a
+     * query for phases that began inside this period would find none of it.
+     *
+     * @return list<SubscriptionPhaseRef>
+     */
+    public function phasesIn(string $subscriptionId, Carbon $from, Carbon $to): array;
+
+    /**
+     * Whether the subscription already had a phase open at this moment.
+     *
+     * "Did it exist yet" — asked because a period can be derived from the
+     * anchor for a moment before the subscription was created, and answering
+     * about such a window is answering about nothing. A trial that re-anchors
+     * makes this ordinary rather than exotic: the anchor moves to the trial's
+     * end, and the period "before" it is two weeks the subscription did not
+     * live through.
+     */
+    public function existedAt(string $subscriptionId, Carbon $moment): bool;
 
     public function transition(string $subscriptionId, SubscriptionState $to, string $reason): SubscriptionRef;
 
@@ -76,9 +101,32 @@ interface Subscriptions
     public function expireIncomplete(): int;
 
     /**
-     * Schedules a plan change for the next period boundary (spec 9.3).
+     * Moves the subscription onto another plan version now, mid-period.
+     *
+     * The period boundary does not move: what the change costs is settled by
+     * proration (spec 9.2), and the billing run reads it off the phases this
+     * leaves behind.
      */
-    public function scheduleChange(string $subscriptionId, string $planVersionId, int $quantity = 1): string;
+    /**
+     * A null quantity means "however many seats it has now", which is the
+     * only thing an omitted quantity can honestly mean. Defaulting to one
+     * silently cancelled nine of a ten-seat subscription's licences and moved
+     * the proration by the difference — a plan change is a question about the
+     * plan, and nobody asking it has said anything about seats.
+     */
+    public function changeNow(
+        string $subscriptionId,
+        string $planVersionId,
+        string $reason,
+        ?int $quantity = null,
+    ): SubscriptionRef;
+
+    /**
+     * Schedules a plan change for the next period boundary (spec 9.3).
+     *
+     * A null quantity keeps the seats the subscription has, as above.
+     */
+    public function scheduleChange(string $subscriptionId, string $planVersionId, ?int $quantity = null): string;
 
     public function revokeSchedule(string $scheduleId): void;
 

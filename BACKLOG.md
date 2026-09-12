@@ -19,7 +19,7 @@
 |---|---|---|---|
 | M1.1 | Katalógus | `feat/m1-catalog` | ✅ mergelve |
 | M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ✅ mergelve |
-| M1.3 | Arányosítás és preview | `feat/m1-proration` | 🟡 folyamatban |
+| M1.3 | Arányosítás és preview | `feat/m1-proration` | ✅ mergelve (12 review-kör) |
 | M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ⬜ |
 
 ## M2 — Stripe (Track B)
@@ -68,6 +68,18 @@
 | M6.7 | Integrációs wizard (nem élesítve) | `feat/m6-wizard` | ⬜ |
 | M6.8 | v2 csontváz: KYC, payout | `feat/m6-v2-stubs` | ⬜ |
 
+## M1.4-be átvitt tételek (M1.3 review)
+
+- **`proration_behavior`** (`immediate` vs `next_invoice`, spec 9.2): a kapcsoló azt dönti el,
+  hogy az arányosításból **azonnal** bizonylat lesz-e, vagy a következő számlára kerül. Bizonylat
+  az M1.4-ben van; a kapcsoló ott kap értelmet, addig minden arányosítás a következő számlára megy.
+- **Mennyiség-váltás arányosítása** (ugyanaz a plan verzió, más darabszám): a `changeNow()` ma
+  elutasítja („már ezen a verzión van"). A fázis már hordoz mennyiséget, a kalkulátor is — a
+  hiányzó rész a váltási művelet.
+- **`past_due` arányosítása**: a számla létezik, csak nincs kifizetve, tehát a fel nem használt
+  rész elvileg jóváírandó. Az állapotgép szerint viszont nem `billable`. Döntés kell hozzá, addig
+  a jóváírás elmarad (a biztonságos irány).
+
 ## M1.3-ba átvitt review-tételek
 
 A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-réteg ott épül:
@@ -78,3 +90,61 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
 - `scheduleChange()` tranzakcióban, és a második függő ütemezés 409 legyen, ne nyers 500
 - a `subscriptions_state_change_recorded` trigger óraeltolódás-érzékenysége
   (`occurred_at >= old.updated_at`, mindkettő PHP-óra)
+
+## Átvitt tételek
+
+- **M1.4-ben ellenőrizendő:** a `prorates` ma a `SubscriptionState::hasDocumentForPeriod()`
+  allow-listjéből jön, ami *állítás* a bizonylatokról, nem lekérdezés. Amint a
+  `billing_documents` létezik, a szabálynak a tényleges bizonylatra kell kérdeznie, és
+  az allow-list minden ágát szembe kell állítani a valósággal. A reviewer joggal
+  jelezte: amíg az Invoicing nem él, ez a döntés nem verifikálható, csak elhihető.
+- **M1.4 szerződése:** az alapsor a periódus ELEJI fázis planjéé (lásd a
+  `ProrationPreviewTest` „az M1.4 szerződése" tesztjét, 31 000 − 16 000 + 32 000 = 47 000).
+  Ha az alapsor a mai planből jönne, minden arányosítási összeg duplán számolna.
+- **A `ProrationCalculator` jóváírása katalógusárból számol**, nem abból, amit ténylegesen
+  kiszámláztunk. Amint a `billing_document_lines` létezik, a jóváírásnak az ellentételezett
+  sorból kell jönnie (a kalkulátor saját TODO-ja is ezt mondja az adópontról).
+- **M1.4-ben ellenőrizendő:** a számlázási futás a *záruló* periódusra hívja a
+  `forRecordedChange($id, $period)`-ot, és a periódusvalidáció ezt engedi. Ha a futás
+  egy annál régebbi periódust számlázna utólag, a validáció elutasítja — ez szándékos,
+  de a futás sorrendjét ehhez kell igazítani.
+- **A preview idempotencia-kulcsra memoizált.** Egy újrahasznált kulcs a korábbi,
+  időfüggő árat adja vissza (24 óráig). Az OpenAPI kimondja, de tisztább volna egy
+  `GET`-szerű, nem memoizált útvonal. M1.5 (SDK) előtt eldöntendő.
+- **M1.4: a kedvezmény és az arányosítás összefésülése.** Az arányosítási sorok listaáron
+  jönnek (spec 10.3: a kedvezmény külön dokumentumsor). A számlázási futásnak a periódusra
+  eső kedvezménysort a váltás utáni összegekre kell számolnia, különben egy 50%-os kupon
+  mellett a `period_net` kétszerese a valóban fizetendőnek. Az API ezt ma `amount_basis`
+  és `discounts_apply` mezőkkel mondja ki, de a *kiszámolása* az M1.4 dolga.
+- **M1.4: az arányosítási sorok nem a lezárt bizonylatba kerülnek.** A 47 000-es
+  szerződés-teszt a periódusra vetített összeg, nem egy dokumentum végösszege — a spec 9.2
+  szerint az arányosítás a KÖVETKEZŐ számlán jelenik meg sorként, a 10.2 szerint pedig
+  `open` dokumentumon sor már nem módosítható.
+- **Teljesítmény:** a `withTrialResolved()` lejárt próbaidő esetén a tenant időzónáját
+  kérdezi (egy lekérdezés). Ma `toRef()` csak egysoros utakon hívódik; egy listázó
+  végpontnál ez N+1 lenne. A `Tenants::timezone()` kérésenkénti gyorsítótárazása az M1.4
+  teljesítménytesztjével együtt nézendő.
+- **Az `assertRealPeriod()` két ablakot enged: az aktuálisat és a horgonyból levezetett
+  zárulót.** Egy szünetelésben töltött hónapra kérdezve ez utóbbi „valódinak" számít, és
+  nulla sort ad. Ez nem termel hibás összeget — az összegek fázispárokból jönnek, és egy
+  át nem élt hónapban nincs pár —, **de a szünet ELŐTTI periódus arányosítása a hosszú
+  szünet utáni újrahorgonyzás után lekérdezhetetlenné válik**: sem a `forRecordedChange()`
+  aktuálisra, sem a zárulóra, sem a `forLastRecordedChange()` nem adja vissza, a régi
+  ablakra pedig `PeriodNotOnBoundary` jön. Ha az M1.4 futása a szünet előtt nem számlázta
+  ki, az a pénz semmilyen hívóval nem hozható elő. Az M1.4-nek ki kell mondania, mely
+  periódusokra állít ki bizonylatot, és a szünet előttieket le kell zárnia, MIELŐTT a
+  visszatérés újrahorgonyoz.
+- **Férőhely-váltás (quantity-only change) külön packet.** Ma sem a `/preview`, sem a
+  `/change` nem fogadja: mindkettő ugyanazzal a szabállyal utasít el („már ezen a
+  verzión van"). A valódi termékigény az, hogy a darabszám önmagában is változhasson,
+  arányosítással — ez az M1.5-be tartozik, és a `/v1`-en additív bővítés. A **határra
+  ütemezett** férőhely-váltás viszont már ma megengedett (teljes periódus az új
+  darabszámon), mert arányosítást nem igényel.
+- **Használatalapú plan-váltás (`metered`, `package`, sávos).** Ma mindhárom végpont
+  elutasítja (`NotProratableByDay`, 422), mert a jóváírás alapja egy egységár volna, nem
+  periódusdíj — naponta felosztva ez egy teljes havi flat díj jóváírását adta huszonhat
+  forint terhelés ellenében. Helyesen ehhez a mérés (metering) kell: a használatalapú
+  rész arányosítása nem naptári napokkal, hanem a tényleges fogyasztással történik.
+  M4-es packet; a `per_unit` viszont periodikus férőhelydíj, azt arányosítjuk. A
+  **határra ütemezett** váltás mindkét irányban megengedett, mert ott nincs mit
+  arányosítani — ez ma az egyetlen út egy használatalapú csomagra vagy arról elfelé.

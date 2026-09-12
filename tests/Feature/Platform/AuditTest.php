@@ -8,6 +8,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\TenantContextMissing;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Tests\Concerns\RefreshesSchema;
 
@@ -246,4 +247,43 @@ it('az aktor azonosítója pszeudonim, nem e-mail cím', function () {
     // táblában nem pszeudonimizált azonosító.
     expect(fn () => AuditActor::member('director@ventureco.group'))
         ->toThrow(InvalidArgumentException::class);
+});
+
+it('a napló sorrendje azonos időbélyeg mellett is egyértelmű', function () {
+    // Az append-only napló azért létezik, hogy megmondja, mi UTÁN mi történt.
+    // Egy kérésen belül minden sor ugyanazt a `created_at`-et kapja — a
+    // `now()` a kérésre befagy —, tehát időbélyeg szerint rendezve a válasz
+    // véletlenszerű volt, és a katalógus auditteszte ezen ingadozott.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T12:00:00Z'));
+
+    foreach (['first', 'second', 'third', 'fourth'] as $index => $action) {
+        $this->audit->record(
+            action: $action,
+            resourceType: 'probe',
+            resourceId: 'probe_'.$index,
+            actor: AuditActor::system(),
+        );
+    }
+
+    // A premissza kimondva: tényleg egyetlen időbélyeg van, tehát a sorrendet
+    // nem az adja.
+    expect(DB::table('audit_logs')->pluck('created_at')->unique())->toHaveCount(1)
+        ->and(DB::table('audit_logs')->orderBy('sequence')->pluck('action')->all())
+        ->toBe(['first', 'second', 'third', 'fourth']);
+
+    Carbon::setTestNow();
+});
+
+it('a sorszámot az alkalmazás nem írhatja felül', function () {
+    // Ha az alkalmazás megadhatná, a sorrend ugyanúgy állítható volna, mint a
+    // többi mező — és a napló épp attól napló, hogy nem az.
+    $this->audit->record(
+        action: 'probe',
+        resourceType: 'probe',
+        resourceId: 'probe_1',
+        actor: AuditActor::system(),
+    );
+
+    expect(fn () => DB::update('update audit_logs set sequence = 1'))
+        ->toThrow(QueryException::class);
 });

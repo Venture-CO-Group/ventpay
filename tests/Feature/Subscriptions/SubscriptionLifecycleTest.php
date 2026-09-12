@@ -422,30 +422,31 @@ it('az állapotot elavult ismeret alapján nem írja felül', function () {
     expect($this->subscriptions->find($subscription->id)->state)->toBe(SubscriptionState::Canceled);
 });
 
-it('a próbaidő alatt lemondott előfizetés határa nem mozdul', function () {
-    // Az újrahorgonyzás különben két héttel kitolná a lemondás esedékességét:
-    // ennyivel tovább jogosult az ügyfél, és a számlázási futás egy olyan
-    // periódust számlázna ki, amire már nem szól megállapodás.
+it('a próbaidő alatt lemondott előfizetés a próbaidő végén ér véget', function () {
+    // A vevő azt mondta, ne újítsuk meg — a próbaidő vége pedig pont az a
+    // pillanat, amikor a számlázás elkezdődne. Korábban aktívvá vált egy
+    // olyan periódusra, ami az ingyenes próbanapokat is tartalmazta: azt a
+    // számlázási futás teljes áron kiszámlázta volna, és az arányosítás úgy
+    // árazta, mintha azokra a napokra is fizetett volna.
     Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
 
     $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
-    $boundary = $subscription->currentPeriodEnd;
-
     $this->subscriptions->cancel($subscription->id, immediately: false, reason: 'meggondolta');
 
     Carbon::setTestNow(Carbon::parse('2026-03-15T09:00:01Z'));
-    $this->subscriptions->endExpiredTrials();
 
-    $activated = $this->subscriptions->find($subscription->id);
+    expect($this->subscriptions->endExpiredTrials())->toBe(1);
 
-    expect($activated->state)->toBe(SubscriptionState::Active)
-        ->and($activated->currentPeriodEnd->toIso8601String())->toBe($boundary->toIso8601String());
+    $ended = $this->subscriptions->find($subscription->id);
 
-    // És a határon tényleg véget ér.
+    expect($ended->state)->toBe(SubscriptionState::Canceled)
+        // És nincs fizetett periódus, amit ki lehetne számlázni.
+        ->and($ended->endedAt)->not->toBeNull();
+
+    // A lemondási seprésnek már nincs mit tennie vele.
     Carbon::setTestNow(Carbon::parse('2026-04-01T09:00:01Z'));
 
-    expect($this->subscriptions->endDueCancellations())->toBe(1)
-        ->and($this->subscriptions->find($subscription->id)->state)->toBe(SubscriptionState::Canceled);
+    expect($this->subscriptions->endDueCancellations())->toBe(0);
 });
 
 it('a próbaidő vége és az újrahorgonyzás egyetlen írás', function () {
@@ -466,4 +467,244 @@ it('a próbaidő vége és az újrahorgonyzás egyetlen írás', function () {
     expect(DB::table('subscription_events')->count())->toBe($events + 1)
         ->and($activated->anchorAt->toDateString())->toBe('2026-03-15')
         ->and($activated->state)->toBe(SubscriptionState::Active);
+});
+
+it('a past_due-ból visszatérő előfizetés periódusa nem mozdul', function () {
+    // Az újrahorgonyzás CSAK a próbaidőből kivezető úton jár. Minden
+    // `→ active` átmenetre alkalmazva egy régen lejárt próbaidővel bíró,
+    // ciklus közepén lévő előfizetés periódusa visszaállt volna a próbaidő
+    // utáni hónapra — a határ elmozdul a vevő alatt, és a következő számla
+    // egy olyan periódusról szól, amiről nincs megállapodás.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $trial = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->endExpiredTrials();
+
+    // Két periódussal később a kártya elbukik, majd sikerül.
+    Carbon::setTestNow(Carbon::parse('2026-05-20T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->advancePeriod($trial->id);
+    $before = $this->subscriptions->find($trial->id);
+
+    $this->subscriptions->transition($trial->id, SubscriptionState::PastDue, 'kártya elutasítva');
+    $recovered = $this->subscriptions->transition($trial->id, SubscriptionState::Active, 'újrapróbálkozás sikerült');
+
+    expect($recovered->currentPeriodStart->toIso8601String())->toBe($before->currentPeriodStart->toIso8601String())
+        ->and($recovered->currentPeriodEnd->toIso8601String())->toBe($before->currentPeriodEnd->toIso8601String());
+});
+
+it('számlázható periódus nem kezdődhet a próbaidő vége előtt — a DB fogja', function () {
+    // Az alkalmazás mindhárom próbaidőből kivezető úton újrahorgonyoz. Ez az
+    // a kényszer, ami miatt egy negyedik utat nem lehet véletlenül megírni —
+    // migrációval vagy konzolszkripttel sem. Az átfedő periódus nem rossz
+    // szám, hanem néma: az arányosítás beárazza az ingyenes napokat is, és az
+    // eredmény továbbra is számnak látszik.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
+
+    $trial = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T09:00:01Z'));
+    $this->subscriptions->endExpiredTrials();
+
+    expect(DB::table('subscriptions')->where('id', $trial->id)->value('state'))
+        ->toBe(SubscriptionState::Active->value);
+
+    // Az aktív előfizetés periódusát visszatolni a próbaidő elé: elutasítva.
+    // Mentőpontról, mert egy elbukó statement a tesztet körülvevő tranzakciót
+    // is használhatatlanná teszi, és akkor a hiba onnan látszana, nem innen.
+    DB::statement('savepoint before_violation');
+
+    expect(fn () => DB::table('subscriptions')->where('id', $trial->id)->update([
+        'current_period_start' => Carbon::parse('2026-03-01T09:00:00Z'),
+    ]))->toThrow(QueryException::class);
+
+    DB::statement('rollback to savepoint before_violation');
+
+    // És a sor érintetlen maradt.
+    expect(Carbon::parse((string) DB::table('subscriptions')->where('id', $trial->id)->value('current_period_start'))
+        ->greaterThanOrEqualTo(Carbon::parse('2026-03-14T23:00:00Z')))->toBeTrue();
+});
+
+it('a próbaidős előfizetés szüneteltethető — a kényszer nem áll az állapotgép útjába', function () {
+    // Az első CHECK a mentesített állapotokat sorolta fel, és kifelejtette a
+    // `paused`-ot: a `trialing → paused` átmenet — amit az állapotgép enged —
+    // minden próbaidős előfizetésen nyers 500 lett, versenyhelyzet nélkül,
+    // mindig. A kényszer mostantól azt a két állapotot nevezi meg, amiről
+    // valóban szól, nem azokat, amiket átenged.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
+
+    $trial = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+
+    $paused = $this->subscriptions->transition($trial->id, SubscriptionState::Paused, 'a vevő kérte');
+
+    expect($paused->state)->toBe(SubscriptionState::Paused);
+});
+
+it('a lemondott próbaidőt nem lehet aktiválni — 409, nem adatbázishiba', function () {
+    // A Payments útja: beérkezik egy fizetés, és a kontraktuson aktiválni
+    // próbálja. Egy próbaidő alatt lemondott előfizetésnél ez korábban a
+    // CHECK kényszeren hasalt el, azaz 500-zal — pedig ez tiszta
+    // domain-szabály: a vevő azt mondta, ne újítsuk meg.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
+
+    $trial = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+    $this->subscriptions->cancel($trial->id, immediately: false, reason: 'meggondolta');
+
+    expect(fn () => $this->subscriptions->transition($trial->id, SubscriptionState::Active, 'első fizetés'))
+        ->toThrow(ForbiddenTransition::class);
+});
+
+it('a próbaidő lezárását a rendszer írja alá, bármelyik úton történik', function () {
+    // Az ötödik kör SHOULD-ja a kódban megvolt, de semmi nem állt rajta: a
+    // `AuditActor::system()` visszaírása a hívó aktorra zöld készletet hagyott.
+    // Egy ember neve egy döntés mellett, amit az óra hozott, hat hónappal
+    // később megválaszolhatatlan kérdés.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
+
+    $swept = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+    $inRequest = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+    $cancelled = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+    $this->subscriptions->cancel($cancelled->id, immediately: false, reason: 'meggondolta');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T09:00:01Z'));
+
+    // 1. a seprés útján
+    $this->subscriptions->endExpiredTrials();
+
+    // 2. és a kérésben, a görgetés előtti felzárkóztatással
+    $this->subscriptions->advancePeriod($inRequest->id);
+
+    foreach ([$swept->id, $inRequest->id, $cancelled->id] as $id) {
+        $event = DB::table('subscription_events')
+            ->where('subscription_id', $id)
+            ->whereIn('reason', ['trial ended', 'cancelled during the trial, so no paid period begins'])
+            ->first();
+
+        expect($event)->not->toBeNull()
+            ->and($event->actor_type)->toBe('system');
+    }
+});
+
+it('a lemondott próbaidő visszavonása a seprés előtt is elutasít', function () {
+    // A `resume()` a TÁROLT állapotot olvasta: a lejárt, fel nem sepert
+    // próbaidőnél a `find()` szerint már `canceled` volt, a `resume()` mégis
+    // lefutott és aktívvá tette — a seprés után viszont ugyanaz a hívás
+    // `ForbiddenTransition`. A válasz attól függött, futott-e már a seprés.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
+
+    $trial = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+    $this->subscriptions->cancel($trial->id, immediately: false, reason: 'meggondolta');
+
+    // A próbaidő lejárt, a seprés még nem futott.
+    Carbon::setTestNow(Carbon::parse('2026-03-15T09:30:00Z'));
+
+    expect($this->subscriptions->find($trial->id)->state)->toBe(SubscriptionState::Canceled)
+        ->and(fn () => $this->subscriptions->resume($trial->id, 'mégis maradok'))
+        ->toThrow(ForbiddenTransition::class);
+
+    // És a seprés után ugyanaz a válasz.
+    Carbon::setTestNow(Carbon::parse('2026-03-15T10:00:00Z'));
+    $this->subscriptions->endExpiredTrials();
+
+    expect(fn () => $this->subscriptions->resume($trial->id, 'mégis maradok'))
+        ->toThrow(ForbiddenTransition::class);
+});
+
+it('a próbaidő alatt szüneteltetett előfizetés visszatérhet, és most kezd fizetni', function () {
+    // Az újrahorgonyzás a „honnan jövünk" állapotra volt kötve, tehát a
+    // `paused → active` visszaúton elmaradt — és az `active` írás a CHECK
+    // kényszerbe ütközött. Nem versenyhelyzet: MINDEN próbaidő alatt
+    // szüneteltetett előfizetésen, mindig. És véglegesen: a próbaidő-seprés
+    // csak `trialing` sorokat keres, tehát a sor soha többé nem aktiválható.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
+
+    $trial = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-05T09:00:00Z'));
+    $this->subscriptions->transition($trial->id, SubscriptionState::Paused, 'a vevő kérte');
+
+    // Fél évvel később tér vissza.
+    Carbon::setTestNow(Carbon::parse('2026-09-01T09:00:00Z'));
+    $resumed = $this->subscriptions->transition($trial->id, SubscriptionState::Active, 'visszatért');
+
+    expect($resumed->state)->toBe(SubscriptionState::Active)
+        // A fizetett periódus MOST kezdődik, nem a fél éve lejárt próbaidőnél:
+        // különben a szünetelés hónapjait is kiszámláznánk.
+        ->and($resumed->currentPeriodStart->toIso8601String())
+        ->toBe(Carbon::parse('2026-09-01T09:00:00Z')->toIso8601String())
+        ->and($resumed->currentPeriodEnd->toIso8601String())
+        ->toBe(Carbon::parse('2026-10-01T09:00:00Z')->toIso8601String());
+});
+
+it('a ciklus közepén szüneteltetett előfizetés periódusa a visszatéréskor nem mozdul', function () {
+    // A másik oldal: egy régen lejárt próbaidejű, fizetett periódusban lévő
+    // előfizetés visszatérésekor a határ marad, ahol volt. Az újrahorgonyzás
+    // itt a vevő alól mozdítaná el a fordulónapot.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
+
+    $trial = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T09:00:01Z'));
+    $this->subscriptions->endExpiredTrials();
+
+    Carbon::setTestNow(Carbon::parse('2026-03-20T09:00:00Z'));
+    $before = $this->subscriptions->find($trial->id);
+    $this->subscriptions->transition($trial->id, SubscriptionState::Paused, 'szünet');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-25T09:00:00Z'));
+    $resumed = $this->subscriptions->transition($trial->id, SubscriptionState::Active, 'vissza');
+
+    expect($resumed->currentPeriodStart->toIso8601String())->toBe($before->currentPeriodStart->toIso8601String())
+        ->and($resumed->currentPeriodEnd->toIso8601String())->toBe($before->currentPeriodEnd->toIso8601String());
+});
+
+it('a próbaidőn BELÜL visszatérő előfizetés megtartja a hátralévő próbanapjait', function () {
+    // A hetedik kör javítása a „fél éve visszatérő" esetet fedte le. Aki öt
+    // nap múlva tér vissza — még a próbaidőn belül —, annál a „MOST kezd
+    // fizetni" horgony a próbaidő ELÉ tette a periódust, amit a saját CHECK
+    // kényszerünk elutasított: determinisztikus 500, és a sor a próbaidő
+    // végéig beragadt, mert a próbaidő-seprés csak `trialing` sorokat keres.
+    // A pénzügyi fele ugyanilyen valós: a vevő elvesztette volna a még meg
+    // sem kezdett próbanapjait.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
+
+    $trial = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF', trialDays: 14);
+    $trialEnd = $this->subscriptions->find($trial->id)->trialEnd;
+
+    Carbon::setTestNow(Carbon::parse('2026-03-05T09:00:00Z'));
+    $this->subscriptions->transition($trial->id, SubscriptionState::Paused, 'szünet');
+
+    // Öt nap múlva, még a próbaidőn belül.
+    Carbon::setTestNow(Carbon::parse('2026-03-10T09:00:00Z'));
+    $resumed = $this->subscriptions->transition($trial->id, SubscriptionState::Active, 'vissza');
+
+    // A fizetett periódus a próbaidő végén kezdődik, nem a visszatéréskor:
+    // a hátralévő öt nap megmarad, és a kényszer sem sérül.
+    expect($resumed->state)->toBe(SubscriptionState::Active)
+        ->and($resumed->currentPeriodStart->toIso8601String())->toBe($trialEnd->toIso8601String())
+        ->and($resumed->currentPeriodStart->greaterThanOrEqualTo($resumed->trialEnd))->toBeTrue();
+});
+
+it('a ciklus közepén, fél éve szünetelő előfizetés visszatéréskor friss periódust kap', function () {
+    // A `current_period_end` fél évvel a múltban maradt, és az
+    // `advancePeriod()` egyesével végiggörgette volna a szünetelésben töltött
+    // hónapokat — az M1.4-től mindegyik egy számlázható periódus. A
+    // HUMAN-QUEUE #17 szerint a visszatérő előfizetés MOST kezd fizetni; ez
+    // eddig csak a próbaidős ágon teljesült.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
+
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-10T09:00:00Z'));
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Paused, 'szünet');
+
+    Carbon::setTestNow(Carbon::parse('2026-09-01T09:00:00Z'));
+    $resumed = $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'vissza');
+
+    expect($resumed->currentPeriodStart->toIso8601String())
+        ->toBe(Carbon::parse('2026-09-01T09:00:00Z')->toIso8601String())
+        ->and($resumed->currentPeriodEnd->toIso8601String())
+        ->toBe(Carbon::parse('2026-10-01T09:00:00Z')->toIso8601String());
 });

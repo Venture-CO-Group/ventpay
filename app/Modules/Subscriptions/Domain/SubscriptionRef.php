@@ -17,6 +17,11 @@ final readonly class SubscriptionRef
         public string $planVersionId,
         public SubscriptionState $state,
         public string $currency,
+        // The billing interval is part of what the subscription is, and every
+        // caller that prices it needs it — asking the table again from another
+        // module is how a boundary gets crossed.
+        public string $billingInterval,
+        public int $intervalCount,
         public Carbon $anchorAt,
         public Carbon $currentPeriodStart,
         public Carbon $currentPeriodEnd,
@@ -24,4 +29,34 @@ final readonly class SubscriptionRef
         public bool $cancelAtPeriodEnd = false,
         public ?Carbon $endedAt = null,
     ) {}
+
+    /**
+     * Whether a phase beginning at this moment lands in an invoiced period.
+     *
+     * Not `state->isBillable()`, and not the subscription's current period
+     * either. Both lag: the trial's end is flipped by a sweep that runs
+     * hourly, and it is the same sweep that moves the period onto the first
+     * paid one. A change made in that window used to write a phase marked
+     * "never invoiced", and the credit for it was lost for good — a whole
+     * period's plan difference, per subscription, with nothing in the data
+     * saying it had happened.
+     *
+     * The moment is what decides, because the moment is what the trial's end
+     * can be compared against without waiting for anything to be swept.
+     *
+     * Which states have a document is an allow-list on the enum itself, with
+     * a reason on every arm — said as "not terminal" the rule silently let
+     * `unpaid` and `paused` through, and neither had been decided.
+     */
+    public function proratesAt(Carbon $moment): bool
+    {
+        if (! $this->state->hasDocumentForPeriod()) {
+            return false;
+        }
+
+        // And the trial's own days, which the state column can still be an
+        // hour behind on: a phase beginning before the trial ends is in the
+        // period nobody is invoiced for, whatever the state says yet.
+        return $this->trialEnd === null || ! $moment->lessThan($this->trialEnd);
+    }
 }

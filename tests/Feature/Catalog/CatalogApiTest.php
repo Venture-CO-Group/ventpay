@@ -336,7 +336,10 @@ it('a katalógus minden írása auditsort hagy', function () {
 
     $this->context->bind($this->alpha->id);
 
-    expect(DB::table('audit_logs')->orderBy('created_at')->pluck('action')->all())->toBe([
+    // A sorszám szerint, nem az időbélyeg szerint: egy kérésen belül minden
+    // sor ugyanazt a `created_at`-et kapja, és az „mi után mi" kérdésre a
+    // rendezés ilyenkor véletlenszerűen válaszolt.
+    expect(DB::table('audit_logs')->orderBy('sequence')->pluck('action')->all())->toBe([
         'plan.created',
         'plan_version.drafted',
         'price.added',

@@ -10,6 +10,7 @@ use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use App\Modules\Subscriptions\Domain\ForbiddenTransition;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -48,6 +49,7 @@ beforeEach(function () {
 
     Carbon::setTestNow(Carbon::parse('2026-03-01T10:00:00Z'));
 
+    $this->customerId = $customerId;
     $this->subscription = $this->subscriptions->create($customerId, $first->id, 'HUF');
     $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'fizetve');
 });
@@ -206,4 +208,249 @@ it('egy hibás elem nem viszi el az egész sweepet', function () {
     // A másik viszont lefut.
     expect($this->subscriptions->applyDueSchedules())->toBe(1)
         ->and($this->subscriptions->find($second->id)->planVersionId)->toBe($this->newVersion);
+});
+
+/**
+ * Egy determinisztikusan, minden körben ugyanúgy elbukó seprés.
+ *
+ * Korábban egy HUF ár nélküli verzióra ütemeztünk, de a `scheduleChange()`
+ * azóta az ütemezéskor megkérdezi az árat — ami helyes, csak épp a hibát a
+ * seprés elől viszi el. A hiba itt a fázis írásánál keletkezik, tehát a
+ * tranzakció visszagördül, ahogy egy valódi, javíthatatlan hibánál is.
+ */
+function make_sweep_fail(): void
+{
+    test()->sweepFails = true;
+
+    DB::beforeExecuting(function (string $query): void {
+        if (test()->sweepFails && str_contains($query, 'insert into "subscription_phases"')) {
+            throw new RuntimeException('a fázis nem írható');
+        }
+    });
+}
+
+/** Ugyanaz a seprés, javítás után. */
+function let_sweep_succeed(): void
+{
+    test()->sweepFails = false;
+}
+
+it('a sokadszor is hibázó ütemezés feladja, és nem némán', function () {
+    // A seprés eddig elkapta a hibát, naplózott és továbbment — a rollback
+    // viszont a claim-et is visszaadta, tehát a következő óra ugyanígy járt.
+    // Örökre újrapróbálkozó, néma hiba: a váltás sosem történik meg, és
+    // senki nem tud róla.
+    // Egy publikált verzió, aminek nincs HUF ára: az ütemezés felvehető, de
+    // az alkalmazás minden körben ugyanúgy elhasal rajta.
+    $scheduleId = $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion);
+    make_sweep_fail();
+
+    Carbon::setTestNow($this->subscriptions->find($this->subscription->id)->currentPeriodEnd->copy()->addMinutes(5));
+
+    $limit = (int) config('ventpay.subscriptions.max_schedule_attempts');
+
+    for ($attempt = 0; $attempt < $limit + 2; $attempt++) {
+        expect($this->subscriptions->applyDueSchedules())->toBe(0);
+    }
+
+    $schedule = DB::table('subscription_schedules')->where('id', $scheduleId)->first();
+
+    // Pontosan a limitig próbálkozott, nem tovább.
+    expect((int) $schedule->attempts)->toBe($limit)
+        ->and($schedule->applied_at)->toBeNull()
+        ->and($schedule->last_error)->not->toBeNull()
+        // És a feladás nyomot hagy, amire riasztani lehet.
+        ->and(DB::table('audit_logs')
+            ->where('action', 'subscription.change_abandoned')
+            ->where('resource_id', $this->subscription->id)
+            ->count())->toBe(1);
+});
+
+it('a hibaoszlop csak a kivétel osztályát tárolja, üzenetet soha', function () {
+    // Egy QueryException üzenete a lekérdezést hordozza a behelyettesített
+    // paraméterekkel — ez az oszlop pedig emberi szemnek készül.
+    $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion);
+    make_sweep_fail();
+
+    Carbon::setTestNow($this->subscriptions->find($this->subscription->id)->currentPeriodEnd->copy()->addMinutes(5));
+
+    $this->subscriptions->applyDueSchedules();
+
+    $error = (string) DB::table('subscription_schedules')
+        ->where('subscription_id', $this->subscription->id)
+        ->value('last_error');
+
+    expect(class_exists($error) || interface_exists($error))->toBeTrue()
+        ->and($error)->not->toContain(' ')
+        ->and($error)->not->toContain('select');
+});
+
+it('a feladott ütemezés után lehet újat kérni, nem 500-at kap a vevő', function () {
+    // A feladás eddig `applied_at IS NULL AND revoked_at IS NULL` állapotban
+    // hagyta a sort, ami a részleges unique index szerint a subscription
+    // egyetlen függő helyét foglalja — minden további `scheduleChange()`
+    // nyers unique violationnel, 500-zal esett el.
+    $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion);
+    make_sweep_fail();
+
+    Carbon::setTestNow($this->subscriptions->find($this->subscription->id)->currentPeriodEnd->copy()->addMinutes(5));
+
+    $limit = (int) config('ventpay.subscriptions.max_schedule_attempts');
+
+    for ($attempt = 0; $attempt < $limit; $attempt++) {
+        $this->subscriptions->applyDueSchedules();
+    }
+
+    // A hiba okát megjavítják, és a vevő kér egy másik váltást.
+    let_sweep_succeed();
+
+    $second = $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion);
+
+    expect(DB::table('subscription_schedules')->where('id', $second)->exists())->toBeTrue()
+        ->and($this->subscriptions->applyDueSchedules())->toBe(1)
+        ->and($this->subscriptions->find($this->subscription->id)->planVersionId)->toBe($this->newVersion);
+});
+
+it('lemondott előfizetésre nem lehet váltást ütemezni', function () {
+    // Az ütemezés volt az egyetlen író állapot-ellenőrzés nélkül: egy
+    // azonnal lemondott előfizetésre is sikeresen ütemezett, auditsort írt,
+    // elfoglalta az egyetlen függő slotot — és a seprés alkalmazta is, tehát
+    // a `plan_version_id` és az item átállt egy halott előfizetésen.
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'vége');
+
+    expect(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion))
+        ->toThrow(ForbiddenTransition::class);
+
+    expect(DB::table('subscription_schedules')->where('subscription_id', $this->subscription->id)->count())->toBe(0);
+});
+
+it('a periódusvégén megszűnő előfizetésre sincs mit ütemezni', function () {
+    // A határ, amire ütemeznénk, épp az a pillanat, amikor az előfizetés
+    // véget ér. Ütemezni rá azt jelentené, hogy egy meg nem újuló
+    // előfizetésen állítjuk át a csomagot.
+    $this->subscriptions->cancel($this->subscription->id, immediately: false, reason: 'nem újítom meg');
+
+    expect(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a fel nem sepert, próbaidő alatt lemondott előfizetésre a seprés sem nyit fázist', function () {
+    // Az `applySchedule()` terminál-ellenőrzése a TÁROLT sorból dolgozott: egy
+    // próbaidő alatt lemondott, fel nem sepert előfizetésnél a tárolt állapot
+    // `trialing`, a `find()` szerint viszont `canceled` — az őr tehát nem
+    // fogott, és fázis nyílt azon, amit minden olvasó halottnak lát.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T10:00:00Z'));
+
+    $trial = $this->subscriptions->create($this->customerId, $this->oldVersion, 'HUF', trialDays: 14);
+    $scheduleId = $this->subscriptions->scheduleChange($trial->id, $this->newVersion);
+
+    $this->subscriptions->cancel($trial->id, immediately: false, reason: 'meggondolta');
+
+    // A próbaidő lejárt, a seprés még nem futott — az ütemezés viszont esedékes.
+    DB::table('subscription_schedules')->where('id', $scheduleId)->update([
+        'effective_at' => Carbon::parse('2026-03-15T10:00:00Z'),
+        'revoked_at' => null,
+    ]);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T10:30:00Z'));
+
+    $this->subscriptions->applyDueSchedules();
+
+    expect(DB::table('subscription_phases')
+        ->where('subscription_id', $trial->id)
+        ->where('plan_version_id', $this->newVersion)
+        ->count())->toBe(0);
+});
+
+it('nulla férőhelyet a domain utasít el, nem csak a HTTP-validáció', function () {
+    // A szabály eddig csak a kontroller validátorában élt: egy konzolszkript,
+    // egy job vagy egy másik modul nulla férőhelyes fázist írhatott — semmit
+    // nem számlázunk, semmit nem írunk jóvá, a vevő meg nulla licencet tart,
+    // miközben az előfizetés aktívnak látszik.
+    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->newVersion, 'nulla', 0))
+        ->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion, 0))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a nulla férőhelyet az adatbázis is elutasítja', function () {
+    // És ez az, ami miatt egy migráció vagy egy adatjavítás sem tudja
+    // megkerülni.
+    DB::statement('savepoint before_zero');
+
+    expect(fn () => DB::table('subscription_phases')
+        ->where('subscription_id', $this->subscription->id)
+        ->update(['quantity' => 0]))->toThrow(QueryException::class);
+
+    DB::statement('rollback to savepoint before_zero');
+
+    expect((int) DB::table('subscription_phases')
+        ->where('subscription_id', $this->subscription->id)
+        ->value('quantity'))->toBe(1);
+});
+
+it('a seprések csak a saját tenant előfizetéseit mozdítják', function () {
+    // Három packet óta hordozott tétel: a seprések `tenant_id`-szűrés nélkül
+    // kérdeznek, és az izolációt kizárólag az RLS tartja. Ez eddig állítás
+    // volt, nem mérés — egy elrontott policy vagy egy BYPASSRLS-t kapó role
+    // némán számlázna át tenantok között.
+    $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
+        'slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'Europe/Budapest',
+    ]));
+
+    // A béta tenant saját katalógusa és próbaidős előfizetése.
+    $this->context->bind($beta->id);
+
+    $huf = new Currency('HUF', 0);
+    $betaPlan = $this->catalogue->createPlan('ventstudio', 'pro', 'Pro');
+    $betaVersion = $this->catalogue->draftVersion($betaPlan->id);
+    $this->catalogue->addPrice($betaVersion->id, $huf, 'month', PricingModel::Flat, Money::of(9_900, $huf));
+    $this->catalogue->publish($betaVersion->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-01T10:00:00Z'));
+    $betaCustomer = app(Customers::class)->create('Beta ügyfél')->id;
+    $betaTrial = $this->subscriptions->create($betaCustomer, $betaVersion->id, 'HUF', trialDays: 14);
+    $betaSchedule = $this->subscriptions->scheduleChange($betaTrial->id, $betaVersion->id);
+
+    // Az alfa tenant is kap egy esedékes ütemezést és egy lejáró próbaidőt.
+    $this->context->bind($this->tenant->id);
+    $alphaTrial = $this->subscriptions->create($this->customerId, $this->oldVersion, 'HUF', trialDays: 14);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T10:00:01Z'));
+
+    // Az alfa kötésével futtatva egyetlen béta sor sem mozdulhat.
+    expect($this->subscriptions->endExpiredTrials())->toBe(1)
+        ->and($this->subscriptions->applyDueSchedules())->toBe(0);
+
+    $this->context->bind($beta->id);
+
+    expect(DB::table('subscriptions')->where('id', $betaTrial->id)->value('state'))
+        ->toBe(SubscriptionState::Trialing->value)
+        ->and(DB::table('subscription_schedules')->where('id', $betaSchedule)->value('applied_at'))->toBeNull();
+});
+
+it('a határra ütemezett férőhely-váltás megengedett, a félidei nem', function () {
+    // A `changeNow()` és a `preview()` az azonos verzióra szóló váltást
+    // elutasítja, mert félidőben arányosítani kellene, és a férőhely-váltás
+    // arányosítása külön packet. A határon viszont nincs mit arányosítani:
+    // a következő periódus teljes áron, az új darabszámon számlázódik.
+    $scheduleId = $this->subscriptions->scheduleChange($this->subscription->id, $this->oldVersion, 5);
+
+    Carbon::setTestNow($this->subscriptions->find($this->subscription->id)->currentPeriodEnd->copy()->addMinutes(5));
+    $this->subscriptions->advancePeriod($this->subscription->id);
+
+    expect($this->subscriptions->applyDueSchedules())->toBe(1);
+
+    expect((int) DB::table('subscription_phases')
+        ->where('subscription_id', $this->subscription->id)
+        ->whereNull('ended_at')
+        ->value('quantity'))->toBe(5)
+        ->and((int) DB::table('subscription_items')
+            ->where('subscription_id', $this->subscription->id)
+            ->value('quantity'))->toBe(5)
+        ->and(DB::table('subscription_schedules')->where('id', $scheduleId)->value('applied_at'))->not->toBeNull();
+
+    // Félidőben viszont ugyanez elutasítva.
+    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->oldVersion, 'félidei bővítés', 9))
+        ->toThrow(InvalidArgumentException::class);
 });

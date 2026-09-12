@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 **kész** → M1 indul (Track A)
-**Aktuális packet:** M1.3 — Arányosítás és preview (`feat/m1-proration`)
+**Aktuális packet:** M1.3 ✅ → M1.4 — Számlázási futás (`feat/m1-billing-run`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,310 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M1.3 packet állapota
+
+Ág: `feat/m1-proration`
+
+- [x] félidei váltás → **két sor**: jóváírás a régire, terhelés az újra, soha nem nettó különbözet
+- [x] a jóváírás adópontja az eredeti ügyleté (a periódus kezdete), a terhelésé a váltás napja
+- [x] mindkét sor ugyanazt a `proration_date`-et hordozza
+- [x] oda-vissza váltva ugyanazon a napon a nettó hatás **bitre nulla** (1000 véletlen eset)
+- [x] napi arányosítás `Money::allocate`-tel: a részek összege maradék nélkül az egész
+- [x] naptári napok a tenant zónájában — az óraátállítás nem mozdítja a napi díjat
+- [x] a preview és a rögzített váltás **ugyanazt a kalkulátort** hívja, bitre azonos eredménnyel
+- [x] `POST /v1/subscriptions/{id}/preview` és `/change`, scope-kapuval és idempotenciával
+- [x] a preview semmit nem módosít (teszt bizonyítja)
+- [x] a fázisok **átfedés** szerint jönnek, nem „ebben a periódusban kezdődtek" — a megújulás
+      nem nyit fázist, tehát a szűrés az első periódus után mindig üreset adott
+- [x] egy periódus **minden** váltása arányosítódik, nem csak az utolsó
+- [x] a mennyiség szorozza az arányosítást, az allokáció **előtt**
+- [x] nem számlázott periódusra (trial, incomplete) nincs jóváírás
+- [x] a `/change` a **rögzített** arányosítást adja vissza, nem a végrehajtás előttit
+- [x] a Billing kontraktusokon át olvas (`phasesIn`, `Tenants::timezone`) — és szerződéses teszt
+
+### Harmadik biztonsági kör (3 blokkoló, mind javítva)
+
+- [x] a saját váltás után felsepert ütemezés nem dátumozza vissza a fázisláncot —
+      a `changeNow` visszavonja a függő ütemezést, a seprés őre pedig a fázis mögé
+      eső ütemezést visszavonja, nem alkalmazza
+- [x] `subscription_phases` CHECK: `ended_at >= started_at` — a visszafelé tartó
+      intervallumot az átfedésszűrő némán kiejtette volna
+- [x] a `prorates` a fázis **kezdő pillanatához** képest dől el, nem a késve
+      billenő állapothoz: a próbaidő vége és az órás seprés közti váltás
+      arányosítása nem vész el
+- [x] a `changeNow` feltételes UPDATE-je az állapotot is restateli — közben
+      befutó lemondásra nem nyílik fázis halott előfizetésen
+- [x] ugyanez az `applySchedule` írásán
+- [x] `forRecordedChange()` periódus-paramétere validált: csak az aktuális és az
+      épp lezárult periódus fogadható el, kitalált ablakra `422`
+- [x] a `prorates` szabálya **egy** helyen él (`SubscriptionRef::proratesAt`), és
+      szerződéses teszt fogja, hogy a preview és a leírt fázis nem térhet el
+- [x] a migráció expand → backfill → constraint sorrendben ír, a backfill a valódi
+      szabályt tükrözi (nem blanket `true`)
+- [x] `/v1` mezőnevek: `net` → `period_net`, `days` → `remaining_days`, és a két
+      végpont bekerült az OpenAPI-ba a szemantikájával együtt
+
+### Negyedik biztonsági kör (5 blokkoló, mind javítva)
+
+- [x] **a rögzített váltás ára nem függ attól, mikor kérdezik** — a próbaidő lejárta
+      és az órás seprés között az előfizetés még a próbaidő periódusát hordozta, így
+      ugyanaz az egy leírt fázis 17 000-et és 31 000-et is adott, és az API a
+      rosszabbikat mondta a vevőnek. A `changeNow()` mostantól lezárja a lejárt
+      próbaidőt, mielőtt bármit eldöntene belőle — nem a seprésre vár
+- [x] a `prorates` szabálya **kimondott allow-list** a `SubscriptionState`-en, minden
+      ághoz indoklással. A korábbi „nem végállapot" megfogalmazás két olyan állapotot is
+      átengedett, amiről senki nem döntött: `unpaid` (a dunning kimerült, a számla
+      leírás felé megy) és `paused` (épp azért szünetel, hogy ne számlázzunk)
+- [x] az `incomplete` **nem** arányosít: leértékelésnél nettó jóváírást termelt olyannak,
+      aki egy fillért sem fizetett, és az `expireIncomplete()` nem vette vissza
+- [x] a záruló periódus őre a periódust **levezeti** (`PeriodCalculator::preceding`,
+      1000 esetes inverz property-teszttel), nem csak a végét hasonlítja: egy évre
+      nyújtott ablak korábban átment, és tizedannyi pénzt adott hibátlan formában
+- [x] az OpenAPI a `/change` válaszára rossz sémát írt (a preview alakját ígérte);
+      új `SubscriptionChangeResult`, és szerződéses teszt köti a sémát a válaszhoz
+- [x] zárolási sorrend: az `applySchedule()` a `subscriptions` sort veszi fel előbb,
+      ahogy a `changeNow()` — fordítva tankönyvi deadlock volt, újrapróbálkozás nélkül
+- [x] `subscription_phases_one_open` részleges unique index — a „pontosan egy nyitott
+      fázis" invariáns eddig csak PHP-ban élt
+- [x] a beragadt ütemezés **felad**: `attempts`, `last_attempt_at`, `last_error`, és a
+      limit elérésekor `subscription.change_abandoned` auditsor. Eddig óránként, némán,
+      örökre újrapróbálkozott
+- [x] `revokeSchedule()` feltételes UPDATE-tel ír, nem PHP-ban ellenőriz
+- [x] a `preview` végállapotú előfizetésre hibát ad, nem üres listát („ingyen van")
+- [x] a migráció backfillje nem a MAI állapotból számol — egy ma lemondott előfizetés
+      minden történelmi fázisát „soha nem számlázott"-ra állította volna
+- [x] **`audit_logs.sequence`**: egy kérésen belül minden auditsor ugyanazt a
+      `created_at`-et kapja, tehát „mi után mi történt" időbélyeg szerint véletlenszerű
+      választ adott. Monoton sorszám, az alkalmazás nem írhatja felül
+
+### Ötödik biztonsági kör (2 blokkoló + 6 SHOULD, mind javítva)
+
+- [x] **a preview és a rögzített váltás ugyanabban a pillanatban 0 Ft-ot és +31 000-et mondott** —
+      az előző kör javítása csak az ÍRÓ útra került. A normalizálás mostantól **levezetett**
+      (`withTrialResolved()` a `toRef()`-ben): egy lejárt próbaidejű sor minden olvasáskor
+      úgy látszik, mintha a seprés lefutott volna. Olvasás nem ír
+- [x] **számlázható periódus nem kezdődhet a próbaidő vége előtt.** Két úton sérült: a
+      publikus `transition($id, Active, …)` — amit a Payments hív az első fizetéskor —
+      nem horgonyzott újra, és a próbaidő alatt lemondott előfizetés aktívvá vált egy
+      olyan periódusra, ami az ingyenes napokat is tartalmazta. 14 000 Ft túlszámlázás
+      egy 14 napos próbaidőn. Mindhárom kivezető út horgonyoz, a lemondott próbaidő pedig
+      a próbaidő végén **véget ér**, és `subscriptions_billable_period_after_trial` CHECK
+      zárja ki a negyedik utat
+- [x] az újrahorgonyzás **csak** a próbaidőből kivezető úton jár — minden `→ active`
+      átmenetre alkalmazva egy `past_due`-ból visszatérő, ciklus közepén lévő előfizetés
+      periódusa visszaugrott volna a próbaidő utáni hónapra
+- [x] elavult periódusra a `/change` is elutasít (`PeriodNotCurrent`), nem „ingyenez" ott,
+      ahol a preview 409-et ad. A kivétel a Subscriptions modulba költözött, mert a
+      periódus az ő fogalma
+- [x] a feladott ütemezés `revoked_at`-et is kap — különben a részleges unique index miatt
+      minden további `scheduleChange()` nyers 500 lett volna
+- [x] a `sweep()` ígérete nem függ a hibanaplózás sikerétől
+- [x] a próbaidő lezárása a **validáció után** fut és **rendszer-aktorral** — egy 400-zal
+      végződő kérés nem zár le próbaidőt mellékhatásként, és nem ír ember nevét egy
+      döntés mellé, amit az óra hozott
+- [x] a válasz kimondja: `amount_basis: list_price_before_discounts` és `live_discounts`.
+      Az arányosítás listaárból dolgozik (a spec 10.3 szerint a kedvezmény külön sor),
+      de egy élő kuponnál a `period_net` nem a fizetendő összeg
+- [x] OpenAPI: Problem séma a 409/422-re, `maximum: 100000` a quantityn, a path paraméter
+      neve a route-éval egyezik (szerződéses teszttel), és ki van mondva, hogy egy
+      újrahasznált idempotencia-kulcs elavult árat ad vissza
+- [x] a `preceding` property-teszt a **lánc közepén** is állítja az inverzet, nem csak a
+      horgonyra igazított első periódusra
+
+### Hatodik biztonsági kör (4 blokkoló + 7 SHOULD, mind javítva)
+
+- [x] **az általam hozott CHECK kényszer garantált 500-at csinált a `trialing → paused`
+      átmenetből** — minden próbaidős előfizetésen, versenyhelyzet nélkül. A kényszer
+      mentesített állapotokat sorolt fel, és kifelejtette a `paused`-ot. Mostantól azt a
+      **két állapotot nevezi meg, amiről szól** (`active`, `past_due`), azaz pontosan a
+      `hasDocumentForPeriod()` allow-listjét. Tagadásként megírt szabálynak minden jövőbeli
+      állapotot előre ki kellene találnia
+- [x] a lemondott próbaidő aktiválása `ForbiddenTransition` (409), nem DB-kivétel — ez a
+      Payments útja, és eddig 500-zal esett el
+- [x] **a `scheduleChange()` a tárolt periódusvégre ütemezett.** Lejárt, fel nem sepert
+      próbaidőnél ez két héttel a periódus belsejébe esett: a vevőnek azt mondtuk, a váltás
+      a fordulónapon történik és nem kerül külön semmibe, ehelyett korábban átkerült a
+      drágább csomagra, és arányosítva ki is számláztuk
+- [x] **az `advancePeriod()` a tárolt sorból számolt**, tehát olyan periódusra mozdított,
+      amit egyetlen olvasó sem lát — és amit a próbaidő-seprés később visszafelé mozgatott
+      volna. A `(subscription_id, period_start)` a számlázási futás idempotencia-kulcsa
+- [x] **a packet pénzügyi ígérete teszt nélkül állt**: az `effective_at` helyett `now()`-val
+      nyitva a fázist a teljes készlet zöld maradt, miközben 93 000 HUF keletkezett egy
+      62 000-es csomag egy hónapjáért. Most összeggel mért teszt fogja
+- [x] az elavult-periódus őr csak ott számít, ahol a periódust számlázzuk — egy a
+      periódusnál hosszabb próbaidő alatt a vevő nem tudott csomagot váltani (`/preview`
+      „ingyen", `/change` 409)
+- [x] a `resume()` a levezetett állapotból dönt — eddig a válasz attól függött, futott-e
+      már a seprés
+- [x] az `endTrialIfOver()` és az `endOneTrial()` **egy** döntés lett; a levezetés ezt
+      tükrözi
+- [x] `live_discounts: int` → `discounts_apply: bool`. Egy szám arra bátorítja a klienst,
+      hogy maga számoljon — miközben nincs végpont, ahonnan a helyes összeget megkaphatná,
+      és a `/v1` befagy
+- [x] rossz alakú azonosítóra **404**, nem 500 — a uuid-castra kapott `QueryException`
+      a statementet a behelyettesített paraméterekkel vitte a logba
+- [x] a fázisrendezés garanciáját a lekérdezésre írt teszt fogja (rossz sorrendet tesztből
+      nem lehet megbízhatóan előidézni, mert ma az index adja a rendezést)
+- [x] a próbaidő rendszer-aktoros lezárása mindhárom úton tesztelve
+
+### Hetedik biztonsági kör (3 blokkoló + 6 SHOULD, mind javítva)
+
+- [x] **az elhagyott `quantity` két különbözőt jelentett a két végponton** — a preview-n
+      „amennyi most van", a `/change`-en „egy". Egy tízfős előfizetés Business-re
+      váltásakor a preview +160 000 nettót mutatott, a `/change` −128 000-et rögzített
+      (**288 000 HUF elmozdulás**), és a vevő kilenc licencet némán elvesztett. A
+      kontraktusban `?int $quantity = null`, a null a nyitott fázis darabszáma
+- [x] **a `trialing → paused → active` út minden ilyen előfizetést véglegesen beragasztott.**
+      Az újrahorgonyzás a „honnan jövünk" állapotra volt kötve, tehát a visszaúton
+      elmaradt, és a CHECK kényszer elutasította az írást — a próbaidő-seprés viszont csak
+      `trialing` sorokat keres, tehát a sor soha többé nem lett volna aktiválható. Az
+      újrahorgonyzást mostantól az dönti el, hogy a periódus **fedi-e még a próbaidőt**
+- [x] **terméki döntés:** a szünetelésből visszatérő, próbaidős periódusú előfizetés
+      **most** kezd fizetni (a periódus a visszatéréskor indul), nem a fél éve lejárt
+      próbaidőnél — különben a szünetelés hónapjait is kiszámláznánk
+- [x] **a próbaidő alatt ütemezett váltás a próbaidő vége után a periódus közepén nyílt.**
+      A próbaidő vége elmozdítja a határt, de az ütemezés `effective_at`-jét nem vitte
+      magával: −14 000 / +28 000 egy váltásért, amiről azt mondtuk, megújuláskor történik
+      és nem kerül semmibe. A függő ütemezés mostantól követi a határt, auditsorral
+- [x] a `scheduleChange()` volt az egyetlen író állapot-ellenőrzés nélkül: lemondott
+      előfizetésre is ütemezett, elfoglalta az egyetlen függő slotot, és a seprés
+      alkalmazta is
+- [x] az `applySchedule()` terminál-őre a levezetett nézetből dönt — ez volt az utolsó író,
+      ami a tárolt sorból
+- [x] a `/change` válasza a **rögzítés** periódusáról felel: egy közbeeső periódusgördülés
+      különben üres sorlistát adott volna egy épp pénzbe került váltásra
+- [x] az OpenAPI kimondja, mit jelent az elhagyott `quantity`
+- [x] hat pénzügyi állítás darabszámról **összegre** cserélve
+
+### Nyolcadik biztonsági kör (2 blokkoló + 6 SHOULD, mind javítva)
+
+- [x] **a próbaidőn BELÜL visszatérő, szüneteltetett előfizetés determinisztikus 500-at
+      kapott** — az előző kör „MOST kezd fizetni" horgonya a próbaidő ELÉ tette a
+      periódust, amit a saját CHECK kényszerünk elutasított, és a sor a próbaidő végéig
+      beragadt. A horgony `max(now, trial_end)`: a hátralévő próbanapok megmaradnak
+- [x] a ciklus közepén, hónapokig szünetelő előfizetés visszatéréskor **friss periódust**
+      kap — eddig a lejárt periódus maradt, és az M1.4 számlázási futása egyesével
+      végiggörgette volna a szünetelésben töltött hónapokat
+- [x] **a preview beárazott egy tiszta darabszám-váltást, amit a `/change` elutasít** — a
+      vevő kapott egy számot, amire nem tud rákattintani. A preview ugyanazzal a
+      szabállyal utasít el; a férőhely-váltás külön packet
+- [x] **az explicit `quantity` ág nulla lefedettségű volt** — sem a `changeNow()`, sem a
+      `scheduleChange()` nem volt hívva darabszámmal. Most a kontraktuson át, összeggel
+      mérve (3 → 5 fő, Pro → Business: −48 000 / +160 000)
+- [x] a darabszám alsó korlátja a **domainbe és az adatbázisba** került — eddig csak a
+      HTTP-validátorban élt, tehát egy szkript nulla férőhelyes fázist írhatott
+- [x] a `/change` válasza a **leírt fázis** pillanatából dolgozik, nem a kontroller írás
+      előtti óraállásából — élesben a kettő nem azonos, és a közéjük eső periódushatár
+      üres sorlistát adott volna
+- [x] az OpenAPI **most már tényleg** kimondja az elhagyott `quantity` jelentését (az
+      előző köri szerkesztésem nem landolt)
+- [x] az ár-teszt az összeget, a devizát és az intervallumot is állítja — a
+      verzióazonosító önmagában zöld maradt volna egy éves árra is
+
+**Amit nem javítottam, mert a védelem nem védett volna:** az `assertRealPeriod()` a
+szünetelésben töltött hónapot „valódi záruló periódusnak" fogadja el. Írtam rá őrt, majd
+visszavettem: a fázis a szünetelésen át nyitva marad, tehát az ablak nem üres, és az
+összegek fázispárokból jönnek — egy át nem élt hónapban nincs pár, tehát hibás összeg sem.
+A szüneteltetés és a számlázható periódusok viszonya M1.4-es döntés, a BACKLOG hordozza.
+
+### Kilencedik biztonsági kör (2 blokkoló + 6 SHOULD, mind javítva)
+
+- [x] **a használatalapú árat periodikus díjként áraztam.** A kapu azt kérdezte, van-e
+      TÁROLT összeg — ami csak a sávos árat fogta meg. A `metered` és a `package` is tárol
+      összeget, csak az EGYSÉGÁR: naponta felosztva ez egy teljes havi flat díj
+      jóváírását adta **huszonhat forint** terhelés ellenében. Nettó ~16 000 HUF kifolyás
+      egy olyan csomagra váltásért, aminek soha nem volt havidíja. A kérdés mostantól a
+      **modellről** szól (`PricingModel::isProratableByDay()`, allow-list indoklással)
+- [x] **tulajdonosi döntés kimondva:** a `per_unit` periodikus **férőhelydíj**, tehát
+      arányosítható; a `metered`, a `package` és a sávos nem
+- [x] **a `/change` végrehajtotta a váltást, majd 400-at adott rá.** A kivétel a commit
+      UTÁNI visszaolvasásban keletkezett: a hívó elutasítást kapott, miközben a plan
+      elmozdult, az item kicserélődött, fázis nyílt és az outboxra került az esemény. A
+      kérdés mostantól **minden írás előtt** hangzik el, mind a három úton
+- [x] a periódushatár pillanatában a preview és a `/change` ugyanúgy dönt — eddig a
+      kalkulátor `greaterThan`-je és a `changeNow()` `lessThanOrEqualTo`-ja között a
+      preview „ingyen"-t adott, a `/change` 409-et
+- [x] **a `preceding` property-tesztje tautológia volt**: a horgonynap-csonkolást kivéve a
+      teljes készlet zöld maradt, miközben a február–márciusi ablak 28 nap helyett 31-re
+      nőtt. Most a másik irányt is állítja (`preceding(following(P)) == P`), és külön
+      tesztet kapott a hónapvégi horgony
+- [x] a jóváírás sorának darabszáma mérve: a régit hordozza, a terhelés az újat
+- [x] az ütemezett fázis `prorates` jelzése mérve — tárolt jelzés, amit az M1.4
+      tekintélyként olvas
+- [x] **a seprések tenant-izolációja mérve** (három packet óta hordozott tétel): az
+      izolációt kizárólag az RLS tartja, és ez eddig állítás volt, nem mérés
+
+### Tizedik biztonsági kör (1 blokkoló + 4 SHOULD, mind javítva)
+
+- [x] **a kapu csak a CÉL csomag árát kérdezte, a régiét nem.** A jóváírás a megelőző
+      fázis árából jön: egy `metered` csomagról flatre váltásnál a `/change` végigírta a
+      váltást — plan, item, fázis, outbox esemény —, és csak utána, a visszaolvasásban
+      utasított el 422-vel. Elutasított kérés, ami megtörtént; és a rögzített fázispár
+      utána **örökre árazhatatlan**, tehát az M1.4 azt a periódust soha nem tudta volna
+      kiszámlázni. Mindkét oldal ellenőrizve, minden írás előtt
+- [x] **visszavont döntés:** a kilencedik körben az ütemezést is elutasítottam
+      használatalapú árra. Ez túl szigorú volt: a határra ütemezett váltás soha nem
+      arányosít (a fázis ott nyílik, ahol a periódus), tehát nincs mit kiszámolni — és ez
+      az egyetlen út, amin egy használatalapú csomagra váltás ma végigmehet
+- [x] ugyanezen az alapon a **határra ütemezett férőhely-váltás megengedett**, a félidei
+      nem — ez mostantól kimondott szabály, nem véletlen
+- [x] az elutasított váltás nem zárja le a próbaidőt: a mennyiség- és árazás-ellenőrzés a
+      próbaidő-felzárkóztatás ELÉ került
+- [x] a rögzítés utáni visszaolvasás hibája nem jöhet vissza 4xx-ként — az „elutasítottuk"
+      jelentést hordozna egy már megtörtént váltásra
+- [x] a preview duplikált őre **kikerült**: az `amountOf()` mindkét oldalt elkapja, és a
+      teljes blokk halott kód volt. Egy helyen élő kérdés jobb, mint két helyen
+- [x] a két ma elérhetetlen fázis-őr kommentje kimondja, hogy védekező redundancia — a
+      teszt nem tud rájuk harapni, és ezt jobb leírni, mint tesztet színlelni
+
+### Tizenegyedik biztonsági kör (1 blokkoló + 4 SHOULD, mind javítva)
+
+- [x] **visszavontam a tizedik körös „halott kód" mérésemet.** A preview árazás-ellenőrzését
+      arra vettem ki, hogy a kivétele egy tesztet sem mozdít. A mérés nem a kód halottságát
+      mutatta, hanem a **teszt hiányát**: az `amountOf()` csak azt a párt látja, ameddig a
+      ciklus eljut, a ciklus pedig a nem arányosító fázisnál — **minden próbaidőnél** —
+      korábban kilép. Próbaidőben a preview 200-at adott üres listával („ingyen"), a
+      `/change` ugyanarra 422-t. Visszatéve, mindkét irányra teszttel
+- [x] a `proratesAt()` próbaidő-ága pénzt döntött el, és semmi nem mérte: `return true`-ra
+      cserélve a teljes készlet zöld maradt. Az ág elérhető — korán beeső első fizetésnél
+      az állapot már `active`, a `trial_end` még a jövőben
+- [x] a `ProrationPlanner` Domain-kontraktus, tehát modulhatár: a darabszám alsó korlátját
+      a preview-n is kikényszeríti. Nulla férőhelyre 16 000 jóváírást adott nulla terhelés
+      ellenében, negatívra 176 000 kitalált jóváírást
+- [x] **az előfizetés születése előtti ablakot nem fogadja el záruló periódusnak.** A
+      horgony mozog: a próbaidő vége a saját végére horgonyoz, tehát az „első fizetett
+      periódus előtti" ablak két hét, amit az előfizetés nem élt meg — és az M1.4 futása
+      ezt kapta volna meg. Új kontraktus-lekérdezés: `Subscriptions::existedAt()`
+- [x] az OpenAPI dokumentálja a 400-at és a 422 mindkét okát, és kimondja: az elutasítás
+      **garantáltan** azt jelenti, hogy a váltás nem történt meg
+- [x] a kontroller visszaesési ága és az `amount === null` ág **védekező redundanciának
+      jelölve** — mérés szerint egyik sem érhető el ma, és jobb ezt leírni, mint tesztet
+      színlelni rájuk
+
+### Tizenkettedik biztonsági kör — **blokkoló nincs**
+
+- [x] a `changeNow()` állapot-őrére is van teszt (a testvérének, az `applySchedule()`-nek
+      volt, neki nem — a tagot kivéve a teljes készlet zöld maradt)
+- [x] a preview és a `/change` az elutasítások **sorrendjében** is egyezik: használatalapú
+      áron álló előfizetés a saját verziójára ugyanazt a hibát kapja mindkét végponton.
+      Eddig a preview azt tanácsolta, „ütemezd a határra", a `/change` azt, „már ezen vagy"
+- [x] a kalkulátor felső korlátja (periódus vége utáni váltási időpont) unit teszttel
+
+A reviewer a saját első mérését is visszavonta: elavult másolaton futtatta a mutánsokat,
+és a friss példányon más jött ki. Ugyanaz a tanulság, mint a tizenegyedik körben — a mérés
+érvényessége maga is bizonyítást kíván.
+
+**Eldőlt kérdés:** a `past_due` **arányosít** — a bizonylat kiállt, csak nincs
+kifizetve; egy lemondott kártya nem jelentheti egyben azt is, hogy a vevő ingyen
+marad a drágább planen. Az `incomplete` **nem**: ott még nem érkezett pénz, amit
+jóváírni lehetne. Az `unpaid` és a `paused` szintén nem. A trial az egyetlen
+periódus, amire soha nem áll ki bizonylat.
+
+**Az M1.4 szerződése, tesztbe írva:** az alapsor a periódus **eleji** fázis planjéé,
+és a váltásokat az arányosítás igazítja hozzá (31 000 − 16 000 + 32 000 = 47 000).
+Ha az M1.4 az alapsort a mai planből venné, minden itteni összeg duplán számolna.
+Tesztek: 970.
 
 ## M1.2 packet állapota
 

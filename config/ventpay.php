@@ -129,6 +129,13 @@ return [
         // expires (spec 9.1). A day is long enough for a bank to settle and
         // short enough that an abandoned checkout does not hold a seat.
         'incomplete_hours' => (int) env('VENTPAY_INCOMPLETE_HOURS', 24),
+
+        // How many times the sweep may fail to apply one scheduled change
+        // before it gives up on it. Retrying hourly for ever is not a retry,
+        // it is a silence: the same exception class goes to the same log and
+        // the change never happens. Giving up writes an audit row with the
+        // reason, which is a thing somebody can be alerted on.
+        'max_schedule_attempts' => (int) env('VENTPAY_MAX_SCHEDULE_ATTEMPTS', 5),
     ],
 
     'entitlements' => [

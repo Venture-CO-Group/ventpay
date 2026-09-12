@@ -33,4 +33,35 @@ enum PricingModel: string
     {
         return $this === self::Metered;
     }
+
+    /**
+     * Whether this model carries a periodic fee that a day's worth can be
+     * cut from.
+     *
+     * An allow-list with a reason on every arm, because the answer decides
+     * whether money is split or invented. Asked of the model, not of whether
+     * a single amount happens to be stored: `metered` and `package` both
+     * store one, and it is a *unit* price, not a period's fee. Prorating
+     * those produced a credit for a whole month against a charge of 26 Ft —
+     * a month's fee handed back for moving onto a plan that never had one.
+     */
+    public function isProratableByDay(): bool
+    {
+        return match ($this) {
+            // The period's fee, entire.
+            self::Flat => true,
+            // A fee per seat per period: multiplied by the seats, it is the
+            // period's fee.
+            self::PerUnit => true,
+            // The amounts live on the tiers and depend on which bracket the
+            // quantity lands in, which is a question about the whole period.
+            self::TieredGraduated, self::TieredVolume => false,
+            // A price per block of units consumed. Nothing is owed for
+            // holding the plan, so there is nothing to give back.
+            self::Package => false,
+            // Known only when the period closes, and prorated by usage rather
+            // than by day when it is.
+            self::Metered => false,
+        };
+    }
 }

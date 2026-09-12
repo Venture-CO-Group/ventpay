@@ -15,8 +15,248 @@ paths:
       responses:
         '200':
           description: OK
+  /subscriptions/{subscription}/preview:
+    post:
+      summary: Plan-váltás arányosításának előnézete
+      description: >
+        Semmit nem módosít, de állapotváltoztató metóduson érkezik, tehát
+        `Idempotency-Key`-t követel. Egy kulcs ÚJRAHASZNÁLATA a korábbi választ
+        adja vissza változatlanul — egy árat, ami azóta elavulhatott. Minden
+        preview-kérés kapjon friss kulcsot.
+        A válasz a periódus TELJES arányosítási blokkja —
+        beleértve a periódusban korábban már megtörtént váltásokat is —, nem
+        ennek az egy váltásnak az ára. A `period_net` ezért a periódus nettó
+        arányosítási hatása; a második váltástól kezdve nem azonos azzal, amit
+        „most levonunk" néven szokás kiírni.
+      operationId: previewSubscriptionChange
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan_version_id]
+              properties:
+                plan_version_id:
+                  type: string
+                  format: uuid
+                quantity:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000
+                  description: >
+                    Elhagyva az előfizetés JELENLEGI darabszámát jelenti, nem
+                    egyet. A csomagváltás a csomagról szól; aki nem mond
+                    darabszámot, az nem mondott le licencekről. A megadott
+                    érték a váltás utáni darabszám.
+      responses:
+        '200':
+          description: Az arányosítás sorai
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ProrationResult'
+        '400':
+          description: >
+            A kérés nem hajtható végre: az előfizetés már ezen a plan verzión
+            van, vagy a verzió nincs publikálva.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: A váltás nem a jelenlegi periódusba esik
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >
+            A kért periódus nem az előfizetés határaira esik
+            (`period-not-on-boundary`), vagy a plan ára nem periodikus díj,
+            tehát naponta nem osztható fel (`not-proratable-by-day`) — ez
+            utóbbi a használatalapú és a sávos árakra áll, mindkét irányban.
+            Ilyen váltás a periódushatárra **ütemezhető**.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /subscriptions/{subscription}/change:
+    post:
+      summary: Plan-váltás rögzítése
+      description: >
+        A választ a MÁR RÖGZÍTETT állapotból olvassa vissza, nem a végrehajtás
+        előtti számításból — a kettő eltérése volna az a hiba, amit senki nem
+        venne észre. Az arányosítás a `data.proration` alatt van, az előfizetés
+        új állapota mellett.
+      operationId: changeSubscriptionPlan
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan_version_id, reason]
+              properties:
+                plan_version_id:
+                  type: string
+                  format: uuid
+                quantity:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000
+                  description: >
+                    Elhagyva az előfizetés JELENLEGI darabszámát jelenti, nem
+                    egyet. A csomagváltás a csomagról szól; aki nem mond
+                    darabszámot, az nem mondott le licencekről. A megadott
+                    érték a váltás utáni darabszám.
+                reason:
+                  type: string
+                  maxLength: 200
+      responses:
+        '200':
+          description: A rögzített váltás és az arányosítása
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SubscriptionChangeResult'
+        '400':
+          description: >
+            A kérés nem hajtható végre: az előfizetés már ezen a plan verzión
+            van, vagy a verzió nincs publikálva.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Az előfizetés közben elmozdult, vagy a periódus már lezárult
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >
+            A váltás nem hajtható végre — jellemzően azért, mert a régi vagy az
+            új plan ára nem periodikus díj (`not-proratable-by-day`). A válasz
+            garantáltan azt jelenti, hogy a váltás NEM történt meg: minden
+            elutasítás az írás előtt keletkezik.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
 components:
   schemas:
+    Problem:
+      type: object
+      description: RFC 7807 problem+json. A `detail` sosem tartalmaz adatbázis- vagy belső hibaüzenetet.
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+    SubscriptionChangeResult:
+      type: object
+      required: [id, plan_version_id, state, current_period_end, proration]
+      properties:
+        id:
+          type: string
+          format: uuid
+        plan_version_id:
+          type: string
+          format: uuid
+        state:
+          type: string
+        current_period_end:
+          type: string
+          format: date-time
+        proration:
+          $ref: '#/components/schemas/ProrationResult'
+    ProrationResult:
+      type: object
+      required: [lines, period_net, amount_basis, discounts_apply]
+      properties:
+        amount_basis:
+          type: string
+          enum: [list_price_before_discounts]
+          description: >
+            Az összegek a katalógus listaárából számolnak. A kedvezmény a spec
+            10.3 szerint KÜLÖN dokumentumsor, nem módosított egységár — élő
+            kupon esetén tehát ezek az összegek nem azonosak azzal, amit a vevő
+            fizetni fog.
+        discounts_apply:
+          type: boolean
+          description: >
+            Ha igaz, az előfizetésre élő kedvezmény vonatkozik, és a
+            `period_net` NEM a fizetendő összeg — a kedvezménysort a
+            számlázási futás számolja. Szándékosan logikai érték, nem darabszám:
+            a helyes összeg kiszámításához ma nincs végpont, és egy szám arra
+            bátorítaná a klienst, hogy maga próbálja meg.
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProrationLine'
+        period_net:
+          allOf:
+            - $ref: '#/components/schemas/Money'
+          description: >
+            A periódus teljes arányosítási nettója, nem ennek a váltásnak az
+            ára. Egy periódusban a második váltás ezt a számot elmozdítja.
+    ProrationLine:
+      type: object
+      required:
+        [kind, amount, remaining_days, prorated_at, tax_point_at, period_start, period_end, quantity]
+      properties:
+        kind:
+          type: string
+          enum: [proration_credit, proration_debit]
+        amount:
+          $ref: '#/components/schemas/Money'
+        remaining_days:
+          type: integer
+          description: A periódusból hátralévő naptári napok a tenant időzónájában.
+        prorated_at:
+          type: string
+          format: date-time
+          description: A váltás pillanata. Mindkét sor ugyanazt hordozza.
+        tax_point_at:
+          type: string
+          format: date-time
+          description: >
+            Az adópont. A jóváíráson az eredeti ügyleté (a periódus kezdete), a
+            terhelésen a váltás napja — a kettő szándékosan különbözik.
+        period_start:
+          type: string
+          format: date-time
+        period_end:
+          type: string
+          format: date-time
+        quantity:
+          type: integer
+        plan_version_id:
+          type: string
+          format: uuid
+          nullable: true
     Money:
       type: object
       required: [amount_minor, currency]
@@ -28,3 +268,19 @@ components:
           type: string
           minLength: 3
           maxLength: 3
+  parameters:
+    SubscriptionId:
+      name: subscription
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 255

@@ -12,6 +12,7 @@ use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
 use App\Modules\Platform\Domain\Contracts\Mailer;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Rounding;
 use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditLog;
@@ -21,6 +22,7 @@ use App\Modules\Platform\Infrastructure\Mail\MailerFactory;
 use App\Modules\Platform\Infrastructure\Money\DatabaseCurrencies;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutbox;
 use App\Modules\Platform\Infrastructure\Storage\FileStoreFactory;
+use App\Modules\Platform\Infrastructure\Tenancy\DatabaseTenants;
 use App\Modules\Platform\Infrastructure\Tenancy\PostgresTenantContext;
 use App\Modules\Platform\Infrastructure\Tracing\ContextTrace;
 use App\Providers\ModuleServiceProvider;
@@ -56,6 +58,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             Outbox::class => DatabaseOutbox::class,
             Trace::class => ContextTrace::class,
             CurrentActor::class => RequestActor::class,
+            Tenants::class => DatabaseTenants::class,
         ];
     }
 

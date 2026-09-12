@@ -63,6 +63,43 @@ enum SubscriptionState: string
         return $this === self::Active;
     }
 
+    /**
+     * Whether a period spent in this state had a document raised for it.
+     *
+     * An allow-list with a reason on every arm, because the question decides
+     * whether a plan change produces a credit — and a credit is money leaving.
+     * Stated as "not terminal", the rule quietly said yes to `unpaid` and
+     * `paused`, which nobody had decided and which are both wrong.
+     *
+     * This is the flag's provisional answer. The authority is the billing
+     * document, and until M1.4 exists there is nothing to ask; BACKLOG carries
+     * the swap.
+     */
+    public function hasDocumentForPeriod(): bool
+    {
+        return match ($this) {
+            // Invoiced, full stop.
+            self::Active => true,
+            // The document exists and is waiting on a retry. A failed card
+            // must not also mean a free month on the more expensive plan.
+            self::PastDue => true,
+            // A trial is the one period nobody is invoiced for.
+            self::Trialing => false,
+            // The first payment has not arrived. A downgrade here would
+            // produce a net credit to somebody who has paid nothing — and
+            // expireIncomplete() does not take it back.
+            self::Incomplete => false,
+            // Dunning is exhausted and the document is on its way to being
+            // written off. Crediting against it credits twice.
+            self::Unpaid => false,
+            // Paused exists precisely so that nothing is billed.
+            self::Paused => false,
+            // Never invoiced again, so nothing recorded here can reach a
+            // document.
+            self::Canceled, self::IncompleteExpired => false,
+        };
+    }
+
     public function isTerminal(): bool
     {
         return $this === self::Canceled || $this === self::IncompleteExpired;

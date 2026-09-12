@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Billing\Http\Controllers\SubscriptionPreviewController;
 use App\Modules\Catalog\Http\Controllers\CouponController;
 use App\Modules\Catalog\Http\Controllers\PlanController;
 use App\Modules\Catalog\Http\Controllers\PlanVersionController;
@@ -24,6 +25,17 @@ Route::prefix('v1')
     // request with a bad token.
     ->middleware(['throttle:ventpay-unauthenticated', 'tenant.scope', 'throttle.tenant:ventpay-api'])
     ->group(function (): void {
+        Route::prefix('subscriptions')->group(function (): void {
+            // A preview changes nothing, but it is a POST: the question has a
+            // body, and a plan version id does not belong in a query string
+            // where it ends up in access logs.
+            Route::middleware(['scope:subscriptions.read', 'idempotency'])
+                ->post('{subscription}/preview', [SubscriptionPreviewController::class, 'preview']);
+
+            Route::middleware(['scope:subscriptions.write', 'idempotency'])
+                ->post('{subscription}/change', [SubscriptionPreviewController::class, 'change']);
+        });
+
         Route::prefix('catalog')->group(function (): void {
             Route::middleware('scope:catalog.read')->group(function (): void {
                 Route::get('plans', [PlanController::class, 'index']);
