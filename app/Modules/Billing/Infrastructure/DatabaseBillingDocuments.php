@@ -133,34 +133,43 @@ final class DatabaseBillingDocuments implements BillingDocuments
 
     public function void(string $documentId, string $reason): DocumentRef
     {
-        $row = $this->row($documentId);
-        $status = DocumentStatus::from((string) $row->status);
-
-        if ($status !== DocumentStatus::Open) {
-            // Only an issued document can be voided, and only once.
-            //
-            // A draft has nothing to reverse: nothing was issued, and a
-            // permanent record of a reversal that never happened is worse
-            // than a run somebody fixes. A paid one has money behind it and is
-            // a refund, not a void — voiding it sent the ledger a reversal for
-            // cash that had actually been collected. An uncollectible one has
-            // already been written off, and an already-void one would ask the
-            // ledger twice.
-            //
-            // Specifikáció 10.2's diagram has one edge into void from a live
-            // document, and this is it.
-            throw new InvalidArgumentException(
-                "Billing document {$documentId} is {$status->value}, and only an open document can be voided."
-            );
-        }
-
         if (trim($reason) === '') {
             throw new InvalidArgumentException('Voiding a billing document needs a reason.');
         }
 
-        $now = Date::now();
+        $this->database->connection()->transaction(function () use ($documentId, $reason): void {
+            // Under the lock, like finalising. The amounts of an open document
+            // are frozen so nothing can move here today — but the payload is
+            // built from what is read, and reading outside the write is the
+            // shape that sent M2 the wrong figure once already.
+            $row = $this->documents()->where('id', $documentId)->lockForUpdate()->first();
 
-        $this->database->connection()->transaction(function () use ($documentId, $row, $status, $reason, $now): void {
+            if ($row === null) {
+                throw new InvalidArgumentException("No billing document {$documentId} in this tenant.");
+            }
+
+            $status = DocumentStatus::from((string) $row->status);
+
+            if ($status !== DocumentStatus::Open) {
+                // Only an issued document can be voided, and only once.
+                //
+                // A draft has nothing to reverse: nothing was issued, and a
+                // permanent record of a reversal that never happened is worse
+                // than a run somebody fixes. A paid one has money behind it and is
+                // a refund, not a void — voiding it sent the ledger a reversal for
+                // cash that had actually been collected. An uncollectible one has
+                // already been written off, and an already-void one would ask the
+                // ledger twice.
+                //
+                // Specifikáció 10.2's diagram has one edge into void from a live
+                // document, and this is it.
+                throw new InvalidArgumentException(
+                    "Billing document {$documentId} is {$status->value}, and only an open document can be voided."
+                );
+            }
+
+            $now = Date::now();
+
             $moved = $this->documents()
                 ->where('id', $documentId)
                 ->where('status', $status->value)

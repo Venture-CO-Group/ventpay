@@ -864,3 +864,112 @@ it('a véglegesítés a ténylegesen befagyott összeget küldi ki, nem a beolva
         expect($event)->toBeNull();
     }
 });
+
+it('a próbaidő alatt lemondott előfizetést nem számlázzuk ki', function () {
+    // Az előző kör javítása minden lemondott előfizetést számlázhatónak
+    // mondott, függetlenül attól, milyen állapotban telt a leszolgált ablak.
+    // A próbaidő alatt nemet mondó vevő így 14 000 Ft-os bizonylatot kapott
+    // egy INGYENES próbaidőről — és a mechanizmus a lemondási seprés, tehát
+    // tömegesen, minden órában. Alulszámlázásból túlszámlázás lett.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $trial = $this->subscriptions->create($this->customerId, $this->pro, 'HUF', trialDays: 14);
+    $this->subscriptions->cancel($trial->id, immediately: false, reason: 'a próbaidő alatt nemet mondott');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-15T00:00:01', 'Europe/Budapest'));
+    expect($this->subscriptions->endExpiredTrials())->toBe(1)
+        ->and($this->subscriptions->find($trial->id)->state)->toBe(SubscriptionState::Canceled);
+
+    expect(sweep_at('2026-03-15T01:00:00'))->toBe(0);
+
+    expect(DB::table('billing_documents')->where('subscription_id', $trial->id)->count())->toBe(0);
+});
+
+it('a leszolgált ablak állapota dönt, nem a mai — állapotonként, összeggel', function (
+    array $path,
+    int $expectedDocuments,
+    int $expectedTotal,
+) {
+    // A kérdés nem az, hogy MOST mi az állapot, hanem hogy a leszolgált
+    // ablakot milyen állapotban szolgáltuk le.
+    Carbon::setTestNow(Carbon::parse('2026-03-10T00:00:00', 'Europe/Budapest'));
+
+    foreach ($path as $state) {
+        $this->subscriptions->transition($this->subscription->id, $state, 'teszt');
+    }
+
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'vége');
+
+    expect(sweep_at('2026-03-10T01:00:00'))->toBe($expectedDocuments)
+        ->and((int) DB::table('billing_documents')
+            ->where('subscription_id', $this->subscription->id)
+            ->sum('total_minor'))->toBe($expectedTotal);
+})->with([
+    // Kilenc nap szolgálat harmincegyből: 31 000 × 9/31 = 9 000.
+    'aktívan szolgált, majd lemondott' => [[], 1, 9_000],
+    'szüneteltetve mondott le — nem szolgáltunk' => [[SubscriptionState::Paused], 0, 0],
+    'unpaid alatt mondott le — a leírás felé megy' => [
+        [SubscriptionState::PastDue, SubscriptionState::Unpaid], 0, 0,
+    ],
+]);
+
+it('a futás után visszavont lemondás nem fagyasztja be az előfizetést', function () {
+    // A futás a véget érő előfizetés periódusát nem gördíti el — helyesen,
+    // különben a lemondási seprés nem találná meg a határon. De ha a vevő
+    // meggondolja magát a számlázás UTÁN, a sor `billed_through`-ja a
+    // periódus végén állt, és a kiválasztás feltétele soha többé nem
+    // teljesült: jogosult, kiszolgáljuk, és soha nem számlázunk neki.
+    $this->subscriptions->cancel($this->subscription->id, immediately: false, reason: 'nem újítom meg');
+
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    // Hét perccel később meggondolja magát.
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:12:00', 'Europe/Budapest'));
+    $resumed = $this->subscriptions->resume($this->subscription->id, 'mégis maradok');
+
+    // A periódus továbbgördült: a márciust kiszámláztuk, az április fut.
+    expect($resumed->currentPeriodStart->equalTo(Carbon::parse('2026-04-01T00:00:00', 'Europe/Budapest')))
+        ->toBeTrue();
+
+    // És a következő hónapok is számlázódnak.
+    expect(sweep_at('2026-05-01T00:05:00'))->toBe(1);
+    expect(sweep_at('2026-06-01T00:05:00'))->toBe(1);
+
+    expect((int) DB::table('billing_documents')
+        ->where('subscription_id', $this->subscription->id)
+        ->sum('total_minor'))->toBe(93_000);
+});
+
+it('a periódus első napján lemondó egy napot fizet, nem nullát', function () {
+    // A `max(1, …)` naplevágás: nélküle nulla forintos bizonylat keletkezne,
+    // amire az M2 fizetési kísérletet indítana.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T06:00:00', 'Europe/Budapest'));
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'azonnal');
+
+    expect(sweep_at('2026-03-01T07:00:00'))->toBe(1);
+
+    expect((int) DB::table('billing_documents')
+        ->where('subscription_id', $this->subscription->id)
+        ->sum('total_minor'))->toBe(1_000);
+});
+
+it('a rövidített ablak is viszi a férőhelyeket', function () {
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $team = $this->subscriptions->create($this->customerId, $this->pro, 'HUF', quantity: 10);
+    $this->subscriptions->transition($team->id, SubscriptionState::Active, 'fizetve');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->cancel($team->id, immediately: true, reason: 'vége');
+
+    expect(sweep_at('2026-03-16T01:00:00'))->toBe(1);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $team->id)->first();
+    $line = DB::table('billing_document_lines')->where('billing_document_id', $document->id)->first();
+
+    // 10 × 31 000 × 15/31 = 150 000.
+    expect((int) $document->total_minor)->toBe(150_000)
+        ->and((int) $line->amount_minor)->toBe(150_000)
+        ->and((int) $line->unit_amount_minor)->toBe(150_000)
+        ->and((int) $line->quantity)->toBe(1);
+});

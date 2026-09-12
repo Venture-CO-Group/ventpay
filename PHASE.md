@@ -46,6 +46,32 @@
       éles futás csinál (a beágyazott tranzakciók mentőpontjai elfogyasztják a
       subtransaction-slotokat)
 
+### Harmadik biztonsági kör (2 blokkoló + 6 SHOULD, mind javítva)
+
+- [x] **ingyenes próbaidőt számláztunk ki.** Az előző kör javítása minden lemondott
+      előfizetést számlázhatónak mondott, függetlenül attól, milyen állapotban telt a
+      leszolgált ablak — a próbaidő alatt nemet mondó vevő 14 000 Ft-os bizonylatot kapott
+      egy ingyenes próbaidőről, és a mechanizmus a lemondási seprés, tehát tömegesen.
+      Alulszámlázásból túlszámlázás lett: **a vevő pénze ment rossz irányba**
+- [x] a kérdés nem az, hogy MOST mi az állapot, hanem hogy a leszolgált ablakot milyen
+      állapotban szolgáltuk le. A lezáró esemény maga rögzíti, honnan jött
+      (`stateWhenEnded()`) — pillanat-alapú rekonstrukció helyett, ami épp akkor
+      kétértelmű, amikor számít: szünetel és lemond egy órajelre
+- [x] `subscription_events.sequence` — uuid-vel rendezve a válasz véletlen volt; ugyanaz a
+      hiány, amit a fázisok és az auditnapló már megkapott
+- [x] **a futás után visszavont lemondás örökre befagyasztotta az előfizetést.** A
+      `billed_through` a periódus végén állt, a periódus nem gördült, és a kiválasztás
+      feltétele soha többé nem teljesült: jogosult, kiszolgáljuk, és soha nem számlázunk
+      neki. A `resume()` mostantól továbbgördíti a már kiszámlázott periódust — ez az az
+      út, ami nem a számlázáson keresztül megy
+- [x] a periódus első napján lemondó **egy napot** fizet, nem nullát (a nulla forintos
+      bizonylatra az M2 fizetési kísérletet indítana)
+- [x] a rövidített ablak is viszi a férőhelyeket (10 × 31 000 × 15/31 = 150 000)
+- [x] a sorfagyasztó trigger `for share`-rel olvas — enélkül `draft`-ot láthat, miközben a
+      `finalize()` épp `open`-t commitál, és az M3 adósora pont ezen az úton érkezik
+- [x] a `void()` is zár alatt olvas, mint a `finalize()`
+- [x] megőrzési szabály a futás naplójára (`retention.billing_run_log_days`)
+
 ### Második biztonsági kör (3 blokkoló + 8 SHOULD, mind javítva)
 
 - [x] **minden lemondó vevő utolsó, már leszolgált hónapja elveszett.** A futás

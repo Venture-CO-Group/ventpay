@@ -98,9 +98,15 @@ return new class extends Migration
             begin
                 document_id := coalesce(new.billing_document_id, old.billing_document_id);
 
+                -- FOR SHARE: without it this reads under READ COMMITTED and
+                -- can see `draft` while finalize() is committing `open` on
+                -- the same row, letting a line land on a document that is
+                -- already frozen. M3's tax line arrives on exactly this path,
+                -- which is the reason finalize() took the lock at all.
                 select status into document_status
                   from billing_documents
-                 where id = document_id;
+                 where id = document_id
+                   for share;
 
                 -- A line whose document has gone is a cascade, not an edit.
                 if document_status is null then

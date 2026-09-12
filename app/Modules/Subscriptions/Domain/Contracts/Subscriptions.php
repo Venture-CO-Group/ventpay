@@ -111,6 +111,23 @@ interface Subscriptions
      */
     public function billedThrough(string $subscriptionId, Carbon $moment): void;
 
+    /**
+     * The state a subscription was in when it ended, or null if it has not.
+     *
+     * Read from the ending transition itself, which records what it came
+     * from — not reconstructed from timestamps, because several transitions
+     * in one request share a clock reading and "the state just before the
+     * end" is then ambiguous exactly when it matters: pausing and then
+     * cancelling in the same breath.
+     *
+     * The current state cannot answer it. A trial cancelled at its boundary
+     * and an active subscription cancelled at its boundary look identical
+     * afterwards, and one of them owes a month while the other owes nothing —
+     * and billing a free trial is money leaving the customer's pocket, which
+     * is the direction that gets noticed.
+     */
+    public function stateWhenEnded(string $subscriptionId): ?SubscriptionState;
+
     public function transition(string $subscriptionId, SubscriptionState $to, string $reason): SubscriptionRef;
 
     /**

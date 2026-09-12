@@ -210,6 +210,23 @@ final class DatabaseSubscriptions implements Subscriptions
             ->all();
     }
 
+    public function stateWhenEnded(string $subscriptionId): ?SubscriptionState
+    {
+        $from = $this->table('subscription_events')
+            ->where('subscription_id', $subscriptionId)
+            ->whereIn('to_state', [
+                SubscriptionState::Canceled->value,
+                SubscriptionState::IncompleteExpired->value,
+            ])
+            // By the sequence, not the timestamp: a subscription can only end
+            // once, but a re-read has to be deterministic, and several events
+            // in one request share a clock reading.
+            ->orderByDesc('sequence')
+            ->value('from_state');
+
+        return $from === null ? null : SubscriptionState::from((string) $from);
+    }
+
     public function billedThrough(string $subscriptionId, Carbon $moment): void
     {
         $this->table('subscriptions')->where('id', $subscriptionId)->update([
@@ -687,7 +704,19 @@ final class DatabaseSubscriptions implements Subscriptions
             throw new InvalidArgumentException('That subscription is not scheduled to be cancelled.');
         }
 
-        $this->database->connection()->transaction(function () use ($subscriptionId, $reason, $state): void {
+        // If the period it was ending in has already been invoiced, it has to
+        // move on: the billing run deliberately does not roll a subscription
+        // that is ending, so a cancellation withdrawn after the final invoice
+        // left the row settled up to a boundary it would never cross —
+        // entitled, served, and never billed again, silently and for ever.
+        // Rolling the period is what the run would have done had the customer
+        // not been leaving.
+        $rollForward = $row->billed_through !== null
+            && ! Carbon::parse((string) $row->billed_through)->lessThan(
+                Carbon::parse((string) $row->current_period_end)
+            );
+
+        $this->database->connection()->transaction(function () use ($subscriptionId, $reason, $state, $rollForward): void {
             // Conditional as well: resuming a subscription that was cancelled
             // outright in between would clear its cancellation date and leave
             // a terminal row with an ended_at and no reason for it.
@@ -703,6 +732,14 @@ final class DatabaseSubscriptions implements Subscriptions
 
             if ($resumed === 0) {
                 throw new ConcurrentStateChange($subscriptionId, $state);
+            }
+
+            if ($rollForward) {
+                // The same roll the run performs for a subscription that is
+                // continuing, done here because the run could not: it does not
+                // move a period out from under a cancellation, or the
+                // cancellation sweep would never find the boundary.
+                $this->advancePeriod($subscriptionId);
             }
 
             $this->recordEvent($subscriptionId, $state, $state, 'cancellation revoked: '.$reason);

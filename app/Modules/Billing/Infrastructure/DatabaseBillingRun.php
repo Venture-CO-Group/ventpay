@@ -19,7 +19,6 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
-use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -306,11 +305,23 @@ final class DatabaseBillingRun implements BillingRun
      */
     private function owesForServedPeriod(SubscriptionRef $subscription): bool
     {
-        if ($subscription->state === SubscriptionState::Canceled) {
-            return $subscription->endedAt !== null;
+        if (! $subscription->state->isTerminal()) {
+            return $subscription->state->isBillable();
         }
 
-        return $subscription->state->isBillable();
+        if ($subscription->endedAt === null) {
+            // Terminal with no ending moment is `incomplete_expired`: a first
+            // payment that never arrived, and nothing served.
+            return false;
+        }
+
+        // What it was doing while it served, not what it is now. Asking the
+        // current state made every cancelled subscription billable — including
+        // one cancelled during its free trial, which the hourly trial sweep
+        // then invoiced for a fortnight nobody was ever going to be charged
+        // for. Under-billing turned into over-billing, and that is the
+        // customer's money going the wrong way.
+        return $this->subscriptions->stateWhenEnded($subscription->id)?->isBillable() ?? false;
     }
 
     /**
@@ -562,10 +573,6 @@ final class DatabaseBillingRun implements BillingRun
 
         $total = $full->days($timezone);
         $used = max(1, $served->days($timezone));
-
-        if ($used >= $total) {
-            return $whole;
-        }
 
         return $whole->allocate([$used, $total - $used])[0];
     }
