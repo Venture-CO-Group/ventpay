@@ -1,0 +1,427 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Billing\Infrastructure;
+
+use App\Modules\Billing\Domain\Contracts\BillingRun;
+use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
+use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Billing\Domain\Documents\LineKind;
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Trace;
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use App\Modules\Subscriptions\Domain\Period;
+use App\Modules\Subscriptions\Domain\SubscriptionRef;
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Throwable;
+
+/**
+ * The billing run of specifikáció 10.1.
+ *
+ * Written to be killed. The run keeps its own ledger of what it has done —
+ * one `billing_run_items` row per subscription — so a restart reads what is
+ * left rather than starting over, and the unique index on
+ * `(subscription_id, period_start)` makes "one document per period" a fact
+ * about the database rather than a promise about the code's reading order.
+ *
+ * The order within a subscription matters and is the opposite of what it
+ * looks like: the document is raised for the period that is *closing*, and
+ * only then is the subscription rolled forward. Rolling first would leave the
+ * closing period unreadable from the subscription, which is exactly the
+ * shape that made proration answer about the wrong month.
+ */
+final class DatabaseBillingRun implements BillingRun
+{
+    /**
+     * Rows per insert statement.
+     *
+     * Postgres binds at most 65 535 parameters per statement, and a run item
+     * carries seven columns. A thousand leaves room for a column to be added
+     * without anybody rediscovering the limit at three in the morning.
+     */
+    private const INSERT_CHUNK = 1_000;
+
+    public function __construct(
+        private readonly DatabaseManager $database,
+        private readonly TenantContext $tenants,
+        private readonly Subscriptions $subscriptions,
+        private readonly Catalogue $catalogue,
+        private readonly ProrationPlanner $proration,
+        private readonly Currencies $currencies,
+        private readonly Trace $trace,
+    ) {}
+
+    public function execute(Carbon $scheduledFor): int
+    {
+        $runId = $this->claimRun($scheduledFor);
+
+        $this->enqueue($runId, $scheduledFor);
+
+        $raised = 0;
+
+        foreach ($this->pendingItems($runId) as $item) {
+            try {
+                if ($this->billOne($runId, (string) $item->subscription_id, $scheduledFor)) {
+                    $raised++;
+                }
+            } catch (Throwable $e) {
+                // One subscription's failure is one item's failure. Letting it
+                // out would end the run, and every customer after this one in
+                // the ordering would go uninvoiced for the month with nothing
+                // but a stack trace to say so.
+                $this->markItem($runId, (string) $item->subscription_id, 'failed', null, $e::class);
+
+                Log::warning('ventPay billing run skipped one subscription.', [
+                    'exception' => $e::class,
+                    'trace_id' => $this->trace->id(),
+                    'subscription_id' => (string) $item->subscription_id,
+                ]);
+            }
+        }
+
+        $this->closeRun($runId);
+
+        return $raised;
+    }
+
+    /**
+     * Takes the run row for this scheduled moment, or joins the one that
+     * exists.
+     *
+     * The scheduler is at-least-once — an overlapping cron, a restarted
+     * worker — and two runs for the same hour are the same run. Joining
+     * rather than refusing is what makes a restart a continuation.
+     */
+    private function claimRun(Carbon $scheduledFor): string
+    {
+        $existing = $this->table('billing_runs')->where('scheduled_for', $scheduledFor)->value('id');
+
+        if ($existing !== null) {
+            return (string) $existing;
+        }
+
+        $id = (string) Str::uuid();
+        $now = Date::now();
+
+        try {
+            $this->table('billing_runs')->insert([
+                'id' => $id,
+                'tenant_id' => $this->tenants->id(),
+                'scheduled_for' => $scheduledFor,
+                'started_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            // Another worker claimed the same hour between the read and the
+            // write. It is the same run, so join it.
+            return (string) $this->table('billing_runs')->where('scheduled_for', $scheduledFor)->value('id');
+        }
+
+        return $id;
+    }
+
+    /**
+     * Writes down what this run is going to do, before it does any of it.
+     *
+     * The list is the run's memory. Deciding again on restart would pick up
+     * subscriptions that have since rolled forward and miss ones that have
+     * not — the same run would mean a different thing each time it was
+     * resumed.
+     */
+    private function enqueue(string $runId, Carbon $scheduledFor): void
+    {
+        $due = $this->subscriptions->dueForBilling($scheduledFor);
+
+        if ($due === []) {
+            return;
+        }
+
+        $now = Date::now();
+        $tenantId = $this->tenants->id();
+
+        $rows = array_map(fn (string $subscriptionId): array => [
+            'id' => (string) Str::uuid(),
+            'tenant_id' => $tenantId,
+            'billing_run_id' => $runId,
+            'subscription_id' => $subscriptionId,
+            'status' => 'pending',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ], $due);
+
+        // In chunks, because Postgres takes at most 65 535 bound parameters
+        // in one statement and each row here carries seven. A single insert
+        // broke outright somewhere above nine thousand subscriptions — which
+        // is a size a tenant reaches, and the run would not have started at
+        // all. The nightly ten-thousand measurement is what found it.
+        //
+        // Ignoring conflicts rather than reading first: the unique index on
+        // (billing_run_id, subscription_id) is what stops the same
+        // subscription being queued twice, and a resumed run re-enqueues the
+        // same list by design.
+        foreach (array_chunk($rows, self::INSERT_CHUNK) as $chunk) {
+            $this->table('billing_run_items')->insertOrIgnore($chunk);
+        }
+
+        $this->table('billing_runs')->where('id', $runId)->update([
+            'selected_count' => $this->table('billing_run_items')->where('billing_run_id', $runId)->count(),
+            'updated_at' => $now,
+        ]);
+    }
+
+    /**
+     * @return iterable<object>
+     */
+    private function pendingItems(string $runId): iterable
+    {
+        return $this->table('billing_run_items')
+            ->where('billing_run_id', $runId)
+            ->whereIn('status', ['pending', 'failed'])
+            ->orderBy('id')
+            ->get();
+    }
+
+    private function billOne(string $runId, string $subscriptionId, Carbon $scheduledFor): bool
+    {
+        return (bool) $this->database->connection()->transaction(function () use (
+            $runId, $subscriptionId, $scheduledFor
+        ): bool {
+            // Read with the row held: two runs on the same subscription would
+            // otherwise both see a period that is closing and both roll it,
+            // and the period they skipped would never be invoiced. Through the
+            // contract, because the table is the Subscriptions module's — a
+            // lock taken from here would be a boundary crossing that no import
+            // check would notice.
+            $subscription = $this->subscriptions->lockAndFind($subscriptionId);
+
+            if ($subscription->currentPeriodEnd->greaterThan($scheduledFor)) {
+                // It moved on between the queue and here — another run, or a
+                // customer's own change. Not an error; the work is done.
+                $this->markItem($runId, $subscriptionId, 'skipped');
+
+                return false;
+            }
+
+            $closing = new Period($subscription->currentPeriodStart, $subscription->currentPeriodEnd);
+
+            if ($this->documentExists($subscription->id, $closing)) {
+                // Already raised — by an earlier run, or by one that died
+                // after writing it. Read with the subscription's row locked,
+                // so another run cannot be between its own check and its own
+                // write while this one looks.
+                //
+                // Not a correctness guard: the unique index below already
+                // makes a second document impossible, and removing this check
+                // fails no test. What it buys is the difference between a
+                // resumed run doing nothing and a resumed run raising and
+                // rolling back one savepoint per already-billed subscription
+                // — ten thousand exceptions on a nightly retry, which is
+                // where the ten-minute budget goes.
+                $this->markItem($runId, $subscriptionId, 'skipped');
+                $this->subscriptions->advancePeriod($subscriptionId);
+
+                return false;
+            }
+
+            if (! $subscription->state->hasDocumentForPeriod()) {
+                // A trial, a first payment still pending, a paused
+                // subscription: the period exists and nobody is billed for it.
+                $this->markItem($runId, $subscriptionId, 'skipped');
+                $this->subscriptions->advancePeriod($subscriptionId);
+
+                return false;
+            }
+
+            $documentId = $this->raiseDocument($runId, $subscription, $closing);
+
+            $this->markItem($runId, $subscriptionId, 'done', $documentId);
+
+            // Only after the document exists. Rolled first, the closing period
+            // would no longer be readable from the subscription, and a run
+            // killed in between would leave a period nobody ever invoices.
+            $this->subscriptions->advancePeriod($subscriptionId);
+
+            return $documentId !== null;
+        });
+    }
+
+    private function raiseDocument(string $runId, SubscriptionRef $subscription, Period $closing): ?string
+    {
+        $currency = $this->currencies->get($subscription->currency);
+        $id = (string) Str::uuid();
+        $now = Date::now();
+
+        $lines = $this->linesFor($subscription, $closing, $currency);
+
+        $subtotal = array_reduce(
+            $lines,
+            fn (Money $carry, array $line): Money => $carry->plus($line['amount']),
+            Money::zero($currency),
+        );
+
+        try {
+            // Inside a savepoint. The unique index is the backstop for
+            // anything that did not take the subscription's lock, and in
+            // Postgres a violation poisons the whole transaction — so the
+            // backstop firing would take the run item's bookkeeping with it,
+            // and the run would lose track of what it had done.
+            $this->database->connection()->transaction(function () use ($id, $runId, $subscription, $closing, $currency, $subtotal, $now): void {
+                $this->table('billing_documents')->insert([
+                    'id' => $id,
+                    'tenant_id' => $this->tenants->id(),
+                    'subscription_id' => $subscription->id,
+                    'customer_id' => $subscription->customerId,
+                    'billing_run_id' => $runId,
+                    'status' => DocumentStatus::Draft->value,
+                    'currency' => $currency->code,
+                    'period_start' => $closing->start,
+                    'period_end' => $closing->end,
+                    'subtotal_minor' => $subtotal->amountMinor,
+                    'discount_minor' => 0,
+                    'tax_minor' => 0,
+                    'total_minor' => $subtotal->amountMinor,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+            });
+        } catch (UniqueConstraintViolationException) {
+            // Somebody else raised it for this period. That is the guarantee
+            // working, not a failure: the index is what makes "one document
+            // per period" true when two runs read the same absence.
+            return null;
+        }
+
+        foreach ($lines as $number => $line) {
+            $this->table('billing_document_lines')->insert([
+                'id' => (string) Str::uuid(),
+                'tenant_id' => $this->tenants->id(),
+                'billing_document_id' => $id,
+                'line_number' => $number + 1,
+                'kind' => $line['kind']->value,
+                'quantity' => $line['quantity'],
+                'unit_amount_minor' => $line['unit']->amountMinor,
+                'amount_minor' => $line['amount']->amountMinor,
+                'currency' => $currency->code,
+                'tax_amount_minor' => 0,
+                'period_start' => $line['period_start'],
+                'period_end' => $line['period_end'],
+                'tax_point_at' => $line['tax_point_at'],
+                'plan_version_id' => $line['plan_version_id'],
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        }
+
+        return $id;
+    }
+
+    /**
+     * The period's lines: the recurring fee, then what the changes in it did
+     * to that fee.
+     *
+     * The recurring line is priced at the plan the period *started* on, and
+     * the proration lines adjust it — the model M1.3 pinned in a test, because
+     * taking the recurring line from today's plan instead would count every
+     * change twice.
+     *
+     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>
+     */
+    private function linesFor(SubscriptionRef $subscription, Period $closing, mixed $currency): array
+    {
+        $phases = $this->subscriptions->phasesIn($subscription->id, $closing->start, $closing->end);
+        $opening = $phases === [] ? null : $phases[0];
+
+        $lines = [];
+
+        if ($opening !== null) {
+            $price = $this->catalogue->priceFor(
+                $opening->planVersionId,
+                $subscription->currency,
+                $subscription->billingInterval,
+                $subscription->intervalCount,
+            );
+
+            if ($price->amount !== null) {
+                $lines[] = [
+                    'kind' => LineKind::Subscription,
+                    'quantity' => $opening->quantity,
+                    'unit' => $price->amount,
+                    'amount' => $price->amount->times($opening->quantity),
+                    'period_start' => $closing->start,
+                    'period_end' => $closing->end,
+                    // The period's own start: the fee is for the period, and
+                    // the rate that applies is the one in force when it began.
+                    'tax_point_at' => $closing->start,
+                    'plan_version_id' => $opening->planVersionId,
+                ];
+            }
+        }
+
+        foreach ($this->proration->forRecordedChange($subscription->id, $closing)->lines as $line) {
+            $lines[] = [
+                'kind' => LineKind::fromProration($line->kind),
+                'quantity' => $line->quantity,
+                'unit' => $line->amount,
+                'amount' => $line->amount,
+                'period_start' => $line->periodStart,
+                'period_end' => $line->periodEnd,
+                // Carried from the proration, not recomputed: the credit's
+                // tax point is the original transaction's and the charge's is
+                // the day of the change, and that difference is the point.
+                'tax_point_at' => $line->taxPointAt,
+                'plan_version_id' => $line->planVersionId,
+            ];
+        }
+
+        return $lines;
+    }
+
+    private function documentExists(string $subscriptionId, Period $closing): bool
+    {
+        return $this->table('billing_documents')
+            ->where('subscription_id', $subscriptionId)
+            ->where('period_start', $closing->start)
+            ->exists();
+    }
+
+    private function markItem(string $runId, string $subscriptionId, string $status, ?string $documentId = null, ?string $error = null): void
+    {
+        $this->table('billing_run_items')
+            ->where('billing_run_id', $runId)
+            ->where('subscription_id', $subscriptionId)
+            ->update([
+                'status' => $status,
+                'billing_document_id' => $documentId,
+                'last_error' => $error,
+                'updated_at' => Date::now(),
+            ]);
+    }
+
+    private function closeRun(string $runId): void
+    {
+        $items = $this->table('billing_run_items')->where('billing_run_id', $runId);
+
+        $this->table('billing_runs')->where('id', $runId)->update([
+            'processed_count' => (clone $items)->whereIn('status', ['done', 'skipped'])->count(),
+            'failed_count' => (clone $items)->where('status', 'failed')->count(),
+            'finished_at' => Date::now(),
+            'updated_at' => Date::now(),
+        ]);
+    }
+
+    private function table(string $table): Builder
+    {
+        return $this->database->connection()->table($table);
+    }
+}

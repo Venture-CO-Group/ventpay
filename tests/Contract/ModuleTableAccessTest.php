@@ -18,6 +18,7 @@ $ownership = [
     'Customers' => ['customers', 'addresses', 'tax_identities', 'customer_billing_profiles'],
     'Catalog' => ['products', 'plans', 'plan_versions', 'prices', 'price_tiers', 'features', 'plan_features', 'coupons', 'discounts'],
     'Subscriptions' => ['subscriptions', 'subscription_items', 'subscription_phases', 'subscription_schedules', 'subscription_events'],
+    'Billing' => ['billing_runs', 'billing_documents', 'billing_document_lines', 'billing_run_items'],
     'Ledger' => ['ledger_accounts', 'journal_entries', 'journal_lines', 'ledger_balances', 'ledger_balances_snapshot'],
 ];
 

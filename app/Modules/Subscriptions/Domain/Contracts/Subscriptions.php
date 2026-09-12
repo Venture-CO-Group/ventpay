@@ -40,6 +40,20 @@ interface Subscriptions
     public function find(string $subscriptionId): SubscriptionRef;
 
     /**
+     * The same read, with the row held until the caller's transaction ends.
+     *
+     * The billing run needs this: two runs reading the same closing period
+     * would both roll it forward, and the period they skipped would never be
+     * invoiced. The lock lives here rather than in the caller because the
+     * table does — a module reaching across to lock another's rows is a
+     * boundary crossing that no import check would see.
+     *
+     * Only meaningful inside a transaction; outside one the lock is released
+     * immediately and this is just find().
+     */
+    public function lockAndFind(string $subscriptionId): SubscriptionRef;
+
+    /**
      * The phases that overlap a stretch of time, oldest first.
      *
      * Overlap, not "started within": a subscription that has been renewing for
@@ -61,6 +75,20 @@ interface Subscriptions
      * live through.
      */
     public function existedAt(string $subscriptionId, Carbon $moment): bool;
+
+    /**
+     * The subscriptions whose current period has closed at or before this
+     * moment, and which are still alive.
+     *
+     * Selection only — whether a document is actually raised is decided per
+     * subscription, from the resolved view, because the stored row can be an
+     * hour behind on a trial. A broad select and a precise decision beat a
+     * clever query: the query runs once for a tenant, the decision runs once
+     * per customer's money.
+     *
+     * @return list<string>
+     */
+    public function dueForBilling(Carbon $moment): array;
 
     public function transition(string $subscriptionId, SubscriptionState $to, string $reason): SubscriptionRef;
 

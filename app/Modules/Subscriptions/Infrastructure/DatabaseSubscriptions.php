@@ -176,6 +176,33 @@ final class DatabaseSubscriptions implements Subscriptions
         return $this->toRef($this->row($subscriptionId));
     }
 
+    public function lockAndFind(string $subscriptionId): SubscriptionRef
+    {
+        $this->table('subscriptions')->where('id', $subscriptionId)->lockForUpdate()->first();
+
+        // Re-read through the ordinary path, so the caller gets the resolved
+        // view rather than the stored row — the lock is about holding it, not
+        // about what it says.
+        return $this->find($subscriptionId);
+    }
+
+    public function dueForBilling(Carbon $moment): array
+    {
+        return $this->table('subscriptions')
+            ->where('current_period_end', '<=', $moment)
+            ->whereNotIn('state', [
+                SubscriptionState::Canceled->value,
+                SubscriptionState::IncompleteExpired->value,
+            ])
+            // Oldest first, so a run that is killed halfway has caught up the
+            // furthest-behind subscriptions rather than a random half.
+            ->orderBy('current_period_end')
+            ->orderBy('id')
+            ->pluck('id')
+            ->map(fn (mixed $id): string => (string) $id)
+            ->all();
+    }
+
     public function existedAt(string $subscriptionId, Carbon $moment): bool
     {
         return $this->table('subscription_phases')

@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 **kész** → M1 indul (Track A)
-**Aktuális packet:** M1.3 ✅ → M1.4 — Számlázási futás (`feat/m1-billing-run`)
+**Aktuális packet:** M1.4 — Számlázási futás (`feat/m1-billing-run`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,34 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M1.4 packet állapota
+
+Ág: `feat/m1-billing-run`
+
+- [x] `billing_documents`, `billing_document_lines`, `billing_runs`, `billing_run_items`,
+      mind RLS alatt, `(tenant_id, id)` összetett kulcsokkal a kereszthivatkozásokhoz
+- [x] **idempotencia:** `UNIQUE (subscription_id, period_start)` — a futás nap közben is
+      újraindítható
+- [x] a megszakított futás folytatható: saját `billing_run_items` naplója van, tehát a
+      folytatás azt olvassa, ami hátravan, nem kezdi újra
+- [x] a sorrend fordítottja annak, aminek látszik: előbb a bizonylat a **záruló**
+      periódusra, és csak utána a periódusgörgetés — fordítva a záruló periódus már nem
+      olvasható az előfizetésről
+- [x] az alapsor a periódus **eleji** fázis planjéé, az arányosítás igazítja hozzá — ez az
+      M1.3-ban tesztbe írt szerződés (31 000 − 16 000 + 32 000 = 47 000)
+- [x] **fagyasztás DB-triggerrel:** `open` bizonylat összegei és sorai nem módosíthatók,
+      csak a státusz mozdulhat tovább (paid / void / uncollectible)
+- [x] `void`: az eredeti sorai bitre ugyanazok, a ledger ellentételezését **esemény** kéri
+- [x] draftot nem lehet sztornózni — nincs mit ellentételezni
+- [x] a zár a Subscriptions kontraktusán át (`lockAndFind`), nem a Billingből nyersen
+- [x] **nightly mérés: tízezer előfizetés < 10 perc** (mért: a teljes teszt 74 mp,
+      fixture-építéssel együtt). A mérés valódi hibát talált: az elemek egyetlen
+      beszúrásban 70 000 paramétert kötöttek volna, ami átlépi a Postgres 65 535-ös
+      korlátját — a futás ~9 000 előfizetés fölött **el sem indult volna**
+- [x] a nightly teszt nem fut egyetlen óriás tranzakcióban, mert az nem azt mérné, amit az
+      éles futás csinál (a beágyazott tranzakciók mentőpontjai elfogyasztják a
+      subtransaction-slotokat)
 
 ## M1.3 packet állapota
 
