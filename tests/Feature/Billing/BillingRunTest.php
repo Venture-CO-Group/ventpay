@@ -1032,3 +1032,44 @@ it('a periódus első pillanatában lemondó nem hagy örökre hibás futáselem
     expect(sweep_at('2026-03-01T03:00:00'))->toBe(0)
         ->and(DB::table('billing_run_items')->where('status', 'failed')->count())->toBe(0);
 });
+
+it('a fordulónap UTÁN indított szünet nem tünteti el a végig leszolgált hónapot', function () {
+    // Az ügyfél minden fordulónap után egy perccel szüneteltet, kettővel
+    // később visszatér. Eddig: három hónap megszakítás nélküli szolgáltatás,
+    // NULLA bizonylat, nulla forint, egyetlen hibás elem és egyetlen logsor
+    // sem — havonta ismételhetően, az ügyfél kezében.
+    //
+    // Ebben a periódusban nulla szüneteltetett nap van: a teljes hónap
+    // `active` alatt telt. Ez nem a HUMAN-QUEUE #18 kétértelmű kérdése,
+    // hanem hiba.
+    foreach (['2026-04-01', '2026-05-01', '2026-06-01'] as $boundary) {
+        Carbon::setTestNow(Carbon::parse("{$boundary}T00:01:00", 'Europe/Budapest'));
+        $this->subscriptions->transition($this->subscription->id, SubscriptionState::Paused, 'szünet');
+
+        expect(sweep_at("{$boundary}T00:02:00"))->toBe(1);
+
+        Carbon::setTestNow(Carbon::parse("{$boundary}T00:03:00", 'Europe/Budapest'));
+        $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'vissza');
+    }
+
+    expect((int) DB::table('billing_documents')
+        ->where('subscription_id', $this->subscription->id)
+        ->sum('total_minor'))->toBe(93_000)
+        ->and(DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->count())->toBe(3);
+
+    // És a fordulónap nem csúszott el percenként.
+    expect($this->subscriptions->find($this->subscription->id)->currentPeriodStart->equalTo(
+        Carbon::parse('2026-06-01T00:00:00', 'Europe/Budapest')
+    ))->toBeTrue();
+});
+
+it('a periódus KÖZEPÉN indított szünet továbbra sem számlázódik — a #18 határa', function () {
+    // A határvonal kimondva, nem véletlenül: itt valóban nem tudjuk, mely
+    // napokat szolgáltuk le, és a válasz termékdöntés (HUMAN-QUEUE #18).
+    Carbon::setTestNow(Carbon::parse('2026-03-10T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Paused, 'szünet');
+
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(0);
+
+    expect(DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->count())->toBe(0);
+});

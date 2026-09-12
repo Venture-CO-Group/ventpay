@@ -46,6 +46,31 @@
       éles futás csinál (a beágyazott tranzakciók mentőpontjai elfogyasztják a
       subtransaction-slotokat)
 
+### Ötödik biztonsági kör (1 blokkoló + 3 SHOULD)
+
+- [x] **a fordulónap UTÁN indított szünet a végig leszolgált hónapot némán eltüntette.**
+      Az ügyfél minden fordulónap után egy perccel szüneteltet, kettővel később visszatér:
+      három hónap megszakítás nélküli szolgáltatás, **nulla bizonylat, nulla forint**,
+      egyetlen hibás elem és egyetlen logsor sem — havonta ismételhetően, az ügyfél
+      kezében
+- [x] **a határvonal, amit elmulasztottam:** ha a szünet a periódus lezárulta UTÁN
+      kezdődik, abban a hónapban **nulla szüneteltetett nap** van — a teljes periódus
+      `active` alatt telt, és az adat, ami ezt eldönti, már ma is ott van az
+      eseménytörténetben. Ez nem termékkérdés, hanem hiba volt. A HUMAN-QUEUE #18 szövege
+      többet állított, mint ami igaz; a határvonal most ki van mondva benne
+- [x] a futás nem terminális, nem számlázható állapotnál megkérdezi, **mikor** lépett ki a
+      számlázható állapotból (`leftBillableStateAt()`) — ugyanaz a mechanizmus, amit a
+      `stateWhenEnded()` már használt
+- [x] **minden kihagyás megmondja, miért** (`billing_run_items.skip_reason`): egy elveszett
+      hónap eddig megkülönböztethetetlen volt attól, hogy „nem volt dolgom"
+- [x] a végállapotú, soha nem járó előfizetés frontiere is elmozdul — eddig minden órában
+      újra kiválasztódott, a tenant életének végéig
+- [x] az unique-ütközés `skipped` lesz, nem `done` bizonylat nélkül
+- [x] **a megőrzési szabálynak végrehajtója lett**: a `ventpay:prune-kernel` metszi a
+      lezárult futásokat, az elemek a kaszkádon mennek, a bizonylat marad — a futásra
+      mutató hivatkozása nullázódik. Enélkül a szabály ígéret volt törlési út nélkül, egy
+      `subscription_id`-vel kulcsozott soron
+
 ### Negyedik biztonsági kör (1 blokkoló + 6 SHOULD)
 
 - [x] **a `resume()` a továbbgördítési döntést zár nélküli olvasásból hozta**, és a

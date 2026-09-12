@@ -151,8 +151,19 @@ return new class extends Migration
         );
 
         DB::statement(
+            // SET NULL on the run column only — Postgres 15 and later take a
+            // column list, and without one a composite SET NULL nulls the
+            // tenant as well, which is NOT NULL and would fail the prune
+            // instead of the restriction it replaced.
+            //
+            // SET NULL rather than RESTRICT because the run log is operational
+            // and has a retention rule, while the document is fiscal and kept
+            // for years. Left restricting, a run that raised anything could
+            // never be pruned, and the retention rule would be unenforceable
+            // exactly when it mattered.
             'alter table billing_documents add constraint billing_documents_run_same_tenant
-             foreign key (tenant_id, billing_run_id) references billing_runs (tenant_id, id)'
+             foreign key (tenant_id, billing_run_id) references billing_runs (tenant_id, id)
+             on delete set null (billing_run_id)'
         );
 
         DB::statement(
@@ -255,6 +266,10 @@ return new class extends Migration
             // The class, never the message: a QueryException's carries the
             // statement with its bindings interpolated.
             $table->string('last_error', 120)->nullable();
+            // Why nothing was raised. A skipped item that served nothing and
+            // one that served a month somebody will never be billed for look
+            // identical without it, and the second is money.
+            $table->string('skip_reason', 60)->nullable();
             $table->timestampsTz();
 
             $table->index(['tenant_id', 'billing_run_id', 'status']);

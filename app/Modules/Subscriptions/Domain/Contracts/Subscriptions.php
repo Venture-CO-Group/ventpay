@@ -128,6 +128,19 @@ interface Subscriptions
      */
     public function stateWhenEnded(string $subscriptionId): ?SubscriptionState;
 
+    /**
+     * When the subscription last stopped being billable, or null if it never
+     * has been.
+     *
+     * The billing run asks it to tell two situations apart that look
+     * identical from the current state: a subscription paused halfway through
+     * a month, and one paused a minute after that month closed. The second
+     * served the whole period under `active` and owes for it in full — and
+     * without this, pausing just after every renewal gave the customer month
+     * after month for nothing.
+     */
+    public function leftBillableStateAt(string $subscriptionId): ?Carbon;
+
     public function transition(string $subscriptionId, SubscriptionState $to, string $reason): SubscriptionRef;
 
     /**

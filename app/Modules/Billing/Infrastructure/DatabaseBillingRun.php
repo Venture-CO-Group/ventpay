@@ -219,7 +219,7 @@ final class DatabaseBillingRun implements BillingRun
             if ($servedEnd->greaterThan($scheduledFor)) {
                 // It moved on between the queue and here — another run, or a
                 // customer's own change. Not an error; the work is done.
-                $this->markItem($runId, $subscriptionId, 'skipped');
+                $this->markItem($runId, $subscriptionId, 'skipped', skipReason: 'moved on');
 
                 return false;
             }
@@ -230,7 +230,13 @@ final class DatabaseBillingRun implements BillingRun
                 // ended subscription has to stay selectable until its last
                 // served month is invoiced, and stop being selected the moment
                 // it is.
-                $this->markItem($runId, $subscriptionId, 'skipped');
+                //
+                // Redundant today — dueForBilling() applies the same
+                // comparison, and removing this fails no test. It is here
+                // because that one runs unlocked and this one runs with the
+                // row held, which is the difference between "was true when we
+                // chose the work" and "is true now".
+                $this->markItem($runId, $subscriptionId, 'skipped', skipReason: 'already settled');
 
                 return false;
             }
@@ -241,14 +247,14 @@ final class DatabaseBillingRun implements BillingRun
                 // window has no width is refused by the database, which would
                 // have left the item failing for ever instead.
                 $this->subscriptions->billedThrough($subscriptionId, $servedEnd);
-                $this->markItem($runId, $subscriptionId, 'skipped');
+                $this->markItem($runId, $subscriptionId, 'skipped', skipReason: 'nothing served');
 
                 return false;
             }
 
             $closing = new Period($subscription->currentPeriodStart, $servedEnd);
 
-            if (! $this->owesForServedPeriod($subscription)) {
+            if (! $this->owesForServedPeriod($subscription, $servedEnd)) {
                 // `isBillable()`, not `hasDocumentForPeriod()`. The two answer
                 // different questions and only one of them is this caller's:
                 // "should a document be raised for this period" against "was
@@ -266,7 +272,22 @@ final class DatabaseBillingRun implements BillingRun
                 // next period when the last one has been invoiced; rolling a
                 // past_due one forward would leave a month nobody ever billed
                 // and nobody could bill afterwards.
-                $this->markItem($runId, $subscriptionId, 'skipped');
+                //
+                // A terminal subscription that is not owed for will never be
+                // owed for: nothing more can happen to it. Carrying the
+                // frontier stops it being selected every hour for the rest of
+                // the tenant's life. A past_due one is not carried — it still
+                // owes, and the run has to keep asking.
+                if ($subscription->state->isTerminal()) {
+                    $this->subscriptions->billedThrough($subscriptionId, $servedEnd);
+                }
+
+                $this->markItem(
+                    $runId,
+                    $subscriptionId,
+                    'skipped',
+                    skipReason: 'served under '.$subscription->state->value,
+                );
 
                 return false;
             }
@@ -285,14 +306,24 @@ final class DatabaseBillingRun implements BillingRun
                 // — ten thousand exceptions on a nightly retry, which is
                 // where the ten-minute budget goes.
                 $this->settle($subscriptionId, $subscription, $servedEnd);
-                $this->markItem($runId, $subscriptionId, 'skipped');
+                $this->markItem($runId, $subscriptionId, 'skipped', skipReason: 'document already raised');
 
                 return false;
             }
 
             $documentId = $this->raiseDocument($runId, $subscription, $closing);
 
-            $this->markItem($runId, $subscriptionId, 'done', $documentId);
+            // Raised by somebody else between the check and the write: the
+            // unique index doing its job, not work this run did. "done" with
+            // no document is a line in the log that claims something that did
+            // not happen.
+            $this->markItem(
+                $runId,
+                $subscriptionId,
+                $documentId === null ? 'skipped' : 'done',
+                $documentId,
+                skipReason: $documentId === null ? 'raised by another run' : null,
+            );
 
             // Only after the document exists. Settled first, the closing
             // period would no longer be readable from the subscription, and a
@@ -314,16 +345,28 @@ final class DatabaseBillingRun implements BillingRun
      * `incomplete_expired` is the other terminal state and served nothing: no
      * first payment ever arrived.
      */
-    private function owesForServedPeriod(SubscriptionRef $subscription): bool
+    private function owesForServedPeriod(SubscriptionRef $subscription, Carbon $servedEnd): bool
     {
         if (! $subscription->state->isTerminal()) {
-            return $subscription->state->isBillable();
-        }
+            if ($subscription->state->isBillable()) {
+                return true;
+            }
 
-        if ($subscription->endedAt === null) {
-            // Terminal with no ending moment is `incomplete_expired`: a first
-            // payment that never arrived, and nothing served.
-            return false;
+            // Not billable now — but when did it stop being? A subscription
+            // paused a minute after its month closed served that whole month
+            // under `active`, and owes for it in full. Asking only the current
+            // state made the two indistinguishable, and pausing just after
+            // every renewal handed the customer month after month for nothing:
+            // three months of uninterrupted service, no document, no failed
+            // item, nothing in a log.
+            //
+            // A pause that began *inside* the period is the genuinely open
+            // question — which days were served — and is left alone
+            // (HUMAN-QUEUE #18). This decides only the half that is not
+            // ambiguous.
+            $left = $this->subscriptions->leftBillableStateAt($subscription->id);
+
+            return $left !== null && ! $left->lessThan($servedEnd);
         }
 
         // What it was doing while it served, not what it is now. Asking the
@@ -593,14 +636,21 @@ final class DatabaseBillingRun implements BillingRun
         return $whole->allocate([$used, $total - $used])[0];
     }
 
-    private function markItem(string $runId, string $subscriptionId, string $status, ?string $documentId = null, ?string $error = null): void
-    {
+    private function markItem(
+        string $runId,
+        string $subscriptionId,
+        string $status,
+        ?string $documentId = null,
+        ?string $error = null,
+        ?string $skipReason = null,
+    ): void {
         $this->table('billing_run_items')
             ->where('billing_run_id', $runId)
             ->where('subscription_id', $subscriptionId)
             ->update([
                 'status' => $status,
                 'billing_document_id' => $documentId,
+                'skip_reason' => $skipReason === null ? null : Str::limit($skipReason, 60, ''),
                 // Truncated: a class name longer than the column would make
                 // the failure handler itself throw, outside the transaction —
                 // killing the whole run, which is the one thing the catch

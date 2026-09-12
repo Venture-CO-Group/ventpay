@@ -227,6 +227,25 @@ final class DatabaseSubscriptions implements Subscriptions
         return $from === null ? null : SubscriptionState::from((string) $from);
     }
 
+    public function leftBillableStateAt(string $subscriptionId): ?Carbon
+    {
+        $billable = array_values(array_filter(
+            SubscriptionState::cases(),
+            fn (SubscriptionState $state): bool => $state->isBillable(),
+        ));
+
+        $moment = $this->table('subscription_events')
+            ->where('subscription_id', $subscriptionId)
+            ->whereIn('from_state', array_map(fn (SubscriptionState $s): string => $s->value, $billable))
+            ->whereNotIn('to_state', array_map(fn (SubscriptionState $s): string => $s->value, $billable))
+            // By the sequence: several transitions in one request share a
+            // clock reading, and the latest one is the whole question.
+            ->orderByDesc('sequence')
+            ->value('occurred_at');
+
+        return $moment === null ? null : Carbon::parse((string) $moment);
+    }
+
     public function billedThrough(string $subscriptionId, Carbon $moment): void
     {
         $this->table('subscriptions')->where('id', $subscriptionId)->update([

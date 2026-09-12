@@ -20,7 +20,7 @@
 | M1.1 | Katalógus | `feat/m1-catalog` | ✅ mergelve |
 | M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ✅ mergelve |
 | M1.3 | Arányosítás és preview | `feat/m1-proration` | ✅ mergelve (12 review-kör) |
-| M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | 🟡 PR (4. review-kör javítva) |
+| M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | 🟡 PR (5. review-kör javítva) |
 
 ## M2 — Stripe (Track B)
 
@@ -188,9 +188,7 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
 - **A futás hibái némák**: `failed` elem, `failed_count` és egy `Log::warning`, de nincs
   kapu. Kell egy „n. sikertelen kísérlet után emberi kapu" tétel, ahogy a
   `subscription_schedules` megkapta.
-- **A `billing_runs` / `billing_run_items` metszése nincs megírva** — a megőrzési szabály
-  (`retention.billing_run_log_days`) megvan, a `ventpay:prune` parancsba be kell kötni.
-  Addig a napló korlátlanul nő: minden nem számlázható előfizetés (past_due, paused,
-  incomplete) óránként újra bekerül a sorba.
+- **A `billing_runs` metszése bekötve** (`ventpay:prune-kernel`), de az ütemezéséről az M2
+  ütemezés-bekötésnél kell dönteni — ma a parancsot semmi nem hívja rendszeresen.
 - **A `paused` / `unpaid` alatt leszolgált napok árazása** a HUMAN-QUEUE #18-ba került:
   termékdöntés kell hozzá, nem kódjavítás.
