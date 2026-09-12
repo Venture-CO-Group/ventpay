@@ -30,13 +30,20 @@ interface ProrationPlanner
     public function forRecordedChange(string $subscriptionId, ?Period $period = null): ProrationResult;
 
     /**
-     * How many live discounts the subscription has.
+     * Whether a discount will change what this subscription is actually
+     * charged.
      *
      * Proration is computed from the catalogue's list price, because
      * specifikáció 10.3 puts the discount on its own document line rather
-     * than into the unit price — composing the two is the billing run's job.
-     * The API says which basis its amounts are on so that a consumer cannot
-     * present a list-price figure as the amount the customer will be charged.
+     * than into the unit price — composing the two is the billing run's job,
+     * and until M1.4 there is nowhere to get the composed figure from.
+     *
+     * A boolean rather than a count, deliberately: a number invites a
+     * consumer to do the arithmetic itself, and there is no endpoint that
+     * would let it do so correctly. This says only "do not present these
+     * amounts as the sum due", which is the whole of what M1.3 can honestly
+     * promise — and /v1 freezes, so a count could never later become the
+     * structure the real answer needs.
      */
-    public function liveDiscountCount(string $subscriptionId): int;
+    public function discountsApply(string $subscriptionId): bool;
 }

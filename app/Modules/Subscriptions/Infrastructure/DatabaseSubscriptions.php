@@ -215,9 +215,19 @@ final class DatabaseSubscriptions implements Subscriptions
         // reset to the month after a trial that ended long ago — a period
         // moved backwards under a customer who is mid-cycle.
         $row = $this->row($subscriptionId);
+        $leavingTrial = (string) $row->state === SubscriptionState::Trialing->value;
 
-        $extra = $to === SubscriptionState::Active
-            && (string) $row->state === SubscriptionState::Trialing->value
+        if ($to === SubscriptionState::Active && $leavingTrial && (bool) $row->cancel_at_period_end) {
+            // The customer asked not to be renewed, and a trial ending is when
+            // billing would start — endExpiredTrials() ends such a
+            // subscription rather than activating it. Activating it here would
+            // put an invoiced period on top of the free trial days, which the
+            // check constraint then refuses as a raw 500. The rule belongs in
+            // the domain, where the caller gets an answer it can act on.
+            throw ForbiddenTransition::between(SubscriptionState::Trialing, SubscriptionState::Active);
+        }
+
+        $extra = $to === SubscriptionState::Active && $leavingTrial
             ? $this->reanchorColumns($row)
             : [];
 
@@ -336,6 +346,14 @@ final class DatabaseSubscriptions implements Subscriptions
 
     public function advancePeriod(string $subscriptionId): SubscriptionRef
     {
+        // Committed, not merely derived. This method writes the period
+        // columns, and computing them from a row whose trial has not been
+        // swept yet produces a window no reader ever sees — which the trial
+        // sweep then moves backwards over. `(subscription_id, period_start)`
+        // is the billing run's idempotency key, so a document raised against
+        // such a window can never be matched again.
+        $this->endTrialIfOver($subscriptionId);
+
         $row = $this->row($subscriptionId);
         $state = SubscriptionState::from((string) $row->state);
 
@@ -530,8 +548,12 @@ final class DatabaseSubscriptions implements Subscriptions
 
     public function resume(string $subscriptionId, string $reason): SubscriptionRef
     {
+        // From the resolved view: a trial that ended under a cancellation is
+        // already over, whether or not the sweep has said so. Reading the
+        // stored row let the same call succeed before the sweep and be refused
+        // after it.
         $row = $this->row($subscriptionId);
-        $state = SubscriptionState::from((string) $row->state);
+        $state = $this->toRef($row)->state;
 
         if ($state->isTerminal()) {
             // Coming back after the period has ended is a new subscription
@@ -605,6 +627,8 @@ final class DatabaseSubscriptions implements Subscriptions
                 SubscriptionState::Canceled,
                 'cancelled during the trial, so no paid period begins',
                 SubscriptionState::Trialing,
+                null,
+                AuditActor::system(),
             );
         }
 
@@ -624,6 +648,9 @@ final class DatabaseSubscriptions implements Subscriptions
             // the trial's period for ever: the next sweep looks for trialing
             // rows and this one is no longer trialing.
             $this->reanchorColumns(...),
+            // The clock ended the trial, not whoever was holding the request
+            // when it was noticed.
+            AuditActor::system(),
         );
     }
 
@@ -639,10 +666,11 @@ final class DatabaseSubscriptions implements Subscriptions
         }
 
         if ((bool) $row->cancel_at_period_end) {
-            // Unreachable from the trial sweep, which now cancels such a
-            // subscription rather than activating it — but transition() to
-            // active is public, and moving the boundary out from under a
-            // cancellation would buy the customer a period nobody agreed to.
+            // A cancelled trial never reaches here: the sweep ends it and
+            // transition() refuses it. Kept because moving a boundary out from
+            // under a cancellation would buy the customer a period nobody
+            // agreed to, and this method is what any future caller would
+            // reach for.
             return [];
         }
 
@@ -696,19 +724,17 @@ final class DatabaseSubscriptions implements Subscriptions
     }
 
     /**
-     * Ends a trial that is already over, before anything is decided from it.
+     * Brings a row whose trial is already over into the state the sweep would
+     * have left it in, before this writer decides anything from it.
      *
-     * The sweep runs hourly, so for up to an hour a subscription whose trial
-     * has ended still reads `trialing` and still carries the trial's period.
-     * Anything deciding money from that row decides it from a period that is
-     * over: the same recorded change priced against the trial's window came
-     * back at +17 000 and against the real one at +31 000, depending only on
-     * whether the sweep had run yet — and the API had already told the
-     * customer the first number.
+     * Readers get the same answer derived, in {@see withTrialResolved()}. A
+     * writer cannot settle for the derived view: it goes on to write period
+     * columns, and writing them from values nobody can read leaves a period
+     * that exists only in the table. So the two share one decision —
+     * {@see endOneTrial()} — and this is where a writer commits it.
      *
-     * Rather than teach every reader to distrust the row, the writer brings it
-     * up to date first. Idempotent, and a no-op for every subscription that is
-     * not a trial past its end.
+     * Idempotent, and a no-op for every subscription that is not a trial past
+     * its end.
      */
     private function endTrialIfOver(string $subscriptionId): void
     {
@@ -722,18 +748,7 @@ final class DatabaseSubscriptions implements Subscriptions
             return;
         }
 
-        // The same transition and the same re-anchor the sweep would perform,
-        // tolerant of the sweep having just performed it — and attributed to
-        // the system, because it is the clock that ended the trial, not
-        // whoever happened to be holding the request when it was noticed.
-        $this->tryTransition(
-            $subscriptionId,
-            SubscriptionState::Active,
-            'trial ended',
-            SubscriptionState::Trialing,
-            $this->reanchorColumns(...),
-            AuditActor::system(),
-        );
+        $this->endOneTrial($subscriptionId);
     }
 
     public function changeNow(
@@ -742,8 +757,14 @@ final class DatabaseSubscriptions implements Subscriptions
         string $reason,
         int $quantity = 1,
     ): SubscriptionRef {
+        // Decided from the resolved view, written from the stored row. A
+        // trial that ended before the sweep noticed still carries the trial's
+        // period, and refusing on it answered 409 to a change /preview had
+        // just priced — or, on a trial longer than one period, the reverse:
+        // /preview said the change was free and this refused it.
+        $subscription = $this->find($subscriptionId);
         $row = $this->row($subscriptionId);
-        $state = SubscriptionState::from((string) $row->state);
+        $state = $subscription->state;
 
         if ($state->isTerminal()) {
             throw ForbiddenTransition::between($state, $state);
@@ -759,17 +780,20 @@ final class DatabaseSubscriptions implements Subscriptions
             );
         }
 
-        if (Carbon::parse((string) $row->current_period_end)->lessThanOrEqualTo(Date::now())) {
+        if ($state->hasDocumentForPeriod()
+            && $subscription->currentPeriodEnd->lessThanOrEqualTo(Date::now())) {
+            // Only where the period is invoiced. A trial longer than one
+            // interval is legal, and its period ends while the trial runs on —
+            // refusing there stopped a customer changing plan during a trial,
+            // and answered 409 to a change /preview had just shown as free.
+            //
             // The renewal sweep has not rolled this subscription forward yet,
             // so the change would be recorded outside every period the
             // subscription has. Proration's overlap filter then drops the
             // phase and the response says the change cost nothing, while
             // /preview refuses the same request with a 409. Two answers to one
             // question, and the free one is the one a customer acts on.
-            throw new PeriodNotCurrent(
-                Carbon::parse((string) $row->current_period_start),
-                Carbon::parse((string) $row->current_period_end),
-            );
+            throw new PeriodNotCurrent($subscription->currentPeriodStart, $subscription->currentPeriodEnd);
         }
 
         $price = $this->catalogue->priceFor(
@@ -881,6 +905,13 @@ final class DatabaseSubscriptions implements Subscriptions
                 "Plan version {$planVersionId} is not published, so nothing can be scheduled onto it."
             );
         }
+
+        // The boundary as every reader sees it. Nothing is written to the
+        // subscription here — a request to schedule something for later has no
+        // business ending a trial — but the moment it schedules for has to be
+        // the one the customer was quoted.
+        $boundary = $this->find($subscriptionId)->currentPeriodEnd;
+
         $id = (string) Str::uuid();
         $now = Date::now();
 
@@ -892,7 +923,13 @@ final class DatabaseSubscriptions implements Subscriptions
             'quantity' => $quantity,
             // At the period boundary, not now: a change mid-period is a
             // proration question, and that is M1.3.
-            'effective_at' => Carbon::parse((string) $row->current_period_end),
+            //
+            // From the resolved view, not the stored row. A trial that ended
+            // before the sweep noticed still carries the trial's boundary, and
+            // scheduling against it put the change a fortnight inside the new
+            // period — the customer was told the switch happens at renewal and
+            // costs nothing, and instead got moved early and prorated for it.
+            'effective_at' => $boundary,
             'created_at' => $now,
             'updated_at' => $now,
         ]);
@@ -906,7 +943,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 'schedule_id' => $id,
                 'plan_version_id' => $planVersionId,
                 'quantity' => $quantity,
-                'effective_at' => (string) $row->current_period_end,
+                'effective_at' => $boundary->toIso8601String(),
             ],
         );
 

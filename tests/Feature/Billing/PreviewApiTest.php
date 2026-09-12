@@ -3,12 +3,15 @@
 declare(strict_types=1);
 
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Contracts\Coupons;
+use App\Modules\Catalog\Domain\Coupons\CouponDuration;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\Percentage;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -207,7 +210,7 @@ it('a válasz mezőnevei megmondják, mit jelentenek — a /v1 befagy', function
         ->assertJsonMissingPath('data.lines.0.days');
 });
 
-it('a válasz kimondja, hogy listaáron számol, és hány élő kedvezmény van', function () {
+it('a válasz kimondja, hogy listaáron számol, és hogy vonatkozik-e rá kedvezmény', function () {
     // Az arányosítás a katalógus listaárából dolgozik — a spec 10.3 szerint a
     // kedvezmény külön dokumentumsor, nem módosított egységár. Ez így helyes,
     // de egy 50%-os kuponnal élő előfizetésnél a `period_net` kétszerese
@@ -222,5 +225,57 @@ it('a válasz kimondja, hogy listaáron számol, és hány élő kedvezmény van
 
     $response->assertOk()
         ->assertJsonPath('data.amount_basis', 'list_price_before_discounts')
-        ->assertJsonPath('data.live_discounts', 0);
+        ->assertJsonPath('data.discounts_apply', false);
+});
+
+it('rossz alakú azonosítóra 404, nem 500 — és a lekérdezés nem kerül logba', function () {
+    // A uuid-oszlopra írt szemét a Postgresnél `QueryException`, ami 500-ként
+    // ér a hívóhoz, és a statementet a behelyettesített paraméterekkel viszi
+    // a logba. A helyes válasz ugyanaz a 404, amit egy idegen tenant valódi
+    // azonosítója kap — így a válasz nem árulja el, mi létezik máshol.
+    $response = test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson('/v1/subscriptions/not-a-uuid/preview', [
+        'plan_version_id' => $this->business,
+    ]);
+
+    $response->assertNotFound();
+});
+
+it('a rossz alakú azonosító a /change végponton is 404', function () {
+    $response = test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson('/v1/subscriptions/../../etc/passwd/change', [
+        'plan_version_id' => $this->business,
+        'reason' => 'próba',
+    ]);
+
+    expect($response->status())->toBeIn([404, 405]);
+});
+
+it('élő kedvezménynél kimondja, hogy a period_net nem a fizetendő összeg', function () {
+    // Az arányosítás listaárból számol (spec 10.3: a kedvezmény külön sor).
+    // Egy 50%-os kuponnál a `period_net` kétszerese a valóban fizetendőnek —
+    // és ma nincs végpont, ahonnan a helyes összeg megkapható lenne. A válasz
+    // ezért csak annyit mond, hogy ne ezt írja ki a fogyasztó app.
+    app(Coupons::class)->create(
+        code: 'FELE',
+        duration: CouponDuration::Forever,
+        percentage: Percentage::ofBasisPoints(5_000),
+    );
+
+    app(Coupons::class)->redeem('FELE', $this->subscription->id);
+
+    $response = test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson("/v1/subscriptions/{$this->subscription->id}/preview", [
+        'plan_version_id' => $this->business,
+    ]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.discounts_apply', true)
+        ->assertJsonPath('data.amount_basis', 'list_price_before_discounts');
 });

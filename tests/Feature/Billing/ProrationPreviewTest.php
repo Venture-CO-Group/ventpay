@@ -885,3 +885,213 @@ it('elavult periódusra a preview és a váltás egyaránt elutasít, nem az egy
         ->and(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->business, 'váltás'))
         ->toThrow(PeriodNotCurrent::class);
 });
+
+it('a határra ütemezett váltás a határon nyílik, nem a seprés idején — összeggel', function () {
+    // Ez a packet pénzügyi ígérete, és eddig teszt nélkül állt: az
+    // `effective_at` helyett `now()`-val nyitva a fázist a teljes készlet
+    // zöld maradt. A határ után egy órával felseperve a fázis a periódus
+    // belsejébe kerül, `used = 0`, tehát teljes periódusnyi jóváírás és
+    // terhelés keletkezik a teljes periódus kiszámlázása MELLETT:
+    // 93 000 HUF egy 62 000-es csomag egy hónapjáért.
+    $this->subscriptions->scheduleChange($this->subscription->id, $this->business);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T01:00:00', 'Europe/Budapest'));
+    $this->subscriptions->advancePeriod($this->subscription->id);
+    $this->subscriptions->applyDueSchedules();
+
+    $phase = DB::table('subscription_phases')
+        ->where('subscription_id', $this->subscription->id)
+        ->whereNull('ended_at')
+        ->first();
+
+    $period = $this->subscriptions->find($this->subscription->id);
+
+    expect(Carbon::parse((string) $phase->started_at)->toIso8601String())
+        ->toBe($period->currentPeriodStart->toIso8601String())
+        ->and($period->planVersionId)->toBe($this->business)
+        // És ezért nincs mit arányosítani: a periódus egészében Business.
+        ->and(array_map(
+            fn ($line) => $line->amount->amountMinor,
+            $this->planner->forRecordedChange($this->subscription->id)->lines
+        ))->toBe([]);
+});
+
+it('az ütemezés a levezetett határra szól, nem a felseperetlen periódus végére', function () {
+    // A `scheduleChange()` a TÁROLT `current_period_end`-ből írta az
+    // `effective_at`-et. Egy lejárt, még nem felsepert próbaidőnél ez két
+    // héttel a NÉGY periódus belsejébe esett: a vevőnek azt mondtuk, a váltás
+    // a fordulónapon történik és nem kerül külön semmibe, ehelyett korábban
+    // átkerült a drágább csomagra, és arányosítva ki is számláztuk.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Ütemező Kft.')->id;
+    $trial = $this->subscriptions->create($customerId, $this->pro, 'HUF', trialDays: 14);
+
+    // A próbaidő lejárt, a seprés még nem futott.
+    Carbon::setTestNow($this->subscriptions->find($trial->id)->trialEnd->copy()->addMinutes(30));
+
+    $this->subscriptions->scheduleChange($trial->id, $this->business);
+
+    $effectiveAt = Carbon::parse(
+        (string) DB::table('subscription_schedules')->where('subscription_id', $trial->id)->value('effective_at')
+    );
+
+    expect($effectiveAt->toIso8601String())
+        ->toBe($this->subscriptions->find($trial->id)->currentPeriodEnd->toIso8601String());
+
+    // És a határon alkalmazva semmibe nem kerül.
+    Carbon::setTestNow($effectiveAt->copy()->addMinutes(5));
+    $this->subscriptions->advancePeriod($trial->id);
+    $this->subscriptions->applyDueSchedules();
+
+    expect(array_map(
+        fn ($line) => $line->amount->amountMinor,
+        $this->planner->forRecordedChange($trial->id)->lines
+    ))->toBe([]);
+});
+
+it('a periódusgörgetés nem hoz létre olyan ablakot, amit senki nem lát', function () {
+    // Az `advancePeriod()` a tárolt sorból számolt. Lejárt, fel nem sepert
+    // próbaidőnél ez egy olyan periódusra mozdította a sort, amit egyetlen
+    // olvasó sem lát — és amit a próbaidő-seprés később VISSZAFELÉ mozgatott
+    // volna. A `(subscription_id, period_start)` a számlázási futás
+    // idempotencia-kulcsa: egy ilyen ablakra kiállított bizonylat kulcsa
+    // utólag értelmezhetetlen.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Görgető Kft.')->id;
+    $trial = $this->subscriptions->create($customerId, $this->pro, 'HUF', trialDays: 14);
+
+    $resolved = $this->subscriptions->find($trial->id);
+    Carbon::setTestNow($resolved->trialEnd->copy()->addMinutes(30));
+
+    $before = $this->subscriptions->find($trial->id);
+    Carbon::setTestNow($before->currentPeriodEnd->copy()->addMinutes(5));
+
+    $after = $this->subscriptions->advancePeriod($trial->id);
+
+    // A tárolt és a levezetett periódus megegyezik, és a görgetés onnan indul,
+    // ahol az előző véget ért.
+    $stored = DB::table('subscriptions')->where('id', $trial->id)->first();
+
+    expect(Carbon::parse((string) $stored->current_period_start)->toIso8601String())
+        ->toBe($after->currentPeriodStart->toIso8601String())
+        ->and($after->currentPeriodStart->toIso8601String())
+        ->toBe($before->currentPeriodEnd->toIso8601String());
+});
+
+it('a próbaidő alatti váltásra a preview és a /change ugyanazt mondja, ha a próbaidő hosszabb a periódusnál', function () {
+    // A `create()` nem korlátozza a próbaidőt az intervallumhoz képest, tehát
+    // egy 40 napos próbaidő havi csomagon teljesen legális. A `changeNow()`
+    // elavult-periódus őre a tárolt sorból dolgozott: a preview 200-at adott
+    // üres listával („ingyen"), a `/change` 409-et — és a vevő a próbaidő
+    // alatt nem tudott csomagot váltani.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Hosszú próba Kft.')->id;
+    $trial = $this->subscriptions->create($customerId, $this->pro, 'HUF', trialDays: 40);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-05T00:00:00', 'Europe/Budapest'));
+
+    // A próbaidő még tart, a periódus vége viszont már elmúlt.
+    $subscription = $this->subscriptions->find($trial->id);
+    expect($subscription->state)->toBe(SubscriptionState::Trialing);
+
+    $previewed = array_map(
+        fn ($line) => $line->amount->amountMinor,
+        $this->planner->preview($trial->id, $this->business)->lines
+    );
+
+    $this->subscriptions->changeNow($trial->id, $this->business, 'váltás a próbaidő alatt');
+
+    expect($previewed)->toBe([])
+        ->and(array_map(
+            fn ($line) => $line->amount->amountMinor,
+            $this->planner->forRecordedChange($trial->id)->lines
+        ))->toBe([]);
+});
+
+it('az azonos másodpercben nyílt fázisok a sorszám szerint párosulnak — összeggel', function () {
+    // A `started_at` másodperc pontosságú, és két váltás egy másodpercen
+    // belül ugyanazt kapja. A sorokat itt szándékosan FORDÍTOTT fizikai
+    // sorrendben írjuk: a később beszúrt sor kapja a kisebb sorszámot, tehát
+    // a beszúrási sorrend szerint olvasva a lánc Pro→Enterprise és
+    // Enterprise→Business párokat képezne — a rossz plan árát, némán.
+    $enterprise = $this->catalogue->draftVersion(
+        DB::table('plan_versions')->where('id', $this->pro)->value('plan_id')
+    );
+    $this->catalogue->addPrice($enterprise->id, $this->huf, 'month', PricingModel::Flat, Money::of(93_000, $this->huf));
+    $this->catalogue->publish($enterprise->id);
+
+    $at = Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest');
+    Carbon::setTestNow($at);
+
+    DB::table('subscription_phases')
+        ->where('subscription_id', $this->subscription->id)
+        ->update(['ended_at' => $at]);
+
+    $write = function (string $planVersionId, int $ordinal) use ($at): void {
+        DB::table('subscription_phases')->insert([
+            'id' => (string) Str::uuid(),
+            'tenant_id' => $this->tenant->id,
+            'subscription_id' => $this->subscription->id,
+            'plan_version_id' => $planVersionId,
+            'quantity' => 1,
+            'started_at' => $at,
+            'ended_at' => $at,
+            'prorates' => true,
+            'ordinal' => $ordinal,
+            'created_at' => $at,
+            'updated_at' => $at,
+        ]);
+    };
+
+    // Enterprise előbb a táblában, de nagyobb sorszámmal.
+    $write($enterprise->id, 900);
+    $write($this->business, 800);
+
+    DB::table('subscription_phases')
+        ->where('subscription_id', $this->subscription->id)
+        ->where('plan_version_id', $enterprise->id)
+        ->update(['ended_at' => null]);
+
+    $phases = $this->subscriptions->phasesIn(
+        $this->subscription->id,
+        $this->subscription->currentPeriodStart,
+        $this->subscription->currentPeriodEnd,
+    );
+
+    expect(array_map(fn ($phase) => $phase->planVersionId, $phases))
+        ->toBe([$this->pro, $this->business, $enterprise->id]);
+
+    // A sorrend a pénzben látszik: Pro→Business (−16 000 / +32 000), majd
+    // Business→Enterprise (−32 000 / +48 000). Beszúrási sorrendben olvasva a
+    // második pár az Enterprise-ról a Business-re szólna.
+    expect(array_map(
+        fn ($line) => $line->amount->amountMinor,
+        $this->planner->forRecordedChange($this->subscription->id)->lines
+    ))->toBe([-16_000, 32_000, -32_000, 48_000]);
+});
+
+it('a fázislekérdezés kimondja a sorszám szerinti rendezést', function () {
+    // Az előző teszt a sorrendet állítja, de azt ma az index adja: a tervező
+    // szabadon választhat szekvenciális olvasást, és akkor a sorrend a
+    // beszúrásé. Rossz sorrendet tesztből nem lehet megbízhatóan előidézni —
+    // a garancia maga a rendezés, tehát azt kell állítani.
+    $statements = [];
+
+    DB::listen(function ($query) use (&$statements): void {
+        if (str_contains($query->sql, 'from "subscription_phases"')) {
+            $statements[] = $query->sql;
+        }
+    });
+
+    $this->subscriptions->phasesIn(
+        $this->subscription->id,
+        $this->subscription->currentPeriodStart,
+        $this->subscription->currentPeriodEnd,
+    );
+
+    expect($statements)->not->toBeEmpty()
+        ->and($statements[0])->toContain('order by "started_at" asc, "ordinal" asc');
+});

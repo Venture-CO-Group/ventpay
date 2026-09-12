@@ -157,7 +157,7 @@ components:
           $ref: '#/components/schemas/ProrationResult'
     ProrationResult:
       type: object
-      required: [lines, period_net, amount_basis, live_discounts]
+      required: [lines, period_net, amount_basis, discounts_apply]
       properties:
         amount_basis:
           type: string
@@ -167,10 +167,14 @@ components:
             10.3 szerint KÜLÖN dokumentumsor, nem módosított egységár — élő
             kupon esetén tehát ezek az összegek nem azonosak azzal, amit a vevő
             fizetni fog.
-        live_discounts:
-          type: integer
-          minimum: 0
-          description: Az előfizetés élő kedvezményeinek száma. Nullánál nagyobb érték esetén a `period_net` nem a fizetendő összeg.
+        discounts_apply:
+          type: boolean
+          description: >
+            Ha igaz, az előfizetésre élő kedvezmény vonatkozik, és a
+            `period_net` NEM a fizetendő összeg — a kedvezménysort a
+            számlázási futás számolja. Szándékosan logikai érték, nem darabszám:
+            a helyes összeg kiszámításához ma nincs végpont, és egy szám arra
+            bátorítaná a klienst, hogy maga próbálja meg.
         lines:
           type: array
           items:

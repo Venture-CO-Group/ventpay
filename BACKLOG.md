@@ -19,7 +19,7 @@
 |---|---|---|---|
 | M1.1 | Katalógus | `feat/m1-catalog` | ✅ mergelve |
 | M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ✅ mergelve |
-| M1.3 | Arányosítás és preview | `feat/m1-proration` | 🟡 PR (5. review-kör javítva) |
+| M1.3 | Arányosítás és preview | `feat/m1-proration` | 🟡 PR (6. review-kör javítva) |
 | M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ⬜ |
 
 ## M2 — Stripe (Track B)
@@ -108,6 +108,9 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
   `forRecordedChange($id, $period)`-ot, és a periódusvalidáció ezt engedi. Ha a futás
   egy annál régebbi periódust számlázna utólag, a validáció elutasítja — ez szándékos,
   de a futás sorrendjét ehhez kell igazítani.
+- **A preview idempotencia-kulcsra memoizált.** Egy újrahasznált kulcs a korábbi,
+  időfüggő árat adja vissza (24 óráig). Az OpenAPI kimondja, de tisztább volna egy
+  `GET`-szerű, nem memoizált útvonal. M1.5 (SDK) előtt eldöntendő.
 - **M1.4: a kedvezmény és az arányosítás összefésülése.** Az arányosítási sorok listaáron
   jönnek (spec 10.3: a kedvezmény külön dokumentumsor). A számlázási futásnak a periódusra
   eső kedvezménysort a váltás utáni összegekre kell számolnia, különben egy 50%-os kupon

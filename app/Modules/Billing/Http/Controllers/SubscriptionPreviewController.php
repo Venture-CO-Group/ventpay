@@ -9,6 +9,7 @@ use App\Modules\Billing\Domain\Proration\ProrationResult;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 /**
@@ -94,7 +95,7 @@ final class SubscriptionPreviewController
             // app printing `period_net` as "what you will pay" is wrong by
             // exactly the discount whenever one is live.
             'amount_basis' => 'list_price_before_discounts',
-            'live_discounts' => $this->planner->liveDiscountCount($subscriptionId),
+            'discounts_apply' => $this->planner->discountsApply($subscriptionId),
             'lines' => array_map(fn ($line): array => [
                 'kind' => $line->kind->value,
                 // Minor units on the wire, always. A decimal string is a float
@@ -129,6 +130,16 @@ final class SubscriptionPreviewController
      */
     private function assertVisible(string $subscriptionId): void
     {
+        if (! Str::isUuid($subscriptionId)) {
+            // Before the query. Postgres rejects a malformed uuid with a
+            // QueryException, which reaches the caller as a 500 and puts the
+            // statement — bindings interpolated — into the log. "No such
+            // subscription" is the honest answer, and it is the same one a
+            // valid id belonging to another tenant gets, so the 404 says
+            // nothing about what exists elsewhere.
+            abort(404);
+        }
+
         try {
             $this->subscriptions->find($subscriptionId);
         } catch (InvalidArgumentException) {

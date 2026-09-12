@@ -128,6 +128,42 @@
 - [x] a `preceding` property-teszt a **lánc közepén** is állítja az inverzet, nem csak a
       horgonyra igazított első periódusra
 
+### Hatodik biztonsági kör (4 blokkoló + 7 SHOULD, mind javítva)
+
+- [x] **az általam hozott CHECK kényszer garantált 500-at csinált a `trialing → paused`
+      átmenetből** — minden próbaidős előfizetésen, versenyhelyzet nélkül. A kényszer
+      mentesített állapotokat sorolt fel, és kifelejtette a `paused`-ot. Mostantól azt a
+      **két állapotot nevezi meg, amiről szól** (`active`, `past_due`), azaz pontosan a
+      `hasDocumentForPeriod()` allow-listjét. Tagadásként megírt szabálynak minden jövőbeli
+      állapotot előre ki kellene találnia
+- [x] a lemondott próbaidő aktiválása `ForbiddenTransition` (409), nem DB-kivétel — ez a
+      Payments útja, és eddig 500-zal esett el
+- [x] **a `scheduleChange()` a tárolt periódusvégre ütemezett.** Lejárt, fel nem sepert
+      próbaidőnél ez két héttel a periódus belsejébe esett: a vevőnek azt mondtuk, a váltás
+      a fordulónapon történik és nem kerül külön semmibe, ehelyett korábban átkerült a
+      drágább csomagra, és arányosítva ki is számláztuk
+- [x] **az `advancePeriod()` a tárolt sorból számolt**, tehát olyan periódusra mozdított,
+      amit egyetlen olvasó sem lát — és amit a próbaidő-seprés később visszafelé mozgatott
+      volna. A `(subscription_id, period_start)` a számlázási futás idempotencia-kulcsa
+- [x] **a packet pénzügyi ígérete teszt nélkül állt**: az `effective_at` helyett `now()`-val
+      nyitva a fázist a teljes készlet zöld maradt, miközben 93 000 HUF keletkezett egy
+      62 000-es csomag egy hónapjáért. Most összeggel mért teszt fogja
+- [x] az elavult-periódus őr csak ott számít, ahol a periódust számlázzuk — egy a
+      periódusnál hosszabb próbaidő alatt a vevő nem tudott csomagot váltani (`/preview`
+      „ingyen", `/change` 409)
+- [x] a `resume()` a levezetett állapotból dönt — eddig a válasz attól függött, futott-e
+      már a seprés
+- [x] az `endTrialIfOver()` és az `endOneTrial()` **egy** döntés lett; a levezetés ezt
+      tükrözi
+- [x] `live_discounts: int` → `discounts_apply: bool`. Egy szám arra bátorítja a klienst,
+      hogy maga számoljon — miközben nincs végpont, ahonnan a helyes összeget megkaphatná,
+      és a `/v1` befagy
+- [x] rossz alakú azonosítóra **404**, nem 500 — a uuid-castra kapott `QueryException`
+      a statementet a behelyettesített paraméterekkel vitte a logba
+- [x] a fázisrendezés garanciáját a lekérdezésre írt teszt fogja (rossz sorrendet tesztből
+      nem lehet megbízhatóan előidézni, mert ma az index adja a rendezést)
+- [x] a próbaidő rendszer-aktoros lezárása mindhárom úton tesztelve
+
 **Eldőlt kérdés:** a `past_due` **arányosít** — a bizonylat kiállt, csak nincs
 kifizetve; egy lemondott kártya nem jelentheti egyben azt is, hogy a vevő ingyen
 marad a drágább planen. Az `incomplete` **nem**: ott még nem érkezett pénz, amit

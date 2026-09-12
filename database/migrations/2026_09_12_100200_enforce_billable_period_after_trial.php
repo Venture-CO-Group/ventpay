@@ -15,16 +15,16 @@ use Illuminate\Support\Facades\DB;
  * like numbers. Measured on a fourteen-day trial: 47 000 HUF invoiced where
  * 33 000 was owed.
  *
- * Three routes out of `trialing` have to re-anchor, and the application now
- * does on all of them. This is the reason a fourth one cannot be written by
- * accident — including by a migration or a console script, which is where the
- * application's own care does not reach.
+ * Stated as the states that are invoiced, not as a list of exemptions. The
+ * first version listed the states to let through, and left out `paused` — so
+ * `trialing → paused`, which the state machine allows and nothing else
+ * forbids, became a guaranteed 500 on every trial. A rule written as a
+ * denial has to anticipate every state anybody will ever add; written as the
+ * two states it is actually about, it does not.
  *
- * `trialing` and `incomplete` are exempt because that is exactly what their
- * period is: the one nobody is invoiced for. The terminal states are exempt
- * for the same reason from the other end — a subscription cancelled during
- * its trial keeps the period it had, and nothing will ever be raised against
- * it.
+ * The two are exactly `SubscriptionState::hasDocumentForPeriod()`, which is
+ * where the same question is answered in PHP. Nothing else is invoiced, so
+ * nothing else can be harmed by a period that overlaps a trial.
  */
 return new class extends Migration
 {
@@ -34,7 +34,7 @@ return new class extends Migration
             "alter table subscriptions add constraint subscriptions_billable_period_after_trial
              check (
                  trial_end is null
-                 or state in ('trialing', 'incomplete', 'canceled', 'incomplete_expired')
+                 or state not in ('active', 'past_due')
                  or current_period_start >= trial_end
              )"
         );
