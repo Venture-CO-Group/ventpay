@@ -28,7 +28,24 @@ final readonly class SubscriptionRef
         public ?Carbon $trialEnd = null,
         public bool $cancelAtPeriodEnd = false,
         public ?Carbon $endedAt = null,
+        public ?Carbon $billedThrough = null,
     ) {}
+
+    /**
+     * The end of the window this subscription has actually served.
+     *
+     * The period's end, unless it ended sooner — a cancellation mid-period
+     * closes the served window where the customer stopped, and that window is
+     * what they owe for.
+     */
+    public function servedThrough(): Carbon
+    {
+        if ($this->endedAt !== null && $this->endedAt->lessThan($this->currentPeriodEnd)) {
+            return $this->endedAt;
+        }
+
+        return $this->currentPeriodEnd;
+    }
 
     /**
      * Whether a phase beginning at this moment lands in an invoiced period.

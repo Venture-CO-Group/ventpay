@@ -13,11 +13,13 @@ use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
+use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -62,6 +64,7 @@ final class DatabaseBillingRun implements BillingRun
         private readonly ProrationPlanner $proration,
         private readonly Currencies $currencies,
         private readonly Trace $trace,
+        private readonly Tenants $tenantDirectory,
         private readonly AuditLog $audit,
         private readonly CurrentActor $actors,
     ) {}
@@ -210,7 +213,11 @@ final class DatabaseBillingRun implements BillingRun
             // check would notice.
             $subscription = $this->subscriptions->lockAndFind($subscriptionId);
 
-            if ($subscription->currentPeriodEnd->greaterThan($scheduledFor)) {
+            // The window actually served, which is the period's end unless the
+            // subscription ended sooner.
+            $servedEnd = $subscription->servedThrough();
+
+            if ($servedEnd->greaterThan($scheduledFor)) {
                 // It moved on between the queue and here — another run, or a
                 // customer's own change. Not an error; the work is done.
                 $this->markItem($runId, $subscriptionId, 'skipped');
@@ -218,7 +225,41 @@ final class DatabaseBillingRun implements BillingRun
                 return false;
             }
 
-            $closing = new Period($subscription->currentPeriodStart, $subscription->currentPeriodEnd);
+            if ($subscription->billedThrough !== null
+                && ! $subscription->billedThrough->lessThan($servedEnd)) {
+                // Already settled this far. The frontier, not the state: an
+                // ended subscription has to stay selectable until its last
+                // served month is invoiced, and stop being selected the moment
+                // it is.
+                $this->markItem($runId, $subscriptionId, 'skipped');
+
+                return false;
+            }
+
+            $closing = new Period($subscription->currentPeriodStart, $servedEnd);
+
+            if (! $this->owesForServedPeriod($subscription)) {
+                // `isBillable()`, not `hasDocumentForPeriod()`. The two answer
+                // different questions and only one of them is this caller's:
+                // "should a document be raised for this period" against "was
+                // one raised for a period spent in this state", which is what
+                // proration asks looking backwards. They differ on `past_due`,
+                // and getting it wrong meant a customer whose card failed in
+                // March was handed a second invoice in May while dunning was
+                // still chasing the first.
+                //
+                // A cancelled subscription is the exception the rule needs: it
+                // is terminal now, but it served the period under `active`,
+                // and that month is real revenue.
+                //
+                // The period does not roll either. A subscription gets its
+                // next period when the last one has been invoiced; rolling a
+                // past_due one forward would leave a month nobody ever billed
+                // and nobody could bill afterwards.
+                $this->markItem($runId, $subscriptionId, 'skipped');
+
+                return false;
+            }
 
             if ($this->documentExists($subscription->id, $closing)) {
                 // Already raised — by an earlier run, or by one that died
@@ -233,30 +274,7 @@ final class DatabaseBillingRun implements BillingRun
                 // rolling back one savepoint per already-billed subscription
                 // — ten thousand exceptions on a nightly retry, which is
                 // where the ten-minute budget goes.
-                $this->markItem($runId, $subscriptionId, 'skipped');
-                $this->subscriptions->advancePeriod($subscriptionId);
-
-                return false;
-            }
-
-            if (! $subscription->state->isBillable()) {
-                // `isBillable()`, not `hasDocumentForPeriod()`. The two answer
-                // different questions and only one of them is this caller's:
-                // "should a document be raised for this period" against "was
-                // one raised for a period spent in this state", which is what
-                // proration asks looking backwards. They differ on `past_due`,
-                // and getting it wrong meant a customer whose card failed in
-                // March was handed a second invoice in May while dunning was
-                // still chasing the first.
-                //
-                // And the period does not roll either. A subscription gets its
-                // next period when the last one has been invoiced; rolling a
-                // past_due one forward would leave a month nobody ever billed
-                // and nobody could bill afterwards, because the run only ever
-                // looks at the period a subscription is in. A trial's period
-                // is moved by the trial ending, and a paused subscription's by
-                // its resuming — both of which are theirs to do, not this
-                // run's.
+                $this->settle($subscriptionId, $subscription, $servedEnd);
                 $this->markItem($runId, $subscriptionId, 'skipped');
 
                 return false;
@@ -266,13 +284,59 @@ final class DatabaseBillingRun implements BillingRun
 
             $this->markItem($runId, $subscriptionId, 'done', $documentId);
 
-            // Only after the document exists. Rolled first, the closing period
-            // would no longer be readable from the subscription, and a run
-            // killed in between would leave a period nobody ever invoices.
-            $this->subscriptions->advancePeriod($subscriptionId);
+            // Only after the document exists. Settled first, the closing
+            // period would no longer be readable from the subscription, and a
+            // run killed in between would leave a period nobody ever invoices.
+            $this->settle($subscriptionId, $subscription, $servedEnd);
 
             return $documentId !== null;
         });
+    }
+
+    /**
+     * Whether the period this subscription just served is owed for.
+     *
+     * `isBillable()` answers it for a living subscription. A cancelled one is
+     * the case the predicate cannot answer: it is terminal now, and it served
+     * the period under `active` — which is a month of real revenue, and the
+     * one this run used to lose entirely.
+     *
+     * `incomplete_expired` is the other terminal state and served nothing: no
+     * first payment ever arrived.
+     */
+    private function owesForServedPeriod(SubscriptionRef $subscription): bool
+    {
+        if ($subscription->state === SubscriptionState::Canceled) {
+            return $subscription->endedAt !== null;
+        }
+
+        return $subscription->state->isBillable();
+    }
+
+    /**
+     * Records the invoice, and moves the subscription on if it has anywhere to
+     * go.
+     *
+     * Two different facts, which used to be one. `billed_through` says what
+     * has been charged for; the period says what the customer is entitled to
+     * next. Rolling the period was the only marker, so a subscription that was
+     * not going to get another period — cancelled at the boundary, or ended
+     * outright — could not be marked as billed at all: advancePeriod() refused
+     * it, and refusing after the document was written took the document back
+     * with it.
+     *
+     * The period is left alone for anything that is ending, which is also what
+     * lets the cancellation sweep still find it at the boundary.
+     */
+    private function settle(string $subscriptionId, SubscriptionRef $subscription, Carbon $servedEnd): void
+    {
+        $this->subscriptions->billedThrough($subscriptionId, $servedEnd);
+
+        if ($subscription->state->isTerminal() || $subscription->cancelAtPeriodEnd) {
+            return;
+        }
+
+        $this->subscriptions->advancePeriod($subscriptionId);
     }
 
     private function raiseDocument(string $runId, SubscriptionRef $subscription, Period $closing): ?string
@@ -391,8 +455,25 @@ final class DatabaseBillingRun implements BillingRun
      */
     private function linesFor(SubscriptionRef $subscription, Period $closing, mixed $currency): array
     {
+        $full = new Period($subscription->currentPeriodStart, $subscription->currentPeriodEnd);
+        $shortened = $closing->end->lessThan($full->end);
+
         $phases = $this->subscriptions->phasesIn($subscription->id, $closing->start, $closing->end);
         $opening = $phases === [] ? null : $phases[0];
+
+        if ($shortened && count($phases) > 1) {
+            // A subscription that ended part-way through a period it also
+            // changed plan in. The recurring fee would have to be cut to the
+            // days served *and* the change prorated inside that shortened
+            // window, and the proration is built for whole periods — it would
+            // refuse this window as not a real boundary. Loud rather than
+            // approximate: a wrong invoice is worse than a failed item
+            // somebody can see. BACKLOG carries it.
+            throw new RuntimeException(sprintf(
+                'Subscription %s ended mid-period after changing plan in it, which this run cannot price.',
+                $subscription->id,
+            ));
+        }
 
         $lines = [];
 
@@ -405,11 +486,20 @@ final class DatabaseBillingRun implements BillingRun
             );
 
             if ($price->amount !== null) {
+                $whole = $price->amount->times($opening->quantity);
+                $amount = $shortened ? $this->servedPart($whole, $full, $closing) : $whole;
+
                 $lines[] = [
                     'kind' => LineKind::Subscription,
-                    'quantity' => $opening->quantity,
-                    'unit' => $price->amount,
-                    'amount' => $price->amount->times($opening->quantity),
+                    // One seat's worth times the seats, unless the window was
+                    // cut short — then the unit price is what was served, and
+                    // the seats are already inside it. A line whose amount is
+                    // not its unit times its quantity is one the invoicer
+                    // would re-price by its own arithmetic, and the database
+                    // refuses it.
+                    'quantity' => $shortened ? 1 : $opening->quantity,
+                    'unit' => $shortened ? $amount : $price->amount,
+                    'amount' => $amount,
                     'period_start' => $closing->start,
                     'period_end' => $closing->end,
                     // The period's own start: the fee is for the period, and
@@ -420,7 +510,7 @@ final class DatabaseBillingRun implements BillingRun
             }
         }
 
-        foreach ($this->proration->forRecordedChange($subscription->id, $closing)->lines as $line) {
+        foreach ($this->proration->forRecordedChange($subscription->id, $full)->lines as $line) {
             $lines[] = [
                 'kind' => LineKind::fromProration($line->kind),
                 // One, and the unit is the whole amount. The proration is
@@ -453,6 +543,31 @@ final class DatabaseBillingRun implements BillingRun
             ->where('subscription_id', $subscriptionId)
             ->where('period_start', $closing->start)
             ->exists();
+    }
+
+    /**
+     * The part of a period's fee that was actually served.
+     *
+     * Through allocate(), so the served and unserved parts add back up to the
+     * whole to the minor unit — the same largest-remainder split proration
+     * uses, for the same reason: two halves of a fee that do not sum to it are
+     * money invented or lost, and forint amounts have no decimals to hide it
+     * in.
+     */
+    private function servedPart(Money $whole, Period $full, Period $served): Money
+    {
+        // Calendar days in the tenant's zone, the same as proration counts
+        // them: a clock change must not move what a day of service costs.
+        $timezone = $this->tenantDirectory->timezone();
+
+        $total = $full->days($timezone);
+        $used = max(1, $served->days($timezone));
+
+        if ($used >= $total) {
+            return $whole;
+        }
+
+        return $whole->allocate([$used, $total - $used])[0];
     }
 
     private function markItem(string $runId, string $subscriptionId, string $status, ?string $documentId = null, ?string $error = null): void

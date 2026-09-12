@@ -77,8 +77,18 @@ interface Subscriptions
     public function existedAt(string $subscriptionId, Carbon $moment): bool;
 
     /**
-     * The subscriptions whose current period has closed at or before this
-     * moment, and which are still alive.
+     * The subscriptions with a served period that has closed and has not been
+     * invoiced yet.
+     *
+     * "Closed" is the earlier of the period's end and the moment the
+     * subscription ended: a cancellation mid-period closes the served window
+     * there, and that window is real revenue. Reading `current_period_end`
+     * alone answered a different question — when entitlement runs out — and
+     * every cancelled customer's last month fell through the difference.
+     *
+     * Terminal subscriptions are included for the same reason. What keeps
+     * them from being selected for ever afterwards is `billed_through`, not
+     * their state.
      *
      * Selection only — whether a document is actually raised is decided per
      * subscription, from the resolved view, because the stored row can be an
@@ -89,6 +99,17 @@ interface Subscriptions
      * @return list<string>
      */
     public function dueForBilling(Carbon $moment): array;
+
+    /**
+     * Records that everything up to this moment has been invoiced.
+     *
+     * Separate from advancing the period, and deliberately allowed on a
+     * subscription that has ended: it does not grant anybody another period,
+     * it says the last one is settled. Only ever moves forward, which the
+     * database enforces — moving it back would re-open a period for a second
+     * invoice.
+     */
+    public function billedThrough(string $subscriptionId, Carbon $moment): void;
 
     public function transition(string $subscriptionId, SubscriptionState $to, string $reason): SubscriptionRef;
 

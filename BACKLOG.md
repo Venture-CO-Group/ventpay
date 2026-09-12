@@ -20,7 +20,7 @@
 | M1.1 | Katalógus | `feat/m1-catalog` | ✅ mergelve |
 | M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ✅ mergelve |
 | M1.3 | Arányosítás és preview | `feat/m1-proration` | ✅ mergelve (12 review-kör) |
-| M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | 🟡 PR (1. review-kör javítva) |
+| M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | 🟡 PR (2. review-kör javítva) |
 
 ## M2 — Stripe (Track B)
 
@@ -170,3 +170,21 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
   HUMAN-QUEUE #10 és #15.
 - **Több periódussal elmaradt előfizetés** futásonként egy periódust hoz be. Óránkénti
   ütemezéssel ez rendben van, de ki kell mondani az M2 ütemezés-bekötésénél.
+- **A periódus közben szüneteltetett, majd a periódus vége ELŐTT visszatérő előfizetés a
+  teljes havi díjat fizeti** — a szünetelés napjait nem vonjuk le. A helyes válasz a
+  szünetelés-tudatos arányosítás; a `paused` állapot és a számlázható napok viszonya
+  külön packet.
+- **A periódus közben véget ért ÉS közben plan-t is váltó előfizetést a futás nem tudja
+  beárazni** — hangos hibát ad. A ciklikus díjat a leszolgált napokra kellene vágni ÉS a
+  váltást ezen a rövidített ablakon belül arányosítani, amit az arányosítás (egész
+  periódusokra épült) ma elutasítana.
+- **`claimRun()` másodperc-pontosságú**: 00:05:00 és 00:05:30 két külön futás. Ma nincs
+  hívó (az ütemezés bekötése az M2), de az „ugyanarra az órára két futás ugyanaz a futás"
+  csak akkor áll, ha a hívó órára csonkol — vagy a `claimRun` teszi.
+- **A kedvezménysor és a `subtotal` viszonya**: a `finalize()` invariánsa
+  `sum(lines) == subtotal_minor`, a spec 10.3 viszont a kedvezményt külön negatív SORNAK
+  írja, a fej meg külön `discount_minor` oszlopot visz. Az M3 előtt ki kell mondani, hogy
+  a kedvezménysor a subtotal része-e.
+- **A futás hibái némák**: `failed` elem, `failed_count` és egy `Log::warning`, de nincs
+  kapu. Kell egy „n. sikertelen kísérlet után emberi kapu" tétel, ahogy a
+  `subscription_schedules` megkapta.

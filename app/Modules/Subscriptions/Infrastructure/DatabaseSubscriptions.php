@@ -188,19 +188,34 @@ final class DatabaseSubscriptions implements Subscriptions
 
     public function dueForBilling(Carbon $moment): array
     {
+        // The end of the window actually served: a subscription that ended
+        // mid-period served up to that moment and no further.
+        $servedEnd = 'least(current_period_end, coalesce(ended_at, current_period_end))';
+
         return $this->table('subscriptions')
-            ->where('current_period_end', '<=', $moment)
-            ->whereNotIn('state', [
-                SubscriptionState::Canceled->value,
-                SubscriptionState::IncompleteExpired->value,
-            ])
+            ->whereRaw("{$servedEnd} <= ?", [$moment])
+            // Not yet invoiced that far. This, rather than the state, is what
+            // stops an ended subscription being selected for ever — and what
+            // lets it be selected at all, which is the whole of the last
+            // month's revenue for every customer who leaves.
+            ->whereRaw("(billed_through is null or billed_through < {$servedEnd})")
+            // A first payment that never arrived served nothing.
+            ->where('state', '!=', SubscriptionState::IncompleteExpired->value)
             // Oldest first, so a run that is killed halfway has caught up the
             // furthest-behind subscriptions rather than a random half.
-            ->orderBy('current_period_end')
+            ->orderByRaw($servedEnd)
             ->orderBy('id')
             ->pluck('id')
             ->map(fn (mixed $id): string => (string) $id)
             ->all();
+    }
+
+    public function billedThrough(string $subscriptionId, Carbon $moment): void
+    {
+        $this->table('subscriptions')->where('id', $subscriptionId)->update([
+            'billed_through' => $moment,
+            'updated_at' => Date::now(),
+        ]);
     }
 
     public function existedAt(string $subscriptionId, Carbon $moment): bool
@@ -1727,6 +1742,7 @@ final class DatabaseSubscriptions implements Subscriptions
             trialEnd: $row->trial_end === null ? null : Carbon::parse((string) $row->trial_end),
             cancelAtPeriodEnd: (bool) $row->cancel_at_period_end,
             endedAt: $row->ended_at === null ? null : Carbon::parse((string) $row->ended_at),
+            billedThrough: $row->billed_through === null ? null : Carbon::parse((string) $row->billed_through),
         );
     }
 

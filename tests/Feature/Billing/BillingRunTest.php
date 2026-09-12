@@ -631,3 +631,236 @@ it('a sor összege az egységár és a darabszám szorzata — a DB is ezt mondj
 
     DB::statement('rollback to savepoint before_bad_line');
 });
+
+it('a periódusvégén lemondó vevő utolsó hónapját kiszámlázzuk — a futás megy előbb', function () {
+    // A futás hátralékos: a bizonylat a ZÁRULÓ periódusra szól, tehát az a
+    // hónap valódi, kiszolgált árbevétel. Eddig elveszett: a futás megírta a
+    // bizonylatot, aztán a periódusgörgetés elutasított egy olyan
+    // előfizetést, ami épp nem gördül — és a kész számlát visszavitte
+    // magával. Minden órában, ugyanúgy, örökre.
+    $this->subscriptions->cancel($this->subscription->id, immediately: false, reason: 'nem újítom meg');
+
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    expect((int) DB::table('billing_documents')
+        ->where('subscription_id', $this->subscription->id)
+        ->sum('total_minor'))->toBe(31_000);
+
+    // És a lemondási seprés még mindig megtalálja a határon — a futás nem
+    // gördítette el alóla a periódust.
+    expect($this->subscriptions->endDueCancellations())->toBe(1)
+        ->and($this->subscriptions->find($this->subscription->id)->state)->toBe(SubscriptionState::Canceled);
+
+    // A másodszori futás már nem talál semmit.
+    expect(sweep_at('2026-04-01T02:05:00'))->toBe(0)
+        ->and(DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->count())->toBe(1);
+});
+
+it('a periódusvégén lemondó vevő utolsó hónapját kiszámlázzuk — a seprés megy előbb', function () {
+    // Ez a valóságos sorrend: a `routes/console.php` óránként hívja a
+    // lemondási seprést. Utána az előfizetés végállapotú, és a kiválasztás
+    // eddig az állapot alapján zárta ki — némán, véglegesen.
+    $this->subscriptions->cancel($this->subscription->id, immediately: false, reason: 'nem újítom meg');
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
+    expect($this->subscriptions->endDueCancellations())->toBe(1);
+
+    expect(sweep_at('2026-04-01T00:06:00'))->toBe(1);
+
+    expect((int) DB::table('billing_documents')
+        ->where('subscription_id', $this->subscription->id)
+        ->sum('total_minor'))->toBe(31_000);
+
+    expect(sweep_at('2026-04-01T02:05:00'))->toBe(0);
+});
+
+it('az azonnal lemondó vevő a leszolgált napokat fizeti, nem a teljes hónapot és nem nullát', function () {
+    // Március 16-án mond fel: tizenöt nap szolgálat egy harmincegy naposból.
+    // Eddig nulla bizonylat keletkezett, nyom nélkül.
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'azonnal');
+
+    expect(sweep_at('2026-03-16T01:00:00'))->toBe(1);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->first();
+
+    // 31 000 × 15/31 = 15 000.
+    expect((int) $document->total_minor)->toBe(15_000)
+        ->and(Carbon::parse((string) $document->period_end)->equalTo(
+            Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest')
+        ))->toBeTrue();
+
+    $line = DB::table('billing_document_lines')->where('billing_document_id', $document->id)->first();
+
+    expect($line->kind)->toBe('subscription')
+        ->and((int) $line->amount_minor)->toBe(15_000)
+        ->and((int) $line->unit_amount_minor)->toBe(15_000)
+        ->and((int) $line->quantity)->toBe(1);
+
+    // És nem számlázzuk újra.
+    expect(sweep_at('2026-03-17T01:00:00'))->toBe(0);
+});
+
+it('a tízfős előfizetés a férőhelyek szorzatával számlázódik, nem egyáron', function () {
+    // Az alapsor — a számla legnagyobb tétele — férőhelyszorzása sehol nem
+    // volt mérve: a `times($opening->quantity)` → `times(1)` mutáció a teljes
+    // készletet zölden hagyta, miközben egy tízfős előfizetés tizedáron
+    // számlázódott volna.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $team = $this->subscriptions->create($this->customerId, $this->pro, 'HUF', quantity: 10);
+    $this->subscriptions->transition($team->id, SubscriptionState::Active, 'fizetve');
+
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(2);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $team->id)->first();
+    $line = DB::table('billing_document_lines')->where('billing_document_id', $document->id)->first();
+
+    expect((int) $document->total_minor)->toBe(310_000)
+        ->and((int) $line->quantity)->toBe(10)
+        ->and((int) $line->unit_amount_minor)->toBe(31_000)
+        ->and((int) $line->amount_minor)->toBe(310_000);
+});
+
+it('egymást követő periódusokat külön-külön számláz — egy ismétlődő motor ismétlődik', function () {
+    // Egyetlen teszt sem számlázott két egymást követő periódust: a
+    // `documentExists()` periódus-feltételét kivéve a készlet zöld maradt,
+    // pedig akkor minden előfizetés az ÉLETÉBEN egyetlen számlát kapna.
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+    expect(sweep_at('2026-05-01T00:05:00'))->toBe(1);
+    expect(sweep_at('2026-06-01T00:05:00'))->toBe(1);
+
+    $documents = DB::table('billing_documents')
+        ->where('subscription_id', $this->subscription->id)
+        ->orderBy('period_start')
+        ->get();
+
+    expect($documents)->toHaveCount(3)
+        ->and((int) $documents->sum('total_minor'))->toBe(93_000)
+        ->and($documents->pluck('period_start')->unique())->toHaveCount(3);
+});
+
+it('a számlázhatatlan bizonylat hangos hiba, nem néma kihagyás', function () {
+    // Nulla soros bizonylat helyett kivétel — de a `return null` mutáció
+    // túlélte a készletet, tehát a különbség nem volt mérve. A néma kihagyás
+    // ráadásul a periódust is továbbgörgette volna.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $orphan = $this->subscriptions->create($this->customerId, $this->pro, 'HUF');
+    $this->subscriptions->transition($orphan->id, SubscriptionState::Active, 'fizetve');
+
+    // A fázisa eltűnik — ezt az alkalmazás nem teszi meg, de egy adatjavítás
+    // igen, és a futásnak ilyenkor hangosnak kell lennie.
+    DB::table('subscription_phases')->where('subscription_id', $orphan->id)->delete();
+
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    $before = $this->subscriptions->find($orphan->id);
+
+    expect(DB::table('billing_documents')->where('subscription_id', $orphan->id)->count())->toBe(0)
+        ->and(DB::table('billing_run_items')->where('subscription_id', $orphan->id)->value('status'))
+        ->toBe('failed')
+        // És a periódus nem gördült el alóla: a hiba javítható, a hónap nem
+        // veszett el.
+        ->and($before->currentPeriodStart->equalTo(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest')))
+        ->toBeTrue()
+        ->and($before->billedThrough)->toBeNull();
+});
+
+it('az arányosítási sor adópontját a kalkulátorból viszi, nem újraszámolja', function () {
+    // A jóváírás adópontja a spec 9.2 szerint az EREDETI ügyleté, a terhelésé
+    // a váltás napja — és az M3 pont ezt az oszlopot olvassa. A
+    // `$line->taxPointAt` → `$closing->start` mutáció eddig zöld maradt.
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, 'félidei váltás');
+
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->first();
+
+    $lines = DB::table('billing_document_lines')
+        ->where('billing_document_id', $document->id)
+        ->orderBy('line_number')
+        ->get();
+
+    $taxPoint = fn (int $index): Carbon => Carbon::parse((string) $lines[$index]->tax_point_at);
+
+    // Alapsor és jóváírás: a periódus kezdete. Terhelés: a váltás napja.
+    expect($taxPoint(1)->equalTo(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest')))->toBeTrue()
+        ->and($taxPoint(2)->equalTo(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest')))->toBeTrue()
+        ->and($taxPoint(1)->equalTo($taxPoint(2)))->toBeFalse();
+});
+
+it('a véglegesítés a ténylegesen befagyott összeget küldi ki, nem a beolvasottat', function () {
+    // A fej és a sorösszeg a tranzakción KÍVÜL olvasódott. Egy adósor — pont
+    // az, amit az M3 a draftba ír — a beolvasás és az írás közé esve olyan
+    // bizonylatot hagyott, ami 40 000-et fagyasztott be, miközben az M2
+    // fizetési utasítása (outbox) és az auditsor 31 000-et mondott: pénz
+    // rossz összeggel, és egy auditsor egy soha nem létezett számmal.
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->first();
+
+    $injected = false;
+
+    DB::beforeExecuting(function (string $query) use (&$injected, $document): void {
+        if ($injected || ! str_contains($query, 'update "billing_documents" set "status" = ?, "finalized_at"')) {
+            return;
+        }
+
+        $injected = true;
+
+        // Az M3 adómeghatározása a draftba ír.
+        DB::table('billing_document_lines')->insert([
+            'id' => (string) Str::uuid(),
+            'tenant_id' => $this->tenant->id,
+            'billing_document_id' => $document->id,
+            'line_number' => 50,
+            'kind' => 'one_time',
+            'quantity' => 1,
+            'unit_amount_minor' => 9_000,
+            'amount_minor' => 9_000,
+            'currency' => 'HUF',
+            'period_start' => $document->period_start,
+            'period_end' => $document->period_end,
+            'tax_point_at' => $document->period_start,
+            'created_at' => Carbon::now(),
+            'updated_at' => Carbon::now(),
+        ]);
+
+        DB::table('billing_documents')->where('id', $document->id)->update([
+            'subtotal_minor' => 40_000,
+            'total_minor' => 40_000,
+        ]);
+    });
+
+    // A zár miatt a beékelés nem fér be: vagy nem történik meg, vagy a
+    // véglegesítés elutasít — de a kifagyasztott összeg és a kiküldött
+    // összeg SOHA nem térhet el.
+    try {
+        $this->documents->finalize($document->id);
+    } catch (Throwable) {
+        // Elutasítás is rendben van: az írás előtt keletkezik.
+    }
+
+    $frozen = DB::table('billing_documents')->where('id', $document->id)->first();
+    $event = DB::table('outbox_events')->where('name', 'billing_document.finalized')->first();
+
+    if ($frozen->status === 'open') {
+        // A jsonb szóközzel tárol, tehát a számot dekódolva hasonlítjuk —
+        // a nyers sztringillesztés itt a formátumot mérné, nem az összeget.
+        expect($event)->not->toBeNull()
+            ->and((int) json_decode((string) $event->payload, true)['total_minor'])
+            ->toBe((int) $frozen->total_minor);
+
+        $audit = DB::table('audit_logs')
+            ->where('action', 'billing_document.finalized')
+            ->where('resource_id', $document->id)
+            ->first();
+
+        expect((int) json_decode((string) $audit->changes, true)['total_minor'])
+            ->toBe((int) $frozen->total_minor);
+    } else {
+        expect($event)->toBeNull();
+    }
+});

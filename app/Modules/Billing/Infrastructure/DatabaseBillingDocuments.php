@@ -43,40 +43,49 @@ final class DatabaseBillingDocuments implements BillingDocuments
 
     public function finalize(string $documentId): DocumentRef
     {
-        $row = $this->row($documentId);
-        $status = DocumentStatus::from((string) $row->status);
+        $this->database->connection()->transaction(function () use ($documentId): void {
+            // Everything inside, and the row held. Read outside, the head and
+            // the line total were a snapshot: a tax line written into the
+            // draft between the read and the write — which is exactly what M3
+            // will do — left the document frozen at 40 000 while the payment
+            // instruction on the outbox and the audit row both said 31 000.
+            // Money leaving the system at the wrong amount, and an audit entry
+            // for a number that never existed.
+            $row = $this->documents()->where('id', $documentId)->lockForUpdate()->first();
 
-        if (! $status->isMutable()) {
-            // Finalising twice would move the freeze to a second moment, and
-            // the amounts are supposed to be fixed at the first.
-            throw new InvalidArgumentException("Billing document {$documentId} is already {$status->value}.");
-        }
+            if ($row === null) {
+                throw new InvalidArgumentException("No billing document {$documentId} in this tenant.");
+            }
 
-        $lineTotal = (int) $this->database->connection()
-            ->table('billing_document_lines')
-            ->where('billing_document_id', $documentId)
-            ->sum('amount_minor');
+            $status = DocumentStatus::from((string) $row->status);
 
-        if ($lineTotal !== (int) $row->subtotal_minor) {
-            // The freeze closes in whatever the head says, and the head is
-            // written once by the run while the lines are written after it.
-            // This is the last moment the two can be held to each other for
-            // the cost of one sum — and it is before the write, where a
-            // refusal still means nothing happened.
-            throw new InvalidArgumentException(sprintf(
-                'Billing document %s says %d but its lines add up to %d.',
-                $documentId,
-                (int) $row->subtotal_minor,
-                $lineTotal,
-            ));
-        }
+            if (! $status->isMutable()) {
+                // Finalising twice would move the freeze to a second moment,
+                // and the amounts are supposed to be fixed at the first.
+                throw new InvalidArgumentException("Billing document {$documentId} is already {$status->value}.");
+            }
 
-        $now = Date::now();
+            $lineTotal = (int) $this->database->connection()
+                ->table('billing_document_lines')
+                ->where('billing_document_id', $documentId)
+                ->sum('amount_minor');
 
-        $this->database->connection()->transaction(function () use ($documentId, $row, $now): void {
-            // Conditional on the status we decided from: a void arriving in
-            // between would otherwise be overwritten by an open, and a voided
-            // document would come back to life owing money.
+            if ($lineTotal !== (int) $row->subtotal_minor) {
+                // The freeze closes in whatever the head says, and the head is
+                // written once by the run while the lines are written after
+                // it. This is the last moment the two can be held to each
+                // other for the cost of one sum — and it is before the write,
+                // where a refusal still means nothing happened.
+                throw new InvalidArgumentException(sprintf(
+                    'Billing document %s says %d but its lines add up to %d.',
+                    $documentId,
+                    (int) $row->subtotal_minor,
+                    $lineTotal,
+                ));
+            }
+
+            $now = Date::now();
+
             $moved = $this->documents()
                 ->where('id', $documentId)
                 ->where('status', DocumentStatus::Draft->value)
@@ -90,24 +99,32 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 throw new InvalidArgumentException("Billing document {$documentId} moved before it could be finalised.");
             }
 
+            // Re-read, and only now. Before the update the amounts could still
+            // move — a tax line written into the draft is exactly what M3 will
+            // do — and a payment instruction built from the earlier snapshot
+            // told M2 to collect a number the document does not say. After it,
+            // the freeze trigger refuses every change to them, so this row is
+            // the frozen one by definition.
+            $frozen = $this->documents()->where('id', $documentId)->first();
+
             $this->audit->record(
                 action: 'billing_document.finalized',
                 resourceType: 'billing_document',
                 resourceId: $documentId,
                 actor: $this->actors->actor(),
                 changes: [
-                    'subscription_id' => (string) $row->subscription_id,
-                    'total_minor' => (int) $row->total_minor,
-                    'currency' => (string) $row->currency,
+                    'subscription_id' => (string) $frozen->subscription_id,
+                    'total_minor' => (int) $frozen->total_minor,
+                    'currency' => (string) $frozen->currency,
                 ],
             );
 
             $this->outbox->record(new OutboxEvent('billing_document.finalized', [
                 'billing_document_id' => $documentId,
-                'subscription_id' => (string) $row->subscription_id,
-                'customer_id' => (string) $row->customer_id,
-                'total_minor' => (int) $row->total_minor,
-                'currency' => (string) $row->currency,
+                'subscription_id' => (string) $frozen->subscription_id,
+                'customer_id' => (string) $frozen->customer_id,
+                'total_minor' => (int) $frozen->total_minor,
+                'currency' => (string) $frozen->currency,
             ]));
         });
 

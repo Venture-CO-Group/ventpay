@@ -46,6 +46,35 @@
       éles futás csinál (a beágyazott tranzakciók mentőpontjai elfogyasztják a
       subtransaction-slotokat)
 
+### Második biztonsági kör (3 blokkoló + 8 SHOULD, mind javítva)
+
+- [x] **minden lemondó vevő utolsó, már leszolgált hónapja elveszett.** A futás
+      hátralékos, tehát a záruló periódus valódi árbevétel — és mind a három lemondási
+      úton elveszett: a futás megírta a bizonylatot, majd a periódusgörgetés elutasított
+      egy olyan előfizetést, ami épp nem gördül, és a kész számlát visszavitte magával;
+      ha a seprés ment előbb, a kiválasztás az állapot alapján zárta ki, némán
+- [x] **a gyökér: két különböző tény volt egy.** A `billed_through` mondja meg, meddig
+      számláztunk; a periódus azt, mire jogosult a vevő. Amíg a görgetés volt az egyetlen
+      jelölés, egy véget érő előfizetést nem lehetett „kiszámlázottnak" jelölni
+- [x] az azonnal lemondó vevő a **leszolgált napokat** fizeti (31 000 × 15/31 = 15 000),
+      `Money::allocate`-tel, nem a teljes hónapot és nem nullát
+- [x] a futás nem gördíti el a periódust a lemondás alól — így a lemondási seprés a
+      határon még megtalálja
+- [x] **a `finalize()` a beolvasott összeget fagyasztotta és küldte ki.** Egy adósor — pont
+      az, amit az M3 a draftba ír — a beolvasás és az írás közé esve olyan bizonylatot
+      hagyott, ami 40 000-et fagyasztott be, miközben az M2 fizetési utasítása és az
+      auditsor 31 000-et mondott. Az esemény mostantól a **befagyasztás utáni** sorból
+      épül, amikor a trigger már semmit nem enged mozdulni
+- [x] **három pénzt számoló ág mutációja túlélte a készletet**, mind megkapta a maga,
+      összeggel mért tesztjét: az alapsor férőhelyszorzása (egy tízfős előfizetés
+      tizedáron számlázódott volna), a periódus-feltétel a létezés-ellenőrzésben (minden
+      előfizetés az ÉLETÉBEN egyetlen számlát kapott volna), és a nulla soros bizonylat
+      hangos hibája
+- [x] az arányosítási sor adópontja a kalkulátorból jön, nem újraszámolva — az M3 pont
+      ezt az oszlopot olvassa
+- [x] a `billed_through` csak előre mozdulhat, DB-triggerrel: visszafelé egy periódust
+      nyitna meg másodszori számlázásra
+
 ### Első biztonsági kör (4 blokkoló + 13 SHOULD, mind javítva)
 
 - [x] **a véglegesített bizonylat törölhető volt** — a fagyasztó trigger csak UPDATE-re
