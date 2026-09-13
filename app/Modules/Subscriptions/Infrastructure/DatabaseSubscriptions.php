@@ -109,6 +109,11 @@ final class DatabaseSubscriptions implements Subscriptions
                 'billing_interval' => $interval,
                 'interval_count' => $intervalCount,
                 'anchor_at' => $period->start,
+                // Nothing has closed yet, said out loud rather than left to
+                // the column default: every write that moves the period start
+                // says which window it left behind, and a new subscription
+                // leaves none. A contract test holds the rule.
+                'previous_period_start' => null,
                 'current_period_start' => $period->start,
                 'current_period_end' => $period->end,
                 // Through the calculator, in the tenant's zone: this is the
@@ -268,14 +273,6 @@ final class DatabaseSubscriptions implements Subscriptions
             'billed_through' => $moment,
             'updated_at' => Date::now(),
         ]);
-    }
-
-    public function existedAt(string $subscriptionId, Carbon $moment): bool
-    {
-        return $this->table('subscription_phases')
-            ->where('subscription_id', $subscriptionId)
-            ->where('started_at', '<=', $moment)
-            ->exists();
     }
 
     public function phasesIn(string $subscriptionId, Carbon $from, Carbon $to): array
@@ -571,6 +568,10 @@ final class DatabaseSubscriptions implements Subscriptions
             'anchor_at' => true,
             'current_period_start' => true,
             'current_period_end' => true,
+            // The window a proration quote is measured against. Left off this
+            // list it could be moved without the optimistic guard and without
+            // an audit row — a money-bearing column with neither.
+            'previous_period_start' => true,
         ]) !== [];
 
         $this->database->connection()->transaction(function () use (
@@ -732,6 +733,11 @@ final class DatabaseSubscriptions implements Subscriptions
                     changes: [
                         'reason' => $reason,
                         'anchor_at' => $this->iso($extraColumns['anchor_at'] ?? null),
+                        // Which window we called closed. A customer-facing
+                        // proration figure is measured against it, so "what
+                        // did we say had ended" has to be answerable later
+                        // without replaying the event table.
+                        'previous_period_start' => $this->iso($extraColumns['previous_period_start'] ?? null),
                         'current_period_start' => $this->iso($extraColumns['current_period_start'] ?? null),
                         'current_period_end' => $this->iso($extraColumns['current_period_end'] ?? null),
                     ],
@@ -799,6 +805,12 @@ final class DatabaseSubscriptions implements Subscriptions
             $moved = $this->table('subscriptions')
                 ->where('id', $subscriptionId)
                 ->where('current_period_end', $row->current_period_end)
+                // The value being carried into `previous_period_start`. Every
+                // writer of the start writes the end too, so the line above
+                // covers it today — but that is an unwritten invariant, and
+                // this column is what a customer-facing figure is measured
+                // against.
+                ->where('current_period_start', $row->current_period_start)
                 ->where('cancel_at_period_end', false)
                 ->whereNotIn('state', [
                     SubscriptionState::Canceled->value,
@@ -824,6 +836,12 @@ final class DatabaseSubscriptions implements Subscriptions
                 resourceId: $subscriptionId,
                 actor: $this->actors->actor(),
                 changes: [
+                    // What closed, as well as what opened. Proration measures
+                    // a customer-facing figure against the closed window, so
+                    // "which window did we call closed" has to be answerable
+                    // six months later without replaying the event table.
+                    'previous_period_start' => Carbon::parse((string) $row->current_period_start)
+                        ->toIso8601String(),
                     'period_start' => $next->start->toIso8601String(),
                     'period_end' => $next->end->toIso8601String(),
                 ],

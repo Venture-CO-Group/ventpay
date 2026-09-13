@@ -22,7 +22,7 @@
 | M1.3 | Arányosítás és preview | `feat/m1-proration` | ✅ mergelve (12 review-kör) |
 | M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ✅ mergelve (7 review-kör) |
 | M1.5 | Tulajdonosi döntések: sztornó-újraszámlázás, indoklás-enum | `feat/m1-owner-decisions` | ✅ mergelve (2 review-kör) |
-| M1.6 | Szüneteltetés: a periódus órája megáll | `feat/m1-pause-clock` | ⬜ |
+| M1.6 | Szüneteltetés: a periódus órája megáll | `feat/m1-pause-clock` | ✅ mergelve (6 review-kör) |
 | M1.7 | A lezárult periódus tárolva, nem a horgonyból levezetve | `feat/m1-closed-window` | 🟡 |
 
 ## M2 — Stripe (Track B)

@@ -1579,8 +1579,9 @@ it('az előfizetés születése előtti ablakot nem fogadja el záruló periódu
         $subscription->currentPeriodStart,
     );
 
-    expect($this->subscriptions->existedAt($trial->id, $beforeBirth->start))->toBeFalse()
-        ->and(fn () => $this->planner->forRecordedChange($trial->id, $beforeBirth))
+    // A születés előtti ablakot a planner utasítja el, nem egy külön őr: a
+    // tárolt `previous_period_start` ilyen ablakot nem tud mondani.
+    expect(fn () => $this->planner->forRecordedChange($trial->id, $beforeBirth))
         ->toThrow(PeriodNotOnBoundary::class);
 
     // És a visszaolvasás az aktuális periódusról felel, nem a nem létezőről.

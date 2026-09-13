@@ -39,7 +39,20 @@ kérte, hogy ne csússzon több packetet.
       válasz arra a kérdésre, hogy melyik ablak zárult. Egy helyes, de
       félrevezető eszköz a Domainben pontosan így termel hibát
 - [x] nincs backfill: a horgonyból visszatölteni ugyanaz a fikció volna, csak
-      tárolt oszlopba írva, ahol utólag senki nem veszi észre
+      tárolt oszlopba írva, ahol utólag senki nem veszi észre. Ennek az ára
+      kimondva: a `null` ág **némán** az aktuális periódusról felel, nem
+      hibázik — egy migráció előtti sor, aminek a periódusa épp a váltás és a
+      visszaolvasás közé gördül, nulla arányosítást jelentene. A sor első
+      görgetésekor magától bezárul, és ma egyetlen ilyen sor sincs (az M1 soha
+      nem élt); a masteren ugyanez a néma ág létezett az első periódusra
+- [x] szerződéses teszt (`tests/Contract/ClosedWindowWritesTest.php`): minden
+      `current_period_start`-ot író tömb megmondja, mi zárult le — ez tartja a
+      három írót hármon
+- [x] a `period_advanced` és a `reanchored` auditsor viszi a lezárult ablakot:
+      ez az oszlop mostantól az, amihez egy vevőnek mutatott összeg méri magát
+- [x] **`existedAt()` is törölve**: hívó nélkül maradt, és ugyanaz az érv áll rá,
+      mint a `preceding()`-re — amit őrzött (a születés előtti kitalált ablak),
+      az most szerkezetileg nem áll elő
 
 ## M1.6 packet állapota — szünet-óra (2026-09-13)
 
