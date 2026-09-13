@@ -11,6 +11,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Database\QueryException;
@@ -174,6 +175,61 @@ it('a metszés akkor is töröl, ha a role nem kerülheti meg a soralapú védel
 
         expect(DB::table('billing_runs')->count())->toBe(0);
     }
+
+    Carbon::setTestNow();
+});
+
+it('a megjegyzés lejár, az eseménytörténet marad', function () {
+    // Ez a döntés lényege: a kódolt indoklás az auditnyom és marad, a saját
+    // szavakkal írt megjegyzés pedig az, amiről egy törlési kérés szól. A
+    // kettő azért van külön oszlopban, hogy az egyik törlése ne sértse a
+    // másikat — nem azért, mert valaki majd óvatosan gépel.
+    $context = app(TenantContext::class);
+    $catalogue = app(Catalogue::class);
+    $subscriptions = app(Subscriptions::class);
+
+    $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    $context->bind($tenant->id);
+
+    $huf = new Currency('HUF', 0);
+    $plan = $catalogue->createPlan('ventstudio', 'pro', 'Pro');
+
+    $pro = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice($pro->id, $huf, 'month', PricingModel::Flat, Money::of(31_000, $huf));
+    $catalogue->publish($pro->id);
+
+    $business = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice($business->id, $huf, 'month', PricingModel::Flat, Money::of(62_000, $huf));
+    $catalogue->publish($business->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customerId = app(Customers::class)->create('Megjegyzés Kft.')->id;
+    $subscription = $subscriptions->create($customerId, $pro->id, 'HUF');
+    $subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
+    $subscriptions->changeNow($subscription->id, $business->id, ChangeReason::Upgrade, null, 'telefonon kérte');
+
+    expect(DB::table('subscription_events')->whereNotNull('note')->count())->toBe(1);
+
+    // Jóval a megjegyzés megőrzési ideje után.
+    Carbon::setTestNow(Carbon::parse('2029-03-16T00:00:00', 'Europe/Budapest'));
+
+    $this->artisan('ventpay:prune-kernel')->assertSuccessful();
+
+    $context->bind($tenant->id);
+
+    $event = DB::table('subscription_events')
+        ->where('subscription_id', $subscription->id)
+        ->where('reason_code', 'upgrade')
+        ->first();
+
+    // Az esemény és a kódolt indoklás megmaradt, a megjegyzés eltűnt.
+    expect($event)->not->toBeNull()
+        ->and($event->reason_code)->toBe('upgrade')
+        ->and($event->note)->toBeNull()
+        ->and(DB::table('subscription_events')->whereNotNull('note')->count())->toBe(0);
 
     Carbon::setTestNow();
 });

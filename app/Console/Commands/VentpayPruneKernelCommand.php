@@ -58,10 +58,12 @@ final class VentpayPruneKernelCommand extends Command
         $keysBefore = Date::now()->subHours((int) Config::get('ventpay.retention.idempotency_grace_hours'));
         $eventsBefore = Date::now()->subDays((int) Config::get('ventpay.retention.outbox_days'));
         $runsBefore = Date::now()->subDays((int) Config::get('ventpay.retention.billing_run_log_days'));
+        $notesBefore = Date::now()->subDays((int) Config::get('ventpay.retention.change_note_days'));
 
         $deletedKeys = 0;
         $deletedEvents = 0;
         $deletedRuns = 0;
+        $clearedNotes = 0;
         $wouldDelete = 0;
 
         foreach ($tenants as $tenantId) {
@@ -84,8 +86,18 @@ final class VentpayPruneKernelCommand extends Command
                 ->whereNotNull('finished_at')
                 ->where('finished_at', '<', $runsBefore);
 
+            // The note, not the event. `subscription_events` is append-only
+            // by grant and carries the coded reason, which is the trail; the
+            // note is what a person wrote in their own words, and it is the
+            // part a deletion request is about. Clearing it leaves the history
+            // standing, which is the whole reason the two are separate
+            // columns rather than one careful habit.
+            $notes = $connection->table('subscription_events')
+                ->whereNotNull('note')
+                ->where('created_at', '<', $notesBefore);
+
             if ($dryRun) {
-                $wouldDelete += $keys->count() + $events->count() + $runs->count();
+                $wouldDelete += $keys->count() + $events->count() + $runs->count() + $notes->count();
 
                 continue;
             }
@@ -93,6 +105,9 @@ final class VentpayPruneKernelCommand extends Command
             $deletedKeys += $keys->delete();
             $deletedEvents += $events->delete();
             $deletedRuns += $runs->delete();
+            // Cleared, not deleted: the event is the record, the note is the
+            // part with an end date.
+            $clearedNotes += $notes->update(['note' => null]);
         }
 
         // Whatever happens, leave the connection unscoped: a pooled owner
@@ -108,7 +123,8 @@ final class VentpayPruneKernelCommand extends Command
 
         $this->components->info(
             "Deleted {$deletedKeys} idempotency key(s), {$deletedEvents} delivered outbox event(s) "
-            ."and {$deletedRuns} finished billing run(s) across ".count($tenants).' tenant(s).'
+            ."{$deletedRuns} finished billing run(s) and cleared {$clearedNotes} change note(s) across "
+            .count($tenants).' tenant(s).'
         );
 
         return self::SUCCESS;

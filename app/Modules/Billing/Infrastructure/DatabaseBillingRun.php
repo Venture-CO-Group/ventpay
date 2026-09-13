@@ -612,6 +612,10 @@ final class DatabaseBillingRun implements BillingRun
         return $this->table('billing_documents')
             ->where('subscription_id', $subscriptionId)
             ->where('period_start', $closing->start)
+            // A voided one is a record of something withdrawn, not a claim on
+            // the month. Counting it would make a corrected invoice
+            // impossible, which is the whole of the owner's decision.
+            ->where('status', '!=', DocumentStatus::Void->value)
             ->exists();
     }
 

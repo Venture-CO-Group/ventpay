@@ -15,6 +15,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\ConcurrentPeriodAdvance;
 use App\Modules\Subscriptions\Domain\ConcurrentScheduleApply;
 use App\Modules\Subscriptions\Domain\ConcurrentStateChange;
@@ -1013,8 +1014,9 @@ final class DatabaseSubscriptions implements Subscriptions
     public function changeNow(
         string $subscriptionId,
         string $planVersionId,
-        string $reason,
+        ChangeReason $reason,
         ?int $quantity = null,
+        ?string $note = null,
     ): SubscriptionRef {
         // Decided from the resolved view, written from the stored row. A
         // trial that ended before the sweep noticed still carries the trial's
@@ -1091,7 +1093,7 @@ final class DatabaseSubscriptions implements Subscriptions
         $now = Date::now();
 
         $this->database->connection()->transaction(function () use (
-            $subscriptionId, $planVersionId, $price, $quantity, $reason, $now, $row
+            $subscriptionId, $planVersionId, $price, $quantity, $reason, $note, $now, $row
         ): void {
             // Conditional on the version we decided from: two changes racing
             // would otherwise both close the same phase and leave two open.
@@ -1148,6 +1150,18 @@ final class DatabaseSubscriptions implements Subscriptions
                 'updated_at' => $now,
             ]);
 
+            // The change is a plan change, not a state change, so it gets its
+            // own event row rather than one from applyTransition().
+            $this->recordEvent(
+                $subscriptionId,
+                SubscriptionState::from((string) $row->state),
+                SubscriptionState::from((string) $row->state),
+                'plan changed: '.$reason->value,
+                null,
+                $reason,
+                $note,
+            );
+
             $this->outbox->record(new OutboxEvent('subscription.changed', [
                 'subscription_id' => $subscriptionId,
                 'change' => 'plan_version',
@@ -1163,7 +1177,9 @@ final class DatabaseSubscriptions implements Subscriptions
                 changes: [
                     'from_plan_version_id' => (string) $row->plan_version_id,
                     'to_plan_version_id' => $planVersionId,
-                    'reason' => $reason,
+                    // The code, never the note: the audit log has no deletion
+                    // path, and the note does.
+                    'reason' => $reason->value,
                     'quantity' => $quantity,
                 ],
             );
@@ -1707,6 +1723,8 @@ final class DatabaseSubscriptions implements Subscriptions
         SubscriptionState $to,
         string $reason,
         ?AuditActor $actor = null,
+        ChangeReason $code = ChangeReason::System,
+        ?string $note = null,
     ): void {
         $actor ??= $this->actors->actor();
 
@@ -1717,6 +1735,10 @@ final class DatabaseSubscriptions implements Subscriptions
             'from_state' => $from?->value,
             'to_state' => $to->value,
             'reason' => $reason,
+            'reason_code' => $code->value,
+            // Whatever a person wanted to add, kept apart from the trail so
+            // that deleting it on request leaves the history standing.
+            'note' => $note,
             'actor_type' => $actor->type,
             'actor_id' => $actor->id,
             'occurred_at' => Date::now(),

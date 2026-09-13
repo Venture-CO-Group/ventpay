@@ -12,6 +12,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Database\QueryException;
@@ -103,7 +104,7 @@ it('a félidei váltás arányosítási sorai a bizonylatra kerülnek, és az ö
     // 31 000 alap (Pro, a periódus eleji fázis) − 16 000 jóváírás
     // + 32 000 terhelés = 47 000.
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, 'félidei váltás');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, ChangeReason::CustomerRequest);
 
     expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
 
@@ -638,7 +639,7 @@ it('a periódusvégén lemondó vevő utolsó hónapját kiszámlázzuk — a fu
     // bizonylatot, aztán a periódusgörgetés elutasított egy olyan
     // előfizetést, ami épp nem gördül — és a kész számlát visszavitte
     // magával. Minden órában, ugyanúgy, örökre.
-    $this->subscriptions->cancel($this->subscription->id, immediately: false, reason: 'nem újítom meg');
+    $this->subscriptions->cancel($this->subscription->id, immediately: false, reason: 'a vevő felmondott');
 
     expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
 
@@ -660,7 +661,7 @@ it('a periódusvégén lemondó vevő utolsó hónapját kiszámlázzuk — a se
     // Ez a valóságos sorrend: a `routes/console.php` óránként hívja a
     // lemondási seprést. Utána az előfizetés végállapotú, és a kiválasztás
     // eddig az állapot alapján zárta ki — némán, véglegesen.
-    $this->subscriptions->cancel($this->subscription->id, immediately: false, reason: 'nem újítom meg');
+    $this->subscriptions->cancel($this->subscription->id, immediately: false, reason: 'a vevő felmondott');
 
     Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
     expect($this->subscriptions->endDueCancellations())->toBe(1);
@@ -678,7 +679,7 @@ it('az azonnal lemondó vevő a leszolgált napokat fizeti, nem a teljes hónapo
     // Március 16-án mond fel: tizenöt nap szolgálat egy harmincegy naposból.
     // Eddig nulla bizonylat keletkezett, nyom nélkül.
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'azonnal');
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'a vevő felmondott');
 
     expect(sweep_at('2026-03-16T01:00:00'))->toBe(1);
 
@@ -772,7 +773,7 @@ it('az arányosítási sor adópontját a kalkulátorból viszi, nem újraszámo
     // a váltás napja — és az M3 pont ezt az oszlopot olvassa. A
     // `$line->taxPointAt` → `$closing->start` mutáció eddig zöld maradt.
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, 'félidei váltás');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, ChangeReason::CustomerRequest);
 
     expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
 
@@ -885,7 +886,7 @@ it('a próbaidő alatt lemondott előfizetést nem számlázzuk ki', function ()
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
     $trial = $this->subscriptions->create($this->customerId, $this->pro, 'HUF', trialDays: 14);
-    $this->subscriptions->cancel($trial->id, immediately: false, reason: 'a próbaidő alatt nemet mondott');
+    $this->subscriptions->cancel($trial->id, immediately: false, reason: 'a vevő felmondott');
 
     Carbon::setTestNow(Carbon::parse('2026-03-15T00:00:01', 'Europe/Budapest'));
     expect($this->subscriptions->endExpiredTrials())->toBe(1)
@@ -909,7 +910,7 @@ it('a leszolgált ablak állapota dönt, nem a mai — állapotonként, összegg
         $this->subscriptions->transition($this->subscription->id, $state, 'teszt');
     }
 
-    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'vége');
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'a vevő felmondott');
 
     expect(sweep_at('2026-03-10T01:00:00'))->toBe($expectedDocuments)
         ->and((int) DB::table('billing_documents')
@@ -930,7 +931,7 @@ it('a futás után visszavont lemondás nem fagyasztja be az előfizetést', fun
     // meggondolja magát a számlázás UTÁN, a sor `billed_through`-ja a
     // periódus végén állt, és a kiválasztás feltétele soha többé nem
     // teljesült: jogosult, kiszolgáljuk, és soha nem számlázunk neki.
-    $this->subscriptions->cancel($this->subscription->id, immediately: false, reason: 'nem újítom meg');
+    $this->subscriptions->cancel($this->subscription->id, immediately: false, reason: 'a vevő felmondott');
 
     expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
 
@@ -955,7 +956,7 @@ it('a periódus első napján lemondó egy napot fizet, nem nullát', function (
     // A `max(1, …)` naplevágás: nélküle nulla forintos bizonylat keletkezne,
     // amire az M2 fizetési kísérletet indítana.
     Carbon::setTestNow(Carbon::parse('2026-03-01T06:00:00', 'Europe/Budapest'));
-    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'azonnal');
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'a vevő felmondott');
 
     expect(sweep_at('2026-03-01T07:00:00'))->toBe(1);
 
@@ -971,7 +972,7 @@ it('a rövidített ablak is viszi a férőhelyeket', function () {
     $this->subscriptions->transition($team->id, SubscriptionState::Active, 'fizetve');
 
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->cancel($team->id, immediately: true, reason: 'vége');
+    $this->subscriptions->cancel($team->id, immediately: true, reason: 'a vevő felmondott');
 
     expect(sweep_at('2026-03-16T01:00:00'))->toBe(1);
 
@@ -991,7 +992,7 @@ it('a futás és a visszavont lemondás versenyében sem fagy be az előfizetés
     // `billed_through`-ja után a resume nem gördített, és az előfizetés
     // ugyanúgy befagyott — jogosult, kiszolgáljuk, soha nem számlázunk —,
     // csak versenyhelyzetben.
-    $this->subscriptions->cancel($this->subscription->id, immediately: false, reason: 'nem újítom meg');
+    $this->subscriptions->cancel($this->subscription->id, immediately: false, reason: 'a vevő felmondott');
 
     Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
 
@@ -1031,7 +1032,7 @@ it('a periódus első pillanatában lemondó nem hagy örökre hibás futáselem
     $start = $this->subscriptions->find($this->subscription->id)->currentPeriodStart;
 
     Carbon::setTestNow($start);
-    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'azonnal');
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'a vevő felmondott');
 
     expect(sweep_at('2026-03-01T02:00:00'))->toBe(0);
 
@@ -1106,7 +1107,7 @@ it('a soha nem járó végállapotú előfizetés frontiere elmozdul, hogy kiker
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
     $trial = $this->subscriptions->create($this->customerId, $this->pro, 'HUF', trialDays: 14);
-    $this->subscriptions->cancel($trial->id, immediately: false, reason: 'a próbaidő alatt nemet mondott');
+    $this->subscriptions->cancel($trial->id, immediately: false, reason: 'a vevő felmondott');
 
     Carbon::setTestNow(Carbon::parse('2026-03-15T00:00:01', 'Europe/Budapest'));
     $this->subscriptions->endExpiredTrials();
@@ -1151,10 +1152,10 @@ it('a periódus közben váltó ÉS korán véget érő előfizetés hangos hiba
     // bizonylatot állított ki, benne 32 000 Ft terheléssel egy időszakra,
     // amit az ügyfél soha nem szolgált le — némán, hibás elem nélkül.
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, 'félidei váltás');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, ChangeReason::CustomerRequest);
 
     Carbon::setTestNow(Carbon::parse('2026-03-20T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'vége');
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'a vevő felmondott');
 
     expect(sweep_at('2026-03-20T01:00:00'))->toBe(0);
 
@@ -1245,4 +1246,58 @@ it('a pontosan a fordulónapon induló szünet még a lezárult hónapot fizeti'
     expect((int) DB::table('billing_documents')
         ->where('subscription_id', $this->subscription->id)
         ->sum('total_minor'))->toBe(31_000);
+});
+
+it('a sztornózott periódus újraszámlázható, a nem sztornózott nem', function () {
+    // Tulajdonosi döntés (2026-09-13): egy hibás bizonylat sztornója után a
+    // javított kiállítható ugyanarra a hónapra. Enélkül egy elrontott
+    // bizonylatú hónap véglegesen számlázhatatlan maradna — és ez az a fele a
+    // döntésnek, amit később nem lehet pótolni: amit egy egyediségi index
+    // lezárt, az lezárva marad.
+    //
+    // A javított bizonylat ÖSSZEÁLLÍTÁSA szándékos emberi művelet (M5 admin),
+    // nem a futás dolga — a futás mindig csak azt a periódust nézi, amiben az
+    // előfizetés éppen van.
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->first();
+    $this->documents->finalize($document->id);
+
+    $replacement = fn (): bool => DB::table('billing_documents')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'subscription_id' => $this->subscription->id,
+        'customer_id' => $this->customerId,
+        'status' => 'draft',
+        'currency' => 'HUF',
+        'period_start' => $document->period_start,
+        'period_end' => $document->period_end,
+        'subtotal_minor' => 31_000,
+        'total_minor' => 31_000,
+        'created_at' => Carbon::now(),
+        'updated_at' => Carbon::now(),
+    ]);
+
+    // Amíg él, a periódus foglalt.
+    DB::statement('savepoint before_duplicate');
+
+    expect($replacement)->toThrow(QueryException::class);
+
+    DB::statement('rollback to savepoint before_duplicate');
+
+    // Sztornózás után viszont a hónap újra kiszámlázható.
+    $this->documents->void($document->id, 'rossz összeggel állt ki');
+
+    $replacement();
+
+    $documents = DB::table('billing_documents')
+        ->where('subscription_id', $this->subscription->id)
+        ->orderBy('created_at')
+        ->get();
+
+    expect($documents)->toHaveCount(2)
+        ->and($documents->firstWhere('status', 'void'))->not->toBeNull()
+        ->and($documents->firstWhere('status', 'draft'))->not->toBeNull()
+        // És egy MÁSODIK élő bizonylat már nem fér el mellé.
+        ->and($replacement)->toThrow(QueryException::class);
 });

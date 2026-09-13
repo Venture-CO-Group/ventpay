@@ -21,6 +21,8 @@
 | M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ✅ mergelve |
 | M1.3 | Arányosítás és preview | `feat/m1-proration` | ✅ mergelve (12 review-kör) |
 | M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ✅ mergelve (7 review-kör) |
+| M1.5 | Tulajdonosi döntések: sztornó-újraszámlázás, indoklás-enum | `feat/m1-owner-decisions` | 🟡 folyamatban |
+| M1.6 | Szüneteltetés: a periódus órája megáll | `feat/m1-pause-clock` | ⬜ |
 
 ## M2 — Stripe (Track B)
 
@@ -110,7 +112,7 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
   de a futás sorrendjét ehhez kell igazítani.
 - **A preview idempotencia-kulcsra memoizált.** Egy újrahasznált kulcs a korábbi,
   időfüggő árat adja vissza (24 óráig). Az OpenAPI kimondja, de tisztább volna egy
-  `GET`-szerű, nem memoizált útvonal. M1.5 (SDK) előtt eldöntendő.
+  `GET`-szerű, nem memoizált útvonal. Az SDK generálása (M5) előtt eldöntendő.
 - **M1.4: a kedvezmény és az arányosítás összefésülése.** Az arányosítási sorok listaáron
   jönnek (spec 10.3: a kedvezmény külön dokumentumsor). A számlázási futásnak a periódusra
   eső kedvezménysort a váltás utáni összegekre kell számolnia, különben egy 50%-os kupon
@@ -137,7 +139,7 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
 - **Férőhely-váltás (quantity-only change) külön packet.** Ma sem a `/preview`, sem a
   `/change` nem fogadja: mindkettő ugyanazzal a szabállyal utasít el („már ezen a
   verzión van"). A valódi termékigény az, hogy a darabszám önmagában is változhasson,
-  arányosítással — ez az M1.5-be tartozik, és a `/v1`-en additív bővítés. A **határra
+  arányosítással — ez az M1.7-be tartozik, és a `/v1`-en additív bővítés. A **határra
   ütemezett** férőhely-váltás viszont már ma megengedett (teljes periódus az új
   darabszámon), mert arányosítást nem igényel.
 - **Használatalapú plan-váltás (`metered`, `package`, sávos).** Ma mindhárom végpont
@@ -199,3 +201,29 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
   `failed_count`-ra szóló riasztás — a „hangos hiba" ágak minden órában újra elbuknak, és
   ma semmi nem öregíti ki őket. (A `ventpay:prune-kernel` **ütemezve van** a
   `routes/console.php`-ban, naponta 03:20-kor — ezt korábban tévesen írtam ide.)
+
+## Tulajdonosi döntésekből következő munka (2026-09-13)
+
+**M1.5 — a két azonnali tétel:**
+
+- **Sztornózott periódus újraszámlázható.** A `billing_documents_one_per_period` egyediség
+  részleges indexszé válik: `where status <> 'void'`. Enélkül egy elrontott bizonylatú
+  hónap véglegesen számlázhatatlan marad — ami az első üzemi hibánál kiderül. A futás
+  `documentExists()` őrének is a nem sztornózott bizonylatot kell néznie.
+- **Az indoklás kódolt enum + megjegyzés.** A `/v1` `reason` mezője zárt listát vesz fel
+  (`upgrade`, `downgrade`, `quantity_change`, `customer_request`, `correction`,
+  `migration`), és mellé opcionális `note` jön, saját megőrzési szabállyal. A `/v1` befagy,
+  tehát ez most kell — a mai szabad szöveg nyolc évig őrzött, append-only táblába megy.
+
+**M1.6 — a szüneteltetés órája:**
+
+- A `paused` állapot **megállítja a periódus óráját**: a `current_period_end` a
+  szüneteltetés hosszával kitolódik a visszatéréskor. Nincs szüneteltetés-arányosítás, és
+  nem kell nyilvántartani a leszolgált intervallumokat — ez volt a döntés lényege.
+- Ehhez a `PeriodCalculator` nem elég: kell egy „mennyi ideig állt" adat. A
+  `subscription_events` tartalmazza a szünet kezdetét és végét, de a periódus
+  meghosszabbítása írás, tehát a visszatéréskor kell megtörténnie, egy tranzakcióban az
+  állapotváltással.
+- **Amíg ez nincs kész, a kód a régi szabályt követi** (a fordulónapi állapot dönt), tehát
+  a szüneteltetés élesítése ELŐTT a packetnek meg kell lennie. A HUMAN-QUEUE #18 ezt
+  kimondja.

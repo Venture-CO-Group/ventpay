@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 **kész** → M1 indul (Track A)
-**Aktuális packet:** M1.4 — Számlázási futás (`feat/m1-billing-run`)
+**Aktuális packet:** M1.5 — Tulajdonosi döntések (`feat/m1-owner-decisions`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,35 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M1.5 packet állapota — tulajdonosi döntések (2026-09-13)
+
+Ág: `feat/m1-owner-decisions`
+
+Négy kérdés eldőlt. Kettő azonnali kódmunkát jelentett, egy megerősítette a mai
+viselkedést, egy pedig külön packetet nyitott.
+
+- [x] **Sztornózott periódus újraszámlázható.** A `(subscription_id, period_start)`
+      egyediség részleges indexszé vált: `where status <> 'void'`. Egy hibás bizonylat
+      sztornója után a javított kiállítható ugyanarra a hónapra — enélkül az a hónap
+      **véglegesen** számlázhatatlan maradt volna, és ez az a fele a döntésnek, amit
+      később nem lehet pótolni
+- [x] a futás `documentExists()` őre a nem sztornózott bizonylatot nézi
+- [x] **a javított bizonylat összeállítása szándékos emberi művelet** (M5 admin), nem a
+      futásé: a futás mindig csak azt a periódust nézi, amiben az előfizetés éppen van,
+      tehát egy visszaléptetett frontiernek nem volna fogyasztója
+- [x] **Az indoklás kódolt enum + megjegyzés.** A `/v1` `reason` mezője zárt listát vesz
+      fel (`ChangeReason`), és mellé opcionális `note` jön. A megjegyzésnek saját megőrzési
+      szabálya van (`retention.change_note_days`, 2 év), és a metszés **kiüríti, az
+      eseményt meghagyva** — a kódolt indoklás az auditnyom, a megjegyzés az, amiről egy
+      törlési kérés szól
+- [x] az auditsor a **kódot** viszi, sosem a megjegyzést: az auditnaplónak nincs törlési
+      útja, a megjegyzésnek van
+- [x] **A fordulónap a próbaidő végére kerül** — a mai kódviselkedés megerősítve, változás
+      nincs (HUMAN-QUEUE #16 lezárva)
+- [ ] **Szüneteltetés: a periódus órája megáll** — külön packet (M1.6). Amíg nincs kész, a
+      kód a régi szabályt követi (a fordulónapi állapot dönt), tehát a szüneteltetés
+      élesítése előtt meg kell lennie
 
 ## M1.4 packet állapota
 

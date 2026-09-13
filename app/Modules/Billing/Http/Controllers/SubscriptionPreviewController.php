@@ -7,10 +7,12 @@ namespace App\Modules\Billing\Http\Controllers;
 use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
 use App\Modules\Billing\Domain\Proration\PeriodNotOnBoundary;
 use App\Modules\Billing\Domain\Proration\ProrationResult;
+use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use InvalidArgumentException;
 
 /**
@@ -54,7 +56,14 @@ final class SubscriptionPreviewController
 
         $validated = $request->validate([
             'plan_version_id' => ['required', 'uuid'],
-            'reason' => ['required', 'string', 'max:200'],
+            // A closed list, not free text. The reason reaches the
+            // subscription's event history, which is append-only and kept for
+            // years — and /v1 freezes, so a free-text field here is a
+            // permanent channel for personal data into a table with no
+            // deletion path. Anything in a person's own words goes in `note`,
+            // which has its own retention rule.
+            'reason' => ['required', Rule::enum(ChangeReason::class)],
+            'note' => ['sometimes', 'nullable', 'string', 'max:200'],
             // A ceiling: the quantity multiplies money, and an unbounded one
             // reaches the money arithmetic's own limit rather than a validation
             // message.
@@ -64,12 +73,13 @@ final class SubscriptionPreviewController
         $updated = $this->subscriptions->changeNow(
             $subscription,
             $validated['plan_version_id'],
-            $validated['reason'],
+            ChangeReason::from($validated['reason']),
             // Null, not one. An omitted quantity means "the seats it has",
             // the same as on /preview — filling in 1 here cancelled nine of a
             // ten-seat subscription's licences and moved the proration by the
             // difference, on a request that said nothing about seats.
             isset($validated['quantity']) ? (int) $validated['quantity'] : null,
+            $validated['note'] ?? null,
         );
 
         // Read back from the phase that was just written, not computed before

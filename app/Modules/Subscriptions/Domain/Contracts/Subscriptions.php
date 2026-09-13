@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Subscriptions\Domain\Contracts;
 
+use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\SubscriptionPhaseRef;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -187,6 +188,12 @@ interface Subscriptions
      * leaves behind.
      */
     /**
+     * The reason is a closed list, and the note is where anything in a
+     * person's own words goes. Both end up in the subscription's event
+     * history, which is append-only and kept for years: free text there is an
+     * open channel for personal data into a table with no deletion path, and
+     * the coded reason is what anybody actually asks the trail for later.
+     *
      * A null quantity means "however many seats it has now", which is the
      * only thing an omitted quantity can honestly mean. Defaulting to one
      * silently cancelled nine of a ten-seat subscription's licences and moved
@@ -196,8 +203,9 @@ interface Subscriptions
     public function changeNow(
         string $subscriptionId,
         string $planVersionId,
-        string $reason,
+        ChangeReason $reason,
         ?int $quantity = null,
+        ?string $note = null,
     ): SubscriptionRef;
 
     /**
