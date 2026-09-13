@@ -19,6 +19,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
+use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -213,8 +214,8 @@ final class DatabaseBillingRun implements BillingRun
             $subscription = $this->subscriptions->lockAndFind($subscriptionId);
 
             // The window actually served, which is the period's end unless the
-            // subscription ended sooner.
-            $servedEnd = $subscription->servedThrough();
+            // subscription ended sooner — or stopped serving sooner.
+            $servedEnd = $this->servedEndFor($subscription);
 
             if ($servedEnd->greaterThan($scheduledFor)) {
                 // It moved on between the queue and here — another run, or a
@@ -345,6 +346,35 @@ final class DatabaseBillingRun implements BillingRun
      * `incomplete_expired` is the other terminal state and served nothing: no
      * first payment ever arrived.
      */
+    /**
+     * Where the served window really ends.
+     *
+     * Normally the period's end, or the moment the subscription ended. The
+     * exception is a subscription that ended *out of a pause*: the clock
+     * stopped when it paused, and no resume is coming to finish the period, so
+     * the days before the pause are all it ever served. Billing to the
+     * cancellation would charge for the paused weeks; billing nothing — which
+     * is what happened before — handed the customer every served day free, and
+     * pausing before cancelling was a repeatable way to get a month for
+     * nothing.
+     */
+    private function servedEndFor(SubscriptionRef $subscription): Carbon
+    {
+        $servedEnd = $subscription->servedThrough();
+
+        if (! $subscription->state->isTerminal()) {
+            return $servedEnd;
+        }
+
+        if ($this->subscriptions->stateWhenEnded($subscription->id) !== SubscriptionState::Paused) {
+            return $servedEnd;
+        }
+
+        $left = $this->subscriptions->leftBillableStateAt($subscription->id);
+
+        return $left !== null && $left->lessThan($servedEnd) ? $left : $servedEnd;
+    }
+
     private function owesForServedPeriod(SubscriptionRef $subscription, Carbon $servedEnd): bool
     {
         if (! $subscription->state->isTerminal()) {
@@ -375,7 +405,24 @@ final class DatabaseBillingRun implements BillingRun
         // then invoiced for a fortnight nobody was ever going to be charged
         // for. Under-billing turned into over-billing, and that is the
         // customer's money going the wrong way.
-        return $this->subscriptions->stateWhenEnded($subscription->id)?->isBillable() ?? false;
+        $ended = $this->subscriptions->stateWhenEnded($subscription->id);
+
+        if ($ended?->isBillable() ?? false) {
+            return true;
+        }
+
+        if ($ended !== SubscriptionState::Paused) {
+            return false;
+        }
+
+        // Ended out of a pause. The days before the pause were served under a
+        // billable state and are owed for; `servedEndFor()` has already cut
+        // the window back to that moment. A subscription that paused out of
+        // its trial never left a billable state inside this period, and owes
+        // nothing.
+        $left = $this->subscriptions->leftBillableStateAt($subscription->id);
+
+        return $left !== null && $left->greaterThan($subscription->currentPeriodStart);
     }
 
     /**

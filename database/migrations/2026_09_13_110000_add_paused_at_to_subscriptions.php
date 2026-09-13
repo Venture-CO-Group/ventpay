@@ -36,18 +36,51 @@ return new class extends Migration
             $table->string('paused_from', 20)->nullable();
         });
 
-        // A subscription is paused if and only if it knows when. The two
-        // coming apart is how a resume silently extends a period by nothing,
-        // or by everything.
+        // Expand → backfill → constraint, and the backfill runs even though
+        // no `paused` row can exist yet on any deployment we know of: a
+        // migration that assumes the table is empty is a migration that fails
+        // on the one database that matters. `updated_at` is when the pause was
+        // written, and `active` is where a pause taken before this column
+        // existed came from — there was no other route into `paused`.
+        DB::table('subscriptions')
+            ->where('state', 'paused')
+            ->whereNull('paused_at')
+            ->update(['paused_at' => DB::raw('updated_at'), 'paused_from' => 'active']);
+
+        // A subscription is paused if and only if it knows when, and where
+        // from. The two coming apart is how a resume silently extends a period
+        // by nothing, or by everything.
+        //
+        // NOT VALID, then VALIDATE: adding a validating CHECK takes ACCESS
+        // EXCLUSIVE for a full table scan, and `subscriptions` is the table
+        // every request touches. VALIDATE takes only SHARE UPDATE EXCLUSIVE
+        // and lets reads and writes through while it runs.
         DB::statement(
             "alter table subscriptions add constraint subscriptions_paused_consistently
              check ((state = 'paused') = (paused_at is not null)
-                and (state = 'paused') = (paused_from is not null))"
+                and (state = 'paused') = (paused_from is not null)) not valid"
         );
+
+        DB::statement('alter table subscriptions validate constraint subscriptions_paused_consistently');
+
+        // The states a pause can be taken from, which is the state machine's
+        // own list — a contract test holds the two together. A typo puts a
+        // subscription in a state it can never leave: every route back out
+        // compares against `paused_from`, and a value that matches nothing
+        // matches nothing for ever.
+        $states = ['trialing', 'active'];
+
+        DB::statement(
+            "alter table subscriptions add constraint subscriptions_paused_from_known
+             check (paused_from is null or paused_from in ('".implode("', '", $states)."')) not valid"
+        );
+
+        DB::statement('alter table subscriptions validate constraint subscriptions_paused_from_known');
     }
 
     public function down(): void
     {
+        DB::statement('alter table subscriptions drop constraint if exists subscriptions_paused_from_known');
         DB::statement('alter table subscriptions drop constraint if exists subscriptions_paused_consistently');
 
         Schema::table('subscriptions', function (Blueprint $table): void {

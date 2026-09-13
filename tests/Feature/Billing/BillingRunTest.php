@@ -919,7 +919,11 @@ it('a leszolgált ablak állapota dönt, nem a mai — állapotonként, összegg
 })->with([
     // Kilenc nap szolgálat harmincegyből: 31 000 × 9/31 = 9 000.
     'aktívan szolgált, majd lemondott' => [[], 1, 9_000],
-    'szüneteltetve mondott le — nem szolgáltunk' => [[SubscriptionState::Paused], 0, 0],
+    // A megállított óra nem tünteti el a már leszolgált napokat: aki
+    // szüneteltet, majd lemond, ugyanazt a kilenc napot fizeti, mint aki
+    // egyenesen lemond. Enélkül „szüneteltetek, aztán lemondok" havonta
+    // ismételhető ingyen hónap volt.
+    'szüneteltetve mondott le — a szünet ELŐTTI napokat fizeti' => [[SubscriptionState::Paused], 1, 9_000],
     'unpaid alatt mondott le — a leírás felé megy' => [
         [SubscriptionState::PastDue, SubscriptionState::Unpaid], 0, 0,
     ],

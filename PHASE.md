@@ -36,9 +36,23 @@ megállítja a periódus óráját.**
       kényszer ezt a sort vissza is utasítja
 - [x] a lemondás az egyetlen kivétel, és minden szünetből kivezető út törli a
       `paused_at`/`paused_from` oszlopot ugyanabban az írásban
-- [x] **HUMAN-QUEUE #17 és #18 lezárva**: megállt órával a periódus nem járhat le
-      szünet közben, tehát félig leszolgált, arányosítandó hónap nem keletkezik
-- [x] a három őrre ültetett hiba mindhárom esetben elbukó tesztet ad
+- [x] a **horgony** a véggel együtt mozdul — enélkül a következő fordulónap
+      teljes áras rövid hónapként visszavette volna a szünetet, és a packet
+      ígérete pontosan egy periódusig élt volna
+- [x] a szünet hossza a **ténylegesen eltelt idő** egész napokra lefelé kerekítve,
+      nem az átlépett naptári napok: két perc éjfél körül egy egész napot ért,
+      és semmi nem korlátozza, milyen gyakran lehet szüneteltetni
+- [x] a **lejárt, de még fel nem seperT próbaidő** szüneteltetése előbb lezárja a
+      próbaidőt — enélkül a visszatérés fél év szünetet számlázott vissza
+- [x] a szünet alatt **nem jár le a periódusvégi lemondás**, és **nem válik
+      esedékessé az ütemezett váltás**; a váltás a szünettel együtt tolódik
+- [x] a **szünetből lemondó** vevő a szünet előtti leszolgált napjait kifizeti
+- [x] a döntést hordozó periódusoszlopok a feltételes UPDATE WHERE-ébe kerültek
+- [x] **HUMAN-QUEUE #17 és #18 lezárva**
+- [x] migráció: backfill → `NOT VALID` → `VALIDATE`, plusz `paused_from` szótár,
+      amit szerződéses teszt köt az állapotgéphez
+- [x] a biztonsági review hat blokkolót és öt should-ot talált; mind javítva,
+      mindegyikhez elbukó teszt
 
 ## M1.5 packet állapota — tulajdonosi döntések (2026-09-13)
 
