@@ -23,6 +23,13 @@ final readonly class SubscriptionRef
         public string $billingInterval,
         public int $intervalCount,
         public Carbon $anchorAt,
+        /**
+         * Where the period that just closed began, or null in the first one.
+         *
+         * Stored rather than derived from the anchor: derivation is only right
+         * while every period is the same length, and a pause makes one longer.
+         */
+        public ?Carbon $previousPeriodStart,
         public Carbon $currentPeriodStart,
         public Carbon $currentPeriodEnd,
         public ?Carbon $trialEnd = null,

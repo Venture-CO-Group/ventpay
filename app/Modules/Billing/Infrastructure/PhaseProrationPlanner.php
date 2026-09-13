@@ -18,7 +18,6 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\ForbiddenTransition;
 use App\Modules\Subscriptions\Domain\Period;
-use App\Modules\Subscriptions\Domain\PeriodCalculator;
 use App\Modules\Subscriptions\Domain\PeriodNotCurrent;
 use App\Modules\Subscriptions\Domain\SubscriptionPaused;
 use App\Modules\Subscriptions\Domain\SubscriptionPhaseRef;
@@ -49,7 +48,6 @@ final class PhaseProrationPlanner implements ProrationPlanner
         private readonly Currencies $currencies,
         private readonly Tenants $tenants,
         private readonly ProrationCalculator $calculator,
-        private readonly PeriodCalculator $periods,
         private readonly Coupons $coupons,
     ) {}
 
@@ -205,29 +203,38 @@ final class PhaseProrationPlanner implements ProrationPlanner
             ? $subscription->currentPeriodStart
             : $phases[count($phases) - 1]->startedAt;
 
-        if (! $at->lessThan($subscription->currentPeriodStart)
-            || ! $this->subscriptions->existedAt(
-                $subscriptionId,
-                $this->closingPeriod($subscription)->start,
-            )) {
+        $closing = $this->closingPeriod($subscription);
+
+        if (! $at->lessThan($subscription->currentPeriodStart) || $closing === null) {
             return $this->forRecordedChange($subscriptionId);
         }
 
         // The subscription rolled forward between the change and this read.
         // The change is in the period that just closed, which is the one the
         // billing run will invoice it on.
-        return $this->forRecordedChange($subscriptionId, $this->closingPeriod($subscription));
+        return $this->forRecordedChange($subscriptionId, $closing);
     }
 
-    private function closingPeriod(SubscriptionRef $subscription): Period
+    /**
+     * The window that closed when the subscription last rolled, or null.
+     *
+     * Read, not derived. Walking one interval back from the anchor is right
+     * only while every period is the same length: a pause stretches one and a
+     * trial's end re-anchors onto its own end, and after either the derived
+     * window is one the subscription never had. Measured before this was
+     * stored: a real 61-day window came back as 30 days, and the same recorded
+     * change read as 11 366 HUF where the document carried 5 590.
+     *
+     * Null in the first period — there is nothing behind it — where the
+     * derived version invented a window from before the subscription existed.
+     */
+    private function closingPeriod(SubscriptionRef $subscription): ?Period
     {
-        return $this->periods->preceding(
-            $this->currentPeriod($subscription),
-            $subscription->anchorAt,
-            $subscription->billingInterval,
-            $subscription->intervalCount,
-            $this->tenants->timezone(),
-        );
+        if ($subscription->previousPeriodStart === null) {
+            return null;
+        }
+
+        return new Period($subscription->previousPeriodStart, $subscription->currentPeriodStart);
     }
 
     private function assertProratable(PriceRef $price): void
@@ -259,21 +266,14 @@ final class PhaseProrationPlanner implements ProrationPlanner
             return;
         }
 
-        // Derived, not merely "ends where the current one starts": a window
-        // stretched back a year ends there too, and came back priced at a
-        // tenth of the right amount with nothing marking it as fiction.
+        // The recorded window, not merely "ends where the current one starts":
+        // a window stretched back a year ends there too, and came back priced
+        // at a tenth of the right amount with nothing marking it as fiction.
         $closing = $this->closingPeriod($subscription);
 
-        if ($period->start->equalTo($closing->start) && $period->end->equalTo($closing->end)) {
-            if (! $this->subscriptions->existedAt($subscription->id, $period->start)) {
-                // Derived from the anchor, and the anchor moves: a trial that
-                // ends re-anchors onto its own end, so the period "before" the
-                // first paid one is a fortnight the subscription did not live
-                // through. Answering about it is answering about nothing, and
-                // the billing run would be handed that window.
-                throw new PeriodNotOnBoundary($subscription->id, $period);
-            }
-
+        if ($closing !== null
+            && $period->start->equalTo($closing->start)
+            && $period->end->equalTo($closing->end)) {
             return;
         }
 
