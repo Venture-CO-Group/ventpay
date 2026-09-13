@@ -72,7 +72,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '409':
-          description: A váltás nem a jelenlegi periódusba esik
+          description: >
+            A váltás nem a jelenlegi periódusba esik (`period-not-current`),
+            vagy az előfizetés szünetel (`subscription-paused`). A `/change`
+            ugyanerre a két helyzetre ugyanezt válaszolja: a preview soha nem
+            ad árat olyan váltásra, amit a `/change` elutasítana.
           content:
             application/problem+json:
               schema:

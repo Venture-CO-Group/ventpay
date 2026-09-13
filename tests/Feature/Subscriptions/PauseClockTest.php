@@ -1024,13 +1024,24 @@ it('szünet alatt nem lehet csomagot váltani — sem élesben, sem previewben',
     expect(fn () => app(ProrationPlanner::class)->preview($this->subscription->id, $version->id))
         ->toThrow(SubscriptionPaused::class);
 
-    // Az elutasítás előtt semmit nem írt: nincs új fázis, nincs esemény.
-    expect(DB::table('subscription_phases')->where('subscription_id', $this->subscription->id)->count())
-        ->toBe(1);
+    // Az elutasítás előtt semmit nem írt — és ezt mindhárom nyomon mérjük,
+    // nem csak a fázisokon.
+    $events = DB::table('subscription_events')->where('subscription_id', $this->subscription->id)->count();
+    $outbox = DB::table('outbox_events')->count();
 
-    // Visszatérés után viszont megy, arányosítással.
+    expect(DB::table('subscription_phases')->where('subscription_id', $this->subscription->id)->count())
+        ->toBe(1)
+        ->and(DB::table('audit_logs')->where('action', 'subscription.changed')->count())->toBe(0);
+
+    // A visszatérés eseménye az egyetlen, ami ezután születik.
     Carbon::setTestNow(Carbon::parse('2026-03-10T12:00:00', 'Europe/Budapest'));
     $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'vissza');
+
+    // A visszatérés egy eseményt és egy outbox sort tett hozzá, az elutasított
+    // váltás nullát.
+    expect(DB::table('subscription_events')->where('subscription_id', $this->subscription->id)->count())
+        ->toBe($events + 1)
+        ->and(DB::table('outbox_events')->count())->toBe($outbox + 1);
 
     $this->subscriptions->changeNow($this->subscription->id, $version->id, ChangeReason::Upgrade);
 
@@ -1041,4 +1052,57 @@ it('szünet alatt nem lehet csomagot váltani — sem élesben, sem previewben',
     expect((int) DB::table('billing_documents')
         ->where('subscription_id', $this->subscription->id)
         ->sum('total_minor'))->toBe(53_000);
+});
+
+it('a kiválasztás és az alkalmazás közé csúszó szünet nem ír fázist a szünet alá', function () {
+    // A seprés SELECT-je kizárja a szünetelőt, a tranzakció viszont csak a
+    // végállapotot mondta újra. A közben érkező szünet így átcsúszott: a
+    // fázistörténet azt állította, hogy a vevő a szünet alatt már az új
+    // terven volt. A pénz ma nem mozdul tőle — az elment határ úgyis a
+    // periódus elejére kerül —, de a rekord hamis, és a rekordból dolgozik
+    // minden későbbi arányosítás.
+    $catalogue = app(Catalogue::class);
+    $plan = $catalogue->createPlan('ventstudio', 'enterprise', 'Enterprise');
+    $version = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice(
+        $version->id, new Currency('HUF', 0), 'month', PricingModel::Flat, Money::of(62_000, new Currency('HUF', 0))
+    );
+    $catalogue->publish($version->id);
+
+    $this->subscriptions->scheduleChange($this->subscription->id, $version->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
+
+    $raced = false;
+
+    DB::beforeExecuting(function (string $query) use (&$raced): void {
+        if ($raced || ! str_contains($query, 'for update')) {
+            return;
+        }
+
+        $raced = true;
+
+        DB::table('subscriptions')->where('id', $this->subscription->id)->update([
+            'state' => 'paused',
+            'paused_at' => Carbon::now(),
+            'paused_from' => 'active',
+        ]);
+    });
+
+    // Nem hiba: a seprés nem alkalmazza, és nem is bukik el rajta.
+    expect($this->subscriptions->applyDueSchedules())->toBe(0)
+        ->and($raced)->toBeTrue();
+
+    // Az ütemezés él tovább — nem „applied", és nem is visszavont.
+    /** @var object{applied_at: ?string, revoked_at: ?string} $schedule */
+    $schedule = DB::table('subscription_schedules')
+        ->where('subscription_id', $this->subscription->id)
+        ->first();
+
+    expect($schedule->applied_at)->toBeNull()
+        ->and($schedule->revoked_at)->toBeNull();
+
+    // És a szünet alá nem nyílt fázis.
+    expect(DB::table('subscription_phases')->where('subscription_id', $this->subscription->id)->count())
+        ->toBe(1);
 });

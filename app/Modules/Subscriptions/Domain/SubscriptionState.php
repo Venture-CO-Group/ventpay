@@ -92,7 +92,12 @@ enum SubscriptionState: string
             // Dunning is exhausted and the document is on its way to being
             // written off. Crediting against it credits twice.
             self::Unpaid => false,
-            // Paused exists precisely so that nothing is billed.
+            // Not because a paused period goes unbilled — since the clock
+            // stops (M1.6) it is billed in full, just later. Because no phase
+            // can open under a pause at all: changeNow() and preview() both
+            // refuse one, so there is never a paused phase for proration to
+            // measure. If HUMAN-QUEUE #19 ever allows a change while paused,
+            // this answer has to be revisited with it.
             self::Paused => false,
             // Never invoiced again, so nothing recorded here can reach a
             // document.

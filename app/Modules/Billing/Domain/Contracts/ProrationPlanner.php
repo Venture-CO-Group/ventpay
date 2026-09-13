@@ -19,6 +19,10 @@ interface ProrationPlanner
 {
     /**
      * What changing to this plan version right now would cost.
+     *
+     * Refuses a paused subscription (`SubscriptionPaused`), the same way
+     * changeNow() does — a preview that prices a change the writer would
+     * reject is the one a customer acts on.
      */
     public function preview(string $subscriptionId, string $planVersionId, ?int $quantity = null): ProrationResult;
 

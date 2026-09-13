@@ -67,8 +67,18 @@ megállítja a periódus óráját.**
       mondhatja annak, amit a bizonylat visz). Nem M1.6-regresszió — a
       próbaidő-újrahorgonyzás ugyanezt termeli az M1.3 óta —, és a javítás a
       lezárult ablak tárolása: **M1.7**
-- [x] a biztonsági review három körben tizenkét blokkolót és tizenöt should-ot talált;
-      mind javítva, mindegyikhez elbukó teszt, mindegyikre ültetett hiba
+- [x] **szünet alatt nincs csomagváltás** — a `changeNow()` és a `/preview` is
+      409-et ad (`subscription-paused`), minden írás előtt. Az indoklás: az álló
+      óra mellett a szünetet tartalmazó periódus KI LESZ számlázva, a szünet
+      alatt nyitott fázis viszont nem arányosít, tehát a különbözetet soha
+      senki nem árazta be (felfokozásnál 22 000 Ft a tenanton, lefokozásnál
+      15 613 Ft a vevőn, véglegesített bizonylaton). Hogy egyáltalán lehessen-e:
+      **HUMAN-QUEUE #19**
+- [x] a biztonsági review **hat körben tizennégy blokkolót** és húsz should-ot
+      talált; mind javítva, mindegyikhez elbukó teszt, mindegyikre ültetett hiba
+- [x] **HUMAN-QUEUE #20**: a rövidített ablakon több fázist tartalmazó számlázás
+      hangos hibája — nulla bizonylat a leszolgált napokra, és óránként új
+      futáselem egy távozott vevő azonosítójával
 
 ## M1.5 packet állapota — tulajdonosi döntések (2026-09-13)
 

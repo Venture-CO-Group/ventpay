@@ -542,3 +542,31 @@ it('a megjegyzés nem szökik meg az outboxra és nem másolódik a megőrzés n
     expect(DB::table('subscription_events')->where('note', 'Kovács Anna telefonon kérte')->count())
         ->toBe(1);
 });
+
+it('szünetelő előfizetésre mindkét végpont 409-et ad, ugyanazzal a problématípussal', function () {
+    // A vevő ezt itt látja, és csak itt. Két különböző válasz ugyanarra a
+    // helyzetre — a preview árat mond, a /change elutasít — az az alakzat,
+    // amiből ennek a packetnek a hibái sorra kikerültek.
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Paused, 'szünet');
+
+    $headers = [
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ];
+
+    test()->withHeaders($headers)
+        ->postJson("/v1/subscriptions/{$this->subscription->id}/preview", [
+            'plan_version_id' => $this->business,
+        ])
+        ->assertStatus(409)
+        ->assertHeader('Content-Type', 'application/problem+json')
+        ->assertJsonPath('type', 'https://ventpay.app/problems/subscription-paused');
+
+    test()->withHeaders($headers)
+        ->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
+            'plan_version_id' => $this->business,
+            'reason' => 'upgrade',
+        ])
+        ->assertStatus(409)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/subscription-paused');
+});

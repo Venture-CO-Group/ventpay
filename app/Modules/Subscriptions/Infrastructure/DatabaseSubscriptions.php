@@ -1982,6 +1982,26 @@ final class DatabaseSubscriptions implements Subscriptions
             $subscriptionId = (string) $schedule->subscription_id;
             $subscription = $this->row($subscriptionId);
 
+            if ((string) $subscription->state === SubscriptionState::Paused->value) {
+                // Paused between the sweep's select and this transaction. The
+                // select excluded paused rows, so this condition was part of
+                // choosing the work and has to be restated where the work is
+                // done — the same rule every other write in this class follows.
+                //
+                // The claim is released rather than revoked, and no exception
+                // is raised: recordScheduleFailure() gives up on a schedule
+                // after enough attempts and revokes it, so throwing here would
+                // quietly delete the customer's change after a few sweeps. It
+                // comes back on its own once the subscription resumes, moved
+                // to the boundary the pause put it on.
+                $this->table('subscription_schedules')->where('id', (string) $schedule->id)->update([
+                    'applied_at' => null,
+                    'updated_at' => $now,
+                ]);
+
+                return false;
+            }
+
             if ($this->toRef($subscription)->state->isTerminal()) {
                 // The subscription ended before its change came due — the
                 // sweep cancels both in the same hour. Applying it would open
