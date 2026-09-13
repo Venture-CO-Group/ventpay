@@ -15,6 +15,7 @@ use App\Modules\Payments\Domain\Gateway\RefundResult;
 use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
+use App\Modules\Platform\Domain\Money\Money;
 
 /**
  * Specifikáció 12.1. Everything a provider can do, in the core's own words.
@@ -58,11 +59,15 @@ interface PaymentGateway
      * provider's idempotency key is alive, and becomes a second refund the
      * moment it expires.
      *
-     * `$ourReference` is the id we sent as metadata when the refund was made.
-     * Null means the provider has no refund carrying it; anything else is what
-     * actually happened.
+     * `$ourReference` is the id we sent as metadata when the refund was made,
+     * and `$expected` is what we asked for — the adapter is the only layer
+     * that sees the question and the answer together, and a read that skips
+     * that check is a weaker proof than the write beside it.
+     *
+     * Null means no evidence: the provider has no refund carrying our id, or
+     * the one it has cannot be read. Never a guess.
      */
-    public function findRefund(string $paymentReference, string $ourReference): ?RefundResult;
+    public function findRefund(string $paymentReference, string $ourReference, Money $expected): ?RefundResult;
 
     public function detachPaymentMethod(string $token): void;
 

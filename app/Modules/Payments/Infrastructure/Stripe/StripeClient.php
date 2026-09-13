@@ -143,6 +143,12 @@ final class StripeClient
      */
     public function get(string $path, array $query): array
     {
+        // The same gate as a write. A read does not move money, but "we do not
+        // call a provider account nobody wrote down" stops being a rule the
+        // moment there is a second way out of the building — and the next
+        // caller inherits the hole, not the rule.
+        $this->accounts->assertUsable('stripe', $this->mode() === 'live');
+
         try {
             $response = $this->http
                 ->withToken($this->secret())
@@ -156,7 +162,12 @@ final class StripeClient
                 return $body;
             }
 
-            return $this->unreadable(transient: ! $response->clientError());
+            return $this->unreadable(
+                // The same reading as the write path: a 408 is a timeout and a
+                // 429 is throttling, neither of which a different request
+                // would avoid.
+                transient: ! $response->clientError() || in_array($response->status(), [408, 429], true),
+            );
         } catch (ConnectionException) {
             return $this->unreadable(transient: true);
         }

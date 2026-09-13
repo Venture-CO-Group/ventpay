@@ -269,7 +269,14 @@ lezárult ablak **tárolása**: oszlop a `subscriptions`-ön, írás az
 `advancePeriod()`-ban, mező a `SubscriptionRef`-en, és a planner onnan olvas —
 Subscriptions-séma, kontraktus-DTO és Billing egyszerre.
 
-## M2.3-ba átvitt kötelezettség (az M2.2-ből)
+## M2.3-ba átvitt kötelezettségek (az M2.2-ből)
+
+**A `processing` állapotban maradt visszatérítés ma soha nem rendeződik.** A
+szolgáltató `pending` választ adhat egy visszatérítésre; a sor ilyenkor
+`processing` marad, és a `refund()` az „ismert állapot" ágon korán visszatér.
+Webhook nincs, tehát semmi nem viszi tovább. Az M2.3 webhook-feldolgozójának ezt
+is fel kell oldania (`charge.refund.updated`), ugyanúgy, ahogy a bizonytalan
+kimenetelű terhelést és visszatérítést.
 
 **A payments Horizon-sor.** A fázisterv az M2.2-höz írja, de ott nincs mire
 kösse magát: a fizetési hívások szinkronok, job nincs. A sor az M2.3-mal jön,

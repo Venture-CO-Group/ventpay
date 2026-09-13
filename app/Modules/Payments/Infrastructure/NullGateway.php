@@ -18,6 +18,7 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Money;
 use InvalidArgumentException;
 use JsonException;
 
@@ -84,7 +85,7 @@ final class NullGateway implements PaymentGateway
         return new CancelResult($reference, PaymentIntentStatus::Canceled);
     }
 
-    public function findRefund(string $paymentReference, string $ourReference): ?RefundResult
+    public function findRefund(string $paymentReference, string $ourReference, Money $expected): ?RefundResult
     {
         // Nothing is stored, so there is nothing to find. Null means "the
         // provider has no such refund", which is true here and is what the

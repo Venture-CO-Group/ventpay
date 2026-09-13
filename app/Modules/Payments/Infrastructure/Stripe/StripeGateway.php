@@ -19,7 +19,6 @@ use App\Modules\Payments\Domain\Gateway\RefundResult;
 use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
-use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
@@ -43,7 +42,6 @@ final class StripeGateway implements PaymentGateway
         private readonly StripeAmountMapper $amounts,
         private readonly StripeErrorMapper $errors,
         private readonly StripeWebhookVerifier $webhooks,
-        private readonly Currencies $currencies,
     ) {}
 
     public function capabilities(): GatewayCapabilities
@@ -213,7 +211,7 @@ final class StripeGateway implements PaymentGateway
         return $reference;
     }
 
-    public function findRefund(string $paymentReference, string $ourReference): ?RefundResult
+    public function findRefund(string $paymentReference, string $ourReference, Money $expected): ?RefundResult
     {
         // A read, not another write. The refund we are asking about may have
         // no provider reference — a timeout leaves us only our own id, which
@@ -246,16 +244,52 @@ final class StripeGateway implements PaymentGateway
             $amount = $refund['amount'] ?? null;
             $currency = $refund['currency'] ?? null;
 
-            return new RefundResult(
+            if (! is_int($amount) || ! is_string($currency)) {
+                // A label without a figure is not evidence. Inventing one here
+                // would record as settled a number nobody sent.
+                return null;
+            }
+
+            // Held to what we asked for, exactly as the write path is. This is
+            // the only layer that sees the question and the answer together,
+            // and a read that skips the check is the weaker proof of the two —
+            // in the one place we reach for after losing the truth.
+            $settled = $this->amounts->fromStripe($amount, $currency);
+
+            if ($settled->amountMinor !== $expected->amountMinor
+                || $settled->currency->code !== $expected->currency->code) {
+                throw GatewayContradiction::amount($expected, $settled);
+            }
+
+            $status = $this->knownRefundStatus($refund);
+
+            // A status we do not map is not evidence either: acting on a guess
+            // here books money against a state we have never seen.
+            return $status === null ? null : new RefundResult(
                 reference: is_string($refund['id'] ?? null) ? $refund['id'] : '',
-                amount: is_int($amount) && is_string($currency)
-                    ? $this->amounts->fromStripe($amount, $currency)
-                    : Money::of(1, $this->currencies->get('HUF')),
-                status: $this->refundStatus($refund),
+                amount: $settled,
+                status: $status,
             );
         }
 
+        // Not found on this page. `has_more` means there are older refunds we
+        // did not look at — a payment with more than a hundred partial refunds
+        // is not a thing today, and when it is, this is where paging goes.
         return null;
+    }
+
+    /**
+     * A refund status we have a meaning for, or null.
+     *
+     * @param  array<string, mixed>  $refund
+     */
+    private function knownRefundStatus(array $refund): ?PaymentIntentStatus
+    {
+        try {
+            return $this->refundStatus($refund);
+        } catch (InvalidArgumentException) {
+            return null;
+        }
     }
 
     public function detachPaymentMethod(string $token): void

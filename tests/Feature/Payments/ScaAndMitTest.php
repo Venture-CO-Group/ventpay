@@ -7,7 +7,9 @@ use App\Modules\Billing\Domain\Contracts\BillingRun;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Payment\ConcurrentPaymentChange;
 use App\Modules\Payments\Domain\Payment\ForbiddenPaymentTransition;
@@ -619,4 +621,129 @@ it('a lemondás közben elmozduló fizetést nem írja felül', function () {
         // A bizonylat NEM lett kifizetett egy bukott fizetés mellett.
         ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('open')
         ->and(DB::table('outbox_events')->where('name', 'payment.succeeded')->count())->toBe(0);
+});
+
+it('a visszakérdezés ELLENŐRZI az összeget — egy címke nem bizonyíték', function () {
+    // Az írási út kötelezően a kérdéshez méri a választ (`settledAmount`), és
+    // ki is mondja, miért: ez az egyetlen réteg, ami a kettőt egyszerre látja.
+    // Az olvasási út ugyanerre a pénzre gyengébb mércét használt — pont abban
+    // az ágban, amit az elveszett igazság után való döntésre írtunk.
+    Http::fake(function ($request) {
+        if (str_contains($request->url(), '/payment_intents')) {
+            return Http::response(stripe_body('payment_intent_succeeded'), 200);
+        }
+
+        if ($request->method() === 'POST') {
+            return Http::response(['error' => ['type' => 'api_error']], 500);
+        }
+
+        $key = (string) DB::table('refunds')->value('idempotency_key');
+
+        // A MI címkénket viseli, de a szolgáltató szerint 1 Ft ment vissza.
+        return Http::response(['object' => 'list', 'data' => [[
+            'id' => 're_x', 'object' => 'refund', 'status' => 'succeeded',
+            'amount' => 100, 'currency' => 'huf',
+            'metadata' => ['ventpay_refund_id' => $key],
+        ]]], 200);
+    });
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $huf = new Currency('HUF', 0);
+
+    $this->payments->refund(
+        $payment->id, Money::of(10_000, $huf), 'duplicate', 'ticket-1'
+    );
+
+    expect(fn () => $this->payments->refund(
+        $payment->id, Money::of(10_000, $huf), 'duplicate', 'ticket-1'
+    ))->toThrow(GatewayContradiction::class);
+
+    // És nem írtunk be rendezettként egy összeget, amit senki nem küldött.
+    expect(DB::table('refunds')->where('state', 'succeeded')->count())->toBe(0);
+});
+
+it('idegen visszatérítést nem tulajdonítunk el', function () {
+    // Ugyanannak a fizetésnek lehet más úton keletkezett visszatérítése — egy
+    // admin a szolgáltató felületéről, vagy egy korábbi rendszer. A címke az,
+    // ami a miénket megkülönbözteti; enélkül a másét könyvelnénk el.
+    Http::fake(function ($request) {
+        if (str_contains($request->url(), '/payment_intents')) {
+            return Http::response(stripe_body('payment_intent_succeeded'), 200);
+        }
+
+        if ($request->method() === 'POST') {
+            return Http::response(['error' => ['type' => 'api_error']], 500);
+        }
+
+        return Http::response(['object' => 'list', 'data' => [
+            ['id' => 're_masik', 'object' => 'refund', 'status' => 'succeeded',
+                'amount' => 1_000_000, 'currency' => 'huf', 'metadata' => ['ventpay_refund_id' => 'valaki_mase']],
+            ['id' => 're_cimke_nelkul', 'object' => 'refund', 'status' => 'succeeded',
+                'amount' => 1_000_000, 'currency' => 'huf'],
+        ]], 200);
+    });
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $huf = new Currency('HUF', 0);
+
+    $this->payments->refund(
+        $payment->id, Money::of(10_000, $huf), 'duplicate', 'ticket-1'
+    );
+
+    $still = $this->payments->refund(
+        $payment->id, Money::of(10_000, $huf), 'duplicate', 'ticket-1'
+    );
+
+    // Bizonyíték nélkül marad bizonytalan — a plafon zárva.
+    expect($still->state)->toBe(PaymentState::Unknown);
+});
+
+it('a bizonytalanság feloldása a bukás irányában is hallható', function () {
+    // Némán `failed`-re állítva a korábban felharsant riadó soha nem záródik:
+    // az operátor nyitott kérdést lát egy rég eldőlt visszatérítésen.
+    Http::fake(function ($request) {
+        if (str_contains($request->url(), '/payment_intents')) {
+            return Http::response(stripe_body('payment_intent_succeeded'), 200);
+        }
+
+        if ($request->method() === 'POST') {
+            return Http::response(['error' => ['type' => 'api_error']], 500);
+        }
+
+        $key = (string) DB::table('refunds')->value('idempotency_key');
+
+        return Http::response(['object' => 'list', 'data' => [[
+            'id' => 're_x', 'object' => 'refund', 'status' => 'failed',
+            'amount' => 1_000_000, 'currency' => 'huf',
+            'metadata' => ['ventpay_refund_id' => $key],
+        ]]], 200);
+    });
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $huf = new Currency('HUF', 0);
+
+    $this->payments->refund(
+        $payment->id, Money::of(10_000, $huf), 'duplicate', 'ticket-1'
+    );
+
+    $resolved = $this->payments->refund(
+        $payment->id, Money::of(10_000, $huf), 'duplicate', 'ticket-1'
+    );
+
+    expect($resolved->state)->toBe(PaymentState::Failed)
+        ->and(DB::table('outbox_events')->where('name', 'payment.refund_failed')->count())->toBe(1);
+});
+
+it('a fiók-ellenőrzés az OLVASÁSRA is vonatkozik', function () {
+    // Két kimenő út van, és a „nem hívunk olyan fiókot, amit senki nem írt
+    // le" szabály attól szabály, hogy mindkettőre áll.
+    DB::table('gateway_accounts')->update(['livemode' => true]);
+
+    Http::fake(['api.stripe.com/*' => Http::response(['object' => 'list', 'data' => []])]);
+
+    expect(fn () => app(PaymentGateway::class)->findRefund(
+        'pi_probe', 'akarmi', Money::of(1, new Currency('HUF', 0))
+    ))->toThrow(RuntimeException::class);
+
+    Http::assertNothingSent();
 });
