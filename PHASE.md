@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 **kész** → M1 indul (Track A)
-**Aktuális packet:** M1.5 — Tulajdonosi döntések (`feat/m1-owner-decisions`)
+**Aktuális packet:** M1.6 — Szünet-óra (`feat/m1-pause-clock`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,28 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M1.6 packet állapota — szünet-óra (2026-09-13)
+
+Ág: `feat/m1-pause-clock`. A tulajdonosi döntés kódba ültetve: **a szüneteltetés
+megállítja a periódus óráját.**
+
+- [x] `subscriptions.paused_at` + `paused_from`, CHECK-kel a státuszhoz kötve
+- [x] `periodAfterPause()`: a fordulónap a szünet naptári napjaival tolódik a
+      tenant zónájában — nem eltelt másodpercekkel, mert az óraátállítás átvinné
+      a fordulónap óráját
+- [x] **a próbaidő órája is megáll** — enélkül a szünet elégetné azokat az
+      ingyenes napokat, amiket a vevő soha nem használt fel, ami pontosan az a
+      méltánytalanság, amit a döntés a fizetős periódusból kivett
+- [x] a szünetből **oda térünk vissza, ahonnan indultunk**: a próbaidős előfizetés
+      próbaidőbe, nem aktívba. Az „aktív" azt állítaná, hogy elindult egy fizetős
+      periódus, miközben még ingyenes napokkal tartozunk — és a billable-period
+      kényszer ezt a sort vissza is utasítja
+- [x] a lemondás az egyetlen kivétel, és minden szünetből kivezető út törli a
+      `paused_at`/`paused_from` oszlopot ugyanabban az írásban
+- [x] **HUMAN-QUEUE #17 és #18 lezárva**: megállt órával a periódus nem járhat le
+      szünet közben, tehát félig leszolgált, arányosítandó hónap nem keletkezik
+- [x] a három őrre ültetett hiba mindhárom esetben elbukó tesztet ad
 
 ## M1.5 packet állapota — tulajdonosi döntések (2026-09-13)
 

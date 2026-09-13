@@ -31,6 +31,11 @@ function allowed_transitions(): array
         [SubscriptionState::Unpaid, SubscriptionState::Active],
         [SubscriptionState::Unpaid, SubscriptionState::Canceled],
         [SubscriptionState::Paused, SubscriptionState::Active],
+        // A szünet oda enged vissza, ahonnan indult: egy próbaidő alatt
+        // szüneteltetett előfizetés próbaidős marad, a hátralévő ingyenes
+        // napjaival együtt. Melyik ág érvényes, azt a `paused_from` dönti el,
+        // nem a hívó — ezt a DatabaseSubscriptions őrzi.
+        [SubscriptionState::Paused, SubscriptionState::Trialing],
         [SubscriptionState::Paused, SubscriptionState::Canceled],
     ];
 }
