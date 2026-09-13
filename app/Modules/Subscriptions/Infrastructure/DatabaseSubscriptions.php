@@ -412,7 +412,6 @@ final class DatabaseSubscriptions implements Subscriptions
         string $subscriptionId,
         int $days,
         Carbon $periodStart,
-        Carbon $boundary,
         AuditActor $actor,
     ): void {
         $zone = $this->timezone();
@@ -426,21 +425,31 @@ final class DatabaseSubscriptions implements Subscriptions
         foreach ($pending as $schedule) {
             $was = Carbon::parse((string) $schedule->effective_at);
 
-            if (! $was->greaterThan($periodStart)) {
+            $boundaryPassed = ! $was->greaterThan($periodStart);
+
+            if ($boundaryPassed) {
                 // The boundary it was made against has already gone: a pause
                 // taken after the renewal lets the run bill and roll the
                 // period underneath a schedule the sweep is holding back.
-                // Shifting *that* by the days away lands it in the middle of
-                // the fresh period — a mid-cycle change with two proration
-                // lines, at a moment nobody agreed to, and the paused days
-                // priced at the old plan. The customer asked for "at
-                // renewal"; the next renewal is where it goes.
-                $now = $boundary->copy()->utc();
-            } else {
+                //
+                // The renewal it asked for is the start of the period now
+                // running — which, billing being in arrears, has not been
+                // invoiced yet. Applying it there runs the whole period on the
+                // new plan with no proration line, which is the agreement.
+                // Shifting by the days away landed it mid-period, with two
+                // proration lines and the paused days at the old plan's price;
+                // moving it on to the *next* boundary delayed the change by a
+                // whole period instead — 31 000 HUF under-billed on an
+                // upgrade, the same over-billed on a downgrade, and a day's
+                // pause at every renewal deferred it for ever.
+                $now = $periodStart->copy()->utc();
+            } elseif ($days > 0) {
                 // In the tenant's zone, like every other boundary: the change
                 // is meant to happen at the same hour of the day it was set
                 // for.
                 $now = $was->copy()->setTimezone($zone)->addDays($days)->utc();
+            } else {
+                continue;
             }
 
             if ($now->equalTo($was)) {
@@ -463,7 +472,7 @@ final class DatabaseSubscriptions implements Subscriptions
                     'was_effective_at' => $was->toIso8601String(),
                     'now_effective_at' => $now->toIso8601String(),
                     'paused_days' => $days,
-                    'cause' => $now->equalTo($boundary)
+                    'cause' => $boundaryPassed
                         ? 'the boundary it was made against passed during the pause'
                         : 'the period boundary moved with a pause',
                 ],
@@ -584,6 +593,17 @@ final class DatabaseSubscriptions implements Subscriptions
                 ->where('id', $subscriptionId)
                 ->where('state', $from->value);
 
+            if ($from === SubscriptionState::Paused) {
+                // The pause the shift was computed from — restated whether or
+                // not the period moved. Tied to `$movesPeriod` instead, a
+                // pause shorter than a day guarded nothing: a resume and a new
+                // pause slipping in between the decision and the write were
+                // overwritten silently, taking the new pause and up to a day's
+                // carried remainder with them.
+                $write->where('paused_at', $row->paused_at)
+                    ->where('pause_remainder_seconds', (int) ($row->pause_remainder_seconds ?? 0));
+            }
+
             if ($movesPeriod) {
                 // Every condition the decision depended on, restated here. The
                 // new boundary was computed from the old one in an unlocked
@@ -595,13 +615,6 @@ final class DatabaseSubscriptions implements Subscriptions
                 // raw 500.
                 $write->where('current_period_end', $row->current_period_end)
                     ->where('anchor_at', $row->anchor_at);
-
-                if ($from === SubscriptionState::Paused) {
-                    // The pause the shift was computed from. A concurrent
-                    // resume-and-pause-again would otherwise let a stale
-                    // shift through.
-                    $write->where('paused_at', $row->paused_at);
-                }
 
                 if ($from !== SubscriptionState::Paused) {
                     // A cancellation at period end changes no state, so
@@ -638,7 +651,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 'reason' => $reason,
             ]));
 
-            if ($from === SubscriptionState::Paused && $movesPeriod) {
+            if ($from === SubscriptionState::Paused && $to !== SubscriptionState::Canceled) {
                 $away = $shift['days'] ?? 0;
 
                 // A change scheduled for the boundary moves with the boundary.
@@ -650,7 +663,6 @@ final class DatabaseSubscriptions implements Subscriptions
                     $subscriptionId,
                     $away,
                     Carbon::parse((string) $row->current_period_start),
-                    Carbon::parse((string) ($extraColumns['current_period_end'] ?? $row->current_period_end)),
                     $actor,
                 );
 
@@ -671,6 +683,11 @@ final class DatabaseSubscriptions implements Subscriptions
                         // puts it where no retention rule does (HUMAN-QUEUE
                         // #10), and this row exists to record numbers.
                         'paused_days' => $away,
+                        // What the pause left behind. A pause shorter than a
+                        // day moves nothing today and buys a whole day later,
+                        // so without this number "why did my renewal move by a
+                        // day" is answerable only by replaying the events.
+                        'pause_remainder_seconds' => $shift['remainder'] ?? 0,
                         'paused_at' => $this->iso($row->paused_at),
                         'resumed_to' => $to->value,
                         'anchor_at' => $this->iso($extraColumns['anchor_at'] ?? null),

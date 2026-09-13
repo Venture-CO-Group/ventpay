@@ -791,12 +791,13 @@ it('a nulla napos szünet nem rontja el a hónap végi fordulónapot', function 
         ->toBe('2026-04-30 00:00:00');
 });
 
-it('a határ UTÁN szüneteltető ütemezett váltása a KÖVETKEZŐ határon nyílik, nem a periódus közepén', function () {
-    // Ha a periódus a szünet alatt legördült, az ütemezés egy már lejárt
-    // határra mutat. Napokban tolva a friss periódus KÖZEPÉRE esik: a vevő
-    // periódus közepi váltást kap két arányosítási sorral, olyan pillanatban,
-    // amiben senki nem állapodott meg — és a szünet napjai a régi csomag árán
-    // mennek át, tehát a tenant a különbözetet elveszti.
+it('a határ UTÁN szüneteltető ütemezett váltása a friss periódus ELEJÉN nyílik', function () {
+    // Ha a periódus a szünet alatt legördült, az ütemezés a friss periódus
+    // KEZDETÉRE mutat — és utólagos számlázás lévén az még nincs kiszámlázva.
+    // Ott alkalmazva a teljes friss periódus az új terven fut, arányosítási sor
+    // nélkül: pontosan az, amiben a vevő megállapodott. A következő határra
+    // tolva a váltás egy TELJES periódust csúszik, és fordulónaponként egy nap
+    // szünettel örökre tolható.
     $catalogue = app(Catalogue::class);
     $plan = $catalogue->createPlan('ventstudio', 'enterprise', 'Enterprise');
     $version = $catalogue->draftVersion($plan->id);
@@ -817,33 +818,153 @@ it('a határ UTÁN szüneteltető ütemezett váltása a KÖVETKEZŐ határon ny
     Carbon::setTestNow(Carbon::parse('2026-04-11T00:10:00', 'Europe/Budapest'));
     $resumed = $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'vissza');
 
-    // Az ütemezés a KÖVETKEZŐ határra került, nem tíz nappal a lejárt után.
+    // Az ütemezés a friss periódus kezdetén áll, nem egy periódussal később.
     expect(Carbon::parse((string) DB::table('subscription_schedules')
         ->where('subscription_id', $this->subscription->id)
         ->value('effective_at'))->setTimezone('Europe/Budapest')->toDateTimeString())
-        ->toBe($resumed->currentPeriodEnd->copy()->setTimezone('Europe/Budapest')->toDateTimeString());
+        ->toBe($resumed->currentPeriodStart->copy()->setTimezone('Europe/Budapest')->toDateTimeString());
+
+    // A visszatérés utáni első seprés alkalmazza: a szünet-kizárás megszűnt.
+    expect($this->subscriptions->applyDueSchedules())->toBe(1);
 
     Carbon::setTestNow($resumed->currentPeriodEnd->copy()->addMinutes(5));
     expect($this->run->execute(Carbon::now()))->toBe(1);
-    expect($this->subscriptions->applyDueSchedules())->toBe(1);
 
-    // A második bizonylat a teljes régi havi díj — arányosítási sor nélkül.
+    // A teljes ablak a DRÁGA terven, arányosítási sor nélkül.
     $second = DB::table('billing_documents')
         ->where('subscription_id', $this->subscription->id)
         ->orderByDesc('period_start')
         ->first();
 
-    expect((int) $second->total_minor)->toBe(31_000)
+    expect((int) $second->total_minor)->toBe(62_000)
         ->and(DB::table('billing_document_lines')->where('billing_document_id', $second->id)->count())->toBe(1);
+});
 
-    // És a RÁ következő periódus megy a drága terven, teljes áron.
-    Carbon::setTestNow(Carbon::parse((string) $second->period_end)->addMonth()->addMinutes(5));
-    expect($this->run->execute(Carbon::now()))->toBe(1);
+it('a fordulónaponkénti egynapos szünet nem tolja el örökre az ütemezett váltást', function () {
+    // Ugyanaz az alak, mint a korábbi „percenként a fordulónap után szünetelve
+    // ingyen hónap": ha az ütemezés minden körben egy periódust csúszik, a
+    // váltás soha nem történik meg, és a különbözet örökre elvész.
+    $catalogue = app(Catalogue::class);
+    $plan = $catalogue->createPlan('ventstudio', 'enterprise', 'Enterprise');
+    $version = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice(
+        $version->id, new Currency('HUF', 0), 'month', PricingModel::Flat, Money::of(62_000, new Currency('HUF', 0))
+    );
+    $catalogue->publish($version->id);
+
+    $this->subscriptions->scheduleChange($this->subscription->id, $version->id);
+
+    $boundary = Carbon::parse('2026-04-01T00:00:00', 'Europe/Budapest');
+
+    Carbon::setTestNow($boundary->copy()->addMinutes(5));
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Paused, 'szünet');
+
+    Carbon::setTestNow($boundary->copy()->addMinutes(10));
+    $this->run->execute(Carbon::now());
+
+    Carbon::setTestNow($boundary->copy()->addDay()->addMinutes(5));
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'vissza');
+
+    // Egy seprés, és a váltás megtörtént — nem csúszik tovább.
+    expect($this->subscriptions->applyDueSchedules())->toBe(1);
+
+    expect(DB::table('subscription_schedules')
+        ->where('subscription_id', $this->subscription->id)
+        ->whereNull('applied_at')
+        ->count())->toBe(0);
+});
+
+it('a lefokozás sem csúszik egy periódust — az túlszámlázás volna', function () {
+    // A drágáról olcsóra váltás ugyanezen az úton a VEVŐ kárára fordul: egy
+    // véglegesített bizonylat a régi, magasabb áron, amit már csak sztornóval
+    // lehet javítani.
+    $catalogue = app(Catalogue::class);
+    $plan = $catalogue->createPlan('ventstudio', 'starter', 'Starter');
+    $version = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice(
+        $version->id, new Currency('HUF', 0), 'month', PricingModel::Flat, Money::of(9_000, new Currency('HUF', 0))
+    );
+    $catalogue->publish($version->id);
+
+    $this->subscriptions->scheduleChange($this->subscription->id, $version->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Paused, 'szünet');
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:10:00', 'Europe/Budapest'));
+    $this->run->execute(Carbon::now());
+
+    Carbon::setTestNow(Carbon::parse('2026-04-11T00:10:00', 'Europe/Budapest'));
+    $resumed = $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'vissza');
+
+    expect($this->subscriptions->applyDueSchedules())->toBe(1);
+
+    Carbon::setTestNow($resumed->currentPeriodEnd->copy()->addMinutes(5));
+    $this->run->execute(Carbon::now());
 
     expect((int) DB::table('billing_documents')
         ->where('subscription_id', $this->subscription->id)
         ->orderByDesc('period_start')
-        ->value('total_minor'))->toBe(62_000);
+        ->value('total_minor'))->toBe(9_000);
+});
+
+it('a nulla napos szünet is hagy auditnyomot a felhalmozott maradékról', function () {
+    // A maradék később egy egész napnyi periódust vásárol. „Miért mozdult a
+    // fordulónapom egy nappal" hat hónap múlva nem válaszolható meg az
+    // események visszajátszásával.
+    Carbon::setTestNow(Carbon::parse('2026-03-10T10:00:00', 'Europe/Budapest'));
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Paused, 'két óra');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-10T12:00:00', 'Europe/Budapest'));
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'vissza');
+
+    /** @var object{changes: string} $audit */
+    $audit = DB::table('audit_logs')
+        ->where('resource_id', $this->subscription->id)
+        ->where('action', 'subscription.resumed')
+        ->first();
+
+    expect($audit)->not->toBeNull();
+
+    $changes = json_decode($audit->changes, true);
+
+    expect($changes['paused_days'])->toBe(0)
+        ->and($changes['pause_remainder_seconds'])->toBe(7_200);
+});
+
+it('az elavult szünetre hozott döntés nulla nap esetén sem íródik felül némán', function () {
+    // A védelem a periódusoszlopokhoz volt kötve, nulla napnál viszont azok nem
+    // mozdulnak — és a friss szünet plusz a felhalmozott maradék (max. egy
+    // napnyi periódus-hosszabbítás) némán eltűnt.
+    Carbon::setTestNow(Carbon::parse('2026-03-10T10:00:00', 'Europe/Budapest'));
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Paused, 'két óra');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-10T12:00:00', 'Europe/Budapest'));
+
+    $raced = false;
+
+    DB::beforeExecuting(function (string $query) use (&$raced): void {
+        if ($raced || ! str_contains($query, 'update "subscriptions"')) {
+            return;
+        }
+
+        $raced = true;
+
+        // Közben visszatért és újra szünetel — friss `paused_at`, más maradék.
+        DB::table('subscriptions')->where('id', $this->subscription->id)->update([
+            'paused_at' => Carbon::parse('2026-03-10T11:30:00', 'Europe/Budapest'),
+            'pause_remainder_seconds' => 80_000,
+        ]);
+    });
+
+    expect(fn () => $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'vissza'))
+        ->toThrow(ConcurrentStateChange::class);
+
+    // A beékelt írás a visszagördülő tranzakcióval együtt tűnik el; ami
+    // számít, hogy az elavult döntés NEM íródott a sorra.
+    expect($raced)->toBeTrue()
+        ->and(DB::table('subscriptions')->where('id', $this->subscription->id)->value('state'))
+        ->toBe('paused');
 });
 
 it('a semmit nem szolgált szünetelő sem kerül minden órában sorba', function () {
