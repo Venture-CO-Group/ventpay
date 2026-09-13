@@ -68,7 +68,18 @@ scan "Számlázz.hu agent key" "${AGENT}[[:space:]]*=[[:space:]]*[A-Za-z0-9]{6,}
 scan "PAN-like number" \
   '(^|[^0-9])(4[0-9]{3}|5[1-5][0-9]{2}|3[47][0-9]{2})([ -]?[0-9]{4}){2}[ -]?[0-9]{1,4}([^0-9]|$)' \
   "$CODE|$FIXTURES"
-scan "CVV / PAN field name" '["'"'"']?(cvv|cvc|card_number|pan_number)["'"'"']?[[:space:]]*(=>|:|=)[[:space:]]*[^;,)]' "$CODE|$FIXTURES"
+# A field NAMED cvv/cvc, not a name that ends in one: `incorrect_cvc` is a
+# provider's refusal code, and renaming it to please a scanner would leave the
+# scanner right about nothing and the code wrong about Stripe. Two shapes: a
+# bare key at a word boundary, and the provider's form-encoded `card[cvc]`.
+scan "CVV / PAN field name" \
+  '(((^|[^A-Za-z0-9_])["'"'"']?)|\[)(cvv|cvc|card_number|pan_number)(\]?["'"'"']?)[[:space:]]*(=>|:|=)[[:space:]]*[^;,)]' \
+  "$CODE|$FIXTURES"
+
+# A provider's client secret completes a payment from the browser — it is a
+# credential, not an identifier. Fixtures carry placeholder values; the shape
+# Stripe actually issues (`pi_…_secret_…`) must never appear.
+scan "provider client secret" '(client_secret|CLIENT_SECRET)["'"'"']?[[:space:]]*(=>|:|=)[[:space:]]*["'"'"'][A-Za-z0-9_]*_secret_'
 
 # Key material.
 scan "private key block" 'BEGIN [A-Z ]*PRIVATE KEY'

@@ -1,0 +1,8 @@
+{
+  "id": "seti_1Oq1aB2eZvKYlo2C0cdefghi",
+  "object": "setup_intent",
+  "status": "succeeded",
+  "client_secret": "example-client-secret-placeholder",
+  "payment_method": "pm_1Oq1aB2eZvKYlo2C0jklmnop",
+  "livemode": false
+}

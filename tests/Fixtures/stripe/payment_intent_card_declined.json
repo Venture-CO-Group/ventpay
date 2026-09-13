@@ -1,0 +1,16 @@
+{
+  "error": {
+    "type": "card_error",
+    "code": "card_declined",
+    "decline_code": "insufficient_funds",
+    "message": "Your card has insufficient funds.",
+    "payment_intent": {
+      "id": "pi_3Oq1aB2eZvKYlo2C0opqrstu",
+      "object": "payment_intent",
+      "amount": 3100000,
+      "currency": "huf",
+      "status": "requires_payment_method",
+      "livemode": false
+    }
+  }
+}

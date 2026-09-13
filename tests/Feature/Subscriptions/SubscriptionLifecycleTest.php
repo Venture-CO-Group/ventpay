@@ -296,7 +296,7 @@ it('az azonnali lemondás nem generál jóváírást, ha a kapcsoló hamis', fun
     $this->subscriptions->cancel($subscription->id, immediately: true, reason: 'visszaélés');
 
     expect(DB::table('billing_documents')->exists())->toBeFalse();
-})->skip('A billing_documents tábla az M1.4-ben készül el.');
+});
 
 it('a visszavonás a periódus végéig lehetséges', function () {
     $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');

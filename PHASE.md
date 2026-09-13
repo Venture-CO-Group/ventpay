@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
-**Aktuális fázis:** M0 **kész** → M1 indul (Track A)
-**Aktuális packet:** M1.7 — Tárolt lezárult ablak (`feat/m1-closed-window`)
+**Aktuális fázis:** M0 és M1 **kész** → M2 indul (Track B)
+**Aktuális packet:** M2.1 — Gateway absztrakció és Stripe adapter (`feat/m2-stripe-adapter`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -11,12 +11,46 @@
 | Fázis | Állapot | Tag |
 |---|---|---|
 | M0 — Alap | ✅ kész | `m0` |
-| M1 — Katalógus + előfizetés (Track A) | 🟡 folyamatban | — |
-| M2 — Stripe (Track B) | ⬜ indítható | — |
+| M1 — Katalógus + előfizetés (Track A) | ✅ kész | `m1` |
+| M2 — Stripe (Track B) | 🟡 folyamatban | — |
 | M3 — Adó + FX + Számlázz.hu (Track C) | ⬜ indítható | — |
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M2.1 packet állapota — gateway absztrakció és Stripe adapter (2026-09-14)
+
+Ág: `feat/m2-stripe-adapter`.
+
+- [x] `StripeGateway` a `PaymentGateway` kontraktus mögött — **saját HTTP kliens,
+      nem a Stripe SDK**: egy SDK típusai az első visszaadott objektummal
+      kilépnek az adapterből, és onnantól a második szolgáltató nem adapter,
+      hanem projekt. Szerződéses teszt őrzi
+- [x] `StripeAmountMapper`: a HUF ×100 szabály **kizárólag itt**. A domainben a
+      forint kitevője nulla, a Stripe századokban és százzal oszthatóan kéri —
+      a ×100 a szabályt konstrukcióból teljesíti, és a kitevő ellenőrizve van,
+      nem feltételezve. Fillérben tárolt forint elutasítás, nem százszoros számla
+- [x] `StripeErrorMapper` → `GatewayFailure`: a dunning ebből dönt, nem nyers
+      Stripe-kódokból. Az **ismeretlen kód nem újrapróbálható** — a másik
+      alapértelmezés az, ami egy halott kártyát hónapokig terhelne
+- [x] az SCA-kérés soha nem néma újrapróbálás (spec 12.3): saját hibakód, ami
+      kimondja, hogy a vevő kell hozzá
+- [x] idempotencia-kulcs a **belső** műveletből, **tenantra szórva** — enélkül
+      két bérlő ugyanazzal a kulccsal a MÁSIK fizetésének a válaszát kapná
+- [x] webhook aláírás: HMAC-SHA256 a `t.payload`-on, 300 s tűrés **mindkét
+      irányban**, `hash_equals`, csak `v1` séma, több aláírás elfogadva (ez a
+      titokcsere útja)
+- [x] `gateway_accounts` tábla, **titok nélkül** — lásd HUMAN-QUEUE #22
+- [x] a fixture-ök **nem éles sandboxból** valók, és ez ki van írva — #21
+- [x] a szolgáltató válaszát **a kéréshez mérjük**: eltérő összeg, eltérő deviza
+      vagy hiányzó összeg `GatewayContradiction`. Ez az egyetlen réteg, ami a
+      kettőt egyszerre látja
+- [x] a `gateway_accounts` ellenőrzése **minden kimenő hívás előtt** fut: fiók
+      nyilvántartás nélkül, vagy éles fiók + teszt kulcs esetén a hívás el sem
+      indul. Egy teszt terhelés éles kulccsal valódi pénzt vesz el
+- [x] **M2.2 kötelezettsége**: a `GatewayFailure::mustDetach()` igazra a fizetési
+      módot azonnal le kell választani (`.claude/rules/payments.md`) — az enum
+      most kimondja, a végrehajtás a fizetési folyamaté
 
 ## M1.7 packet állapota — tárolt lezárult ablak (2026-09-14)
 

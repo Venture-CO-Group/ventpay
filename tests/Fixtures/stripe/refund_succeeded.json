@@ -1,0 +1,8 @@
+{
+  "id": "re_3Oq1aB2eZvKYlo2C0qrstuvw",
+  "object": "refund",
+  "amount": 1000000,
+  "currency": "huf",
+  "status": "succeeded",
+  "payment_intent": "pi_3Oq1aB2eZvKYlo2C0abcdefg"
+}

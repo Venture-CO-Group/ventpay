@@ -23,13 +23,13 @@
 | M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ✅ mergelve (7 review-kör) |
 | M1.5 | Tulajdonosi döntések: sztornó-újraszámlázás, indoklás-enum | `feat/m1-owner-decisions` | ✅ mergelve (2 review-kör) |
 | M1.6 | Szüneteltetés: a periódus órája megáll | `feat/m1-pause-clock` | ✅ mergelve (6 review-kör) |
-| M1.7 | A lezárult periódus tárolva, nem a horgonyból levezetve | `feat/m1-closed-window` | 🟡 |
+| M1.7 | A lezárult periódus tárolva, nem a horgonyból levezetve | `feat/m1-closed-window` | ✅ mergelve (2 review-kör) |
 
 ## M2 — Stripe (Track B)
 
 | # | Packet | Ág | Állapot |
 |---|---|---|---|
-| M2.1 | Gateway absztrakció és Stripe adapter | `feat/m2-stripe-adapter` | ⬜ |
+| M2.1 | Gateway absztrakció és Stripe adapter | `feat/m2-stripe-adapter` | 🟡 |
 | M2.2 | Payment intent, SCA, MIT | `feat/m2-payment-flow` | ⬜ |
 | M2.3 | Webhook fogadás | `feat/m2-webhook-ingest` | ⬜ |
 | M2.4 | Rekonciliáció | `feat/m2-reconciliation` | ⬜ |
@@ -268,3 +268,19 @@ próbaidő-újrahorgonyzás ugyanezt a fikciót termeli az M1.3 óta (az
 lezárult ablak **tárolása**: oszlop a `subscriptions`-ön, írás az
 `advancePeriod()`-ban, mező a `SubscriptionRef`-en, és a planner onnan olvas —
 Subscriptions-séma, kontraktus-DTO és Billing egyszerre.
+
+## M2.2-be átvitt kötelezettségek (az M2.1 review-jaiból)
+
+**A leválasztás a `mustDetach()`-ra.** A `GatewayFailure::mustDetach()` igaz
+értékére (`card_stolen`, `fraudulent`) a tárolt fizetési módot **azonnal le kell
+választani**, nem csak az újrapróbálást kihagyni — a `.claude/rules/payments.md`
+mindkettőt kéri. Nulla retry önmagában kevés: a token bent maradva a következő
+megújításnál újra próbálkozik, ami ugyanaz a retry, csak egy hónappal később.
+
+**A leválasztás útja nem mehet a megszűnő bérlő kontextusán.** A
+`gateway_accounts.tenant_id` `cascadeOnDelete`, és minden kimenő hívás
+ellenőrzi, hogy a bérlőnek van-e fiókja. Egy bérlő törlése után sorban álló
+detach-job tehát elbukik — fail-closed, pénz nem mozdul, de **a lopott kártya
+tokenje bent marad a szolgáltatónál**. Vagy a leválasztás fut le a törlés előtt,
+vagy a takarító út nem a bérlői kontextuson megy. Ugyanez áll minden
+tenant-kontextus nélkül induló queue-jobra.

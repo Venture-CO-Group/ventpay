@@ -1,0 +1,157 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Payments\Infrastructure\Stripe;
+
+use App\Modules\Payments\Domain\Gateway\WebhookVerification;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
+use JsonException;
+
+/**
+ * Stripe's webhook signature, checked before anything else happens.
+ *
+ * The header carries a timestamp and one or more signatures over
+ * `{timestamp}.{payload}`, keyed by the endpoint secret. Both halves matter:
+ * without the timestamp check a captured request can be replayed for ever,
+ * and without the signature anybody who knows the URL can post a
+ * `payment_intent.succeeded`.
+ *
+ * Specifikáció 12.5: tolerance is 300 seconds.
+ */
+final class StripeWebhookVerifier
+{
+    /** One normally, two during a secret rotation. */
+    private const MAX_SIGNATURES = 4;
+
+    /**
+     * @param  array<string, string>  $headers
+     */
+    public function verify(string $payload, array $headers): WebhookVerification
+    {
+        $secret = (string) Config::get('ventpay.payments.stripe.webhook_secret');
+
+        if ($secret === '') {
+            return WebhookVerification::rejected(
+                'No Stripe webhook secret is configured, so no signature can be checked.'
+            );
+        }
+
+        $header = $this->header($headers);
+
+        if ($header === null) {
+            return WebhookVerification::rejected('The request carries no Stripe signature header.');
+        }
+
+        [$timestamp, $signatures] = $this->parse($header);
+
+        if ($timestamp === null || $signatures === []) {
+            return WebhookVerification::rejected('The Stripe signature header is malformed.');
+        }
+
+        // Specifikáció 12.5's number, not a missing config reading as zero —
+        // which would be fail-closed but would reject everything with a
+        // message about tolerance rather than about configuration.
+        $tolerance = (int) (Config::get('ventpay.payments.stripe.webhook_tolerance_seconds') ?? 300);
+        $age = Date::now()->getTimestamp() - (int) $timestamp;
+
+        if ($age > $tolerance || $age < -$tolerance) {
+            // Both directions: a timestamp in the future is as much a forgery
+            // signal as an old one, and only checking the past lets a captured
+            // request be replayed with the clock moved forward.
+            return WebhookVerification::rejected(
+                "The signature timestamp is {$age} seconds away, outside the {$tolerance} second tolerance."
+            );
+        }
+
+        $expected = hash_hmac('sha256', $timestamp.'.'.$payload, $secret);
+
+        foreach ($signatures as $signature) {
+            // Constant time: a plain comparison leaks how much of the digest
+            // matched, and a signature is guessable a byte at a time from
+            // that.
+            if (hash_equals($expected, $signature)) {
+                $id = $this->eventId($payload);
+
+                return $id === null
+                    ? WebhookVerification::rejected('The signed payload carries no event id.')
+                    : WebhookVerification::verified($id);
+            }
+        }
+
+        return WebhookVerification::rejected('The Stripe signature does not match the payload.');
+    }
+
+    /**
+     * @param  array<string, string|list<string>>  $headers
+     */
+    private function header(array $headers): ?string
+    {
+        foreach ($headers as $name => $value) {
+            if (strtolower($name) !== 'stripe-signature') {
+                continue;
+            }
+
+            // Symfony's HeaderBag gives a list per header, PSR-7 gives a list,
+            // and a hand-built array gives a string. A TypeError here is a 500
+            // to Stripe, which retries and then disables the endpoint: a type
+            // mismatch would cost the whole webhook channel.
+            if (is_array($value)) {
+                return $value === [] ? null : (string) $value[array_key_first($value)];
+            }
+
+            return $value;
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array{0: ?string, 1: list<string>}
+     */
+    private function parse(string $header): array
+    {
+        $timestamp = null;
+        $signatures = [];
+
+        foreach (explode(',', $header) as $part) {
+            $pair = explode('=', trim($part), 2);
+
+            if (count($pair) !== 2) {
+                continue;
+            }
+
+            [$key, $value] = $pair;
+
+            if ($key === 't' && ctype_digit($value)) {
+                $timestamp = $value;
+            }
+
+            // Only v1. A future scheme is one we have not checked, and
+            // accepting it because it is present is accepting an unverified
+            // payload.
+            //
+            // Capped: Stripe sends one, or two while a secret is rotating.
+            // Anything beyond that is an unauthenticated request asking us to
+            // spend CPU on digests.
+            if ($key === 'v1' && count($signatures) < self::MAX_SIGNATURES) {
+                $signatures[] = $value;
+            }
+        }
+
+        return [$timestamp, $signatures];
+    }
+
+    private function eventId(string $payload): ?string
+    {
+        try {
+            /** @var array<string, mixed> $decoded */
+            $decoded = json_decode($payload, true, 16, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            return null;
+        }
+
+        return is_string($decoded['id'] ?? null) ? $decoded['id'] : null;
+    }
+}
