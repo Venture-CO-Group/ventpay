@@ -10,6 +10,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Payment\ForbiddenPaymentTransition;
+use App\Modules\Payments\Domain\Payment\GatewayWouldNotCancel;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -419,7 +420,8 @@ it('ha a szolgáltató nem mondja le, a bizonylat sem szabadul fel', function ()
 
     $payment = $this->payments->payDocument($this->documentId, $this->method->id);
 
-    expect(fn () => $this->payments->cancel($payment->id, 'feladom'))->toThrow(RuntimeException::class);
+    expect(fn () => $this->payments->cancel($payment->id, 'feladom'))
+        ->toThrow(GatewayWouldNotCancel::class);
 
     expect(DB::table('payments')->where('id', $payment->id)->value('state'))->toBe('requires_action');
 });
@@ -437,4 +439,100 @@ it('a 3DS-re váró fizetést nem lehet MÁSIK kártyával megpróbálni', funct
         ->toThrow(ForbiddenPaymentTransition::class);
 
     Http::assertSentCount(1);
+});
+
+it('ha a vevő a lemondás pillanatában fizet, azt NEM dobjuk el', function () {
+    // A szolgáltató a lemondást elutasítja, és a hibatestben megmondja, hogy a
+    // szándék `succeeded`. Ez a legfontosabb dolog, amit valaha mondani fog
+    // erről a fizetésről. Eldobva: a pénz náluk, a bizonylat örökre nyitva, és
+    // a fizetés olyan állapotban ragad, amit egyetlen út sem mozdít — még a
+    // bizonytalan kimenetelűek listája sem tartalmazza.
+    Http::fake(['api.stripe.com/*' => Http::sequence()
+        ->push(stripe_body('payment_intent_requires_action'), 200)
+        ->push([
+            'error' => [
+                'type' => 'invalid_request_error',
+                'code' => 'payment_intent_unexpected_state',
+                'payment_intent' => [
+                    'id' => 'pi_3Oq1aB2eZvKYlo2C0hijklmn', 'status' => 'succeeded',
+                    'amount' => 3_100_000, 'currency' => 'huf',
+                ],
+            ],
+        ], 400),
+    ]);
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $settled = $this->payments->cancel($payment->id, 'feladom');
+
+    expect($settled->state)->toBe(PaymentState::Succeeded)
+        ->and($settled->settledAt)->not->toBeNull();
+
+    // És a rendezés minden következménye lefutott.
+    expect(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('paid')
+        ->and(DB::table('outbox_events')->where('name', 'payment.succeeded')->count())->toBe(1);
+});
+
+it('a bizonytalan kimenetelű visszatérítést ugyanazzal a kulccsal kérdezzük vissza', function () {
+    // Ugyanaz az érvelés, mint a terhelésnél: egy timeoutolt visszatérítés
+    // elhagyta a gépet. `failed`-ként rögzítve kiesik a plafonból, és a hívó
+    // rákényszerül egy ÚJ hivatkozásra — ami új kulcs, tehát a pénz másodszor
+    // is visszamegy.
+    Http::fake(['api.stripe.com/*' => Http::sequence()
+        ->push(stripe_body('payment_intent_succeeded'), 200)
+        ->push(['error' => ['type' => 'api_error']], 500)
+        ->push(['id' => 're_x', 'object' => 'refund', 'status' => 'succeeded',
+            'amount' => 1_000_000, 'currency' => 'huf'], 200),
+    ]);
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $huf = new Currency('HUF', 0);
+
+    $uncertain = $this->payments->refund(
+        $payment->id, Money::of(10_000, $huf), 'duplicate', 'ticket-1'
+    );
+
+    expect($uncertain->state)->toBe(PaymentState::Unknown)
+        ->and(DB::table('outbox_events')->where('name', 'payment.refund_outcome_unknown')->count())->toBe(1);
+
+    // Ugyanazzal a hivatkozással: UGYANAZ a sor, ugyanaz a kulcs, és most
+    // megtudjuk, mi lett belőle.
+    $resolved = $this->payments->refund(
+        $payment->id, Money::of(10_000, $huf), 'duplicate', 'ticket-1'
+    );
+
+    expect($resolved->id)->toBe($uncertain->id)
+        ->and($resolved->state)->toBe(PaymentState::Succeeded)
+        ->and(DB::table('refunds')->count())->toBe(1);
+
+    $keys = [];
+    Http::assertSent(function ($request) use (&$keys): bool {
+        if (str_contains($request->url(), '/refunds')) {
+            $keys[] = $request->header('Idempotency-Key')[0] ?? null;
+        }
+
+        return true;
+    });
+
+    // A két visszatérítési kérés UGYANAZT a kulcsot vitte — ez teszi
+    // kérdéssé, nem második visszatérítéssé.
+    expect($keys)->toHaveCount(2)
+        ->and($keys[0])->toBe($keys[1]);
+});
+
+it('üres vagy szemét hivatkozással nem lehet visszatéríteni', function () {
+    // Üres hivatkozásnál minden visszatérítés ugyanarra a kulcsra esne, tehát
+    // a második — más összegű — némán az elsőt adná vissza: se kivétel, se
+    // esemény, se pénzmozgás.
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_body('payment_intent_succeeded'))]);
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $huf = new Currency('HUF', 0);
+
+    foreach (['', ' ', str_repeat('x', 65), '../etc', 'a b'] as $bad) {
+        expect(fn () => $this->payments->refund(
+            $payment->id, Money::of(100, $huf), 'duplicate', $bad
+        ))->toThrow(InvalidArgumentException::class);
+    }
+
+    expect(DB::table('refunds')->count())->toBe(0);
 });

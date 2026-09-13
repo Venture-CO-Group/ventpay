@@ -67,9 +67,11 @@
       az azt megelőzőben commitál — ezért KELL a gyógyító út, és az meg is van):
       a félbeszakadt rendezés a következő hívásnál befejeződik. Enélkül a pénz
       nálunk, a bizonylat örökre nyitva, a dunning fizető vevőt zaklat
-- [x] a visszatérítés kulcsa a **belső műveletből** levezetve (`refund:{id}:{n}`),
-      a sor a hívás ELŐTT íródik, és a bukott visszatérítés **nem** ad
-      `payment.refunded` eseményt
+- [x] a visszatérítés kulcsa a **hívó saját hivatkozásából** (`refund:{id}:{ref}`),
+      ellenőrzött alakkal; a sor a hívás ELŐTT íródik, a bukott visszatérítés
+      **nem** ad `payment.refunded` eseményt, a bizonytalan kimenetelűt pedig
+      **ugyanazzal a kulccsal kérdezzük vissza** — új hivatkozásra kényszerítve
+      a hívót a pénz másodszor is visszamenne
 - [x] a leválasztás **fail-closed**: előbb nálunk, utána a szolgáltatónál — és a
       szolgáltató hibája nem nyeli el a fizetés eredményét
 - [x] a már lezártan érkező vita is kimondja a következményét, a sorrenden kívüli

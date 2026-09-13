@@ -8,6 +8,7 @@ use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\Gateway\CancelResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
@@ -15,11 +16,13 @@ use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentResult;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentStatus;
 use App\Modules\Payments\Domain\Gateway\RefundRequest;
+use App\Modules\Payments\Domain\Gateway\RefundResult;
 use App\Modules\Payments\Domain\Payment\ConcurrentPaymentChange;
 use App\Modules\Payments\Domain\Payment\DisputeRef;
 use App\Modules\Payments\Domain\Payment\DisputeState;
 use App\Modules\Payments\Domain\Payment\ForbiddenDisputeTransition;
 use App\Modules\Payments\Domain\Payment\ForbiddenPaymentTransition;
+use App\Modules\Payments\Domain\Payment\GatewayWouldNotCancel;
 use App\Modules\Payments\Domain\Payment\MandateRef;
 use App\Modules\Payments\Domain\Payment\NoMandate;
 use App\Modules\Payments\Domain\Payment\PaymentMethodRef;
@@ -270,13 +273,20 @@ final class DatabasePayments implements Payments
                 'cancel:'.$paymentId,
             );
 
+            if ($result->status === PaymentIntentStatus::Succeeded) {
+                // The customer finished the challenge while we were asking for
+                // it to be cancelled. That refusal is the most important thing
+                // the provider will ever tell us about this payment, and
+                // dropping it left the money at the provider, the document
+                // open for ever and the payment stuck in a state no other
+                // path could move — not even the unknown-outcome list.
+                $this->settleFromCancel($paymentId, $payment, $result);
+
+                return $this->find($paymentId);
+            }
+
             if ($result->status !== PaymentIntentStatus::Canceled) {
-                throw new RuntimeException(sprintf(
-                    'The gateway would not cancel payment %s (%s); the document stays held rather than '
-                    .'being freed while a live intent could still be completed.',
-                    $paymentId,
-                    $result->failureCode ?? $result->status->value,
-                ));
+                throw new GatewayWouldNotCancel($paymentId, $result->failureCode ?? $result->status->value);
             }
         }
 
@@ -317,76 +327,141 @@ final class DatabasePayments implements Payments
         return $this->find($paymentId);
     }
 
+    /**
+     * Records a payment that settled while we were trying to cancel it.
+     */
+    private function settleFromCancel(string $paymentId, PaymentRef $payment, CancelResult $result): void
+    {
+        $now = Date::now();
+
+        $this->database->connection()->transaction(function () use ($paymentId, $payment, $result, $now): void {
+            $this->table('payments')
+                ->where('id', $paymentId)
+                ->where('state', $payment->state->value)
+                ->update([
+                    'state' => PaymentState::Succeeded->value,
+                    'gateway_reference' => $result->reference,
+                    'failure_code' => null,
+                    'settled_at' => $now,
+                    'updated_at' => $now,
+                ]);
+
+            $this->audit->record(
+                action: 'payment.succeeded',
+                resourceType: 'payment',
+                resourceId: $paymentId,
+                actor: $this->actors->actor(),
+                changes: [
+                    'from' => $payment->state->value,
+                    'learned_from' => 'a cancellation the provider refused',
+                ],
+            );
+        });
+
+        $this->recordSettlement($this->find($paymentId));
+    }
+
     public function refund(string $paymentId, Money $amount, string $reasonCode, string $reference): RefundRef
     {
         // The caller's name for this refund, and the whole of what makes a
         // retry safe. The unique index on it is what decides, not this read:
         // two workers retrying the same refund is exactly when it matters.
-        $existing = $this->table('refunds')
-            ->where('idempotency_key', 'refund:'.$paymentId.':'.$reference)
-            ->first();
+        $this->assertReference($reference);
+
+        $key = 'refund:'.$paymentId.':'.$reference;
+
+        $existing = $this->table('refunds')->where('idempotency_key', $key)->first();
 
         if ($existing !== null) {
-            return $this->refundFrom($existing);
+            $known = $this->refundFrom($existing);
+
+            if ($known->state !== PaymentState::Unknown) {
+                return $known;
+            }
+
+            // We never learned what happened to it. Asking again with the
+            // *same* key is the only safe move: the provider answers with the
+            // original refund if it exists, and makes one if it does not.
+            // Forcing the caller onto a fresh reference — which is what
+            // returning this row does — sends the money back twice.
+            return $this->askAgain($known, $paymentId, $reasonCode);
         }
 
         // The row first, then the call. A gateway call made before anything is
         // written leaves no trace when the write fails afterwards: the money
         // has gone back and the next attempt, with a fresh key, sends it back
         // again.
-        [$refundId, $key] = $this->database->connection()->transaction(
-            function () use ($paymentId, $amount, $reasonCode, $reference): array {
-                // Held, so two parallel partial refunds cannot both read zero
-                // already-refunded and both go out.
-                $locked = $this->table('payments')->where('id', $paymentId)->lockForUpdate()->first();
+        try {
+            [$refundId, $key] = $this->database->connection()->transaction(
+                function () use ($paymentId, $amount, $reasonCode, $reference): array {
+                    // Held, so two parallel partial refunds cannot both read zero
+                    // already-refunded and both go out.
+                    $locked = $this->table('payments')->where('id', $paymentId)->lockForUpdate()->first();
 
-                if ($locked === null) {
-                    throw new InvalidArgumentException("No payment {$paymentId} in this tenant.");
+                    if ($locked === null) {
+                        throw new InvalidArgumentException("No payment {$paymentId} in this tenant.");
+                    }
+
+                    $payment = $this->paymentFrom($locked);
+
+                    if (! $payment->state->isSettled()) {
+                        throw PaymentNotSettled::of($paymentId, $payment->state);
+                    }
+
+                    if ($amount->currency->code !== $payment->amount->currency->code) {
+                        throw new InvalidArgumentException(
+                            "A refund in {$amount->currency->code} cannot be taken from a payment in "
+                            ."{$payment->amount->currency->code}."
+                        );
+                    }
+
+                    $this->assertRefundable($payment, $amount);
+
+                    // From the caller's own name for the operation, not from how
+                    // many rows happen to exist. The row count changes when a
+                    // previous attempt left a row behind, so a retry would get a
+                    // fresh key and the provider would refund again.
+                    $ordinal = (int) $this->table('refunds')->where('payment_id', $paymentId)->max('ordinal') + 1;
+                    $id = (string) Str::uuid();
+                    $key = 'refund:'.$paymentId.':'.$reference;
+                    $now = Date::now();
+
+                    // The index decides, not the read above: two workers
+                    // retrying the same refund is exactly when this matters.
+                    $this->table('refunds')->insert([
+                        'id' => $id,
+                        'tenant_id' => $this->tenants->id(),
+                        'payment_id' => $paymentId,
+                        'ordinal' => $ordinal,
+                        'idempotency_key' => $key,
+                        'amount_minor' => $amount->amountMinor,
+                        'currency' => $amount->currency->code,
+                        // Written as in flight, not as done: what the provider
+                        // says decides that, and it has not been asked yet.
+                        'state' => PaymentState::Processing->value,
+                        'reason_code' => $reasonCode,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ]);
+
+                    return [$id, $key];
                 }
+            );
+        } catch (UniqueConstraintViolationException) {
+            // Somebody else wrote this refund between the read and the insert.
+            // Theirs is the one that exists; asking the provider again with
+            // the same key would be a question, not a second refund, but the
+            // row to answer from is now theirs.
+            $winner = $this->table('refunds')->where('idempotency_key', $key)->first();
 
-                $payment = $this->paymentFrom($locked);
-
-                if (! $payment->state->isSettled()) {
-                    throw PaymentNotSettled::of($paymentId, $payment->state);
-                }
-
-                if ($amount->currency->code !== $payment->amount->currency->code) {
-                    throw new InvalidArgumentException(
-                        "A refund in {$amount->currency->code} cannot be taken from a payment in "
-                        ."{$payment->amount->currency->code}."
-                    );
-                }
-
-                $this->assertRefundable($payment, $amount);
-
-                // From the caller's own name for the operation, not from how
-                // many rows happen to exist. The row count changes when a
-                // previous attempt left a row behind, so a retry would get a
-                // fresh key and the provider would refund again.
-                $ordinal = (int) $this->table('refunds')->where('payment_id', $paymentId)->max('ordinal') + 1;
-                $id = (string) Str::uuid();
-                $key = 'refund:'.$paymentId.':'.$reference;
-                $now = Date::now();
-
-                $this->table('refunds')->insert([
-                    'id' => $id,
-                    'tenant_id' => $this->tenants->id(),
-                    'payment_id' => $paymentId,
-                    'ordinal' => $ordinal,
-                    'idempotency_key' => $key,
-                    'amount_minor' => $amount->amountMinor,
-                    'currency' => $amount->currency->code,
-                    // Written as in flight, not as done: what the provider
-                    // says decides that, and it has not been asked yet.
-                    'state' => PaymentState::Processing->value,
-                    'reason_code' => $reasonCode,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ]);
-
-                return [$id, $key];
+            if ($winner === null) {
+                throw new RuntimeException(
+                    "Refund {$key} collided with one that is no longer there."
+                );
             }
-        );
+
+            return $this->refundFrom($winner);
+        }
 
         $paymentReference = $this->find($paymentId)->gatewayReference;
 
@@ -405,6 +480,21 @@ final class DatabasePayments implements Payments
             reason: $reasonCode,
         ));
 
+        $this->recordRefundOutcome($refundId, $paymentId, $amount, $reasonCode, $result);
+
+        return $this->refundFrom($this->table('refunds')->where('id', $refundId)->first());
+    }
+
+    /**
+     * Writes down what the provider said about a refund.
+     */
+    private function recordRefundOutcome(
+        string $refundId,
+        string $paymentId,
+        Money $amount,
+        string $reasonCode,
+        RefundResult $result,
+    ): void {
         $state = $this->stateFrom($result->status);
         $now = Date::now();
 
@@ -441,13 +531,30 @@ final class DatabasePayments implements Payments
                 // Only when the money actually went back. Emitted regardless,
                 // the ledger books a reversal against a refund that never
                 // happened.
-                $this->outbox->record(new OutboxEvent('payment.refunded', [
+                $this->outbox->recordOnce(
+                    new OutboxEvent('payment.refunded', [
+                        'payment_id' => $paymentId,
+                        'refund_id' => $refundId,
+                        'amount_minor' => $amount->amountMinor,
+                        'currency' => $amount->currency->code,
+                        'reason_code' => $reasonCode,
+                        'state' => $state->value,
+                    ]),
+                    'payment.refunded:'.$refundId,
+                );
+
+                return;
+            }
+
+            if ($state === PaymentState::Unknown) {
+                // Neither done nor failed. Announced as failed it drops out of
+                // the refundable ceiling and the next attempt sends the money
+                // a second time.
+                $this->outbox->record(new OutboxEvent('payment.refund_outcome_unknown', [
                     'payment_id' => $paymentId,
                     'refund_id' => $refundId,
                     'amount_minor' => $amount->amountMinor,
                     'currency' => $amount->currency->code,
-                    'reason_code' => $reasonCode,
-                    'state' => $state->value,
                 ]));
 
                 return;
@@ -462,8 +569,49 @@ final class DatabasePayments implements Payments
                 'failure_code' => $result->failureCode,
             ]));
         });
+    }
 
-        return $this->refundFrom($this->table('refunds')->where('id', $refundId)->first());
+    /**
+     * Re-asks about a refund whose outcome we never learned.
+     */
+    private function askAgain(RefundRef $refund, string $paymentId, string $reasonCode): RefundRef
+    {
+        $result = $this->gateway()->refund(new RefundRequest(
+            paymentReference: (string) $this->find($paymentId)->gatewayReference,
+            amount: $refund->amount,
+            // The same key, deliberately: that is what makes this a question
+            // rather than a second refund.
+            idempotencyKey: 'refund:'.$paymentId.':'.$this->referenceOf($refund),
+            reason: $reasonCode,
+        ));
+
+        $this->recordRefundOutcome($refund->id, $paymentId, $refund->amount, $reasonCode, $result);
+
+        return $this->refundFrom($this->table('refunds')->where('id', $refund->id)->first());
+    }
+
+    private function referenceOf(RefundRef $refund): string
+    {
+        $key = (string) $this->table('refunds')->where('id', $refund->id)->value('idempotency_key');
+
+        return substr($key, strlen('refund:'.$refund->paymentId.':'));
+    }
+
+    /**
+     * The caller's name for a refund, which is what makes a retry safe.
+     */
+    private function assertReference(string $reference): void
+    {
+        if (preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/', $reference) !== 1) {
+            // An empty one collapses every refund on a payment into the same
+            // key, so the second — for a different amount — silently returns
+            // the first: no exception, no event, no money. A long one breaks
+            // the column.
+            throw new InvalidArgumentException(
+                'A refund reference names the operation the caller means: 1 to 64 characters of '
+                .'letters, digits and . _ : -, starting with a letter or digit.'
+            );
+        }
     }
 
     /**
@@ -608,18 +756,14 @@ final class DatabasePayments implements Payments
         // lost disputes of the full amount, or a dispute on top of a refund,
         // each fit on their own and together send back twice what was taken —
         // and it is this figure the ledger reverses.
+        //
+        // Recorded either way, though. A dispute is not something we chose: it
+        // is a card network telling us what it has already done, and refusing
+        // it makes the webhook processor fail for ever while the deadline for
+        // answering runs out. What the excess earns is an alarm, not a
+        // rejection.
         $alreadyGone = $this->committedOutflow($payment);
-
-        if ($alreadyGone->amountMinor + $amount->amountMinor > $payment->amount->amountMinor) {
-            throw new InvalidArgumentException(sprintf(
-                'A dispute of %d %s leaves %d already going back on a payment of %d %s.',
-                $amount->amountMinor,
-                $amount->currency->code,
-                $alreadyGone->amountMinor,
-                $payment->amount->amountMinor,
-                $payment->amount->currency->code,
-            ));
-        }
+        $exceedsPayment = $alreadyGone->amountMinor + $amount->amountMinor > $payment->amount->amountMinor;
 
         $existing = $this->table('disputes')->where('gateway_reference', $gatewayReference)->first();
 
@@ -675,7 +819,23 @@ final class DatabasePayments implements Payments
             'amount_minor' => $amount->amountMinor,
             'currency' => $amount->currency->code,
             'respond_by' => $respondBy?->toIso8601String(),
+            // Said out loud rather than left for the ledger to discover: more
+            // is now on its way back than was ever taken, which means a refund
+            // and a chargeback have crossed. Somebody has to look.
+            'exceeds_payment' => $exceedsPayment,
         ]));
+
+        if ($exceedsPayment) {
+            $this->outbox->record(new OutboxEvent('dispute.exceeds_payment', [
+                'dispute_id' => $id,
+                'payment_id' => $paymentId,
+                'customer_id' => $payment->customerId,
+                'payment_minor' => $payment->amount->amountMinor,
+                'already_going_back_minor' => $alreadyGone->amountMinor,
+                'dispute_minor' => $amount->amountMinor,
+                'currency' => $amount->currency->code,
+            ]));
+        }
 
         if ($state->isResolved()) {
             // And the consequence, which is the whole point of hearing about
@@ -732,11 +892,18 @@ final class DatabasePayments implements Payments
             ]);
 
         if ($moved === 0) {
-            // Somebody else moved it first. Not an error: the state we would
-            // have written is either the one already there or an older one,
-            // and raising turns an ordinary race into a job that retries for
-            // ever.
-            return $this->disputeFrom($this->table('disputes')->where('id', $disputeId)->first());
+            // Somebody else moved it first — and what they moved it to is not
+            // necessarily newer than what we were about to write.
+            // `needs_response` can go to `under_review` *or* to `lost`, so a
+            // loser that simply returns drops a lost dispute on the floor: no
+            // ledger reversal, no entitlement decision, and the card network
+            // has the money. That is worse than the exception it replaced,
+            // which at least made the job retry.
+            //
+            // Re-decide from what is actually there. The `$from === $to` and
+            // resolved-state arms above answer the cases where there really is
+            // nothing left to do.
+            return $this->advanceDispute($disputeId, $to);
         }
 
         $payment = $this->find((string) $row->payment_id);

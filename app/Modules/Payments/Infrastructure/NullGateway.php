@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Domain\Gateway\CancelResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
@@ -17,8 +18,6 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
-use App\Modules\Platform\Domain\Money\Currency;
-use App\Modules\Platform\Domain\Money\Money;
 use InvalidArgumentException;
 use JsonException;
 
@@ -80,13 +79,9 @@ final class NullGateway implements PaymentGateway
         );
     }
 
-    public function cancelPaymentIntent(string $reference, string $idempotencyKey): PaymentIntentResult
+    public function cancelPaymentIntent(string $reference, string $idempotencyKey): CancelResult
     {
-        return new PaymentIntentResult(
-            reference: $reference,
-            status: PaymentIntentStatus::Canceled,
-            amount: Money::of(1, new Currency('HUF', 0)),
-        );
+        return new CancelResult($reference, PaymentIntentStatus::Canceled);
     }
 
     public function detachPaymentMethod(string $token): void

@@ -207,15 +207,15 @@ it('minden vita-állapotra kimondott, hogy lezárt-e és nálunk van-e a pénz',
     }
 });
 
-it('a vita összege nem haladhatja meg a fizetést', function () {
-    // A visszatérítést mi kezdeményezzük, a vitát kívülről kapjuk — tehát itt
-    // MÉG fontosabb megnézni. Ez a szám az, amit a ledger ellentételez, és
-    // amihez a dispute-díj mérődik.
-    expect(fn () => $this->payments->openDispute(
+it('az egyetlen, fizetésnél nagyobb vita is riadót ad — de rögzül', function () {
+    // Ez a szám az, amit a ledger ellentételez, és amihez a dispute-díj
+    // mérődik. Elutasítani viszont nem lehet: kívülről érkező tény.
+    $dispute = $this->payments->openDispute(
         $this->payment->id, 'dp_tul_nagy', DisputeState::NeedsResponse, Money::of(999_999, $this->huf)
-    ))->toThrow(InvalidArgumentException::class);
+    );
 
-    expect(DB::table('disputes')->count())->toBe(0);
+    expect($dispute->amount->amountMinor)->toBe(999_999)
+        ->and(DB::table('outbox_events')->where('name', 'dispute.exceeds_payment')->count())->toBe(1);
 });
 
 it('más devizájú vitát sem fogad el', function () {
@@ -225,29 +225,76 @@ it('más devizájú vitát sem fogad el', function () {
     ))->toThrow(InvalidArgumentException::class);
 });
 
-it('két elvesztett vita együtt sem vihet el többet, mint amit fizettek', function () {
-    // Egyesével mindkettő belefér. Együtt a duplája megy vissza — és ez az a
-    // szám, amit a ledger ellentételez.
+it('a fizetést meghaladó vita RÖGZÜL, de riadót ad', function () {
+    // A vitát nem mi választjuk: egy kártyatársaság közli, mit tett már meg.
+    // Elutasítva a webhook-feldolgozó örökké bukik, a válaszadási határidő
+    // közben lejár, és a vitát automatikusan elveszítjük. Amit a túllépés ér,
+    // az riasztás, nem visszautasítás.
     $first = $this->payments->openDispute(
         $this->payment->id, 'dp_egy', DisputeState::NeedsResponse, Money::of(31_000, $this->huf)
     );
 
     $this->payments->advanceDispute($first->id, DisputeState::Lost);
 
-    expect(fn () => $this->payments->openDispute(
+    $second = $this->payments->openDispute(
         $this->payment->id, 'dp_ketto', DisputeState::NeedsResponse, Money::of(31_000, $this->huf)
-    ))->toThrow(InvalidArgumentException::class);
+    );
 
-    expect(DB::table('disputes')->count())->toBe(1);
+    expect($second->id)->not->toBeEmpty()
+        ->and(DB::table('disputes')->count())->toBe(2);
+
+    /** @var object{payload: string} $alarm */
+    $alarm = DB::table('outbox_events')->where('name', 'dispute.exceeds_payment')->first();
+
+    expect($alarm)->not->toBeNull();
+
+    $payload = json_decode($alarm->payload, true);
+
+    expect($payload['payment_minor'])->toBe(31_000)
+        ->and($payload['already_going_back_minor'])->toBe(31_000)
+        ->and($payload['dispute_minor'])->toBe(31_000);
 });
 
-it('visszatérítés UTÁN sem nyílhat a teljes összegre vita', function () {
-    // A visszatérítés a vitákra néz, a vita eddig nem nézett a
-    // visszatérítésekre — az egyirányú ellenőrzés a másik irányban nyitva
-    // hagyta ugyanazt a lyukat.
+it('visszatérítés után nyíló vita is riadót ad', function () {
+    // A vevő a visszatérítés ELLENÉRE reklamál — valós eset. A pénz kétszer
+    // menne vissza, tehát valakinek oda kell néznie; de a vita akkor is
+    // létezik, és határideje van.
     $this->payments->refund($this->payment->id, Money::of(31_000, $this->huf), 'duplicate', 'ticket-1');
 
-    expect(fn () => $this->payments->openDispute(
+    $dispute = $this->payments->openDispute(
         $this->payment->id, 'dp_utana', DisputeState::NeedsResponse, Money::of(31_000, $this->huf)
-    ))->toThrow(InvalidArgumentException::class);
+    );
+
+    expect($dispute->state)->toBe(DisputeState::NeedsResponse)
+        ->and(DB::table('outbox_events')->where('name', 'dispute.exceeds_payment')->count())->toBe(1);
+});
+
+it('a vita-verseny vesztese ÚJRAÉRTÉKEL, nem dobja el a döntést', function () {
+    // A `needs_response`-ból `under_review` ÉS `lost` is érvényes. Ha két
+    // worker ugyanabból indul, a vesztes szándéka nem feltétlenül régebbi —
+    // és feltétel nélkül visszatérve egy ELVESZTETT vita tűnik el: nincs
+    // ledger-ellentételezés, nincs entitlement-döntés, a pénzt viszont
+    // elvitte a kártyatársaság.
+    $dispute = $this->payments->openDispute(
+        $this->payment->id, 'dp_probe', DisputeState::NeedsResponse, Money::of(31_000, $this->huf)
+    );
+
+    $raced = false;
+
+    DB::beforeExecuting(function (string $query) use (&$raced, $dispute): void {
+        if ($raced || ! str_contains($query, 'update "disputes"')) {
+            return;
+        }
+
+        $raced = true;
+
+        // Egy másik worker közben `under_review`-ra viszi.
+        DB::table('disputes')->where('id', $dispute->id)->update(['state' => 'under_review']);
+    });
+
+    $resolved = $this->payments->advanceDispute($dispute->id, DisputeState::Lost);
+
+    expect($raced)->toBeTrue()
+        ->and($resolved->state)->toBe(DisputeState::Lost)
+        ->and(DB::table('outbox_events')->where('name', 'dispute.lost')->count())->toBe(1);
 });

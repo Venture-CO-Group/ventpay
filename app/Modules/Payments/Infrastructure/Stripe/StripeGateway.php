@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure\Stripe;
 
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Domain\Gateway\CancelResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
@@ -18,7 +19,6 @@ use App\Modules\Payments\Domain\Gateway\RefundResult;
 use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
-use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
@@ -42,7 +42,6 @@ final class StripeGateway implements PaymentGateway
         private readonly StripeAmountMapper $amounts,
         private readonly StripeErrorMapper $errors,
         private readonly StripeWebhookVerifier $webhooks,
-        private readonly Currencies $currencies,
     ) {}
 
     public function capabilities(): GatewayCapabilities
@@ -132,10 +131,18 @@ final class StripeGateway implements PaymentGateway
         $failure = $this->client->failureIn($body, $this->errors);
 
         if ($failure !== null) {
+            /** @var array<string, mixed> $error */
+            $error = $body['error'];
+
             return new RefundResult(
                 reference: '',
                 amount: $request->amount,
-                status: PaymentIntentStatus::Failed,
+                // The same question as for a charge: did the provider decide,
+                // or did it come apart mid-answer? A timed-out refund left the
+                // machine and may well have gone back — recorded as `failed`
+                // it drops out of the refundable ceiling, and the next attempt
+                // sends the money a second time.
+                status: $this->statusAfterFailure([], $error),
                 failureCode: $failure->value,
             );
         }
@@ -147,7 +154,7 @@ final class StripeGateway implements PaymentGateway
         );
     }
 
-    public function cancelPaymentIntent(string $reference, string $idempotencyKey): PaymentIntentResult
+    public function cancelPaymentIntent(string $reference, string $idempotencyKey): CancelResult
     {
         $body = $this->client->post(
             "payment_intents/{$this->assertIntentReference($reference)}/cancel",
@@ -163,20 +170,21 @@ final class StripeGateway implements PaymentGateway
             $error = $body['error'];
             $intent = is_array($error['payment_intent'] ?? null) ? $error['payment_intent'] : [];
 
-            return new PaymentIntentResult(
+            return new CancelResult(
                 reference: $reference,
+                // The intent's own state, not "failed" assumed from the
+                // refusal. A cancel refused because the customer finished the
+                // challenge a second earlier comes back carrying `succeeded`,
+                // and that is the most important thing the provider will ever
+                // tell us about this payment.
                 status: $this->statusAfterFailure($intent, $error),
-                // Nothing was collected, so nothing is settled. The amount is
-                // carried only so the caller has the shape it expects.
-                amount: Money::of(1, $this->currencies->get('HUF')),
                 failureCode: $failure->value,
             );
         }
 
-        return new PaymentIntentResult(
+        return new CancelResult(
             reference: $this->reference($body, 'payment_intent'),
             status: $this->status($body),
-            amount: Money::of(1, $this->currencies->get('HUF')),
         );
     }
 
@@ -185,7 +193,7 @@ final class StripeGateway implements PaymentGateway
      *
      * Same reasoning as the payment method token: a `../` resolves to another
      * endpoint entirely, and these references travel through the system from
-     * a webhook payload.
+     * webhook payloads.
      */
     private function assertIntentReference(string $reference): string
     {

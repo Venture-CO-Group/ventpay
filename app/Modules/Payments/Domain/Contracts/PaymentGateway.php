@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Domain\Contracts;
 
+use App\Modules\Payments\Domain\Gateway\CancelResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
@@ -46,7 +47,7 @@ interface PaymentGateway
      * the provider, and a customer who finishes it afterwards pays for an
      * invoice somebody else has already collected.
      */
-    public function cancelPaymentIntent(string $reference, string $idempotencyKey): PaymentIntentResult;
+    public function cancelPaymentIntent(string $reference, string $idempotencyKey): CancelResult;
 
     public function detachPaymentMethod(string $token): void;
 
