@@ -613,8 +613,14 @@ final class DatabaseBillingRun implements BillingRun
             ->where('subscription_id', $subscriptionId)
             ->where('period_start', $closing->start)
             // A voided one is a record of something withdrawn, not a claim on
-            // the month. Counting it would make a corrected invoice
-            // impossible, which is the whole of the owner's decision.
+            // the month.
+            //
+            // Held forward for M5 rather than doing anything today: the
+            // frontier guard above returns first, so this condition's true
+            // branch is unreachable from the run, and removing it fails no
+            // test. It is here so that the admin path which composes the
+            // corrected invoice does not have to remember the run's side of
+            // the rule as well.
             ->where('status', '!=', DocumentStatus::Void->value)
             ->exists();
     }

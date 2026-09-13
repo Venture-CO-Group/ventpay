@@ -485,3 +485,60 @@ it('az indoklás zárt listából jön, a szabad szöveg külön mezőbe', funct
     expect($audit->changes)->toContain('upgrade')
         ->and($audit->changes)->not->toContain('telefonos egyeztetés');
 });
+
+it('a hívó nem mondhatja a saját váltására, hogy a rendszer csinálta', function () {
+    // A `system` a rendszer saját műveleteié: az ütemezés esedékessé válása, a
+    // próbaidő vége. Ha a kliens is választhatná, hamis attribúciót írna egy
+    // olyan táblába, aminek nincs UPDATE joga — vagyis örökre hamisat, épp
+    // abban a rekordban, ami azért van, hogy megmondja, mi történt. És a
+    // `/v1` befagy: egy enum-értéket utólag kivenni breaking change.
+    $response = test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
+        'plan_version_id' => $this->business,
+        'reason' => 'system',
+    ]);
+
+    $response->assertStatus(422);
+
+    app(TenantContext::class)->bind($this->alpha->id);
+
+    expect(DB::table('billing_documents')->count())->toBe(0)
+        ->and(DB::table('subscription_events')->where('reason_code', 'system')
+            ->where('reason', 'like', 'plan changed%')->count())->toBe(0);
+});
+
+it('a megjegyzés nem szökik meg az outboxra és nem másolódik a megőrzés nélküli oszlopba', function () {
+    // A zárat két mutáció is kinyitotta úgy, hogy egyetlen teszt sem mozdult:
+    // a megjegyzést az outbox payloadjába írva (ami külső fogyasztóknak megy
+    // ki), és a `subscription_events.reason` oszlopba fűzve (aminek NINCS
+    // megőrzési szabálya). A `note` szétválasztása csak akkor ér valamit, ha
+    // a szöveg tényleg ott marad, ahol a megőrzés eléri.
+    test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
+        'plan_version_id' => $this->business,
+        'reason' => 'upgrade',
+        'note' => 'Kovács Anna telefonon kérte',
+    ])->assertOk();
+
+    app(TenantContext::class)->bind($this->alpha->id);
+
+    foreach (DB::table('outbox_events')->pluck('payload') as $payload) {
+        expect((string) $payload)->not->toContain('Kovács Anna');
+    }
+
+    foreach (DB::table('audit_logs')->pluck('changes') as $changes) {
+        expect((string) $changes)->not->toContain('Kovács Anna');
+    }
+
+    foreach (DB::table('subscription_events')->pluck('reason') as $reason) {
+        expect((string) $reason)->not->toContain('Kovács Anna');
+    }
+
+    // És pontosan egy helyen van meg — ott, ahol a megőrzés kiüríti.
+    expect(DB::table('subscription_events')->where('note', 'Kovács Anna telefonon kérte')->count())
+        ->toBe(1);
+});

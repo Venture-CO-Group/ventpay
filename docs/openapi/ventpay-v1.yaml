@@ -123,12 +123,13 @@ paths:
                     érték a váltás utáni darabszám.
                 reason:
                   type: string
-                  enum: [upgrade, downgrade, quantity_change, customer_request, correction, migration, system]
+                  enum: [upgrade, downgrade, quantity_change, customer_request, correction, migration]
                   description: >
                     Zárt lista. Az indoklás az előfizetés eseménytörténetébe
                     kerül, ami append-only és évekig őrzött — szabad szöveg ott
                     nyitott csatorna volna a személyes adatnak, törlési út
-                    nélkül.
+                    nélkül. A `system` szándékosan nincs a listán: a rendszer
+                    saját műveleteit nem a hívó nevezi meg.
                 note:
                   type: string
                   maxLength: 200

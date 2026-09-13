@@ -27,6 +27,11 @@ use Illuminate\Support\Facades\DB;
  * the half that has to exist first, because it is the half that cannot be
  * added later: a month made permanently unbillable by a unique index stays
  * that way.
+ *
+ * `down()` restores the total uniqueness, and that is not always possible
+ * with data: once a voided document and its replacement exist for the same
+ * period_start, the old constraint cannot be recreated. Stated rather than
+ * discovered during a rollback.
  */
 return new class extends Migration
 {

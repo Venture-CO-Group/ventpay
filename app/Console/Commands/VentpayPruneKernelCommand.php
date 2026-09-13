@@ -65,6 +65,7 @@ final class VentpayPruneKernelCommand extends Command
         $deletedRuns = 0;
         $clearedNotes = 0;
         $wouldDelete = 0;
+        $wouldClear = 0;
 
         foreach ($tenants as $tenantId) {
             // The policy reads this, and the owner is not exempt from it.
@@ -97,7 +98,8 @@ final class VentpayPruneKernelCommand extends Command
                 ->where('created_at', '<', $notesBefore);
 
             if ($dryRun) {
-                $wouldDelete += $keys->count() + $events->count() + $runs->count() + $notes->count();
+                $wouldDelete += $keys->count() + $events->count() + $runs->count();
+                $wouldClear += $notes->count();
 
                 continue;
             }
@@ -116,15 +118,19 @@ final class VentpayPruneKernelCommand extends Command
         $connection->statement('select set_config(?, ?, false)', [$variable, '']);
 
         if ($dryRun) {
-            $this->components->info("{$wouldDelete} expired row(s) would be deleted.");
+            // Two different things, two numbers: a deleted row is gone, a
+            // cleared note leaves its event standing.
+            $this->components->info(
+                "{$wouldDelete} expired row(s) would be deleted and {$wouldClear} change note(s) cleared."
+            );
 
             return self::SUCCESS;
         }
 
         $this->components->info(
             "Deleted {$deletedKeys} idempotency key(s), {$deletedEvents} delivered outbox event(s) "
-            ."{$deletedRuns} finished billing run(s) and cleared {$clearedNotes} change note(s) across "
-            .count($tenants).' tenant(s).'
+            ."and {$deletedRuns} finished billing run(s); cleared {$clearedNotes} change note(s). "
+            .'Across '.count($tenants).' tenant(s).'
         );
 
         return self::SUCCESS;

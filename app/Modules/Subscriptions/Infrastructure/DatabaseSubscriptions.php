@@ -150,7 +150,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 'updated_at' => $now,
             ]);
 
-            $this->recordEvent($id, null, $state, 'subscription created');
+            $this->recordEvent($id, null, $state, 'subscription created', null, ChangeReason::System);
 
             $this->outbox->record(new OutboxEvent('subscription.created', [
                 'subscription_id' => $id,
@@ -451,7 +451,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 throw new ConcurrentStateChange($subscriptionId, $from);
             }
 
-            $this->recordEvent($subscriptionId, $from, $to, $reason, $actor);
+            $this->recordEvent($subscriptionId, $from, $to, $reason, $actor, ChangeReason::System);
 
             $this->outbox->record(new OutboxEvent($this->eventNameFor($to), [
                 'subscription_id' => $subscriptionId,
@@ -613,7 +613,15 @@ final class DatabaseSubscriptions implements Subscriptions
 
                 // An event even though the state is unchanged: the customer's
                 // intent is part of the history, and the billing run reads it.
-                $this->recordEvent($subscriptionId, $from, $from, 'cancel at period end: '.$reason);
+                $this->recordEvent(
+                    $subscriptionId,
+                    $from,
+                    $from,
+                    'cancel at period end',
+                    null,
+                    ChangeReason::CustomerRequest,
+                    $reason,
+                );
 
                 $this->outbox->record(new OutboxEvent('subscription.changed', [
                     'subscription_id' => $subscriptionId,
@@ -770,7 +778,15 @@ final class DatabaseSubscriptions implements Subscriptions
                 $this->advancePeriod($subscriptionId);
             }
 
-            $this->recordEvent($subscriptionId, $state, $state, 'cancellation revoked: '.$reason);
+            $this->recordEvent(
+                $subscriptionId,
+                $state,
+                $state,
+                'cancellation revoked',
+                null,
+                ChangeReason::CustomerRequest,
+                $reason,
+            );
 
             $this->outbox->record(new OutboxEvent('subscription.changed', [
                 'subscription_id' => $subscriptionId,
@@ -1717,13 +1733,22 @@ final class DatabaseSubscriptions implements Subscriptions
         });
     }
 
+    /**
+     * Writes one line of the subscription's history.
+     *
+     * The coded reason has no default. Defaulted to `system`, every
+     * cancellation a customer asked for was recorded as something the system
+     * did — false, in a table with no UPDATE privilege, so false for ever.
+     * It is the same shape as the quantity that defaulted to one and
+     * cancelled nine seats: a default deciding a meaning nobody stated.
+     */
     private function recordEvent(
         string $subscriptionId,
         ?SubscriptionState $from,
         SubscriptionState $to,
         string $reason,
-        ?AuditActor $actor = null,
-        ChangeReason $code = ChangeReason::System,
+        ?AuditActor $actor,
+        ChangeReason $code,
         ?string $note = null,
     ): void {
         $actor ??= $this->actors->actor();

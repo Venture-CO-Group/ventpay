@@ -62,7 +62,7 @@ final class SubscriptionPreviewController
             // permanent channel for personal data into a table with no
             // deletion path. Anything in a person's own words goes in `note`,
             // which has its own retention rule.
-            'reason' => ['required', Rule::enum(ChangeReason::class)],
+            'reason' => ['required', Rule::enum(ChangeReason::class)->only(ChangeReason::clientChoosable())],
             'note' => ['sometimes', 'nullable', 'string', 'max:200'],
             // A ceiling: the quantity multiplies money, and an unbounded one
             // reaches the money arithmetic's own limit rather than a validation

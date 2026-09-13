@@ -21,6 +21,14 @@ use Illuminate\Support\Facades\Schema;
  * and a separate note with its own retention. Deleting the note on request
  * leaves the history intact, which is the point of having two columns rather
  * than one careful habit.
+ *
+ * Two things stated rather than hidden. The backfill, the NOT NULL and the
+ * CHECK are in one migration, against the repo's own expand → backfill in a
+ * job → constrain rule; it runs on zero rows today, and `subscription_events`
+ * is a table that only ever grows, so the next column added here should not
+ * copy this. And `down()` is structurally sound but not always reversible
+ * with data: it cannot un-split a note that has been written separately from
+ * its reason.
  */
 return new class extends Migration
 {

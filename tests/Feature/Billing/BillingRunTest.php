@@ -1301,3 +1301,32 @@ it('a sztornózott periódus újraszámlázható, a nem sztornózott nem', funct
         // És egy MÁSODIK élő bizonylat már nem fér el mellé.
         ->and($replacement)->toThrow(QueryException::class);
 });
+
+it('a sztornó után a futás nem próbálja pótolni a hónapot — az emberi művelet', function () {
+    // A pótbizonylat összeállítása M5 admin munka. A futás oldalát rögzítjük,
+    // hogy az M5 ne abban a hitben nyúljon hozzá, hogy a viselkedés le van
+    // fedve: a sztornó után a futás nem áll neki újraszámlázni a lezárt
+    // hónapot, és a frontier sem mozdul.
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->first();
+    $this->documents->finalize($document->id);
+
+    $frontier = $this->subscriptions->find($this->subscription->id)->billedThrough;
+
+    $this->documents->void($document->id, 'rossz összeggel állt ki');
+
+    // Ugyanaznap: nem pótol.
+    expect(sweep_at('2026-04-01T03:05:00'))->toBe(0);
+
+    expect($this->subscriptions->find($this->subscription->id)->billedThrough?->toIso8601String())
+        ->toBe($frontier?->toIso8601String());
+
+    // A következő hónap viszont normálisan számlázódik.
+    expect(sweep_at('2026-05-01T00:05:00'))->toBe(1);
+
+    expect(DB::table('billing_documents')
+        ->where('subscription_id', $this->subscription->id)
+        ->where('status', '!=', 'void')
+        ->count())->toBe(1);
+});

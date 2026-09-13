@@ -47,6 +47,36 @@ viselkedést, egy pedig külön packetet nyitott.
       kód a régi szabályt követi (a fordulónapi állapot dönt), tehát a szüneteltetés
       élesítése előtt meg kell lennie
 
+### Első biztonsági kör (1 blokkoló + 8 SHOULD)
+
+- [x] **a `system` benne maradt a publikus zárt listában.** A hívó a saját váltását „a
+      rendszer csinálta"-ként írhatta volna egy olyan táblába, aminek nincs UPDATE joga —
+      vagyis örökre hamisat, épp abban a rekordban, ami azért van, hogy megmondja, mi
+      történt. És a `/v1` befagy: egy enum-értéket utólag kivenni breaking change. A
+      tulajdonos hat értéket hagyott jóvá, a kód hetet fogadott el
+- [x] **a megjegyzés két úton is kiszökhetett, és egyik mutációra sem mozdult teszt:** az
+      outbox payloadjába (ami külső fogyasztóknak megy ki), és a
+      `subscription_events.reason` oszlopba fűzve (aminek nincs megőrzési szabálya). A
+      `note` szétválasztása csak akkor ér valamit, ha a szöveg ott marad, ahol a megőrzés
+      eléri
+- [x] a megőrzésnek **mindkét fele** kimondva: a friss megjegyzés túléli a metszést, a
+      lejárt eltűnik. Eddig csak az utóbbit mértem, tehát „minden megjegyzés azonnali
+      törlése" ugyanúgy zöld lett volna
+- [x] **a `recordEvent()` kódolt indoklása kötelező paraméter lett.** `system`-re
+      alapértelmezve minden vevő által kezdeményezett lemondás „rendszer"-ként rögzült —
+      ugyanaz az alakzat, amiért a `quantity = 1` kilenc licencet mondott le
+- [x] a futás `documentExists()` őrének kommentje kimondja, hogy **M5-re előretartott
+      védekezés**, és a mai viselkedés (a futás nem pótolja a sztornózott hónapot) külön
+      teszttel rögzítve
+- [x] a metszés kimenete két külön számot ad: a törölt sor eltűnik, a kiürített megjegyzés
+      eseménye áll
+- [x] a két migráció docblockja kimondja, hogy a `down()` **adattal nem mindig
+      visszafordítható**, és hogy a backfill+constraint egy migrációban precedensnek rossz
+
+**Átvitt tételek:** a `void()` indoklása még szabad szöveg (M5), a megjegyzésekre nincs
+kérésre-törlési út (HUMAN-QUEUE #15 nevesíti), és a pótbizonylat szerkezeti kényszere
+(exclusion constraint a periódus-tartományra) az M5-tel egy packetben.
+
 ## M1.4 packet állapota
 
 Ág: `feat/m1-billing-run`

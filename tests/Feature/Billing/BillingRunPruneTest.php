@@ -213,7 +213,18 @@ it('a megjegyzés lejár, az eseménytörténet marad', function () {
 
     expect(DB::table('subscription_events')->whereNotNull('note')->count())->toBe(1);
 
-    // Jóval a megjegyzés megőrzési ideje után.
+    // Előbb a megőrzési időn BELÜL: a friss megjegyzés túléli. Enélkül a
+    // szabály másik fele nincs kimondva, és „minden megjegyzés azonnali
+    // törlése" ugyanúgy zöld volna.
+    Carbon::setTestNow(Carbon::parse('2027-03-16T00:00:00', 'Europe/Budapest'));
+
+    $this->artisan('ventpay:prune-kernel')->assertSuccessful();
+
+    $context->bind($tenant->id);
+
+    expect(DB::table('subscription_events')->whereNotNull('note')->count())->toBe(1);
+
+    // És jóval a megőrzési idő után eltűnik.
     Carbon::setTestNow(Carbon::parse('2029-03-16T00:00:00', 'Europe/Budapest'));
 
     $this->artisan('ventpay:prune-kernel')->assertSuccessful();

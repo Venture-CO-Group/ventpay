@@ -227,3 +227,17 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
 - **Amíg ez nincs kész, a kód a régi szabályt követi** (a fordulónapi állapot dönt), tehát
   a szüneteltetés élesítése ELŐTT a packetnek meg kell lennie. A HUMAN-QUEUE #18 ezt
   kimondja.
+- **A `void()` indoklása még szabad szöveg**, és az `audit_logs.changes`-be megy, aminek
+  nincs megőrzési szabálya. Az M5 „javított bizonylat" folyamata épp ezt a metódust fogja
+  hívni, emberi kézzel gépelt indoklással. A `ChangeReason` mintáját ide is át kell hozni,
+  legkésőbb az M5 admin felülettel egy packetben.
+- **Kérésre-törlési út a megjegyzésekre.** Ma csak időalapú ürítés van (730 nap). Egy
+  konkrét előfizetésre/ügyfélre szóló GDPR-kérésre nincs mechanizmus — kell egy
+  `ventpay:forget-subscription-notes {subscription}` az owner connectionön, vagy egy admin
+  végpont. HUMAN-QUEUE #15 nevesíti.
+- **Az M5 pótbizonylat szerkezeti kényszere.** A részleges egyediség „egy élő bizonylat
+  PONTOSAN azonos `period_start`-ra" garanciát ad. Egy kézzel összeállított pótbizonylatot
+  ma semmi nem kényszerít az eredeti `period_start` újrahasználatára vagy a
+  `voids_document_id` kitöltésére — két élő bizonylat, egy másodperccel eltérő kezdettel,
+  ugyanarra a hónapra szerkezetileg lehetséges. A helye egy exclusion constraint a
+  periódus-tartományra; az M5-tel egy packetben.

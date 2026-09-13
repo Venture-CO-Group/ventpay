@@ -38,6 +38,36 @@ enum ChangeReason: string
     /** Moving an arrangement that already existed somewhere else. */
     case Migration = 'migration';
 
-    /** The system did it: a schedule falling due, a trial ending. */
+    /**
+     * The system did it: a schedule falling due, a trial ending.
+     *
+     * Never accepted from a caller — see {@see clientChoosable()}.
+     */
     case System = 'system';
+
+    /**
+     * The reasons a caller may give.
+     *
+     * `system` is not among them. A client able to label its own change as
+     * something the system did would be writing a false attribution into a
+     * table with no UPDATE privilege: false for ever, in the one record that
+     * exists to say what happened. The audit row's actor stays honest either
+     * way, but the coded reason would not.
+     *
+     * Written out rather than filtered from the cases, so that adding a case
+     * to the enum does not quietly add it to the public API — which freezes.
+     *
+     * @return list<self>
+     */
+    public static function clientChoosable(): array
+    {
+        return [
+            self::Upgrade,
+            self::Downgrade,
+            self::QuantityChange,
+            self::CustomerRequest,
+            self::Correction,
+            self::Migration,
+        ];
+    }
 }
