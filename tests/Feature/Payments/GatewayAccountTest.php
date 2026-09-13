@@ -1,0 +1,122 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Payments\Infrastructure\GatewayAccounts;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+beforeEach(function () {
+    $this->context = app(TenantContext::class);
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id);
+});
+
+function gateway_account(array $overrides = []): string
+{
+    $id = (string) Str::uuid();
+
+    DB::table('gateway_accounts')->insert($overrides + [
+        'id' => $id,
+        'tenant_id' => test()->tenant->id,
+        'provider' => 'stripe',
+        'external_account_id' => 'acct_1Oq1aB2eZvKYlo2C',
+        'livemode' => false,
+        'credential_source' => 'env',
+        'display_name' => 'Alpha sandbox',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    return $id;
+}
+
+it('a tábla EGYETLEN oszlopa sem tarthat titkot', function () {
+    // Ez nem stílus: a spec 21.2 szerint a kulcs ide, `@venture/kms`
+    // borítékkal titkosítva tartozna — a kms viszont nem él. Amíg nem, a titok
+    // env-ből jön, és ez a tábla csak azt tartja nyilván, MELYIK fiókról van
+    // szó. Egy „ideiglenes" titkos oszlop itt a legrosszabb hely a platform
+    // szabályának megszegésére.
+    $columns = DB::table('information_schema.columns')
+        ->where('table_schema', 'public')
+        ->where('table_name', 'gateway_accounts')
+        ->pluck('column_name')
+        ->all();
+
+    // Fehérlista, nem tiltólista: egy `credential` vagy `sk` nevű oszlop
+    // átmenne a tiltólistán, és pont az a fajta név, amit valaki jóhiszeműen
+    // ad. Ami ide kerül, azt ki kell mondani.
+    sort($columns);
+
+    expect($columns)->toBe([
+        'created_at', 'credential_source', 'display_name', 'external_account_id',
+        'id', 'livemode', 'provider', 'tenant_id', 'updated_at', 'verified_at',
+        'webhook_endpoint_id',
+    ]);
+});
+
+it('egy tenantnak egy szolgáltatónál egy fiókja van', function () {
+    gateway_account();
+
+    expect(fn () => gateway_account(['external_account_id' => 'acct_masik']))
+        ->toThrow(QueryException::class);
+});
+
+it('ismeretlen szolgáltatót nem fogad el', function () {
+    expect(fn () => gateway_account(['provider' => 'barion']))->toThrow(QueryException::class);
+});
+
+it('a hitelesítő forrása csak env lehet — a kms még nem él', function () {
+    // A CHECK az a hely, ahol a következő ember megtudja, hogy a `kms`
+    // felvétele nem konfigurációs apróság: HUMAN-QUEUE #22.
+    expect(fn () => gateway_account(['credential_source' => 'kms']))->toThrow(QueryException::class);
+    expect(fn () => gateway_account(['credential_source' => 'database']))->toThrow(QueryException::class);
+});
+
+it('másik tenant fiókja nem látszik', function () {
+    gateway_account();
+
+    $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
+        'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
+    ]));
+
+    $this->context->bind($beta->id);
+
+    expect(DB::table('gateway_accounts')->count())->toBe(0);
+});
+
+it('a fiók megmondja, éles-e — hogy a teszt kulcs éles fiókon látható legyen', function () {
+    $id = gateway_account(['livemode' => true]);
+
+    /** @var object{livemode: bool} $row */
+    $row = DB::table('gateway_accounts')->where('id', $id)->first();
+
+    expect($row->livemode)->toBeTrue();
+});
+
+it('az éles fiókra mutató teszt kulcs hangos hiba, nem néma terhelés', function () {
+    // A tábla azért létezik, hogy ez az eltérés megtalálható legyen. Ha senki
+    // nem olvassa vissza, a tábla csak egy szándékot dokumentál.
+    gateway_account(['livemode' => true]);
+
+    $accounts = app(GatewayAccounts::class);
+
+    expect(fn () => $accounts->assertUsable('stripe', credentialIsLive: false))
+        ->toThrow(RuntimeException::class);
+
+    // Egyező módban viszont átmegy.
+    expect($accounts->assertUsable('stripe', credentialIsLive: true))->toBeNull();
+});
+
+it('fiók nélkül nem indul hívás', function () {
+    $accounts = app(GatewayAccounts::class);
+
+    expect(fn () => $accounts->assertUsable('stripe', credentialIsLive: false))
+        ->toThrow(RuntimeException::class);
+});

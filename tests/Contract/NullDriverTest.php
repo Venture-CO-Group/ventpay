@@ -41,11 +41,12 @@ it('az éles driver feloldása kapcsoló nélkül kivétel', function (string $f
 ]);
 
 it('a kapcsoló felkapcsolva sem talál ki élő drivert', function () {
-    // A kapcsoló nem varázsszó: a Stripe adapter az M2-ben készül el, és
-    // addig a hiba mondja ki, hogy nincs mit feloldani.
+    // A kapcsoló nem varázsszó. A Stripe adapter az M2.1-ben elkészült, tehát
+    // a példa egy olyan szolgáltató, amihez tényleg nincs kód — a hiba
+    // kimondja, hogy nincs mit feloldani, nem azt, hogy a kapcsoló rossz.
     config()->set('ventpay.live.payments', true);
 
-    expect(fn () => app(GatewayFactory::class)->make('stripe'))
+    expect(fn () => app(GatewayFactory::class)->make('barion'))
         ->toThrow(RuntimeException::class);
 });
 
@@ -71,9 +72,13 @@ it('éles SDK-t semmi nem példányosít', function () {
     $finder = (new Finder)->files()->in(base_path('app'))->name('*.php');
 
     foreach ($finder as $file) {
-        foreach (['Stripe\\', 'new \\Stripe', 'Szamlazz\\'] as $needle) {
-            if (str_contains($file->getContents(), $needle)) {
-                $offenders[] = $file->getRelativePathname().' → '.$needle;
+        // A szolgáltató GYÖKÉR-névtere, nem a sajátunké: az
+        // `App\...\Infrastructure\Stripe\` a mi adapterünk névtere, a
+        // `\Stripe\` az SDK-é. A `GatewayIsolationTest` ugyanezt méri a
+        // Stripe-ra részletesebben; ez a teszt a többi szolgáltatót is fogja.
+        foreach (['Stripe', 'Szamlazz'] as $vendor) {
+            if (preg_match('/(?<![A-Za-z0-9_\\\\])'.$vendor.'\\\\/', $file->getContents()) === 1) {
+                $offenders[] = $file->getRelativePathname().' → '.$vendor.' SDK';
             }
         }
     }

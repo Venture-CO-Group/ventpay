@@ -56,6 +56,7 @@ return [
             'billing_documents',
             'billing_document_lines',
             'billing_run_items',
+            'gateway_accounts',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -88,6 +89,20 @@ return [
      */
     'payments' => [
         'driver' => env('PAYMENTS_DRIVER') ?: 'null',
+
+        'stripe' => [
+            // Secrets come from the environment and nowhere else. There is no
+            // per-tenant key yet: that needs @venture/kms envelope encryption
+            // (specifikáció 21.2), which is not live — HUMAN-QUEUE #22.
+            'secret' => env('STRIPE_SECRET', ''),
+            'webhook_secret' => env('STRIPE_WEBHOOK_SECRET', ''),
+            // Pinned, not "whatever the account is set to": Stripe changes
+            // response shapes between versions, and a dashboard click must not
+            // change what the adapter parses.
+            'api_version' => env('STRIPE_API_VERSION', '2025-08-27.basil'),
+            // Specifikáció 12.5.
+            'webhook_tolerance_seconds' => 300,
+        ],
     ],
 
     'invoicing' => [

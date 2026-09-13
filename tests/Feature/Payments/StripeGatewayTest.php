@@ -1,0 +1,842 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
+use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
+use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
+use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
+use App\Modules\Payments\Domain\Gateway\PaymentIntentStatus;
+use App\Modules\Payments\Domain\Gateway\RefundRequest;
+use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
+use App\Modules\Payments\Domain\UnsupportedCapability;
+use App\Modules\Payments\Infrastructure\GatewayFactory;
+use App\Modules\Payments\Infrastructure\Stripe\StripeGateway;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\UnknownCurrency;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Support\Drivers\LiveDriverDisabled;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+function stripe_fixture(string $name): array
+{
+    /** @var array<string, mixed> $decoded */
+    $decoded = json_decode(
+        (string) file_get_contents(base_path("tests/Fixtures/stripe/{$name}.json")),
+        true,
+        512,
+        JSON_THROW_ON_ERROR
+    );
+
+    return $decoded;
+}
+
+function stripe_account(bool $livemode = false): void
+{
+    // A KÖTÖTT bérlőé, nem a fixtúráé: az RLS a session változóját nézi, és
+    // egy másik bérlő azonosítójával az insert jogosan bukik el.
+    DB::table('gateway_accounts')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => app(TenantContext::class)->id(),
+        'provider' => 'stripe',
+        'external_account_id' => 'acct_probe',
+        'livemode' => $livemode,
+        'credential_source' => 'env',
+        'display_name' => 'Alpha sandbox',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+}
+
+beforeEach(function () {
+    $this->context = app(TenantContext::class);
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id);
+
+    // Felismert alakú teszt-kulcs. Az adapter nem „csak az élest nézi": ismert
+    // előtagot KÖVETEL (`sk_`/`rk_`, `_live_`/`_test_`), és bármi másra nem
+    // hív — ezért nem lehet itt egy tetszőleges sztring. Két literálból fűzve,
+    // hogy a titok-szkennerek ne hitelesítőnek olvassák: fixtúra, nem kulcs.
+    config()->set('ventpay.payments.stripe.secret', 'rk_'.'test_placeholder');
+    config()->set('ventpay.payments.stripe.webhook_secret', 'ventpay-test-webhook-signing-value');
+
+    $this->huf = new Currency('HUF', 0);
+    $this->gateway = app(StripeGateway::class);
+
+    // A bérlő fiókja nyilvántartva — enélkül az adapter nem hív, és minden
+    // teszt arról szólna.
+    stripe_account();
+});
+
+it('a képességeit kimondja, és a nem deklaráltat elutasítja', function () {
+    $capabilities = $this->gateway->capabilities();
+
+    expect($capabilities->supports('recurring'))->toBeTrue()
+        ->and($capabilities->supports('mit'))->toBeTrue()
+        ->and($capabilities->supports('three_ds'))->toBeTrue()
+        ->and($capabilities->supports('partial_refund'))->toBeTrue();
+
+    // Amit a Stripe tud, de mi nem kötöttünk be: a kimondott nem jobb, mint a
+    // hallgatólagos igen.
+    expect(fn () => $capabilities->require('payout_reporting'))
+        ->toThrow(UnsupportedCapability::class);
+});
+
+it('a forintot századokban küldi ki, és a válasz forintban jön vissza', function () {
+    Http::fake([
+        'api.stripe.com/v1/payment_intents' => Http::response(stripe_fixture('payment_intent_succeeded')),
+    ]);
+
+    $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-1',
+        paymentMethodToken: 'pm_probe',
+    ));
+
+    Http::assertSent(function (Request $request): bool {
+        return $request['amount'] === 3_100_000 && $request['currency'] === 'huf';
+    });
+
+    expect($result->status)->toBe(PaymentIntentStatus::Succeeded)
+        ->and($result->amount->amountMinor)->toBe(31_000)
+        ->and($result->amount->currency->code)->toBe('HUF');
+});
+
+it('az idempotencia-kulcs a BELSŐ műveletből származik, és kétszer ugyanaz', function () {
+    Http::fake([
+        'api.stripe.com/*' => Http::response(stripe_fixture('payment_intent_succeeded')),
+    ]);
+
+    $request = new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'invoice-2026-03',
+    );
+
+    $this->gateway->createPaymentIntent($request);
+    $this->gateway->createPaymentIntent($request);
+
+    $keys = [];
+
+    Http::assertSent(function (Request $request) use (&$keys): bool {
+        $keys[] = $request->header('Idempotency-Key')[0] ?? null;
+
+        return true;
+    });
+
+    expect($keys)->toHaveCount(2)
+        ->and($keys[0])->toBe($keys[1])
+        ->and($keys[0])->not->toBeNull();
+});
+
+it('két tenant ugyanazzal a belső kulccsal külön idempotencia-kulcsot küld', function () {
+    // Az idempotencia-kulcs csak tenanten belül egyedi (a tároló indexe
+    // `(tenant_id, idempotency_key, endpoint)`). Tenant nélkül két bérlő
+    // ugyanazt a kulcsot küldené, és a Stripe a MÁSIK bérlő fizetését adná
+    // vissza válaszként.
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_fixture('payment_intent_succeeded'))]);
+
+    $request = new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'invoice-2026-03',
+    );
+
+    $this->gateway->createPaymentIntent($request);
+
+    $beta = $this->context->runFor($this->tenant->id, fn () => Tenant::create([
+        'slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC',
+    ]));
+    $this->context->bind($beta->id);
+    stripe_account();
+
+    app(StripeGateway::class)->createPaymentIntent($request);
+
+    $keys = [];
+    Http::assertSent(function (Request $request) use (&$keys): bool {
+        $keys[] = $request->header('Idempotency-Key')[0] ?? null;
+
+        return true;
+    });
+
+    expect($keys[0])->not->toBe($keys[1]);
+});
+
+it('a 3DS-t igénylő fizetésre átirányítási adatot ad, nem hibát', function () {
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_fixture('payment_intent_requires_action'))]);
+
+    $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-3ds',
+    ));
+
+    expect($result->status)->toBe(PaymentIntentStatus::RequiresAction)
+        ->and($result->requiresActionUrl)->toStartWith('https://hooks.stripe.com/')
+        ->and($result->clientSecret)->not->toBeNull();
+});
+
+it('az elutasított kártyát belső hibakódra képezi, nem a Stripe szövegére', function () {
+    Http::fake([
+        'api.stripe.com/*' => Http::response(stripe_fixture('payment_intent_card_declined'), 402),
+    ]);
+
+    $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-declined',
+    ));
+
+    // A KÍSÉRLET bukott el, a szándék nem: a `requires_payment_method` azt
+    // jelenti, hogy a vevő másik kártyát adhat. „Failed"-nek olvasva eldobnánk
+    // egy még befejezhető fizetést. A kudarcot a hibakód mondja ki, nem az
+    // állapot — a kettő két külön kérdés.
+    expect($result->status)->toBe(PaymentIntentStatus::RequiresPaymentMethod)
+        ->and($result->failureCode)->toBe(GatewayFailure::InsufficientFunds->value)
+        ->and($result->reference)->toBe('pi_3Oq1aB2eZvKYlo2C0opqrstu');
+});
+
+it('a szándék nélküli hiba viszont bukott fizetés, nem félig kész', function () {
+    // Ha a Stripe hibát ad és nincs mellette payment_intent (rate limit,
+    // hibás kérés), nincs mit folytatni.
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_fixture('rate_limited'), 429)]);
+
+    $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-rate-limited',
+    ));
+
+    expect($result->status)->toBe(PaymentIntentStatus::Failed)
+        ->and($result->failureCode)->toBe(GatewayFailure::TemporarilyUnavailable->value)
+        ->and($result->reference)->toBe('');
+});
+
+it('MIT megújításkor off_session-t küld, a mandátumra hivatkozva', function () {
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_fixture('payment_intent_succeeded'))]);
+
+    $this->gateway->confirmOffSession(new OffSessionRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        paymentMethodToken: 'pm_probe',
+        mandateReference: 'mandate-1',
+        idempotencyKey: 'renewal-2026-04',
+    ));
+
+    Http::assertSent(function (Request $request): bool {
+        return $request['off_session'] === 'true'
+            && $request['confirm'] === 'true'
+            && $request['payment_method'] === 'pm_probe';
+    });
+});
+
+it('a MIT-en kért hitelesítést NEM próbálja újra némán', function () {
+    // Specifikáció 12.3. A visszaadott hibakód kimondja, hogy a vevő kell
+    // hozzá, és hogy nem újrapróbálható — a dunning ezt olvassa.
+    Http::fake([
+        'api.stripe.com/*' => Http::response(stripe_fixture('payment_intent_authentication_required'), 402),
+    ]);
+
+    $result = $this->gateway->confirmOffSession(new OffSessionRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        paymentMethodToken: 'pm_probe',
+        mandateReference: 'mandate-1',
+        idempotencyKey: 'renewal-2026-05',
+    ));
+
+    $failure = GatewayFailure::from((string) $result->failureCode);
+
+    expect($failure)->toBe(GatewayFailure::AuthenticationRequired)
+        ->and($failure->isRetryable())->toBeFalse()
+        ->and($failure->needsCustomer())->toBeTrue();
+
+    // És egyetlen hívás ment ki, nem kettő.
+    Http::assertSentCount(1);
+});
+
+it('a részleges visszatérítés összege forintban megy és forintban jön', function () {
+    Http::fake(['api.stripe.com/v1/refunds' => Http::response(stripe_fixture('refund_succeeded'))]);
+
+    $result = $this->gateway->refund(new RefundRequest(
+        paymentReference: 'pi_3Oq1aB2eZvKYlo2C0abcdefg',
+        amount: Money::of(10_000, $this->huf),
+        idempotencyKey: 'refund-1',
+    ));
+
+    Http::assertSent(fn (Request $request): bool => $request['amount'] === 1_000_000);
+
+    expect($result->amount->amountMinor)->toBe(10_000)
+        ->and($result->status)->toBe(PaymentIntentStatus::Succeeded);
+});
+
+it('a fizetési mód leválasztása a Stripe végpontjára megy', function () {
+    Http::fake(['api.stripe.com/*' => Http::response(['id' => 'pm_probe', 'object' => 'payment_method'])]);
+
+    $this->gateway->detachPaymentMethod('pm_probe');
+
+    Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/payment_methods/pm_probe/detach'));
+});
+
+it('a setup intent kliens-titkot ad', function () {
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_fixture('setup_intent_succeeded'))]);
+
+    $result = $this->gateway->createSetupIntent(new SetupIntentRequest(
+        customerReference: 'cus_probe',
+        idempotencyKey: 'setup-1',
+    ));
+
+    expect($result->clientSecret)->not->toBeNull()
+        ->and($result->status)->toBe(PaymentIntentStatus::Succeeded);
+});
+
+it('a kapcsoló nélkül fel sem épül', function () {
+    config()->set('ventpay.live.payments', false);
+
+    expect(fn () => app(GatewayFactory::class)->make('stripe'))
+        ->toThrow(LiveDriverDisabled::class);
+});
+
+it('kapcsolóval viszont a Stripe adaptert adja', function () {
+    config()->set('ventpay.live.payments', true);
+
+    expect(app(GatewayFactory::class)->make('stripe'))->toBeInstanceOf(StripeGateway::class);
+});
+
+it('a nem JSON 502 átmeneti hiba, nem kivétel', function () {
+    // A dunning `GatewayFailure`-t olvas; kivételt nem tud olvasni. Egy edge
+    // 502 vagy megszakadt kapcsolat nem JSON, tehát az `api_error` ág nem fut
+    // le rá — és „nincs id a válaszban" kivétel lett belőle: örökös
+    // job-újrapróbálás vagy elveszett megújítás.
+    Http::fake(['api.stripe.com/*' => Http::response('<html>502 Bad Gateway</html>', 502)]);
+
+    $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-502',
+    ));
+
+    expect($result->status)->toBe(PaymentIntentStatus::Failed)
+        ->and($result->failureCode)->toBe(GatewayFailure::TemporarilyUnavailable->value)
+        ->and(GatewayFailure::from((string) $result->failureCode)->isRetryable())->toBeTrue();
+});
+
+it('az üres 200-as törzs sem kivétel', function () {
+    Http::fake(['api.stripe.com/*' => Http::response('', 200)]);
+
+    $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-empty',
+    ));
+
+    expect($result->failureCode)->toBe(GatewayFailure::TemporarilyUnavailable->value);
+});
+
+it('a visszatérítés összegét nem veszi el a szolgáltatótól ellenőrzés nélkül', function () {
+    // A payments szabály: a visszatérítés soha nem haladhatja meg a fizetést.
+    // Ez az egyetlen réteg, ami a kértet és a kapottat EGYSZERRE látja.
+    Http::fake(['api.stripe.com/v1/refunds' => Http::response([
+        'id' => 're_probe', 'object' => 'refund', 'status' => 'succeeded',
+        'amount' => 9_900_000, 'currency' => 'huf',
+    ])]);
+
+    expect(fn () => $this->gateway->refund(new RefundRequest(
+        paymentReference: 'pi_probe',
+        amount: Money::of(10_000, $this->huf),
+        idempotencyKey: 'refund-mismatch',
+    )))->toThrow(GatewayContradiction::class);
+});
+
+it('a válasz devizáját sem — 31 000 Ft nem lehet 31 000 EUR', function () {
+    Http::fake(['api.stripe.com/*' => Http::response([
+        'id' => 'pi_probe', 'object' => 'payment_intent', 'status' => 'succeeded',
+        'amount' => 3_100_000, 'currency' => 'eur',
+    ])]);
+
+    expect(fn () => $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-currency',
+    )))->toThrow(GatewayContradiction::class);
+});
+
+it('az összeg nélküli sikeres válasz sem könyveli el a kért összeget rendezettként', function () {
+    Http::fake(['api.stripe.com/*' => Http::response([
+        'id' => 'pi_probe', 'object' => 'payment_intent', 'status' => 'succeeded',
+    ])]);
+
+    expect(fn () => $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-no-amount',
+    )))->toThrow(GatewayContradiction::class);
+});
+
+it('ugyanaz a belső kulcs két végponton KÜLÖN kimenő kulcsot kap', function () {
+    // A belső egyediség `(tenant_id, idempotency_key, endpoint)`, tehát a hívó
+    // JOGOSAN használja ugyanazt a kulcsot két végponton. Kifelé azonosan
+    // küldve a Stripe `idempotency_error`-t ad → `RequestRejected` → nem
+    // újrapróbálható → a visszatérítés némán soha nem történik meg.
+    Http::fake([
+        'api.stripe.com/v1/payment_intents' => Http::response(stripe_fixture('payment_intent_succeeded')),
+        'api.stripe.com/v1/refunds' => Http::response(stripe_fixture('refund_succeeded')),
+    ]);
+
+    $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'invoice-2026-03',
+    ));
+
+    $this->gateway->refund(new RefundRequest(
+        paymentReference: 'pi_3Oq1aB2eZvKYlo2C0abcdefg',
+        amount: Money::of(10_000, $this->huf),
+        idempotencyKey: 'invoice-2026-03',
+    ));
+
+    $keys = [];
+    Http::assertSent(function (Request $request) use (&$keys): bool {
+        $keys[$request->url()] = $request->header('Idempotency-Key')[0] ?? null;
+
+        return true;
+    });
+
+    expect(array_values($keys))->toHaveCount(2)
+        ->and(array_values($keys)[0])->not->toBe(array_values($keys)[1]);
+});
+
+it('a fizetési mód azonosítóját megvizsgálja, mielőtt útvonalba teszi', function () {
+    // A `pm_...` token a Stripe.js folyamatban a kliens felől érkezik. Útvonalba
+    // illesztve egy `../` a kérést egy MÁSIK végpontra viszi — az RFC 3986
+    // feloldás után `/v1/charges/ch_x/detach` lesz belőle.
+    Http::fake(['api.stripe.com/*' => Http::response(['id' => 'pm_probe'])]);
+
+    expect(fn () => $this->gateway->detachPaymentMethod('pm_x/../../charges/ch_v'))
+        ->toThrow(InvalidArgumentException::class);
+
+    expect(fn () => $this->gateway->detachPaymentMethod('pm_x?expand[]=customer'))
+        ->toThrow(InvalidArgumentException::class);
+
+    Http::assertNothingSent();
+});
+
+it('a csalárdnak jelölt kártyát azonnal leválasztandónak mondja', function () {
+    // A payments szabály: `stolen_card` / `fraudulent` esetén nulla retry ÉS a
+    // fizetési mód azonnal leválasztva. A nulla retry önmagában kevés — az
+    // adapter kimenetének hordoznia kell a leválasztási döntést is.
+    Http::fake(['api.stripe.com/*' => Http::response([
+        'error' => [
+            'type' => 'card_error', 'code' => 'card_declined', 'decline_code' => 'fraudulent',
+            'payment_intent' => ['id' => 'pi_probe', 'status' => 'requires_payment_method'],
+        ],
+    ], 402)]);
+
+    $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-fraud',
+    ));
+
+    $failure = GatewayFailure::from((string) $result->failureCode);
+
+    expect($failure)->toBe(GatewayFailure::Fraudulent)
+        ->and($failure->isRetryable())->toBeFalse()
+        ->and($failure->mustDetach())->toBeTrue();
+
+    // És a lopott kártya ugyanígy.
+    expect(GatewayFailure::CardStolen->mustDetach())->toBeTrue()
+        ->and(GatewayFailure::InsufficientFunds->mustDetach())->toBeFalse();
+});
+
+it('a nem regisztrált devizát a hívás ELŐTT utasítja el', function () {
+    // A `capabilities()` `multi_currency`-t hirdet, a regiszterben hat deviza
+    // van. Ha az ismeretlen deviza csak a válasz feldolgozásakor bukik el, a
+    // terhelés már lement — a hibát egy sikeres fizetés után kapjuk.
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_fixture('payment_intent_succeeded'))]);
+
+    expect(fn () => $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(1_000, new Currency('SEK', 2)),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-sek',
+    )))->toThrow(UnknownCurrency::class);
+
+    Http::assertNothingSent();
+});
+
+it('fiók-nyilvántartás nélkül egyetlen hívás sem indul', function () {
+    DB::table('gateway_accounts')->delete();
+
+    // A `gateway_accounts` azért létezik, hogy egy teszt kulcs éles fiókon
+    // megtalálható legyen. Ha az ellenőrzés nincs bekötve, az az esemény, amit
+    // őriz, a `PAYMENTS_LIVE` billentésekor következik be — ami
+    // konfigurációváltozás, nem kódreview, tehát soha nem kerül emberi szem elé.
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_fixture('payment_intent_succeeded'))]);
+
+    expect(fn () => $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-no-account',
+    )))->toThrow(RuntimeException::class);
+
+    Http::assertNothingSent();
+});
+
+it('éles fiók + teszt kulcs: a hívás előtt bukik el', function () {
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_fixture('payment_intent_succeeded'))]);
+
+    DB::table('gateway_accounts')->delete();
+    DB::table('gateway_accounts')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'provider' => 'stripe',
+        'external_account_id' => 'acct_live',
+        'livemode' => true,
+        'credential_source' => 'env',
+        'display_name' => 'Alpha éles',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    expect(fn () => $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-live-account',
+    )))->toThrow(RuntimeException::class);
+
+    Http::assertNothingSent();
+});
+
+it('a kimenő idempotencia-kulcs alakja befagyasztva', function () {
+    // Ha ez az alak megváltozik, egy félbemaradt hívás újrapróbálása MÁS
+    // kulcsot küld ki, a Stripe nem deduplikál, és a terhelés kétszer megy le.
+    // A vektor a `tenant:endpoint:key` hármas sha256-ja — külön kiszámolva,
+    // nem a kód kifejezésével.
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_fixture('payment_intent_succeeded'))]);
+
+    $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'invoice-2026-03',
+    ));
+
+    $expected = 'ventpay_'.hash('sha256', $this->tenant->id.':payment_intent:invoice-2026-03');
+
+    Http::assertSent(fn (Request $request): bool => ($request->header('Idempotency-Key')[0] ?? null) === $expected);
+});
+
+it('a függőben lévő visszatérítést nem kivétellel fogadja', function () {
+    // A Stripe refund objektum saját állapotgépe `pending`-gel indul. A
+    // fizetési szándék enumjához mérve ez „ismeretlen státusz" volt: a pénz
+    // elment, a `re_…` azonosítót nem rögzítettük, a hívó kivételt kapott.
+    Http::fake(['api.stripe.com/v1/refunds' => Http::response([
+        'id' => 're_pending', 'object' => 'refund', 'status' => 'pending',
+        'amount' => 1_000_000, 'currency' => 'huf',
+    ])]);
+
+    $result = $this->gateway->refund(new RefundRequest(
+        paymentReference: 'pi_probe',
+        amount: Money::of(10_000, $this->huf),
+        idempotencyKey: 'refund-pending',
+    ));
+
+    expect($result->status)->toBe(PaymentIntentStatus::Processing)
+        ->and($result->reference)->toBe('re_pending');
+});
+
+it('a leválasztás hibáját nem nyeli el', function () {
+    // A `mustDetach()` azt ígéri, hogy a lopott kártya tokenje azonnal lekerül.
+    // Egy 500 után bent marad, és ha a hívó sikernek látja, senki nem tud róla:
+    // a következő megújítás újra megpróbálja — az a retry, amit a szabály tilt.
+    Http::fake(['api.stripe.com/*' => Http::response(['error' => [
+        'type' => 'api_error', 'code' => 'api_error',
+    ]], 500)]);
+
+    expect(fn () => $this->gateway->detachPaymentMethod('pm_probe'))
+        ->toThrow(GatewayCallFailed::class);
+});
+
+it('a Stripe saját teszt-tokenjeit elfogadja', function () {
+    // `pm_card_visa` és társai a sandbox kanonikus tokenjei. Ha a szabály
+    // ezeket kizárja, pont akkor áll bele, amikor valaki éles sandboxból
+    // rögzíti újra a fixture-öket (#21).
+    Http::fake(['api.stripe.com/*' => Http::response(['id' => 'pm_card_visa'])]);
+
+    $this->gateway->detachPaymentMethod('pm_card_visa');
+
+    Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/pm_card_visa/detach'));
+});
+
+it('az olvashatatlan 429 és 408 átmeneti, nem a mi hibás kérésünk', function () {
+    // Egy edge throttling vagy timeout nem a kérésünk hibája. Véglegesnek
+    // olvasva az a megújítás, amit a dunning soha nem szed be.
+    foreach ([408, 429] as $status) {
+        Http::fake(['api.stripe.com/*' => Http::response('<html>too many</html>', $status)]);
+
+        $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+            amount: Money::of(31_000, $this->huf),
+            customerReference: 'cus_probe',
+            idempotencyKey: 'op-'.$status,
+        ));
+
+        expect(GatewayFailure::from((string) $result->failureCode)->isRetryable())
+            ->toBeTrue("HTTP {$status}: véglegesnek olvasva elmaradt bevétel");
+    }
+});
+
+it('az eseményt a szolgáltató saját óráján olvassa, nem a miénken', function () {
+    // A sorrendezés a szolgáltató időbélyegéből dől el (spec 12.5). A saját
+    // óránkat olvasva minden újrajátszás újabbnak látszana mindennél, ami
+    // előtte történt — és a régebbi objektum felülírná az újabbat.
+    $event = $this->gateway->parseEvent((string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'payment_intent.succeeded',
+        'created' => 1_789_128_000,
+        'data' => ['object' => ['id' => 'pi_probe']],
+    ]));
+
+    expect($event->id)->toBe('evt_probe')
+        ->and($event->type)->toBe('payment_intent.succeeded')
+        ->and($event->objectReference)->toBe('pi_probe')
+        ->and($event->occurredAt)->toBe('2026-09-11T12:00:00+00:00');
+});
+
+it('a hiányos eseményt elutasítja, nem tölti ki üresen', function () {
+    // A webhook csak trigger (4. tiltás), de a triggerből ki kell derülnie,
+    // MIRE kérdezünk vissza. Üres objektumhivatkozással a visszakérdezés egy
+    // találomra választott objektumra menne.
+    $cases = [
+        'nincs id' => ['type' => 'x', 'data' => ['object' => ['id' => 'pi_1']]],
+        'nincs type' => ['id' => 'evt_1', 'data' => ['object' => ['id' => 'pi_1']]],
+        'nincs objektum' => ['id' => 'evt_1', 'type' => 'x'],
+        'objektum id nélkül' => ['id' => 'evt_1', 'type' => 'x', 'data' => ['object' => []]],
+    ];
+
+    foreach ($cases as $label => $payload) {
+        expect(fn () => $this->gateway->parseEvent((string) json_encode($payload)))
+            ->toThrow(InvalidArgumentException::class, null, $label);
+    }
+
+    expect(fn () => $this->gateway->parseEvent('nem json'))->toThrow(InvalidArgumentException::class);
+});
+
+it('a setup intent visszatérési címet is továbbít, ha kap', function () {
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_fixture('setup_intent_succeeded'))]);
+
+    $this->gateway->createSetupIntent(new SetupIntentRequest(
+        customerReference: 'cus_probe',
+        idempotencyKey: 'setup-return',
+        returnUrl: 'https://dev.ventpay.app/checkout/return',
+    ));
+
+    Http::assertSent(function (Request $request): bool {
+        return $request['return_url'] === 'https://dev.ventpay.app/checkout/return'
+            && $request['usage'] === 'off_session';
+    });
+});
+
+it('a leírást továbbadja, de a fizetési mód nélküli szándékot nem erősíti meg', function () {
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_fixture('payment_intent_succeeded'))]);
+
+    $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-desc',
+        description: '2026. márciusi előfizetés',
+    ));
+
+    Http::assertSent(function (Request $request): bool {
+        return $request['description'] === '2026. márciusi előfizetés'
+            && ! isset($request['confirm']);
+    });
+});
+
+it('a visszatérítés indokát metaadatként viszi, nem a fő mezőkben', function () {
+    Http::fake(['api.stripe.com/v1/refunds' => Http::response(stripe_fixture('refund_succeeded'))]);
+
+    $this->gateway->refund(new RefundRequest(
+        paymentReference: 'pi_probe',
+        amount: Money::of(10_000, $this->huf),
+        idempotencyKey: 'refund-reason',
+        reason: 'duplicate_charge',
+    ));
+
+    Http::assertSent(fn (Request $request): bool => $request['metadata']['reason'] === 'duplicate_charge');
+});
+
+it('az éles előtagú kulcsot élesnek ismeri fel', function () {
+    // A `mode()` ezt a betűt olvassa, és ezen áll az egész fiók-egyeztetés:
+    // éles kulcs + teszt fiók, vagy fordítva. Ha az előtag felismerése
+    // elromlik, az ellenőrzés csendben mindig ugyanazt mondja.
+    config()->set('ventpay.payments.stripe.secret', 'sk_'.'live_placeholder');
+
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_fixture('payment_intent_succeeded'))]);
+
+    // A nyilvántartott fiók teszt-fiók, a kulcs éles: a hívás el sem indul.
+    expect(fn () => app(StripeGateway::class)->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-live-key',
+    )))->toThrow(RuntimeException::class);
+
+    Http::assertNothingSent();
+});
+
+it('titok nélkül nem indít hívást', function () {
+    config()->set('ventpay.payments.stripe.secret', '');
+
+    expect(fn () => $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-no-secret',
+    )))->toThrow(RuntimeException::class);
+});
+
+it('ismeretlen státuszra nem talál ki állapotot', function () {
+    // Egy nem ismert státusz alapján állapotot választani annyi, mint a core
+    // szabályait bizonyíték nélkül alkalmazni egy fizetésre.
+    Http::fake(['api.stripe.com/*' => Http::response([
+        'id' => 'pi_probe', 'object' => 'payment_intent', 'status' => 'valami_uj',
+        'amount' => 3_100_000, 'currency' => 'huf',
+    ])]);
+
+    expect(fn () => $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-unknown-status',
+    )))->toThrow(InvalidArgumentException::class);
+});
+
+it('a státusz nélküli sikeres válasz sem megy át', function () {
+    // Egy `Http::fake` térkép, nem kettő egymás után: a `Http::fake` hívások
+    // összeadódnak, és az első illeszkedő minta nyer — egy `api.stripe.com/*`
+    // után a később regisztrált pontosabb minta soha nem fut.
+    Http::fake([
+        'api.stripe.com/v1/payment_intents' => Http::response([
+            'id' => 'pi_probe', 'object' => 'payment_intent', 'amount' => 3_100_000, 'currency' => 'huf',
+        ]),
+        'api.stripe.com/v1/refunds' => Http::response([
+            'id' => 're_x', 'amount' => 1_000_000, 'currency' => 'huf',
+        ]),
+    ]);
+
+    expect(fn () => $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-no-status',
+    )))->toThrow(InvalidArgumentException::class);
+
+    expect(fn () => $this->gateway->refund(new RefundRequest(
+        paymentReference: 'pi_probe',
+        amount: Money::of(10_000, $this->huf),
+        idempotencyKey: 'refund-no-status',
+    )))->toThrow(InvalidArgumentException::class);
+});
+
+it('a hibás visszatérítést hibás eredményként adja vissza, nem kivételként', function () {
+    Http::fake(['api.stripe.com/v1/refunds' => Http::response([
+        'error' => ['type' => 'invalid_request_error', 'code' => 'charge_already_refunded'],
+    ], 400)]);
+
+    $result = $this->gateway->refund(new RefundRequest(
+        paymentReference: 'pi_probe',
+        amount: Money::of(10_000, $this->huf),
+        idempotencyKey: 'refund-already',
+    ));
+
+    expect($result->status)->toBe(PaymentIntentStatus::Failed)
+        ->and($result->reference)->toBe('');
+});
+
+it('a korlátozott jogú éles kulcsot is élesnek ismeri fel', function () {
+    // A Stripe `rk_live_` előtagja a korlátozott jogú kulcsé — és épp ez az,
+    // amit a legkisebb jogosultság elve szerint egy fizetési integrációhoz
+    // ajánlanak. Csak az `sk_live_`-t nézve egy `rk_live_` kulcs „teszt"-nek
+    // olvasódik, és egy teszt fiókra nyilvántartott bérlő hívása ÉLES fiókon,
+    // valódi pénzzel megy le.
+    //
+    // A repó saját titok-szkennere ezt már tudja: a mintája
+    // `(sk|rk|pk)_live_`. Két ellentétes definíció az „éles kulcs"-ról egy
+    // repóban addig ártalmatlan, amíg a szigorúbb az, amelyik a pénzt őrzi.
+    config()->set('ventpay.payments.stripe.secret', 'rk_'.'live_placeholder');
+
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_fixture('payment_intent_succeeded'))]);
+
+    expect(fn () => app(StripeGateway::class)->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-restricted-live',
+    )))->toThrow(RuntimeException::class);
+
+    Http::assertNothingSent();
+});
+
+it('ismeretlen alakú kulccsal egyáltalán nem hív', function () {
+    // Csonkolt kulcs, elgépelt env, másik szolgáltató kulcsa — mind „nem
+    // sk_live_". Teszt felé nyitva olvasva mindegyik teszt kulcsnak látszik,
+    // és az őr átengedi. A biztonságos irány a fordított: ismert alakot
+    // követelünk, és ismeretlennél nem hívunk.
+    config()->set('ventpay.payments.stripe.secret', 'valami_amit_nem_ismerunk');
+
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_fixture('payment_intent_succeeded'))]);
+
+    expect(fn () => app(StripeGateway::class)->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-unknown-key',
+    )))->toThrow(RuntimeException::class);
+
+    Http::assertNothingSent();
+});
+
+it('a visszatérítés hibája is hordoz hibakódot, nem csak „sikertelen"-t', function () {
+    // Egy 429 és egy `charge_already_refunded` ma egyformán `Failed` volt.
+    // Az elsőt újra kell próbálni, a másodikat soha — és ha a hívó a
+    // különbséget nem látja, vagy elakad egy visszatérítés, vagy kétszer fizet.
+    // Sorozat, nem két `Http::fake`: a `fake` hívások összeadódnak, és az
+    // első illeszkedő minta nyer — a második regisztráció soha nem futna.
+    Http::fake(['api.stripe.com/v1/refunds' => Http::sequence()
+        ->push('<html>throttled</html>', 429)
+        ->push(['error' => ['type' => 'invalid_request_error', 'code' => 'charge_already_refunded']], 400),
+    ]);
+
+    $transient = $this->gateway->refund(new RefundRequest(
+        paymentReference: 'pi_probe',
+        amount: Money::of(10_000, $this->huf),
+        idempotencyKey: 'refund-429',
+    ));
+
+    $final = $this->gateway->refund(new RefundRequest(
+        paymentReference: 'pi_probe',
+        amount: Money::of(10_000, $this->huf),
+        idempotencyKey: 'refund-already-2',
+    ));
+
+    expect(GatewayFailure::from((string) $transient->failureCode)->isRetryable())->toBeTrue()
+        ->and(GatewayFailure::from((string) $final->failureCode)->isRetryable())->toBeFalse();
+});
+
+it('a leválasztás kivétele hordozza a hibát, nem csak leírja', function () {
+    // A `mustDetach()` úton az a kérdés, hogy egy átmeneti 500-at újra kell
+    // próbálni, egy elutasított kérést pedig eszkalálni. Szövegre illesztéssel
+    // ezt eldönteni nem eldöntés.
+    Http::fake(['api.stripe.com/*' => Http::response(['error' => ['type' => 'api_error']], 500)]);
+
+    try {
+        $this->gateway->detachPaymentMethod('pm_probe');
+        expect()->fail('a leválasztásnak el kellett volna buknia');
+    } catch (GatewayCallFailed $e) {
+        expect($e->failure)->toBe(GatewayFailure::TemporarilyUnavailable)
+            ->and($e->failure->isRetryable())->toBeTrue();
+    }
+});

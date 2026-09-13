@@ -1,0 +1,11 @@
+{
+  "id": "pi_3Oq1aB2eZvKYlo2C0abcdefg",
+  "object": "payment_intent",
+  "amount": 3100000,
+  "amount_received": 3100000,
+  "currency": "huf",
+  "status": "succeeded",
+  "client_secret": "example-client-secret-placeholder",
+  "livemode": false,
+  "created": 1772409600
+}

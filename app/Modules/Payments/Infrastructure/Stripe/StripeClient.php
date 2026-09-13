@@ -1,0 +1,184 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Payments\Infrastructure\Stripe;
+
+use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Infrastructure\GatewayAccounts;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use Illuminate\Http\Client\Factory as HttpFactory;
+use Illuminate\Support\Facades\Config;
+use RuntimeException;
+
+/**
+ * The HTTP half of the Stripe adapter.
+ *
+ * Hand-written rather than the official SDK, deliberately: a contract test
+ * forbids the provider SDK's root namespace anywhere in `app/`, because an
+ * SDK's types spread past the adapter the moment somebody returns one, and
+ * then a second provider is a project. What we need of the API is six
+ * form-encoded POSTs.
+ *
+ * The secret never leaves this class, and never reaches a log: Laravel's HTTP
+ * client records request headers in its exception messages, so failures are
+ * raised from the decoded body rather than by `throw()`.
+ */
+final class StripeClient
+{
+    private const BASE = 'https://api.stripe.com/v1/';
+
+    public function __construct(
+        private readonly HttpFactory $http,
+        private readonly TenantContext $tenants,
+        private readonly GatewayAccounts $accounts,
+    ) {}
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public function post(string $path, array $payload, string $endpoint, string $idempotencyKey): array
+    {
+        // Before the request leaves, in the one place every request passes
+        // through. A live charge made with a test key fails harmlessly; a test
+        // charge made with a live key takes real money from a real customer,
+        // and no reconciliation gives it back without a refund and an apology.
+        //
+        // The check also requires the tenant's account to be on record at all.
+        // That is deliberate: charging through an account nobody wrote down is
+        // how the reconciliation in M2.4 finds money it cannot attribute.
+        $this->accounts->assertUsable('stripe', $this->mode() === 'live');
+
+        $response = $this->http
+            ->withToken($this->secret())
+            ->withHeaders([
+                'Idempotency-Key' => $this->scopedKey($endpoint, $idempotencyKey),
+                // Pinned: Stripe changes response shapes between versions, and
+                // "whatever the account is set to" means a dashboard click can
+                // change what this adapter parses.
+                'Stripe-Version' => (string) Config::get('ventpay.payments.stripe.api_version'),
+            ])
+            ->asForm()
+            ->post(self::BASE.ltrim($path, '/'), $payload);
+
+        $body = $response->json();
+
+        if (is_array($body)) {
+            /** @var array<string, mixed> $body */
+            return $body;
+        }
+
+        // A response we cannot read at all: an edge 502 in HTML, a truncated
+        // body, a proxy's error page. The provider's own error shapes map to
+        // TemporarilyUnavailable through `error.type`, but those arrive as
+        // JSON — this path does not, and it used to become "no id in the
+        // response", an exception. Dunning reads a GatewayFailure and cannot
+        // read an exception: the job retried for ever, or the renewal was
+        // lost.
+        //
+        // Synthesised in the provider's own vocabulary rather than returned as
+        // a special case, so every caller's existing error handling covers it.
+        return ['error' => [
+            // Only a 4xx says the request was ours to fix — and not every
+            // 4xx: a 408 is a timeout and a 429 is throttling, neither of
+            // which a different request would avoid. Read as final those are
+            // renewals dunning never collects.
+            'type' => $response->clientError() && ! in_array($response->status(), [408, 429], true)
+                ? 'invalid_request_error'
+                : 'api_error',
+            'code' => 'unreadable_response',
+        ]];
+    }
+
+    /**
+     * The key actually sent, which is not the key the caller passed.
+     *
+     * An idempotency key is unique within a tenant — the store's index is
+     * `(tenant_id, idempotency_key, endpoint)` — so two tenants may
+     * legitimately use the same one. Sent as-is, the second tenant's charge
+     * would come back as the first tenant's result: the same amount, the same
+     * reference, and a payment recorded against a customer who never made it.
+     *
+     * The endpoint is in the digest for the same reason it is in the internal
+     * unique index — `(tenant_id, idempotency_key, endpoint)`. A caller may
+     * legitimately use one key for the charge and the refund of one invoice;
+     * sent identically the provider answers the second with an idempotency
+     * error, which maps to a non-retryable refusal, and the refund silently
+     * never happens.
+     *
+     * Hashed rather than concatenated, because Stripe caps the key at 255
+     * characters and a tenant id plus a caller's key has no such bound.
+     */
+    private function scopedKey(string $endpoint, string $idempotencyKey): string
+    {
+        return 'ventpay_'.hash('sha256', $this->tenants->id().':'.$endpoint.':'.$idempotencyKey);
+    }
+
+    /**
+     * Which mode the configured key is for.
+     *
+     * The prefixes are Stripe's, so reading them belongs here and not in the
+     * factory — a second provider spells this differently or not at all.
+     *
+     * Both key types: `sk_` is a full secret key and `rk_` a restricted one,
+     * and a restricted key is what least privilege actually recommends for a
+     * payment integration. Reading only `sk_live_` made an `rk_live_` key
+     * look like a test key, so a tenant recorded against a test account would
+     * have charged a *live* one — the exact event this check exists to stop.
+     * The repository's own secret scanner already knows the pair
+     * (`(sk|rk|pk)_live_`); two definitions of "a live key" in one repository
+     * is one too many.
+     *
+     * An unrecognised shape is refused rather than assumed to be a test key.
+     * A truncated value, a mistyped environment variable or another provider's
+     * key all fail the `sk_live_` test, and reading them as "test" is a
+     * default that opens outward.
+     */
+    private function mode(): string
+    {
+        $secret = $this->secret();
+
+        return match (true) {
+            preg_match('/^(sk|rk)_live_/', $secret) === 1 => 'live',
+            preg_match('/^(sk|rk)_test_/', $secret) === 1 => 'test',
+            default => throw new RuntimeException(
+                'The configured Stripe secret carries no recognised key prefix, so its mode cannot be '
+                .'established. Refusing to call: an unknown key read as a test key is how a live '
+                .'account gets charged.'
+            ),
+        };
+    }
+
+    private function secret(): string
+    {
+        $secret = (string) Config::get('ventpay.payments.stripe.secret');
+
+        if ($secret === '') {
+            throw new RuntimeException(
+                'No Stripe secret key is configured. It comes from the environment and nowhere else '
+                .'(HUMAN-QUEUE #2).'
+            );
+        }
+
+        return $secret;
+    }
+
+    /**
+     * @param  array<string, mixed>  $body
+     */
+    public function failureIn(array $body, StripeErrorMapper $errors): ?GatewayFailure
+    {
+        if (! isset($body['error']) || ! is_array($body['error'])) {
+            return null;
+        }
+
+        $error = $body['error'];
+
+        return $errors->map(
+            is_string($error['type'] ?? null) ? $error['type'] : null,
+            is_string($error['code'] ?? null) ? $error['code'] : null,
+            is_string($error['decline_code'] ?? null) ? $error['decline_code'] : null,
+        );
+    }
+}

@@ -1,0 +1,16 @@
+{
+  "error": {
+    "type": "card_error",
+    "code": "authentication_required",
+    "decline_code": "authentication_required",
+    "message": "The payment requires authentication to proceed.",
+    "payment_intent": {
+      "id": "pi_3Oq1aB2eZvKYlo2C0vwxyzab",
+      "object": "payment_intent",
+      "amount": 3100000,
+      "currency": "huf",
+      "status": "requires_action",
+      "livemode": false
+    }
+  }
+}
