@@ -542,3 +542,31 @@ it('az off-session fizetés újrapróbálásához is mandátum kell', function (
  * vesztes ágának viselkedése két valódi munkamenetet kíván — ezt itt kimondjuk,
  * nem megjátsszuk.
  */
+
+it('nem létező azonosítóra mindenhol ugyanaz a válasz: nincs ilyen ebben a bérlőben', function () {
+    // Másik bérlő fizetése is „nem létező": a lekérdezés RLS mögött fut, tehát
+    // a válasz nem árulja el, hogy létezik-e máshol. Ez a spec 21.3 IDOR-védelme
+    // — a létezés ténye is információ.
+    $missing = (string) Str::uuid();
+
+    expect(fn () => $this->payments->find($missing))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $this->payments->payDocument($this->documentId, $missing))
+        ->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $this->payments->acceptMandate($missing, 'v1', 'x', 'HU'))
+        ->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $this->payments->advanceDispute(
+            $missing, DisputeState::Lost
+        ))->toThrow(InvalidArgumentException::class);
+});
+
+it('más devizájú visszatérítést nem fogad el', function () {
+    // A minor unitok devizák között nem cserélhetők: 31 000 „EUR" egy forintos
+    // fizetésen három nagyságrend.
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect(fn () => $this->payments->refund(
+        $payment->id, Money::of(100, new Currency('EUR', 2)), 'duplicate', 'ticket-1'
+    ))->toThrow(InvalidArgumentException::class);
+
+    expect(DB::table('refunds')->count())->toBe(0);
+});
