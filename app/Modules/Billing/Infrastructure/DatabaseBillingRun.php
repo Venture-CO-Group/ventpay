@@ -336,17 +336,6 @@ final class DatabaseBillingRun implements BillingRun
     }
 
     /**
-     * Whether the period this subscription just served is owed for.
-     *
-     * `isBillable()` answers it for a living subscription. A cancelled one is
-     * the case the predicate cannot answer: it is terminal now, and it served
-     * the period under `active` — which is a month of real revenue, and the
-     * one this run used to lose entirely.
-     *
-     * `incomplete_expired` is the other terminal state and served nothing: no
-     * first payment ever arrived.
-     */
-    /**
      * Where the served window really ends.
      *
      * Normally the period's end, or the moment the subscription ended. The
@@ -375,6 +364,17 @@ final class DatabaseBillingRun implements BillingRun
         return $left !== null && $left->lessThan($servedEnd) ? $left : $servedEnd;
     }
 
+    /**
+     * Whether the period this subscription just served is owed for.
+     *
+     * `isBillable()` answers it for a living subscription. A cancelled one is
+     * the case the predicate cannot answer: it is terminal now, and it served
+     * the period under `active` — which is a month of real revenue, and the
+     * one this run used to lose entirely.
+     *
+     * `incomplete_expired` is the other terminal state and served nothing: no
+     * first payment ever arrived.
+     */
     private function owesForServedPeriod(SubscriptionRef $subscription, Carbon $servedEnd): bool
     {
         if (! $subscription->state->isTerminal()) {
@@ -442,7 +442,14 @@ final class DatabaseBillingRun implements BillingRun
      */
     private function settle(string $subscriptionId, SubscriptionRef $subscription, Carbon $servedEnd): void
     {
-        $this->subscriptions->billedThrough($subscriptionId, $servedEnd);
+        // The frontier, not the document's window. They differ for a
+        // subscription that ended out of a pause: the document closes at the
+        // pause, but `dueForBilling()` measures the frontier against the
+        // period's end, so leaving it at the pause meant the comparison never
+        // turned false. The row was queued and skipped every hour, for ever —
+        // a `billing_run_items` row an hour, keyed by the subscription id of a
+        // customer who has left and may ask to be forgotten.
+        $this->subscriptions->billedThrough($subscriptionId, $subscription->servedThrough());
 
         if ($subscription->state->isTerminal() || $subscription->cancelAtPeriodEnd) {
             return;

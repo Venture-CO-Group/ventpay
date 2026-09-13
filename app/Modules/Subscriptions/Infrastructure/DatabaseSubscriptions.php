@@ -377,37 +377,36 @@ final class DatabaseSubscriptions implements Subscriptions
         // served, and its end moves by the time away. Re-anchoring as well
         // would push the boundary twice and hand the customer the pause for
         // free on top of it.
+        // One reading of the clock for the whole resume. Computing the shift
+        // twice — once for the boundary, once for the schedules and the audit
+        // row — put a midnight between them: the boundary moved N days and the
+        // scheduled change N+1, so the change fell due inside the new period
+        // and was prorated, at a moment nobody agreed to.
+        $shift = $row->paused_at === null ? null : $this->pauseShift($row, Date::now());
+
         $extra = match (true) {
-            $row->paused_at !== null && $to !== SubscriptionState::Canceled => $this->periodAfterPause($row),
+            $shift !== null && $to !== SubscriptionState::Canceled => $this->periodAfterPause($row, $shift),
             $to === SubscriptionState::Active => $this->periodOnActivation($row, $leavingTrial, $coversTrial),
             default => [],
         };
 
-        return $this->applyTransition($subscriptionId, $to, $reason, $extra);
+        // The row the decision was made from, not another reading of it.
+        // applyTransition() used to read its own, and the conditional UPDATE
+        // then restated *that* row — so the window it guarded was not the
+        // window the decision crossed. A billing run committing in the wider
+        // gap had `old_end + pause` written over its fresh period: a five-day
+        // period at a full month's price, and a permanently displaced anchor.
+        return $this->applyTransition($subscriptionId, $to, $reason, $extra, decidedFrom: $row, shift: $shift);
     }
 
     /**
-     * A transition that may carry the columns belonging to the same decision.
+     * Moves a pending schedule by the days a pause took.
      *
-     * Private, and no longer behind a whitelist: a public parameter that
-     * accepts period columns is a second, unguarded way to move the billing
-     * period — one that skips every check advancePeriod() makes and leaves no
-     * audit row. The two legitimate callers are a cancellation and a trial
-     * ending, and both are in this class.
-     *
-     * @param  array<string, mixed>  $extraColumns
-     */
-    /**
-     * Moves a pending schedule to the boundary that just moved under it.
-     *
-     * A change scheduled during a trial is scheduled for the trial period's
-     * end, and the trial ending re-anchors that boundary a fortnight or more
-     * away. Left where it was, the schedule fell due inside the new period:
-     * the customer was told the switch happens at renewal and costs nothing,
-     * and instead got moved early and prorated for it.
-     *
-     * The customer's intent was "at the boundary", so the boundary is what
-     * follows them. Audited, because a moment somebody agreed to has changed.
+     * The customer's intent was "at the boundary", and the boundary moved with
+     * the clock — so the schedule follows it by the same number of days rather
+     * than snapping to the new boundary, which would lose the difference
+     * between "at the next renewal" and "in three weeks". Audited, because a
+     * moment somebody agreed to has changed.
      */
     private function shiftSchedulesBy(string $subscriptionId, int $days, AuditActor $actor): void
     {
@@ -451,6 +450,18 @@ final class DatabaseSubscriptions implements Subscriptions
         }
     }
 
+    /**
+     * Moves a pending schedule to the boundary that just moved under it.
+     *
+     * A change scheduled during a trial is scheduled for the trial period's
+     * end, and the trial ending re-anchors that boundary a fortnight or more
+     * away. Left where it was, the schedule fell due inside the new period:
+     * the customer was told the switch happens at renewal and costs nothing,
+     * and instead got moved early and prorated for it.
+     *
+     * The customer's intent was "at the boundary", so the boundary is what
+     * follows them. Audited, because a moment somebody agreed to has changed.
+     */
     private function moveSchedulesToBoundary(string $subscriptionId, Carbon $boundary, AuditActor $actor): void
     {
         $pending = $this->table('subscription_schedules')
@@ -490,6 +501,18 @@ final class DatabaseSubscriptions implements Subscriptions
     /**
      * @param  array<string, mixed>  $extraColumns
      */
+    /**
+     * A transition that may carry the columns belonging to the same decision.
+     *
+     * Private, and no longer behind a whitelist: a public parameter that
+     * accepts period columns is a second, unguarded way to move the billing
+     * period — one that skips every check advancePeriod() makes and leaves no
+     * audit row. The two legitimate callers are a cancellation and a trial
+     * ending, and both are in this class.
+     *
+     * @param  array<string, mixed>  $extraColumns
+     * @param  array{days: int, remainder: int}|null  $shift
+     */
     private function applyTransition(
         string $subscriptionId,
         SubscriptionState $to,
@@ -498,12 +521,14 @@ final class DatabaseSubscriptions implements Subscriptions
         ?AuditActor $actor = null,
         ?ChangeReason $code = null,
         ?string $note = null,
+        ?object $decidedFrom = null,
+        ?array $shift = null,
     ): SubscriptionRef {
         // The clock ends a trial, not whoever happened to be holding the
         // request when it noticed. Attributing it to the caller puts a member
         // in the audit trail beside a decision they did not make.
         $actor ??= $this->actors->actor();
-        $row = $this->row($subscriptionId);
+        $row = $decidedFrom ?? $this->row($subscriptionId);
         $from = SubscriptionState::from((string) $row->state);
 
         $this->machine->assert($from, $to, $reason);
@@ -515,7 +540,7 @@ final class DatabaseSubscriptions implements Subscriptions
         ]) !== [];
 
         $this->database->connection()->transaction(function () use (
-            $subscriptionId, $row, $from, $to, $reason, $extraColumns, $movesPeriod, $actor, $code, $note
+            $subscriptionId, $row, $from, $to, $reason, $extraColumns, $movesPeriod, $actor, $code, $note, $shift
         ): void {
             $changes = $extraColumns + ['state' => $to->value, 'updated_at' => Date::now()];
 
@@ -589,7 +614,7 @@ final class DatabaseSubscriptions implements Subscriptions
             ]));
 
             if ($from === SubscriptionState::Paused && $movesPeriod) {
-                $away = $this->pauseShift($row);
+                $away = $shift['days'] ?? 0;
 
                 // A change scheduled for the boundary moves with the boundary.
                 // The clock stopped for the whole subscription, schedules
@@ -609,7 +634,11 @@ final class DatabaseSubscriptions implements Subscriptions
                     resourceId: $subscriptionId,
                     actor: $actor,
                     changes: [
-                        'reason' => $reason,
+                        // No `reason`: the event row already carries the
+                        // caller's words, under the retention rule that
+                        // reaches them. Copying free text into `audit_logs`
+                        // puts it where no retention rule does (HUMAN-QUEUE
+                        // #10), and this row exists to record numbers.
                         'paused_days' => $away,
                         'paused_at' => $this->iso($row->paused_at),
                         'resumed_to' => $to->value,
@@ -1024,29 +1053,46 @@ final class DatabaseSubscriptions implements Subscriptions
     }
 
     /**
-     * How many whole days the subscription was away.
+     * How long the subscription was away: whole days, and the seconds over.
+     *
+     * Whole days of time actually elapsed, floored — not calendar days
+     * crossed. Counting calendar days made a pause from 23:59 to 00:01 worth a
+     * full day, and nothing limits how often a subscription may pause: one
+     * minute every night pushed the boundary a day every night, and the
+     * renewal never arrived. Seventy-five nights of service, no document, no
+     * money.
+     *
+     * The seconds that do not make a day are carried on the row and added to
+     * the next pause, so the rounding is exact over the subscription's life
+     * rather than only over one pause. Flooring alone would have taken a day
+     * from the customer on every pause, and pausing often is not abuse.
+     *
+     * Measured on the tenant's wall clock, not on absolute time: a customer
+     * who pauses at midnight and returns at midnight thirty days later was
+     * away thirty days, and a spring clock change must not make it twenty-nine
+     * — the same reason the boundary itself moves with `addDays` in the zone.
+     *
+     * `max(0, …)` because two workers' clocks disagree and a tenant's zone can
+     * change mid-pause. A negative shift would *shorten* the period, in the
+     * worst case below its own start, where the ordering constraint answers
+     * with a raw 500.
+     *
+     * @return array{days: int, remainder: int}
      */
-    private function pauseShift(object $row): int
+    private function pauseShift(object $row, Carbon $resumedAt): array
     {
         $zone = $this->timezone();
-        $pausedAt = Carbon::parse((string) $row->paused_at)->setTimezone($zone);
+        $wallClock = fn (Carbon $moment): Carbon => Carbon::parse(
+            $moment->copy()->setTimezone($zone)->format('Y-m-d H:i:s'),
+            'UTC',
+        );
 
-        // Whole days of time actually elapsed, floored — not calendar days
-        // crossed. Counting calendar days made a pause from 23:59 to 00:01
-        // worth a full day, and nothing limits how often a subscription may
-        // pause: one minute every night pushed the boundary a day every night,
-        // and the renewal never arrived. Seventy-five nights of service, no
-        // document, no money.
-        //
-        // The remainder falls to the provider. That is the only direction that
-        // cannot be farmed, and it costs the customer at most one day per
-        // pause.
-        //
-        // `max(0, …)` because two workers' clocks disagree and a tenant's zone
-        // can change mid-pause. A negative shift would *shorten* the period,
-        // in the worst case below its own start, where the ordering constraint
-        // answers with a raw 500.
-        return max(0, (int) $pausedAt->diffInDays(Date::now()->setTimezone($zone), absolute: false));
+        $elapsed = max(0, (int) $wallClock(Carbon::parse((string) $row->paused_at))
+            ->diffInSeconds($wallClock($resumedAt), absolute: false));
+
+        $total = $elapsed + (int) ($row->pause_remainder_seconds ?? 0);
+
+        return ['days' => intdiv($total, 86_400), 'remainder' => $total % 86_400];
     }
 
     /**
@@ -1065,12 +1111,13 @@ final class DatabaseSubscriptions implements Subscriptions
      * in the same write, because the check constraint holds the state and
      * those columns to each other.
      *
+     * @param  array{days: int, remainder: int}  $shift
      * @return array<string, mixed>
      */
-    private function periodAfterPause(object $row): array
+    private function periodAfterPause(object $row, array $shift): array
     {
         $zone = $this->timezone();
-        $away = $this->pauseShift($row);
+        $away = $shift['days'];
         $pausedAt = Carbon::parse((string) $row->paused_at)->setTimezone($zone);
 
         $columns = [];
@@ -1090,17 +1137,25 @@ final class DatabaseSubscriptions implements Subscriptions
         // `addDays` in the tenant's zone, so the boundary keeps its hour
         // across a clock change: adding elapsed seconds would leave a customer
         // who paused in March with a renewal an hour earlier for ever.
-        $end = Carbon::parse((string) $row->current_period_end)->setTimezone($zone);
-        $anchor = Carbon::parse((string) $row->anchor_at)->setTimezone($zone);
+        $end = Carbon::parse((string) $row->current_period_end)->setTimezone($zone)->addDays($away);
 
         return $columns + [
-            'current_period_end' => $end->copy()->addDays($away)->utc(),
-            'anchor_at' => $anchor->copy()->addDays($away)->utc(),
+            'current_period_end' => $end->copy()->utc(),
+            // The anchor becomes the new boundary, the way a trial ending sets
+            // it. Shifting the anchor by the same number of days instead left
+            // it in a different month from the boundary — and the next period
+            // is measured from the anchor's *day of the month*, so a thirty-day
+            // pause bought a sixty-day period for one month's fee, and a
+            // subscription anchored on the 31st got a one-day period at full
+            // price. Keeping "the 31st" was lost anyway the moment the pause
+            // moved the boundary off it.
+            'anchor_at' => $end->copy()->utc(),
             // Cleared in the same write: the check constraint holds the state
             // and the moment to each other, and a running subscription must
             // not still say when it paused.
             'paused_at' => null,
             'paused_from' => null,
+            'pause_remainder_seconds' => $shift['remainder'],
         ];
     }
 
@@ -1195,11 +1250,19 @@ final class DatabaseSubscriptions implements Subscriptions
             ->where('cancel_at_period_end', true)
             ->whereNull('ended_at')
             ->where('current_period_end', '<=', Date::now())
-            // The clock stopped, the boundary with it. A paused subscription's
-            // `current_period_end` is the one it had when it paused, and
-            // ending it there takes away days the customer has paid for; the
-            // boundary moves on resume, and this sweep sees it then.
-            ->where('state', '!=', SubscriptionState::Paused->value)
+            // The clock stopped, the boundary with it — but only for a pause
+            // taken *inside* the period. Ending a subscription on a boundary
+            // that has not arrived takes away days the customer has paid for;
+            // skipping one whose boundary passed before the pause began left a
+            // customer who had given notice unable to leave at all: no
+            // `ended_at`, no `subscription.canceled` event, no deletion path.
+            //
+            // The same predicate the billing run selects by, so the two
+            // sweeps cannot say opposite things about one row.
+            ->where(function (Builder $query): void {
+                $query->where('state', '!=', SubscriptionState::Paused->value)
+                    ->orWhereColumn('paused_at', '>=', 'current_period_end');
+            })
             ->pluck('id');
 
         return $this->sweep($due, fn (string $id): bool => $this->tryTransition(

@@ -51,8 +51,16 @@ megállítja a periódus óráját.**
 - [x] **HUMAN-QUEUE #17 és #18 lezárva**
 - [x] migráció: backfill → `NOT VALID` → `VALIDATE`, plusz `paused_from` szótár,
       amit szerződéses teszt köt az állapotgéphez
-- [x] a biztonsági review hat blokkolót és öt should-ot talált; mind javítva,
-      mindegyikhez elbukó teszt
+- [x] **második kör**: a javítások négy új blokkolót hoztak, mind javítva —
+      a napokban tolt horgony 60 napos periódust adott egy havi díjért (és a
+      31-ei fordulónapúnak egynaposat), az újraolvasás miatt a verseny-védelem
+      a rossz ablakot fedte, a rövidített ablakon hagyott frontier óránként
+      újra sorba tette a lemondott vevőt, a lemondás-seprés pedig soha nem
+      engedte el a határ után szüneteltetőt
+- [x] a szünet a bérlő **fali óráján** mérve, maradék-átvitellel: sem az
+      óraátállítás, sem a gyakori rövid szünet nem vesz el napot a vevőtől
+- [x] a biztonsági review két körben tíz blokkolót és tíz should-ot talált;
+      mind javítva, mindegyikhez elbukó teszt, mindegyikre ültetett hiba
 
 ## M1.5 packet állapota — tulajdonosi döntések (2026-09-13)
 

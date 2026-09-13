@@ -51,17 +51,18 @@ return new class extends Migration
         // from. The two coming apart is how a resume silently extends a period
         // by nothing, or by everything.
         //
-        // NOT VALID, then VALIDATE: adding a validating CHECK takes ACCESS
-        // EXCLUSIVE for a full table scan, and `subscriptions` is the table
-        // every request touches. VALIDATE takes only SHARE UPDATE EXCLUSIVE
-        // and lets reads and writes through while it runs.
+        // NOT VALID here, VALIDATE in the next migration. Adding a validating
+        // CHECK takes ACCESS EXCLUSIVE for a full table scan, and
+        // `subscriptions` is the table every request touches. VALIDATE takes
+        // only SHARE UPDATE EXCLUSIVE — but only if it runs outside this
+        // transaction: Laravel wraps a Postgres migration in one, so a
+        // VALIDATE here would hold the ADD CONSTRAINT's ACCESS EXCLUSIVE lock
+        // until commit and the split would buy nothing.
         DB::statement(
             "alter table subscriptions add constraint subscriptions_paused_consistently
              check ((state = 'paused') = (paused_at is not null)
                 and (state = 'paused') = (paused_from is not null)) not valid"
         );
-
-        DB::statement('alter table subscriptions validate constraint subscriptions_paused_consistently');
 
         // The states a pause can be taken from, which is the state machine's
         // own list — a contract test holds the two together. A typo puts a
@@ -75,7 +76,6 @@ return new class extends Migration
              check (paused_from is null or paused_from in ('".implode("', '", $states)."')) not valid"
         );
 
-        DB::statement('alter table subscriptions validate constraint subscriptions_paused_from_known');
     }
 
     public function down(): void

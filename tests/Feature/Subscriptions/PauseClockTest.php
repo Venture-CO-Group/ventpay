@@ -505,18 +505,251 @@ it('a paused_from szótára és az állapotgép nem térhet el', function () {
         ),
     ));
 
-    /** @var object{definition: string} $constraint */
-    $constraint = DB::selectOne(
-        "select pg_get_constraintdef(oid) as definition from pg_constraint
-         where conname = 'subscriptions_paused_from_known'"
-    );
-
-    $accepted = [];
-    preg_match_all("/'([a-z_]+)'/", $constraint->definition, $matches);
-    $accepted = $matches[1];
+    // Nem a kényszer szövegét olvassuk — a Postgres `ANY (ARRAY[…::varchar])`
+    // alakban is renderelheti —, hanem megkérdezzük: melyik állapotot fogadja
+    // el, és melyiket nem.
+    $accepted = array_values(array_map(
+        fn (SubscriptionState $state): string => $state->value,
+        array_filter(
+            SubscriptionState::cases(),
+            fn (SubscriptionState $state): bool => accepts_paused_from($state->value),
+        ),
+    ));
 
     sort($canPause);
     sort($accepted);
 
     expect($accepted)->toBe($canPause);
+});
+
+it('egy hónapos szünet után a következő periódus egy hónap, nem kettő', function () {
+    // A horgonyt napokkal tolni annyi, mint azt hinni, hogy a hónapok
+    // egyformák. Ha a horgony és a periódusvég hónapnapja szétválik, a
+    // `PeriodCalculator` a horgony napjából méri a következő határt: 30 napos
+    // szünet után 60 napos periódus egy havi díjért.
+    Carbon::setTestNow(Carbon::parse('2026-03-02T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Paused, 'szünet');
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:00:00', 'Europe/Budapest'));
+    $resumed = $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'vissza');
+
+    expect($resumed->currentPeriodEnd->copy()->setTimezone('Europe/Budapest')->toDateTimeString())
+        ->toBe('2026-05-01 00:00:00');
+
+    Carbon::setTestNow(Carbon::parse('2026-05-01T00:05:00', 'Europe/Budapest'));
+    expect($this->run->execute(Carbon::now()))->toBe(1);
+
+    $rolled = $this->subscriptions->find($this->subscription->id);
+
+    expect($rolled->currentPeriodStart->copy()->setTimezone('Europe/Budapest')->toDateTimeString())
+        ->toBe('2026-05-01 00:00:00')
+        ->and($rolled->currentPeriodEnd->copy()->setTimezone('Europe/Budapest')->toDateTimeString())
+        ->toBe('2026-06-01 00:00:00');
+});
+
+it('hónap végi fordulónapnál sem lesz egynapos periódus teljes havi díjért', function () {
+    // A 31-ei horgony a szünet pillanatában úgyis elveszett: a határ lelökte
+    // róla. Ami utána számít, az hogy a következő periódus egy hónap legyen.
+    Carbon::setTestNow(Carbon::parse('2026-05-31T00:00:00', 'Europe/Budapest'));
+    $late = $this->subscriptions->create($this->customerId, $this->version, 'HUF');
+    $this->subscriptions->transition($late->id, SubscriptionState::Active, 'fizetve');
+
+    Carbon::setTestNow(Carbon::parse('2026-06-01T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->transition($late->id, SubscriptionState::Paused, 'szünet');
+
+    Carbon::setTestNow(Carbon::parse('2026-07-02T00:00:00', 'Europe/Budapest'));
+    $resumed = $this->subscriptions->transition($late->id, SubscriptionState::Active, 'vissza');
+
+    // 05-31 + 31 nap = 07-31.
+    expect($resumed->currentPeriodEnd->copy()->setTimezone('Europe/Budapest')->toDateTimeString())
+        ->toBe('2026-07-31 00:00:00');
+
+    Carbon::setTestNow(Carbon::parse('2026-07-31T00:05:00', 'Europe/Budapest'));
+    $this->run->execute(Carbon::now());
+
+    $rolled = $this->subscriptions->find($late->id);
+
+    expect($rolled->currentPeriodEnd->copy()->setTimezone('Europe/Budapest')->toDateTimeString())
+        ->toBe('2026-08-31 00:00:00');
+
+    // Egy hónap szolgálat, egy havi díj — nem egy nap teljes áron.
+    expect((int) DB::table('billing_documents')->where('subscription_id', $late->id)->sum('total_minor'))
+        ->toBe(31_000);
+});
+
+it('a visszatérés EGY olvasásból dönt, és azt mondja újra a feltételes írás', function () {
+    // A védelem csak akkor fedi a valódi ablakot, ha a döntés és a WHERE
+    // ugyanabból az olvasásból származik. Amíg az írás újraolvasta a sort, a
+    // feltétel a szűkebb rést őrizte, és a döntés és az újraolvasás közé
+    // csúszó görgetésre `régi_vég + szünet` íródott a friss periódusra: öt
+    // napos periódus teljes havi díjért, és véglegesen elmozdult horgony.
+    Carbon::setTestNow(Carbon::parse('2026-04-05T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Paused, 'szünet a lejárat után');
+
+    Carbon::setTestNow(Carbon::parse('2026-04-10T00:00:00', 'Europe/Budapest'));
+
+    $reads = 0;
+    $written = false;
+
+    DB::beforeExecuting(function (string $query) use (&$reads, &$written): void {
+        // Az írás UTÁNI olvasás a friss állapot visszaadása, az rendben van.
+        if (str_contains($query, 'update "subscriptions"')) {
+            $written = true;
+        }
+
+        if (! $written && str_contains($query, 'select * from "subscriptions" where "id" =')) {
+            $reads++;
+        }
+    });
+
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'vissza');
+
+    expect($reads)->toBe(1);
+});
+
+it('a szünetből lemondott előfizetést a futás egyszer veszi fel, nem minden órában', function () {
+    // A rövidített ablak a bizonylaté, nem a számlázási frontieré. Ha a
+    // frontier a szünet pillanatán marad, a kiválasztás feltétele soha nem
+    // fordul hamisra, és a `billing_run_items` óránként nő — egy LEMONDOTT
+    // vevő azonosítójával, ami a törlési útra váró személyes adat.
+    Carbon::setTestNow(Carbon::parse('2026-03-11T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Paused, 'szünet');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-31T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'elmegyek');
+
+    foreach (['2026-04-01', '2026-04-02', '2026-04-03', '2026-04-04'] as $day) {
+        Carbon::setTestNow(Carbon::parse("{$day}T00:05:00", 'Europe/Budapest'));
+        $this->run->execute(Carbon::now());
+    }
+
+    expect(DB::table('billing_run_items')
+        ->where('subscription_id', $this->subscription->id)
+        ->count())->toBe(1);
+
+    expect((int) DB::table('billing_documents')
+        ->where('subscription_id', $this->subscription->id)
+        ->sum('total_minor'))->toBe(10_000);
+});
+
+it('a határ UTÁN szüneteltető felmondása lejár, nem ragad bent örökre', function () {
+    // A két seprés ugyanarról a sorról ellentéteset mondott: a futás szerint a
+    // határ megérkezett és számlázandó, a lemondás-seprés szerint nem. A vevő
+    // felmondott, kifizette a hónapot, és nem tudott elmenni — se `ended_at`,
+    // se `subscription.canceled` esemény, se törlési út.
+    $this->subscriptions->cancel($this->subscription->id, immediately: false, reason: 'felmondás');
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:10:00', 'Europe/Budapest'));
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Paused, 'szünet a határ után');
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T01:00:00', 'Europe/Budapest'));
+    expect($this->run->execute(Carbon::now()))->toBe(1);
+    expect($this->subscriptions->endDueCancellations())->toBe(1);
+
+    $ended = $this->subscriptions->find($this->subscription->id);
+
+    expect($ended->state)->toBe(SubscriptionState::Canceled)
+        ->and($ended->endedAt)->not->toBeNull();
+
+    expect((int) DB::table('billing_documents')
+        ->where('subscription_id', $this->subscription->id)
+        ->sum('total_minor'))->toBe(31_000);
+});
+
+it('a kerekítés maradéka nem vész el a következő szünetnél', function () {
+    // Egy szünetre legfeljebb egy nap a veszteség — de a szüneteltetés
+    // gyakoriságát semmi nem korlátozza. Harminc darab 1 nap 23:59-es szünet
+    // hatvan nap távollét, és napokban mérve csak harmincat adna vissza. A
+    // maradék másodpercek átvitele ezt pontossá teszi, és nem termelhető:
+    // legfeljebb annyit ad vissza, amennyit a vevő tényleg elvesztett.
+    $day = Carbon::parse('2026-03-02T00:00:00', 'Europe/Budapest');
+
+    for ($i = 0; $i < 4; $i++) {
+        Carbon::setTestNow($day->copy());
+        $this->subscriptions->transition($this->subscription->id, SubscriptionState::Paused, 'szünet');
+
+        $day = $day->copy()->addDays(1)->addHours(23)->addMinutes(59);
+        Carbon::setTestNow($day->copy());
+        $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'vissza');
+
+        $day = $day->copy()->addMinute();
+    }
+
+    // Négyszer 1 nap 23 óra 59 perc ≈ 7 nap 23 óra 56 perc távollét → hét nap.
+    expect($this->subscriptions->find($this->subscription->id)
+        ->currentPeriodEnd->copy()->setTimezone('Europe/Budapest')->toDateTimeString())
+        ->toBe('2026-04-08 00:00:00');
+});
+
+/**
+ * Whether the database accepts this value in `paused_from`.
+ *
+ * Asked of the database rather than read out of the constraint's rendered
+ * text: Postgres is free to print `in (…)` as `ANY (ARRAY[…::varchar])`, and a
+ * test that parses the rendering breaks on a formatting change while missing a
+ * real one.
+ */
+function accepts_paused_from(string $value): bool
+{
+    try {
+        DB::transaction(function () use ($value): void {
+            DB::table('subscriptions')
+                ->where('id', test()->subscription->id)
+                ->update(['paused_from' => $value, 'paused_at' => now(), 'state' => 'paused']);
+
+            throw new DomainException('rollback');
+        });
+
+        return true;
+    } catch (DomainException) {
+        return true;
+    } catch (Throwable) {
+        return false;
+    }
+}
+
+it('a szünet hosszát egyszer olvassuk az óráról, nem kétszer', function () {
+    // A határt és az ütemezést külön `now()`-ból számolva egy közéjük eső
+    // éjfél szétviszi a kettőt: a határ N nappal, a váltás N+1 nappal tolódik,
+    // tehát a váltás a határ UTÁN, periódus közben válik esedékessé — ott már
+    // arányosítva, olyan pillanatban, amit a vevőnek nem így ígértek.
+    $catalogue = app(Catalogue::class);
+    $plan = $catalogue->createPlan('ventstudio', 'enterprise', 'Enterprise');
+    $version = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice(
+        $version->id, new Currency('HUF', 0), 'month', PricingModel::Flat, Money::of(62_000, new Currency('HUF', 0))
+    );
+    $catalogue->publish($version->id);
+
+    $this->subscriptions->scheduleChange($this->subscription->id, $version->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-10T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Paused, 'szünet');
+
+    // Tíz nap és 23 óra 59 perc távollét — tíz nap, a maradék átvitelre kerül.
+    Carbon::setTestNow(Carbon::parse('2026-03-20T23:59:00', 'Europe/Budapest'));
+
+    $moved = false;
+
+    DB::beforeExecuting(function (string $query) use (&$moved): void {
+        if ($moved || ! str_contains($query, 'update "subscriptions"')) {
+            return;
+        }
+
+        $moved = true;
+        // Az írás közben átlépjük az éjfelet.
+        Carbon::setTestNow(Carbon::parse('2026-03-21T00:01:00', 'Europe/Budapest'));
+    });
+
+    $resumed = $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'vissza');
+
+    expect($moved)->toBeTrue()
+        ->and($resumed->currentPeriodEnd->copy()->setTimezone('Europe/Budapest')->toDateTimeString())
+        ->toBe('2026-04-11 00:00:00');
+
+    // Az ütemezés ugyanazzal a tíz nappal mozdult, nem tizeneggyel.
+    expect(Carbon::parse((string) DB::table('subscription_schedules')
+        ->where('subscription_id', $this->subscription->id)
+        ->value('effective_at'))->setTimezone('Europe/Budapest')->toDateTimeString())
+        ->toBe('2026-04-11 00:00:00');
 });
