@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Billing\Domain\Contracts\BillingRun;
+use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
@@ -10,9 +11,11 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\ConcurrentStateChange;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\ForbiddenTransition;
+use App\Modules\Subscriptions\Domain\SubscriptionPaused;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use App\Modules\Subscriptions\Domain\SubscriptionStateMachine;
 use Illuminate\Support\Carbon;
@@ -985,4 +988,57 @@ it('a semmit nem szolgált szünetelő sem kerül minden órában sorba', functi
 
     expect(DB::table('billing_run_items')->where('subscription_id', $edge->id)->count())
         ->toBeLessThanOrEqual(1);
+});
+
+it('szünet alatt nem lehet csomagot váltani — sem élesben, sem previewben', function () {
+    // A `Paused => false` arányosítási szabály indoklása („azért szünetel,
+    // hogy ne számlázzunk") az álló óra mellett HAMIS: a szünetet tartalmazó
+    // periódus ki lesz számlázva, teljes áron, csak később. A szünet alatt
+    // rögzített váltás viszont `prorates = false` fázist nyit, tehát a
+    // különbözetet soha senki nem árazza be:
+    //
+    //   felfokozás 31 000 → 62 000: 53 000 helyett 31 000 — a tenant 22 000-et veszít
+    //   lefokozás  31 000 →  9 000: 15 387 helyett 31 000 — a vevő 15 613-at,
+    //                               egy VÉGLEGESÍTETT bizonylaton
+    //
+    // Kétórás szünettel körbevéve a váltást a határ meg sem mozdul, tehát a
+    // trükk a vevőnek semmibe nem kerül, és periódusonként ismételhető.
+    $catalogue = app(Catalogue::class);
+    $plan = $catalogue->createPlan('ventstudio', 'enterprise', 'Enterprise');
+    $version = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice(
+        $version->id, new Currency('HUF', 0), 'month', PricingModel::Flat, Money::of(62_000, new Currency('HUF', 0))
+    );
+    $catalogue->publish($version->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-10T10:00:00', 'Europe/Budapest'));
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Paused, 'szünet');
+
+    Carbon::setTestNow(Carbon::parse('2026-03-10T10:01:00', 'Europe/Budapest'));
+
+    expect(fn () => $this->subscriptions->changeNow(
+        $this->subscription->id, $version->id, ChangeReason::Upgrade
+    ))->toThrow(SubscriptionPaused::class);
+
+    // És a preview ugyanazt mondja, nem ingyenez.
+    expect(fn () => app(ProrationPlanner::class)->preview($this->subscription->id, $version->id))
+        ->toThrow(SubscriptionPaused::class);
+
+    // Az elutasítás előtt semmit nem írt: nincs új fázis, nincs esemény.
+    expect(DB::table('subscription_phases')->where('subscription_id', $this->subscription->id)->count())
+        ->toBe(1);
+
+    // Visszatérés után viszont megy, arányosítással.
+    Carbon::setTestNow(Carbon::parse('2026-03-10T12:00:00', 'Europe/Budapest'));
+    $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'vissza');
+
+    $this->subscriptions->changeNow($this->subscription->id, $version->id, ChangeReason::Upgrade);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
+    expect($this->run->execute(Carbon::now()))->toBe(1);
+
+    // 31 000 alapdíj − 22 000 jóváírás + 44 000 terhelés = 53 000.
+    expect((int) DB::table('billing_documents')
+        ->where('subscription_id', $this->subscription->id)
+        ->sum('total_minor'))->toBe(53_000);
 });

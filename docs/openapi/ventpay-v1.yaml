@@ -158,7 +158,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '409':
-          description: Az előfizetés közben elmozdult, vagy a periódus már lezárult
+          description: >
+            Az előfizetés közben elmozdult, a periódus már lezárult
+            (`period-not-current`), vagy az előfizetés szünetel
+            (`subscription-paused`). Szüneteltetés alatt áll az óra, tehát
+            nincs futó periódus, amibe a váltás beletartozna — előbb vissza
+            kell térni belőle.
           content:
             application/problem+json:
               schema:

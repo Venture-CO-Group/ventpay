@@ -24,6 +24,7 @@ use App\Modules\Subscriptions\Domain\ForbiddenTransition;
 use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\PeriodCalculator;
 use App\Modules\Subscriptions\Domain\PeriodNotCurrent;
+use App\Modules\Subscriptions\Domain\SubscriptionPaused;
 use App\Modules\Subscriptions\Domain\SubscriptionPhaseRef;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -442,6 +443,12 @@ final class DatabaseSubscriptions implements Subscriptions
                 // whole period instead — 31 000 HUF under-billed on an
                 // upgrade, the same over-billed on a downgrade, and a day's
                 // pause at every renewal deferred it for ever.
+                //
+                // Usually this changes nothing: the run rolls the period to
+                // exactly the boundary the schedule names, so the two are
+                // equal and the loop moves on without writing. The work here
+                // is for the rarer case of a period that rolled more than
+                // once under a long pause.
                 $now = $periodStart->copy()->utc();
             } elseif ($days > 0) {
                 // In the tenant's zone, like every other boundary: the change
@@ -601,7 +608,12 @@ final class DatabaseSubscriptions implements Subscriptions
                 // overwritten silently, taking the new pause and up to a day's
                 // carried remainder with them.
                 $write->where('paused_at', $row->paused_at)
-                    ->where('pause_remainder_seconds', (int) ($row->pause_remainder_seconds ?? 0));
+                    ->where('pause_remainder_seconds', (int) ($row->pause_remainder_seconds ?? 0))
+                    // The schedule shift reads the period start from this same
+                    // row, and a pause shorter than a day writes no period
+                    // columns — so without this the one condition the shift
+                    // depends on is the one condition nothing restates.
+                    ->where('current_period_start', $row->current_period_start);
             }
 
             if ($movesPeriod) {
@@ -1397,6 +1409,15 @@ final class DatabaseSubscriptions implements Subscriptions
 
         if ($state->isTerminal()) {
             throw ForbiddenTransition::between($state, $state);
+        }
+
+        if ($state === SubscriptionState::Paused) {
+            // The clock is stopped, so there is no running period for the
+            // change to belong to — and a paused phase does not prorate, so
+            // recording one meant the difference was never charged at all.
+            // Refused before any write: HUMAN-QUEUE #19 decides whether it
+            // becomes possible, and refusing can be taken back.
+            throw SubscriptionPaused::cannotChangePlan($subscriptionId);
         }
 
         if ((string) $row->plan_version_id === $planVersionId) {
