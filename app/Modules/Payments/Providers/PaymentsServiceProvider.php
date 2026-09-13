@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Providers;
 
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Infrastructure\DatabasePayments;
 use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Providers\ModuleServiceProvider;
 
@@ -24,5 +26,7 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
             PaymentGateway::class,
             fn ($app): PaymentGateway => $app->make(GatewayFactory::class)->make()
         );
+
+        $this->app->scoped(Payments::class, DatabasePayments::class);
     }
 }

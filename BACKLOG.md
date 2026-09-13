@@ -29,8 +29,8 @@
 
 | # | Packet | Ág | Állapot |
 |---|---|---|---|
-| M2.1 | Gateway absztrakció és Stripe adapter | `feat/m2-stripe-adapter` | 🟡 |
-| M2.2 | Payment intent, SCA, MIT | `feat/m2-payment-flow` | ⬜ |
+| M2.1 | Gateway absztrakció és Stripe adapter | `feat/m2-stripe-adapter` | ✅ mergelve (4 review-kör) |
+| M2.2 | Payment intent, SCA, MIT | `feat/m2-payment-flow` | 🟡 |
 | M2.3 | Webhook fogadás | `feat/m2-webhook-ingest` | ⬜ |
 | M2.4 | Rekonciliáció | `feat/m2-reconciliation` | ⬜ |
 
@@ -268,6 +268,25 @@ próbaidő-újrahorgonyzás ugyanezt a fikciót termeli az M1.3 óta (az
 lezárult ablak **tárolása**: oszlop a `subscriptions`-ön, írás az
 `advancePeriod()`-ban, mező a `SubscriptionRef`-en, és a planner onnan olvas —
 Subscriptions-séma, kontraktus-DTO és Billing egyszerre.
+
+## M2.3-ba átvitt kötelezettségek (az M2.2-ből)
+
+**A `processing` állapotban ragadt visszatérítés ma soha nem rendeződik — két
+okból, és mindkettőt fel kell oldani.** (1) A szolgáltató `pending` választ
+adhat; (2) a szolgáltató **más összeget** válaszolhat, mint amit kértünk
+(`GatewayContradiction`) — ilyenkor a sor `processing` marad, riadót és
+auditsort hagy (`payment.refund_contradicted`), de a kimenetelét semmi nem
+dönti el. Mindkét esetben a `refund()` az „ismert állapot" ágon korán
+visszatér, webhook pedig nincs. Az M2.3 webhook-feldolgozójának **mindkettőt**
+fel kell oldania (`charge.refund.updated`), ugyanúgy, ahogy a bizonytalan
+kimenetelű terhelést és visszatérítést — és a `payment.refund_contradicted`
+riadónak fogyasztót kell kapnia, különben a legsúlyosabb pénzügyi tényt senki
+nem olvassa.
+
+**A payments Horizon-sor.** A fázisterv az M2.2-höz írja, de ott nincs mire
+kösse magát: a fizetési hívások szinkronok, job nincs. A sor az M2.3-mal jön,
+ahol a webhook-feldolgozás valódi aszinkron munka — és ott a `payments` sor
+legmagasabb prioritása is mérhető lesz, nem csak deklarált.
 
 ## M2.2-be átvitt kötelezettségek (az M2.1 review-jaiból)
 

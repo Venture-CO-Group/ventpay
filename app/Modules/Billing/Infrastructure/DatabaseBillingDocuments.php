@@ -131,6 +131,76 @@ final class DatabaseBillingDocuments implements BillingDocuments
         return $this->find($documentId);
     }
 
+    public function markPaid(string $documentId, string $paymentReference): DocumentRef
+    {
+        $this->database->connection()->transaction(function () use ($documentId, $paymentReference): void {
+            $row = $this->documents()->where('id', $documentId)->lockForUpdate()->first();
+
+            if ($row === null) {
+                throw new InvalidArgumentException("No billing document {$documentId} in this tenant.");
+            }
+
+            $status = DocumentStatus::from((string) $row->status);
+
+            if ($status === DocumentStatus::Paid) {
+                // Already settled. Not an error: a payment confirmed twice —
+                // by a webhook and by the call that started it — is the normal
+                // case, and raising here would turn a duplicate notification
+                // into a failed job that retries for ever.
+                return;
+            }
+
+            if ($status !== DocumentStatus::Open) {
+                // A draft was never issued and a voided document is not owed.
+                // Marking either paid would record money against a document
+                // that does not claim it.
+                throw new InvalidArgumentException(
+                    "Billing document {$documentId} is {$status->value}, which cannot be paid."
+                );
+            }
+
+            $now = Date::now();
+
+            $moved = $this->documents()
+                ->where('id', $documentId)
+                ->where('status', DocumentStatus::Open->value)
+                ->update([
+                    'status' => DocumentStatus::Paid->value,
+                    'updated_at' => $now,
+                ]);
+
+            if ($moved === 0) {
+                throw new InvalidArgumentException(
+                    "Billing document {$documentId} moved before it could be marked paid."
+                );
+            }
+
+            $this->audit->record(
+                action: 'billing_document.paid',
+                resourceType: 'billing_document',
+                resourceId: $documentId,
+                actor: $this->actors->actor(),
+                changes: [
+                    'total_minor' => (int) $row->total_minor,
+                    'currency' => (string) $row->currency,
+                    // The provider's own reference, so a reconciliation can
+                    // find this document from the statement side (M2.4).
+                    'payment_reference' => $paymentReference,
+                ],
+            );
+
+            $this->outbox->record(new OutboxEvent('billing_document.paid', [
+                'billing_document_id' => $documentId,
+                'customer_id' => (string) $row->customer_id,
+                'total_minor' => (int) $row->total_minor,
+                'currency' => (string) $row->currency,
+                'payment_reference' => $paymentReference,
+            ]));
+        });
+
+        return $this->find($documentId);
+    }
+
     public function void(string $documentId, string $reason): DocumentRef
     {
         if (trim($reason) === '') {

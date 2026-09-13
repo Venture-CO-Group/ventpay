@@ -313,11 +313,11 @@ it('kapcsolóval viszont a Stripe adaptert adja', function () {
     expect(app(GatewayFactory::class)->make('stripe'))->toBeInstanceOf(StripeGateway::class);
 });
 
-it('a nem JSON 502 átmeneti hiba, nem kivétel', function () {
-    // A dunning `GatewayFailure`-t olvas; kivételt nem tud olvasni. Egy edge
-    // 502 vagy megszakadt kapcsolat nem JSON, tehát az `api_error` ág nem fut
-    // le rá — és „nincs id a válaszban" kivétel lett belőle: örökös
-    // job-újrapróbálás vagy elveszett megújítás.
+it('az olvashatatlan 502 kimenetele ISMERETLEN, nem bukott', function () {
+    // A dunning `GatewayFailure`-t olvas; kivételt nem tud olvasni — ezért nem
+    // kivétel. De `failed` sem: egy edge 502 után a terhelés simán lemehetett
+    // a szolgáltatónál, és bukottnak olvasva a bizonylat újra szabaddá válik.
+    // A vevő ekkor kétszer fizet ugyanazért a számláért.
     Http::fake(['api.stripe.com/*' => Http::response('<html>502 Bad Gateway</html>', 502)]);
 
     $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
@@ -326,8 +326,25 @@ it('a nem JSON 502 átmeneti hiba, nem kivétel', function () {
         idempotencyKey: 'op-502',
     ));
 
+    expect($result->status)->toBe(PaymentIntentStatus::Unknown)
+        ->and($result->status->isKnown())->toBeFalse()
+        ->and($result->status->isFinal())->toBeFalse()
+        ->and($result->failureCode)->toBe(GatewayFailure::TemporarilyUnavailable->value);
+});
+
+it('a Stripe SAJÁT 429-e viszont bukott kérés — az nem ment át', function () {
+    // A különbség nem a státuszkódban van, hanem abban, hogy megértettük-e a
+    // választ. Ha a Stripe a saját JSON-jával utasít el, semmit nem terhelt.
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_fixture('rate_limited'), 429)]);
+
+    $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-429-json',
+    ));
+
     expect($result->status)->toBe(PaymentIntentStatus::Failed)
-        ->and($result->failureCode)->toBe(GatewayFailure::TemporarilyUnavailable->value)
+        ->and($result->status->isKnown())->toBeTrue()
         ->and(GatewayFailure::from((string) $result->failureCode)->isRetryable())->toBeTrue();
 });
 
@@ -839,4 +856,22 @@ it('a leválasztás kivétele hordozza a hibát, nem csak leírja', function () 
         expect($e->failure)->toBe(GatewayFailure::TemporarilyUnavailable)
             ->and($e->failure->isRetryable())->toBeTrue();
     }
+});
+
+it('a lemondás sem enged szemét hivatkozást az útvonalba', function () {
+    Http::fake(['api.stripe.com/*' => Http::response(['id' => 'pi_x', 'status' => 'canceled'])]);
+
+    expect(fn () => $this->gateway->cancelPaymentIntent('pi_x/../../charges/ch_v', 'cancel:1'))
+        ->toThrow(InvalidArgumentException::class);
+
+    Http::assertNothingSent();
+});
+
+it('az olvashatatlan lekérdezésből nem lesz bizonyíték', function () {
+    // A visszakérdezés is elérhetetlen lehet. „Nincs ilyen visszatérítés"
+    // választ adni rá olyan állítás, amire nincs alapunk — a hívó pedig
+    // bizonyítéknak olvasná, hogy semmi nem történt.
+    Http::fake(['api.stripe.com/*' => Http::response('<html>502</html>', 502)]);
+
+    expect($this->gateway->findRefund('pi_probe', 'refund:1', Money::of(100, $this->huf)))->toBeNull();
 });

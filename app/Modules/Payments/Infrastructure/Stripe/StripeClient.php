@@ -7,6 +7,7 @@ namespace App\Modules\Payments\Infrastructure\Stripe;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Infrastructure\GatewayAccounts;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Facades\Config;
 use RuntimeException;
@@ -28,6 +29,29 @@ final class StripeClient
 {
     private const BASE = 'https://api.stripe.com/v1/';
 
+    /**
+     * Our own code for "the provider did not tell us what happened".
+     *
+     * Distinct from every provider code on purpose: a 429 that arrives as
+     * Stripe's JSON is Stripe refusing the request — nothing was charged. A
+     * 429 that arrives as an edge's HTML is a request whose outcome we never
+     * learned, and the charge may well have gone through. The two look alike
+     * from the status line and are opposite in what they cost.
+     */
+    public const UNREADABLE = 'unreadable_response';
+
+    /**
+     * Client errors that are not the client's fault.
+     *
+     * A 408 is a timeout and a 429 is throttling; neither is avoided by
+     * sending something different, so neither is final. One list, because two
+     * definitions of one rule is one too many — and both ways out of this
+     * class have to read them the same.
+     *
+     * @var list<int>
+     */
+    private const TRANSIENT_CLIENT_ERRORS = [408, 429];
+
     public function __construct(
         private readonly HttpFactory $http,
         private readonly TenantContext $tenants,
@@ -39,6 +63,27 @@ final class StripeClient
      * @return array<string, mixed>
      */
     public function post(string $path, array $payload, string $endpoint, string $idempotencyKey): array
+    {
+        try {
+            return $this->send($path, $payload, $endpoint, $idempotencyKey);
+        } catch (ConnectionException) {
+            // No answer at all: a timeout, a reset connection, a DNS failure.
+            // The commonest "we do not know" of the lot, and the one most
+            // likely to have charged the customer — the request left.
+            //
+            // Raised, it escapes the whole payment flow: no state, no event,
+            // a document locked by a payment nobody will ever look at again.
+            // Turned into the same unreadable-response shape, every caller's
+            // existing handling covers it.
+            return $this->unreadable(transient: true);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function send(string $path, array $payload, string $endpoint, string $idempotencyKey): array
     {
         // Before the request leaves, in the one place every request passes
         // through. A live charge made with a test key fails harmlessly; a test
@@ -79,16 +124,69 @@ final class StripeClient
         //
         // Synthesised in the provider's own vocabulary rather than returned as
         // a special case, so every caller's existing error handling covers it.
+        // Only a 4xx says the request was ours to fix — and not every 4xx;
+        // see TRANSIENT_CLIENT_ERRORS. Read as final those are renewals
+        // dunning never collects.
+        return $this->unreadable(
+            transient: $this->isTransient($response->status(), $response->clientError()),
+        );
+    }
+
+    /**
+     * The shape used for every answer we could not read, however it failed.
+     *
+     * @return array<string, mixed>
+     */
+    private function unreadable(bool $transient): array
+    {
         return ['error' => [
-            // Only a 4xx says the request was ours to fix — and not every
-            // 4xx: a 408 is a timeout and a 429 is throttling, neither of
-            // which a different request would avoid. Read as final those are
-            // renewals dunning never collects.
-            'type' => $response->clientError() && ! in_array($response->status(), [408, 429], true)
-                ? 'invalid_request_error'
-                : 'api_error',
-            'code' => 'unreadable_response',
+            'type' => $transient ? 'api_error' : 'invalid_request_error',
+            // The one code this adapter invents, and it means exactly one
+            // thing: we did not learn what happened. Everything else in the
+            // error table is the provider's own word for something it decided.
+            'code' => self::UNREADABLE,
         ]];
+    }
+
+    /**
+     * @param  array<string, string|int>  $query
+     * @return array<string, mixed>
+     */
+    public function get(string $path, array $query): array
+    {
+        // The same gate as a write. A read does not move money, but "we do not
+        // call a provider account nobody wrote down" stops being a rule the
+        // moment there is a second way out of the building — and the next
+        // caller inherits the hole, not the rule.
+        $this->accounts->assertUsable('stripe', $this->mode() === 'live');
+
+        try {
+            $response = $this->http
+                ->withToken($this->secret())
+                ->withHeaders(['Stripe-Version' => (string) Config::get('ventpay.payments.stripe.api_version')])
+                ->get(self::BASE.ltrim($path, '/'), $query);
+
+            $body = $response->json();
+
+            if (is_array($body)) {
+                /** @var array<string, mixed> $body */
+                return $body;
+            }
+
+            return $this->unreadable(
+                // The same reading as the write path: a 408 is a timeout and a
+                // 429 is throttling, neither of which a different request
+                // would avoid.
+                transient: $this->isTransient($response->status(), $response->clientError()),
+            );
+        } catch (ConnectionException) {
+            return $this->unreadable(transient: true);
+        }
+    }
+
+    private function isTransient(int $status, bool $clientError): bool
+    {
+        return ! $clientError || in_array($status, self::TRANSIENT_CLIENT_ERRORS, true);
     }
 
     /**

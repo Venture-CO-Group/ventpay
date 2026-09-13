@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 és M1 **kész** → M2 indul (Track B)
-**Aktuális packet:** M2.1 — Gateway absztrakció és Stripe adapter (`feat/m2-stripe-adapter`)
+**Aktuális packet:** M2.2 — Payment intent, SCA, MIT (`feat/m2-payment-flow`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,79 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M2.2 packet állapota — fizetési folyamat, SCA, MIT (2026-09-15)
+
+Ág: `feat/m2-payment-flow`.
+
+- [x] `PaymentState` + `PaymentStateMachine` a spec 12.2 szerint, a teljes
+      mátrix végigjárva. A **rendezett fizetés állapota nem mozdul** — a
+      visszatérítés saját rekord, nem állapotváltás
+- [x] a diagram a leghosszabb utat rajzolja, nem az egyetlent: a szinkron
+      megerősítés egy hívásban rendez, az elutasított kártya pedig
+      `requires_payment_method`-ba esik (a szándék él, a vevő adhat másikat) —
+      mindkét él kimondva, nem véletlenül elfogadva
+- [x] `payments` / `payment_attempts` külön: egy kártya, ami kétszer bukik és
+      aztán működik, csak így marad olvasható — a dunning ebből dönt, és egy
+      chargeback ezzel védhető
+- [x] **egy ÉLŐ fizetés bizonylatonként**, részleges unique indexszel: ez az,
+      ami két párhuzamos munkás mellett is tart
+- [x] **kártyaadat sehol** (SAQ-A): márka és utolsó négy jegy, mert a vevő azon
+      ismeri fel a saját kártyáját. **Nyers IP sehol**: a mandátumon országkód,
+      CHECK-kel kikényszerítve
+- [x] mandátum nélkül **nincs** off-session terhelés (spec 12.3) — az elutasítás
+      minden írás előtt
+- [x] SCA-kérésre **nincs néma újrapróbálás**: egy hívás, `requires_action`
+      állapot, és `payment.requires_action` esemény az outboxon
+- [x] a `mustDetach()` végrehajtva: a csalárdnak jelölt kártya **azonnal
+      leválasztva**, és a mandátum vele együtt visszavonva — a hozzájárulás EGY
+      kártyára szólt. Nem a végállapothoz kötve: egy lopottként elutasított
+      kártya `requires_payment_method`-ban hagyja a szándékot, és pont ott
+      ajánlaná valaki ugyanazt a kártyát újra
+- [x] a visszatérítés a **már visszatérítettek összegéhez** mér, nem a
+      fizetéshez: három részlet, ami külön-külön belefér, együtt a duplája
+- [x] a bizonylat `paid`-re állítása a **Billing kontraktusán** át megy, nem a
+      táblájába nyúlva
+- [x] vázlat és sztornózott bizonylatra nem lehet beszedni
+- [x] **dispute-életciklus** (spec 12.6): a figyelmeztetés nem vita — a pénz még
+      nálunk van —, a lezárt vita pedig nem nyílik újra, mert egy újranyíló vita
+      ÚJ vita, saját bizonyítékkal. Az elvesztett vita eseménye **kimondja** az
+      entitlement-döntést (`revoke`), nem a fogyasztóra bízza, hogy kitalálja
+- [x] **„nem tudjuk" mint válasz**: egy olvashatatlan válasz (edge 502, timeout)
+      után a kimenetel ISMERETLEN, nem bukott. Bukottnak könyvelve a részleges
+      unique index felszabadítja a bizonylatot, a `payment.failed` esemény
+      ráadásul újrapróbálhatót mond — és a vevő kétszer fizet. A megkülönböztetés
+      nem a státuszkódon áll, hanem azon, hogy **megértettük-e a választ**
+- [x] a `requires_payment_method`-ból van kiút: `retryWith()` másik kártyával,
+      `cancel()` a feladott fizetésre. Enélkül a fizetés a leválasztott kártyára
+      volt szögezve, és a bizonylat SEMELYIK kártyával nem volt beszedhető
+- [x] a **bizonylat és a rendezés eseménye** egy tranzakcióban (a fizetés sora
+      az azt megelőzőben commitál — ezért KELL a gyógyító út, és az meg is van):
+      a félbeszakadt rendezés a következő hívásnál befejeződik. Enélkül a pénz
+      nálunk, a bizonylat örökre nyitva, a dunning fizető vevőt zaklat
+- [x] a bizonytalan kimenetelű visszatérítésről **visszakérdezünk** (a gateway
+      kontraktus kapott olvasó metódust): a létrehozó végpont újraküldése csak
+      addig kérdés, amíg a szolgáltató idempotencia-kulcsa él, utána második
+      visszatérítés. És a válasz szemantikája is más: egy 4xx egy KÉRDÉSRE
+      („már visszatérítve") épp azt bizonyítja, hogy a pénz kiment
+- [x] az **élő** vita is leköti a pénzt (`isWithheld()`), nem csak a lezárult:
+      különben a visszatérítés ugyanazt az összeget küldi vissza másodszor
+- [x] a visszatérítés kulcsa a **hívó saját hivatkozásából** (`refund:{id}:{ref}`),
+      ellenőrzött alakkal; a sor a hívás ELŐTT íródik, a bukott visszatérítés
+      **nem** ad `payment.refunded` eseményt, a bizonytalan kimenetelűt pedig
+      **ugyanazzal a kulccsal kérdezzük vissza** — új hivatkozásra kényszerítve
+      a hívót a pénz másodszor is visszamenne
+- [x] a leválasztás **fail-closed**: előbb nálunk, utána a szolgáltatónál — és a
+      szolgáltató hibája nem nyeli el a fizetés eredményét
+- [x] a már lezártan érkező vita is kimondja a következményét, a sorrenden kívüli
+      webhook pedig **elhal**, nem örökké piros job lesz
+- [x] `Outbox::recordOnce()` a Platformon: egy megtörtént esemény kétszer
+      kihirdetve kétszer könyvelt pénz
+- [ ] **nem ebben a packetben: a payments Horizon-sor.** A fázisterv kéri, de ma
+      nincs mire kösse magát: a fizetési hívások szinkronok, job nincs. Egy
+      használatlan sornév a configban pontosan az a „megírva, sehová bekötve"
+      hiba, amit az M2.1 review-ja nálam már egyszer megfogott. A sor az
+      **M2.3**-mal jön, ahol a webhook-feldolgozás valódi aszinkron munka
 
 ## M2.1 packet állapota — gateway absztrakció és Stripe adapter (2026-09-14)
 

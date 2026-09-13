@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Domain\Contracts;
 
+use App\Modules\Payments\Domain\Gateway\CancelResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
@@ -14,6 +15,7 @@ use App\Modules\Payments\Domain\Gateway\RefundResult;
 use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
+use App\Modules\Platform\Domain\Money\Money;
 
 /**
  * Specifikáció 12.1. Everything a provider can do, in the core's own words.
@@ -37,6 +39,35 @@ interface PaymentGateway
     public function confirmOffSession(OffSessionRequest $request): PaymentIntentResult;
 
     public function refund(RefundRequest $request): RefundResult;
+
+    /**
+     * Cancels a payment the customer will not complete.
+     *
+     * Without it there is no honest way to abandon a payment waiting on a 3DS
+     * challenge: releasing the document locally leaves the challenge live at
+     * the provider, and a customer who finishes it afterwards pays for an
+     * invoice somebody else has already collected.
+     */
+    public function cancelPaymentIntent(string $reference, string $idempotencyKey): CancelResult;
+
+    /**
+     * Asks the provider what became of a refund we started.
+     *
+     * Specifikáció 12.5 asks for exactly this and the reason is here: after a
+     * timeout we have no provider reference, only our own — and re-posting the
+     * create endpoint is not a question. It looks like one while the
+     * provider's idempotency key is alive, and becomes a second refund the
+     * moment it expires.
+     *
+     * `$ourReference` is the id we sent as metadata when the refund was made,
+     * and `$expected` is what we asked for — the adapter is the only layer
+     * that sees the question and the answer together, and a read that skips
+     * that check is a weaker proof than the write beside it.
+     *
+     * Null means no evidence: the provider has no refund carrying our id, or
+     * the one it has cannot be read. Never a guess.
+     */
+    public function findRefund(string $paymentReference, string $ourReference, Money $expected): ?RefundResult;
 
     public function detachPaymentMethod(string $token): void;
 

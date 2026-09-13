@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Domain\Gateway\CancelResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
@@ -17,6 +18,7 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Money;
 use InvalidArgumentException;
 use JsonException;
 
@@ -76,6 +78,19 @@ final class NullGateway implements PaymentGateway
             amount: $request->amount,
             status: PaymentIntentStatus::Succeeded,
         );
+    }
+
+    public function cancelPaymentIntent(string $reference, string $idempotencyKey): CancelResult
+    {
+        return new CancelResult($reference, PaymentIntentStatus::Canceled);
+    }
+
+    public function findRefund(string $paymentReference, string $ourReference, Money $expected): ?RefundResult
+    {
+        // Nothing is stored, so there is nothing to find. Null means "the
+        // provider has no such refund", which is true here and is what the
+        // caller has to be able to act on.
+        return null;
     }
 
     public function detachPaymentMethod(string $token): void

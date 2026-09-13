@@ -24,6 +24,17 @@ interface BillingDocuments
     public function finalize(string $documentId): DocumentRef;
 
     /**
+     * open → paid, once the money has actually arrived.
+     *
+     * Here rather than in Payments, even though Payments is what knows the
+     * money arrived: the document is Billing's row, and a module that reaches
+     * into another's table is a boundary crossing no import check would catch.
+     * Payments asks; Billing decides whether the document is in a state that
+     * can be paid at all.
+     */
+    public function markPaid(string $documentId, string $paymentReference): DocumentRef;
+
+    /**
      * Voids a finalised document, leaving its lines exactly as they were.
      *
      * Asks the ledger for a reversing entry through the outbox rather than

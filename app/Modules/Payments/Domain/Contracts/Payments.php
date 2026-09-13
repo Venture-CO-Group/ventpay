@@ -1,0 +1,136 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Payments\Domain\Contracts;
+
+use App\Modules\Payments\Domain\Payment\DisputeRef;
+use App\Modules\Payments\Domain\Payment\DisputeState;
+use App\Modules\Payments\Domain\Payment\MandateRef;
+use App\Modules\Payments\Domain\Payment\PaymentMethodRef;
+use App\Modules\Payments\Domain\Payment\PaymentRef;
+use App\Modules\Payments\Domain\Payment\RefundRef;
+use App\Modules\Platform\Domain\Money\Money;
+use Illuminate\Support\Carbon;
+
+/**
+ * What the rest of the system asks of Payments.
+ *
+ * Every method here is idempotent on its own terms: paying a document twice
+ * returns the same payment, and a refund is refused rather than repeated. The
+ * third prohibition asks that of every state-changing operation, and a payment
+ * is the one where a second run costs a customer money.
+ */
+interface Payments
+{
+    /**
+     * Records a payment method the provider has already tokenised.
+     *
+     * The token arrives from the provider's hosted element; the card never
+     * touches this system (SAQ-A).
+     */
+    public function storePaymentMethod(
+        string $customerId,
+        string $gatewayToken,
+        ?string $brand = null,
+        ?string $lastFour = null,
+    ): PaymentMethodRef;
+
+    /**
+     * Records the customer's consent to future charges (specifikáció 12.3).
+     *
+     * `$countryCode` and not an address: where consent was given is the
+     * question, and the twelfth prohibition answers how much of it we keep.
+     */
+    public function acceptMandate(
+        string $paymentMethodId,
+        string $textVersion,
+        string $text,
+        ?string $countryCode = null,
+    ): MandateRef;
+
+    /**
+     * Pays a billing document with the customer present.
+     *
+     * Called twice, it returns the payment that already exists rather than
+     * opening a second one.
+     */
+    public function payDocument(string $billingDocumentId, string $paymentMethodId): PaymentRef;
+
+    /**
+     * Charges a stored method while the customer is away.
+     *
+     * Refused without a live mandate. If the issuer asks for the customer, the
+     * payment stops at `requires_action` and an event is raised — never a
+     * silent retry (specifikáció 12.3).
+     */
+    public function chargeOffSession(string $billingDocumentId, string $paymentMethodId): PaymentRef;
+
+    /**
+     * Tries a live payment again with a different stored method.
+     *
+     * The state machine says a refused card leaves the payment at
+     * `requires_payment_method` — alive, and worth another card. Without this
+     * there is no way to offer one: the payment holds the document, the
+     * refused method is pinned to it, and the invoice can never be collected.
+     *
+     * Refused for a payment that has settled or ended. Those are answered with
+     * a refund or a new payment, not by trying again.
+     */
+    public function retryWith(string $paymentId, string $paymentMethodId): PaymentRef;
+
+    /**
+     * Abandons a live payment, freeing the document.
+     *
+     * The honest way out of a payment nobody will complete — the customer gave
+     * up at the 3DS screen, or support decided to bill differently. Refused
+     * once money has settled, and refused while the outcome is unknown: a
+     * payment that may have gone through must not release the document.
+     */
+    public function cancel(string $paymentId, string $reason): PaymentRef;
+
+    /**
+     * Gives money back, up to what was taken and no further.
+     *
+     * `$reference` names the refund the caller means — a support ticket, a
+     * credit note, a dunning write-off — and is what makes calling twice
+     * safe. Derived from the row count instead, a retry after a failed write
+     * gets a *new* key, and the provider gives the money back a second time:
+     * a random number wearing a key's name, which is what the third
+     * prohibition is about.
+     */
+    public function refund(string $paymentId, Money $amount, string $reasonCode, string $reference): RefundRef;
+
+    /**
+     * Removes a stored method from the provider and from us.
+     *
+     * Used by dunning when a refusal says the card must not be tried again.
+     */
+    public function detachPaymentMethod(string $paymentMethodId, string $reason): void;
+
+    /**
+     * Records a chargeback the provider has told us about.
+     *
+     * Keyed by the provider's own reference, so the same dispute reported
+     * twice — which webhooks do — is one row.
+     */
+    public function openDispute(
+        string $paymentId,
+        string $gatewayReference,
+        DisputeState $state,
+        Money $amount,
+        ?string $reason = null,
+        ?Carbon $respondBy = null,
+    ): DisputeRef;
+
+    /**
+     * Moves a dispute along its lifecycle.
+     *
+     * A lost dispute raises the decision the rest of the system needs
+     * (specifikáció 12.6): the money is gone, the fee is an expense, and the
+     * customer's entitlement is revoked unless somebody overrides it.
+     */
+    public function advanceDispute(string $disputeId, DisputeState $to): DisputeRef;
+
+    public function find(string $paymentId): PaymentRef;
+}

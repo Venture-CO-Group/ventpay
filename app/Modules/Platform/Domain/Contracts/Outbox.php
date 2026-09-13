@@ -18,4 +18,21 @@ use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 interface Outbox
 {
     public function record(OutboxEvent $event): void;
+
+    /**
+     * Records an event that may be reported more than once but happened once.
+     *
+     * A payment confirmed by the call that made it and again by a webhook; a
+     * settlement finished on a second attempt after the first was interrupted.
+     * Announcing those twice makes the ledger book the money twice.
+     *
+     * Returns whether it was written. A caller that needs to know — to decide
+     * whether to do the rest of the work — gets a straight answer rather than
+     * a count it has to interpret.
+     *
+     * Most events are not like this: one per attempt is exactly what a history
+     * is made of, and deduplicating those would drop the second refusal of the
+     * same card.
+     */
+    public function recordOnce(OutboxEvent $event, string $dedupeKey): bool;
 }

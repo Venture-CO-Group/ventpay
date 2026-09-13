@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure\Stripe;
 
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Domain\Gateway\CancelResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
@@ -17,6 +18,7 @@ use App\Modules\Payments\Domain\Gateway\RefundRequest;
 use App\Modules\Payments\Domain\Gateway\RefundResult;
 use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
+use App\Modules\Payments\Domain\Gateway\UnsupportedAmount;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Support\Carbon;
@@ -124,16 +126,28 @@ final class StripeGateway implements PaymentGateway
         $body = $this->client->post('refunds', [
             'payment_intent' => $request->paymentReference,
             'amount' => $this->amounts->toStripe($request->amount),
-        ] + ($request->reason === null ? [] : ['metadata' => ['reason' => $request->reason]]),
-            'refund', $request->idempotencyKey);
+            // Our own id travels with the refund, because after a timeout it
+            // is the only handle we have on it — the provider's reference
+            // never reached us.
+            'metadata' => ['ventpay_refund_id' => $request->idempotencyKey]
+                + ($request->reason === null ? [] : ['reason' => $request->reason]),
+        ], 'refund', $request->idempotencyKey);
 
         $failure = $this->client->failureIn($body, $this->errors);
 
         if ($failure !== null) {
+            /** @var array<string, mixed> $error */
+            $error = $body['error'];
+
             return new RefundResult(
                 reference: '',
                 amount: $request->amount,
-                status: PaymentIntentStatus::Failed,
+                // The same question as for a charge: did the provider decide,
+                // or did it come apart mid-answer? A timed-out refund left the
+                // machine and may well have gone back — recorded as `failed`
+                // it drops out of the refundable ceiling, and the next attempt
+                // sends the money a second time.
+                status: $this->statusAfterFailure([], $error),
                 failureCode: $failure->value,
             );
         }
@@ -143,6 +157,148 @@ final class StripeGateway implements PaymentGateway
             amount: $this->settledAmount($body, $request->amount),
             status: $this->refundStatus($body),
         );
+    }
+
+    public function cancelPaymentIntent(string $reference, string $idempotencyKey): CancelResult
+    {
+        $body = $this->client->post(
+            "payment_intents/{$this->assertIntentReference($reference)}/cancel",
+            [],
+            'payment_intent_cancel',
+            $idempotencyKey,
+        );
+
+        $failure = $this->client->failureIn($body, $this->errors);
+
+        if ($failure !== null) {
+            /** @var array<string, mixed> $error */
+            $error = $body['error'];
+            $intent = is_array($error['payment_intent'] ?? null) ? $error['payment_intent'] : [];
+
+            return new CancelResult(
+                reference: $reference,
+                // The intent's own state, not "failed" assumed from the
+                // refusal. A cancel refused because the customer finished the
+                // challenge a second earlier comes back carrying `succeeded`,
+                // and that is the most important thing the provider will ever
+                // tell us about this payment.
+                status: $this->statusAfterFailure($intent, $error),
+                failureCode: $failure->value,
+            );
+        }
+
+        return new CancelResult(
+            reference: $this->reference($body, 'payment_intent'),
+            status: $this->status($body),
+        );
+    }
+
+    /**
+     * A provider reference that is about to be part of a request path.
+     *
+     * Same reasoning as the payment method token: a `../` resolves to another
+     * endpoint entirely, and these references travel through the system from
+     * webhook payloads.
+     */
+    private function assertIntentReference(string $reference): string
+    {
+        if (preg_match('/^pi_[A-Za-z0-9_]+$/', $reference) !== 1) {
+            throw new InvalidArgumentException(
+                'A payment intent reference has the shape pi_… and nothing else. This one does not, '
+                .'and it was about to be interpolated into a request path.'
+            );
+        }
+
+        return $reference;
+    }
+
+    public function findRefund(string $paymentReference, string $ourReference, Money $expected): ?RefundResult
+    {
+        // A read, not another write. The refund we are asking about may have
+        // no provider reference — a timeout leaves us only our own id, which
+        // is why it goes out as metadata on every refund we make.
+        $body = $this->client->get('refunds', [
+            'payment_intent' => $this->assertIntentReference($paymentReference),
+            'limit' => 100,
+        ]);
+
+        if ($this->client->failureIn($body, $this->errors) !== null) {
+            // We could not ask. Saying "no such refund" would be a claim we
+            // have no basis for, and the caller would read it as proof that
+            // nothing happened.
+            return null;
+        }
+
+        $refunds = is_array($body['data'] ?? null) ? $body['data'] : [];
+
+        foreach ($refunds as $refund) {
+            if (! is_array($refund)) {
+                continue;
+            }
+
+            $metadata = is_array($refund['metadata'] ?? null) ? $refund['metadata'] : [];
+
+            if (($metadata['ventpay_refund_id'] ?? null) !== $ourReference) {
+                continue;
+            }
+
+            $amount = $refund['amount'] ?? null;
+            $currency = $refund['currency'] ?? null;
+
+            if (! is_int($amount) || ! is_string($currency)) {
+                // A label without a figure is not evidence. Inventing one here
+                // would record as settled a number nobody sent.
+                return null;
+            }
+
+            // Held to what we asked for, exactly as the write path is. This is
+            // the only layer that sees the question and the answer together,
+            // and a read that skips the check is the weaker proof of the two —
+            // in the one place we reach for after losing the truth.
+            try {
+                $settled = $this->amounts->fromStripe($amount, $currency);
+            } catch (UnsupportedAmount) {
+                // A figure this adapter cannot convert is unreadable in the
+                // same sense as a missing one: no evidence, not an exception
+                // escaping a query. The rule "an unreadable amount proves
+                // nothing" has to hold for both kinds of unreadable.
+                return null;
+            }
+
+            if ($settled->amountMinor !== $expected->amountMinor
+                || $settled->currency->code !== $expected->currency->code) {
+                throw GatewayContradiction::amount($expected, $settled);
+            }
+
+            $status = $this->knownRefundStatus($refund);
+
+            // A status we do not map is not evidence either: acting on a guess
+            // here books money against a state we have never seen.
+            return $status === null ? null : new RefundResult(
+                reference: is_string($refund['id'] ?? null) ? $refund['id'] : '',
+                amount: $settled,
+                status: $status,
+            );
+        }
+
+        // Not found on this page. `has_more` means there are older refunds we
+        // did not look at — a payment with more than a hundred partial refunds
+        // is not a thing today, and when it is, this is where paging goes.
+        return null;
+    }
+
+    /**
+     * A refund status we have a meaning for, or null.
+     *
+     * @param  array<string, mixed>  $refund
+     */
+    private function knownRefundStatus(array $refund): ?PaymentIntentStatus
+    {
+        try {
+            return $this->refundStatus($refund);
+        } catch (InvalidArgumentException) {
+            return null;
+        }
     }
 
     public function detachPaymentMethod(string $token): void
@@ -237,7 +393,7 @@ final class StripeGateway implements PaymentGateway
                 // leaves a *live* intent in requires_action, and calling it
                 // failed would throw away a payment the customer can still
                 // complete.
-                status: $this->statusAfterFailure($intent),
+                status: $this->statusAfterFailure($intent, $error),
                 amount: $requested,
                 failureCode: $failure->value,
             );
@@ -255,13 +411,42 @@ final class StripeGateway implements PaymentGateway
     /**
      * @param  array<string, mixed>  $intent
      */
-    private function statusAfterFailure(array $intent): PaymentIntentStatus
+    /**
+     * @param  array<string, mixed>  $intent
+     * @param  array<string, mixed>  $error
+     */
+    private function statusAfterFailure(array $intent, array $error): PaymentIntentStatus
     {
         $status = is_string($intent['status'] ?? null) ? $intent['status'] : null;
 
-        return $status === null
-            ? PaymentIntentStatus::Failed
-            : (PaymentIntentStatus::tryFrom($status) ?? PaymentIntentStatus::Failed);
+        if ($status !== null) {
+            return PaymentIntentStatus::tryFrom($status) ?? PaymentIntentStatus::Failed;
+        }
+
+        // No intent in the error body, and two situations look identical from
+        // here while being opposite in what they cost: the provider refused
+        // the request and charged nothing, or the outcome was never
+        // established and the charge may have gone through.
+        //
+        // The question is not whether the message was readable — a
+        // `{"error":{"type":"api_error"}}` with a 500 parses perfectly and
+        // proves nothing about whether a charge exists. The question is
+        // whether the provider *decided*. A 4xx is a decision: the request was
+        // rejected and nothing was taken. A 5xx is the provider failing
+        // mid-answer, which is exactly when Stripe's own guidance is to retry
+        // the same idempotency key — because the outcome is in doubt.
+        //
+        // Calling a 5xx `failed` frees the document and the customer pays
+        // twice. Asking the provider is what resolves it (specifikáció 12.5).
+        // Two error types mean the provider itself came apart mid-answer, and
+        // they are the only ones that leave the outcome open. Everything else
+        // — a rejected request, a bad key, a throttled call, a refused card —
+        // is the provider deciding, and a decision means nothing was taken.
+        $type = is_string($error['type'] ?? null) ? $error['type'] : null;
+
+        return in_array($type, ['api_error', 'api_connection_error'], true)
+            ? PaymentIntentStatus::Unknown
+            : PaymentIntentStatus::Failed;
     }
 
     /**
