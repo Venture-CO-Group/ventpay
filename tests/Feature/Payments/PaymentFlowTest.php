@@ -464,3 +464,81 @@ it('a visszatérítés indoka kódolt, nem szabad szöveg', function () {
 
     expect(DB::table('refunds')->count())->toBe(0);
 });
+
+it('ugyanazt a tokent kétszer tárolva egy fizetési mód lesz', function () {
+    // A hívó egy hosztolt elem visszahívása, ami újrapróbál.
+    $first = $this->payments->storePaymentMethod($this->customer, 'pm_ismetelt', 'visa', '4242');
+    $second = $this->payments->storePaymentMethod($this->customer, 'pm_ismetelt', 'visa', '4242');
+
+    expect($second->id)->toBe($first->id)
+        ->and(DB::table('payment_methods')->where('gateway_token', 'pm_ismetelt')->count())->toBe(1);
+});
+
+it('a kétszer leválasztott kártya nem hiba', function () {
+    // Egy újrapróbált job pontosan ezt teszi, és a második szolgáltatói hívás
+    // egy már nem létező objektumról adna hibát.
+    $this->payments->detachPaymentMethod($this->method->id, 'customer_request');
+    $this->payments->detachPaymentMethod($this->method->id, 'customer_request');
+
+    expect(DB::table('payment_methods')->where('id', $this->method->id)->value('detached_reason'))
+        ->toBe('customer_request');
+});
+
+it('a szolgáltatói hivatkozás nélküli fizetés lemondásához nem kell a szolgáltató', function () {
+    // Egy fizetés, ami soha nem jutott el a szolgáltatóig — nincs mit
+    // lemondatni vele.
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    DB::table('payments')->where('id', $payment->id)->update([
+        'state' => 'requires_payment_method',
+        'gateway_reference' => null,
+        'settled_at' => null,
+    ]);
+
+    $canceled = $this->payments->cancel($payment->id, 'nem jutott el sehová');
+
+    expect($canceled->state)->toBe(PaymentState::Canceled)
+        ->and(DB::table('outbox_events')->where('name', 'payment.canceled')->count())->toBe(1);
+});
+
+it('az off-session fizetés újrapróbálásához is mandátum kell', function () {
+    // A megújítás másik kártyával is megújítás: a hozzájárulás arra a kártyára
+    // szól, amivel terhelünk.
+    $this->payments->acceptMandate($this->method->id, 'v1', 'Hozzájárulok.', 'HU');
+
+    $payment = $this->payments->chargeOffSession($this->documentId, $this->method->id);
+
+    DB::table('payments')->where('id', $payment->id)->update([
+        'state' => 'requires_payment_method',
+        'settled_at' => null,
+    ]);
+
+    $other = $this->payments->storePaymentMethod($this->customer, 'pm_masik', 'mastercard', '5555');
+
+    expect(fn () => $this->payments->retryWith($payment->id, $other->id))
+        ->toThrow(NoMandate::class);
+
+    // Mandátummal viszont megy.
+    $this->payments->acceptMandate($other->id, 'v1', 'Hozzájárulok.', 'HU');
+
+    $retried = $this->payments->retryWith($payment->id, $other->id);
+
+    expect($retried->state)->toBe(PaymentState::Succeeded)
+        ->and($retried->mandateId)->not->toBeNull();
+});
+
+/*
+ * A két verseny-ág — a részleges indexre futó második fizetés és a második
+ * visszatérítés — tesztje szándékosan hiányzik.
+ *
+ * Mindkét beszúrás savepointon fut (különben egy egyediségi ütközés Postgresben
+ * az egész befoglaló tranzakciót megmérgezné, és a győztest kereső lekérdezés
+ * „current transaction is aborted"-dal dőlne). Emiatt viszont egy egy szálon
+ * beékelt ütköző sor ugyanazzal a savepointtal gördül vissza, amit provokálni
+ * akar: a teszt nem a versenyt mérné, hanem a saját beékelését.
+ *
+ * Amit mérni lehet, az mérve van: maga a részleges index és az
+ * `(tenant_id, idempotency_key)` egyediség a `PaymentTablesTest`-ben. A
+ * vesztes ágának viselkedése két valódi munkamenetet kíván — ezt itt kimondjuk,
+ * nem megjátsszuk.
+ */

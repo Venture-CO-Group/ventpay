@@ -1289,7 +1289,14 @@ final class DatabasePayments implements Payments
         $now = Date::now();
 
         try {
-            $this->insertPayment($paymentId, $billingDocumentId, $document->customerId, $paymentMethodId, $mandate, $amount, $now);
+            // Through a transaction so the violation rolls back to a savepoint
+            // rather than poisoning whatever transaction we are inside. In
+            // Postgres a failed statement aborts the whole transaction, and
+            // the very next query — the one that fetches the winner — would
+            // fail with "current transaction is aborted" instead.
+            $this->database->connection()->transaction(fn () => $this->insertPayment(
+                $paymentId, $billingDocumentId, $document->customerId, $paymentMethodId, $mandate, $amount, $now
+            ));
         } catch (UniqueConstraintViolationException) {
             // The partial index caught a second live payment for this
             // document — two workers reached here together. The loser wants
