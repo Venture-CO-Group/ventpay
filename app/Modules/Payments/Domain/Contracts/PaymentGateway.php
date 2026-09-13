@@ -38,6 +38,16 @@ interface PaymentGateway
 
     public function refund(RefundRequest $request): RefundResult;
 
+    /**
+     * Cancels a payment the customer will not complete.
+     *
+     * Without it there is no honest way to abandon a payment waiting on a 3DS
+     * challenge: releasing the document locally leaves the challenge live at
+     * the provider, and a customer who finishes it afterwards pays for an
+     * invoice somebody else has already collected.
+     */
+    public function cancelPaymentIntent(string $reference, string $idempotencyKey): PaymentIntentResult;
+
     public function detachPaymentMethod(string $token): void;
 
     /**

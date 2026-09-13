@@ -17,6 +17,8 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
 use InvalidArgumentException;
 use JsonException;
 
@@ -75,6 +77,15 @@ final class NullGateway implements PaymentGateway
             reference: $this->reference('re', $request->idempotencyKey),
             amount: $request->amount,
             status: PaymentIntentStatus::Succeeded,
+        );
+    }
+
+    public function cancelPaymentIntent(string $reference, string $idempotencyKey): PaymentIntentResult
+    {
+        return new PaymentIntentResult(
+            reference: $reference,
+            status: PaymentIntentStatus::Canceled,
+            amount: Money::of(1, new Currency('HUF', 0)),
         );
     }
 

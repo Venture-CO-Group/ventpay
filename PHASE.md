@@ -63,8 +63,9 @@
 - [x] a `requires_payment_method`-ból van kiút: `retryWith()` másik kártyával,
       `cancel()` a feladott fizetésre. Enélkül a fizetés a leválasztott kártyára
       volt szögezve, és a bizonylat SEMELYIK kártyával nem volt beszedhető
-- [x] a rendezés (fizetés + bizonylat + esemény) **egy tranzakcióban**, és a
-      félbeszakadt rendezés a következő hívásnál befejeződik. Enélkül: a pénz
+- [x] a **bizonylat és a rendezés eseménye** egy tranzakcióban (a fizetés sora
+      az azt megelőzőben commitál — ezért KELL a gyógyító út, és az meg is van):
+      a félbeszakadt rendezés a következő hívásnál befejeződik. Enélkül a pénz
       nálunk, a bizonylat örökre nyitva, a dunning fizető vevőt zaklat
 - [x] a visszatérítés kulcsa a **belső műveletből** levezetve (`refund:{id}:{n}`),
       a sor a hívás ELŐTT íródik, és a bukott visszatérítés **nem** ad

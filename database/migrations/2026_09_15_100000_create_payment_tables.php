@@ -19,7 +19,10 @@ use Illuminate\Support\Facades\Schema;
  *
  * No card data anywhere (SAQ-A, first prohibition). The brand and last four
  * digits are here because a customer identifies their own card by them; the
- * number, the CVC and the expiry never touch this database.
+ * number, the CVC and the expiry never touch this database. All three are
+ * named in .claude/rules/payments.md, and the expiry is the one that looks
+ * harmless enough to slip in — a card about to run out is the provider's to
+ * know about, and it tells us through a webhook when it stops working.
  *
  * No raw IP either — a country code only. The mandate needs to show where
  * consent was given, and an address that identifies a household is more than
@@ -40,8 +43,6 @@ return new class extends Migration
             // What a customer recognises their own card by, and nothing more.
             $table->string('brand', 32)->nullable();
             $table->string('last_four', 4)->nullable();
-            $table->unsignedSmallInteger('expires_month')->nullable();
-            $table->unsignedSmallInteger('expires_year')->nullable();
             $table->timestampTz('detached_at')->nullable();
             $table->string('detached_reason', 40)->nullable();
             $table->timestampsTz();

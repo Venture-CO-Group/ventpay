@@ -134,7 +134,12 @@ function billing_document(): string
 it('a fizetési táblák egyetlen oszlopa sem tarthat kártyaadatot', function () {
     // SAQ-A, első tiltás. Fehérlista, nem tiltólista: egy `pan` vagy `number`
     // nevű oszlop pont az a név, amit valaki jóhiszeműen ad.
-    $forbidden = ['cvv', 'cvc', 'pan', 'card_number', 'security_code', 'full_number'];
+    // A `.claude/rules/payments.md` mindhármat megnevezi: PAN, CVV, LEJÁRAT.
+    // A lejárat az, ami ártalmatlannak látszik, és pont ezért csúszik be.
+    $forbidden = [
+        'cvv', 'cvc', 'pan', 'card_number', 'security_code', 'full_number',
+        'expires_month', 'expires_year', 'exp_month', 'exp_year', 'expiry',
+    ];
 
     $columns = DB::table('information_schema.columns')
         ->where('table_schema', 'public')

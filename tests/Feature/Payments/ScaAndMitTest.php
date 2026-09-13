@@ -17,6 +17,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -261,6 +262,10 @@ it('a feladott fizetés lemondható, és a bizonylat újra beszedhető', functio
     // bizonylat szabad, a próbálkozás története megmarad.
     Http::fake(['api.stripe.com/*' => Http::sequence()
         ->push(stripe_body('payment_intent_requires_action'), 200)
+        // A lemondás a SZOLGÁLTATÓNÁL történik meg előbb: a nyitva hagyott
+        // 3DS-kihívást a vevő különben befejezhetné, és fizetne egy olyan
+        // számláért, amit közben más beszedett.
+        ->push(['id' => 'pi_3Oq1aB2eZvKYlo2C0hijklmn', 'object' => 'payment_intent', 'status' => 'canceled'], 200)
         ->push(stripe_body('payment_intent_succeeded'), 200),
     ]);
 
@@ -269,6 +274,8 @@ it('a feladott fizetés lemondható, és a bizonylat újra beszedhető', functio
     expect($abandoned->state)->toBe(PaymentState::RequiresAction);
 
     $canceled = $this->payments->cancel($abandoned->id, 'a vevő otthagyta a megerősítést');
+
+    Http::assertSent(fn ($request): bool => str_contains($request->url(), '/cancel'));
 
     expect($canceled->state)->toBe(PaymentState::Canceled);
 
@@ -334,4 +341,100 @@ it('a leválasztás akkor is megtörténik nálunk, ha a szolgáltató nem vála
 
     // És a szolgáltatói fele nyomot hagy, hogy újrapróbálható legyen.
     expect(DB::table('outbox_events')->where('name', 'payment_method.detach_failed')->count())->toBe(1);
+});
+
+it('a szolgáltató saját 500-asa is ISMERETLEN kimenetel, nem bukás', function () {
+    // A kérdés nem az, hogy olvasható volt-e az üzenet — egy
+    // `{"error":{"type":"api_error"}}` 500-zal tökéletesen olvasható, és
+    // semmit nem mond arról, létrejött-e a terhelés. A kérdés az, hogy a
+    // szolgáltató DÖNTÖTT-e. Egy 5xx épp az, amikor nem: a Stripe saját
+    // útmutatása ilyenkor ugyanazzal a kulccsal való újrapróbálás.
+    Http::fake(['api.stripe.com/*' => Http::response(['error' => ['type' => 'api_error']], 500)]);
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect($payment->state)->toBe(PaymentState::Unknown);
+
+    // A bizonylat nem szabadult fel.
+    $again = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect($again->id)->toBe($payment->id)
+        ->and(DB::table('payments')->count())->toBe(1);
+
+    Http::assertSentCount(1);
+});
+
+it('a válasz nélküli hívás — timeout — sem tűnik el nyomtalanul', function () {
+    // A leggyakoribb „nem tudjuk": nincs válasz. Nyersen kiszállva a fizetési
+    // folyamatból se állapot, se esemény nem marad — a bizonylatot egy olyan
+    // fizetés zárolja, amire soha senki nem néz rá többé, miközben a terhelés
+    // simán kimehetett.
+    Http::fake(fn () => throw new ConnectionException('cURL error 28'));
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect($payment->state)->toBe(PaymentState::Unknown)
+        ->and(DB::table('outbox_events')->where('name', 'payment.outcome_unknown')->count())->toBe(1);
+});
+
+it('a leválasztás timeoutja sem nyeli el a fizetés eredményét', function () {
+    // Ugyanaz a gyökér: a `GatewayCallFailed` elkapva volt, a
+    // `ConnectionException` nem — és a hívó 500-at kapott egy lezárult
+    // művelet után, a szolgáltatói token pedig nyomtalanul ott maradt.
+    $this->payments->acceptMandate($this->method->id, 'v1', 'Hozzájárulok.', 'HU');
+
+    $calls = 0;
+
+    Http::fake(function () use (&$calls) {
+        $calls++;
+
+        if ($calls === 1) {
+            return Http::response([
+                'error' => [
+                    'type' => 'card_error', 'code' => 'card_declined', 'decline_code' => 'stolen_card',
+                    'payment_intent' => ['id' => 'pi_probe', 'status' => 'requires_payment_method'],
+                ],
+            ], 402);
+        }
+
+        throw new ConnectionException('cURL error 28');
+    });
+
+    $payment = $this->payments->chargeOffSession($this->documentId, $this->method->id);
+
+    expect($payment->failureCode)->toBe(GatewayFailure::CardStolen->value)
+        ->and(DB::table('payment_methods')->where('id', $this->method->id)->value('detached_at'))
+        ->not->toBeNull()
+        ->and(DB::table('outbox_events')->where('name', 'payment_method.detach_failed')->count())->toBe(1);
+});
+
+it('ha a szolgáltató nem mondja le, a bizonylat sem szabadul fel', function () {
+    // A helyes sorrend itt fordított, mint a leválasztásnál: a leválasztás
+    // minket állít le, tehát a mi sorunk számít; a lemondás ŐKET, tehát a
+    // szolgáltató megerősítése nélkül a dokumentumot nem szabad elengedni.
+    Http::fake(['api.stripe.com/*' => Http::sequence()
+        ->push(stripe_body('payment_intent_requires_action'), 200)
+        ->push(['error' => ['type' => 'invalid_request_error', 'code' => 'payment_intent_unexpected_state']], 400),
+    ]);
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect(fn () => $this->payments->cancel($payment->id, 'feladom'))->toThrow(RuntimeException::class);
+
+    expect(DB::table('payments')->where('id', $payment->id)->value('state'))->toBe('requires_action');
+});
+
+it('a 3DS-re váró fizetést nem lehet MÁSIK kártyával megpróbálni', function () {
+    // A kihívás él a szolgáltatónál: a vevő befejezheti. Egy második kísérlet
+    // két élő szándékot jelent egy számlára — és ha a vevő visszamegy az
+    // elsőhöz, kétszer fizet.
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_body('payment_intent_requires_action'))]);
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $other = $this->payments->storePaymentMethod($this->customer, 'pm_masik', 'mastercard', '5555');
+
+    expect(fn () => $this->payments->retryWith($payment->id, $other->id))
+        ->toThrow(ForbiddenPaymentTransition::class);
+
+    Http::assertSentCount(1);
 });

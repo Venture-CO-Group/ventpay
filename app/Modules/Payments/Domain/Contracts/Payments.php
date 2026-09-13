@@ -34,8 +34,6 @@ interface Payments
         string $gatewayToken,
         ?string $brand = null,
         ?string $lastFour = null,
-        ?int $expiresMonth = null,
-        ?int $expiresYear = null,
     ): PaymentMethodRef;
 
     /**
@@ -93,8 +91,15 @@ interface Payments
 
     /**
      * Gives money back, up to what was taken and no further.
+     *
+     * `$reference` names the refund the caller means — a support ticket, a
+     * credit note, a dunning write-off — and is what makes calling twice
+     * safe. Derived from the row count instead, a retry after a failed write
+     * gets a *new* key, and the provider gives the money back a second time:
+     * a random number wearing a key's name, which is what the third
+     * prohibition is about.
      */
-    public function refund(string $paymentId, Money $amount, string $reasonCode): RefundRef;
+    public function refund(string $paymentId, Money $amount, string $reasonCode, string $reference): RefundRef;
 
     /**
      * Removes a stored method from the provider and from us.

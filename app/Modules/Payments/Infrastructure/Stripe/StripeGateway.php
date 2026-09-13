@@ -18,6 +18,7 @@ use App\Modules\Payments\Domain\Gateway\RefundResult;
 use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
+use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
@@ -41,6 +42,7 @@ final class StripeGateway implements PaymentGateway
         private readonly StripeAmountMapper $amounts,
         private readonly StripeErrorMapper $errors,
         private readonly StripeWebhookVerifier $webhooks,
+        private readonly Currencies $currencies,
     ) {}
 
     public function capabilities(): GatewayCapabilities
@@ -143,6 +145,58 @@ final class StripeGateway implements PaymentGateway
             amount: $this->settledAmount($body, $request->amount),
             status: $this->refundStatus($body),
         );
+    }
+
+    public function cancelPaymentIntent(string $reference, string $idempotencyKey): PaymentIntentResult
+    {
+        $body = $this->client->post(
+            "payment_intents/{$this->assertIntentReference($reference)}/cancel",
+            [],
+            'payment_intent_cancel',
+            $idempotencyKey,
+        );
+
+        $failure = $this->client->failureIn($body, $this->errors);
+
+        if ($failure !== null) {
+            /** @var array<string, mixed> $error */
+            $error = $body['error'];
+            $intent = is_array($error['payment_intent'] ?? null) ? $error['payment_intent'] : [];
+
+            return new PaymentIntentResult(
+                reference: $reference,
+                status: $this->statusAfterFailure($intent, $error),
+                // Nothing was collected, so nothing is settled. The amount is
+                // carried only so the caller has the shape it expects.
+                amount: Money::of(1, $this->currencies->get('HUF')),
+                failureCode: $failure->value,
+            );
+        }
+
+        return new PaymentIntentResult(
+            reference: $this->reference($body, 'payment_intent'),
+            status: $this->status($body),
+            amount: Money::of(1, $this->currencies->get('HUF')),
+        );
+    }
+
+    /**
+     * A provider reference that is about to be part of a request path.
+     *
+     * Same reasoning as the payment method token: a `../` resolves to another
+     * endpoint entirely, and these references travel through the system from
+     * a webhook payload.
+     */
+    private function assertIntentReference(string $reference): string
+    {
+        if (preg_match('/^pi_[A-Za-z0-9_]+$/', $reference) !== 1) {
+            throw new InvalidArgumentException(
+                'A payment intent reference has the shape pi_… and nothing else. This one does not, '
+                .'and it was about to be interpolated into a request path.'
+            );
+        }
+
+        return $reference;
     }
 
     public function detachPaymentMethod(string $token): void
@@ -267,17 +321,28 @@ final class StripeGateway implements PaymentGateway
             return PaymentIntentStatus::tryFrom($status) ?? PaymentIntentStatus::Failed;
         }
 
-        // No intent in the error body. Two situations look identical from the
-        // status line and are opposite in what they cost: the provider refused
-        // the request and charged nothing, or we never learned the outcome and
-        // the charge may have gone through.
+        // No intent in the error body, and two situations look identical from
+        // here while being opposite in what they cost: the provider refused
+        // the request and charged nothing, or the outcome was never
+        // established and the charge may have gone through.
         //
-        // Only one code tells them apart, and it is ours: StripeClient marks a
-        // response it could not read. Calling that `failed` is the expensive
-        // mistake — the caller treats the document as unpaid, tries again, and
-        // the customer pays twice. Asking the provider is what resolves it
-        // (specifikáció 12.5).
-        return ($error['code'] ?? null) === StripeClient::UNREADABLE
+        // The question is not whether the message was readable — a
+        // `{"error":{"type":"api_error"}}` with a 500 parses perfectly and
+        // proves nothing about whether a charge exists. The question is
+        // whether the provider *decided*. A 4xx is a decision: the request was
+        // rejected and nothing was taken. A 5xx is the provider failing
+        // mid-answer, which is exactly when Stripe's own guidance is to retry
+        // the same idempotency key — because the outcome is in doubt.
+        //
+        // Calling a 5xx `failed` frees the document and the customer pays
+        // twice. Asking the provider is what resolves it (specifikáció 12.5).
+        // Two error types mean the provider itself came apart mid-answer, and
+        // they are the only ones that leave the outcome open. Everything else
+        // — a rejected request, a bad key, a throttled call, a refused card —
+        // is the provider deciding, and a decision means nothing was taken.
+        $type = is_string($error['type'] ?? null) ? $error['type'] : null;
+
+        return in_array($type, ['api_error', 'api_connection_error'], true)
             ? PaymentIntentStatus::Unknown
             : PaymentIntentStatus::Failed;
     }

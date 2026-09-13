@@ -11,8 +11,9 @@ use Illuminate\Support\Carbon;
  *
  * The brand and the last four digits are here because a person picking
  * between two cards needs to tell them apart. The number, the CVC and the
- * expiry are not, and never were: SAQ-A holds only because they never reach
- * this system.
+ * expiry are not: `.claude/rules/payments.md` names all three, and SAQ-A holds
+ * only because they never reach this system. A card about to expire is the
+ * provider's to know about, and it says so through a webhook.
  */
 final readonly class PaymentMethodRef
 {
@@ -22,8 +23,6 @@ final readonly class PaymentMethodRef
         public string $gatewayToken,
         public ?string $brand = null,
         public ?string $lastFour = null,
-        public ?int $expiresMonth = null,
-        public ?int $expiresYear = null,
         public ?Carbon $detachedAt = null,
     ) {}
 

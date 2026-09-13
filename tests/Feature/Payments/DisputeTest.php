@@ -224,3 +224,30 @@ it('más devizájú vitát sem fogad el', function () {
         Money::of(100, new Currency('EUR', 2))
     ))->toThrow(InvalidArgumentException::class);
 });
+
+it('két elvesztett vita együtt sem vihet el többet, mint amit fizettek', function () {
+    // Egyesével mindkettő belefér. Együtt a duplája megy vissza — és ez az a
+    // szám, amit a ledger ellentételez.
+    $first = $this->payments->openDispute(
+        $this->payment->id, 'dp_egy', DisputeState::NeedsResponse, Money::of(31_000, $this->huf)
+    );
+
+    $this->payments->advanceDispute($first->id, DisputeState::Lost);
+
+    expect(fn () => $this->payments->openDispute(
+        $this->payment->id, 'dp_ketto', DisputeState::NeedsResponse, Money::of(31_000, $this->huf)
+    ))->toThrow(InvalidArgumentException::class);
+
+    expect(DB::table('disputes')->count())->toBe(1);
+});
+
+it('visszatérítés UTÁN sem nyílhat a teljes összegre vita', function () {
+    // A visszatérítés a vitákra néz, a vita eddig nem nézett a
+    // visszatérítésekre — az egyirányú ellenőrzés a másik irányban nyitva
+    // hagyta ugyanazt a lyukat.
+    $this->payments->refund($this->payment->id, Money::of(31_000, $this->huf), 'duplicate', 'ticket-1');
+
+    expect(fn () => $this->payments->openDispute(
+        $this->payment->id, 'dp_utana', DisputeState::NeedsResponse, Money::of(31_000, $this->huf)
+    ))->toThrow(InvalidArgumentException::class);
+});

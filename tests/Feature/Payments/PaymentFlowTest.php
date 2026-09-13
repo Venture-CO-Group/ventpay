@@ -63,8 +63,6 @@ beforeEach(function () {
         gatewayToken: 'pm_teszt',
         brand: 'visa',
         lastFour: '4242',
-        expiresMonth: 12,
-        expiresYear: 2030,
     );
 });
 
@@ -153,7 +151,7 @@ it('a visszatérítés nem haladhatja meg a fizetést', function () {
     $payment = $this->payments->payDocument($this->documentId, $this->method->id);
     $huf = new Currency('HUF', 0);
 
-    expect(fn () => $this->payments->refund($payment->id, Money::of(31_001, $huf), 'requested_by_customer'))
+    expect(fn () => $this->payments->refund($payment->id, Money::of(31_001, $huf), 'requested_by_customer', 'ticket-1'))
         ->toThrow(RefundTooLarge::class);
 
     expect(DB::table('refunds')->count())->toBe(0);
@@ -165,9 +163,9 @@ it('a részleges visszatérítések ÖSSZEGE sem haladhatja meg a fizetést', fu
     $payment = $this->payments->payDocument($this->documentId, $this->method->id);
     $huf = new Currency('HUF', 0);
 
-    $this->payments->refund($payment->id, Money::of(20_000, $huf), 'requested_by_customer');
+    $this->payments->refund($payment->id, Money::of(20_000, $huf), 'requested_by_customer', 'ticket-1');
 
-    expect(fn () => $this->payments->refund($payment->id, Money::of(20_000, $huf), 'requested_by_customer'))
+    expect(fn () => $this->payments->refund($payment->id, Money::of(20_000, $huf), 'requested_by_customer', 'ticket-2'))
         ->toThrow(RefundTooLarge::class);
 
     expect((int) DB::table('refunds')->sum('amount_minor'))->toBe(20_000);
@@ -177,7 +175,7 @@ it('a teljes visszatérítés eseményt tesz az outboxra', function () {
     $payment = $this->payments->payDocument($this->documentId, $this->method->id);
     $huf = new Currency('HUF', 0);
 
-    $refund = $this->payments->refund($payment->id, Money::of(31_000, $huf), 'duplicate');
+    $refund = $this->payments->refund($payment->id, Money::of(31_000, $huf), 'duplicate', 'ticket-1');
 
     expect($refund->amount->amountMinor)->toBe(31_000)
         ->and(DB::table('outbox_events')->where('name', 'payment.refunded')->count())->toBe(1);
@@ -189,7 +187,7 @@ it('nem rendezett fizetést nem lehet visszatéríteni', function () {
     $payment = $this->payments->payDocument($this->documentId, $this->method->id);
     DB::table('payments')->where('id', $payment->id)->update(['state' => 'processing', 'settled_at' => null]);
 
-    expect(fn () => $this->payments->refund($payment->id, Money::of(100, new Currency('HUF', 0)), 'x'))
+    expect(fn () => $this->payments->refund($payment->id, Money::of(100, new Currency('HUF', 0)), 'x', 'ticket-1'))
         ->toThrow(PaymentNotSettled::class);
 });
 
@@ -241,20 +239,27 @@ it('a visszatérítés kulcsa a BELSŐ műveletből jön, nem véletlenszám', f
     $payment = $this->payments->payDocument($this->documentId, $this->method->id);
     $huf = new Currency('HUF', 0);
 
-    $refund = $this->payments->refund($payment->id, Money::of(10_000, $huf), 'requested_by_customer');
+    $refund = $this->payments->refund($payment->id, Money::of(10_000, $huf), 'requested_by_customer', 'ticket-1');
 
     /** @var object{idempotency_key: string, ordinal: int} $row */
     $row = DB::table('refunds')->where('id', $refund->id)->first();
 
-    expect($row->idempotency_key)->toBe('refund:'.$payment->id.':1')
+    expect($row->idempotency_key)->toBe('refund:'.$payment->id.':ticket-1')
         ->and((int) $row->ordinal)->toBe(1);
 
-    // A második visszatérítés a következő sorszámot kapja — levezethetően,
-    // nem véletlenül.
-    $second = $this->payments->refund($payment->id, Money::of(5_000, $huf), 'requested_by_customer');
+    // Másik hivatkozás, másik visszatérítés.
+    $second = $this->payments->refund($payment->id, Money::of(5_000, $huf), 'requested_by_customer', 'ticket-2');
 
     expect(DB::table('refunds')->where('id', $second->id)->value('idempotency_key'))
-        ->toBe('refund:'.$payment->id.':2');
+        ->toBe('refund:'.$payment->id.':ticket-2');
+
+    // UGYANAZ a hivatkozás viszont ugyanazt a visszatérítést adja vissza —
+    // nem küld második kérést, és nem nyit második sort.
+    $repeat = $this->payments->refund($payment->id, Money::of(10_000, $huf), 'requested_by_customer', 'ticket-1');
+
+    expect($repeat->id)->toBe($refund->id)
+        ->and(DB::table('refunds')->count())->toBe(2)
+        ->and((int) DB::table('refunds')->sum('amount_minor'))->toBe(15_000);
 });
 
 it('a bukott visszatérítés NEM ad payment.refunded eseményt', function () {
@@ -283,7 +288,7 @@ it('a bukott visszatérítés NEM ad payment.refunded eseményt', function () {
     $method = $this->payments->storePaymentMethod($this->customer, 'pm_stripe', 'visa', '4242');
     $payment = $this->payments->payDocument($this->documentId, $method->id);
 
-    $refund = $this->payments->refund($payment->id, Money::of(10_000, new Currency('HUF', 0)), 'duplicate');
+    $refund = $this->payments->refund($payment->id, Money::of(10_000, new Currency('HUF', 0)), 'duplicate', 'ticket-1');
 
     expect($refund->state)->toBe(PaymentState::Failed)
         // A leképzett kód, nem egy konstans: egy megfojtott és egy már
@@ -308,7 +313,7 @@ it('az elvesztett vita összegét nem lehet MÉG egyszer visszatéríteni', func
 
     $this->payments->advanceDispute($dispute->id, DisputeState::Lost);
 
-    expect(fn () => $this->payments->refund($payment->id, Money::of(31_000, $huf), 'duplicate'))
+    expect(fn () => $this->payments->refund($payment->id, Money::of(31_000, $huf), 'duplicate', 'ticket-1'))
         ->toThrow(RefundTooLarge::class);
 
     expect(DB::table('refunds')->count())->toBe(0);

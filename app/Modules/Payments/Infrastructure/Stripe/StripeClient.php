@@ -7,6 +7,7 @@ namespace App\Modules\Payments\Infrastructure\Stripe;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Infrastructure\GatewayAccounts;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Facades\Config;
 use RuntimeException;
@@ -51,6 +52,27 @@ final class StripeClient
      */
     public function post(string $path, array $payload, string $endpoint, string $idempotencyKey): array
     {
+        try {
+            return $this->send($path, $payload, $endpoint, $idempotencyKey);
+        } catch (ConnectionException) {
+            // No answer at all: a timeout, a reset connection, a DNS failure.
+            // The commonest "we do not know" of the lot, and the one most
+            // likely to have charged the customer — the request left.
+            //
+            // Raised, it escapes the whole payment flow: no state, no event,
+            // a document locked by a payment nobody will ever look at again.
+            // Turned into the same unreadable-response shape, every caller's
+            // existing handling covers it.
+            return $this->unreadable(transient: true);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function send(string $path, array $payload, string $endpoint, string $idempotencyKey): array
+    {
         // Before the request leaves, in the one place every request passes
         // through. A live charge made with a test key fails harmlessly; a test
         // charge made with a live key takes real money from a real customer,
@@ -90,16 +112,26 @@ final class StripeClient
         //
         // Synthesised in the provider's own vocabulary rather than returned as
         // a special case, so every caller's existing error handling covers it.
-        return ['error' => [
+        return $this->unreadable(
             // Only a 4xx says the request was ours to fix — and not every
             // 4xx: a 408 is a timeout and a 429 is throttling, neither of
             // which a different request would avoid. Read as final those are
             // renewals dunning never collects.
-            'type' => $response->clientError() && ! in_array($response->status(), [408, 429], true)
-                ? 'invalid_request_error'
-                : 'api_error',
+            transient: ! $response->clientError() || in_array($response->status(), [408, 429], true),
+        );
+    }
+
+    /**
+     * The shape used for every answer we could not read, however it failed.
+     *
+     * @return array<string, mixed>
+     */
+    private function unreadable(bool $transient): array
+    {
+        return ['error' => [
+            'type' => $transient ? 'api_error' : 'invalid_request_error',
             // The one code this adapter invents, and it means exactly one
-            // thing: we could not read the answer. Everything else in the
+            // thing: we did not learn what happened. Everything else in the
             // error table is the provider's own word for something it decided.
             'code' => self::UNREADABLE,
         ]];
