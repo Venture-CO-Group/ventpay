@@ -29,9 +29,14 @@ return new class extends Migration
             $table->integer('pause_remainder_seconds')->default(0);
         });
 
+        // NOT VALID here, VALIDATE in the next migration, for the same reason
+        // the pause constraints are split: a validating CHECK holds ACCESS
+        // EXCLUSIVE on `subscriptions` through a full table scan, and Laravel
+        // wraps a Postgres migration in a transaction, so the lock would be
+        // held until commit.
         DB::statement(
             'alter table subscriptions add constraint subscriptions_pause_remainder_bounded
-             check (pause_remainder_seconds >= 0 and pause_remainder_seconds < 86400)'
+             check (pause_remainder_seconds >= 0 and pause_remainder_seconds < 86400) not valid'
         );
     }
 

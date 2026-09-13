@@ -23,6 +23,7 @@
 | M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ✅ mergelve (7 review-kör) |
 | M1.5 | Tulajdonosi döntések: sztornó-újraszámlázás, indoklás-enum | `feat/m1-owner-decisions` | ✅ mergelve (2 review-kör) |
 | M1.6 | Szüneteltetés: a periódus órája megáll | `feat/m1-pause-clock` | ⬜ |
+| M1.7 | A lezárult periódus tárolva, nem a horgonyból levezetve | `feat/m1-closed-window` | ⬜ |
 
 ## M2 — Stripe (Track B)
 
@@ -245,3 +246,25 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
   `voids_document_id` kitöltésére — két élő bizonylat, egy másodperccel eltérő kezdettel,
   ugyanarra a hónapra szerkezetileg lehetséges. A helye egy exclusion constraint a
   periódus-tartományra; az M5-tel egy packetben.
+
+## M1.7 — A lezárult periódus tárolva (nyitott)
+
+A `PhaseProrationPlanner::closingPeriod()` a *horgonyból vezeti le*, melyik ablak
+zárult éppen (`PeriodCalculator::preceding()`). Ez csak addig igaz, amíg a periódusok
+egyenletesek. Amint egy szünet megnyújt egy periódust — vagy egy próbaidő vége
+újrahorgonyoz —, a levezetett ablak olyan, amilyen az előfizetésnek soha nem volt,
+és az `assertRealPeriod()` elfogadja, mert a levezetéshez méri magát.
+
+Mért eset (biztonsági review, 2026-09-13): valós zárult ablak
+`2026-02-28 → 2026-04-30` (61 nap), a levezetett `2026-03-31 → 2026-04-30` (30 nap).
+A `POST /v1/subscriptions/{id}/change` visszaolvasása a periódusgörgetés
+versenyablakában **net 11 366 Ft**-ot mond, a bizonylat a valós ablakkal kb.
+**5 590 Ft**-ot visz. A számlázási futás nem érintett: az a tárolt oszlopokból
+dolgozik, nem levezetésből.
+
+**Nem az M1.6 regressziója** — a napokban tolt horgonnyal még rosszabb volt, és a
+próbaidő-újrahorgonyzás ugyanezt a fikciót termeli az M1.3 óta (az
+`assertRealPeriod()` kommentje ki is mondja). Külön packet, mert a javítás a
+lezárult ablak **tárolása**: oszlop a `subscriptions`-ön, írás az
+`advancePeriod()`-ban, mező a `SubscriptionRef`-en, és a planner onnan olvas —
+Subscriptions-séma, kontraktus-DTO és Billing egyszerre.

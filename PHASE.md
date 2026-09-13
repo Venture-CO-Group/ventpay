@@ -58,8 +58,16 @@ megállítja a periódus óráját.**
       újra sorba tette a lemondott vevőt, a lemondás-seprés pedig soha nem
       engedte el a határ után szüneteltetőt
 - [x] a szünet a bérlő **fali óráján** mérve, maradék-átvitellel: sem az
-      óraátállítás, sem a gyakori rövid szünet nem vesz el napot a vevőtől
-- [x] a biztonsági review két körben tíz blokkolót és tíz should-ot talált;
+      óraátállítás, sem a gyakori rövid szünet nem vesz el **napot** a vevőtől.
+      Órákra nem pontos: az őszi óraátállítás egy plusz órája a fali órás
+      átváltásban elvész, a tavaszi egy órát ad — évi ~1 óra, a 31 000 Ft-os
+      havidíjnál kb. 43 Ft, és a döntés (fali óra) ettől még a helyes
+- [ ] **nem ebben a packetben**: a lezárult periódus levezetése a horgonyból
+      fikciót ad szünettel nyújtott periódus után (a preview kb. kétszeresét
+      mondhatja annak, amit a bizonylat visz). Nem M1.6-regresszió — a
+      próbaidő-újrahorgonyzás ugyanezt termeli az M1.3 óta —, és a javítás a
+      lezárult ablak tárolása: **M1.7**
+- [x] a biztonsági review három körben tizenkét blokkolót és tizenöt should-ot talált;
       mind javítva, mindegyikhez elbukó teszt, mindegyikre ültetett hiba
 
 ## M1.5 packet állapota — tulajdonosi döntések (2026-09-13)

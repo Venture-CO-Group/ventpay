@@ -247,7 +247,12 @@ final class DatabaseBillingRun implements BillingRun
                 // served, so there is nothing to bill — and a document whose
                 // window has no width is refused by the database, which would
                 // have left the item failing for ever instead.
-                $this->subscriptions->billedThrough($subscriptionId, $servedEnd);
+                //
+                // The frontier, not the window — see settle(). `dueForBilling`
+                // measures the frontier against the period's end, so carrying
+                // a shortened window here would leave the row selectable for
+                // ever.
+                $this->subscriptions->billedThrough($subscriptionId, $subscription->servedThrough());
                 $this->markItem($runId, $subscriptionId, 'skipped', skipReason: 'nothing served');
 
                 return false;
@@ -280,7 +285,7 @@ final class DatabaseBillingRun implements BillingRun
                 // the tenant's life. A past_due one is not carried — it still
                 // owes, and the run has to keep asking.
                 if ($subscription->state->isTerminal()) {
-                    $this->subscriptions->billedThrough($subscriptionId, $servedEnd);
+                    $this->subscriptions->billedThrough($subscriptionId, $subscription->servedThrough());
                 }
 
                 $this->markItem(

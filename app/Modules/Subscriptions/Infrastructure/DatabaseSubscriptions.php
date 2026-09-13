@@ -408,12 +408,13 @@ final class DatabaseSubscriptions implements Subscriptions
      * between "at the next renewal" and "in three weeks". Audited, because a
      * moment somebody agreed to has changed.
      */
-    private function shiftSchedulesBy(string $subscriptionId, int $days, AuditActor $actor): void
-    {
-        if ($days === 0) {
-            return;
-        }
-
+    private function shiftSchedulesBy(
+        string $subscriptionId,
+        int $days,
+        Carbon $periodStart,
+        Carbon $boundary,
+        AuditActor $actor,
+    ): void {
         $zone = $this->timezone();
 
         $pending = $this->table('subscription_schedules')
@@ -424,9 +425,27 @@ final class DatabaseSubscriptions implements Subscriptions
 
         foreach ($pending as $schedule) {
             $was = Carbon::parse((string) $schedule->effective_at);
-            // In the tenant's zone, like every other boundary: the change is
-            // meant to happen at the same hour of the day it was set for.
-            $now = $was->copy()->setTimezone($zone)->addDays($days)->utc();
+
+            if (! $was->greaterThan($periodStart)) {
+                // The boundary it was made against has already gone: a pause
+                // taken after the renewal lets the run bill and roll the
+                // period underneath a schedule the sweep is holding back.
+                // Shifting *that* by the days away lands it in the middle of
+                // the fresh period — a mid-cycle change with two proration
+                // lines, at a moment nobody agreed to, and the paused days
+                // priced at the old plan. The customer asked for "at
+                // renewal"; the next renewal is where it goes.
+                $now = $boundary->copy()->utc();
+            } else {
+                // In the tenant's zone, like every other boundary: the change
+                // is meant to happen at the same hour of the day it was set
+                // for.
+                $now = $was->copy()->setTimezone($zone)->addDays($days)->utc();
+            }
+
+            if ($now->equalTo($was)) {
+                continue;
+            }
 
             $this->table('subscription_schedules')
                 ->where('id', (string) $schedule->id)
@@ -444,7 +463,9 @@ final class DatabaseSubscriptions implements Subscriptions
                     'was_effective_at' => $was->toIso8601String(),
                     'now_effective_at' => $now->toIso8601String(),
                     'paused_days' => $days,
-                    'cause' => 'the period boundary moved with a pause',
+                    'cause' => $now->equalTo($boundary)
+                        ? 'the boundary it was made against passed during the pause'
+                        : 'the period boundary moved with a pause',
                 ],
             );
         }
@@ -498,9 +519,6 @@ final class DatabaseSubscriptions implements Subscriptions
         }
     }
 
-    /**
-     * @param  array<string, mixed>  $extraColumns
-     */
     /**
      * A transition that may carry the columns belonging to the same decision.
      *
@@ -578,6 +596,13 @@ final class DatabaseSubscriptions implements Subscriptions
                 $write->where('current_period_end', $row->current_period_end)
                     ->where('anchor_at', $row->anchor_at);
 
+                if ($from === SubscriptionState::Paused) {
+                    // The pause the shift was computed from. A concurrent
+                    // resume-and-pause-again would otherwise let a stale
+                    // shift through.
+                    $write->where('paused_at', $row->paused_at);
+                }
+
                 if ($from !== SubscriptionState::Paused) {
                     // A cancellation at period end changes no state, so
                     // restating the state would let one arriving between the
@@ -621,7 +646,13 @@ final class DatabaseSubscriptions implements Subscriptions
                 // included — snapping them to the new boundary instead would
                 // lose the difference between "at the next renewal" and "in
                 // three weeks".
-                $this->shiftSchedulesBy($subscriptionId, $away, $actor);
+                $this->shiftSchedulesBy(
+                    $subscriptionId,
+                    $away,
+                    Carbon::parse((string) $row->current_period_start),
+                    Carbon::parse((string) ($extraColumns['current_period_end'] ?? $row->current_period_end)),
+                    $actor,
+                );
 
                 // The state event says it is running again; it does not say by
                 // how much the renewal moved, and `paused_at` is cleared in the
@@ -1132,6 +1163,20 @@ final class DatabaseSubscriptions implements Subscriptions
             if ($trialEnd->greaterThan($pausedAt)) {
                 $columns['trial_end'] = $trialEnd->copy()->addDays($away)->utc();
             }
+        }
+
+        if ($away === 0) {
+            // A pause shorter than a day — which the remainder carry makes
+            // common — moves nothing. Re-anchoring anyway pinned a
+            // subscription's renewal to whatever day its current boundary
+            // happened to land on: a month-end anchor that had clamped to the
+            // 28th stayed on the 28th for ever, three paid-for days a month,
+            // and only ever in the customer's disfavour.
+            return $columns + [
+                'paused_at' => null,
+                'paused_from' => null,
+                'pause_remainder_seconds' => $shift['remainder'],
+            ];
         }
 
         // `addDays` in the tenant's zone, so the boundary keeps its hour
