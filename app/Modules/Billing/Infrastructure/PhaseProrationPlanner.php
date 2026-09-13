@@ -20,8 +20,10 @@ use App\Modules\Subscriptions\Domain\ForbiddenTransition;
 use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\PeriodCalculator;
 use App\Modules\Subscriptions\Domain\PeriodNotCurrent;
+use App\Modules\Subscriptions\Domain\SubscriptionPaused;
 use App\Modules\Subscriptions\Domain\SubscriptionPhaseRef;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
+use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
 
@@ -67,6 +69,13 @@ final class PhaseProrationPlanner implements ProrationPlanner
     public function preview(string $subscriptionId, string $planVersionId, ?int $quantity = null): ProrationResult
     {
         $subscription = $this->subscriptions->find($subscriptionId);
+
+        if ($subscription->state === SubscriptionState::Paused) {
+            // The same refusal changeNow() makes, and for the same reason:
+            // /preview answering with a price for a change /change refuses is
+            // the shape every one of these bugs has taken.
+            throw SubscriptionPaused::cannotChangePlan($subscriptionId);
+        }
 
         if ($subscription->state->hasDocumentForPeriod()
             && ! $subscription->currentPeriodEnd->greaterThan(Date::now())) {

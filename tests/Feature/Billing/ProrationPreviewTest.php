@@ -765,8 +765,17 @@ it('minden előfizetés-állapotra kimondott, összeggel mért döntés van', fu
 ) {
     // A szabály korábban „nem végállapot" volt, és így két olyan állapot is
     // arányosított, amiről senki nem döntött: az `unpaid` (a dunning kimerült,
-    // a számla leírás felé megy) és a `paused` (épp azért szünetel, hogy ne
-    // számlázzunk). Minden ághoz összeg tartozik, nem darabszám.
+    // a számla leírás felé megy) és a `paused`. Minden ághoz összeg tartozik,
+    // nem darabszám.
+    //
+    // A `paused` kikerült a készletből, és ez nem a kódhoz igazítás: az
+    // indoklása („épp azért szünetel, hogy ne számlázzunk") a megállított óra
+    // (M1.6) óta tényszerűen hamis, mert a szünetet tartalmazó periódus KI
+    // LESZ számlázva, teljes áron. Az üres lista így azt jelentette volna,
+    // hogy a váltás ingyen van egy kifizetett periódusban. A mai válasz:
+    // elutasítás, `SubscriptionPaused` — lásd PauseClockTest, és HUMAN-QUEUE
+    // #19, ahol a tulajdonos dönt arról, lehet-e egyáltalán szünet alatt
+    // váltani.
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
 
     foreach ($path as $state) {
@@ -783,9 +792,6 @@ it('minden előfizetés-állapotra kimondott, összeggel mért döntés van', fu
     ],
     'unpaid — a dunning kimerült, leírás felé megy' => [
         [SubscriptionState::PastDue, SubscriptionState::Unpaid], [],
-    ],
-    'paused — épp azért szünetel, hogy ne számlázzunk' => [
-        [SubscriptionState::Paused], [],
     ],
 ]);
 

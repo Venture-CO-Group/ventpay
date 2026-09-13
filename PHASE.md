@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 **kész** → M1 indul (Track A)
-**Aktuális packet:** M1.5 — Tulajdonosi döntések (`feat/m1-owner-decisions`)
+**Aktuális packet:** M1.6 — Szünet-óra (`feat/m1-pause-clock`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,68 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M1.6 packet állapota — szünet-óra (2026-09-13)
+
+Ág: `feat/m1-pause-clock`. A tulajdonosi döntés kódba ültetve: **a szüneteltetés
+megállítja a periódus óráját.**
+
+- [x] `subscriptions.paused_at` + `paused_from`, CHECK-kel a státuszhoz kötve
+- [x] `periodAfterPause()`: a fordulónap a szünet naptári napjaival tolódik a
+      tenant zónájában — nem eltelt másodpercekkel, mert az óraátállítás átvinné
+      a fordulónap óráját
+- [x] **a próbaidő órája is megáll** — enélkül a szünet elégetné azokat az
+      ingyenes napokat, amiket a vevő soha nem használt fel, ami pontosan az a
+      méltánytalanság, amit a döntés a fizetős periódusból kivett
+- [x] a szünetből **oda térünk vissza, ahonnan indultunk**: a próbaidős előfizetés
+      próbaidőbe, nem aktívba. Az „aktív" azt állítaná, hogy elindult egy fizetős
+      periódus, miközben még ingyenes napokkal tartozunk — és a billable-period
+      kényszer ezt a sort vissza is utasítja
+- [x] a lemondás az egyetlen kivétel, és minden szünetből kivezető út törli a
+      `paused_at`/`paused_from` oszlopot ugyanabban az írásban
+- [x] a **horgony** a véggel együtt mozdul — enélkül a következő fordulónap
+      teljes áras rövid hónapként visszavette volna a szünetet, és a packet
+      ígérete pontosan egy periódusig élt volna
+- [x] a szünet hossza a **ténylegesen eltelt idő** egész napokra lefelé kerekítve,
+      nem az átlépett naptári napok: két perc éjfél körül egy egész napot ért,
+      és semmi nem korlátozza, milyen gyakran lehet szüneteltetni
+- [x] a **lejárt, de még fel nem seperT próbaidő** szüneteltetése előbb lezárja a
+      próbaidőt — enélkül a visszatérés fél év szünetet számlázott vissza
+- [x] a szünet alatt **nem jár le a periódusvégi lemondás**, és **nem válik
+      esedékessé az ütemezett váltás**; a váltás a szünettel együtt tolódik
+- [x] a **szünetből lemondó** vevő a szünet előtti leszolgált napjait kifizeti
+- [x] a döntést hordozó periódusoszlopok a feltételes UPDATE WHERE-ébe kerültek
+- [x] **HUMAN-QUEUE #17 és #18 lezárva**
+- [x] migráció: backfill → `NOT VALID` → `VALIDATE`, plusz `paused_from` szótár,
+      amit szerződéses teszt köt az állapotgéphez
+- [x] **második kör**: a javítások négy új blokkolót hoztak, mind javítva —
+      a napokban tolt horgony 60 napos periódust adott egy havi díjért (és a
+      31-ei fordulónapúnak egynaposat), az újraolvasás miatt a verseny-védelem
+      a rossz ablakot fedte, a rövidített ablakon hagyott frontier óránként
+      újra sorba tette a lemondott vevőt, a lemondás-seprés pedig soha nem
+      engedte el a határ után szüneteltetőt
+- [x] a szünet a bérlő **fali óráján** mérve, maradék-átvitellel: sem az
+      óraátállítás, sem a gyakori rövid szünet nem vesz el **napot** a vevőtől.
+      Órákra nem pontos: az őszi óraátállítás egy plusz órája a fali órás
+      átváltásban elvész, a tavaszi egy órát ad — évi ~1 óra, a 31 000 Ft-os
+      havidíjnál kb. 43 Ft, és a döntés (fali óra) ettől még a helyes
+- [ ] **nem ebben a packetben**: a lezárult periódus levezetése a horgonyból
+      fikciót ad szünettel nyújtott periódus után (a preview kb. kétszeresét
+      mondhatja annak, amit a bizonylat visz). Nem M1.6-regresszió — a
+      próbaidő-újrahorgonyzás ugyanezt termeli az M1.3 óta —, és a javítás a
+      lezárult ablak tárolása: **M1.7**
+- [x] **szünet alatt nincs csomagváltás** — a `changeNow()` és a `/preview` is
+      409-et ad (`subscription-paused`), minden írás előtt. Az indoklás: az álló
+      óra mellett a szünetet tartalmazó periódus KI LESZ számlázva, a szünet
+      alatt nyitott fázis viszont nem arányosít, tehát a különbözetet soha
+      senki nem árazta be (felfokozásnál 22 000 Ft a tenanton, lefokozásnál
+      15 613 Ft a vevőn, véglegesített bizonylaton). Hogy egyáltalán lehessen-e:
+      **HUMAN-QUEUE #19**
+- [x] a biztonsági review **hat körben tizennégy blokkolót** és húsz should-ot
+      talált; mind javítva, mindegyikhez elbukó teszt, mindegyikre ültetett hiba
+- [x] **HUMAN-QUEUE #20**: a rövidített ablakon több fázist tartalmazó számlázás
+      hangos hibája — nulla bizonylat a leszolgált napokra, és óránként új
+      futáselem egy távozott vevő azonosítójával
 
 ## M1.5 packet állapota — tulajdonosi döntések (2026-09-13)
 

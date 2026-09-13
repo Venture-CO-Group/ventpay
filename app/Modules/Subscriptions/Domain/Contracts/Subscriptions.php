@@ -199,6 +199,9 @@ interface Subscriptions
      * silently cancelled nine of a ten-seat subscription's licences and moved
      * the proration by the difference — a plan change is a question about the
      * plan, and nobody asking it has said anything about seats.
+     *
+     * Refuses a paused subscription (`SubscriptionPaused`): the clock is
+     * stopped, so there is no running period for the change to belong to.
      */
     public function changeNow(
         string $subscriptionId,

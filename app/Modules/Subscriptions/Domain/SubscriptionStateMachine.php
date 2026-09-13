@@ -31,7 +31,10 @@ final class SubscriptionStateMachine
         'active' => [SubscriptionState::PastDue, SubscriptionState::Paused, SubscriptionState::Canceled],
         'past_due' => [SubscriptionState::Active, SubscriptionState::Unpaid, SubscriptionState::Canceled],
         'unpaid' => [SubscriptionState::Active, SubscriptionState::Canceled],
-        'paused' => [SubscriptionState::Active, SubscriptionState::Canceled],
+        // Back to whatever it was paused from, which is what resuming means
+        // once a pause freezes the clock: a trial that pauses is still a trial
+        // when it returns, with its remaining days intact.
+        'paused' => [SubscriptionState::Active, SubscriptionState::Trialing, SubscriptionState::Canceled],
         // Terminal. Coming back is a new subscription, not a transition —
         // otherwise the new arrangement inherits the old one's history, its
         // discounts and its billing anchor.

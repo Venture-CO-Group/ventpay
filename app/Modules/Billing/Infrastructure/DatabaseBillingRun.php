@@ -19,6 +19,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
+use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -213,8 +214,8 @@ final class DatabaseBillingRun implements BillingRun
             $subscription = $this->subscriptions->lockAndFind($subscriptionId);
 
             // The window actually served, which is the period's end unless the
-            // subscription ended sooner.
-            $servedEnd = $subscription->servedThrough();
+            // subscription ended sooner — or stopped serving sooner.
+            $servedEnd = $this->servedEndFor($subscription);
 
             if ($servedEnd->greaterThan($scheduledFor)) {
                 // It moved on between the queue and here — another run, or a
@@ -246,7 +247,12 @@ final class DatabaseBillingRun implements BillingRun
                 // served, so there is nothing to bill — and a document whose
                 // window has no width is refused by the database, which would
                 // have left the item failing for ever instead.
-                $this->subscriptions->billedThrough($subscriptionId, $servedEnd);
+                //
+                // The frontier, not the window — see settle(). `dueForBilling`
+                // measures the frontier against the period's end, so carrying
+                // a shortened window here would leave the row selectable for
+                // ever.
+                $this->subscriptions->billedThrough($subscriptionId, $subscription->servedThrough());
                 $this->markItem($runId, $subscriptionId, 'skipped', skipReason: 'nothing served');
 
                 return false;
@@ -279,7 +285,7 @@ final class DatabaseBillingRun implements BillingRun
                 // the tenant's life. A past_due one is not carried — it still
                 // owes, and the run has to keep asking.
                 if ($subscription->state->isTerminal()) {
-                    $this->subscriptions->billedThrough($subscriptionId, $servedEnd);
+                    $this->subscriptions->billedThrough($subscriptionId, $subscription->servedThrough());
                 }
 
                 $this->markItem(
@@ -335,6 +341,35 @@ final class DatabaseBillingRun implements BillingRun
     }
 
     /**
+     * Where the served window really ends.
+     *
+     * Normally the period's end, or the moment the subscription ended. The
+     * exception is a subscription that ended *out of a pause*: the clock
+     * stopped when it paused, and no resume is coming to finish the period, so
+     * the days before the pause are all it ever served. Billing to the
+     * cancellation would charge for the paused weeks; billing nothing — which
+     * is what happened before — handed the customer every served day free, and
+     * pausing before cancelling was a repeatable way to get a month for
+     * nothing.
+     */
+    private function servedEndFor(SubscriptionRef $subscription): Carbon
+    {
+        $servedEnd = $subscription->servedThrough();
+
+        if (! $subscription->state->isTerminal()) {
+            return $servedEnd;
+        }
+
+        if ($this->subscriptions->stateWhenEnded($subscription->id) !== SubscriptionState::Paused) {
+            return $servedEnd;
+        }
+
+        $left = $this->subscriptions->leftBillableStateAt($subscription->id);
+
+        return $left !== null && $left->lessThan($servedEnd) ? $left : $servedEnd;
+    }
+
+    /**
      * Whether the period this subscription just served is owed for.
      *
      * `isBillable()` answers it for a living subscription. A cancelled one is
@@ -375,7 +410,24 @@ final class DatabaseBillingRun implements BillingRun
         // then invoiced for a fortnight nobody was ever going to be charged
         // for. Under-billing turned into over-billing, and that is the
         // customer's money going the wrong way.
-        return $this->subscriptions->stateWhenEnded($subscription->id)?->isBillable() ?? false;
+        $ended = $this->subscriptions->stateWhenEnded($subscription->id);
+
+        if ($ended?->isBillable() ?? false) {
+            return true;
+        }
+
+        if ($ended !== SubscriptionState::Paused) {
+            return false;
+        }
+
+        // Ended out of a pause. The days before the pause were served under a
+        // billable state and are owed for; `servedEndFor()` has already cut
+        // the window back to that moment. A subscription that paused out of
+        // its trial never left a billable state inside this period, and owes
+        // nothing.
+        $left = $this->subscriptions->leftBillableStateAt($subscription->id);
+
+        return $left !== null && $left->greaterThan($subscription->currentPeriodStart);
     }
 
     /**
@@ -395,7 +447,14 @@ final class DatabaseBillingRun implements BillingRun
      */
     private function settle(string $subscriptionId, SubscriptionRef $subscription, Carbon $servedEnd): void
     {
-        $this->subscriptions->billedThrough($subscriptionId, $servedEnd);
+        // The frontier, not the document's window. They differ for a
+        // subscription that ended out of a pause: the document closes at the
+        // pause, but `dueForBilling()` measures the frontier against the
+        // period's end, so leaving it at the pause meant the comparison never
+        // turned false. The row was queued and skipped every hour, for ever —
+        // a `billing_run_items` row an hour, keyed by the subscription id of a
+        // customer who has left and may ask to be forgotten.
+        $this->subscriptions->billedThrough($subscriptionId, $subscription->servedThrough());
 
         if ($subscription->state->isTerminal() || $subscription->cancelAtPeriodEnd) {
             return;

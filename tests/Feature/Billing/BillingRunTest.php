@@ -919,7 +919,11 @@ it('a leszolgált ablak állapota dönt, nem a mai — állapotonként, összegg
 })->with([
     // Kilenc nap szolgálat harmincegyből: 31 000 × 9/31 = 9 000.
     'aktívan szolgált, majd lemondott' => [[], 1, 9_000],
-    'szüneteltetve mondott le — nem szolgáltunk' => [[SubscriptionState::Paused], 0, 0],
+    // A megállított óra nem tünteti el a már leszolgált napokat: aki
+    // szüneteltet, majd lemond, ugyanazt a kilenc napot fizeti, mint aki
+    // egyenesen lemond. Enélkül „szüneteltetek, aztán lemondok" havonta
+    // ismételhető ingyen hónap volt.
+    'szüneteltetve mondott le — a szünet ELŐTTI napokat fizeti' => [[SubscriptionState::Paused], 1, 9_000],
     'unpaid alatt mondott le — a leírás felé megy' => [
         [SubscriptionState::PastDue, SubscriptionState::Unpaid], 0, 0,
     ],
@@ -1127,18 +1131,31 @@ it('a soha nem járó végállapotú előfizetés frontiere elmozdul, hogy kiker
         ->count())->toBe(0);
 });
 
-it('a periódus közben szünetelő, de a fordulónapon aktív előfizetés teljes hónapot fizet', function () {
-    // A mai szabály kimondva: a FORDULÓNAPI állapot dönt. Aki 03-10-én
-    // szüneteltet és 03-20-án visszatér, a teljes márciust fizeti — a tíz
-    // szüneteltetett nappal együtt. Ez a HUMAN-QUEUE #18 termékdöntése, és
-    // amíg nincs meg, ez a viselkedés — leírva, nem véletlenül.
+it('a periódus közben szünetelő előfizetés teljes hónapot fizet — csak később', function () {
+    // A tulajdonosi döntés (2026-09-13): a szünet megállítja a periódus óráját.
+    // Aki 03-10-én szüneteltet és 03-20-án visszatér, tíz nappal később éri el
+    // a fordulónapot, és akkor fizeti a teljes márciusi díjat. Egy hónapot
+    // fizet, egy hónapot kap — arányosítás és félig leszolgált periódus nélkül,
+    // ami a HUMAN-QUEUE #18 kérdését is tárgytalanná teszi.
     Carbon::setTestNow(Carbon::parse('2026-03-10T00:00:00', 'Europe/Budapest'));
     $this->subscriptions->transition($this->subscription->id, SubscriptionState::Paused, 'szünet');
 
     Carbon::setTestNow(Carbon::parse('2026-03-20T00:00:00', 'Europe/Budapest'));
     $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'vissza');
 
-    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+    expect($this->subscriptions->find($this->subscription->id)
+        ->currentPeriodEnd->copy()->setTimezone('Europe/Budapest')->toDateTimeString())
+        ->toBe('2026-04-11 00:00:00');
+
+    // Az eredeti fordulónapon még nincs mit számlázni: a periódus nem járt le.
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(0);
+
+    expect((int) DB::table('billing_documents')
+        ->where('subscription_id', $this->subscription->id)
+        ->sum('total_minor'))->toBe(0);
+
+    // A kitolt fordulónapon viszont a teljes havi díj jön, nem kevesebb.
+    expect(sweep_at('2026-04-11T00:05:00'))->toBe(1);
 
     expect((int) DB::table('billing_documents')
         ->where('subscription_id', $this->subscription->id)

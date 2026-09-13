@@ -611,7 +611,7 @@ it('a lemondott próbaidő visszavonása a seprés előtt is elutasít', functio
         ->toThrow(ForbiddenTransition::class);
 });
 
-it('a próbaidő alatt szüneteltetett előfizetés visszatérhet, és most kezd fizetni', function () {
+it('a próbaidő alatt szüneteltetett előfizetés a szünet hosszával kapja vissza a próbanapjait', function () {
     // Az újrahorgonyzás a „honnan jövünk" állapotra volt kötve, tehát a
     // `paused → active` visszaúton elmaradt — és az `active` írás a CHECK
     // kényszerbe ütközött. Nem versenyhelyzet: MINDEN próbaidő alatt
@@ -624,20 +624,27 @@ it('a próbaidő alatt szüneteltetett előfizetés visszatérhet, és most kezd
     Carbon::setTestNow(Carbon::parse('2026-03-05T09:00:00Z'));
     $this->subscriptions->transition($trial->id, SubscriptionState::Paused, 'a vevő kérte');
 
-    // Fél évvel később tér vissza.
+    // Fél évvel később tér vissza. Tulajdonosi döntés (2026-09-13): a
+    // szüneteltetés megállítja az órát — a próbaidőét is. Aki a próbaidő
+    // negyedik napján szüneteltet, nem veszíti el a hátralévő tíz napot.
     Carbon::setTestNow(Carbon::parse('2026-09-01T09:00:00Z'));
-    $resumed = $this->subscriptions->transition($trial->id, SubscriptionState::Active, 'visszatért');
+    // Próbaidőbe tér vissza, nem aktívba: a próbaidő még tart, csak állt.
+    $resumed = $this->subscriptions->transition($trial->id, SubscriptionState::Trialing, 'visszatért');
 
-    expect($resumed->state)->toBe(SubscriptionState::Active)
-        // A fizetett periódus MOST kezdődik, nem a fél éve lejárt próbaidőnél:
-        // különben a szünetelés hónapjait is kiszámláznánk.
+    expect($resumed->state)->toBe(SubscriptionState::Trialing)
+        // A próbaidő vége a szünet hosszával tolódott: 03-05-től 09-01-ig 180
+        // nap, tehát 03-15 + 180 nap.
+        // Naptári napok a tenant zónájában: a próbaidő vége helyi napszaka
+        // marad meg, tehát UTC-ben az óraátállítás egy órát mozdít rajta.
+        ->and($resumed->trialEnd?->copy()->setTimezone('Europe/Budapest')->toDateTimeString())
+        ->toBe(Carbon::parse('2026-03-15T09:00:00Z')->setTimezone('Europe/Budapest')
+            ->addDays(180)->toDateTimeString())
+        // És a periódus kezdete nem mozdult: a szünet előtti napok megvoltak.
         ->and($resumed->currentPeriodStart->toIso8601String())
-        ->toBe(Carbon::parse('2026-09-01T09:00:00Z')->toIso8601String())
-        ->and($resumed->currentPeriodEnd->toIso8601String())
-        ->toBe(Carbon::parse('2026-10-01T09:00:00Z')->toIso8601String());
+        ->toBe(Carbon::parse('2026-03-01T09:00:00Z')->toIso8601String());
 });
 
-it('a ciklus közepén szüneteltetett előfizetés periódusa a visszatéréskor nem mozdul', function () {
+it('a ciklus közepén szüneteltetett előfizetés periódusa a szünet hosszával tolódik', function () {
     // A másik oldal: egy régen lejárt próbaidejű, fizetett periódusban lévő
     // előfizetés visszatérésekor a határ marad, ahol volt. Az újrahorgonyzás
     // itt a vevő alól mozdítaná el a fordulónapot.
@@ -655,11 +662,12 @@ it('a ciklus közepén szüneteltetett előfizetés periódusa a visszatérésko
     Carbon::setTestNow(Carbon::parse('2026-03-25T09:00:00Z'));
     $resumed = $this->subscriptions->transition($trial->id, SubscriptionState::Active, 'vissza');
 
+    // A kezdete nem: azok a napok le lettek szolgálva. A vége igen, öt nappal.
     expect($resumed->currentPeriodStart->toIso8601String())->toBe($before->currentPeriodStart->toIso8601String())
-        ->and($resumed->currentPeriodEnd->toIso8601String())->toBe($before->currentPeriodEnd->toIso8601String());
+        ->and($resumed->currentPeriodEnd->equalTo($before->currentPeriodEnd->copy()->addDays(5)))->toBeTrue();
 });
 
-it('a próbaidőn BELÜL visszatérő előfizetés megtartja a hátralévő próbanapjait', function () {
+it('a próbaidőn belül visszatérő előfizetés a szünet hosszával kapja vissza a napjait', function () {
     // A hetedik kör javítása a „fél éve visszatérő" esetet fedte le. Aki öt
     // nap múlva tér vissza — még a próbaidőn belül —, annál a „MOST kezd
     // fizetni" horgony a próbaidő ELÉ tette a periódust, amit a saját CHECK
@@ -677,16 +685,16 @@ it('a próbaidőn BELÜL visszatérő előfizetés megtartja a hátralévő pró
 
     // Öt nap múlva, még a próbaidőn belül.
     Carbon::setTestNow(Carbon::parse('2026-03-10T09:00:00Z'));
-    $resumed = $this->subscriptions->transition($trial->id, SubscriptionState::Active, 'vissza');
+    $resumed = $this->subscriptions->transition($trial->id, SubscriptionState::Trialing, 'vissza');
 
-    // A fizetett periódus a próbaidő végén kezdődik, nem a visszatéréskor:
-    // a hátralévő öt nap megmarad, és a kényszer sem sérül.
-    expect($resumed->state)->toBe(SubscriptionState::Active)
-        ->and($resumed->currentPeriodStart->toIso8601String())->toBe($trialEnd->toIso8601String())
-        ->and($resumed->currentPeriodStart->greaterThanOrEqualTo($resumed->trialEnd))->toBeTrue();
+    // Öt nap szünet: a próbaidő vége öt nappal tolódik, tehát a hátralévő
+    // napok tényleg megmaradnak, nem csak papíron.
+    expect($resumed->state)->toBe(SubscriptionState::Trialing)
+        ->and($resumed->trialEnd?->copy()->setTimezone('Europe/Budapest')->toDateTimeString())
+        ->toBe($trialEnd->copy()->setTimezone('Europe/Budapest')->addDays(5)->toDateTimeString());
 });
 
-it('a ciklus közepén, fél éve szünetelő előfizetés visszatéréskor friss periódust kap', function () {
+it('a ciklus közepén, fél éve szünetelő előfizetés a szünet hosszával tolt periódust kap', function () {
     // A `current_period_end` fél évvel a múltban maradt, és az
     // `advancePeriod()` egyesével végiggörgette volna a szünetelésben töltött
     // hónapokat — az M1.4-től mindegyik egy számlázható periódus. A
@@ -703,10 +711,19 @@ it('a ciklus közepén, fél éve szünetelő előfizetés visszatéréskor fris
     Carbon::setTestNow(Carbon::parse('2026-09-01T09:00:00Z'));
     $resumed = $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'vissza');
 
+    // Nem friss periódus: a régi tolódik. A március 1–10 közötti napokat
+    // leszolgáltuk, azokat nem adjuk vissza, de nem is számlázzuk kétszer.
+    // 03-10-től 09-01-ig 175 nap.
+    // A hosszabbítás naptári napokban történik a tenant zónájában, tehát a
+    // fordulónap helyi napszaka marad meg az óraátállításon át — ugyanúgy,
+    // ahogy minden más határnál. UTC-ben ez egy órás elmozdulásnak látszik,
+    // és a naiv UTC-s várakozás itt a hibás, nem a kód.
+    $local = fn (Carbon $moment): string => $moment->copy()->setTimezone('Europe/Budapest')->toDateTimeString();
+
     expect($resumed->currentPeriodStart->toIso8601String())
-        ->toBe(Carbon::parse('2026-09-01T09:00:00Z')->toIso8601String())
-        ->and($resumed->currentPeriodEnd->toIso8601String())
-        ->toBe(Carbon::parse('2026-10-01T09:00:00Z')->toIso8601String());
+        ->toBe(Carbon::parse('2026-03-01T09:00:00Z')->toIso8601String())
+        ->and($local($resumed->currentPeriodEnd))->toBe('2026-09-23 10:00:00')
+        ->and($local(Carbon::parse('2026-04-01T09:00:00Z')))->toBe('2026-04-01 11:00:00');
 });
 
 it('a kódolt indoklás minden írónál azt mondja, ami történt', function () {
