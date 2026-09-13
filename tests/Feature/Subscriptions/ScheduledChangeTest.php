@@ -9,6 +9,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\ForbiddenTransition;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -316,7 +317,7 @@ it('lemondott előfizetésre nem lehet váltást ütemezni', function () {
     // azonnal lemondott előfizetésre is sikeresen ütemezett, auditsort írt,
     // elfoglalta az egyetlen függő slotot — és a seprés alkalmazta is, tehát
     // a `plan_version_id` és az item átállt egy halott előfizetésen.
-    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'vége');
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'a vevő felmondott');
 
     expect(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion))
         ->toThrow(ForbiddenTransition::class);
@@ -328,7 +329,7 @@ it('a periódusvégén megszűnő előfizetésre sincs mit ütemezni', function 
     // A határ, amire ütemeznénk, épp az a pillanat, amikor az előfizetés
     // véget ér. Ütemezni rá azt jelentené, hogy egy meg nem újuló
     // előfizetésen állítjuk át a csomagot.
-    $this->subscriptions->cancel($this->subscription->id, immediately: false, reason: 'nem újítom meg');
+    $this->subscriptions->cancel($this->subscription->id, immediately: false, reason: 'a vevő felmondott');
 
     expect(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion))
         ->toThrow(InvalidArgumentException::class);
@@ -344,7 +345,7 @@ it('a fel nem sepert, próbaidő alatt lemondott előfizetésre a seprés sem ny
     $trial = $this->subscriptions->create($this->customerId, $this->oldVersion, 'HUF', trialDays: 14);
     $scheduleId = $this->subscriptions->scheduleChange($trial->id, $this->newVersion);
 
-    $this->subscriptions->cancel($trial->id, immediately: false, reason: 'meggondolta');
+    $this->subscriptions->cancel($trial->id, immediately: false, reason: 'a vevő felmondott');
 
     // A próbaidő lejárt, a seprés még nem futott — az ütemezés viszont esedékes.
     DB::table('subscription_schedules')->where('id', $scheduleId)->update([
@@ -367,7 +368,7 @@ it('nulla férőhelyet a domain utasít el, nem csak a HTTP-validáció', functi
     // egy job vagy egy másik modul nulla férőhelyes fázist írhatott — semmit
     // nem számlázunk, semmit nem írunk jóvá, a vevő meg nulla licencet tart,
     // miközben az előfizetés aktívnak látszik.
-    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->newVersion, 'nulla', 0))
+    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->newVersion, ChangeReason::QuantityChange, 0))
         ->toThrow(InvalidArgumentException::class)
         ->and(fn () => $this->subscriptions->scheduleChange($this->subscription->id, $this->newVersion, 0))
         ->toThrow(InvalidArgumentException::class);
@@ -451,6 +452,6 @@ it('a határra ütemezett férőhely-váltás megengedett, a félidei nem', func
         ->and(DB::table('subscription_schedules')->where('id', $scheduleId)->value('applied_at'))->not->toBeNull();
 
     // Félidőben viszont ugyanez elutasítva.
-    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->oldVersion, 'félidei bővítés', 9))
+    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->oldVersion, ChangeReason::Upgrade, 9))
         ->toThrow(InvalidArgumentException::class);
 });

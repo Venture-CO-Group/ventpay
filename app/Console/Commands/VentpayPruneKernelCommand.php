@@ -13,9 +13,11 @@ use Illuminate\Support\Facades\Date;
  * Deletes the kernel's expired working data.
  *
  * idempotency_keys hold a stored response body, outbox_events hold a payload,
- * and the billing run's own log is keyed by subscription_id: all of them will
- * contain or point at customer data, so all of them need a retention period
- * and a way to end it. Without one, "we keep it forever" is the policy by
+ * the billing run's own log is keyed by subscription_id, and a change note is
+ * whatever somebody typed about a customer: all of them will contain or point
+ * at customer data, so all of them need a retention period and a way to end
+ * it. The note is cleared rather than deleted — its event is the record and
+ * stays. Without one, "we keep it forever" is the policy by
  * default, which is not a policy anyone chose — and a retention rule in a
  * config file with nothing that acts on it is the same policy wearing a
  * better hat.
@@ -42,7 +44,9 @@ final class VentpayPruneKernelCommand extends Command
         {--dry-run : Report what would be deleted and delete nothing}';
 
     /** @var string */
-    protected $description = 'Delete expired idempotency keys, delivered outbox events and old billing run logs';
+    protected $description =
+        'Delete expired idempotency keys, delivered outbox events and old billing run logs, '
+        .'and clear expired change notes';
 
     public function handle(DatabaseManager $database): int
     {
@@ -58,11 +62,14 @@ final class VentpayPruneKernelCommand extends Command
         $keysBefore = Date::now()->subHours((int) Config::get('ventpay.retention.idempotency_grace_hours'));
         $eventsBefore = Date::now()->subDays((int) Config::get('ventpay.retention.outbox_days'));
         $runsBefore = Date::now()->subDays((int) Config::get('ventpay.retention.billing_run_log_days'));
+        $notesBefore = Date::now()->subDays((int) Config::get('ventpay.retention.change_note_days'));
 
         $deletedKeys = 0;
         $deletedEvents = 0;
         $deletedRuns = 0;
+        $clearedNotes = 0;
         $wouldDelete = 0;
+        $wouldClear = 0;
 
         foreach ($tenants as $tenantId) {
             // The policy reads this, and the owner is not exempt from it.
@@ -84,8 +91,19 @@ final class VentpayPruneKernelCommand extends Command
                 ->whereNotNull('finished_at')
                 ->where('finished_at', '<', $runsBefore);
 
+            // The note, not the event. `subscription_events` is append-only
+            // by grant and carries the coded reason, which is the trail; the
+            // note is what a person wrote in their own words, and it is the
+            // part a deletion request is about. Clearing it leaves the history
+            // standing, which is the whole reason the two are separate
+            // columns rather than one careful habit.
+            $notes = $connection->table('subscription_events')
+                ->whereNotNull('note')
+                ->where('created_at', '<', $notesBefore);
+
             if ($dryRun) {
                 $wouldDelete += $keys->count() + $events->count() + $runs->count();
+                $wouldClear += $notes->count();
 
                 continue;
             }
@@ -93,6 +111,9 @@ final class VentpayPruneKernelCommand extends Command
             $deletedKeys += $keys->delete();
             $deletedEvents += $events->delete();
             $deletedRuns += $runs->delete();
+            // Cleared, not deleted: the event is the record, the note is the
+            // part with an end date.
+            $clearedNotes += $notes->update(['note' => null]);
         }
 
         // Whatever happens, leave the connection unscoped: a pooled owner
@@ -101,14 +122,19 @@ final class VentpayPruneKernelCommand extends Command
         $connection->statement('select set_config(?, ?, false)', [$variable, '']);
 
         if ($dryRun) {
-            $this->components->info("{$wouldDelete} expired row(s) would be deleted.");
+            // Two different things, two numbers: a deleted row is gone, a
+            // cleared note leaves its event standing.
+            $this->components->info(
+                "{$wouldDelete} expired row(s) would be deleted and {$wouldClear} change note(s) cleared."
+            );
 
             return self::SUCCESS;
         }
 
         $this->components->info(
             "Deleted {$deletedKeys} idempotency key(s), {$deletedEvents} delivered outbox event(s) "
-            ."and {$deletedRuns} finished billing run(s) across ".count($tenants).' tenant(s).'
+            ."and {$deletedRuns} finished billing run(s); cleared {$clearedNotes} change note(s). "
+            .'Across '.count($tenants).' tenant(s).'
         );
 
         return self::SUCCESS;

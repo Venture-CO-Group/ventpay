@@ -177,6 +177,14 @@ return [
         // subscription_id, so it is personal data with no reason to outlive
         // the question "why did last quarter's run behave like that".
         'billing_run_log_days' => env('VENTPAY_BILLING_RUN_LOG_RETENTION_DAYS', 180),
+
+        // The free-text note a person may attach to a subscription change.
+        // The coded reason beside it is the audit trail and stays; this is
+        // what somebody wrote in their own words, and it is the part a
+        // deletion request is actually about. Two years is long enough to
+        // answer "why did this change" from memory and short enough that it
+        // does not become a permanent record of a phone call.
+        'change_note_days' => env('VENTPAY_CHANGE_NOTE_RETENTION_DAYS', 730),
     ],
 
     'outbox' => [

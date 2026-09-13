@@ -15,6 +15,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\ConcurrentPeriodAdvance;
 use App\Modules\Subscriptions\Domain\ConcurrentScheduleApply;
 use App\Modules\Subscriptions\Domain\ConcurrentStateChange;
@@ -149,7 +150,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 'updated_at' => $now,
             ]);
 
-            $this->recordEvent($id, null, $state, 'subscription created');
+            $this->recordEvent($id, null, $state, 'subscription created', null, ChangeReason::System);
 
             $this->outbox->record(new OutboxEvent('subscription.created', [
                 'subscription_id' => $id,
@@ -401,6 +402,8 @@ final class DatabaseSubscriptions implements Subscriptions
         string $reason,
         array $extraColumns = [],
         ?AuditActor $actor = null,
+        ?ChangeReason $code = null,
+        ?string $note = null,
     ): SubscriptionRef {
         // The clock ends a trial, not whoever happened to be holding the
         // request when it noticed. Attributing it to the caller puts a member
@@ -418,7 +421,7 @@ final class DatabaseSubscriptions implements Subscriptions
         ]) !== [];
 
         $this->database->connection()->transaction(function () use (
-            $subscriptionId, $from, $to, $reason, $extraColumns, $movesPeriod, $actor
+            $subscriptionId, $from, $to, $reason, $extraColumns, $movesPeriod, $actor, $code, $note
         ): void {
             $changes = $extraColumns + ['state' => $to->value, 'updated_at' => Date::now()];
 
@@ -450,7 +453,12 @@ final class DatabaseSubscriptions implements Subscriptions
                 throw new ConcurrentStateChange($subscriptionId, $from);
             }
 
-            $this->recordEvent($subscriptionId, $from, $to, $reason, $actor);
+            // Null means the system moved it on its own — a sweep, a trial
+            // ending — and every such call site passes a literal it wrote
+            // itself. A caller with a person's words behind it has to say so,
+            // which is what cancel() does: the words go to `note`, where the
+            // retention reaches them, and never to `reason`.
+            $this->recordEvent($subscriptionId, $from, $to, $reason, $actor, $code ?? ChangeReason::System, $note);
 
             $this->outbox->record(new OutboxEvent($this->eventNameFor($to), [
                 'subscription_id' => $subscriptionId,
@@ -612,12 +620,23 @@ final class DatabaseSubscriptions implements Subscriptions
 
                 // An event even though the state is unchanged: the customer's
                 // intent is part of the history, and the billing run reads it.
-                $this->recordEvent($subscriptionId, $from, $from, 'cancel at period end: '.$reason);
+                $this->recordEvent(
+                    $subscriptionId,
+                    $from,
+                    $from,
+                    'cancel at period end',
+                    null,
+                    ChangeReason::CustomerRequest,
+                    $reason,
+                );
 
+                // The code, not the words. The outbox goes to consumers
+                // outside this system and keeps its payload for a month; a
+                // person's sentence about a customer has no business on it.
                 $this->outbox->record(new OutboxEvent('subscription.changed', [
                     'subscription_id' => $subscriptionId,
                     'change' => 'cancel_at_period_end',
-                    'reason' => $reason,
+                    'reason' => ChangeReason::CustomerRequest->value,
                 ]));
             });
 
@@ -640,9 +659,15 @@ final class DatabaseSubscriptions implements Subscriptions
             function () use ($subscriptionId, $reason): SubscriptionRef {
                 $this->revokePendingSchedules($subscriptionId);
 
-                return $this->applyTransition($subscriptionId, SubscriptionState::Canceled, $reason, [
-                    'canceled_at' => Date::now(),
-                ]);
+                return $this->applyTransition(
+                    $subscriptionId,
+                    SubscriptionState::Canceled,
+                    'cancelled immediately',
+                    ['canceled_at' => Date::now()],
+                    null,
+                    ChangeReason::CustomerRequest,
+                    $reason,
+                );
             }
         );
     }
@@ -769,12 +794,20 @@ final class DatabaseSubscriptions implements Subscriptions
                 $this->advancePeriod($subscriptionId);
             }
 
-            $this->recordEvent($subscriptionId, $state, $state, 'cancellation revoked: '.$reason);
+            $this->recordEvent(
+                $subscriptionId,
+                $state,
+                $state,
+                'cancellation revoked',
+                null,
+                ChangeReason::CustomerRequest,
+                $reason,
+            );
 
             $this->outbox->record(new OutboxEvent('subscription.changed', [
                 'subscription_id' => $subscriptionId,
                 'change' => 'cancellation_revoked',
-                'reason' => $reason,
+                'reason' => ChangeReason::CustomerRequest->value,
             ]));
         });
 
@@ -1013,8 +1046,9 @@ final class DatabaseSubscriptions implements Subscriptions
     public function changeNow(
         string $subscriptionId,
         string $planVersionId,
-        string $reason,
+        ChangeReason $reason,
         ?int $quantity = null,
+        ?string $note = null,
     ): SubscriptionRef {
         // Decided from the resolved view, written from the stored row. A
         // trial that ended before the sweep noticed still carries the trial's
@@ -1091,7 +1125,7 @@ final class DatabaseSubscriptions implements Subscriptions
         $now = Date::now();
 
         $this->database->connection()->transaction(function () use (
-            $subscriptionId, $planVersionId, $price, $quantity, $reason, $now, $row
+            $subscriptionId, $planVersionId, $price, $quantity, $reason, $note, $now, $row
         ): void {
             // Conditional on the version we decided from: two changes racing
             // would otherwise both close the same phase and leave two open.
@@ -1148,6 +1182,18 @@ final class DatabaseSubscriptions implements Subscriptions
                 'updated_at' => $now,
             ]);
 
+            // The change is a plan change, not a state change, so it gets its
+            // own event row rather than one from applyTransition().
+            $this->recordEvent(
+                $subscriptionId,
+                SubscriptionState::from((string) $row->state),
+                SubscriptionState::from((string) $row->state),
+                'plan changed: '.$reason->value,
+                null,
+                $reason,
+                $note,
+            );
+
             $this->outbox->record(new OutboxEvent('subscription.changed', [
                 'subscription_id' => $subscriptionId,
                 'change' => 'plan_version',
@@ -1163,7 +1209,9 @@ final class DatabaseSubscriptions implements Subscriptions
                 changes: [
                     'from_plan_version_id' => (string) $row->plan_version_id,
                     'to_plan_version_id' => $planVersionId,
-                    'reason' => $reason,
+                    // The code, never the note: the audit log has no deletion
+                    // path, and the note does.
+                    'reason' => $reason->value,
                     'quantity' => $quantity,
                 ],
             );
@@ -1701,12 +1749,23 @@ final class DatabaseSubscriptions implements Subscriptions
         });
     }
 
+    /**
+     * Writes one line of the subscription's history.
+     *
+     * The coded reason has no default. Defaulted to `system`, every
+     * cancellation a customer asked for was recorded as something the system
+     * did — false, in a table with no UPDATE privilege, so false for ever.
+     * It is the same shape as the quantity that defaulted to one and
+     * cancelled nine seats: a default deciding a meaning nobody stated.
+     */
     private function recordEvent(
         string $subscriptionId,
         ?SubscriptionState $from,
         SubscriptionState $to,
         string $reason,
-        ?AuditActor $actor = null,
+        ?AuditActor $actor,
+        ChangeReason $code,
+        ?string $note = null,
     ): void {
         $actor ??= $this->actors->actor();
 
@@ -1717,6 +1776,10 @@ final class DatabaseSubscriptions implements Subscriptions
             'from_state' => $from?->value,
             'to_state' => $to->value,
             'reason' => $reason,
+            'reason_code' => $code->value,
+            // Whatever a person wanted to add, kept apart from the trail so
+            // that deleting it on request leaves the history standing.
+            'note' => $note,
             'actor_type' => $actor->type,
             'actor_id' => $actor->id,
             'occurred_at' => Date::now(),

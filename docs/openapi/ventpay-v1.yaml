@@ -123,7 +123,21 @@ paths:
                     érték a váltás utáni darabszám.
                 reason:
                   type: string
+                  enum: [upgrade, downgrade, quantity_change, customer_request, correction, migration]
+                  description: >
+                    Zárt lista. Az indoklás az előfizetés eseménytörténetébe
+                    kerül, ami append-only és évekig őrzött — szabad szöveg ott
+                    nyitott csatorna volna a személyes adatnak, törlési út
+                    nélkül. A `system` szándékosan nincs a listán: a rendszer
+                    saját műveleteit nem a hívó nevezi meg.
+                note:
+                  type: string
                   maxLength: 200
+                  nullable: true
+                  description: >
+                    Amit egy ember a saját szavaival hozzátenne. Külön mezőben,
+                    saját megőrzési szabállyal: törölhető anélkül, hogy az
+                    auditnyom sérülne. Az auditsorba NEM kerül bele.
       responses:
         '200':
           description: A rögzített váltás és az arányosítása

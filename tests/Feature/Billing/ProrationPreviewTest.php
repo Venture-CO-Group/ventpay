@@ -14,6 +14,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\ConcurrentStateChange;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\ForbiddenTransition;
@@ -81,7 +82,7 @@ it('a preview és a ténylegesen rögzített váltás bitre ugyanazt adja', func
 
     $preview = $this->planner->preview($this->subscription->id, $this->business);
 
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: ChangeReason::Upgrade);
 
     $recorded = $this->planner->forRecordedChange($this->subscription->id);
 
@@ -104,7 +105,7 @@ it('a váltás azonnal hat, a periódushatár nem mozdul', function () {
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
 
     $before = $this->subscriptions->find($this->subscription->id);
-    $after = $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+    $after = $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: ChangeReason::Upgrade);
 
     expect($after->planVersionId)->toBe($this->business)
         ->and($after->currentPeriodEnd->toIso8601String())->toBe($before->currentPeriodEnd->toIso8601String());
@@ -113,7 +114,7 @@ it('a váltás azonnal hat, a periódushatár nem mozdul', function () {
 it('a váltás fázist zár és fázist nyit', function () {
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
 
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: ChangeReason::Upgrade);
 
     $phases = DB::table('subscription_phases')
         ->where('subscription_id', $this->subscription->id)
@@ -129,7 +130,7 @@ it('a váltás fázist zár és fázist nyit', function () {
 it('az item is az új ár alá kerül', function () {
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
 
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: ChangeReason::Upgrade);
 
     $priceId = DB::table('subscription_items')
         ->where('subscription_id', $this->subscription->id)
@@ -151,7 +152,7 @@ it('az item is az új ár alá kerül', function () {
 it('a váltás eseményt tesz az outboxra és auditsort hagy', function () {
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
 
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: ChangeReason::Upgrade);
 
     expect(DB::table('outbox_events')->whereRaw("payload->>'change' = ?", ['plan_version'])->count())->toBe(1)
         ->and(DB::table('audit_logs')->where('action', 'subscription.changed_now')->count())->toBe(1);
@@ -162,12 +163,12 @@ it('a nem publikált verzióra váltást elutasítja', function () {
         (string) DB::table('plan_versions')->where('id', $this->pro)->value('plan_id')
     );
 
-    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $draft->id, reason: 'upgrade'))
+    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $draft->id, reason: ChangeReason::Upgrade))
         ->toThrow(InvalidArgumentException::class);
 });
 
 it('ugyanarra a verzióra váltani nem váltás', function () {
-    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->pro, reason: 'ugyanaz'))
+    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->pro, reason: ChangeReason::CustomerRequest))
         ->toThrow(InvalidArgumentException::class);
 });
 
@@ -183,9 +184,9 @@ it('a preview nem változtat semmit', function () {
 });
 
 it('a lemondott előfizetést nem lehet átváltani', function () {
-    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'vége');
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'a vevő felmondott');
 
-    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade'))
+    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: ChangeReason::Upgrade))
         ->toThrow(RuntimeException::class);
 });
 
@@ -215,7 +216,7 @@ it('megújulás után is megtalálja a váltást', function () {
     Carbon::setTestNow(Carbon::parse('2026-04-16T00:00:00', 'Europe/Budapest'));
 
     $preview = $this->planner->preview($this->subscription->id, $this->business);
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: ChangeReason::Upgrade);
     $recorded = $this->planner->forRecordedChange($this->subscription->id);
 
     expect($recorded->lines)->toHaveCount(2)
@@ -234,10 +235,10 @@ it('egy periódusban két váltás mindkét párt megadja', function () {
     $this->catalogue->publish($enterprise->id);
 
     Carbon::setTestNow(Carbon::parse('2026-03-11T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: ChangeReason::Upgrade);
 
     Carbon::setTestNow(Carbon::parse('2026-03-21T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($this->subscription->id, $enterprise->id, reason: 'még feljebb');
+    $this->subscriptions->changeNow($this->subscription->id, $enterprise->id, reason: ChangeReason::CustomerRequest);
 
     $recorded = $this->planner->forRecordedChange($this->subscription->id);
 
@@ -339,7 +340,7 @@ it('a váltás után bekövetkező fizetési hiba nem törli a már megkeresett 
     // nappal későbbi kártyahiba a terhelést is eltüntette, nem csak a
     // jóváírást.
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: ChangeReason::Upgrade);
 
     Carbon::setTestNow(Carbon::parse('2026-03-20T00:00:00', 'Europe/Budapest'));
     $this->subscriptions->transition($this->subscription->id, SubscriptionState::PastDue, 'kártya elutasítva');
@@ -362,10 +363,10 @@ it('két váltás összegei is stimmelnek, nem csak a verziók', function () {
     $this->catalogue->publish($enterprise->id);
 
     Carbon::setTestNow(Carbon::parse('2026-03-11T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: ChangeReason::Upgrade);
 
     Carbon::setTestNow(Carbon::parse('2026-03-21T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($this->subscription->id, $enterprise->id, reason: 'még feljebb');
+    $this->subscriptions->changeNow($this->subscription->id, $enterprise->id, reason: ChangeReason::CustomerRequest);
 
     $lines = $this->planner->forRecordedChange($this->subscription->id)->lines;
 
@@ -393,7 +394,7 @@ it('a preview a periódus korábbi váltásait is tartalmazza', function () {
     // nem csak ennek az egy váltásnak az ára. A `net` ezért a periódus egészére
     // vonatkozik.
     Carbon::setTestNow(Carbon::parse('2026-03-11T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: 'upgrade');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, reason: ChangeReason::Upgrade);
 
     Carbon::setTestNow(Carbon::parse('2026-03-21T00:00:00', 'Europe/Budapest'));
 
@@ -425,7 +426,7 @@ it('a saját váltás után felsepert ütemezés nem dátumozza vissza a fázisl
 
     // A vevő húsz perccel a határ után maga vált.
     Carbon::setTestNow(Carbon::parse('2026-04-01T00:20:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($this->subscription->id, $enterprise->id, 'a vevő kérésére');
+    $this->subscriptions->changeNow($this->subscription->id, $enterprise->id, ChangeReason::CustomerRequest);
 
     // A seprés csak ezután fut.
     Carbon::setTestNow(Carbon::parse('2026-04-01T01:00:00', 'Europe/Budapest'));
@@ -474,7 +475,7 @@ it('a próbaidő vége és a seprés közti váltás arányosítása nem vész e
         ->toBe(SubscriptionState::Trialing->value)
         ->and($this->subscriptions->find($trial->id)->state)->toBe(SubscriptionState::Active);
 
-    $this->subscriptions->changeNow($trial->id, $this->business, 'a vevő váltott');
+    $this->subscriptions->changeNow($trial->id, $this->business, ChangeReason::CustomerRequest);
 
     // És most fut a seprés, ahogy óránként szokott.
     Carbon::setTestNow($trialEnd->copy()->addHour());
@@ -501,7 +502,7 @@ it('a próbaidő alatti váltásra továbbra sincs jóváírás', function () {
     $trial = $this->subscriptions->create($customerId, $this->pro, 'HUF', trialDays: 14);
 
     Carbon::setTestNow(Carbon::parse('2026-03-07T12:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($trial->id, $this->business, 'a vevő váltott a próbaidő alatt');
+    $this->subscriptions->changeNow($trial->id, $this->business, ChangeReason::CustomerRequest);
 
     expect($this->planner->forRecordedChange($trial->id)->lines)->toBe([]);
 });
@@ -559,7 +560,7 @@ it('a saját váltás visszavonja a függő ütemezést, és megmondja miért', 
     $scheduleId = $this->subscriptions->scheduleChange($this->subscription->id, $this->business);
 
     Carbon::setTestNow(Carbon::parse('2026-03-10T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, 'a vevő most kérte');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, ChangeReason::CustomerRequest);
 
     $schedule = DB::table('subscription_schedules')->where('id', $scheduleId)->first();
 
@@ -580,7 +581,7 @@ it('a fázis mögé eső ütemezést a seprés visszavonja, nem alkalmazza', fun
     // olyan ütemezés, aminek az ideje már egy megnyílt fázis MÖGÖTT van, nem
     // dátumozhatja vissza a láncot — visszavonás és auditsor jár neki.
     Carbon::setTestNow(Carbon::parse('2026-03-10T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, 'a vevő váltott');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, ChangeReason::CustomerRequest);
 
     $openPhase = DB::table('subscription_phases')
         ->where('subscription_id', $this->subscription->id)
@@ -619,7 +620,7 @@ it('a záruló periódusra kérdezve a váltás arányosítását adja, nem a k�
     // következőbe. Alapértelmezésből ilyenkor a rossz hónapról kapna választ,
     // és semmi nem mondaná meg neki.
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, 'félidei váltás');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, ChangeReason::CustomerRequest);
 
     $closing = new Period(
         $this->subscriptions->find($this->subscription->id)->currentPeriodStart,
@@ -643,7 +644,7 @@ it('kitalált periódusra nem ad hihető összeget, hanem elutasítja', function
     // ablakot a hívó választja, egy elrontott periódus némán rossz összeget
     // számlázna.
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, 'félidei váltás');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, ChangeReason::CustomerRequest);
 
     $invented = new Period(
         Carbon::parse('2026-03-10T00:00:00', 'Europe/Budapest'),
@@ -667,7 +668,7 @@ it('a prorates szabálya egy helyen él — a ref és a leírt fázis nem térhe
         $sub = $this->subscriptions->create($customerId, $this->pro, 'HUF', trialDays: $trialDays);
 
         Carbon::setTestNow(Carbon::parse('2026-03-05T00:00:00', 'Europe/Budapest'));
-        $this->subscriptions->changeNow($sub->id, $this->business, 'váltás');
+        $this->subscriptions->changeNow($sub->id, $this->business, ChangeReason::CustomerRequest);
 
         $written = (bool) DB::table('subscription_phases')
             ->where('subscription_id', $sub->id)
@@ -695,7 +696,7 @@ it('a rögzített váltás ára nem függ attól, mikor kérdezik — összegre'
 
     // Fél órával a próbaidő vége után, a seprés előtt.
     Carbon::setTestNow($trialEnd->copy()->addMinutes(30));
-    $this->subscriptions->changeNow($trial->id, $this->business, 'váltás');
+    $this->subscriptions->changeNow($trial->id, $this->business, ChangeReason::CustomerRequest);
 
     $before = array_map(
         fn ($line) => $line->amount->amountMinor,
@@ -725,7 +726,7 @@ it('az arányosítás a periódus eleji fázis alapdíjához mér — ez az M1.4
     // azaz pontosan egy hónap Business. A számokat itt írjuk ki, hogy az
     // M1.4 ne térhessen el tőlük némán.
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, 'félidei váltás');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, ChangeReason::CustomerRequest);
 
     $lines = $this->planner->forRecordedChange($this->subscription->id)->lines;
     $proration = array_sum(array_map(fn ($line) => $line->amount->amountMinor, $lines));
@@ -742,7 +743,7 @@ it('az egy évre nyújtott ablakot is elutasítja, nem csak a rossz véget', fun
     // ugyanoda ért véget, és hibátlannak látszó, tizedannyi pénzt adott:
     // -1 359 / +2 718 a helyes -16 000 / +32 000 helyett.
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($this->subscription->id, $this->business, 'félidei váltás');
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, ChangeReason::CustomerRequest);
 
     $subscription = $this->subscriptions->find($this->subscription->id);
 
@@ -801,7 +802,7 @@ it('az első fizetésre váró előfizetés leértékelése nem termel nettó j�
     expect($this->subscriptions->find($pending->id)->state)->toBe(SubscriptionState::Incomplete);
 
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($pending->id, $this->pro, 'leértékelés fizetés előtt');
+    $this->subscriptions->changeNow($pending->id, $this->pro, ChangeReason::Downgrade);
 
     $lines = $this->planner->forRecordedChange($pending->id)->lines;
 
@@ -836,7 +837,7 @@ it('a preview és a rögzített váltás ugyanabban a pillanatban ugyanazt mondj
         $this->planner->preview($trial->id, $this->business)->lines
     );
 
-    $this->subscriptions->changeNow($trial->id, $this->business, 'váltás');
+    $this->subscriptions->changeNow($trial->id, $this->business, ChangeReason::CustomerRequest);
 
     $recorded = array_map(
         fn ($line) => $line->amount->amountMinor,
@@ -884,7 +885,7 @@ it('az elutasított váltás nem zár le próbaidőt mellékhatásként', functi
         DB::table('plan_versions')->where('id', $this->pro)->value('plan_id')
     );
 
-    expect(fn () => $this->subscriptions->changeNow($trial->id, $draft->id, 'publikálatlan verzióra'))
+    expect(fn () => $this->subscriptions->changeNow($trial->id, $draft->id, ChangeReason::CustomerRequest))
         ->toThrow(InvalidArgumentException::class);
 
     // A TÁROLT sor érintetlen: se állapot, se periódus nem mozdult.
@@ -902,7 +903,7 @@ it('a próbaidő lezárását a rendszer írja alá, nem a hívó tag', function
     $trial = $this->subscriptions->create($customerId, $this->pro, 'HUF', trialDays: 14);
 
     Carbon::setTestNow($this->subscriptions->find($trial->id)->trialEnd->copy()->addMinutes(30));
-    $this->subscriptions->changeNow($trial->id, $this->business, 'a vevő váltott');
+    $this->subscriptions->changeNow($trial->id, $this->business, ChangeReason::CustomerRequest);
 
     $trialEvent = DB::table('subscription_events')
         ->where('subscription_id', $trial->id)
@@ -923,7 +924,7 @@ it('elavult periódusra a preview és a váltás egyaránt elutasít, nem az egy
 
     expect(fn () => $this->planner->preview($this->subscription->id, $this->business))
         ->toThrow(PeriodNotCurrent::class)
-        ->and(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->business, 'váltás'))
+        ->and(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->business, ChangeReason::CustomerRequest))
         ->toThrow(PeriodNotCurrent::class);
 });
 
@@ -1043,7 +1044,7 @@ it('a próbaidő alatti váltásra a preview és a /change ugyanazt mondja, ha a
         $this->planner->preview($trial->id, $this->business)->lines
     );
 
-    $this->subscriptions->changeNow($trial->id, $this->business, 'váltás a próbaidő alatt');
+    $this->subscriptions->changeNow($trial->id, $this->business, ChangeReason::CustomerRequest);
 
     expect($previewed)->toBe([])
         ->and(array_map(
@@ -1199,7 +1200,7 @@ it('a megadott darabszám a kontraktuson át is szorozza az arányosítást', fu
         $this->planner->preview($subscription->id, $this->business, 5)->lines
     );
 
-    $this->subscriptions->changeNow($subscription->id, $this->business, 'bővítés', 5);
+    $this->subscriptions->changeNow($subscription->id, $this->business, ChangeReason::Upgrade, 5);
 
     $recorded = array_map(
         fn ($line) => $line->amount->amountMinor,
@@ -1272,7 +1273,7 @@ it('használatalapú árra nem arányosít — sem a preview, sem a váltás, se
     // A FÉLIDEI váltás az, ami arányosítást kívánna — azt utasítjuk el.
     expect(fn () => $this->planner->preview($this->subscription->id, $usage->id))
         ->toThrow(NotProratableByDay::class)
-        ->and(fn () => $this->subscriptions->changeNow($this->subscription->id, $usage->id, 'váltás'))
+        ->and(fn () => $this->subscriptions->changeNow($this->subscription->id, $usage->id, ChangeReason::CustomerRequest))
         ->toThrow(NotProratableByDay::class);
 
     // És az elutasított váltás tényleg nem történt meg: se plan, se fázis,
@@ -1324,7 +1325,7 @@ it('a periódushatár pillanatában a preview és a váltás ugyanúgy dönt', f
 
     expect(fn () => $this->planner->preview($this->subscription->id, $this->business))
         ->toThrow(PeriodNotCurrent::class)
-        ->and(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->business, 'váltás'))
+        ->and(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->business, ChangeReason::CustomerRequest))
         ->toThrow(PeriodNotCurrent::class);
 });
 
@@ -1339,7 +1340,7 @@ it('a jóváírás a RÉGI darabszámot hordozza, a terhelés az újat', functio
     $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
 
     Carbon::setTestNow(Carbon::parse('2026-03-16T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($subscription->id, $this->business, 'bővítés', 5);
+    $this->subscriptions->changeNow($subscription->id, $this->business, ChangeReason::Upgrade, 5);
 
     $lines = $this->planner->forRecordedChange($subscription->id)->lines;
 
@@ -1412,7 +1413,7 @@ it('használatalapú csomagRÓL sem arányosít, és a váltás nem történik m
 
     expect(fn () => $this->planner->preview($subscription->id, $this->business))
         ->toThrow(NotProratableByDay::class)
-        ->and(fn () => $this->subscriptions->changeNow($subscription->id, $this->business, 'flatre'))
+        ->and(fn () => $this->subscriptions->changeNow($subscription->id, $this->business, ChangeReason::CustomerRequest))
         ->toThrow(NotProratableByDay::class);
 
     // Semmi nem történt meg.
@@ -1452,7 +1453,7 @@ it('az elutasított váltás nem zárja le a próbaidőt — a mennyiség és az
 
     $events = DB::table('subscription_events')->where('subscription_id', $trial->id)->count();
 
-    expect(fn () => $this->subscriptions->changeNow($trial->id, $this->business, 'nulla férőhely', 0))
+    expect(fn () => $this->subscriptions->changeNow($trial->id, $this->business, ChangeReason::QuantityChange, 0))
         ->toThrow(InvalidArgumentException::class);
 
     expect(DB::table('subscriptions')->where('id', $trial->id)->value('state'))
@@ -1497,7 +1498,7 @@ it('próbaidő alatt is ugyanaz a válasz: a preview nem ingyenez, ahol a vált�
     // Ugyanaz a kivétel mindkét végponton, egy állításban.
     expect(fn () => $this->planner->preview($trial->id, $to))
         ->toThrow(NotProratableByDay::class)
-        ->and(fn () => $this->subscriptions->changeNow($trial->id, $to, 'váltás'))
+        ->and(fn () => $this->subscriptions->changeNow($trial->id, $to, ChangeReason::CustomerRequest))
         ->toThrow(NotProratableByDay::class);
 })->with([
     'használatalapúRÓL' => [true],
@@ -1536,7 +1537,7 @@ it('a próbaidőn belüli váltás nem arányosít, akkor sem, ha a fizetés kor
 
     // Váltás az ötödik napon, még a próbaidőn belül.
     Carbon::setTestNow(Carbon::parse('2026-03-06T00:00:00', 'Europe/Budapest'));
-    $this->subscriptions->changeNow($trial->id, $this->business, 'váltás a próbaidő alatt');
+    $this->subscriptions->changeNow($trial->id, $this->business, ChangeReason::CustomerRequest);
 
     $phase = DB::table('subscription_phases')
         ->where('subscription_id', $trial->id)
@@ -1618,7 +1619,7 @@ it('használatalapú áron álló előfizetés a saját verziójára ugyanazt a 
     }
 
     try {
-        $this->subscriptions->changeNow($subscription->id, $metered->id, 'ugyanaz');
+        $this->subscriptions->changeNow($subscription->id, $metered->id, ChangeReason::CustomerRequest);
     } catch (Throwable $e) {
         $changeError = $e::class;
     }
@@ -1650,7 +1651,7 @@ it('a döntés és az írás közé érkező lemondásra a saját váltás sem n
         ]);
     });
 
-    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->business, 'váltás'))
+    expect(fn () => $this->subscriptions->changeNow($this->subscription->id, $this->business, ChangeReason::CustomerRequest))
         ->toThrow(ConcurrentStateChange::class);
 
     expect(DB::table('subscription_phases')

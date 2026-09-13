@@ -708,3 +708,64 @@ it('a ciklus közepén, fél éve szünetelő előfizetés visszatéréskor fris
         ->and($resumed->currentPeriodEnd->toIso8601String())
         ->toBe(Carbon::parse('2026-10-01T09:00:00Z')->toIso8601String());
 });
+
+it('a kódolt indoklás minden írónál azt mondja, ami történt', function () {
+    // Öt helyen íródik `reason_code`, és eddig egyetlenegy volt mérve. A
+    // többi négy mutációja — a létrehozás `migration`-nek, az átmenet
+    // `correction`-nek, a periódusvégi lemondás `system`-nek — túlélte a
+    // teljes készletet. Egy append-only táblában a hamis kód örökre hamis.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T09:00:00Z'));
+
+    $subscription = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+
+    expect(DB::table('subscription_events')->where('subscription_id', $subscription->id)->value('reason_code'))
+        ->toBe('system');
+
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    $activated = DB::table('subscription_events')
+        ->where('subscription_id', $subscription->id)
+        ->where('to_state', 'active')
+        ->first();
+
+    // A rendszer mozdította: a hívó egy saját literált adott, nem egy ember
+    // szavait.
+    expect($activated->reason_code)->toBe('system')
+        ->and($activated->note)->toBeNull();
+
+    // A vevő kérte — és a szavai a megjegyzésbe mennek, nem a megőrzés
+    // nélküli oszlopba.
+    $this->subscriptions->cancel($subscription->id, immediately: false, reason: 'Kovács Anna telefonon kérte');
+
+    $cancelled = DB::table('subscription_events')
+        ->where('subscription_id', $subscription->id)
+        ->orderByDesc('sequence')
+        ->first();
+
+    expect($cancelled->reason_code)->toBe('customer_request')
+        ->and($cancelled->note)->toBe('Kovács Anna telefonon kérte')
+        ->and($cancelled->reason)->not->toContain('Kovács Anna');
+
+    // És az azonnali lemondás ugyanígy — ez az az ág, ami eddig kimaradt.
+    $other = $this->subscriptions->create($this->customerId, $this->versionId, 'HUF');
+    $this->subscriptions->transition($other->id, SubscriptionState::Active, 'fizetve');
+    $this->subscriptions->cancel($other->id, immediately: true, reason: 'Nagy Béla levélben mondta fel');
+
+    $immediate = DB::table('subscription_events')
+        ->where('subscription_id', $other->id)
+        ->orderByDesc('sequence')
+        ->first();
+
+    expect($immediate->reason_code)->toBe('customer_request')
+        ->and($immediate->note)->toBe('Nagy Béla levélben mondta fel')
+        ->and($immediate->reason)->not->toContain('Nagy Béla');
+
+    // Sem az outboxra, sem az auditba.
+    foreach (DB::table('outbox_events')->pluck('payload') as $payload) {
+        expect((string) $payload)->not->toContain('Nagy Béla')->not->toContain('Kovács Anna');
+    }
+
+    foreach (DB::table('audit_logs')->pluck('changes') as $changes) {
+        expect((string) $changes)->not->toContain('Nagy Béla')->not->toContain('Kovács Anna');
+    }
+});

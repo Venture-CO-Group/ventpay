@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 **kész** → M1 indul (Track A)
-**Aktuális packet:** M1.4 — Számlázási futás (`feat/m1-billing-run`)
+**Aktuális packet:** M1.5 — Tulajdonosi döntések (`feat/m1-owner-decisions`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,84 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M1.5 packet állapota — tulajdonosi döntések (2026-09-13)
+
+Ág: `feat/m1-owner-decisions`
+
+Négy kérdés eldőlt. Kettő azonnali kódmunkát jelentett, egy megerősítette a mai
+viselkedést, egy pedig külön packetet nyitott.
+
+- [x] **Sztornózott periódus újraszámlázható.** A `(subscription_id, period_start)`
+      egyediség részleges indexszé vált: `where status <> 'void'`. Egy hibás bizonylat
+      sztornója után a javított kiállítható ugyanarra a hónapra — enélkül az a hónap
+      **véglegesen** számlázhatatlan maradt volna, és ez az a fele a döntésnek, amit
+      később nem lehet pótolni
+- [x] a futás `documentExists()` őre a nem sztornózott bizonylatot nézi
+- [x] **a javított bizonylat összeállítása szándékos emberi művelet** (M5 admin), nem a
+      futásé: a futás mindig csak azt a periódust nézi, amiben az előfizetés éppen van,
+      tehát egy visszaléptetett frontiernek nem volna fogyasztója
+- [x] **Az indoklás kódolt enum + megjegyzés.** A `/v1` `reason` mezője zárt listát vesz
+      fel (`ChangeReason`), és mellé opcionális `note` jön. A megjegyzésnek saját megőrzési
+      szabálya van (`retention.change_note_days`, 2 év), és a metszés **kiüríti, az
+      eseményt meghagyva** — a kódolt indoklás az auditnyom, a megjegyzés az, amiről egy
+      törlési kérés szól
+- [x] az auditsor a **kódot** viszi, sosem a megjegyzést: az auditnaplónak nincs törlési
+      útja, a megjegyzésnek van
+- [x] **A fordulónap a próbaidő végére kerül** — a mai kódviselkedés megerősítve, változás
+      nincs (HUMAN-QUEUE #16 lezárva)
+- [ ] **Szüneteltetés: a periódus órája megáll** — külön packet (M1.6). Amíg nincs kész, a
+      kód a régi szabályt követi (a fordulónapi állapot dönt), tehát a szüneteltetés
+      élesítése előtt meg kell lennie
+
+### Első biztonsági kör (1 blokkoló + 8 SHOULD)
+
+- [x] **a `system` benne maradt a publikus zárt listában.** A hívó a saját váltását „a
+      rendszer csinálta"-ként írhatta volna egy olyan táblába, aminek nincs UPDATE joga —
+      vagyis örökre hamisat, épp abban a rekordban, ami azért van, hogy megmondja, mi
+      történt. És a `/v1` befagy: egy enum-értéket utólag kivenni breaking change. A
+      tulajdonos hat értéket hagyott jóvá, a kód hetet fogadott el
+- [x] **a megjegyzés két úton is kiszökhetett, és egyik mutációra sem mozdult teszt:** az
+      outbox payloadjába (ami külső fogyasztóknak megy ki), és a
+      `subscription_events.reason` oszlopba fűzve (aminek nincs megőrzési szabálya). A
+      `note` szétválasztása csak akkor ér valamit, ha a szöveg ott marad, ahol a megőrzés
+      eléri
+- [x] a megőrzésnek **mindkét fele** kimondva: a friss megjegyzés túléli a metszést, a
+      lejárt eltűnik. Eddig csak az utóbbit mértem, tehát „minden megjegyzés azonnali
+      törlése" ugyanúgy zöld lett volna
+- [x] **a `recordEvent()` kódolt indoklása kötelező paraméter lett.** `system`-re
+      alapértelmezve minden vevő által kezdeményezett lemondás „rendszer"-ként rögzült —
+      ugyanaz az alakzat, amiért a `quantity = 1` kilenc licencet mondott le
+- [x] a futás `documentExists()` őrének kommentje kimondja, hogy **M5-re előretartott
+      védekezés**, és a mai viselkedés (a futás nem pótolja a sztornózott hónapot) külön
+      teszttel rögzítve
+- [x] a metszés kimenete két külön számot ad: a törölt sor eltűnik, a kiürített megjegyzés
+      eseménye áll
+- [x] a két migráció docblockja kimondja, hogy a `down()` **adattal nem mindig
+      visszafordítható**, és hogy a backfill+constraint egy migrációban precedensnek rossz
+
+### Második biztonsági kör — **blokkoló nincs**
+
+- [x] **az S5 javítása a `cancel()` felén nem történt meg**, és a commit üzenetem az
+      ellenkezőjét állította: az azonnali lemondás a hívó szavait változatlanul a
+      megőrzés nélküli `reason` oszlopba írta, `system` kóddal — épp az a hamis
+      attribúció, amit a blokkoló tiltott. Most mindkét ág a `note`-ba teszi
+- [x] **a `reason_code` öt írójából egy volt mérve.** A létrehozás `migration`-nek, az
+      átmenet `correction`-nek, a periódusvégi lemondás `system`-nek átírva mind túlélte
+      a teljes készletet. Mind az öt állítva
+- [x] **a zárt lista három kézzel karbantartott példányban él** — a PHP enum, az OpenAPI
+      séma és egy DB-kényszer —, és semmi nem kötötte össze őket. A szétcsúszásuk nem
+      szintaktikai hiba, hanem 500-as válasz: a validáció átengedi, a CHECK elutasítja.
+      Szerződéses teszt köti össze a hármat
+- [x] a periódusvégi lemondás és a visszavonás szabad szövege sem megy ki az outboxra
+- [x] a metszés `$description`-je és docblockja a megjegyzés-ürítést is elmondja
+- [x] a migráció kimondja, hogy **egy garancia házat költözött**: a részleges egyediséggel
+      a dupla számlázás elleni utolsó védvonal a `billed_through` lett, ami PHP-ből íródik
+      — a DB-be az M5 exclusion constraintje hozza vissza
+
+**Átvitt tételek:** a `void()` indoklása még szabad szöveg (M5), a megjegyzésekre nincs
+kérésre-törlési út (HUMAN-QUEUE #15 nevesíti), és a pótbizonylat szerkezeti kényszere
+(exclusion constraint a periódus-tartományra) az M5-tel egy packetben.
 
 ## M1.4 packet állapota
 

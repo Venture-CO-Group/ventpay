@@ -250,7 +250,7 @@ it('a rossz alakú azonosító a /change végponton is 404', function () {
         'Idempotency-Key' => (string) Str::uuid(),
     ])->postJson('/v1/subscriptions/../../etc/passwd/change', [
         'plan_version_id' => $this->business,
-        'reason' => 'próba',
+        'reason' => 'customer_request',
     ]);
 
     expect($response->status())->toBeIn([404, 405]);
@@ -302,7 +302,8 @@ it('mennyiség nélkül a preview és a /change ugyanazt a négy számot adja �
     $changed = test()->withHeaders($headers())
         ->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
             'plan_version_id' => $this->business,
-            'reason' => 'váltás mennyiség megadása nélkül',
+            'reason' => 'upgrade',
+            'note' => 'váltás mennyiség megadása nélkül',
         ]);
 
     $preview->assertOk();
@@ -353,7 +354,8 @@ it('a válasz a rögzítés periódusáról felel, akkor is, ha közben gördül
         'Idempotency-Key' => (string) Str::uuid(),
     ])->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
         'plan_version_id' => $this->business,
-        'reason' => 'félidei váltás, közben gördül a periódus',
+        'reason' => 'upgrade',
+        'note' => 'félidei váltás, közben gördül a periódus',
     ]);
 
     $response->assertOk();
@@ -388,7 +390,7 @@ it('a tiszta darabszám-váltást a preview sem árazza be, ha a /change elutas�
         ->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
             'plan_version_id' => $this->pro,
             'quantity' => 20,
-            'reason' => 'férőhely-bővítés',
+            'reason' => 'quantity_change',
         ]);
 
     // Ugyanaz a válasz mindkét végponton, nem ár az egyiken és elutasítás a
@@ -423,7 +425,8 @@ it('kétszeri periódusgördülés mellett is 200-at ad a rögzített váltásra
         'Idempotency-Key' => (string) Str::uuid(),
     ])->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
         'plan_version_id' => $this->business,
-        'reason' => 'váltás két periódusgördülés közben',
+        'reason' => 'upgrade',
+        'note' => 'váltás két periódusgördülés közben',
     ]);
 
     // A váltás megtörtént, tehát a válasz nem lehet elutasítás.
@@ -431,4 +434,111 @@ it('kétszeri periódusgördülés mellett is 200-at ad a rögzített váltásra
         ->assertJsonPath('data.plan_version_id', $this->business);
 
     expect($rolls)->toBe(2);
+});
+
+it('az indoklás zárt listából jön, a szabad szöveg külön mezőbe', function () {
+    // Tulajdonosi döntés (2026-09-13). A `reason` az előfizetés
+    // eseménytörténetébe kerül, ami append-only és évekig őrzött — a szabad
+    // szöveg ott nyitott csatorna a személyes adatnak, törlési út nélkül. A
+    // `/v1` befagy, tehát ezt most kellett eldönteni.
+    $headers = fn (): array => [
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ];
+
+    // Szabad szöveg a `reason`-ben: elutasítva.
+    test()->withHeaders($headers())
+        ->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
+            'plan_version_id' => $this->business,
+            'reason' => 'Kovács Anna telefonon kérte',
+        ])
+        ->assertStatus(422);
+
+    expect(DB::table('billing_documents')->count())->toBe(0);
+
+    // Kódolt indoklás + megjegyzés: rendben.
+    test()->withHeaders($headers())
+        ->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
+            'plan_version_id' => $this->business,
+            'reason' => 'upgrade',
+            'note' => 'telefonos egyeztetés után',
+        ])
+        ->assertOk();
+
+    app(TenantContext::class)->bind($this->alpha->id);
+
+    $event = DB::table('subscription_events')
+        ->where('subscription_id', $this->subscription->id)
+        ->orderByDesc('sequence')
+        ->first();
+
+    expect($event->reason_code)->toBe('upgrade')
+        ->and($event->note)->toBe('telefonos egyeztetés után');
+
+    // És az auditsor a KÓDOT viszi, nem a megjegyzést: annak nincs törlési
+    // útja, a megjegyzésnek van.
+    $audit = DB::table('audit_logs')
+        ->where('action', 'subscription.changed_now')
+        ->where('resource_id', $this->subscription->id)
+        ->first();
+
+    expect($audit->changes)->toContain('upgrade')
+        ->and($audit->changes)->not->toContain('telefonos egyeztetés');
+});
+
+it('a hívó nem mondhatja a saját váltására, hogy a rendszer csinálta', function () {
+    // A `system` a rendszer saját műveleteié: az ütemezés esedékessé válása, a
+    // próbaidő vége. Ha a kliens is választhatná, hamis attribúciót írna egy
+    // olyan táblába, aminek nincs UPDATE joga — vagyis örökre hamisat, épp
+    // abban a rekordban, ami azért van, hogy megmondja, mi történt. És a
+    // `/v1` befagy: egy enum-értéket utólag kivenni breaking change.
+    $response = test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
+        'plan_version_id' => $this->business,
+        'reason' => 'system',
+    ]);
+
+    $response->assertStatus(422);
+
+    app(TenantContext::class)->bind($this->alpha->id);
+
+    expect(DB::table('billing_documents')->count())->toBe(0)
+        ->and(DB::table('subscription_events')->where('reason_code', 'system')
+            ->where('reason', 'like', 'plan changed%')->count())->toBe(0);
+});
+
+it('a megjegyzés nem szökik meg az outboxra és nem másolódik a megőrzés nélküli oszlopba', function () {
+    // A zárat két mutáció is kinyitotta úgy, hogy egyetlen teszt sem mozdult:
+    // a megjegyzést az outbox payloadjába írva (ami külső fogyasztóknak megy
+    // ki), és a `subscription_events.reason` oszlopba fűzve (aminek NINCS
+    // megőrzési szabálya). A `note` szétválasztása csak akkor ér valamit, ha
+    // a szöveg tényleg ott marad, ahol a megőrzés eléri.
+    test()->withHeaders([
+        'Authorization' => 'Bearer '.subscription_token($this->alpha->id),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson("/v1/subscriptions/{$this->subscription->id}/change", [
+        'plan_version_id' => $this->business,
+        'reason' => 'upgrade',
+        'note' => 'Kovács Anna telefonon kérte',
+    ])->assertOk();
+
+    app(TenantContext::class)->bind($this->alpha->id);
+
+    foreach (DB::table('outbox_events')->pluck('payload') as $payload) {
+        expect((string) $payload)->not->toContain('Kovács Anna');
+    }
+
+    foreach (DB::table('audit_logs')->pluck('changes') as $changes) {
+        expect((string) $changes)->not->toContain('Kovács Anna');
+    }
+
+    foreach (DB::table('subscription_events')->pluck('reason') as $reason) {
+        expect((string) $reason)->not->toContain('Kovács Anna');
+    }
+
+    // És pontosan egy helyen van meg — ott, ahol a megőrzés kiüríti.
+    expect(DB::table('subscription_events')->where('note', 'Kovács Anna telefonon kérte')->count())
+        ->toBe(1);
 });
