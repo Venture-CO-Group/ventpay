@@ -627,7 +627,13 @@ final class DatabaseSubscriptions implements Subscriptions
                 // width at all, which the ordering constraint answers with a
                 // raw 500.
                 $write->where('current_period_end', $row->current_period_end)
-                    ->where('anchor_at', $row->anchor_at);
+                    ->where('anchor_at', $row->anchor_at)
+                    // And the start, which a re-anchor carries into
+                    // `previous_period_start` from an unlocked read. Nobody
+                    // moves the start without the end today, so the line above
+                    // covers it — but that is unwritten, and advancePeriod()
+                    // restates it for exactly the same reason.
+                    ->where('current_period_start', $row->current_period_start);
 
                 if ($from !== SubscriptionState::Paused) {
                     // A cancellation at period end changes no state, so
@@ -840,6 +846,11 @@ final class DatabaseSubscriptions implements Subscriptions
                     // a customer-facing figure against the closed window, so
                     // "which window did we call closed" has to be answerable
                     // six months later without replaying the event table.
+                    //
+                    // `period_start` / `period_end` are the window that
+                    // *opens*, and keep those names because consumers already
+                    // read them; the closed one is named for the column it is
+                    // written to.
                     'previous_period_start' => Carbon::parse((string) $row->current_period_start)
                         ->toIso8601String(),
                     'period_start' => $next->start->toIso8601String(),
