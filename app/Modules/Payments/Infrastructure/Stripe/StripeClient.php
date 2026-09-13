@@ -28,6 +28,17 @@ final class StripeClient
 {
     private const BASE = 'https://api.stripe.com/v1/';
 
+    /**
+     * Our own code for "the provider did not tell us what happened".
+     *
+     * Distinct from every provider code on purpose: a 429 that arrives as
+     * Stripe's JSON is Stripe refusing the request — nothing was charged. A
+     * 429 that arrives as an edge's HTML is a request whose outcome we never
+     * learned, and the charge may well have gone through. The two look alike
+     * from the status line and are opposite in what they cost.
+     */
+    public const UNREADABLE = 'unreadable_response';
+
     public function __construct(
         private readonly HttpFactory $http,
         private readonly TenantContext $tenants,
@@ -87,7 +98,10 @@ final class StripeClient
             'type' => $response->clientError() && ! in_array($response->status(), [408, 429], true)
                 ? 'invalid_request_error'
                 : 'api_error',
-            'code' => 'unreadable_response',
+            // The one code this adapter invents, and it means exactly one
+            // thing: we could not read the answer. Everything else in the
+            // error table is the provider's own word for something it decided.
+            'code' => self::UNREADABLE,
         ]];
     }
 

@@ -23,10 +23,18 @@ final class PaymentStateMachine
         'requires_payment_method' => [
             PaymentState::RequiresConfirmation,
             PaymentState::Processing,
+            // A second card, offered after the first was refused. It settles
+            // in one call when the provider confirms synchronously, and is
+            // challenged when the issuer wants the customer — the same two
+            // answers any first attempt gets, which is what "the intent is
+            // still alive" means.
+            PaymentState::Succeeded,
+            PaymentState::RequiresAction,
             PaymentState::Canceled,
             // Straight to failed: a first attempt refused before confirmation
             // (an unusable card) never reaches processing.
             PaymentState::Failed,
+            PaymentState::Unknown,
         ],
         'requires_confirmation' => [
             PaymentState::RequiresAction,
@@ -43,9 +51,11 @@ final class PaymentStateMachine
             PaymentState::Succeeded,
             PaymentState::Canceled,
             PaymentState::Failed,
+            PaymentState::Unknown,
         ],
         'requires_action' => [
             PaymentState::Processing,
+            PaymentState::Unknown,
             PaymentState::Succeeded,
             PaymentState::Canceled,
             PaymentState::Failed,
@@ -60,6 +70,17 @@ final class PaymentStateMachine
             // The issuer asked for the customer after all, which happens on a
             // MIT the bank decides to challenge.
             PaymentState::RequiresAction,
+            PaymentState::Unknown,
+        ],
+        // Every way out of not knowing, and they all come from asking the
+        // provider rather than from anything happening here.
+        'unknown' => [
+            PaymentState::Succeeded,
+            PaymentState::Failed,
+            PaymentState::Canceled,
+            PaymentState::Processing,
+            PaymentState::RequiresAction,
+            PaymentState::RequiresPaymentMethod,
         ],
         // Final. Dunning opens a new payment rather than reviving one, so the
         // record of what was tried stays legible.

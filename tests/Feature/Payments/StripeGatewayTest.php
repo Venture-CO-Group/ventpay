@@ -313,11 +313,11 @@ it('kapcsolóval viszont a Stripe adaptert adja', function () {
     expect(app(GatewayFactory::class)->make('stripe'))->toBeInstanceOf(StripeGateway::class);
 });
 
-it('a nem JSON 502 átmeneti hiba, nem kivétel', function () {
-    // A dunning `GatewayFailure`-t olvas; kivételt nem tud olvasni. Egy edge
-    // 502 vagy megszakadt kapcsolat nem JSON, tehát az `api_error` ág nem fut
-    // le rá — és „nincs id a válaszban" kivétel lett belőle: örökös
-    // job-újrapróbálás vagy elveszett megújítás.
+it('az olvashatatlan 502 kimenetele ISMERETLEN, nem bukott', function () {
+    // A dunning `GatewayFailure`-t olvas; kivételt nem tud olvasni — ezért nem
+    // kivétel. De `failed` sem: egy edge 502 után a terhelés simán lemehetett
+    // a szolgáltatónál, és bukottnak olvasva a bizonylat újra szabaddá válik.
+    // A vevő ekkor kétszer fizet ugyanazért a számláért.
     Http::fake(['api.stripe.com/*' => Http::response('<html>502 Bad Gateway</html>', 502)]);
 
     $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
@@ -326,8 +326,25 @@ it('a nem JSON 502 átmeneti hiba, nem kivétel', function () {
         idempotencyKey: 'op-502',
     ));
 
+    expect($result->status)->toBe(PaymentIntentStatus::Unknown)
+        ->and($result->status->isKnown())->toBeFalse()
+        ->and($result->status->isFinal())->toBeFalse()
+        ->and($result->failureCode)->toBe(GatewayFailure::TemporarilyUnavailable->value);
+});
+
+it('a Stripe SAJÁT 429-e viszont bukott kérés — az nem ment át', function () {
+    // A különbség nem a státuszkódban van, hanem abban, hogy megértettük-e a
+    // választ. Ha a Stripe a saját JSON-jával utasít el, semmit nem terhelt.
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_fixture('rate_limited'), 429)]);
+
+    $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-429-json',
+    ));
+
     expect($result->status)->toBe(PaymentIntentStatus::Failed)
-        ->and($result->failureCode)->toBe(GatewayFailure::TemporarilyUnavailable->value)
+        ->and($result->status->isKnown())->toBeTrue()
         ->and(GatewayFailure::from((string) $result->failureCode)->isRetryable())->toBeTrue();
 });
 

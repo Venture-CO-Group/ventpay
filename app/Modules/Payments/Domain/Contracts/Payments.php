@@ -69,6 +69,29 @@ interface Payments
     public function chargeOffSession(string $billingDocumentId, string $paymentMethodId): PaymentRef;
 
     /**
+     * Tries a live payment again with a different stored method.
+     *
+     * The state machine says a refused card leaves the payment at
+     * `requires_payment_method` — alive, and worth another card. Without this
+     * there is no way to offer one: the payment holds the document, the
+     * refused method is pinned to it, and the invoice can never be collected.
+     *
+     * Refused for a payment that has settled or ended. Those are answered with
+     * a refund or a new payment, not by trying again.
+     */
+    public function retryWith(string $paymentId, string $paymentMethodId): PaymentRef;
+
+    /**
+     * Abandons a live payment, freeing the document.
+     *
+     * The honest way out of a payment nobody will complete — the customer gave
+     * up at the 3DS screen, or support decided to bill differently. Refused
+     * once money has settled, and refused while the outcome is unknown: a
+     * payment that may have gone through must not release the document.
+     */
+    public function cancel(string $paymentId, string $reason): PaymentRef;
+
+    /**
      * Gives money back, up to what was taken and no further.
      */
     public function refund(string $paymentId, Money $amount, string $reasonCode): RefundRef;

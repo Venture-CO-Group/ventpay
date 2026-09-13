@@ -9,6 +9,7 @@ use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Payment\ForbiddenPaymentTransition;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -205,22 +206,132 @@ it('a leválasztott kártyát nem lehet újra megterhelni', function () {
     expect(DB::table('payments')->count())->toBe(0);
 });
 
-it('a bukott fizetés után a dunning ÚJ fizetést nyithat ugyanarra a bizonylatra', function () {
-    // A bukott nem éled újra — így a próbálkozások története olvasható marad,
-    // és pont ez az, amiből a dunning dönt.
-    $this->payments->acceptMandate($this->method->id, 'v1', 'Hozzájárulok.', 'HU');
-
+it('az elutasított kártya után a vevő ADHAT másikat — és azzal fizet', function () {
+    // A korábbi neve az ellenkezőjét mondta annak, amit mért. Az állapotgép
+    // szerint az elutasított kártya `requires_payment_method`-ba esik, „a
+    // szándék él, a vevő adhat másikat" — ehhez viszont kellett egy kódút.
+    // Nélküle a fizetés a leválasztott kártyára volt szögezve, és a bizonylat
+    // SEMELYIK kártyával nem volt beszedhető.
     Http::fake(['api.stripe.com/*' => Http::sequence()
         ->push(stripe_body('payment_intent_card_declined'), 402)
         ->push(stripe_body('payment_intent_succeeded'), 200),
     ]);
 
-    $first = $this->payments->chargeOffSession($this->documentId, $this->method->id);
+    $first = $this->payments->payDocument($this->documentId, $this->method->id);
 
     expect($first->state)->toBe(PaymentState::RequiresPaymentMethod);
 
-    // A `requires_payment_method` élő állapot: a MEGLÉVŐ fizetést adja vissza.
-    $again = $this->payments->chargeOffSession($this->documentId, $this->method->id);
+    $other = $this->payments->storePaymentMethod($this->customer, 'pm_masik', 'mastercard', '5555');
+    $retried = $this->payments->retryWith($first->id, $other->id);
 
-    expect($again->id)->toBe($first->id);
+    expect($retried->id)->toBe($first->id)
+        ->and($retried->state)->toBe(PaymentState::Succeeded)
+        ->and($retried->paymentMethodId)->toBe($other->id);
+
+    // Egy fizetés, KÉT kísérlet — és ez a történet az, amiből a dunning dönt.
+    expect(DB::table('payments')->count())->toBe(1)
+        ->and(DB::table('payment_attempts')->where('payment_id', $first->id)->count())->toBe(2);
+
+    expect(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('paid');
+});
+
+it('a bizonytalan kimenetelű fizetést nem lehet másik kártyával újrapróbálni', function () {
+    // Ez volna a kétszeres terhelés kényelmes útja: „nem tudom, mi lett,
+    // próbáljuk másik kártyával".
+    Http::fake(['api.stripe.com/*' => Http::response('<html>502</html>', 502)]);
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect($payment->state)->toBe(PaymentState::Unknown);
+
+    $other = $this->payments->storePaymentMethod($this->customer, 'pm_masik', 'mastercard', '5555');
+
+    expect(fn () => $this->payments->retryWith($payment->id, $other->id))
+        ->toThrow(ForbiddenPaymentTransition::class);
+
+    // És lemondani sem lehet: a bizonylat felszabadítása a második terhelés.
+    expect(fn () => $this->payments->cancel($payment->id, 'feladom'))
+        ->toThrow(ForbiddenPaymentTransition::class);
+
+    Http::assertSentCount(1);
+});
+
+it('a feladott fizetés lemondható, és a bizonylat újra beszedhető', function () {
+    // A vevő otthagyta a 3DS képernyőt. A lemondás a tisztességes kiút: a
+    // bizonylat szabad, a próbálkozás története megmarad.
+    Http::fake(['api.stripe.com/*' => Http::sequence()
+        ->push(stripe_body('payment_intent_requires_action'), 200)
+        ->push(stripe_body('payment_intent_succeeded'), 200),
+    ]);
+
+    $abandoned = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect($abandoned->state)->toBe(PaymentState::RequiresAction);
+
+    $canceled = $this->payments->cancel($abandoned->id, 'a vevő otthagyta a megerősítést');
+
+    expect($canceled->state)->toBe(PaymentState::Canceled);
+
+    // Most már nyitható új fizetés ugyanarra a bizonylatra.
+    $fresh = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect($fresh->id)->not->toBe($abandoned->id)
+        ->and($fresh->state)->toBe(PaymentState::Succeeded)
+        ->and(DB::table('payments')->count())->toBe(2);
+});
+
+it('a rendezett fizetést nem lehet lemondani vagy újrapróbálni', function () {
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_body('payment_intent_succeeded'))]);
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $other = $this->payments->storePaymentMethod($this->customer, 'pm_masik', 'mastercard', '5555');
+
+    expect(fn () => $this->payments->cancel($payment->id, 'meggondoltam'))
+        ->toThrow(ForbiddenPaymentTransition::class)
+        ->and(fn () => $this->payments->retryWith($payment->id, $other->id))
+        ->toThrow(ForbiddenPaymentTransition::class);
+});
+
+it('másik ügyfél kártyájával nem lehet újrapróbálni', function () {
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_body('payment_intent_card_declined'), 402)]);
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    $stranger = app(Customers::class)->create('Idegen Kft.')->id;
+    $theirCard = $this->payments->storePaymentMethod($stranger, 'pm_idegen', 'visa', '1111');
+
+    expect(fn () => $this->payments->retryWith($payment->id, $theirCard->id))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a leválasztás akkor is megtörténik nálunk, ha a szolgáltató nem válaszol', function () {
+    // Fail-closed. A szolgáltatót előbb hívva egy rossz perce a kártyát itt
+    // hagyná a fájlban — és ami megakadályozza az újraterhelést, az EZ a sor,
+    // nem az övék.
+    $this->payments->acceptMandate($this->method->id, 'v1', 'Hozzájárulok.', 'HU');
+
+    Http::fake(['api.stripe.com/*' => Http::sequence()
+        ->push([
+            'error' => [
+                'type' => 'card_error', 'code' => 'card_declined', 'decline_code' => 'stolen_card',
+                'payment_intent' => ['id' => 'pi_probe', 'status' => 'requires_payment_method'],
+            ],
+        ], 402)
+        ->push(['error' => ['type' => 'api_error']], 500),
+    ]);
+
+    // A fizetés eredménye VISSZATÉR — nem kivétel: a művelet lezárult, a
+    // `payment.failed` esemény kiment, és egy 500 a hívónak azt üzenné, hogy
+    // semmi nem történt.
+    $payment = $this->payments->chargeOffSession($this->documentId, $this->method->id);
+
+    expect($payment->failureCode)->toBe(GatewayFailure::CardStolen->value);
+
+    // Nálunk leválasztva, a mandátum visszavonva.
+    expect(DB::table('payment_methods')->where('id', $this->method->id)->value('detached_at'))
+        ->not->toBeNull()
+        ->and(DB::table('mandates')->whereNull('revoked_at')->count())->toBe(0);
+
+    // És a szolgáltatói fele nyomot hagy, hogy újrapróbálható legyen.
+    expect(DB::table('outbox_events')->where('name', 'payment_method.detach_failed')->count())->toBe(1);
 });

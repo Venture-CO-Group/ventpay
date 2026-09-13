@@ -237,7 +237,7 @@ final class StripeGateway implements PaymentGateway
                 // leaves a *live* intent in requires_action, and calling it
                 // failed would throw away a payment the customer can still
                 // complete.
-                status: $this->statusAfterFailure($intent),
+                status: $this->statusAfterFailure($intent, $error),
                 amount: $requested,
                 failureCode: $failure->value,
             );
@@ -255,13 +255,31 @@ final class StripeGateway implements PaymentGateway
     /**
      * @param  array<string, mixed>  $intent
      */
-    private function statusAfterFailure(array $intent): PaymentIntentStatus
+    /**
+     * @param  array<string, mixed>  $intent
+     * @param  array<string, mixed>  $error
+     */
+    private function statusAfterFailure(array $intent, array $error): PaymentIntentStatus
     {
         $status = is_string($intent['status'] ?? null) ? $intent['status'] : null;
 
-        return $status === null
-            ? PaymentIntentStatus::Failed
-            : (PaymentIntentStatus::tryFrom($status) ?? PaymentIntentStatus::Failed);
+        if ($status !== null) {
+            return PaymentIntentStatus::tryFrom($status) ?? PaymentIntentStatus::Failed;
+        }
+
+        // No intent in the error body. Two situations look identical from the
+        // status line and are opposite in what they cost: the provider refused
+        // the request and charged nothing, or we never learned the outcome and
+        // the charge may have gone through.
+        //
+        // Only one code tells them apart, and it is ours: StripeClient marks a
+        // response it could not read. Calling that `failed` is the expensive
+        // mistake — the caller treats the document as unpaid, tries again, and
+        // the customer pays twice. Asking the provider is what resolves it
+        // (specifikáció 12.5).
+        return ($error['code'] ?? null) === StripeClient::UNREADABLE
+            ? PaymentIntentStatus::Unknown
+            : PaymentIntentStatus::Failed;
     }
 
     /**

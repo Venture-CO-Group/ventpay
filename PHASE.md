@@ -55,6 +55,26 @@
       nálunk van —, a lezárt vita pedig nem nyílik újra, mert egy újranyíló vita
       ÚJ vita, saját bizonyítékkal. Az elvesztett vita eseménye **kimondja** az
       entitlement-döntést (`revoke`), nem a fogyasztóra bízza, hogy kitalálja
+- [x] **„nem tudjuk" mint válasz**: egy olvashatatlan válasz (edge 502, timeout)
+      után a kimenetel ISMERETLEN, nem bukott. Bukottnak könyvelve a részleges
+      unique index felszabadítja a bizonylatot, a `payment.failed` esemény
+      ráadásul újrapróbálhatót mond — és a vevő kétszer fizet. A megkülönböztetés
+      nem a státuszkódon áll, hanem azon, hogy **megértettük-e a választ**
+- [x] a `requires_payment_method`-ból van kiút: `retryWith()` másik kártyával,
+      `cancel()` a feladott fizetésre. Enélkül a fizetés a leválasztott kártyára
+      volt szögezve, és a bizonylat SEMELYIK kártyával nem volt beszedhető
+- [x] a rendezés (fizetés + bizonylat + esemény) **egy tranzakcióban**, és a
+      félbeszakadt rendezés a következő hívásnál befejeződik. Enélkül: a pénz
+      nálunk, a bizonylat örökre nyitva, a dunning fizető vevőt zaklat
+- [x] a visszatérítés kulcsa a **belső műveletből** levezetve (`refund:{id}:{n}`),
+      a sor a hívás ELŐTT íródik, és a bukott visszatérítés **nem** ad
+      `payment.refunded` eseményt
+- [x] a leválasztás **fail-closed**: előbb nálunk, utána a szolgáltatónál — és a
+      szolgáltató hibája nem nyeli el a fizetés eredményét
+- [x] a már lezártan érkező vita is kimondja a következményét, a sorrenden kívüli
+      webhook pedig **elhal**, nem örökké piros job lesz
+- [x] `Outbox::recordOnce()` a Platformon: egy megtörtént esemény kétszer
+      kihirdetve kétszer könyvelt pénz
 - [ ] **nem ebben a packetben: a payments Horizon-sor.** A fázisterv kéri, de ma
       nincs mire kösse magát: a fizetési hívások szinkronok, job nincs. Egy
       használatlan sornév a configban pontosan az a „megírva, sehová bekötve"

@@ -23,6 +23,21 @@ enum PaymentState: string
     case Canceled = 'canceled';
 
     /**
+     * We asked, and we do not know what happened.
+     *
+     * A timeout or an unreadable response leaves the charge in doubt: it may
+     * have gone through. Recorded as its own state rather than as a failure,
+     * because a failure frees the document to be paid again — and the customer
+     * is then charged twice for one invoice.
+     *
+     * Counts as live, so nothing else touches the document. Resolved only by
+     * asking the provider what actually happened (specifikáció 12.5), which is
+     * M2.3's work; until then a human can see exactly which payments are in
+     * doubt by their state.
+     */
+    case Unknown = 'unknown';
+
+    /**
      * Nothing more will happen on its own.
      *
      * `failed` is terminal for the *attempt*, not for the document: dunning
@@ -34,7 +49,7 @@ enum PaymentState: string
         return match ($this) {
             self::Succeeded, self::Failed, self::Canceled => true,
             self::RequiresPaymentMethod, self::RequiresConfirmation,
-            self::RequiresAction, self::Processing => false,
+            self::RequiresAction, self::Processing, self::Unknown => false,
         };
     }
 
@@ -49,7 +64,9 @@ enum PaymentState: string
     {
         return match ($this) {
             self::RequiresPaymentMethod, self::RequiresConfirmation, self::RequiresAction => true,
-            self::Processing, self::Succeeded, self::Failed, self::Canceled => false,
+            // Nobody is asked to do anything about an unknown outcome: asking
+            // the customer to pay again is exactly the double charge.
+            self::Processing, self::Succeeded, self::Failed, self::Canceled, self::Unknown => false,
         };
     }
 

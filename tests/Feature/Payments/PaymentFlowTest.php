@@ -8,6 +8,7 @@ use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\Payment\DisputeState;
 use App\Modules\Payments\Domain\Payment\NoMandate;
 use App\Modules\Payments\Domain\Payment\PaymentNotSettled;
 use App\Modules\Payments\Domain\Payment\PaymentState;
@@ -20,6 +21,8 @@ use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
@@ -229,4 +232,136 @@ it('sztornózott bizonylatra sem', function () {
 
     expect(fn () => $this->payments->payDocument($second, $this->method->id))
         ->toThrow(InvalidArgumentException::class);
+});
+
+it('a visszatérítés kulcsa a BELSŐ műveletből jön, nem véletlenszám', function () {
+    // Specifikáció 12.4 és a 3. tiltás. Véletlen kulccsal ugyanaz a
+    // visszatérítés kétszer kérve két kulcsot küld, a szolgáltató nem
+    // deduplikál, és a pénz kétszer megy vissza.
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $huf = new Currency('HUF', 0);
+
+    $refund = $this->payments->refund($payment->id, Money::of(10_000, $huf), 'requested_by_customer');
+
+    /** @var object{idempotency_key: string, ordinal: int} $row */
+    $row = DB::table('refunds')->where('id', $refund->id)->first();
+
+    expect($row->idempotency_key)->toBe('refund:'.$payment->id.':1')
+        ->and((int) $row->ordinal)->toBe(1);
+
+    // A második visszatérítés a következő sorszámot kapja — levezethetően,
+    // nem véletlenül.
+    $second = $this->payments->refund($payment->id, Money::of(5_000, $huf), 'requested_by_customer');
+
+    expect(DB::table('refunds')->where('id', $second->id)->value('idempotency_key'))
+        ->toBe('refund:'.$payment->id.':2');
+});
+
+it('a bukott visszatérítés NEM ad payment.refunded eseményt', function () {
+    // A ledger ebből 31 000 Ft ellentételezést könyvelne olyan pénzre, ami
+    // soha nem ment vissza.
+    config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.payments.driver', 'stripe');
+    config()->set('ventpay.payments.stripe.secret', 'rk_'.'test_placeholder');
+
+    DB::table('gateway_accounts')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'provider' => 'stripe',
+        'external_account_id' => 'acct_probe', 'livemode' => false, 'credential_source' => 'env',
+        'display_name' => 'Alpha', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    Http::fake([
+        'api.stripe.com/v1/payment_intents' => Http::response([
+            'id' => 'pi_x', 'object' => 'payment_intent', 'status' => 'succeeded',
+            'amount' => 3_100_000, 'currency' => 'huf',
+        ]),
+        'api.stripe.com/v1/refunds' => Http::response([
+            'error' => ['type' => 'invalid_request_error', 'code' => 'charge_already_refunded'],
+        ], 400),
+    ]);
+
+    $method = $this->payments->storePaymentMethod($this->customer, 'pm_stripe', 'visa', '4242');
+    $payment = $this->payments->payDocument($this->documentId, $method->id);
+
+    $refund = $this->payments->refund($payment->id, Money::of(10_000, new Currency('HUF', 0)), 'duplicate');
+
+    expect($refund->state)->toBe(PaymentState::Failed)
+        // A leképzett kód, nem egy konstans: egy megfojtott és egy már
+        // visszatérített kérés között csak így lehet különbséget tenni.
+        ->and($refund->failureCode)->toBe('request_rejected');
+
+    expect(DB::table('outbox_events')->where('name', 'payment.refunded')->count())->toBe(0)
+        ->and(DB::table('outbox_events')->where('name', 'payment.refund_failed')->count())->toBe(1);
+});
+
+it('az elvesztett vita összegét nem lehet MÉG egyszer visszatéríteni', function () {
+    // A pénz már elment a kártyatársaságon át. Rátéríteni annyi, mint
+    // ugyanazt az összeget kétszer visszaadni.
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $huf = new Currency('HUF', 0);
+
+    $dispute = $this->payments->openDispute(
+        $payment->id, 'dp_probe',
+        DisputeState::NeedsResponse,
+        Money::of(31_000, $huf),
+    );
+
+    $this->payments->advanceDispute($dispute->id, DisputeState::Lost);
+
+    expect(fn () => $this->payments->refund($payment->id, Money::of(31_000, $huf), 'duplicate'))
+        ->toThrow(RefundTooLarge::class);
+
+    expect(DB::table('refunds')->count())->toBe(0);
+});
+
+it('a félbeszakadt rendezés a következő hívásnál befejeződik', function () {
+    // A legdrágább csendes állapot: a pénz nálunk, a bizonylat örökre nyitva,
+    // és a dunning olyan vevőt zaklat, aki fizetett. Enélkül nincs is kiút —
+    // minden későbbi hívás ugyanezt a sort adja vissza, anélkül hogy újra
+    // megpróbálná.
+    $interrupted = false;
+
+    DB::beforeExecuting(function (string $query) use (&$interrupted): void {
+        if ($interrupted || ! str_contains($query, 'update "billing_documents" set "status"')) {
+            return;
+        }
+
+        $interrupted = true;
+
+        throw new RuntimeException('a rendezés közben elszállt a kapcsolat');
+    });
+
+    expect(fn () => $this->payments->payDocument($this->documentId, $this->method->id))
+        ->toThrow(RuntimeException::class);
+
+    expect($interrupted)->toBeTrue();
+
+    // A fizetés rendezve, a bizonylat még nyitva: pontosan a megszakadt
+    // rendezés hagyta állapot.
+    $payment = DB::table('payments')->first();
+
+    expect($payment->state)->toBe('succeeded')
+        ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))
+        ->toBe('open');
+
+    // A következő hívás befejezi — és nem küld második terhelést.
+    $healed = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect($healed->id)->toBe((string) $payment->id)
+        ->and(DB::table('payment_attempts')->count())->toBe(1)
+        ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))
+        ->toBe('paid')
+        ->and(DB::table('outbox_events')->where('name', 'payment.succeeded')->count())->toBe(1);
+});
+
+it('a rendezés eseménye egyszer megy ki, akárhányszor fejezik be', function () {
+    // Ugyanaz a fizetés megerősítve a hívásból ÉS majd egy webhookból (M2.3):
+    // kétszer kihirdetve a ledger kétszer könyveli a pénzt.
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    $this->payments->payDocument($this->documentId, $this->method->id);
+    $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect(DB::table('outbox_events')->where('name', 'payment.succeeded')->count())->toBe(1)
+        ->and($payment->state->isSettled())->toBeTrue();
 });

@@ -15,6 +15,10 @@ function allowed_payment_transitions(): array
 {
     return [
         [PaymentState::RequiresPaymentMethod, PaymentState::RequiresConfirmation],
+        // Másik kártya az elutasított után: ugyanazt a két választ kaphatja,
+        // mint bármelyik első kísérlet — ez az, amit „a szándék él" jelent.
+        [PaymentState::RequiresPaymentMethod, PaymentState::Succeeded],
+        [PaymentState::RequiresPaymentMethod, PaymentState::RequiresAction],
         [PaymentState::RequiresPaymentMethod, PaymentState::Processing],
         [PaymentState::RequiresPaymentMethod, PaymentState::Canceled],
         [PaymentState::RequiresPaymentMethod, PaymentState::Failed],
@@ -37,6 +41,18 @@ function allowed_payment_transitions(): array
         [PaymentState::Processing, PaymentState::Failed],
         [PaymentState::Processing, PaymentState::Canceled],
         [PaymentState::Processing, PaymentState::RequiresAction],
+        // „Nem tudjuk" minden olyan útról elérhető, ahol már kimehetett a
+        // terhelés — és csak a szolgáltatótól való visszakérdezés oldja fel.
+        [PaymentState::RequiresPaymentMethod, PaymentState::Unknown],
+        [PaymentState::RequiresConfirmation, PaymentState::Unknown],
+        [PaymentState::RequiresAction, PaymentState::Unknown],
+        [PaymentState::Processing, PaymentState::Unknown],
+        [PaymentState::Unknown, PaymentState::Succeeded],
+        [PaymentState::Unknown, PaymentState::Failed],
+        [PaymentState::Unknown, PaymentState::Canceled],
+        [PaymentState::Unknown, PaymentState::Processing],
+        [PaymentState::Unknown, PaymentState::RequiresAction],
+        [PaymentState::Unknown, PaymentState::RequiresPaymentMethod],
     ];
 }
 
@@ -105,4 +121,10 @@ it('minden állapotra kimondott, hogy végleges-e és kell-e hozzá a vevő', fu
 
     expect(PaymentState::Succeeded->isSettled())->toBeTrue()
         ->and(PaymentState::Processing->isSettled())->toBeFalse();
+
+    // A „nem tudjuk" se nem végleges, se nem rendezett, és senkitől nem vár
+    // semmit: a vevőt újra fizetésre kérni pont a kétszeres terhelés.
+    expect(PaymentState::Unknown->isFinal())->toBeFalse()
+        ->and(PaymentState::Unknown->isSettled())->toBeFalse()
+        ->and(PaymentState::Unknown->needsCustomer())->toBeFalse();
 });
