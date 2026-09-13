@@ -72,29 +72,6 @@ final class PeriodCalculator
     }
 
     /**
-     * The period before `$period` — the one that just closed.
-     *
-     * The billing run invoices the period that is closing, and proration has
-     * to be told which window it is measuring. Derived rather than trusted:
-     * a caller that hands over a window of its own making gets a plausible
-     * answer for a period the subscription never had, and since the caller
-     * chooses the window, nothing would notice.
-     */
-    public function preceding(Period $period, Carbon $anchor, string $interval, int $count, string $timezone): Period
-    {
-        $this->assertInterval($interval);
-        $this->assertCount($count);
-
-        $zone = $this->zone($timezone);
-        $localStart = $period->start->copy()->setTimezone($zone);
-
-        return new Period(
-            start: $this->retreat($localStart, $anchor->copy()->setTimezone($zone), $interval, $count)->utc(),
-            end: $period->start->copy()->utc(),
-        );
-    }
-
-    /**
      * Advance one interval from `$from`, keeping the anchor's day of month.
      */
     private function advance(Carbon $from, Carbon $anchor, string $interval, int $count): Carbon
@@ -118,32 +95,6 @@ final class PeriodCalculator
         // addMonthsNoOverflow clamps to the end of the shorter month, which is
         // right for February — but the *next* period has to come back to the
         // anchor's day, so the day is taken from the anchor and clamped again.
-        $day = min($anchor->day, $target->daysInMonth);
-
-        return $target->setDay($day)->setTimeFrom($anchor);
-    }
-
-    /**
-     * The mirror of {@see advance()}. Written as its own method rather than
-     * as `advance(-$count)`: `addMonthsNoOverflow` clamps to the end of the
-     * shorter month, and clamping is not symmetric — going back from 31 March
-     * by a month and forward again does not return to 31 March unless the
-     * anchor's day is reapplied on both legs.
-     */
-    private function retreat(Carbon $from, Carbon $anchor, string $interval, int $count): Carbon
-    {
-        if ($interval === 'day' || $interval === 'week') {
-            $retreated = $interval === 'day'
-                ? $from->copy()->subDays($count)
-                : $from->copy()->subWeeks($count);
-
-            return $retreated->setTimeFrom($anchor);
-        }
-
-        $target = $interval === 'month'
-            ? $from->copy()->subMonthsNoOverflow($count)
-            : $from->copy()->subYearsNoOverflow($count);
-
         $day = min($anchor->day, $target->daysInMonth);
 
         return $target->setDay($day)->setTimeFrom($anchor);

@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 **kész** → M1 indul (Track A)
-**Aktuális packet:** M1.6 — Szünet-óra (`feat/m1-pause-clock`)
+**Aktuális packet:** M1.7 — Tárolt lezárult ablak (`feat/m1-closed-window`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,29 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M1.7 packet állapota — tárolt lezárult ablak (2026-09-14)
+
+Ág: `feat/m1-closed-window`. Az M1.6 hatodik biztonsági köre nevezte meg, és
+kérte, hogy ne csússzon több packetet.
+
+- [x] `subscriptions.previous_period_start`: a lezárult ablak **tárolva**, nem
+      a horgonyból levezetve. A levezetés csak egyenletes periódusoknál igaz —
+      egy szünet megnyújt egyet, a próbaidő vége újrahorgonyoz, és utána a
+      levezetett ablak olyan, amilyen az előfizetésnek soha nem volt
+- [x] mérve a javítás előtt: valós 61 napos ablak 30 naposként levezetve, és
+      ugyanaz a rögzített váltás **11 366 Ft**-ként olvasva vissza ott, ahol a
+      bizonylat **5 590 Ft**-ot vitt. A futás soha nem volt érintett — az a
+      tárolt oszlopokból dolgozik —, tehát a számla jó volt és a vevőnek
+      mutatott szám rossz, ami a rosszabbik irány
+- [x] az első periódusban `null`: nincs lezárult ablak. A levezetés kitalált
+      egyet a születés előttről, amit az `existedAt()` őrnek kellett kiszűrnie
+- [x] **`PeriodCalculator::preceding()` törölve.** Nincs hívója, és nem is
+      lehet: a „menj vissza egy intervallumot" helyes implementáció, csak nem
+      válasz arra a kérdésre, hogy melyik ablak zárult. Egy helyes, de
+      félrevezető eszköz a Domainben pontosan így termel hibát
+- [x] nincs backfill: a horgonyból visszatölteni ugyanaz a fikció volna, csak
+      tárolt oszlopba írva, ahol utólag senki nem veszi észre
 
 ## M1.6 packet állapota — szünet-óra (2026-09-13)
 

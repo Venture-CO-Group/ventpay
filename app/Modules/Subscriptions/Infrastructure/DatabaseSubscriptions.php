@@ -805,6 +805,10 @@ final class DatabaseSubscriptions implements Subscriptions
                     SubscriptionState::IncompleteExpired->value,
                 ])
                 ->update([
+                    // What just closed, recorded rather than derived. Derived
+                    // from the anchor it is only right while every period is
+                    // the same length, and a pause makes one longer.
+                    'previous_period_start' => $row->current_period_start,
                     'current_period_start' => $next->start,
                     'current_period_end' => $next->end,
                     'updated_at' => Date::now(),
@@ -1310,6 +1314,12 @@ final class DatabaseSubscriptions implements Subscriptions
 
         return [
             'anchor_at' => $period->start,
+            // The trial's own window is what closes here. Recording it keeps
+            // the answer to "which period just ended" the same whether the
+            // subscription left a trial or rolled a paid month — and the
+            // derived version invented a window from before the subscription
+            // existed, which `existedAt()` then had to catch after the fact.
+            'previous_period_start' => $row->current_period_start,
             'current_period_start' => $period->start,
             'current_period_end' => $period->end,
         ];
@@ -2264,6 +2274,9 @@ final class DatabaseSubscriptions implements Subscriptions
             billingInterval: (string) $row->billing_interval,
             intervalCount: (int) $row->interval_count,
             anchorAt: Carbon::parse((string) $row->anchor_at),
+            previousPeriodStart: $row->previous_period_start === null
+                ? null
+                : Carbon::parse((string) $row->previous_period_start),
             currentPeriodStart: Carbon::parse((string) $row->current_period_start),
             currentPeriodEnd: Carbon::parse((string) $row->current_period_end),
             trialEnd: $row->trial_end === null ? null : Carbon::parse((string) $row->trial_end),

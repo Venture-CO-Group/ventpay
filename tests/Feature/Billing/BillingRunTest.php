@@ -310,7 +310,11 @@ it('a bizonylat és a görgetés közt kilőtt futás folytatásakor kihagy, nem
     $killed = false;
 
     DB::beforeExecuting(function (string $query) use (&$killed): void {
-        if ($killed || ! str_contains($query, 'update "subscriptions" set "current_period_start"')) {
+        // Az oszlopok sorrendjétől független: a görgetés az, ami a periódus
+        // kezdetét írja, akárhányadik oszlopként teszi.
+        if ($killed
+            || ! str_contains($query, 'update "subscriptions" set')
+            || ! str_contains($query, '"current_period_start"')) {
             return;
         }
 
