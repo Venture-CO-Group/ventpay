@@ -77,6 +77,26 @@ function payment(string $documentId, array $overrides = []): string
     return $id;
 }
 
+function dispute(string $paymentId, string $reference): string
+{
+    $id = (string) Str::uuid();
+
+    DB::table('disputes')->insert([
+        'id' => $id,
+        'tenant_id' => test()->tenant->id,
+        'payment_id' => $paymentId,
+        'gateway_reference' => $reference,
+        'state' => 'needs_response',
+        'amount_minor' => 31_000,
+        'currency' => 'HUF',
+        'opened_at' => now(),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    return $id;
+}
+
 function attempt(string $paymentId, int $ordinal, string $key): string
 {
     $id = (string) Str::uuid();
@@ -232,4 +252,14 @@ it('másik tenant fizetése nem látszik', function () {
     expect(DB::table('payments')->count())->toBe(0)
         ->and(DB::table('payment_methods')->count())->toBe(0)
         ->and(DB::table('mandates')->count())->toBe(0);
+});
+
+it('ugyanarra a szolgáltatói vitára egy sor lehet', function () {
+    // A webhookok ismétlődnek. Két sor ugyanarról a vitáról két bizonyítékot
+    // és két könyvelést jelentene — és ezt az index őrzi, nem a kód.
+    $paymentId = payment(billing_document());
+
+    dispute($paymentId, 'dp_egy');
+
+    expect(fn () => dispute($paymentId, 'dp_egy'))->toThrow(QueryException::class);
 });

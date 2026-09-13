@@ -122,3 +122,16 @@ it('a képességei között nincs olyan, amit egy fake nem tud', function () {
         ->and($capabilities->supports('three_ds'))->toBeFalse()
         ->and($capabilities->supports('payout_reporting'))->toBeFalse();
 });
+
+it('a null driver lemondása lemondás, és visszatérítést nem talál', function () {
+    // Ez a driver fut ma minden fizetési úton, tehát a kontraktus új felei is
+    // mérendők rajta.
+    $cancel = $this->gateway->cancelPaymentIntent('pi_null', 'cancel:1');
+
+    expect($cancel->status)->toBe(PaymentIntentStatus::Canceled)
+        ->and($cancel->reference)->toBe('pi_null');
+
+    // Semmit nem tárol, tehát nincs mit megtalálni — és ez a helyes válasz,
+    // nem egy kitalált siker.
+    expect($this->gateway->findRefund('pi_null', 'refund:1', Money::of(100, $this->huf)))->toBeNull();
+});

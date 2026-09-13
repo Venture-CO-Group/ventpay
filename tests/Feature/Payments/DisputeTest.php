@@ -298,3 +298,16 @@ it('a vita-verseny vesztese ÚJRAÉRTÉKEL, nem dobja el a döntést', function 
         ->and($resolved->state)->toBe(DisputeState::Lost)
         ->and(DB::table('outbox_events')->where('name', 'dispute.lost')->count())->toBe(1);
 });
+
+/*
+ * A vita-beszúrás verseny-ága ugyanazért nincs tesztelve, amiért a fizetésé és
+ * a visszatérítésé (lásd `PaymentFlowTest`): a beszúrás savepointon fut, tehát
+ * egy egy szálon beékelt ütköző sor ugyanazzal a savepointtal gördül vissza,
+ * amit provokálni akar.
+ *
+ * A savepoint maga nem kényelmi kérdés: Postgresben egy elbukott utasítás
+ * megmérgezi a befoglaló tranzakciót, és az alatta lévő audit- meg outbox-írás
+ * „current transaction is aborted"-dal dőlne — a szűkített `catch` eltörné,
+ * amit védeni akart. Amit mérni lehet — a `(tenant_id, gateway_reference)`
+ * egyediség —, az a `PaymentTablesTest`-ben mérve van.
+ */

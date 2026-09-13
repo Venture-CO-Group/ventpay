@@ -970,7 +970,13 @@ final class DatabasePayments implements Payments
                 // Narrow on purpose: the catch describes the dispute insert
                 // and nothing else. Around the whole transaction it would
                 // quietly take credit for the next write's collision too.
-                $this->table('disputes')->insert([
+                //
+                // Nested, so the violation rolls back to a savepoint. Without
+                // one a failed statement aborts the surrounding transaction in
+                // Postgres, and the audit and outbox writes below would fail
+                // with "current transaction is aborted" — a narrower catch
+                // that breaks what it was narrowed to protect.
+                $this->database->connection()->transaction(fn () => $this->table('disputes')->insert([
                     'id' => $id,
                     'tenant_id' => $this->tenants->id(),
                     'payment_id' => $paymentId,
@@ -988,7 +994,7 @@ final class DatabasePayments implements Payments
                     'resolved_at' => $state->isResolved() ? $now : null,
                     'created_at' => $now,
                     'updated_at' => $now,
-                ]);
+                ]));
             } catch (UniqueConstraintViolationException) {
                 // Two webhooks for the same dispute arrived together. Theirs
                 // is the row that exists; raising here would make one of a

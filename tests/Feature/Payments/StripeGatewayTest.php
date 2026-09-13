@@ -857,3 +857,21 @@ it('a leválasztás kivétele hordozza a hibát, nem csak leírja', function () 
             ->and($e->failure->isRetryable())->toBeTrue();
     }
 });
+
+it('a lemondás sem enged szemét hivatkozást az útvonalba', function () {
+    Http::fake(['api.stripe.com/*' => Http::response(['id' => 'pi_x', 'status' => 'canceled'])]);
+
+    expect(fn () => $this->gateway->cancelPaymentIntent('pi_x/../../charges/ch_v', 'cancel:1'))
+        ->toThrow(InvalidArgumentException::class);
+
+    Http::assertNothingSent();
+});
+
+it('az olvashatatlan lekérdezésből nem lesz bizonyíték', function () {
+    // A visszakérdezés is elérhetetlen lehet. „Nincs ilyen visszatérítés"
+    // választ adni rá olyan állítás, amire nincs alapunk — a hívó pedig
+    // bizonyítéknak olvasná, hogy semmi nem történt.
+    Http::fake(['api.stripe.com/*' => Http::response('<html>502</html>', 502)]);
+
+    expect($this->gateway->findRefund('pi_probe', 'refund:1', Money::of(100, $this->huf)))->toBeNull();
+});
