@@ -271,12 +271,17 @@ Subscriptions-séma, kontraktus-DTO és Billing egyszerre.
 
 ## M2.3-ba átvitt kötelezettségek (az M2.2-ből)
 
-**A `processing` állapotban maradt visszatérítés ma soha nem rendeződik.** A
-szolgáltató `pending` választ adhat egy visszatérítésre; a sor ilyenkor
-`processing` marad, és a `refund()` az „ismert állapot" ágon korán visszatér.
-Webhook nincs, tehát semmi nem viszi tovább. Az M2.3 webhook-feldolgozójának ezt
-is fel kell oldania (`charge.refund.updated`), ugyanúgy, ahogy a bizonytalan
-kimenetelű terhelést és visszatérítést.
+**A `processing` állapotban ragadt visszatérítés ma soha nem rendeződik — két
+okból, és mindkettőt fel kell oldani.** (1) A szolgáltató `pending` választ
+adhat; (2) a szolgáltató **más összeget** válaszolhat, mint amit kértünk
+(`GatewayContradiction`) — ilyenkor a sor `processing` marad, riadót és
+auditsort hagy (`payment.refund_contradicted`), de a kimenetelét semmi nem
+dönti el. Mindkét esetben a `refund()` az „ismert állapot" ágon korán
+visszatér, webhook pedig nincs. Az M2.3 webhook-feldolgozójának **mindkettőt**
+fel kell oldania (`charge.refund.updated`), ugyanúgy, ahogy a bizonytalan
+kimenetelű terhelést és visszatérítést — és a `payment.refund_contradicted`
+riadónak fogyasztót kell kapnia, különben a legsúlyosabb pénzügyi tényt senki
+nem olvassa.
 
 **A payments Horizon-sor.** A fázisterv az M2.2-höz írja, de ott nincs mire
 kösse magát: a fizetési hívások szinkronok, job nincs. A sor az M2.3-mal jön,

@@ -40,6 +40,18 @@ final class StripeClient
      */
     public const UNREADABLE = 'unreadable_response';
 
+    /**
+     * Client errors that are not the client's fault.
+     *
+     * A 408 is a timeout and a 429 is throttling; neither is avoided by
+     * sending something different, so neither is final. One list, because two
+     * definitions of one rule is one too many — and both ways out of this
+     * class have to read them the same.
+     *
+     * @var list<int>
+     */
+    private const TRANSIENT_CLIENT_ERRORS = [408, 429];
+
     public function __construct(
         private readonly HttpFactory $http,
         private readonly TenantContext $tenants,
@@ -112,12 +124,11 @@ final class StripeClient
         //
         // Synthesised in the provider's own vocabulary rather than returned as
         // a special case, so every caller's existing error handling covers it.
+        // Only a 4xx says the request was ours to fix — and not every 4xx;
+        // see TRANSIENT_CLIENT_ERRORS. Read as final those are renewals
+        // dunning never collects.
         return $this->unreadable(
-            // Only a 4xx says the request was ours to fix — and not every
-            // 4xx: a 408 is a timeout and a 429 is throttling, neither of
-            // which a different request would avoid. Read as final those are
-            // renewals dunning never collects.
-            transient: ! $response->clientError() || in_array($response->status(), [408, 429], true),
+            transient: $this->isTransient($response->status(), $response->clientError()),
         );
     }
 
@@ -166,11 +177,16 @@ final class StripeClient
                 // The same reading as the write path: a 408 is a timeout and a
                 // 429 is throttling, neither of which a different request
                 // would avoid.
-                transient: ! $response->clientError() || in_array($response->status(), [408, 429], true),
+                transient: $this->isTransient($response->status(), $response->clientError()),
             );
         } catch (ConnectionException) {
             return $this->unreadable(transient: true);
         }
+    }
+
+    private function isTransient(int $status, bool $clientError): bool
+    {
+        return ! $clientError || in_array($status, self::TRANSIENT_CLIENT_ERRORS, true);
     }
 
     /**

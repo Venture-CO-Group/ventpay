@@ -747,3 +747,43 @@ it('a fiók-ellenőrzés az OLVASÁSRA is vonatkozik', function () {
 
     Http::assertNothingSent();
 });
+
+it('az átválthatatlan összeg is „nincs bizonyíték", nem kivétel', function () {
+    // Kétféle olvashatatlan összeg van — a hiányzó és az, amit ez az adapter
+    // nem tud átváltani (a HUF-nál a százzal nem osztható). A szabály, hogy
+    // „az olvashatatlan összeg semmit nem bizonyít", mindkettőre kell álljon;
+    // különben egy lekérdezésből kivétel szökik ki, és az `unknown` feloldása
+    // helyett a hívó egy 500-at kap.
+    Http::fake(function ($request) {
+        if (str_contains($request->url(), '/payment_intents')) {
+            return Http::response(stripe_body('payment_intent_succeeded'), 200);
+        }
+
+        if ($request->method() === 'POST') {
+            return Http::response(['error' => ['type' => 'api_error']], 500);
+        }
+
+        $key = (string) DB::table('refunds')->value('idempotency_key');
+
+        return Http::response(['object' => 'list', 'data' => [[
+            'id' => 're_x', 'object' => 'refund', 'status' => 'succeeded',
+            // Nem százzal osztható: a HUF-szabály szerint ilyet a Stripe nem
+            // küldhet, és ha mégis, az a szabály megdőlése — nem bizonyíték.
+            'amount' => 1_000_050, 'currency' => 'huf',
+            'metadata' => ['ventpay_refund_id' => $key],
+        ]]], 200);
+    });
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $huf = new Currency('HUF', 0);
+
+    $this->payments->refund(
+        $payment->id, Money::of(10_000, $huf), 'duplicate', 'ticket-1'
+    );
+
+    $still = $this->payments->refund(
+        $payment->id, Money::of(10_000, $huf), 'duplicate', 'ticket-1'
+    );
+
+    expect($still->state)->toBe(PaymentState::Unknown);
+});

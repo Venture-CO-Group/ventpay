@@ -8,6 +8,7 @@ use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
 use App\Modules\Payments\Domain\Payment\DisputeState;
 use App\Modules\Payments\Domain\Payment\NoMandate;
 use App\Modules\Payments\Domain\Payment\PaymentNotSettled;
@@ -404,6 +405,62 @@ it('élő vita mellett nem megy ki a teljes visszatérítés', function () {
 
     expect(fn () => $this->payments->refund($payment->id, Money::of(31_000, $huf), 'duplicate', 'ticket-1'))
         ->toThrow(RefundTooLarge::class);
+
+    expect(DB::table('refunds')->count())->toBe(0);
+});
+
+it('a szolgáltató ellentmondása tartós nyomot hagy, nem csak stack trace-t', function () {
+    // A legsúlyosabb pénzügyi tény, amit ez a rendszer megtudhat: a
+    // szolgáltató mást csinált, mint amit kértünk. Enélkül az egyetlen nyoma
+    // egy kivétel volt, a sor pedig `processing`-ben maradt — és ugyanazzal a
+    // hivatkozással újrahívva soha többé nem kérdez rá senki.
+    config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.payments.driver', 'stripe');
+    config()->set('ventpay.payments.stripe.secret', 'rk_'.'test_placeholder');
+
+    DB::table('gateway_accounts')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'provider' => 'stripe',
+        'external_account_id' => 'acct_probe', 'livemode' => false, 'credential_source' => 'env',
+        'display_name' => 'Alpha', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    Http::fake([
+        'api.stripe.com/v1/payment_intents' => Http::response([
+            'id' => 'pi_x', 'object' => 'payment_intent', 'status' => 'succeeded',
+            'amount' => 3_100_000, 'currency' => 'huf',
+        ]),
+        // 9 900 000 fillér = 99 000 Ft, egy 10 000 Ft-os kérésre.
+        'api.stripe.com/v1/refunds' => Http::response([
+            'id' => 're_x', 'object' => 'refund', 'status' => 'succeeded',
+            'amount' => 9_900_000, 'currency' => 'huf',
+        ]),
+    ]);
+
+    $method = $this->payments->storePaymentMethod($this->customer, 'pm_stripe', 'visa', '4242');
+    $payment = $this->payments->payDocument($this->documentId, $method->id);
+
+    expect(fn () => $this->payments->refund(
+        $payment->id, Money::of(10_000, new Currency('HUF', 0)), 'duplicate', 'ticket-1'
+    ))->toThrow(GatewayContradiction::class);
+
+    expect(DB::table('outbox_events')->where('name', 'payment.refund_contradicted')->count())->toBe(1)
+        ->and(DB::table('audit_logs')->where('action', 'payment.refund_contradicted')->count())->toBe(1);
+
+    // A sor `processing` marad: a plafon zárva, a pénz nem megy ki másodszor.
+    expect(DB::table('refunds')->where('state', 'processing')->count())->toBe(1);
+});
+
+it('a visszatérítés indoka kódolt, nem szabad szöveg', function () {
+    // A Stripe metaadatába, az auditba és az outboxra egyaránt eljut. Szabad
+    // szöveg bármelyik úton a HUMAN-QUEUE #10 szivárgása — a mellette álló
+    // hivatkozás pontosan ezért van ellenőrizve.
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $huf = new Currency('HUF', 0);
+
+    foreach (['A vevő telefonált.', 'Duplicate', '', str_repeat('x', 41)] as $bad) {
+        expect(fn () => $this->payments->refund($payment->id, Money::of(100, $huf), $bad, 'ticket-1'))
+            ->toThrow(InvalidArgumentException::class);
+    }
 
     expect(DB::table('refunds')->count())->toBe(0);
 });

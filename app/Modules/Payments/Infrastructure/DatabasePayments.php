@@ -10,6 +10,7 @@ use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
+use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
@@ -377,6 +378,7 @@ final class DatabasePayments implements Payments
         // retry safe. The unique index on it is what decides, not this read:
         // two workers retrying the same refund is exactly when it matters.
         $this->assertReference($reference);
+        $this->assertReasonCode($reasonCode);
 
         $key = 'refund:'.$paymentId.':'.$reference;
 
@@ -492,16 +494,68 @@ final class DatabasePayments implements Payments
             );
         }
 
-        $result = $this->gateway()->refund(new RefundRequest(
-            paymentReference: $paymentReference,
-            amount: $amount,
-            idempotencyKey: $key,
-            reason: $reasonCode,
-        ));
+        try {
+            $result = $this->gateway()->refund(new RefundRequest(
+                paymentReference: $paymentReference,
+                amount: $amount,
+                idempotencyKey: $key,
+                reason: $reasonCode,
+            ));
+        } catch (GatewayContradiction $e) {
+            // The heaviest financial fact this system can learn — the provider
+            // did something other than what we asked — and until now the only
+            // trace of it was a stack trace. The row stays `processing`, which
+            // holds the ceiling closed, but somebody has to be able to find
+            // out that it happened without reading a log.
+            $this->recordContradiction($refundId, $paymentId, $amount, $reasonCode, $e);
+
+            throw $e;
+        }
 
         $this->recordRefundOutcome($refundId, $paymentId, $amount, $reasonCode, $result);
 
         return $this->refundFrom($this->table('refunds')->where('id', $refundId)->first());
+    }
+
+    /**
+     * Leaves a durable trace of a provider that answered something else.
+     */
+    private function recordContradiction(
+        string $refundId,
+        string $paymentId,
+        Money $amount,
+        string $reasonCode,
+        GatewayContradiction $contradiction,
+    ): void {
+        $this->database->connection()->transaction(function () use (
+            $refundId, $paymentId, $amount, $reasonCode, $contradiction
+        ): void {
+            $this->audit->record(
+                action: 'payment.refund_contradicted',
+                resourceType: 'payment',
+                resourceId: $paymentId,
+                actor: $this->actors->actor(),
+                changes: [
+                    'refund_id' => $refundId,
+                    'amount_minor' => $amount->amountMinor,
+                    'currency' => $amount->currency->code,
+                    'reason_code' => $reasonCode,
+                    // The adapter's sentence, which names both figures. It
+                    // carries no provider identifiers and no card data.
+                    'detail' => $contradiction->getMessage(),
+                ],
+            );
+
+            $this->outbox->recordOnce(
+                new OutboxEvent('payment.refund_contradicted', [
+                    'payment_id' => $paymentId,
+                    'refund_id' => $refundId,
+                    'amount_minor' => $amount->amountMinor,
+                    'currency' => $amount->currency->code,
+                ]),
+                'payment.refund_contradicted:'.$refundId,
+            );
+        });
     }
 
     /**
@@ -585,14 +639,18 @@ final class DatabasePayments implements Payments
                 return;
             }
 
-            $this->outbox->record(new OutboxEvent('payment.refund_failed', [
-                'payment_id' => $paymentId,
-                'refund_id' => $refundId,
-                'amount_minor' => $amount->amountMinor,
-                'currency' => $amount->currency->code,
-                'state' => $state->value,
-                'failure_code' => $result->failureCode,
-            ]));
+            $this->outbox->recordOnce(
+                new OutboxEvent('payment.refund_failed', [
+                    'payment_id' => $paymentId,
+                    'refund_id' => $refundId,
+                    'amount_minor' => $amount->amountMinor,
+                    'currency' => $amount->currency->code,
+                    'reason_code' => $reasonCode,
+                    'state' => $state->value,
+                    'failure_code' => $result->failureCode,
+                ]),
+                'payment.refund_failed:'.$refundId,
+            );
         });
     }
 
@@ -634,6 +692,10 @@ final class DatabasePayments implements Payments
                 'state' => $state->value,
                 'gateway_reference' => $found->reference === '' ? null : $found->reference,
                 'refunded_at' => $state->isSettled() ? $now : null,
+                // Cleared when it settled, kept otherwise: a settled refund
+                // carrying the reason its first attempt went unanswered is the
+                // kind of stale field a reconciliation reads and believes.
+                'failure_code' => $state->isSettled() ? null : $this->refundFailureCode($refund->id),
                 'updated_at' => $now,
             ]);
 
@@ -664,7 +726,9 @@ final class DatabasePayments implements Payments
                         'refund_id' => $refund->id,
                         'amount_minor' => $refund->amount->amountMinor,
                         'currency' => $refund->amount->currency->code,
+                        'reason_code' => $refund->reasonCode,
                         'state' => $state->value,
+                        'failure_code' => $this->refundFailureCode($refund->id),
                     ]),
                     'payment.refund_failed:'.$refund->id,
                 );
@@ -674,9 +738,33 @@ final class DatabasePayments implements Payments
         return $this->refundFrom($this->table('refunds')->where('id', $refund->id)->first());
     }
 
+    private function refundFailureCode(string $refundId): ?string
+    {
+        $code = $this->table('refunds')->where('id', $refundId)->value('failure_code');
+
+        return $code === null ? null : (string) $code;
+    }
+
     private function refundKey(RefundRef $refund): string
     {
         return (string) $this->table('refunds')->where('id', $refund->id)->value('idempotency_key');
+    }
+
+    /**
+     * A coded reason, not a sentence.
+     *
+     * It travels to the provider's metadata, into the audit log and onto the
+     * outbox. Free text on any of those routes is the leak HUMAN-QUEUE #10 is
+     * about, and the reference beside it is validated for the same reason.
+     */
+    private function assertReasonCode(string $reasonCode): void
+    {
+        if (preg_match('/^[a-z][a-z0-9_]{0,39}$/', $reasonCode) !== 1) {
+            throw new InvalidArgumentException(
+                'A refund reason is a code: up to 40 characters of lower-case letters, digits and '
+                .'underscores. A person\'s words belong in a note with a retention rule, not here.'
+            );
+        }
     }
 
     /**
@@ -872,11 +960,16 @@ final class DatabasePayments implements Payments
         $id = (string) Str::uuid();
         $now = Date::now();
 
-        try {
-            $this->database->connection()->transaction(function () use (
-                $id, $paymentId, $payment, $gatewayReference, $state, $amount, $reason, $respondBy,
-                $exceedsPayment, $alreadyGone, $now
-            ): void {
+        $claimed = true;
+
+        $this->database->connection()->transaction(function () use (
+            $id, $paymentId, $payment, $gatewayReference, $state, $amount, $reason, $respondBy,
+            $exceedsPayment, $alreadyGone, $now, &$claimed
+        ): void {
+            try {
+                // Narrow on purpose: the catch describes the dispute insert
+                // and nothing else. Around the whole transaction it would
+                // quietly take credit for the next write's collision too.
                 $this->table('disputes')->insert([
                     'id' => $id,
                     'tenant_id' => $this->tenants->id(),
@@ -896,59 +989,66 @@ final class DatabasePayments implements Payments
                     'created_at' => $now,
                     'updated_at' => $now,
                 ]);
+            } catch (UniqueConstraintViolationException) {
+                // Two webhooks for the same dispute arrived together. Theirs
+                // is the row that exists; raising here would make one of a
+                // pair of ordinary deliveries into a permanently failing job.
+                $claimed = false;
 
-                $this->audit->record(
-                    action: 'dispute.opened',
-                    resourceType: 'dispute',
-                    resourceId: $id,
-                    actor: AuditActor::system(),
-                    changes: [
-                        'payment_id' => $paymentId,
-                        'state' => $state->value,
-                        'amount_minor' => $amount->amountMinor,
-                        'currency' => $amount->currency->code,
-                        'reason' => $reason,
-                    ],
-                );
+                return;
+            }
 
-                $this->outbox->record(new OutboxEvent('dispute.opened', [
-                    'dispute_id' => $id,
+            $this->audit->record(
+                action: 'dispute.opened',
+                resourceType: 'dispute',
+                resourceId: $id,
+                actor: AuditActor::system(),
+                changes: [
                     'payment_id' => $paymentId,
-                    'customer_id' => $payment->customerId,
                     'state' => $state->value,
                     'amount_minor' => $amount->amountMinor,
                     'currency' => $amount->currency->code,
-                    'respond_by' => $respondBy?->toIso8601String(),
-                    // Said out loud rather than left for the ledger to discover: more
-                    // is now on its way back than was ever taken, which means a refund
-                    // and a chargeback have crossed. Somebody has to look.
-                    'exceeds_payment' => $exceedsPayment,
+                    'reason' => $reason,
+                ],
+            );
+
+            $this->outbox->record(new OutboxEvent('dispute.opened', [
+                'dispute_id' => $id,
+                'payment_id' => $paymentId,
+                'customer_id' => $payment->customerId,
+                'state' => $state->value,
+                'amount_minor' => $amount->amountMinor,
+                'currency' => $amount->currency->code,
+                'respond_by' => $respondBy?->toIso8601String(),
+                // Said out loud rather than left for the ledger to discover: more
+                // is now on its way back than was ever taken, which means a refund
+                // and a chargeback have crossed. Somebody has to look.
+                'exceeds_payment' => $exceedsPayment,
+            ]));
+
+            if ($exceedsPayment) {
+                $this->outbox->record(new OutboxEvent('dispute.exceeds_payment', [
+                    'dispute_id' => $id,
+                    'payment_id' => $paymentId,
+                    'customer_id' => $payment->customerId,
+                    'payment_minor' => $payment->amount->amountMinor,
+                    'already_going_back_minor' => $alreadyGone->amountMinor,
+                    'dispute_minor' => $amount->amountMinor,
+                    'currency' => $amount->currency->code,
                 ]));
+            }
 
-                if ($exceedsPayment) {
-                    $this->outbox->record(new OutboxEvent('dispute.exceeds_payment', [
-                        'dispute_id' => $id,
-                        'payment_id' => $paymentId,
-                        'customer_id' => $payment->customerId,
-                        'payment_minor' => $payment->amount->amountMinor,
-                        'already_going_back_minor' => $alreadyGone->amountMinor,
-                        'dispute_minor' => $amount->amountMinor,
-                        'currency' => $amount->currency->code,
-                    ]));
-                }
+            if ($state->isResolved()) {
+                // And the consequence, which is the whole point of hearing about
+                // it. A dispute first seen as `lost` still costs the money, the
+                // fee and the entitlement — announcing only that it opened leaves
+                // the customer keeping what they charged back.
+                $this->announceResolution($id, $payment, $state, $amount);
+            }
 
-                if ($state->isResolved()) {
-                    // And the consequence, which is the whole point of hearing about
-                    // it. A dispute first seen as `lost` still costs the money, the
-                    // fee and the entitlement — announcing only that it opened leaves
-                    // the customer keeping what they charged back.
-                    $this->announceResolution($id, $payment, $state, $amount);
-                }
-            });
-        } catch (UniqueConstraintViolationException) {
-            // Two webhooks for the same dispute arrived together. Theirs is
-            // the row that exists; raising here would make one of a pair of
-            // ordinary deliveries into a permanently failing job.
+        });
+
+        if ($claimed === false) {
             $winner = $this->table('disputes')->where('gateway_reference', $gatewayReference)->first();
 
             if ($winner === null) {

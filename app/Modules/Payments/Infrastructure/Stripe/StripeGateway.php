@@ -18,6 +18,7 @@ use App\Modules\Payments\Domain\Gateway\RefundRequest;
 use App\Modules\Payments\Domain\Gateway\RefundResult;
 use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
+use App\Modules\Payments\Domain\Gateway\UnsupportedAmount;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Support\Carbon;
@@ -254,7 +255,15 @@ final class StripeGateway implements PaymentGateway
             // the only layer that sees the question and the answer together,
             // and a read that skips the check is the weaker proof of the two —
             // in the one place we reach for after losing the truth.
-            $settled = $this->amounts->fromStripe($amount, $currency);
+            try {
+                $settled = $this->amounts->fromStripe($amount, $currency);
+            } catch (UnsupportedAmount) {
+                // A figure this adapter cannot convert is unreadable in the
+                // same sense as a missing one: no evidence, not an exception
+                // escaping a query. The rule "an unreadable amount proves
+                // nothing" has to hold for both kinds of unreadable.
+                return null;
+            }
 
             if ($settled->amountMinor !== $expected->amountMinor
                 || $settled->currency->code !== $expected->currency->code) {
