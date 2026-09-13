@@ -31,6 +31,7 @@ use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Payments\Domain\Payment\PaymentStateMachine;
 use App\Modules\Payments\Domain\Payment\RefundRef;
+use App\Modules\Payments\Domain\Payment\RefundReferenceReused;
 use App\Modules\Payments\Domain\Payment\RefundTooLarge;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
@@ -335,7 +336,7 @@ final class DatabasePayments implements Payments
         $now = Date::now();
 
         $this->database->connection()->transaction(function () use ($paymentId, $payment, $result, $now): void {
-            $this->table('payments')
+            $moved = $this->table('payments')
                 ->where('id', $paymentId)
                 ->where('state', $payment->state->value)
                 ->update([
@@ -345,6 +346,15 @@ final class DatabasePayments implements Payments
                     'settled_at' => $now,
                     'updated_at' => $now,
                 ]);
+
+            if ($moved === 0) {
+                // The row moved under us. Going on would mark the document
+                // paid and announce a settlement against a payment that now
+                // says something else — an invoice collected beside a failed
+                // payment, and an audit row for a transition that never
+                // happened.
+                throw new ConcurrentPaymentChange($paymentId, $payment->state);
+            }
 
             $this->audit->record(
                 action: 'payment.succeeded',
@@ -375,6 +385,15 @@ final class DatabasePayments implements Payments
         if ($existing !== null) {
             $known = $this->refundFrom($existing);
 
+            if ($known->amount->amountMinor !== $amount->amountMinor
+                || $known->amount->currency->code !== $amount->currency->code) {
+                // The same name for a different refund. Returning the old one
+                // reports success for money that never moved; the caller sees
+                // a RefundRef and believes twenty thousand went back when a
+                // thousand did.
+                throw new RefundReferenceReused($reference, $known->amount, $amount);
+            }
+
             if ($known->state !== PaymentState::Unknown) {
                 return $known;
             }
@@ -384,7 +403,7 @@ final class DatabasePayments implements Payments
             // original refund if it exists, and makes one if it does not.
             // Forcing the caller onto a fresh reference — which is what
             // returning this row does — sends the money back twice.
-            return $this->askAgain($known, $paymentId, $reasonCode);
+            return $this->askAgain($known, $paymentId);
         }
 
         // The row first, then the call. A gateway call made before anything is
@@ -550,12 +569,18 @@ final class DatabasePayments implements Payments
                 // Neither done nor failed. Announced as failed it drops out of
                 // the refundable ceiling and the next attempt sends the money
                 // a second time.
-                $this->outbox->record(new OutboxEvent('payment.refund_outcome_unknown', [
-                    'payment_id' => $paymentId,
-                    'refund_id' => $refundId,
-                    'amount_minor' => $amount->amountMinor,
-                    'currency' => $amount->currency->code,
-                ]));
+                // Once per refund, not once per question. Every re-ask would
+                // otherwise raise the alarm again, and a consumer that acts on
+                // it would act repeatedly.
+                $this->outbox->recordOnce(
+                    new OutboxEvent('payment.refund_outcome_unknown', [
+                        'payment_id' => $paymentId,
+                        'refund_id' => $refundId,
+                        'amount_minor' => $amount->amountMinor,
+                        'currency' => $amount->currency->code,
+                    ]),
+                    'payment.refund_outcome_unknown:'.$refundId,
+                );
 
                 return;
             }
@@ -572,29 +597,68 @@ final class DatabasePayments implements Payments
     }
 
     /**
-     * Re-asks about a refund whose outcome we never learned.
+     * Asks the provider what became of a refund whose outcome we never learned.
+     *
+     * A question, not another attempt. Re-posting the create endpoint looked
+     * like a question while the provider's idempotency key was alive — Stripe
+     * expires those after a day — and became a second refund the moment it
+     * was not. Worse, it read the answer with create semantics: a 4xx there
+     * means "the request was rejected and nothing was taken", while the same
+     * 4xx on a question (`charge_already_refunded`) is the strongest possible
+     * proof that the money *did* go back.
+     *
+     * An unknown refund moves only on evidence. No evidence leaves it unknown,
+     * which holds the ceiling closed and keeps the money from going twice.
      */
-    private function askAgain(RefundRef $refund, string $paymentId, string $reasonCode): RefundRef
+    private function askAgain(RefundRef $refund, string $paymentId): RefundRef
     {
-        $result = $this->gateway()->refund(new RefundRequest(
-            paymentReference: (string) $this->find($paymentId)->gatewayReference,
-            amount: $refund->amount,
-            // The same key, deliberately: that is what makes this a question
-            // rather than a second refund.
-            idempotencyKey: 'refund:'.$paymentId.':'.$this->referenceOf($refund),
-            reason: $reasonCode,
-        ));
+        $paymentReference = $this->find($paymentId)->gatewayReference;
 
-        $this->recordRefundOutcome($refund->id, $paymentId, $refund->amount, $reasonCode, $result);
+        if ($paymentReference === null) {
+            return $refund;
+        }
+
+        $found = $this->gateway()->findRefund($paymentReference, (string) $this->refundKey($refund));
+
+        if ($found === null) {
+            // Either it never reached the provider, or we could not ask. Both
+            // read the same from here, and neither is proof of anything.
+            return $refund;
+        }
+
+        $state = $this->stateFrom($found->status);
+        $now = Date::now();
+
+        $this->database->connection()->transaction(function () use ($refund, $found, $state, $now): void {
+            $this->table('refunds')->where('id', $refund->id)->update([
+                'state' => $state->value,
+                'gateway_reference' => $found->reference === '' ? null : $found->reference,
+                'refunded_at' => $state->isSettled() ? $now : null,
+                'failure_code' => null,
+                'updated_at' => $now,
+            ]);
+
+            if ($state->isSettled()) {
+                $this->outbox->recordOnce(
+                    new OutboxEvent('payment.refunded', [
+                        'payment_id' => $refund->paymentId,
+                        'refund_id' => $refund->id,
+                        'amount_minor' => $refund->amount->amountMinor,
+                        'currency' => $refund->amount->currency->code,
+                        'reason_code' => $refund->reasonCode,
+                        'state' => $state->value,
+                    ]),
+                    'payment.refunded:'.$refund->id,
+                );
+            }
+        });
 
         return $this->refundFrom($this->table('refunds')->where('id', $refund->id)->first());
     }
 
-    private function referenceOf(RefundRef $refund): string
+    private function refundKey(RefundRef $refund): string
     {
-        $key = (string) $this->table('refunds')->where('id', $refund->id)->value('idempotency_key');
-
-        return substr($key, strlen('refund:'.$refund->paymentId.':'));
+        return (string) $this->table('refunds')->where('id', $refund->id)->value('idempotency_key');
     }
 
     /**
@@ -657,9 +721,22 @@ final class DatabasePayments implements Payments
             ])
             ->sum('amount_minor');
 
+        // Every dispute the acquirer is holding money for, not only the lost
+        // ones. `isWithheld()` says from `needs_response` onwards the money is
+        // already out of our hands — refunding on top of that sends the same
+        // amount back a second way, and by the time the dispute resolves both
+        // have gone.
+        $withheld = array_map(
+            fn (DisputeState $state): string => $state->value,
+            array_values(array_filter(
+                DisputeState::cases(),
+                fn (DisputeState $state): bool => $state->isWithheld(),
+            )),
+        );
+
         $disputed = (int) $this->table('disputes')
             ->where('payment_id', $payment->id)
-            ->where('state', DisputeState::Lost->value)
+            ->whereIn('state', $withheld)
             ->sum('amount_minor');
 
         return Money::of($committed + $disputed, $payment->amount->currency);
@@ -777,73 +854,78 @@ final class DatabasePayments implements Payments
         $id = (string) Str::uuid();
         $now = Date::now();
 
-        $this->table('disputes')->insert([
-            'id' => $id,
-            'tenant_id' => $this->tenants->id(),
-            'payment_id' => $paymentId,
-            'gateway_reference' => $gatewayReference,
-            'state' => $state->value,
-            'reason' => $reason,
-            'amount_minor' => $amount->amountMinor,
-            'currency' => $amount->currency->code,
-            'opened_at' => $now,
-            'respond_by' => $respondBy,
-            // A dispute can arrive already decided: webhooks come out of
-            // order, and a `closed` event may be the first we hear of it
-            // (specifikáció 12.5). Recording it as unresolved would leave a
-            // finished dispute looking open for ever.
-            'resolved_at' => $state->isResolved() ? $now : null,
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
-
-        $this->audit->record(
-            action: 'dispute.opened',
-            resourceType: 'dispute',
-            resourceId: $id,
-            actor: AuditActor::system(),
-            changes: [
+        $this->database->connection()->transaction(function () use (
+            $id, $paymentId, $payment, $gatewayReference, $state, $amount, $reason, $respondBy,
+            $exceedsPayment, $alreadyGone, $now
+        ): void {
+            $this->table('disputes')->insert([
+                'id' => $id,
+                'tenant_id' => $this->tenants->id(),
                 'payment_id' => $paymentId,
+                'gateway_reference' => $gatewayReference,
                 'state' => $state->value,
+                'reason' => $reason,
                 'amount_minor' => $amount->amountMinor,
                 'currency' => $amount->currency->code,
-                'reason' => $reason,
-            ],
-        );
+                'opened_at' => $now,
+                'respond_by' => $respondBy,
+                // A dispute can arrive already decided: webhooks come out of
+                // order, and a `closed` event may be the first we hear of it
+                // (specifikáció 12.5). Recording it as unresolved would leave a
+                // finished dispute looking open for ever.
+                'resolved_at' => $state->isResolved() ? $now : null,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
 
-        $this->outbox->record(new OutboxEvent('dispute.opened', [
-            'dispute_id' => $id,
-            'payment_id' => $paymentId,
-            'customer_id' => $payment->customerId,
-            'state' => $state->value,
-            'amount_minor' => $amount->amountMinor,
-            'currency' => $amount->currency->code,
-            'respond_by' => $respondBy?->toIso8601String(),
-            // Said out loud rather than left for the ledger to discover: more
-            // is now on its way back than was ever taken, which means a refund
-            // and a chargeback have crossed. Somebody has to look.
-            'exceeds_payment' => $exceedsPayment,
-        ]));
+            $this->audit->record(
+                action: 'dispute.opened',
+                resourceType: 'dispute',
+                resourceId: $id,
+                actor: AuditActor::system(),
+                changes: [
+                    'payment_id' => $paymentId,
+                    'state' => $state->value,
+                    'amount_minor' => $amount->amountMinor,
+                    'currency' => $amount->currency->code,
+                    'reason' => $reason,
+                ],
+            );
 
-        if ($exceedsPayment) {
-            $this->outbox->record(new OutboxEvent('dispute.exceeds_payment', [
+            $this->outbox->record(new OutboxEvent('dispute.opened', [
                 'dispute_id' => $id,
                 'payment_id' => $paymentId,
                 'customer_id' => $payment->customerId,
-                'payment_minor' => $payment->amount->amountMinor,
-                'already_going_back_minor' => $alreadyGone->amountMinor,
-                'dispute_minor' => $amount->amountMinor,
+                'state' => $state->value,
+                'amount_minor' => $amount->amountMinor,
                 'currency' => $amount->currency->code,
+                'respond_by' => $respondBy?->toIso8601String(),
+                // Said out loud rather than left for the ledger to discover: more
+                // is now on its way back than was ever taken, which means a refund
+                // and a chargeback have crossed. Somebody has to look.
+                'exceeds_payment' => $exceedsPayment,
             ]));
-        }
 
-        if ($state->isResolved()) {
-            // And the consequence, which is the whole point of hearing about
-            // it. A dispute first seen as `lost` still costs the money, the
-            // fee and the entitlement — announcing only that it opened leaves
-            // the customer keeping what they charged back.
-            $this->announceResolution($id, $payment, $state, $amount);
-        }
+            if ($exceedsPayment) {
+                $this->outbox->record(new OutboxEvent('dispute.exceeds_payment', [
+                    'dispute_id' => $id,
+                    'payment_id' => $paymentId,
+                    'customer_id' => $payment->customerId,
+                    'payment_minor' => $payment->amount->amountMinor,
+                    'already_going_back_minor' => $alreadyGone->amountMinor,
+                    'dispute_minor' => $amount->amountMinor,
+                    'currency' => $amount->currency->code,
+                ]));
+            }
+
+            if ($state->isResolved()) {
+                // And the consequence, which is the whole point of hearing about
+                // it. A dispute first seen as `lost` still costs the money, the
+                // fee and the entitlement — announcing only that it opened leaves
+                // the customer keeping what they charged back.
+                $this->announceResolution($id, $payment, $state, $amount);
+            }
+        });
 
         return $this->disputeFrom($this->table('disputes')->where('id', $id)->first());
     }
@@ -880,16 +962,44 @@ final class DatabasePayments implements Payments
 
         $now = Date::now();
 
-        $moved = $this->table('disputes')
-            ->where('id', $disputeId)
-            // Conditional on the state we decided from: two webhooks for the
-            // same dispute arrive out of order more often than in order.
-            ->where('state', $from->value)
-            ->update([
-                'state' => $to->value,
-                'resolved_at' => $to->isResolved() ? $now : null,
-                'updated_at' => $now,
-            ]);
+        $moved = 0;
+
+        $this->database->connection()->transaction(function () use (
+            $disputeId, $from, $to, $row, $now, &$moved
+        ): void {
+            $moved = $this->table('disputes')
+                ->where('id', $disputeId)
+                // Conditional on the state we decided from: two webhooks for
+                // the same dispute arrive out of order more often than in
+                // order.
+                ->where('state', $from->value)
+                ->update([
+                    'state' => $to->value,
+                    'resolved_at' => $to->isResolved() ? $now : null,
+                    'updated_at' => $now,
+                ]);
+
+            if ($moved === 0) {
+                return;
+            }
+
+            $this->audit->record(
+                action: 'dispute.'.$to->value,
+                resourceType: 'dispute',
+                resourceId: $disputeId,
+                actor: AuditActor::system(),
+                changes: ['from' => $from->value, 'to' => $to->value],
+            );
+
+            // In the same transaction as the state it describes. Written
+            // afterwards and failing, the early returns above make every retry
+            // silent: the dispute is resolved, no event ever goes out, the
+            // ledger does not reverse and the entitlement is not revoked.
+            $this->announceResolution($disputeId, $this->find((string) $row->payment_id), $to, Money::of(
+                (int) $row->amount_minor,
+                $this->currencies->get((string) $row->currency),
+            ));
+        });
 
         if ($moved === 0) {
             // Somebody else moved it first — and what they moved it to is not
@@ -905,21 +1015,6 @@ final class DatabasePayments implements Payments
             // nothing left to do.
             return $this->advanceDispute($disputeId, $to);
         }
-
-        $payment = $this->find((string) $row->payment_id);
-
-        $this->audit->record(
-            action: 'dispute.'.$to->value,
-            resourceType: 'dispute',
-            resourceId: $disputeId,
-            actor: AuditActor::system(),
-            changes: ['from' => $from->value, 'to' => $to->value],
-        );
-
-        $this->announceResolution($disputeId, $payment, $to, Money::of(
-            (int) $row->amount_minor,
-            $this->currencies->get((string) $row->currency),
-        ));
 
         return $this->disputeFrom($this->table('disputes')->where('id', $disputeId)->first());
     }

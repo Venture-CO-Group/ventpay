@@ -49,6 +49,21 @@ interface PaymentGateway
      */
     public function cancelPaymentIntent(string $reference, string $idempotencyKey): CancelResult;
 
+    /**
+     * Asks the provider what became of a refund we started.
+     *
+     * Specifikáció 12.5 asks for exactly this and the reason is here: after a
+     * timeout we have no provider reference, only our own — and re-posting the
+     * create endpoint is not a question. It looks like one while the
+     * provider's idempotency key is alive, and becomes a second refund the
+     * moment it expires.
+     *
+     * `$ourReference` is the id we sent as metadata when the refund was made.
+     * Null means the provider has no refund carrying it; anything else is what
+     * actually happened.
+     */
+    public function findRefund(string $paymentReference, string $ourReference): ?RefundResult;
+
     public function detachPaymentMethod(string $token): void;
 
     /**

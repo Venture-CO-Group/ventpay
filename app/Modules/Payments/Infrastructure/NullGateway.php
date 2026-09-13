@@ -84,6 +84,14 @@ final class NullGateway implements PaymentGateway
         return new CancelResult($reference, PaymentIntentStatus::Canceled);
     }
 
+    public function findRefund(string $paymentReference, string $ourReference): ?RefundResult
+    {
+        // Nothing is stored, so there is nothing to find. Null means "the
+        // provider has no such refund", which is true here and is what the
+        // caller has to be able to act on.
+        return null;
+    }
+
     public function detachPaymentMethod(string $token): void
     {
         // Nothing is stored, so nothing is detached.

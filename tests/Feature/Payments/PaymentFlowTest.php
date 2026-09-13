@@ -12,6 +12,7 @@ use App\Modules\Payments\Domain\Payment\DisputeState;
 use App\Modules\Payments\Domain\Payment\NoMandate;
 use App\Modules\Payments\Domain\Payment\PaymentNotSettled;
 use App\Modules\Payments\Domain\Payment\PaymentState;
+use App\Modules\Payments\Domain\Payment\RefundReferenceReused;
 use App\Modules\Payments\Domain\Payment\RefundTooLarge;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -369,4 +370,40 @@ it('a rendezés eseménye egyszer megy ki, akárhányszor fejezik be', function 
 
     expect(DB::table('outbox_events')->where('name', 'payment.succeeded')->count())->toBe(1)
         ->and($payment->state->isSettled())->toBeTrue();
+});
+
+it('ugyanaz a hivatkozás MÁS összeggel ütközés, nem néma no-op', function () {
+    // A hivatkozás attól teszi biztonságossá a kétszeri hívást, hogy EGY
+    // műveletet jelent. Más összeggel újrahasználva a régi sort adná vissza:
+    // a hívó `RefundRef`-et kap, és elhiszi, hogy húszezer ment vissza, pedig
+    // ezer — kivétel nélkül, esemény nélkül, pénzmozgás nélkül.
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $huf = new Currency('HUF', 0);
+
+    $this->payments->refund($payment->id, Money::of(1_000, $huf), 'duplicate', 'ticket-1');
+
+    expect(fn () => $this->payments->refund($payment->id, Money::of(20_000, $huf), 'duplicate', 'ticket-1'))
+        ->toThrow(RefundReferenceReused::class);
+
+    expect((int) DB::table('refunds')->sum('amount_minor'))->toBe(1_000);
+});
+
+it('élő vita mellett nem megy ki a teljes visszatérítés', function () {
+    // A `needs_response`-tól az acquirer már elvitte a pénzt — ezt a
+    // `DisputeState::isWithheld()` ki is mondja. Csak a lezárult vitákat
+    // számolva a visszatérítés ugyanazt az összeget küldi vissza másodszor,
+    // egy másik úton.
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $huf = new Currency('HUF', 0);
+
+    $this->payments->openDispute(
+        $payment->id, 'dp_elo',
+        DisputeState::NeedsResponse,
+        Money::of(31_000, $huf),
+    );
+
+    expect(fn () => $this->payments->refund($payment->id, Money::of(31_000, $huf), 'duplicate', 'ticket-1'))
+        ->toThrow(RefundTooLarge::class);
+
+    expect(DB::table('refunds')->count())->toBe(0);
 });

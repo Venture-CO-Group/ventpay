@@ -9,9 +9,11 @@ use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Payment\ConcurrentPaymentChange;
 use App\Modules\Payments\Domain\Payment\ForbiddenPaymentTransition;
 use App\Modules\Payments\Domain\Payment\GatewayWouldNotCancel;
 use App\Modules\Payments\Domain\Payment\PaymentState;
+use App\Modules\Payments\Domain\Payment\RefundTooLarge;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -472,17 +474,38 @@ it('ha a vevő a lemondás pillanatában fizet, azt NEM dobjuk el', function () 
         ->and(DB::table('outbox_events')->where('name', 'payment.succeeded')->count())->toBe(1);
 });
 
-it('a bizonytalan kimenetelű visszatérítést ugyanazzal a kulccsal kérdezzük vissza', function () {
+it('a bizonytalan kimenetelű visszatérítésről VISSZAKÉRDEZÜNK, nem újraküldjük', function () {
     // Ugyanaz az érvelés, mint a terhelésnél: egy timeoutolt visszatérítés
-    // elhagyta a gépet. `failed`-ként rögzítve kiesik a plafonból, és a hívó
-    // rákényszerül egy ÚJ hivatkozásra — ami új kulcs, tehát a pénz másodszor
-    // is visszamegy.
-    Http::fake(['api.stripe.com/*' => Http::sequence()
-        ->push(stripe_body('payment_intent_succeeded'), 200)
-        ->push(['error' => ['type' => 'api_error']], 500)
-        ->push(['id' => 're_x', 'object' => 'refund', 'status' => 'succeeded',
-            'amount' => 1_000_000, 'currency' => 'huf'], 200),
-    ]);
+    // elhagyta a gépet. De a visszakérdezés OLVASÁS kell legyen: a létrehozó
+    // végpont újraküldése csak addig kérdés, amíg a szolgáltató
+    // idempotencia-kulcsa él (a Stripe-nál egy nap), utána második
+    // visszatérítés. És a válasz szemantikája is más: egy 4xx egy kérdésre
+    // („már visszatérítve") épp azt bizonyítja, hogy a pénz KIMENT.
+    $refundPosts = 0;
+
+    // EGY fake, kérésre válaszolva: a `Http::fake` hívások összeadódnak, és az
+    // első illeszkedő minta nyer — egy második regisztráció soha nem futna.
+    Http::fake(function ($request) use (&$refundPosts) {
+        if (str_contains($request->url(), '/payment_intents')) {
+            return Http::response(stripe_body('payment_intent_succeeded'), 200);
+        }
+
+        if ($request->method() === 'POST' && str_contains($request->url(), '/refunds')) {
+            $refundPosts++;
+
+            return Http::response(['error' => ['type' => 'api_error']], 500);
+        }
+
+        // A lista a MI azonosítónkat viseli — csak így található meg egy olyan
+        // visszatérítés, aminek a referenciája sosem ért el hozzánk.
+        $key = (string) DB::table('refunds')->value('idempotency_key');
+
+        return Http::response(['object' => 'list', 'data' => [[
+            'id' => 're_x', 'object' => 'refund', 'status' => 'succeeded',
+            'amount' => 1_000_000, 'currency' => 'huf',
+            'metadata' => ['ventpay_refund_id' => $key],
+        ]]], 200);
+    });
 
     $payment = $this->payments->payDocument($this->documentId, $this->method->id);
     $huf = new Currency('HUF', 0);
@@ -494,8 +517,6 @@ it('a bizonytalan kimenetelű visszatérítést ugyanazzal a kulccsal kérdezzü
     expect($uncertain->state)->toBe(PaymentState::Unknown)
         ->and(DB::table('outbox_events')->where('name', 'payment.refund_outcome_unknown')->count())->toBe(1);
 
-    // Ugyanazzal a hivatkozással: UGYANAZ a sor, ugyanaz a kulcs, és most
-    // megtudjuk, mi lett belőle.
     $resolved = $this->payments->refund(
         $payment->id, Money::of(10_000, $huf), 'duplicate', 'ticket-1'
     );
@@ -504,19 +525,43 @@ it('a bizonytalan kimenetelű visszatérítést ugyanazzal a kulccsal kérdezzü
         ->and($resolved->state)->toBe(PaymentState::Succeeded)
         ->and(DB::table('refunds')->count())->toBe(1);
 
-    $keys = [];
-    Http::assertSent(function ($request) use (&$keys): bool {
-        if (str_contains($request->url(), '/refunds')) {
-            $keys[] = $request->header('Idempotency-Key')[0] ?? null;
+    // A visszakérdezés GET volt: MÁSODIK visszatérítési kérés nem ment ki.
+    expect($refundPosts)->toBe(1);
+
+    Http::assertSent(fn ($request): bool => $request->method() === 'GET'
+        && str_contains($request->url(), '/refunds'));
+});
+
+it('ha a visszakérdezés sem tudja meg, a visszatérítés BIZONYTALAN marad', function () {
+    // Bizonyíték nélkül nem mozdul. Bukottnak írva kiesne a plafonból, és egy
+    // új hivatkozás másodszor is visszaküldené a pénzt.
+    Http::fake(function ($request) {
+        if (str_contains($request->url(), '/payment_intents')) {
+            return Http::response(stripe_body('payment_intent_succeeded'), 200);
         }
 
-        return true;
+        return $request->method() === 'POST'
+            ? Http::response(['error' => ['type' => 'api_error']], 500)
+            : Http::response(['object' => 'list', 'data' => []], 200);
     });
 
-    // A két visszatérítési kérés UGYANAZT a kulcsot vitte — ez teszi
-    // kérdéssé, nem második visszatérítéssé.
-    expect($keys)->toHaveCount(2)
-        ->and($keys[0])->toBe($keys[1]);
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $huf = new Currency('HUF', 0);
+
+    $this->payments->refund(
+        $payment->id, Money::of(31_000, $huf), 'duplicate', 'ticket-1'
+    );
+
+    $still = $this->payments->refund(
+        $payment->id, Money::of(31_000, $huf), 'duplicate', 'ticket-1'
+    );
+
+    expect($still->state)->toBe(PaymentState::Unknown);
+
+    // És a plafon zárva marad: MÁSIK hivatkozással sem megy ki újabb.
+    expect(fn () => $this->payments->refund(
+        $payment->id, Money::of(31_000, $huf), 'duplicate', 'ticket-2'
+    ))->toThrow(RefundTooLarge::class);
 });
 
 it('üres vagy szemét hivatkozással nem lehet visszatéríteni', function () {
@@ -535,4 +580,43 @@ it('üres vagy szemét hivatkozással nem lehet visszatéríteni', function () {
     }
 
     expect(DB::table('refunds')->count())->toBe(0);
+});
+
+it('a lemondás közben elmozduló fizetést nem írja felül', function () {
+    // A `settleFromCancel` az egyetlen írás volt a fájlban, ami nem nézte meg,
+    // tényleg ő mozdította-e a sort. Enélkül: kifizetettre állított bizonylat
+    // egy bukottként nyilvántartott fizetés mellett, plusz egy auditsor egy
+    // átmenetről, ami meg sem történt.
+    Http::fake(['api.stripe.com/*' => Http::sequence()
+        ->push(stripe_body('payment_intent_requires_action'), 200)
+        ->push([
+            'error' => [
+                'type' => 'invalid_request_error', 'code' => 'payment_intent_unexpected_state',
+                'payment_intent' => ['id' => 'pi_3Oq1aB2eZvKYlo2C0hijklmn', 'status' => 'succeeded'],
+            ],
+        ], 400),
+    ]);
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    $raced = false;
+
+    DB::beforeExecuting(function (string $query) use (&$raced, $payment): void {
+        if ($raced || ! str_contains($query, 'update "payments"')) {
+            return;
+        }
+
+        $raced = true;
+
+        // Egy másik szál közben lezárja a fizetést.
+        DB::table('payments')->where('id', $payment->id)->update(['state' => 'failed']);
+    });
+
+    expect(fn () => $this->payments->cancel($payment->id, 'feladom'))
+        ->toThrow(ConcurrentPaymentChange::class);
+
+    expect($raced)->toBeTrue()
+        // A bizonylat NEM lett kifizetett egy bukott fizetés mellett.
+        ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('open')
+        ->and(DB::table('outbox_events')->where('name', 'payment.succeeded')->count())->toBe(0);
 });

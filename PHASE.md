@@ -67,6 +67,13 @@
       az azt megelőzőben commitál — ezért KELL a gyógyító út, és az meg is van):
       a félbeszakadt rendezés a következő hívásnál befejeződik. Enélkül a pénz
       nálunk, a bizonylat örökre nyitva, a dunning fizető vevőt zaklat
+- [x] a bizonytalan kimenetelű visszatérítésről **visszakérdezünk** (a gateway
+      kontraktus kapott olvasó metódust): a létrehozó végpont újraküldése csak
+      addig kérdés, amíg a szolgáltató idempotencia-kulcsa él, utána második
+      visszatérítés. És a válasz szemantikája is más: egy 4xx egy KÉRDÉSRE
+      („már visszatérítve") épp azt bizonyítja, hogy a pénz kiment
+- [x] az **élő** vita is leköti a pénzt (`isWithheld()`), nem csak a lezárult:
+      különben a visszatérítés ugyanazt az összeget küldi vissza másodszor
 - [x] a visszatérítés kulcsa a **hívó saját hivatkozásából** (`refund:{id}:{ref}`),
       ellenőrzött alakkal; a sor a hívás ELŐTT íródik, a bukott visszatérítés
       **nem** ad `payment.refunded` eseményt, a bizonytalan kimenetelűt pedig

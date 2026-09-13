@@ -19,6 +19,7 @@ use App\Modules\Payments\Domain\Gateway\RefundResult;
 use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
+use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
@@ -42,6 +43,7 @@ final class StripeGateway implements PaymentGateway
         private readonly StripeAmountMapper $amounts,
         private readonly StripeErrorMapper $errors,
         private readonly StripeWebhookVerifier $webhooks,
+        private readonly Currencies $currencies,
     ) {}
 
     public function capabilities(): GatewayCapabilities
@@ -125,8 +127,12 @@ final class StripeGateway implements PaymentGateway
         $body = $this->client->post('refunds', [
             'payment_intent' => $request->paymentReference,
             'amount' => $this->amounts->toStripe($request->amount),
-        ] + ($request->reason === null ? [] : ['metadata' => ['reason' => $request->reason]]),
-            'refund', $request->idempotencyKey);
+            // Our own id travels with the refund, because after a timeout it
+            // is the only handle we have on it — the provider's reference
+            // never reached us.
+            'metadata' => ['ventpay_refund_id' => $request->idempotencyKey]
+                + ($request->reason === null ? [] : ['reason' => $request->reason]),
+        ], 'refund', $request->idempotencyKey);
 
         $failure = $this->client->failureIn($body, $this->errors);
 
@@ -205,6 +211,51 @@ final class StripeGateway implements PaymentGateway
         }
 
         return $reference;
+    }
+
+    public function findRefund(string $paymentReference, string $ourReference): ?RefundResult
+    {
+        // A read, not another write. The refund we are asking about may have
+        // no provider reference — a timeout leaves us only our own id, which
+        // is why it goes out as metadata on every refund we make.
+        $body = $this->client->get('refunds', [
+            'payment_intent' => $this->assertIntentReference($paymentReference),
+            'limit' => 100,
+        ]);
+
+        if ($this->client->failureIn($body, $this->errors) !== null) {
+            // We could not ask. Saying "no such refund" would be a claim we
+            // have no basis for, and the caller would read it as proof that
+            // nothing happened.
+            return null;
+        }
+
+        $refunds = is_array($body['data'] ?? null) ? $body['data'] : [];
+
+        foreach ($refunds as $refund) {
+            if (! is_array($refund)) {
+                continue;
+            }
+
+            $metadata = is_array($refund['metadata'] ?? null) ? $refund['metadata'] : [];
+
+            if (($metadata['ventpay_refund_id'] ?? null) !== $ourReference) {
+                continue;
+            }
+
+            $amount = $refund['amount'] ?? null;
+            $currency = $refund['currency'] ?? null;
+
+            return new RefundResult(
+                reference: is_string($refund['id'] ?? null) ? $refund['id'] : '',
+                amount: is_int($amount) && is_string($currency)
+                    ? $this->amounts->fromStripe($amount, $currency)
+                    : Money::of(1, $this->currencies->get('HUF')),
+                status: $this->refundStatus($refund),
+            );
+        }
+
+        return null;
     }
 
     public function detachPaymentMethod(string $token): void

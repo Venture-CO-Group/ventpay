@@ -138,6 +138,31 @@ final class StripeClient
     }
 
     /**
+     * @param  array<string, string|int>  $query
+     * @return array<string, mixed>
+     */
+    public function get(string $path, array $query): array
+    {
+        try {
+            $response = $this->http
+                ->withToken($this->secret())
+                ->withHeaders(['Stripe-Version' => (string) Config::get('ventpay.payments.stripe.api_version')])
+                ->get(self::BASE.ltrim($path, '/'), $query);
+
+            $body = $response->json();
+
+            if (is_array($body)) {
+                /** @var array<string, mixed> $body */
+                return $body;
+            }
+
+            return $this->unreadable(transient: ! $response->clientError());
+        } catch (ConnectionException) {
+            return $this->unreadable(transient: true);
+        }
+    }
+
+    /**
      * The key actually sent, which is not the key the caller passed.
      *
      * An idempotency key is unique within a tenant — the store's index is
