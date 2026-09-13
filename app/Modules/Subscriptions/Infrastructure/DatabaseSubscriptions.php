@@ -402,6 +402,8 @@ final class DatabaseSubscriptions implements Subscriptions
         string $reason,
         array $extraColumns = [],
         ?AuditActor $actor = null,
+        ?ChangeReason $code = null,
+        ?string $note = null,
     ): SubscriptionRef {
         // The clock ends a trial, not whoever happened to be holding the
         // request when it noticed. Attributing it to the caller puts a member
@@ -419,7 +421,7 @@ final class DatabaseSubscriptions implements Subscriptions
         ]) !== [];
 
         $this->database->connection()->transaction(function () use (
-            $subscriptionId, $from, $to, $reason, $extraColumns, $movesPeriod, $actor
+            $subscriptionId, $from, $to, $reason, $extraColumns, $movesPeriod, $actor, $code, $note
         ): void {
             $changes = $extraColumns + ['state' => $to->value, 'updated_at' => Date::now()];
 
@@ -451,7 +453,12 @@ final class DatabaseSubscriptions implements Subscriptions
                 throw new ConcurrentStateChange($subscriptionId, $from);
             }
 
-            $this->recordEvent($subscriptionId, $from, $to, $reason, $actor, ChangeReason::System);
+            // Null means the system moved it on its own — a sweep, a trial
+            // ending — and every such call site passes a literal it wrote
+            // itself. A caller with a person's words behind it has to say so,
+            // which is what cancel() does: the words go to `note`, where the
+            // retention reaches them, and never to `reason`.
+            $this->recordEvent($subscriptionId, $from, $to, $reason, $actor, $code ?? ChangeReason::System, $note);
 
             $this->outbox->record(new OutboxEvent($this->eventNameFor($to), [
                 'subscription_id' => $subscriptionId,
@@ -623,10 +630,13 @@ final class DatabaseSubscriptions implements Subscriptions
                     $reason,
                 );
 
+                // The code, not the words. The outbox goes to consumers
+                // outside this system and keeps its payload for a month; a
+                // person's sentence about a customer has no business on it.
                 $this->outbox->record(new OutboxEvent('subscription.changed', [
                     'subscription_id' => $subscriptionId,
                     'change' => 'cancel_at_period_end',
-                    'reason' => $reason,
+                    'reason' => ChangeReason::CustomerRequest->value,
                 ]));
             });
 
@@ -649,9 +659,15 @@ final class DatabaseSubscriptions implements Subscriptions
             function () use ($subscriptionId, $reason): SubscriptionRef {
                 $this->revokePendingSchedules($subscriptionId);
 
-                return $this->applyTransition($subscriptionId, SubscriptionState::Canceled, $reason, [
-                    'canceled_at' => Date::now(),
-                ]);
+                return $this->applyTransition(
+                    $subscriptionId,
+                    SubscriptionState::Canceled,
+                    'cancelled immediately',
+                    ['canceled_at' => Date::now()],
+                    null,
+                    ChangeReason::CustomerRequest,
+                    $reason,
+                );
             }
         );
     }
@@ -791,7 +807,7 @@ final class DatabaseSubscriptions implements Subscriptions
             $this->outbox->record(new OutboxEvent('subscription.changed', [
                 'subscription_id' => $subscriptionId,
                 'change' => 'cancellation_revoked',
-                'reason' => $reason,
+                'reason' => ChangeReason::CustomerRequest->value,
             ]));
         });
 

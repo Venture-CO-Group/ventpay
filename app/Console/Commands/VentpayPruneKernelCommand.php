@@ -13,9 +13,11 @@ use Illuminate\Support\Facades\Date;
  * Deletes the kernel's expired working data.
  *
  * idempotency_keys hold a stored response body, outbox_events hold a payload,
- * and the billing run's own log is keyed by subscription_id: all of them will
- * contain or point at customer data, so all of them need a retention period
- * and a way to end it. Without one, "we keep it forever" is the policy by
+ * the billing run's own log is keyed by subscription_id, and a change note is
+ * whatever somebody typed about a customer: all of them will contain or point
+ * at customer data, so all of them need a retention period and a way to end
+ * it. The note is cleared rather than deleted — its event is the record and
+ * stays. Without one, "we keep it forever" is the policy by
  * default, which is not a policy anyone chose — and a retention rule in a
  * config file with nothing that acts on it is the same policy wearing a
  * better hat.
@@ -42,7 +44,9 @@ final class VentpayPruneKernelCommand extends Command
         {--dry-run : Report what would be deleted and delete nothing}';
 
     /** @var string */
-    protected $description = 'Delete expired idempotency keys, delivered outbox events and old billing run logs';
+    protected $description =
+        'Delete expired idempotency keys, delivered outbox events and old billing run logs, '
+        .'and clear expired change notes';
 
     public function handle(DatabaseManager $database): int
     {

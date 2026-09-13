@@ -32,6 +32,14 @@ use Illuminate\Support\Facades\DB;
  * with data: once a voided document and its replacement exist for the same
  * period_start, the old constraint cannot be recreated. Stated rather than
  * discovered during a rollback.
+ *
+ * One guarantee moves house with this change. While the uniqueness was total,
+ * the database was the last line against billing a period twice; now that it
+ * only covers live documents, the last line is `billed_through`, which the
+ * application writes without a condition. The frontier guard in the run
+ * reaches it first, so there is no path today — but the guarantee is in PHP
+ * now, not in SQL, and BACKLOG names the exclusion constraint that would
+ * bring it back for M5.
  */
 return new class extends Migration
 {

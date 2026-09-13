@@ -21,7 +21,7 @@
 | M1.2 | Ügyfél és előfizetés | `feat/m1-subscriptions` | ✅ mergelve |
 | M1.3 | Arányosítás és preview | `feat/m1-proration` | ✅ mergelve (12 review-kör) |
 | M1.4 | Számlázási futás és billing_document | `feat/m1-billing-run` | ✅ mergelve (7 review-kör) |
-| M1.5 | Tulajdonosi döntések: sztornó-újraszámlázás, indoklás-enum | `feat/m1-owner-decisions` | 🟡 folyamatban |
+| M1.5 | Tulajdonosi döntések: sztornó-újraszámlázás, indoklás-enum | `feat/m1-owner-decisions` | ✅ mergelve (2 review-kör) |
 | M1.6 | Szüneteltetés: a periódus órája megáll | `feat/m1-pause-clock` | ⬜ |
 
 ## M2 — Stripe (Track B)
@@ -227,6 +227,10 @@ A reviewerek jóváhagyták az M1.2-t, de ezeket odébb tettük, mert az API-ré
 - **Amíg ez nincs kész, a kód a régi szabályt követi** (a fordulónapi állapot dönt), tehát
   a szüneteltetés élesítése ELŐTT a packetnek meg kell lennie. A HUMAN-QUEUE #18 ezt
   kimondja.
+- **A `transition()` kontraktusmetódus szabad szövege** a megőrzés nélküli
+  `subscription_events.reason` oszlopba megy. Ma minden hívója a rendszer saját literálját
+  adja (seprések), tehát a `system` kód igaz — de a Payments modul ezt fogja hívni az első
+  fizetéskor. A `ChangeReason` mintáját ide is át kell hozni, mielőtt bekötjük.
 - **A `void()` indoklása még szabad szöveg**, és az `audit_logs.changes`-be megy, aminek
   nincs megőrzési szabálya. Az M5 „javított bizonylat" folyamata épp ezt a metódust fogja
   hívni, emberi kézzel gépelt indoklással. A `ChangeReason` mintáját ide is át kell hozni,

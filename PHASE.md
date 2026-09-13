@@ -73,6 +73,25 @@ viselkedést, egy pedig külön packetet nyitott.
 - [x] a két migráció docblockja kimondja, hogy a `down()` **adattal nem mindig
       visszafordítható**, és hogy a backfill+constraint egy migrációban precedensnek rossz
 
+### Második biztonsági kör — **blokkoló nincs**
+
+- [x] **az S5 javítása a `cancel()` felén nem történt meg**, és a commit üzenetem az
+      ellenkezőjét állította: az azonnali lemondás a hívó szavait változatlanul a
+      megőrzés nélküli `reason` oszlopba írta, `system` kóddal — épp az a hamis
+      attribúció, amit a blokkoló tiltott. Most mindkét ág a `note`-ba teszi
+- [x] **a `reason_code` öt írójából egy volt mérve.** A létrehozás `migration`-nek, az
+      átmenet `correction`-nek, a periódusvégi lemondás `system`-nek átírva mind túlélte
+      a teljes készletet. Mind az öt állítva
+- [x] **a zárt lista három kézzel karbantartott példányban él** — a PHP enum, az OpenAPI
+      séma és egy DB-kényszer —, és semmi nem kötötte össze őket. A szétcsúszásuk nem
+      szintaktikai hiba, hanem 500-as válasz: a validáció átengedi, a CHECK elutasítja.
+      Szerződéses teszt köti össze a hármat
+- [x] a periódusvégi lemondás és a visszavonás szabad szövege sem megy ki az outboxra
+- [x] a metszés `$description`-je és docblockja a megjegyzés-ürítést is elmondja
+- [x] a migráció kimondja, hogy **egy garancia házat költözött**: a részleges egyediséggel
+      a dupla számlázás elleni utolsó védvonal a `billed_through` lett, ami PHP-ből íródik
+      — a DB-be az M5 exclusion constraintje hozza vissza
+
 **Átvitt tételek:** a `void()` indoklása még szabad szöveg (M5), a megjegyzésekre nincs
 kérésre-törlési út (HUMAN-QUEUE #15 nevesíti), és a pótbizonylat szerkezeti kényszere
 (exclusion constraint a periódus-tartományra) az M5-tel egy packetben.
