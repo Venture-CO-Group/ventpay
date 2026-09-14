@@ -9,6 +9,7 @@ use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
 use App\Modules\Tax\Domain\Contracts\TaxEngine;
 use App\Modules\Tax\Domain\Contracts\Vies;
+use App\Modules\Tax\Domain\DecisionGrounds;
 use App\Modules\Tax\Domain\Evidence;
 use App\Modules\Tax\Domain\EvidenceKind;
 use App\Modules\Tax\Domain\ReviewReason;
@@ -393,15 +394,21 @@ it('a bizonyítéknak AZT az országot kell alátámasztania, amin a döntés á
 
 it('EU-n KÍVÜLI állítás sem áll, ha a bizonyíték az Unióba mutat', function () {
     // Itt a tét a legnagyobb: elfogadva nulla ÁFÁ-t számláznánk egy uniós
-    // fogyasztónak. A darabszám-szabály alól az EU-n kívüli ügylet fel van
-    // mentve — a KÖVETKEZETESSÉG alól nem.
+    // fogyasztónak.
+    //
+    // KÉT bizonyítékkal, hogy a darabszám-szabályon ne akadjon meg: eggyel a
+    // teszt átment volna akkor is, ha a KÖVETKEZETESSÉG ellenőrzése hiányzik —
+    // vagyis nem azt mérte volna, amit a címe állít. A testvérén (a fordított
+    // adózás ország-egyezése) ugyanez a hiba volt.
     tax_rate('HU', 'standard', 2_700);
 
     $decision = $this->engine->determine(tax_context('US', evidence: [
         new Evidence(EvidenceKind::BillingAddress, 'DE'),
+        new Evidence(EvidenceKind::PaymentMethodCountry, 'DE'),
     ]));
 
-    expect($decision->treatment)->toBe(TaxTreatment::ManualReview);
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview)
+        ->and($decision->reviewReason)->toBe(ReviewReason::ContradictingEvidence);
 });
 
 it('EU-n KÍVÜLI ügylet sem áll bizonyíték nélkül', function () {
@@ -657,4 +664,43 @@ it('a KIMARADÁS alatt hozott OSS-döntés megkülönböztethető marad', functi
 
     expect($row->treatment)->toBe('oss')
         ->and($row->review_reason)->toBe('verification_unavailable');
+});
+
+it('az ALAP megnevezése követi a valóságot, nem egy alapértelmezést', function () {
+    // A `grounds` oszlop annak a kérdésnek a válasza, hogy „mi alapozta meg ezt
+    // a teljesítési helyet". Ha a motor mindenre ugyanazt írja, az oszlop
+    // hazudik minden hétköznapi bizonylaton — és sem a rögzítő, sem a séma nem
+    // szól érte, mert mindkettő csak a szókincset nézi.
+    tax_rate('HU', 'standard', 2_700);
+    $at = tax_rate('AT', 'standard', 2_000);
+
+    // Fogyasztó: a bizonyíték az alap.
+    expect($this->engine->determine(tax_context('AT'))->grounds)
+        ->toBe(DecisionGrounds::Evidence);
+
+    // Belföldi cég: a saját adószáma, ellenőrzés nélkül.
+    expect($this->engine->determine(tax_context('HU', business: true, vatNumber: 'HU12345678'))->grounds)
+        ->toBe(DecisionGrounds::DomesticVatNumber);
+
+    // Határon átnyúló cég: a megerősített adószám.
+    vies_says('DE123456789', valid: true);
+
+    expect($this->engine->determine(tax_context('DE', business: true, vatNumber: 'DE123456789'))->grounds)
+        ->toBe(DecisionGrounds::VerifiedVatNumber);
+
+    expect($at)->not->toBeEmpty();
+});
+
+it('IDEGEN országú adószám a belföldi rövidítést sem nyitja ki', function () {
+    // Egy német adószámmal magyar országot állító cég: a rövidítés alapja az,
+    // hogy a SAJÁT országa adószámát hozza. Enélkül a bizonyíték nélküli német
+    // magánszemély magyar elbánást kapna, `domestic_vat_number` alappal.
+    tax_rate('HU', 'standard', 2_700);
+
+    $decision = $this->engine->determine(
+        tax_context('HU', business: true, vatNumber: 'DE123456789', evidence: [])
+    );
+
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview)
+        ->and($decision->reviewReason)->toBe(ReviewReason::InsufficientEvidence);
 });

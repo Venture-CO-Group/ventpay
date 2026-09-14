@@ -26,7 +26,7 @@ final readonly class DatabaseTaxRates implements TaxRates
     public function inForce(string $country, string $kind, string $onDate): ?StoredTaxRate
     {
         $row = $this->table()
-            ->where('country', strtoupper($country))
+            ->where('country', $country)
             ->where('kind', $kind)
             ->where('valid_from', '<=', $onDate)
             ->where(fn (Builder $query) => $query->whereNull('valid_to')->orWhere('valid_to', '>=', $onDate))

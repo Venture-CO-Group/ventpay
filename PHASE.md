@@ -64,33 +64,38 @@
 - [x] tizenhárom ültetett hiba, mind elbukott (hármat csak a második körben: a
       VIES-kimaradás útja fedetlen volt)
 
-### A három review-kör után
+### A hat review-kör után
 
-Hat blokkoló összesen — 3 az elsőben, 3 a másodikban, 2 a harmadikban —, és
-mind ugyanarra a két mintára megy vissza.
+Tíz blokkoló összesen — 3 + 3 + 2 + 2 —, és mind ugyanarra a néhány mintára megy
+vissza. Érdemes sorrendben látni őket, mert minden kör eggyel FELJEBB csúszott:
 
-**Az első: egy szabály, több helyen leírva, elcsúszik.** Az adószámra NÉGY
-alakszabály élt (kontextus, éles adapter, null driver, DB CHECK), és a
-legszigorúbb az alapértelmezett driveré volt: egy `HU 12345678` — ahogy az
-emberek írják — átment háromon és kivétellel szállt el a negyediken. Most egy
-`VatNumber` típus van, amin mind a négy hívó átmegy. Ugyanez a minta hozta a
-görög csapdát: az ISO kód `GR`, a közösségi adószám prefixe `EL`, és a kettő
-azonosítása egyszer minden görög B2B vevőt elbírálásra küldött, egyszer pedig
-egy görög fogyasztói számlát nulla százalékra vitt.
+1. **A szabály nincs betartatva.** Kitalált árfolyam, nem záró kényszer.
+2. **A szabály több helyen van leírva, és elcsúszik.** Négy alakszabály az
+   adószámra; a legszigorúbb az alapértelmezett driveré, tehát egy `HU 12345678`
+   — ahogy az emberek írják — három helyen átment és a negyediken robbant.
+3. **A javítás a kimentésbe kerül, nem a TÉNYRE**, amit a döntési fa olvas. Egy
+   német adószám osztrák vevővel megkapta a fordított adózást.
+4. **A javítás az ESETRE kerül, nem a HALMAZRA.** Az `EL` elutasítása egyelemű
+   tiltólista volt; `SP`, `UK`, `XI` átment és némán nullázódott.
+5. **A javítás a RITKA ágra kerül, nem a gyakorira.** A rögzítő őre csak üres
+   bizonyítéknál futott — vagyis a hétköznapi bizonylaton soha.
 
-**A második: a javítás a kimentésbe kerül, nem a tényre.** A harmadik kör
-blokkolója ez volt: az ország-egyezést a bizonyíték-kimentésbe tettem, miközben
-a döntési fa a nyers `vies_valid` tényt olvassa — tehát egy német adószám
-osztrák vevővel MEGKAPTA a fordított adózást, nulla ÁFÁ-val, egy `country='DE'`
-ellenőrzésre hivatkozva. A tesztem pedig egy bizonyítékkal futott, tehát a
-darabszám-szabályon bukott el, nem azon, amit a címe állít: átment volna a
-javítás nélkül is.
+Mellette a másik visszatérő alak, és ez a saját fegyelmem hibája volt, nem a
+kódé: **hat teszt, ami rossz okból zöld.** Egy bizonyítékkal futó teszt, ami a
+darabszám-szabályon akadt meg, nem azon, amit a címe állít; egy őr tesztje, ami
+egyetlen sorban sértett két feltételt, tehát bármelyik felét ki lehetett venni a
+kódból; egy nyers insert, ami két kényszert sértett egyszerre; egy szerződéses
+teszt, ami nem a produkciós táblát olvasta, hanem az előző tesztfájl maradékát.
 
-Mellé a mérhető üzemi találat: a belföldi B2B-nél nem kérdezünk VIES-t, tehát a
-megerősített-kimentés sosem élt — és egy Revolut- vagy Wise-kártya kibocsátója
-LT vagy BE, amit a rendszer bizonyítékként hoz. Minden ilyen belföldi cég MINDEN
-bizonylata emberi sorba állt volna, miközben ugyanaz a cég határon átnyúlóan
-automatikusan eldől.
+Ezeket nem az fogta meg, hogy a teszt zöld volt. Az ültetett hiba fogta meg —
+és a hatodik körben a review MUTÁCIÓVAL mérte a javításaimat, ami az egyetlen
+módszer, ami megkülönbözteti a „van teszt" állapotot a „a teszt bizonyít
+valamit" állapottól.
+
+A legérdemibb szerkezeti tanulság a `DecisionGrounds`: a rögzítő korábban
+TALÁLGATTA, mi alapozta meg a döntést, és a három alapból csak kettőt ismert fel
+— a harmadikra (belföldi adószám) elvből nincs nyom. A találgatás volt a hiba,
+nem a szabály. A döntés most kimondja, mire állt.
 
 ## Amit az M3.2 NEM csinál
 

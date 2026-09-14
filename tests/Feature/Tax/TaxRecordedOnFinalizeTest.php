@@ -51,6 +51,12 @@ function recorded_tax_rate(string $country, string $kind, int $bps): string
     return test()->loadTaxRate($country, $kind, $bps);
 }
 
+/**
+ * A rögzítő teszteléséhez elég alak — de csak OSS-re és elbírálásra használjuk.
+ * Fordított adózást `grounds: Evidence`-szel a motor sosem ad (az mindig
+ * megerősített számon áll), és egy fixtúra, ami ilyet tanít, rossz alakot
+ * rögzít a következő olvasóban.
+ */
 function recorded_decision(TaxTreatment $treatment, ?string $rateId, int $bps): TaxDecision
 {
     return new TaxDecision(
@@ -161,10 +167,26 @@ it('a bizonyíték oszlopa nyers IP-t nem fogad el — a DB sem', function () {
 });
 
 it('a fordított adózás nulla kulccsal, kulcs-hivatkozás nélkül rögzül', function () {
-    $id = $this->determinations->record(
-        (string) Str::uuid(),
-        recorded_decision(TaxTreatment::ReverseCharge, null, 0),
-    );
+    // A valódi alakjában: megerősített adószámra hivatkozva, mert a motor csak
+    // úgy ad fordított adózást.
+    $checkId = (string) Str::uuid();
+
+    DB::table('vies_checks')->insert([
+        'id' => $checkId, 'tenant_id' => $this->tenant->id, 'vat_number' => 'AT123456789',
+        'country' => 'AT', 'requested_at' => now(), 'valid' => true,
+        'consultation_number' => 'WAPI-X', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $id = $this->determinations->record((string) Str::uuid(), new TaxDecision(
+        treatment: TaxTreatment::ReverseCharge,
+        placeOfSupply: 'AT',
+        taxRateId: null,
+        rateBps: 0,
+        taxAmount: Money::of(0, new Currency('EUR', 2)),
+        evidence: [new Evidence(EvidenceKind::BillingAddress, 'AT')],
+        viesCheckId: $checkId,
+        grounds: DecisionGrounds::VerifiedVatNumber,
+    ));
 
     /** @var object{treatment: string, rate_bps: int, reference: string} $row */
     $row = DB::table('tax_determinations')->where('id', $id)->first();

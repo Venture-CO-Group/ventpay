@@ -239,8 +239,8 @@ return new class extends Migration
             'alter table tax_determinations add constraint tax_determinations_reason_matches_treatment
              check (
                  (treatment = \'manual_review\' and review_reason is not null)
-                 or (treatment <> \'manual_review\'
-                     and (review_reason is null or review_reason = \'verification_unavailable\'))
+                 or (treatment = \'oss\' and (review_reason is null or review_reason = \'verification_unavailable\'))
+                 or (treatment not in (\'manual_review\', \'oss\') and review_reason is null)
              )'
         );
 

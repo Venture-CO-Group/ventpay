@@ -50,7 +50,13 @@ final readonly class TaxDecision
          */
         public ?DecisionGrounds $grounds = null,
     ) {
-        $noted = $reviewReason === ReviewReason::VerificationUnavailable;
+        // Only OSS, because only OSS can be reached under an outage: domestic
+        // never asks the service, and the other treatments are not what the
+        // fallback produces. Left open to every decided treatment, a `domestic`
+        // row could carry the mark from a migration or a console script — and
+        // HUMAN-QUEUE #44's "which invoices need revisiting" question rests on
+        // that mark meaning exactly one thing.
+        $noted = $reviewReason === ReviewReason::VerificationUnavailable && $treatment === TaxTreatment::Oss;
 
         if ($treatment === TaxTreatment::ManualReview && $reviewReason === null) {
             throw new InvalidArgumentException('A review has to say why.');
@@ -62,8 +68,8 @@ final readonly class TaxDecision
             // message in the middle of a billing run, while every other
             // invariant here is a readable exception.
             throw new InvalidArgumentException(
-                'Only an unreachable verification service is a note a decided determination may carry; '
-                .'every other reason means the decision was not taken.'
+                'The only note a decided determination may carry is an unreachable verification service, '
+                .'and only on an OSS treatment — every other reason means the decision was not taken.'
             );
         }
 

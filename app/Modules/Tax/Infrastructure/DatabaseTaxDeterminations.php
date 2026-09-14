@@ -6,6 +6,7 @@ namespace App\Modules\Tax\Infrastructure;
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
+use App\Modules\Tax\Domain\CountryCode;
 use App\Modules\Tax\Domain\DecisionGrounds;
 use App\Modules\Tax\Domain\Evidence;
 use App\Modules\Tax\Domain\TaxDecision;
@@ -37,6 +38,13 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
      * was the bug: it could only look for evidence rows or a verification, and
      * an unverified domestic VAT number leaves neither — so the engine's
      * ordinary domestic output was refused here.
+     *
+     * Unconditionally, which is the second half of the same lesson. Called only
+     * when the evidence list was empty — which is how it was first written —
+     * the check never ran on an ordinary invoice: a reverse-charge decision
+     * that also carried an indication or two skipped it entirely, and with it
+     * the requirement that the cited verification be valid and for the right
+     * country. The guard existed and did not apply where it mattered.
      */
     private function groundsHold(TaxDecision $decision): bool
     {
@@ -45,15 +53,14 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
         }
 
         return match ($decision->grounds) {
-            // Evidence is the caller's own rows, and there are none — that is
-            // what brought us here.
-            DecisionGrounds::Evidence, null => false,
+            DecisionGrounds::Evidence => $decision->evidence !== [],
+            null => false,
             DecisionGrounds::VerifiedVatNumber => $this->verificationSupports($decision),
             // The home country, checked against the same configuration the
             // engine read. A decision claiming this ground for anywhere else
             // is claiming a shortcut that does not exist.
             DecisionGrounds::DomesticVatNumber => $decision->placeOfSupply
-                === (string) Config::get('ventpay.tax.home_country'),
+                === CountryCode::parse((string) Config::get('ventpay.tax.home_country'))->value,
         };
     }
 
@@ -66,6 +73,11 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
     private function verificationSupports(TaxDecision $decision): bool
     {
         if ($decision->viesCheckId === null) {
+            // A fast path, not a guard: the query below would find nothing for
+            // a null id and reach the same answer. Said out loud because a
+            // mutation that deletes these three lines changes no behaviour, and
+            // the next person to measure coverage here should not spend time
+            // hunting for the missing test.
             return false;
         }
 
@@ -103,7 +115,7 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
                 'updated_at' => $now,
             ]);
 
-            if ($decision->evidence === [] && ! $this->groundsHold($decision)) {
+            if (! $this->groundsHold($decision)) {
                 throw new LogicException(
                     'A tax determination naming a place of supply must carry the grounds it stood on. '
                     .'Recording the conclusion without them is worse than recording nothing.'

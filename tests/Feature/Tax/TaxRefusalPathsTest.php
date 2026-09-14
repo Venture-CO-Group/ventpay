@@ -14,13 +14,16 @@ use App\Modules\Tax\Domain\CountryCode;
 use App\Modules\Tax\Domain\DecisionGrounds;
 use App\Modules\Tax\Domain\Evidence;
 use App\Modules\Tax\Domain\EvidenceKind;
+use App\Modules\Tax\Domain\ReviewReason;
 use App\Modules\Tax\Domain\TaxContext;
 use App\Modules\Tax\Domain\TaxDecision;
 use App\Modules\Tax\Domain\TaxTreatment;
 use App\Modules\Tax\Domain\UndeterminableTax;
 use App\Modules\Tax\Domain\VatNumber;
+use App\Modules\Tax\Domain\ViesOutcome;
 use App\Modules\Tax\Domain\ViesUnavailable;
 use App\Modules\Tax\Infrastructure\NullVies;
+use App\Modules\Tax\Infrastructure\RuleTaxEngine;
 use App\Modules\Tax\Infrastructure\ViesFactory;
 use App\Support\Drivers\LiveDriverDisabled;
 use Illuminate\Database\QueryException;
@@ -432,6 +435,9 @@ it('a null driver UGYANÚGY kanonizál, mint az éles', function () {
 });
 
 it('a döntés nem hivatkozhat MÁS bérlő ellenőrzésére', function () {
+    // Minden MÁS szempontból érvényes sor: a `grounds` ki van töltve, a kulcs
+    // hivatkozva — így pontosan az idegen kulcs bukik, nem valami más, ami
+    // véletlenül előbb szólal meg.
     // Ez a lánc egyetlen szeme volt horgonyzatlan — és épp az, ami a
     // konzultációs számot hordozza, vagyis amit egy adóellenőrzés bizonyítékként
     // elfogad.
@@ -449,6 +455,7 @@ it('a döntés nem hivatkozhat MÁS bérlő ellenőrzésére', function () {
         // kulcs a (tenant_id, id) páron megy.
         'vies_check_id' => (string) Str::uuid(),
         'reference' => 'oss',
+        'grounds' => 'verified_vat_number',
         'decided_at' => now(),
         'created_at' => now(),
         'updated_at' => now(),
@@ -643,4 +650,129 @@ it('egy valódi ISO-kód nem tűnik el attól, hogy prefix-leképzés kulcsa les
 
     expect(CountryCode::parse('MC')->value)->toBe('MC')
         ->and(fn () => CountryCode::parse('EL'))->toThrow(InvalidArgumentException::class);
+});
+
+it('az őr a BIZONYÍTÉKOS úton is fut, nem csak üres bizonyítéknál', function () {
+    // Ez volt a rés: az ellenőrzés csak akkor futott, ha nem volt bizonyíték —
+    // vagyis a hétköznapi bizonylaton soha. Egy fordított adózású döntés, ami
+    // egy-két jelzést is hordoz, teljesen kihagyta, és vele azt a követelményt,
+    // hogy a hivatkozott ellenőrzés érvényes és a megfelelő országé legyen.
+    $checkId = cited_check($this->tenant->id, valid: false, country: 'AT');
+
+    expect(fn () => app(TaxDeterminations::class)->record((string) Str::uuid(), new TaxDecision(
+        treatment: TaxTreatment::ReverseCharge,
+        placeOfSupply: 'AT',
+        taxRateId: null,
+        rateBps: 0,
+        taxAmount: Money::of(0, new Currency('EUR', 2)),
+        evidence: [new Evidence(EvidenceKind::BillingAddress, 'AT')],
+        viesCheckId: $checkId,
+        grounds: DecisionGrounds::VerifiedVatNumber,
+    )))->toThrow(LogicException::class);
+});
+
+it('a bizonyítékra hivatkozó döntésnek TÉNYLEG kell bizonyíték', function () {
+    expect(fn () => app(TaxDeterminations::class)->record((string) Str::uuid(), new TaxDecision(
+        treatment: TaxTreatment::Oss,
+        placeOfSupply: 'AT',
+        taxRateId: $this->loadTaxRate('AT', 'standard', 2_000),
+        rateBps: 2_000,
+        taxAmount: Money::of(2_000, new Currency('EUR', 2)),
+        evidence: [],
+        grounds: DecisionGrounds::Evidence,
+    )))->toThrow(LogicException::class);
+});
+
+it('a megerősített alap ELLENŐRZÉST is kell hogy nevezzen', function () {
+    // A `ViesOutcome` megengedi a valid=true + checkId=null párost, tehát egy
+    // jövőbeli adapter vagy gyorsítótár-ág elég hozzá, hogy hivatkozás nélküli
+    // „megerősített" alap kerüljön a sorba.
+    //
+    // BIZONYÍTÉKKAL, szándékosan: bizonyíték nélkül a döntés a másik ágon is
+    // elbukna, tehát a teszt nem ezt a feltételt mérné.
+    expect(fn () => app(TaxDeterminations::class)->record((string) Str::uuid(), new TaxDecision(
+        treatment: TaxTreatment::ReverseCharge,
+        placeOfSupply: 'AT',
+        taxRateId: null,
+        rateBps: 0,
+        taxAmount: Money::of(0, new Currency('EUR', 2)),
+        evidence: [new Evidence(EvidenceKind::BillingAddress, 'AT')],
+        viesCheckId: null,
+        grounds: DecisionGrounds::VerifiedVatNumber,
+    )))->toThrow(LogicException::class);
+
+    // És a séma is: a `grounds` megvan, de a hivatkozás nincs.
+    expect(DB::table('tax_determinations')->count())->toBe(0);
+});
+
+it('a döntés nem hordozhat alapot megnevezetlenül, és jelölést sem akárhol', function () {
+    // A TaxDecision saját invariánsai, olvasható kivétellel — enélkül nyers
+    // Postgres-üzenet jönne a rögzítés pillanatában, a számlázási futás
+    // közepén, miközben minden más invariáns itt olvasható hibát ad.
+    expect(fn () => new TaxDecision(
+        treatment: TaxTreatment::Oss,
+        placeOfSupply: 'AT',
+        taxRateId: null,
+        rateBps: 0,
+        taxAmount: Money::of(0, new Currency('EUR', 2)),
+        evidence: [],
+    ))->toThrow(InvalidArgumentException::class, 'what established it');
+
+    expect(fn () => new TaxDecision(
+        treatment: TaxTreatment::Domestic,
+        placeOfSupply: 'HU',
+        taxRateId: null,
+        rateBps: 0,
+        taxAmount: Money::of(0, new Currency('EUR', 2)),
+        evidence: [],
+        reviewReason: ReviewReason::VerificationUnavailable,
+        grounds: DecisionGrounds::DomesticVatNumber,
+    ))->toThrow(InvalidArgumentException::class, 'only on an OSS treatment');
+
+    expect(fn () => new TaxDecision(
+        treatment: TaxTreatment::ManualReview,
+        placeOfSupply: null,
+        taxRateId: null,
+        rateBps: 0,
+        taxAmount: Money::of(0, new Currency('EUR', 2)),
+        evidence: [],
+    ))->toThrow(InvalidArgumentException::class, 'A review has to say why');
+});
+
+it('a kimaradás-kapcsoló csak a két értelmes értéket fogadja el', function () {
+    // Bármi mást némán OSS-re fordítva: `reverse_charge`-ra állítva a rendszer
+    // az ELLENKEZŐJÉT tette annak, amit kértek — minden határon átnyúló B2B
+    // számlára rákerült a vevő tagállamának ÁFÁ-ja, a kimaradás teljes hosszán,
+    // szándékos döntésnek látszó jelöléssel.
+    $this->loadTaxRate('HU', 'standard', 2_700);
+    $this->loadTaxRate('DE', 'standard', 1_900);
+
+    config()->set('ventpay.tax.vies_unavailable_treatment', 'reverse_charge');
+
+    app()->instance(Vies::class, new class implements Vies
+    {
+        public function check(string $vatNumber): ViesOutcome
+        {
+            throw ViesUnavailable::because('teszt');
+        }
+    });
+    // A kontraktus `scoped`, tehát a korábban feloldott motor a RÉGI Vies-t
+    // tartja. Mindkét kulcsot el kell felejteni, különben a teszt a saját
+    // konténer-gyorsítótárát méri.
+    app()->forgetInstance(TaxEngine::class);
+    app()->forgetInstance(RuleTaxEngine::class);
+
+    $engine = app()->make(RuleTaxEngine::class);
+
+    expect(fn () => $engine->determine(new TaxContext(
+        customerCountry: 'DE',
+        isBusiness: true,
+        vatNumber: 'DE123456789',
+        evidence: [
+            new Evidence(EvidenceKind::BillingAddress, 'DE'),
+            new Evidence(EvidenceKind::PaymentMethodCountry, 'DE'),
+        ],
+        amount: Money::of(10_000, new Currency('EUR', 2)),
+        suppliedOn: '2026-04-10',
+    )))->toThrow(RuntimeException::class, "only 'manual_review' and 'oss'");
 });

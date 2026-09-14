@@ -9,6 +9,7 @@ use App\Modules\Platform\Domain\Money\Rounding;
 use App\Modules\Tax\Domain\Contracts\TaxEngine;
 use App\Modules\Tax\Domain\Contracts\TaxRates;
 use App\Modules\Tax\Domain\Contracts\Vies;
+use App\Modules\Tax\Domain\CountryCode;
 use App\Modules\Tax\Domain\DecisionGrounds;
 use App\Modules\Tax\Domain\Evidence;
 use App\Modules\Tax\Domain\ReviewReason;
@@ -361,11 +362,25 @@ final readonly class RuleTaxEngine implements TaxEngine
 
     private function unavailableTreatment(TaxContext $context): TaxDecision
     {
-        $configured = TaxTreatment::tryFrom((string) Config::get('ventpay.tax.vies_unavailable_treatment'))
-            ?? throw new RuntimeException(
-                'ventpay.tax.vies_unavailable_treatment names a treatment that does not exist. This decides '
-                .'what happens to every cross-border business invoice during a VIES outage (HUMAN-QUEUE #44).'
+        $setting = (string) Config::get('ventpay.tax.vies_unavailable_treatment');
+        $configured = TaxTreatment::tryFrom($setting);
+
+        // Two values mean anything here, and everything else was being turned
+        // into OSS in silence. Set to reverse_charge — the other reading the
+        // specification allows, and the one the configuration's own comment
+        // names — the system did the opposite of what was asked: it charged the
+        // customer's member state VAT on every cross-border business invoice
+        // for the length of the outage, marked as a deliberate decision. The
+        // tree's three guards exist so a silently disabled rule cannot charge
+        // VAT unnoticed; this is the same failure one level up, and it had no
+        // guard at all.
+        if (! in_array($configured, [TaxTreatment::ManualReview, TaxTreatment::Oss], true)) {
+            throw new RuntimeException(
+                "ventpay.tax.vies_unavailable_treatment is '{$setting}'. It decides what happens to every "
+                .'cross-border business invoice during a verification outage (HUMAN-QUEUE #44), and only '
+                ."'manual_review' and 'oss' say anything this engine can act on."
             );
+        }
 
         if ($configured === TaxTreatment::ManualReview) {
             return $this->undecided($context, ReviewReason::VerificationUnavailable);
@@ -470,7 +485,10 @@ final readonly class RuleTaxEngine implements TaxEngine
 
     private function homeCountry(): string
     {
-        $home = (string) Config::get('ventpay.tax.home_country');
+        // Through the type, so a lowercase 'hu' says what is actually wrong
+        // instead of "not on the member state list", which is true and
+        // misleading.
+        $home = CountryCode::parse((string) Config::get('ventpay.tax.home_country'))->value;
 
         if (! $this->inUnion($home)) {
             // The tree tests `in_eu` before `domestic`, so a home country that
