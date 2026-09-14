@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure\Stripe;
 
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Domain\Gateway\BalanceTransaction;
+use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
+use App\Modules\Payments\Domain\Gateway\BalanceTransactionType;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
@@ -21,6 +24,7 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\UnsupportedAmount;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\UnknownCurrency;
 use App\Modules\Platform\Domain\ReadsPayloadDepth;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
@@ -40,6 +44,9 @@ use JsonException;
 final class StripeGateway implements PaymentGateway
 {
     use ReadsPayloadDepth;
+
+    /** The provider's maximum, so a month takes as few round trips as it can. */
+    private const BALANCE_PAGE = 100;
 
     public function __construct(
         private readonly StripeClient $client,
@@ -80,6 +87,27 @@ final class StripeGateway implements PaymentGateway
         );
     }
 
+    /**
+     * No `expand` on this request, and the reason is worth the paragraph.
+     *
+     * The settlement moment would be useful here too — but this is an
+     * idempotent POST, and the provider compares an incoming request's
+     * parameters against the original's and refuses when they differ. A key
+     * issued before a deployment and retried after it would come back as an
+     * `idempotency_error`, which this adapter maps to a non-retryable refusal:
+     * the payment ends permanently failed while the first request may well
+     * have charged the customer.
+     *
+     * Versioning the idempotency key would avoid that refusal and buy
+     * something worse — a fresh key is a *new* request to the provider, so the
+     * retry of a call that already charged charges again.
+     *
+     * So the expansion lives on the read (findPaymentIntent), which is where
+     * the moment actually matters: a synchronous confirm settles inside this
+     * round trip, where our clock and the provider's differ by milliseconds. A
+     * payment that settles later does so through a webhook, and that path
+     * reads the expanded intent.
+     */
     public function createPaymentIntent(PaymentIntentRequest $request): PaymentIntentResult
     {
         $payload = [
@@ -222,7 +250,9 @@ final class StripeGateway implements PaymentGateway
         // GET, not another POST. Re-posting the create endpoint looks like a
         // question only while the provider's idempotency key is alive, and
         // becomes a second payment the moment it expires.
-        $body = $this->client->get('payment_intents/'.$this->assertIntentReference($reference), []);
+        $body = $this->client->get('payment_intents/'.$this->assertIntentReference($reference), [
+            'expand' => ['latest_charge.balance_transaction'],
+        ]);
 
         if ($this->client->failureIn($body, $this->errors) !== null) {
             // We could not ask. Returning a state here would be inventing one,
@@ -246,6 +276,7 @@ final class StripeGateway implements PaymentGateway
                 amount: $this->settledAmount($body, $expected),
                 requiresActionUrl: $this->redirectUrl($body),
                 failureCode: $this->lastFailureCode($body),
+                settledAt: $this->providerMoment($body),
             );
         } catch (InvalidArgumentException) {
             // An unmapped status or a body with no id. Null rather than an
@@ -254,6 +285,45 @@ final class StripeGateway implements PaymentGateway
             // stack trace in a queue worker.
             return null;
         }
+    }
+
+    /**
+     * When the money moved, on the provider's clock.
+     *
+     * Deliberately *not* the intent's own `created`. That is when the intent
+     * was opened, and the reconciliation windows on the balance transaction —
+     * when the charge hit the provider's books. On a 3DS payment the two sit
+     * on either side of the customer's challenge: an intent opened at 23:50
+     * and completed at 00:10 is one correct payment reported as an unknown
+     * transaction in March and a missing event in April. Through
+     * findPaymentIntent(), which is the asynchronous path this dating exists
+     * for, the gap runs from minutes to days.
+     *
+     * So: the balance transaction if it is expanded, the charge if only that
+     * is, and otherwise nothing. Nothing rather than the intent's timestamp —
+     * a wrong moment stated confidently is worse than an absent one the caller
+     * knows it is falling back from.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    private function providerMoment(array $body): ?Carbon
+    {
+        $charge = $body['latest_charge'] ?? null;
+
+        if (! is_array($charge)) {
+            return null;
+        }
+
+        $balanceTransaction = $charge['balance_transaction'] ?? null;
+
+        if (is_array($balanceTransaction) && is_int($balanceTransaction['created'] ?? null)) {
+            // The exact field the reconciliation compares against.
+            return Carbon::createFromTimestampUTC($balanceTransaction['created']);
+        }
+
+        return is_int($charge['created'] ?? null)
+            ? Carbon::createFromTimestampUTC($charge['created'])
+            : null;
     }
 
     /**
@@ -304,6 +374,10 @@ final class StripeGateway implements PaymentGateway
         $body = $this->client->get('refunds', [
             'payment_intent' => $this->assertIntentReference($paymentReference),
             'limit' => 100,
+            // A read, so the expansion is free of the idempotency hazard that
+            // keeps it off the create call: this is where the moment the money
+            // went back can be had, and it is the path a webhook drives.
+            'expand' => ['data.balance_transaction'],
         ]);
 
         if ($this->client->failureIn($body, $this->errors) !== null) {
@@ -362,6 +436,7 @@ final class StripeGateway implements PaymentGateway
                 reference: is_string($refund['id'] ?? null) ? $refund['id'] : '',
                 amount: $settled,
                 status: $status,
+                settledAt: $this->refundMoment($refund),
             );
         }
 
@@ -369,6 +444,29 @@ final class StripeGateway implements PaymentGateway
         // did not look at — a payment with more than a hundred partial refunds
         // is not a thing today, and when it is, this is where paging goes.
         return null;
+    }
+
+    /**
+     * When the money went back, on the provider's clock.
+     *
+     * The balance transaction first, because that is the field the
+     * reconciliation windows on, then the refund's own `created`, then
+     * nothing. The last of the four moments this adapter had to learn to read,
+     * and the only one whose path is live today.
+     *
+     * @param  array<string, mixed>  $refund
+     */
+    private function refundMoment(array $refund): ?Carbon
+    {
+        $balanceTransaction = $refund['balance_transaction'] ?? null;
+
+        if (is_array($balanceTransaction) && is_int($balanceTransaction['created'] ?? null)) {
+            return Carbon::createFromTimestampUTC($balanceTransaction['created']);
+        }
+
+        return is_int($refund['created'] ?? null)
+            ? Carbon::createFromTimestampUTC($refund['created'])
+            : null;
     }
 
     /**
@@ -383,6 +481,232 @@ final class StripeGateway implements PaymentGateway
         } catch (InvalidArgumentException) {
             return null;
         }
+    }
+
+    public function assertUsable(): void
+    {
+        $this->client->assertAccountUsable();
+    }
+
+    public function balanceTransactions(
+        Carbon $from,
+        Carbon $until,
+        ?string $currency = null,
+        ?string $cursor = null,
+    ): BalanceTransactionPage {
+        $query = [
+            // The provider's window is inclusive at the start and exclusive at
+            // the end here, matching how every other window in this system is
+            // written — a day counted twice is a day reconciled twice.
+            'created' => ['gte' => $from->getTimestamp(), 'lt' => $until->getTimestamp()],
+            'limit' => self::BALANCE_PAGE,
+            // The source object in the same call. Fetched separately it is one
+            // request per transaction, which on a real month is tens of
+            // thousands of calls and a rate limit.
+            'expand' => ['data.source'],
+        ];
+
+        if ($currency !== null) {
+            // Asked for, not filtered afterwards. One provider account holds a
+            // balance per settlement currency, and a reconciliation is always
+            // about one of them: without this the caller sums minor units
+            // across currencies, which is not a number.
+            $query['currency'] = strtolower($currency);
+        }
+
+        if ($cursor !== null) {
+            $query['starting_after'] = $cursor;
+        }
+
+        $body = $this->client->get('balance_transactions', $query);
+
+        if ($this->client->failureIn($body, $this->errors) !== null) {
+            throw GatewayCallFailed::unanswered('what moved on its balance in this window');
+        }
+
+        $rows = is_array($body['data'] ?? null) ? $body['data'] : [];
+        $transactions = [];
+        $unreadable = [];
+        $last = null;
+
+        foreach ($rows as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            // The cursor comes off the raw row, not off what we managed to
+            // parse. A row we skipped would otherwise be paged over twice, and
+            // a page we skipped entirely would end the walk while the provider
+            // says there is more — a partial answer that looks complete, which
+            // is what the paging exists to prevent.
+            $last = is_string($row['id'] ?? null) ? $row['id'] : $last;
+
+            try {
+                $transactions[] = $this->balanceTransaction($row);
+            } catch (InvalidArgumentException|UnsupportedAmount|UnknownCurrency) {
+                // Named, not swallowed and not fatal. This list is the whole
+                // platform's, so throwing here stops every tenant's
+                // reconciliation over one row in a shape this adapter has not
+                // been taught — and nobody's month closes until it is.
+                $unreadable[] = is_string($row['id'] ?? null) ? $row['id'] : 'unknown';
+            }
+        }
+
+        return new BalanceTransactionPage(
+            transactions: $transactions,
+            // The provider's own paging signal, not a guess from the page
+            // size: a full last page would otherwise look like there is more,
+            // and a short page caused by a filter would look like the end.
+            nextCursor: ($body['has_more'] ?? false) === true ? $last : null,
+            unreadable: $unreadable,
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function balanceTransaction(array $row): BalanceTransaction
+    {
+        $currency = $row['currency'] ?? null;
+        $amount = $row['amount'] ?? null;
+        $fee = $row['fee'] ?? null;
+        $created = $row['created'] ?? null;
+
+        if (! is_string($currency) || ! is_int($amount) || ! is_int($fee) || ! is_int($created)) {
+            // Refused, not read as zero. Everywhere else this adapter declines
+            // an answer it cannot read; here a silent zero would surface as a
+            // full-amount difference against a figure the provider never sent,
+            // and a 1970 timestamp would put the movement in the wrong month.
+            throw new InvalidArgumentException(
+                'A balance transaction arrived without a readable amount, fee, currency or moment.'
+            );
+        }
+
+        // Signed: on the provider's own ledger a refund, a payout and a
+        // dispute are negative, and that is their meaning rather than a fault.
+        $gross = $this->amounts->signedFromStripe($amount, $currency);
+        $feeAmount = $this->amounts->signedFromStripe($fee, $currency);
+
+        return new BalanceTransaction(
+            reference: $this->reference($row, 'balance_transaction'),
+            sourceReference: $this->sourceReference($row),
+            type: $this->balanceType($row),
+            gross: $gross,
+            fee: $feeAmount,
+            net: $gross->minus($feeAmount),
+            occurredAt: Carbon::createFromTimestampUTC($created),
+            presented: $this->presentedAmount($row),
+        );
+    }
+
+    /**
+     * What the customer was actually charged, when that is not what settled.
+     *
+     * The provider keeps its balance in one currency and may have charged the
+     * customer in another; the two figures are then supposed to differ, and
+     * the reconciliation has to be able to say so instead of reporting every
+     * cross-border payment as a wrong amount. Read off the expanded source,
+     * because only the source knows what the customer saw.
+     *
+     * Null means the source names no presentment — the ordinary case, where
+     * the customer was charged in the settlement currency. It does *not* mean
+     * "we could not read one": since the reconciliation began deciding which
+     * currency's run a movement belongs to from this value, a null that stood
+     * for an unreadable answer would silently file the movement under the
+     * settlement currency, producing exactly the pair of false items — a
+     * missing event in one run, an unknown transaction in the other — that
+     * this field exists to prevent. An answer we cannot read is refused, the
+     * way this adapter refuses every other one.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private function presentedAmount(array $row): ?Money
+    {
+        $source = $row['source'] ?? null;
+
+        if (! is_array($source)) {
+            return null;
+        }
+
+        $currency = $source['currency'] ?? null;
+        $amount = $source['amount'] ?? null;
+
+        if ($currency === null && $amount === null) {
+            // The source says nothing about a presentment. Not an unreadable
+            // answer — no answer, which is what an ordinary same-currency
+            // charge looks like.
+            return null;
+        }
+
+        if (! is_string($currency) || ! is_int($amount)) {
+            throw new InvalidArgumentException(
+                'A balance transaction names a presentment we cannot read, and reading it as the '
+                .'settlement currency would file the movement under the wrong reconciliation.'
+            );
+        }
+
+        return $this->amounts->signedFromStripe($amount, $currency);
+    }
+
+    /**
+     * What the movement is about, in the reference the rest of the system uses.
+     *
+     * A charge's balance transaction names the charge, and we key everything
+     * on the payment intent — so the expanded source is read for the intent it
+     * belongs to, and the charge id only when there is nothing better. Keyed
+     * on the charge, every payment would look like a missing event.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private function sourceReference(array $row): ?string
+    {
+        $source = $row['source'] ?? null;
+
+        if (is_string($source)) {
+            return $source;
+        }
+
+        if (! is_array($source)) {
+            return null;
+        }
+
+        $id = is_string($source['id'] ?? null) ? $source['id'] : null;
+
+        // Which id we key on depends on what the source *is*, and reading the
+        // payment intent off every source is the mistake that looks harmless:
+        // a refund object carries `payment_intent` too, and so does a dispute.
+        // Keyed on that, every refund would report twice — the charge as a
+        // missing event and our own `re_…` as an unknown transaction — and a
+        // monthly window would produce an amount mismatch of minus twice the
+        // payment. We key refunds on `re_…` and disputes on `dp_…`, which is
+        // what our own rows hold.
+        return match ($source['object'] ?? null) {
+            'charge' => is_string($source['payment_intent'] ?? null) ? $source['payment_intent'] : $id,
+            default => $id,
+        };
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function balanceType(array $row): BalanceTransactionType
+    {
+        return match ($row['type'] ?? null) {
+            'charge', 'payment' => BalanceTransactionType::Charge,
+            'refund', 'payment_refund' => BalanceTransactionType::Refund,
+            // A dispute and its reversal are both `adjustment`; the sign is
+            // what tells them apart, because money leaving on a lost dispute
+            // comes back when it is won. Read as one type, a won dispute
+            // looked for a payment of ours that had already been counted.
+            'adjustment' => (is_int($row['amount'] ?? null) ? $row['amount'] : 0) >= 0
+                ? BalanceTransactionType::DisputeReversal
+                : BalanceTransactionType::Dispute,
+            'payout' => BalanceTransactionType::Payout,
+            // Everything else is a movement we do not act on. Mapped to Other
+            // rather than guessed: a type this adapter has not been taught is
+            // one the reconciliation must not invent a counterpart for.
+            default => BalanceTransactionType::Other,
+        };
     }
 
     public function detachPaymentMethod(string $token): void
@@ -489,6 +813,7 @@ final class StripeGateway implements PaymentGateway
             amount: $this->settledAmount($body, $requested),
             clientSecret: $this->string($body, 'client_secret'),
             requiresActionUrl: $this->redirectUrl($body),
+            settledAt: $this->providerMoment($body),
         );
     }
 

@@ -13,6 +13,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 
 /**
  * The only table in ventPay that is read with no tenant bound, on purpose.
@@ -46,9 +47,27 @@ final readonly class DatabaseGatewayObjectOwners implements GatewayObjectOwners
                 'created_at' => Date::now(),
             ]));
         } catch (UniqueConstraintViolationException) {
-            // Already claimed. By this tenant, necessarily: a provider does not
-            // hand the same reference to two accounts, and if it somehow did,
-            // the first claim is the one that has payments behind it.
+            // Already claimed. Normally by this tenant — a provider does not
+            // hand the same reference to two accounts — but this row now
+            // decides whose books a movement lands in, so "normally" is not
+            // good enough to pass over in silence.
+            //
+            // A row claimed by somebody else sends the money to their
+            // reconciliation, where it counts as another tenant's and nobody
+            // looks; ours then reports the payment as an unknown transaction,
+            // which says the provider has no record of it — the exact opposite
+            // of what happened. Loud, because no automatic repair is right:
+            // the first claim may be the correct one.
+            $existing = $this->find($this->provider(), $reference);
+
+            if ($existing !== null && $existing->tenantId !== $this->tenants->id()) {
+                Log::error('A gateway reference is claimed by another tenant.', [
+                    'provider' => $this->provider(),
+                    'reference' => $reference,
+                    'claimed_by' => $existing->tenantId,
+                    'claimed_for' => $this->tenants->id(),
+                ]);
+            }
         }
     }
 
@@ -71,6 +90,33 @@ final readonly class DatabaseGatewayObjectOwners implements GatewayObjectOwners
         // the dead letter with a human looking at it. A quiet null would read
         // as "no such reference", which is a different and much worse claim.
         return new GatewayObjectOwner($row->tenant_id, GatewayObjectKind::from($row->object_kind));
+    }
+
+    public function findMany(string $provider, array $references): array
+    {
+        if ($references === []) {
+            return [];
+        }
+
+        $owners = [];
+
+        // Chunked: a month of a busy platform is tens of thousands of
+        // references, and PostgreSQL has a bind-parameter ceiling.
+        foreach (array_chunk(array_values(array_unique($references)), 1_000) as $chunk) {
+            foreach (
+                $this->table()
+                    ->where('provider', $provider)
+                    ->whereIn('object_reference', $chunk)
+                    ->get() as $row
+            ) {
+                $owners[(string) $row->object_reference] = new GatewayObjectOwner(
+                    (string) $row->tenant_id,
+                    GatewayObjectKind::from((string) $row->object_kind),
+                );
+            }
+        }
+
+        return $owners;
     }
 
     private function table(): Builder

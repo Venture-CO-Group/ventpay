@@ -149,7 +149,24 @@ final class StripeClient
     }
 
     /**
-     * @param  array<string, string|int>  $query
+     * The account gate on its own, for a caller that will not make a call.
+     *
+     * The reconciliation reuses one fetch of the provider's ledger across
+     * every tenant; the tenants after the first never reach post() or get(),
+     * and so never reach the check below. A rule with a second way out of the
+     * building is not a rule — this is how the other exit passes it too.
+     */
+    public function assertAccountUsable(): void
+    {
+        $this->accounts->assertUsable('stripe', $this->mode() === 'live');
+    }
+
+    /**
+     * Nested values allowed, because the provider's list filters are nested:
+     * `created[gte]`, `expand[]`. Laravel's client serialises them in the
+     * bracket form the provider expects.
+     *
+     * @param  array<string, string|int|array<string|int, string|int>>  $query
      * @return array<string, mixed>
      */
     public function get(string $path, array $query): array

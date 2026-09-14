@@ -79,12 +79,31 @@ final class StripeAmountMapper
 
     public function fromStripe(int $amount, string $currency): Money
     {
+        if ($amount <= 0) {
+            throw UnsupportedAmount::notPositive(
+                Money::of($amount, $this->currencies->get(strtoupper($currency)))
+            );
+        }
+
+        return $this->signedFromStripe($amount, $currency);
+    }
+
+    /**
+     * The same conversion, without the positivity rule.
+     *
+     * A charge is positive and a response that says otherwise is wrong — which
+     * is what fromStripe() is for. The provider's own ledger is a different
+     * question: a refund, a payout and a dispute are all negative there, and
+     * that is what they mean rather than a fault. Refusing them would make the
+     * reconciliation unable to read the one thing it exists to read.
+     *
+     * Everything else the strict version checks still applies: the scale
+     * factor, the divisibility, and the registry's exponent.
+     */
+    public function signedFromStripe(int $amount, string $currency): Money
+    {
         $code = strtoupper($currency);
         $factor = self::SCALED[$code] ?? 1;
-
-        if ($amount <= 0) {
-            throw UnsupportedAmount::notPositive(Money::of($amount, $this->currencies->get($code)));
-        }
 
         if ($factor !== 1 && $amount % $factor !== 0) {
             // Not rounded: a remainder means the rule this adapter converts by

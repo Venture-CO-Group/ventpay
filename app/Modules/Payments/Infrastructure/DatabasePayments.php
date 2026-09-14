@@ -586,7 +586,11 @@ final class DatabasePayments implements Payments
                 // and only the first is worth trying again.
                 'failure_code' => $result->failureCode,
                 'gateway_reference' => $result->reference === '' ? null : $result->reference,
-                'refunded_at' => $state->isSettled() ? $now : null,
+                // The provider's clock where it gave one. On the create path
+                // it does not, and there our own is within a round trip of the
+                // truth; the path that matters is the query-back below, which
+                // a webhook drives through a queue and possibly a replay.
+                'refunded_at' => $state->isSettled() ? ($result->settledAt ?? $now) : null,
                 'updated_at' => $now,
             ]);
 
@@ -694,11 +698,21 @@ final class DatabasePayments implements Payments
         $state = $this->stateFrom($found->status);
         $now = Date::now();
 
+        if ($state->isSettled() && $found->settledAt === null) {
+            // This is the asynchronous path — a webhook, a queue, sometimes a
+            // replay days later — so a missing provider moment here means the
+            // refund is about to be dated by a clock that can be a month out.
+            Log::warning('The provider did not say when a refund settled; using our own clock.', [
+                'refund_id' => $refund->id,
+                'payment_id' => $paymentId,
+            ]);
+        }
+
         $this->database->connection()->transaction(function () use ($refund, $found, $state, $now): void {
             $this->table('refunds')->where('id', $refund->id)->update([
                 'state' => $state->value,
                 'gateway_reference' => $found->reference === '' ? null : $found->reference,
-                'refunded_at' => $state->isSettled() ? $now : null,
+                'refunded_at' => $state->isSettled() ? ($found->settledAt ?? $now) : null,
                 // Cleared when it settled, kept otherwise: a settled refund
                 // carrying the reason its first attempt went unanswered is the
                 // kind of stale field a reconciliation reads and believes.
@@ -937,6 +951,8 @@ final class DatabasePayments implements Payments
         Money $amount,
         ?string $reason = null,
         ?Carbon $respondBy = null,
+        ?Carbon $openedAt = null,
+        ?Carbon $resolvedAt = null,
     ): DisputeRef {
         $payment = $this->find($paymentId);
 
@@ -976,7 +992,7 @@ final class DatabasePayments implements Payments
 
         $this->database->connection()->transaction(function () use (
             $id, $paymentId, $payment, $gatewayReference, $state, $amount, $reason, $respondBy,
-            $exceedsPayment, $alreadyGone, $now, &$claimed
+            $openedAt, $resolvedAt, $exceedsPayment, $alreadyGone, $now, &$claimed
         ): void {
             try {
                 // Narrow on purpose: the catch describes the dispute insert
@@ -997,13 +1013,30 @@ final class DatabasePayments implements Payments
                     'reason' => $reason,
                     'amount_minor' => $amount->amountMinor,
                     'currency' => $amount->currency->code,
+                    // When this system recorded it, which is what a support
+                    // screen wants.
                     'opened_at' => $now,
+                    // And when the provider took the money, separately: that
+                    // is the clock the reconciliation windows on, and the gap
+                    // between the two is a queue, a retry and possibly a
+                    // replay days later. Only when we were told — a movement
+                    // on the wrong day is worse than no movement yet.
+                    'provider_opened_at' => $openedAt,
                     'respond_by' => $respondBy,
                     // A dispute can arrive already decided: webhooks come out of
                     // order, and a `closed` event may be the first we hear of it
                     // (specifikáció 12.5). Recording it as unresolved would leave a
                     // finished dispute looking open for ever.
+                    // A dispute can arrive already decided: webhooks come out of
+                    // order, and a `closed` event may be the first we hear of it
+                    // (specifikáció 12.5). Recording it as unresolved would leave a
+                    // finished dispute looking open for ever.
                     'resolved_at' => $state->isResolved() ? $now : null,
+                    // And the provider's own moment, separately, because the
+                    // reconciliation windows on its clock. Only when we were
+                    // told: derived from the opening it would put a dispute won
+                    // weeks later back on the day it left.
+                    'provider_resolved_at' => $state->isResolved() ? $resolvedAt : null,
                     'created_at' => $now,
                     'updated_at' => $now,
                 ]));
@@ -1044,6 +1077,12 @@ final class DatabasePayments implements Payments
                 'exceeds_payment' => $exceedsPayment,
             ]));
 
+            // Claimed like every other provider reference we create a row
+            // for. One provider account serves every tenant, so the provider's
+            // own ledger is the whole platform's — and without this the
+            // reconciliation cannot tell whose a `dp_…` movement is.
+            $this->owners->claim($gatewayReference, GatewayObjectKind::Dispute);
+
             if ($exceedsPayment) {
                 $this->outbox->record(new OutboxEvent('dispute.exceeds_payment', [
                     'dispute_id' => $id,
@@ -1081,7 +1120,7 @@ final class DatabasePayments implements Payments
         return $this->disputeFrom($this->table('disputes')->where('id', $id)->first());
     }
 
-    public function advanceDispute(string $disputeId, DisputeState $to): DisputeRef
+    public function advanceDispute(string $disputeId, DisputeState $to, ?Carbon $resolvedAt = null): DisputeRef
     {
         $row = $this->table('disputes')->where('id', $disputeId)->first();
 
@@ -1116,7 +1155,7 @@ final class DatabasePayments implements Payments
         $moved = 0;
 
         $this->database->connection()->transaction(function () use (
-            $disputeId, $from, $to, $row, $now, &$moved
+            $disputeId, $from, $to, $row, $resolvedAt, $now, &$moved
         ): void {
             $moved = $this->table('disputes')
                 ->where('id', $disputeId)
@@ -1127,6 +1166,7 @@ final class DatabasePayments implements Payments
                 ->update([
                     'state' => $to->value,
                     'resolved_at' => $to->isResolved() ? $now : null,
+                    'provider_resolved_at' => $to->isResolved() ? $resolvedAt : null,
                     'updated_at' => $now,
                 ]);
 
@@ -1233,6 +1273,14 @@ final class DatabasePayments implements Payments
         match ($kind) {
             GatewayObjectKind::PaymentIntent => $this->syncPayment($gatewayReference),
             GatewayObjectKind::Refund => $this->syncRefund($gatewayReference),
+            // Claimed so the reconciliation can tell whose a `dp_…` movement
+            // is, but not yet synced: a dispute event names an object we have
+            // never seen, and resolving the tenant for it is its own design
+            // question (HUMAN-QUEUE #28). Loud rather than a silent no-op —
+            // the processor's dead letter is where an unhandled kind belongs.
+            GatewayObjectKind::Dispute => throw new RuntimeException(
+                "Dispute {$gatewayReference} cannot be synced yet; the dispute event path is not wired (#28)."
+            ),
         };
     }
 
@@ -1280,6 +1328,18 @@ final class DatabasePayments implements Payments
             // event that never gets an answer becomes a dead letter somebody
             // looks at.
             throw GatewayCallFailed::unanswered("what became of {$gatewayReference}");
+        }
+
+        if ($this->stateFrom($observed->status)->isSettled() && $observed->settledAt === null) {
+            // Said out loud, and only here. On the synchronous path our clock
+            // and the provider's differ by a round trip; on this one — a
+            // webhook, a queue, possibly a replay days later — they differ by
+            // however long that took, and a month's settlements dated by the
+            // wrong one is a month that will not close.
+            Log::warning('The provider did not say when a payment settled; using our own clock.', [
+                'payment_id' => $payment->id,
+                'gateway_reference' => $gatewayReference,
+            ]);
         }
 
         $offSession = (bool) $attempt->off_session;
@@ -1682,7 +1742,14 @@ final class DatabasePayments implements Payments
                 'state' => $state->value,
                 'failure_code' => $result->failureCode,
                 'gateway_reference' => $result->reference === '' ? null : $result->reference,
-                'settled_at' => $state->isSettled() ? $now : null,
+                // The provider's clock, not ours. The reconciliation compares
+                // a window of its ledger against our rows dated in the same
+                // window, so a payment it timed at 23:58 and we wrote at 00:03
+                // would be a missing event in one month and an unknown
+                // transaction in the next — one correct payment, two open
+                // items, both blocking a close that cannot be undone. Ours is
+                // the fallback, used knowingly when it said nothing.
+                'settled_at' => $state->isSettled() ? ($result->settledAt ?? $now) : null,
                 'updated_at' => $now,
             ]);
 

@@ -7,8 +7,10 @@ namespace App\Modules\Payments\Providers;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayObjectOwners;
 use App\Modules\Payments\Infrastructure\DatabasePayments;
+use App\Modules\Payments\Infrastructure\DatabaseSettledMovements;
 use App\Modules\Payments\Infrastructure\FactoryWebhookGateways;
 use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Webhooks\Domain\Contracts\WebhookGateways;
@@ -32,6 +34,7 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         );
 
         $this->app->scoped(Payments::class, DatabasePayments::class);
+        $this->app->scoped(SettledMovements::class, DatabaseSettledMovements::class);
         $this->app->scoped(GatewayObjectOwners::class, DatabaseGatewayObjectOwners::class);
 
         // Webhooks asks by name; the factory answers, live switch and all.

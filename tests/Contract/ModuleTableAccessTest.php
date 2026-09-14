@@ -19,7 +19,13 @@ $ownership = [
     'Catalog' => ['products', 'plans', 'plan_versions', 'prices', 'price_tiers', 'features', 'plan_features', 'coupons', 'discounts'],
     'Subscriptions' => ['subscriptions', 'subscription_items', 'subscription_phases', 'subscription_schedules', 'subscription_events'],
     'Billing' => ['billing_runs', 'billing_documents', 'billing_document_lines', 'billing_run_items'],
-    'Ledger' => ['ledger_accounts', 'journal_entries', 'journal_lines', 'ledger_balances', 'ledger_balances_snapshot'],
+    'Ledger' => [
+        'ledger_accounts', 'journal_entries', 'journal_lines', 'ledger_balances', 'ledger_balances_snapshot',
+        // A rekonciliáció tételei emberi szabad szöveget és SSO-alanyt
+        // tartalmaznak; a zárás pedig azt mondja ki, hogy egy hónap számai
+        // véglegesek. Egyik sem más modul nyers lekérdezésének való.
+        'reconciliation_runs', 'reconciliation_items', 'accounting_periods',
+    ],
     // A fizetési modul táblái. A `gateway_object_owners` külön figyelmet
     // érdemel: RLS nélküli, tehát egy másik modul lekérdezése bérlőhatáron át
     // olvasna — itt nem a modul-tisztaság a tét, hanem a tenancy.

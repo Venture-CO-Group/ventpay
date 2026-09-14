@@ -38,6 +38,16 @@ use Illuminate\Support\Facades\Date;
  */
 final class VentpayPruneKernelCommand extends Command
 {
+    /**
+     * What an aged-out explanation is replaced with.
+     *
+     * Not null: the item's CHECK constraint ties `explained` to having an
+     * explanation, and nulling it would either break the row or force the
+     * state back to open — reopening a month years after it closed. The
+     * sentence goes; the fact that somebody accounted for it stays.
+     */
+    private const REDACTED = '[retention]';
+
     /** @var string */
     protected $signature = 'ventpay:prune-kernel
         {--connection=pgsql_owner : The owner connection to run as}
@@ -63,11 +73,14 @@ final class VentpayPruneKernelCommand extends Command
         $eventsBefore = Date::now()->subDays((int) Config::get('ventpay.retention.outbox_days'));
         $runsBefore = Date::now()->subDays((int) Config::get('ventpay.retention.billing_run_log_days'));
         $notesBefore = Date::now()->subDays((int) Config::get('ventpay.retention.change_note_days'));
+        $explanationsBefore = Date::now()
+            ->subDays((int) Config::get('ventpay.retention.reconciliation_explanation_days'));
 
         $deletedKeys = 0;
         $deletedEvents = 0;
         $deletedRuns = 0;
         $clearedNotes = 0;
+        $clearedExplanations = 0;
         $wouldDelete = 0;
         $wouldClear = 0;
 
@@ -101,9 +114,19 @@ final class VentpayPruneKernelCommand extends Command
                 ->whereNotNull('note')
                 ->where('created_at', '<', $notesBefore);
 
+            // The same shape again: the finding is the record and stays, the
+            // words somebody wrote about a named customer's payment are the
+            // part with an end date. The item keeps its state — an explained
+            // difference does not become open again because the sentence
+            // explaining it aged out, or the month would reopen itself years
+            // later.
+            $explanations = $connection->table('reconciliation_items')
+                ->whereNotNull('explanation')
+                ->where('explained_at', '<', $explanationsBefore);
+
             if ($dryRun) {
                 $wouldDelete += $keys->count() + $events->count() + $runs->count();
-                $wouldClear += $notes->count();
+                $wouldClear += $notes->count() + $explanations->count();
 
                 continue;
             }
@@ -114,6 +137,10 @@ final class VentpayPruneKernelCommand extends Command
             // Cleared, not deleted: the event is the record, the note is the
             // part with an end date.
             $clearedNotes += $notes->update(['note' => null]);
+            $clearedExplanations += $explanations->update([
+                'explanation' => self::REDACTED,
+                'explained_by' => self::REDACTED,
+            ]);
         }
 
         // Whatever happens, leave the connection unscoped: a pooled owner
@@ -134,6 +161,7 @@ final class VentpayPruneKernelCommand extends Command
         $this->components->info(
             "Deleted {$deletedKeys} idempotency key(s), {$deletedEvents} delivered outbox event(s) "
             ."and {$deletedRuns} finished billing run(s); cleared {$clearedNotes} change note(s). "
+            ."Redacted {$clearedExplanations} reconciliation explanation(s). "
             .'Across '.count($tenants).' tenant(s).'
         );
 

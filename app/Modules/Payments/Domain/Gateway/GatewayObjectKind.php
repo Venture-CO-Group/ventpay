@@ -14,4 +14,5 @@ enum GatewayObjectKind: string
 {
     case PaymentIntent = 'payment_intent';
     case Refund = 'refund';
+    case Dispute = 'dispute';
 }

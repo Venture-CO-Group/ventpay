@@ -7,6 +7,7 @@ use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
@@ -58,6 +59,38 @@ it('ugyanazt a hivatkozást kétszer bejelentve nem lesz második sor', function
     $this->owners->claim('pi_alpha', GatewayObjectKind::PaymentIntent);
 
     expect(DB::table('gateway_object_owners')->count())->toBe(1);
+});
+
+it('a MÁSIK bérlő bejegyzési kísérlete hangos, nem néma', function () {
+    // Az M2.3-ban ez útvonal-választás volt; az M2.4 óta ez a sor dönti el,
+    // kinek a könyvébe kerül egy pénzmozgás. Egy hibás sor (visszatöltés,
+    // visszaállított dump, kézi javítás) csendben átteszi a mozgást: a jogos
+    // tulajdonosnál egy számba, amit senki nem olvas, a sajátunknál pedig
+    // „nálunk van, a szolgáltatónál nincs" — a valóság pontos ellentéte.
+    Log::spy();
+
+    $this->context->bind($this->alpha->id);
+    $this->owners->claim('pi_alpha', GatewayObjectKind::PaymentIntent);
+
+    $this->context->bind($this->beta->id);
+    $this->owners->claim('pi_alpha', GatewayObjectKind::PaymentIntent);
+
+    Log::shouldHaveReceived('error')->once();
+
+    // Automatikus javítás nincs: lehet, hogy az ELSŐ bejegyzés a helyes.
+    expect($this->owners->find('stripe', 'pi_alpha')?->tenantId)->toBe($this->alpha->id);
+});
+
+it('a saját ismételt bejegyzése viszont nem riaszt', function () {
+    // Egy riasztás, ami a hétköznapi esetre is szól, olyan, mintha semmire
+    // nem szólna — és a napi ismétlés itt a hétköznapi eset.
+    Log::spy();
+
+    $this->context->bind($this->alpha->id);
+    $this->owners->claim('pi_alpha', GatewayObjectKind::PaymentIntent);
+    $this->owners->claim('pi_alpha', GatewayObjectKind::PaymentIntent);
+
+    Log::shouldNotHaveReceived('error');
 });
 
 it('a második bérlő nem szerzi meg az elsőét', function () {

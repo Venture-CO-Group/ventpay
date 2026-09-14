@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
-**Aktuális fázis:** M0 és M1 **kész** → M2 indul (Track B)
-**Aktuális packet:** M2.3 — Webhook fogadás (`feat/m2-webhook-ingest`) — review-ra vár
+**Aktuális fázis:** M0 és M1 **kész** → M2 lezárás alatt (Track B)
+**Aktuális packet:** M2.4 — Rekonciliáció (`feat/m2-reconciliation`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,350 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M2.4 packet állapota — rekonciliáció (2026-09-17)
+
+Ág: `feat/m2-reconciliation`. Spec 14.5.
+
+- [x] `reconciliation_runs` / `reconciliation_items` / `accounting_periods`.
+      A futás a HASONLÍTOTT SZÁMOKAT is eltárolja, nem csak az eltéréseket:
+      egy „nulla eltérés" a figurák nélkül megkülönböztethetetlen attól, hogy
+      semmit nem hasonlítottunk össze
+- [x] a négy típus a spec szerint: `missing_event`, `unknown_transaction`,
+      `amount_mismatch`, `fx_difference` — az utolsó KÜLÖN, mert ott a két
+      számnak kell eltérnie, és a kérdés az, hogy az árfolyam magyarázza-e
+- [x] **BRUTTÓT hasonlítunk, nem nettót.** A nettót olvasva minden egyes
+      tranzakció pont a jutalékkal térne el, a lista csupa hamis tétel lenne —
+      és egy lista, amin minden eltérés, olyan, mint egy üres lista
+- [x] a kifizetés (`payout`) nem hiányzó esemény: nincs és nem is lehet mögötte
+      fizetés
+- [x] **előjeles olvasómodell** (`SettledMovements`): a visszatérítés és az
+      elvesztett vita negatív. Abszolút értékként összegezve egy hónap pont a
+      visszatérítések KÉTSZERESÉVEL térne el — ami rendszerszintű szolgáltatói
+      hibának néz ki, nem a mi számtanunknak
+- [x] **automatikus elsimítás nincs** — a packet egyetlen tiltása, teszttel
+      őrizve: a zárás után nulla journal-tétel keletkezik
+- [x] a hó végi zárás **elutasítja** a zárást nyitott tétellel, és a magyarázat
+      egy emberé: üres szöveg és névtelen magyarázó elutasítva
+- [x] az újrafuttatás nem törli, amit valaki leírt; az eltűnt eltérés
+      `resolved` lesz, nem törlődik — egy findings tábla, amit a napi job
+      kiüríthet, semmit nem bizonyít. A visszatérő eltérés újra nyílik
+- [x] a `balance_transactions` lapozva olvasódik végig; az első oldalnál
+      megállva minden további tranzakció „nálunk van, ott nincs" lenne
+- [x] a napi futás a TEGNAPI napot nézi (egy futó nap könyvei nem zárultak le),
+      minden bérlőt végigjár, és **egy bérlő hibája nem állítja meg a többit** —
+      egy éjszakai kimaradás különben egyetlen bérlőt sem rekonciliálna, és az
+      első hír róla egy zárhatatlan hónap lenne
+- [x] `signedFromStripe`: a szolgáltató saját könyvén a visszatérítés, a
+      kifizetés és a vita negatív, és ez a jelentésük, nem hiba. A szigorú
+      `fromStripe` (terhelés csak pozitív lehet) változatlan
+- [x] tizenegy ültetett hiba, mind elbukott — egy csak a második tervezés
+      után: a magyarázat-megőrzés őrét egy MEGLÉVŐ eltérésen nem lehet mérni,
+      mert az ág oda el sem jut; a valódi eset az, amikor a magyarázat után az
+      adat utoléri magát
+
+## M2.4 — biztonsági review első kör (2026-09-17): 3 blokkoló, 9 komoly
+
+A packet fegyelme (nem simít el, nem ír journal-tételt, a magyarázat emberé)
+rendben volt. A baj a másik oldalon: a szolgáltatói könyv OLVASÁSA.
+
+- [x] **B1 — a szolgáltatói könyv az egész platformé, az összevetés egy
+      bérlőé.** Egy fiók szolgál ki minden bérlőt (#22), tehát Béta `pi_…`
+      hivatkozása Alpha `reconciliation_items` sorába került volna
+      `missing_event`-ként: egy másik ügyfél azonosítója egy idegen bérlő
+      könyvelésébe, amit egy embernek kell kimagyaráznia zárás előtt. **A
+      tenancy-határ nem fogja meg**, mert a sor jogszerűen Alpháé. Az
+      attribúció most az M2.3-ban épített `gateway_object_owners`-en át megy;
+      a senkihez nem tartozó mozgás nem lesz csendben egy bérlőé, hanem
+      hangosan jelentve
+- [x] **B2 — devizakeveredés.** A listahívás nem szűrt devizára, az összegzés
+      viszont egy devizát feltételezett: egy EUR+HUF forgalmú bérlőnél MINDEN
+      futás `CurrencyMismatch`-re szállt volna el, nulla sort hagyva — és mivel
+      a zárás csak nyitott tételeket számol, a hónap ettől **simán zárult
+      volna**, minden hónapban. Most `currency` szűrő megy ki, és a
+      megjelenítési összeghez mérünk, nem az elszámolásihoz
+- [x] **B3 — a visszatérítés és a vita a fizetési szándékra kulcsolódott.** A
+      szolgáltató a refund ÉS a dispute objektumra is ráteszi a
+      `payment_intent`-et; a mi sorainkon viszont `re_…` és `dp_…` áll. Minden
+      visszatérítés két hamis tételt adott volna naponta (a terhelés hiányzó
+      eseményként, a saját sorunk ismeretlen tranzakcióként), havi ablakban
+      pedig a fizetés mínusz kétszeresét. A forrás TÍPUSA dönti el, mire
+      kulcsolunk
+- [x] K1 a zárás lefedettséget követel; az elhasalt futás sort hagy, mert a
+      negatív bizonyíték is bizonyíték · K2 a hónap a bérlő naptára szerint
+      zárul, nem UTC szerint · K3 a megmagyarázott tétel újra nyílik, ha az
+      összeg megváltozik — egy magyarázat egy SZÁMRA szól · K4 a lenyomatban
+      benne a szolgáltató mozgás-azonosítója, és adatbázis-unique őrzi · K5 a
+      riadó kulcsa abból jön, MELYIK tételek nyitottak, nem hányból · K6 a vita
+      dátuma `resolved_at`, nem `updated_at` · K7 a három tábla a tulajdonosi
+      térképen · K8 megőrzési szabály a magyarázatokra, redakcióval a
+      `prune-kernel`-ben · K9 a bérlő-felsorolás saját, konzolra kötött
+      kontraktus (`TenantDirectory`), szerződéses teszttel
+- [x] a megfontolandókból: az olvashatatlan sort elutasítjuk (némán nullává
+      téve teljes összegű hamis eltérés lett volna, és egy 1970-es időbélyeg
+      rossz hónapba tette volna a mozgást) · a lapozó kurzor a nyers sorból jön
+      · a megnyert vita külön típus · csak a bérlő által HASZNÁLT devizákra
+      futunk · a futás auditsort hagy · lezárt hónapba nem ír új tételt ·
+      jövőbeli hónap nem zárható
+- [x] **a tesztek a két döntő ponton a saját fixtúrájukat mérték**, ahogy a
+      reviewer mondta: a szintetikus olvasó eldobta a kért devizát (ez fedte el
+      a B2-t), a fixtúra pedig sztringet adott `source`-nak, amit az adapter
+      élesben soha nem kap (`expand[]=data.source`) — ez fedte el a B3-at. Új
+      adapter-szintű tesztek kibontott refund-, dispute- és devizás forrásra,
+      plusz egy **kétbérlős, valódi rekonciliálóval futó** teszt a B1-re
+- [x] tizenkét ültetett hiba; egy csak a második tervezés után bukott el — a
+      lenyomat-ütközést a terhelés+visszatérítés páron nem lehet mérni, mert a
+      hivatkozásaik már eleve különböznek; a valódi eset két mozgás UGYANARRA a
+      hivatkozásra
+
+## M2.4 — biztonsági review második kör (2026-09-17): 2 blokkoló, 6 komoly
+
+Ugyanaz a minta, mint az első körben, egy réteggel beljebb: a két könyv
+ugyanazt a pénzt **más devizában, illetve más időpontban** ismeri el.
+
+- [x] **R2-B1 — az `fx_difference` élesben nem tudott lefutni, és minden
+      devizás fizetés KÉT hamis tételt gyártott.** A javításom két féllépésből
+      állt, és a kettő kioltotta egymást: a szolgáltató `currency` szűrője az
+      ELSZÁMOLÁSI devizára szól, tehát a megjelenítési oldal sosem egyezhetett
+      a futás devizájával. Egy EUR-ban terhelt, HUF-ban elszámolt fizetés az
+      euró futásban `unknown_transaction`, a forintban `missing_event` lett
+      volna — egy helyes fizetésre két nyitott tétel. Most a szolgáltatótól
+      szűrő NÉLKÜL kérünk, és a megjelenítési deviza dönti el, melyik futásba
+      tartozik egy mozgás: pontosan egybe
+- [x] **R2-B2 — a vita a szolgáltatónál a MEGNYITÁSKOR mozgatja a pénzt,
+      nálunk a lezáráskor.** Az olvasómodell csak `lost` sorokat adott,
+      `resolved_at`-tel datálva; a Stripe viszont a létrehozáskor von le és a
+      megnyeréskor ad vissza. Vitánként három hamis tétel: hiányzó esemény a
+      megnyitás napján, ismeretlen tranzakció a lezárás napján, és megnyert
+      vitánál hiányzó esemény a visszatérítésre — mert a megnyert vita ki sem
+      került az olvasómodellből. A docblockom tényként mondta ki a hibát
+      („a dispute under review withholds money without moving it"), és a teszt
+      a rossz felét rögzítette bizonyítékként. Most két mozgás: levonás a
+      megnyitáskor, visszatérítés a megnyeréskor, és a párosítás a mozgás
+      FAJTÁJÁRA is kulcsol — egy `dp_…` két mozgást hordoz
+- [x] R2-K1 a fizetés nélküli bérlő is kap futást, különben sosem zárhatna
+      hónapot · R2-K2 a lefedettség intervallumon számol, nem napcímkén — a
+      napra kerekítés akár egy napot fed el, és a helyi hónap peremén pont azt
+      az órát, amit egy elhasalt futás nézett volna · R2-K3 a platform-szintű
+      jelzések (`foreignCount`, `unattributed`) lekerültek a bérlőnek szóló
+      eredményről egy külön `ReconciliationDiagnostics`-ra, szerkezeti
+      teszttel őrizve · R2-K4 a gazdátlan mozgás riasztása futásonként egyszer
+      szól, nem bérlőnként×devizánként · R2-K5 a magyarázat megőrzése nyolc
+      év, a fiskális rekordé — öt év rövidebb volt annál, amihez tartozik, és
+      a komment az ellenkezőjét állította · R2-K6 a hivatkozás-ütközés hangos:
+      ez a sor már nem útvonalat választ, hanem azt dönti el, kinek a könyvébe
+      kerül egy pénzmozgás
+- [x] a megfontolandókból: egy későbbi kimaradás nem veszi vissza a már
+      elvégzett összevetést · a `reconciliation_items` egyedi indexe
+      `coalesce()`-on áll, mert Postgresben két NULL nem ütközik — épp a
+      leggyakoribb tétel-alakot engedte volna duplázni · az ablak a futás
+      tranzakcióján belül újra ellenőrződik
+- [x] **két időzóna-hiba, amit a mutánsok találtak meg, nem a review**: egy
+      offsetet hordozó Carbon a kapcsolat dátumformátumán át ELVESZTI az
+      eltolást — előbb tárolásnál (a helyi hónapkezdet egy órával későbbi
+      pillanatként került be), aztán a lekérdezés kötéseinél (a határon
+      végződő futás kiesett a lefedettségi lekérdezésből). Mindkettő UTC-re
+      normalizálva; a bérlő naptára dönti el, MELY pillanatok a hónap, az UTC
+      pedig azt, hogyan utaznak
+- [x] tizenhat ültetett hiba; három csak a második tervezés után bukott el, és
+      mindhárom lelet volt: a deviza-szűrő hiányát csak a kimenő kérésen lehet
+      mérni, a lefedettség napra kerekítését csak a helyi hónap peremén, a
+      kimaradás utáni állapotot pedig csak egy MÁR befejezett futás mellett
+
+## M2.4 — biztonsági review harmadik kör (2026-09-17): 1 blokkoló, 4 komoly
+
+Ugyanannak a családnak a harmadik tagja: a két könyv ugyanazt a pénzt más
+kulcson (1. kör), más devizában (2. kör), és most más **órán** ismerte el.
+
+- [x] **R3-B1 — a mi oldalunk a saját óránkkal datált, a szolgáltató a
+      sajátjával, az ablak pedig kemény határ.** A `settled_at`, az `opened_at`
+      és a `resolved_at` mind a feldolgozás pillanatát írta. A vita **soha nem
+      szinkron** — kizárólag webhookon jön, sorbaállítással, újrapróbálással és
+      holtlevélből újrajátszással —, tehát a rés nincs korlátozva: egy
+      2026-03-28 23:58Z-kor nyitott, 04-05-én újrajátszott vita márciusban
+      `missing_event`, áprilisban `unknown_transaction`. Egy helyes vitára két
+      nyitott tétel, két hónapban. Mostantól a szolgáltató `created` mezője
+      datál, a mi óránk csak a kimondott fallback
+- [x] R3-K1 — **a könyv a platformé, tehát ablakonként EGYSZER lapozzuk
+      végig.** Futásonként újrakérve 200 bérlő × 2 deviza × 50 oldal húszezer
+      kérés éjszakánként egy 100/s plafon ellen: a job saját magát fojtaná meg,
+      a 429-ből olvashatatlan válasz lenne, az ablak `failed`, a hónap
+      zárhatatlan. Új `ProviderLedger` memoizál; a tulajdonos-keresés
+      kötegelve megy egy lekérdezésben; a lapozás nem spread-del épít (az
+      négyzetes másolás egy forgalmas hónapon)
+- [x] R3-K2 — **az olvashatatlan megjelenítési összeg elutasítva**, nem
+      elszámolásiként olvasva. A 2. kör óta ez a mező dönti el, melyik deviza
+      futásába tartozik egy mozgás: egy „nem tudtam elolvasni" null pontosan
+      azt a két hamis tételt gyártaná, amit a mező megelőzni hivatott. Az
+      adapter mindenhol máshol elutasítja, amit nem tud elolvasni — itt is
+- [x] R3-K3 — a `ReconciliationDiagnostics` szétválasztása önmagában
+      konvenció; szerződéses őr mondja ki, hogy csak konzol-kód olvashatja.
+      A #32 miatt a tartalma tartósan MÁS bérlők régi hivatkozása lesz, és az
+      M5.1 admin végpontja egy kézmozdulatnyira van attól, hogy megjelenítse
+- [x] R3-K4 — a nulla-forgalmú bérlő a K1 memoizálásával megszűnt külön
+      teherként
+- [x] a megfontolandókból: a bukott futás sem íródik lezárt hónapba · a
+      lefedettségi hiba megmondja, **hiányzó vagy bukott** futás-e (a kettő más
+      választ kíván) · explicit `->utc()` a lefedettség-összehasonlításban
+- [x] hat ültetett hiba; kettő csak a második tervezés után bukott el (a
+      memoizálást két futással kell mérni, a hibaüzenet tartalmát pedig
+      állítani), egy pedig **szándékosan túlélte**: a kötegelt
+      tulajdonos-keresés ugyanazt a választ adja kötegelve és anélkül, tehát
+      egy teszt csak a saját sorát állítaná vissza magának — ez kimondva áll
+      ott, nem teszttel álcázva
+
+## M2.4 — biztonsági review negyedik kör (2026-09-17): 1 blokkoló, 4 komoly
+
+- [x] **R4-B1 — a `created`, amit olvastam, nem a pénzmozgás pillanata.** A
+      PaymentIntent `created`-je azt mondja meg, mikor NYITOTTUK a szándékot; a
+      rekonciliáció viszont a balance transaction `created`-jére ablakoz. Egy
+      3DS-fizetésnél a kettő a vevő kihívásának két oldalán van: 23:50-kor
+      nyitott, 00:10-kor befejezett intent egy helyes fizetésre márciusban
+      `unknown_transaction`, áprilisban `missing_event`. A `findPaymentIntent`
+      útján — épp azon az aszinkron úton, amiért a datálás készült — a rés
+      percektől napokig terjed. Mostantól `latest_charge.balance_transaction`
+      `created`-je, kibontva kérve; ha az nincs, a terhelésé; ha az sincs,
+      **semmi** — egy magabiztosan kimondott rossz pillanat rosszabb, mint egy
+      hiányzó, amiről a hívó tudja, hogy visszaesett a saját órájára
+- [x] **és a teszt NEGYEDSZER mérte a saját fixtúráját ebben a packetben**: a
+      fixtúra az intent `created`-jét a rendezés pillanatára állította, ami
+      csak a szinkron úton igaz — azon az egyetlen úton, ahol a javításra nem
+      volt szükség
+- [x] R4-K1 — **a memoizálás kikerülte a bérlőnkénti szolgáltatói-fiók
+      kaput.** A `StripeClient::get()` saját kommentje pont erről szól: „a
+      szabály megszűnik szabály lenni abban a pillanatban, amikor van egy
+      második kijárat az épületből" — a memo volt az. Egy bérlő, aki sosem
+      kötötte be a szolgáltatót, az első bérlő után simán rekonciliált és
+      zárhatta a hónapjait. A kapu most a memo ELŐTT fut, és a `ProviderLedger`
+      kötése kimondottan `scoped`, nem a konténer véletlenje
+- [x] R4-K2 — **egy olvashatatlan sor megállította volna az EGÉSZ platform
+      hónapzárását.** A kivétel önmagában helyes volt, de a másik javítás
+      megváltoztatta a hatókörét: a közös lekérésben keletkezve nem egy bérlő
+      futását dönti el, hanem mindenkiét — és mivel a memo csak sikerre ír,
+      minden bérlő újra végiglapoz és újra elhasal. A sort utasítjuk el, nem a
+      futást: a mozgás nevesítve megy a diagnosztikába, a többi összevetődik
+- [x] R4-K3 — a már eldöntötten érkező vita `resolved_at`-je nem a megnyitás
+      pillanata. Új `provider_resolved_at` oszlop: a `resolved_at` marad
+      „mikor írtuk le", a mozgás datálása a szolgáltató pillanatára megy, és
+      ennek hiányában a megnyert vita **nem mozgás** — egy nyilvánvalóan
+      hiányos sor jobb, mint két magabiztos hamis tétel két hónapban
+- [x] R4-K4 — az őr nem nézte az `app/Http`-t, pedig a saját docblockja egy
+      admin VÉGPONTOT nevez meg fenyegetésként. Szintetikus próbával mérve:
+      a bővített hatókörrel megszólal, a szűkítettel néma
+- [x] a megfontolandókból: a `recordFailure` kivétele nem nyeli el az eredetit
+      (a kimaradásról kell hallani, nem arról, hogy a hónap zárva) · a
+      szolgáltatói óra hiánya `Log::warning`-ot ad, mert egy VISSZATÉRŐ
+      fallback egy hónap rossz órán datált rendezéseit jelenti · a memónak
+      tételszám-plafonja is van, nem csak oldal- · az `array_filter` kimondja,
+      mit szűr
+
+## M2.4 — biztonsági review ötödik kör (2026-09-17): 1 blokkoló, 3 komoly
+
+- [x] **R5-B1 — az `expand[]` egy IDEMPOTENS POST kérésalakját változtatta
+      meg.** A szolgáltató az idempotens kérés paramétereit összeveti az
+      eredetiével, és eltérésre hibát ad; a kulcsok legalább 24 órát élnek. Egy
+      telepítés előtt kiadott, utána újrapróbált kulcs `idempotency_error`-t
+      kapna — amit ez az adapter **nem újrapróbálhatóra** képez —, tehát a
+      fizetés véglegesen bukna, miközben az első kérés jó eséllyel már
+      terhelt. Gördülő telepítésnél mindkét irányban működik
+- [x] **a javítás nem a javasolt út.** A kulcs verziózása elkerülné a hibát és
+      rosszabbat venne: egy friss kulcs a szolgáltató felé ÚJ kérés, vagyis egy
+      olyan hívás újrapróbálása, ami már terhelt, **másodszor terhel**. Az
+      `expand` ezért lekerült a létrehozó POST-ról, és csak az olvasáson
+      (`findPaymentIntent`) maradt — ott, ahol a pillanat számít: egy szinkron
+      megerősítés ezen a körfordulaton belül rendeződik, ahol a két óra
+      ezredmásodpercekben tér el, a később rendeződő fizetés pedig webhookon
+      át, kibontott olvasással érkezik
+- [x] R5-K1 — **a két óra szétválasztása aszimmetrikus volt**: a feloldás
+      megkapta a szolgáltatói oszlopot, a MEGNYITÁS nem — pedig az a láb, ami
+      mindig létezik (minden vitát megnyitnak, csak a megnyerteket fordítják
+      vissza). A kevert oszlop a gyakoribb ágon maradt. Új
+      `provider_opened_at`, ugyanazzal a szabállyal: hiányában a megnyitás sem
+      mozgás
+- [x] R5-K2 — **a `MAX_TRANSACTIONS` olyan lépést kért, ami nem létezett.** A
+      parancs csak egész napot fogadott, a hibaüzenet viszont rövidebb ablakot
+      kért — és a hónapot, amit blokkol, semmilyen más úton nem lehet lezárni
+      (#33). A parancs mostantól `--from`/`--until`-t is fogad, a fél ablakot
+      pedig elutasítja, mert a másik fele némán a napra esne vissza
+- [x] R5-K3 — az `expand` a PII-felületet a legforgalmasabb útra vitte volna;
+      a POST-ról levéve ez nagyrészt megszűnt. Ami marad, arra őr van: a
+      gateway-válasz törzse nem kerülhet naplóba, sorosításba vagy
+      kivétel-üzenetbe, önteszttel együtt. Ma nincs szivárgási pont — ez a
+      következő embert állítja meg, aki egy `Log::debug($body)`-t tesz be
+- [x] a megfontolandókból: a nem rögzíthető futás naplósora **mindkét** hibát
+      viszi (a felülírót és az eredetit); a szolgáltatói óra hiányára szóló
+      figyelmeztetés a visszakérdezés útjára szűkült, ahol számít; a
+      duplikált `@param` törölve
+
+## M2.4 — biztonsági review hatodik kör (2026-09-17): 1 blokkoló, 2 komoly
+
+A reviewer **visszavonta** az ötödik kör javaslatát: a kulcs-verziózás tényleg
+rosszabb, mint az `expand` elhagyása, mert a friss kulcs a szolgáltató felé új
+kérés — vagyis egy már terhelt hívás újrapróbálása másodszor terhelne. Az
+indoklás bekerült a `createPaymentIntent()` fölé.
+
+- [x] **R6-B1 — a visszatérítés a MI óránkat hordozta.** A négy pillanatból,
+      amire az olvasómodell ablakoz (fizetés rendezése, vita megnyitása és
+      feloldása, visszatérítés), ez volt az utolsó rossz — és az **egyetlen,
+      aminek az útja MA él**: a vita a #35 miatt írott betű, a visszatérítés
+      nem. A `refund.updated` sorban áll, újrapróbálódik, néha a holtlevélből
+      játszódik újra. `RefundResult::$settledAt` a refund
+      `balance_transaction.created`-jéből; a lekérdezés **GET**, tehát nincs
+      idempotencia-kockázata, mint a fizetés létrehozásánál volt
+- [x] R6-K1 — **a jövőbe nyúló ablak hamis lefedettséget gyártott.** Az
+      üzemeltetőt a `MAX_TRANSACTIONS` üzenete maga küldi a `--from`/`--until`
+      felé, és a kézenfekvő reakció az ÉPPEN FUTÓ hónap újrafuttatása: az a
+      futás befejeződik, és lefedésnek számítva a hónap olyan napokra zárulna,
+      amiket senki nem hasonlított össze. A zárás mostantól csak olyan futást
+      fogad el lefedésnek, aminek a `finished_at`-je eléri a `period_end`-jét —
+      egy futás nem kezeskedhet olyan időért, ami a lefutásakor még nem telt
+      el. A parancs a jövőbe nyúló ablakot eleve elutasítja
+- [x] R6-K2 — **az őr két változónévre volt kötve**, pontosan abba a hibába
+      futva, amit a reviewer az eredetin kifogásolt: a PII ebben az adapterben
+      `$row`-ban, `$source`-ban és `$charge`-ban él, nem `$body`-ban. A minta
+      most a nyers törzset hordozó változók teljes körére szól, csak a puszta
+      változóra (`$refund->id` skalár), kommentek nélküli forráson, és a
+      Webhooks modulra is. Plusz egy általános tiltás a hibakereső kiírásokra
+      (`dd`, `dump`, `var_dump`, `print_r`, `ray`) az egész `app/`-ra
+- [x] **és a minta első változata három téves találatot adott** — egy
+      kommentben említett `dd()`, egy `Log::warning(['refund_id' => $refund->id])`
+      és egy `presentedAmount($row)` hívás. Egy őr, ami hétköznapi kódon
+      akad fönn, egy hónapon belül kikapcsolásra kerül; ezért szerkezetre
+      illeszt, nem névre
+- [x] hat ültetett hiba, mind elbukott
+
+## M2.4 — biztonsági review hetedik kör (2026-09-17): JÓVÁHAGYVA, 1 komoly
+
+Nincs blokkoló. A négy körön át üldözött hibacsalád — ugyanaz a pénz más
+kulcson, más devizában, más órán — mind a négy tagja lezárva, és mindegyikhez
+tartozik olyan teszt, ami a VALÓDI szolgáltatói alakot használja, nem a
+sajátját.
+
+- [x] **az őr minősége volt az egyetlen komoly, és igaza volt.** A nyíl első
+      karaktere a `-`, nem a `>`, tehát a `$refund->id` átcsúszott volna a
+      tiltáson; a tömbindexelt kiolvasás (`$row['id']`) viszont TÉVESEN
+      fennakadt volna — pedig az azonosító naplózása az, amit valaki
+      természetes módon tenni fog. Mindkettő javítva, és a névlista kimondva
+      az őr gyenge pontjaként
+- [x] **az önteszt elsodródott az őrtől**: az őr már a spread-kizárással
+      futott, az önteszt még nélküle — vagyis egy MÁSIK mintát vizsgált, ami
+      pontosan annyit bizonyít, mint amennyit nem. A minták egy függvénybe
+      kiemelve, hogy ne tudjanak szétválni
+- [x] a `--date` ugyanúgy elutasítja a jövőbeli napot, mint a `--from/--until`
+      az ablakot: két opció kétféleképpen ellenőrizve az az alak, ahogy az
+      egyik csendben a másik megkerülésévé válik
+- [x] **HUMAN-QUEUE #37**: a bukott visszatérítés ellentételező mozgása
+      (`refund_failure`) nincs bekötve — a vita-visszafordítás tükörképe,
+      csak ritkább. A #34 sandbox-menetében nézendő, egy menetben
+
+## Amit ez a packet NEM csinál
+
+- **a ledger 1100 összevetése ma `null`**, nem nulla. A leképzés az M4.1-é,
+  tehát az 1100 egyenlege ma azért nulla, aminek semmi köze a szolgáltatóhoz —
+  némán nullaként kezelve MINDEN tranzakció eltérés lenne. A spec szövege az
+  1100-hoz méri; amíg az nem hivatalos forrás (HUMAN-QUEUE #1), a
+  rekonciliáció a saját rögzítéseinkhez mér, és ezt kimondja
+- admin nézet a tételekhez (M5.1)
 
 ## M2.3 packet állapota — webhook fogadás (2026-09-16)
 

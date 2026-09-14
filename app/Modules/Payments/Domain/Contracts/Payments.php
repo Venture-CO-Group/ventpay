@@ -122,6 +122,31 @@ interface Payments
         Money $amount,
         ?string $reason = null,
         ?Carbon $respondBy = null,
+        /**
+         * When the provider opened it, on its clock.
+         *
+         * The reconciliation windows on the provider's ledger, and a dispute
+         * reaches us only through a webhook — queued, retried, sometimes
+         * replayed out of a dead letter days later. Dated by our own clock it
+         * lands in a different window from the movement it describes: a
+         * missing event in one month, an unknown transaction in the next, for
+         * one correct dispute.
+         *
+         * Absent, the dispute is recorded but is not a movement yet. That is
+         * deliberate: a movement on the wrong day is two confident false items
+         * in two months, and a missing one is an obviously incomplete row.
+         */
+        ?Carbon $openedAt = null,
+        /**
+         * When the provider resolved it, if it arrived already decided.
+         *
+         * Separate from `$openedAt` because they are separate facts on the
+         * provider's side too — the dispute's `created` for one, a second
+         * balance transaction for the other. Absent, the row simply has no
+         * resolution date, which is an obviously incomplete row; taken from
+         * the opening it would be a confident wrong one.
+         */
+        ?Carbon $resolvedAt = null,
     ): DisputeRef;
 
     /**
@@ -131,7 +156,7 @@ interface Payments
      * (specifikáció 12.6): the money is gone, the fee is an expense, and the
      * customer's entitlement is revoked unless somebody overrides it.
      */
-    public function advanceDispute(string $disputeId, DisputeState $to): DisputeRef;
+    public function advanceDispute(string $disputeId, DisputeState $to, ?Carbon $resolvedAt = null): DisputeRef;
 
     /**
      * Asks the provider about one of its objects and writes down the answer.
