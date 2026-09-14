@@ -34,43 +34,67 @@ $ownership = [
     'Webhooks' => ['gateway_events', 'gateway_event_processing'],
 ];
 
-it('egy modul nem olvassa nyersen egy másik tábláját', function () use ($ownership) {
+/**
+ * Egy fájl sértései a tulajdonosi térkép szerint.
+ *
+ * Kiemelve, hogy ne csak a repó mai állapotára lehessen ráengedni, hanem egy
+ * szintetikus párra is — enélkül az „őr tényleg megszólal" teszt a saját
+ * keresőkifejezését keresi a saját maga összeállított sztringjében, ami a
+ * PHP-t méri, nem az őrt.
+ *
+ * @param  array<string, list<string>>  $ownership
+ * @return list<string>
+ */
+function table_access_violations(array $ownership, string $module, string $contents): array
+{
     $violations = [];
 
     foreach ($ownership as $owner => $tables) {
+        if ($module === $owner) {
+            continue;
+        }
+
         foreach ($tables as $table) {
-            $finder = (new Finder)->files()->in(base_path('app/Modules'))->name('*.php');
-
-            foreach ($finder as $file) {
-                $module = explode('/', $file->getRelativePathname())[0];
-
-                if ($module === $owner) {
-                    continue;
-                }
-
-                if (str_contains($file->getContents(), "table('{$table}')")) {
-                    $violations[] = "{$module} → {$table} (a {$owner} modulé)";
-                }
+            if (str_contains($contents, "table('{$table}')")) {
+                $violations[] = "{$module} → {$table} (a {$owner} modulé)";
             }
         }
+    }
+
+    return $violations;
+}
+
+it('egy modul nem olvassa nyersen egy másik tábláját', function () use ($ownership) {
+    $violations = [];
+    $finder = (new Finder)->files()->in(base_path('app/Modules'))->name('*.php');
+
+    foreach ($finder as $file) {
+        $module = explode('/', $file->getRelativePathname())[0];
+
+        $violations = [
+            ...$violations,
+            ...table_access_violations($ownership, $module, $file->getContents()),
+        ];
     }
 
     expect($violations)->toBe([]);
 });
 
-it('az őr tényleg megszólal egy határátlépésre', function () use ($ownership) {
-    // A tulajdonosi lista bővítése önmagában nem mérhető mutációval: egy
-    // kivett név attól még létező tábla marad. Ami mérhető, az hogy a lista
-    // MINDEN nevére megszólal az őr, ha valaki nyersen olvasná — ezt egy
-    // szintetikus fájltartalommal játsszuk el, nem a repóba írva.
-    foreach ($ownership as $owner => $tables) {
-        foreach ($tables as $table) {
-            $source = "<?php DB::table('{$table}')->get();";
+it('az őr tényleg megszólal egy határátlépésre — és a térképről kivett névre nem', function () use ($ownership) {
+    // Ugyanaz a predikátum, szintetikus bemeneten. Így egy TÉRKÉPRŐL KIVETT
+    // név is mérhető: az alábbi állítás elbukik, ha a tábla lekerül a listáról.
+    expect(table_access_violations($ownership, 'Reporting', "<?php DB::table('maintenance_runs')->get();"))
+        ->toBe(['Reporting → maintenance_runs (a Platform modulé)']);
 
-            expect(str_contains($source, "table('{$table}')"))
-                ->toBeTrue("a(z) {$table} ({$owner}) nevére nem illeszkedne a keresés");
-        }
-    }
+    // A saját tábláját a tulajdonos olvashatja — enélkül az őr minden modult
+    // megállítana a saját adatain.
+    expect(table_access_violations($ownership, 'Platform', "<?php DB::table('maintenance_runs')->get();"))
+        ->toBe([]);
+
+    // És a térképen kívüli tábla nem sértés: az őr a nevesített halmazt őrzi,
+    // nem mindent, ami táblának néz ki.
+    expect(table_access_violations($ownership, 'Reporting', "<?php DB::table('valami_mas')->get();"))
+        ->toBe([]);
 });
 
 it('van mit őriznie ennek a tesztnek', function () use ($ownership) {

@@ -52,7 +52,7 @@ it('a deduplikált riadó is elmegy — de csak egyszer, mert a második be sem 
     Log::shouldHaveReceived('error')->once();
 });
 
-it('minden pénzben kétséges eseményt fog a lista — mind a négyet', function () {
+it('minden pénzben kétséges eseményt fog a lista — mind az ötöt', function () {
     /** @var list<string> $alarms */
     $alarms = config('ventpay.outbox.alarms');
 

@@ -252,6 +252,28 @@
       elsődleges csúszást is okozta
 - [x] a `maintenance_runs` felkerült a tábla-tulajdonosi térképre (Platform)
 
+## M2.3 — biztonsági review ötödik kör (2026-09-16): tiszta
+
+- [x] nincs blokkoló, nincs komoly; a reviewer a maga részéről mergelhetőnek
+      mondta. Három apróság javítva merge előtt:
+- [x] a migráció kommentje félrevihetett: **a hézag nem bizonyíték törlésre.**
+      A Postgres sorszáma nem tranzakciós, tehát egy visszagördülő köteg is
+      elhasznál egy számot — és épp most vezettük be a kötegenkénti
+      tranzakciót. Amit a sorszám garantál, az a szűkebb állítás: egy kivett sor
+      helye nem tölthető ki utólag
+- [x] **a saját új tesztem tautológia volt.** Az „őr tényleg megszólal"
+      állítás ugyanabból a táblanévből építette a sztringet, amiben aztán
+      kereste — vagyis a PHP-t mérte, nem az őrt, és a térképről kivett név
+      ellen sem védett. A predikátum kiemelve egy függvénybe, és ugyanazzal
+      hívva szintetikus bemeneten: most a „kivett név" mutáns elbukik rajta
+- [x] egy tesztnév négyet mondott, miközben ötöt állított
+- [x] az outbox-riadó kommentje pontosítva: az insert azért a jó hely, mert az
+      dönti el, hogy ez **új** esemény-e — egy deduplikált ismétlésnél a
+      kivétel száll, és a riadó el sem indul. A fordított sorrend nem „riadó
+      nélküli eseményt" adna, hanem minden ismétlésnél riasztana
+- [x] a riadó logsora viszi az `outbox_event_id`-t, tehát a riasztásból
+      egyenesen a sorra lehet ugrani
+
 ## Amit ez a packet NEM csinál
 
 - **vita- és `charge.*` események** (HUMAN-QUEUE #28): tárolva, feldolgozatlanul.
