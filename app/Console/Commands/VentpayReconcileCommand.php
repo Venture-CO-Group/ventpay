@@ -225,8 +225,20 @@ final class VentpayReconcileCommand extends Command
         }
 
         $day = $this->day();
+        $start = $day->copy()->startOfDay();
+        $end = $start->copy()->addDay();
 
-        return [$day->copy()->startOfDay(), $day->copy()->startOfDay()->addDay()];
+        if ($end->isFuture()) {
+            // The same rule as for an explicit window, and for the same
+            // reason: a day that has not ended has nothing to compare. The
+            // close already refuses to count such a run as coverage, so this
+            // only stops a meaningless row — but two options validated
+            // differently is how one of them quietly becomes the way round the
+            // other.
+            throw new InvalidArgumentException('--date must be a day that has ended.');
+        }
+
+        return [$start, $end];
     }
 
     private function day(): Carbon

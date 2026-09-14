@@ -251,3 +251,15 @@ it('jövőbe nyúló ablakot nem fogad el', function () {
 
     expect($seen)->toBe([]);
 });
+
+it('jövőbeli NAPOT sem fogad el', function () {
+    // Ugyanaz a szabály, mint a megadott ablakra. Két opció, kétféleképpen
+    // ellenőrizve, az az alak, ahogy az egyik csendben a másik megkerülésévé
+    // válik.
+    $seen = [];
+    recording_reconciliation($seen);
+
+    $this->artisan('ventpay:reconcile', ['--date' => '2026-12-01'])->assertFailed();
+
+    expect($seen)->toBe([]);
+});

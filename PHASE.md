@@ -329,6 +329,30 @@ indoklás bekerült a `createPaymentIntent()` fölé.
       illeszt, nem névre
 - [x] hat ültetett hiba, mind elbukott
 
+## M2.4 — biztonsági review hetedik kör (2026-09-17): JÓVÁHAGYVA, 1 komoly
+
+Nincs blokkoló. A négy körön át üldözött hibacsalád — ugyanaz a pénz más
+kulcson, más devizában, más órán — mind a négy tagja lezárva, és mindegyikhez
+tartozik olyan teszt, ami a VALÓDI szolgáltatói alakot használja, nem a
+sajátját.
+
+- [x] **az őr minősége volt az egyetlen komoly, és igaza volt.** A nyíl első
+      karaktere a `-`, nem a `>`, tehát a `$refund->id` átcsúszott volna a
+      tiltáson; a tömbindexelt kiolvasás (`$row['id']`) viszont TÉVESEN
+      fennakadt volna — pedig az azonosító naplózása az, amit valaki
+      természetes módon tenni fog. Mindkettő javítva, és a névlista kimondva
+      az őr gyenge pontjaként
+- [x] **az önteszt elsodródott az őrtől**: az őr már a spread-kizárással
+      futott, az önteszt még nélküle — vagyis egy MÁSIK mintát vizsgált, ami
+      pontosan annyit bizonyít, mint amennyit nem. A minták egy függvénybe
+      kiemelve, hogy ne tudjanak szétválni
+- [x] a `--date` ugyanúgy elutasítja a jövőbeli napot, mint a `--from/--until`
+      az ablakot: két opció kétféleképpen ellenőrizve az az alak, ahogy az
+      egyik csendben a másik megkerülésévé válik
+- [x] **HUMAN-QUEUE #37**: a bukott visszatérítés ellentételező mozgása
+      (`refund_failure`) nincs bekötve — a vita-visszafordítás tükörképe,
+      csak ritkább. A #34 sandbox-menetében nézendő, egy menetben
+
 ## Amit ez a packet NEM csinál
 
 - **a ledger 1100 összevetése ma `null`**, nem nulla. A leképzés az M4.1-é,
