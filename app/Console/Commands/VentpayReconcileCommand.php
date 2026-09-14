@@ -209,6 +209,14 @@ final class VentpayReconcileCommand extends Command
                 throw new InvalidArgumentException('--from must be before --until.');
             }
 
+            if ($end->isFuture()) {
+                // A window reaching into the future compares a period half of
+                // which has not happened. The close guards against counting
+                // such a run as coverage; refusing it here means nobody has to
+                // discover that from a month that will not close.
+                throw new InvalidArgumentException('--until must be in the past; there is nothing to compare yet.');
+            }
+
             return [$start, $end];
         }
 

@@ -10,6 +10,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionType;
+use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Payments\Domain\Payment\DisputeState;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -379,4 +380,83 @@ it('a szolgáltatói megnyitási pillanat nélkül a vita sem mozgás', function
 
     expect(array_filter($movements, fn ($m): bool => $m->type === BalanceTransactionType::Dispute))
         ->toBe([]);
+});
+
+it('a visszatérítés a SZOLGÁLTATÓ óráján van datálva, nem a miénken', function () {
+    // A négy pillanat közül az utolsó — és az egyetlen, aminek az útja MA él.
+    // A `refund.updated` webhook sorban áll, újrapróbálódik, néha a
+    // holtlevélből játszódik újra: egy 23:58Z-re időbélyegzett visszatérítés,
+    // amit egy héttel később írunk le, márciusban hiányzó esemény, áprilisban
+    // ismeretlen tranzakció.
+    $providerMoment = Carbon::parse('2026-03-31T23:58:00Z');
+    $ourClock = Carbon::parse('2026-04-05T09:00:00Z');
+
+    config()->set('ventpay.payments.driver', 'stripe');
+    config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.payments.stripe.secret', 'rk_'.'test_placeholder');
+
+    DB::table('gateway_accounts')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'provider' => 'stripe',
+        'external_account_id' => 'acct_probe',
+        'livemode' => false,
+        'credential_source' => 'env',
+        'display_name' => 'sandbox',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    // EGY closure: a `Http::fake` hívások gyűlnek, az első illeszkedő nyer.
+    Http::fake(function ($request) use ($providerMoment) {
+        $url = $request->url();
+
+        if (str_contains($url, '/payment_intents')) {
+            return Http::response([
+                'id' => 'pi_1', 'object' => 'payment_intent', 'amount' => 3_100_000,
+                'currency' => 'huf', 'status' => 'succeeded', 'livemode' => false,
+            ]);
+        }
+
+        if ($request->method() === 'POST') {
+            // A létrehozó válasz `pending`: a kimenetel a visszakérdezésnél dől el.
+            return Http::response([
+                'id' => 're_1', 'object' => 'refund', 'amount' => 1_000_000,
+                'currency' => 'huf', 'status' => 'pending',
+            ]);
+        }
+
+        return Http::response(['object' => 'list', 'data' => [[
+            'id' => 're_1',
+            'object' => 'refund',
+            'amount' => 1_000_000,
+            'currency' => 'huf',
+            'status' => 'succeeded',
+            'metadata' => ['ventpay_refund_id' => (string) DB::table('refunds')->value('idempotency_key')],
+            'balance_transaction' => ['id' => 'txn_1', 'created' => $providerMoment->getTimestamp()],
+        ]]]);
+    });
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $refund = $this->payments->refund($payment->id, Money::of(10_000, $this->huf), 'requested_by_customer', 't-1');
+
+    expect(DB::table('refunds')->value('state'))->toBe('processing');
+
+    // A mi óránk egy héttel későbbi — és a visszakérdezés most old fel.
+    Carbon::setTestNow($ourClock);
+    app(Payments::class)->syncFromProvider('re_1', GatewayObjectKind::Refund);
+
+    expect(DB::table('refunds')->where('id', $refund->id)->value('refunded_at'))->toContain('2026-03-31');
+
+    // Ezért a MÁRCIUSI ablakban jelenik meg, ahol a szolgáltató is.
+    $march = $this->movements->between(
+        Carbon::parse('2026-03-01T00:00:00Z'),
+        Carbon::parse('2026-04-01T00:00:00Z'),
+        $this->huf,
+    );
+
+    $refunds = array_values(array_filter($march, fn ($m): bool => $m->type === BalanceTransactionType::Refund));
+
+    expect($refunds)->toHaveCount(1)
+        ->and($refunds[0]->amount->amountMinor)->toBe(-10_000);
 });

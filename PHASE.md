@@ -292,6 +292,43 @@ kulcson (1. kör), más devizában (2. kör), és most más **órán** ismerte e
       figyelmeztetés a visszakérdezés útjára szűkült, ahol számít; a
       duplikált `@param` törölve
 
+## M2.4 — biztonsági review hatodik kör (2026-09-17): 1 blokkoló, 2 komoly
+
+A reviewer **visszavonta** az ötödik kör javaslatát: a kulcs-verziózás tényleg
+rosszabb, mint az `expand` elhagyása, mert a friss kulcs a szolgáltató felé új
+kérés — vagyis egy már terhelt hívás újrapróbálása másodszor terhelne. Az
+indoklás bekerült a `createPaymentIntent()` fölé.
+
+- [x] **R6-B1 — a visszatérítés a MI óránkat hordozta.** A négy pillanatból,
+      amire az olvasómodell ablakoz (fizetés rendezése, vita megnyitása és
+      feloldása, visszatérítés), ez volt az utolsó rossz — és az **egyetlen,
+      aminek az útja MA él**: a vita a #35 miatt írott betű, a visszatérítés
+      nem. A `refund.updated` sorban áll, újrapróbálódik, néha a holtlevélből
+      játszódik újra. `RefundResult::$settledAt` a refund
+      `balance_transaction.created`-jéből; a lekérdezés **GET**, tehát nincs
+      idempotencia-kockázata, mint a fizetés létrehozásánál volt
+- [x] R6-K1 — **a jövőbe nyúló ablak hamis lefedettséget gyártott.** Az
+      üzemeltetőt a `MAX_TRANSACTIONS` üzenete maga küldi a `--from`/`--until`
+      felé, és a kézenfekvő reakció az ÉPPEN FUTÓ hónap újrafuttatása: az a
+      futás befejeződik, és lefedésnek számítva a hónap olyan napokra zárulna,
+      amiket senki nem hasonlított össze. A zárás mostantól csak olyan futást
+      fogad el lefedésnek, aminek a `finished_at`-je eléri a `period_end`-jét —
+      egy futás nem kezeskedhet olyan időért, ami a lefutásakor még nem telt
+      el. A parancs a jövőbe nyúló ablakot eleve elutasítja
+- [x] R6-K2 — **az őr két változónévre volt kötve**, pontosan abba a hibába
+      futva, amit a reviewer az eredetin kifogásolt: a PII ebben az adapterben
+      `$row`-ban, `$source`-ban és `$charge`-ban él, nem `$body`-ban. A minta
+      most a nyers törzset hordozó változók teljes körére szól, csak a puszta
+      változóra (`$refund->id` skalár), kommentek nélküli forráson, és a
+      Webhooks modulra is. Plusz egy általános tiltás a hibakereső kiírásokra
+      (`dd`, `dump`, `var_dump`, `print_r`, `ray`) az egész `app/`-ra
+- [x] **és a minta első változata három téves találatot adott** — egy
+      kommentben említett `dd()`, egy `Log::warning(['refund_id' => $refund->id])`
+      és egy `presentedAmount($row)` hívás. Egy őr, ami hétköznapi kódon
+      akad fönn, egy hónapon belül kikapcsolásra kerül; ezért szerkezetre
+      illeszt, nem névre
+- [x] hat ültetett hiba, mind elbukott
+
 ## Amit ez a packet NEM csinál
 
 - **a ledger 1100 összevetése ma `null`**, nem nulla. A leképzés az M4.1-é,

@@ -586,7 +586,11 @@ final class DatabasePayments implements Payments
                 // and only the first is worth trying again.
                 'failure_code' => $result->failureCode,
                 'gateway_reference' => $result->reference === '' ? null : $result->reference,
-                'refunded_at' => $state->isSettled() ? $now : null,
+                // The provider's clock where it gave one. On the create path
+                // it does not, and there our own is within a round trip of the
+                // truth; the path that matters is the query-back below, which
+                // a webhook drives through a queue and possibly a replay.
+                'refunded_at' => $state->isSettled() ? ($result->settledAt ?? $now) : null,
                 'updated_at' => $now,
             ]);
 
@@ -694,11 +698,21 @@ final class DatabasePayments implements Payments
         $state = $this->stateFrom($found->status);
         $now = Date::now();
 
+        if ($state->isSettled() && $found->settledAt === null) {
+            // This is the asynchronous path — a webhook, a queue, sometimes a
+            // replay days later — so a missing provider moment here means the
+            // refund is about to be dated by a clock that can be a month out.
+            Log::warning('The provider did not say when a refund settled; using our own clock.', [
+                'refund_id' => $refund->id,
+                'payment_id' => $paymentId,
+            ]);
+        }
+
         $this->database->connection()->transaction(function () use ($refund, $found, $state, $now): void {
             $this->table('refunds')->where('id', $refund->id)->update([
                 'state' => $state->value,
                 'gateway_reference' => $found->reference === '' ? null : $found->reference,
-                'refunded_at' => $state->isSettled() ? $now : null,
+                'refunded_at' => $state->isSettled() ? ($found->settledAt ?? $now) : null,
                 // Cleared when it settled, kept otherwise: a settled refund
                 // carrying the reason its first attempt went unanswered is the
                 // kind of stale field a reconciliation reads and believes.

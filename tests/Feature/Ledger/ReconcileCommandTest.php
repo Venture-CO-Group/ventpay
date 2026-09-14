@@ -236,3 +236,18 @@ it('a fél ablak nem ablak', function () {
 
     expect($seen)->toBe([]);
 });
+
+it('jövőbe nyúló ablakot nem fogad el', function () {
+    // Egy olyan időszak, aminek a fele még nem történt meg, nem hasonlítható
+    // össze — és a zárás oldalán is véd ellene, de jobb, ha ezt nem egy
+    // zárhatatlan hónapból kell kikövetkeztetni.
+    $seen = [];
+    recording_reconciliation($seen);
+
+    $this->artisan('ventpay:reconcile', [
+        '--from' => '2026-04-01T00:00:00Z',
+        '--until' => '2026-05-01T00:00:00Z',
+    ])->assertFailed();
+
+    expect($seen)->toBe([]);
+});

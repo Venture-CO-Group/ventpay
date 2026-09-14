@@ -1133,3 +1133,26 @@ it('az olvashatatlan mozgás nevesítve van, és nem állítja meg a futást', f
 
     expect(reconciler()->isClosed(2026, 3))->toBeTrue();
 });
+
+it('a JÖVŐBE nyúló ablak futása nem számít lefedésnek', function () {
+    // A hibaüzenet maga küldi az üzemeltetőt a `--from`/`--until` felé, és a
+    // kézenfekvő reakció az ÉPPEN FUTÓ hónap újrafuttatása. Az a futás
+    // befejeződik (a szolgáltató visszaadja, ami addig létezik), és
+    // lefedésnek számítva a hónap olyan napokra zárulna, amiket fizikailag
+    // senki nem hasonlított össze. A zárás visszafordíthatatlan.
+    fake_provider_ledger([]);
+    our_movements([]);
+
+    // Március 15-én lefuttatva a teljes márciusra.
+    Carbon::setTestNow(Carbon::parse('2026-03-15T09:00:00Z'));
+
+    reconciler()->run($this->from, $this->until, $this->huf);
+
+    expect(DB::table('reconciliation_runs')->value('state'))->toBe('completed');
+
+    // Április 2-án a zárás nem fogadja el: a futás olyan időre kezeskedett,
+    // ami akkor még nem telt el.
+    Carbon::setTestNow(Carbon::parse('2026-04-02T09:00:00Z'));
+
+    expect(fn () => reconciler()->close(2026, 3, 'sso-anna'))->toThrow(MonthNotReconciled::class);
+});

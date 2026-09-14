@@ -32,7 +32,7 @@
 | M2.1 | Gateway absztrakció és Stripe adapter | `feat/m2-stripe-adapter` | ✅ mergelve (4 review-kör) |
 | M2.2 | Payment intent, SCA, MIT | `feat/m2-payment-flow` | ✅ mergelve (6 review-kör) |
 | M2.3 | Webhook fogadás | `feat/m2-webhook-ingest` | ✅ mergelve (5 review-kör) |
-| M2.4 | Rekonciliáció | `feat/m2-reconciliation` | 🟡 5 review-kör kész |
+| M2.4 | Rekonciliáció | `feat/m2-reconciliation` | 🟡 6 review-kör kész |
 
 ## M3 — Adó, FX, fiskális számlázás (Track C)
 

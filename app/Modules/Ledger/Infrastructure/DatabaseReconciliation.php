@@ -340,6 +340,14 @@ final readonly class DatabaseReconciliation implements Reconciliation
             ->where('state', 'completed')
             ->where('period_start', '<', $end)
             ->where('period_end', '>', $start)
+            // A run cannot vouch for time that had not happened when it ran.
+            // Nothing stops an operator asking for a window that reaches into
+            // the future — the transaction ceiling's own message sends them to
+            // `--from`/`--until`, and re-running the current month is the
+            // obvious reaction — and such a run finishes cleanly over a period
+            // half of which did not exist yet. Counted as coverage, the month
+            // closes on days nobody compared, irreversibly.
+            ->whereColumn('finished_at', '>=', 'period_end')
             ->orderBy('period_start')
             ->get();
 

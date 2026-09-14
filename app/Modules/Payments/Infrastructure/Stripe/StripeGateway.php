@@ -374,6 +374,10 @@ final class StripeGateway implements PaymentGateway
         $body = $this->client->get('refunds', [
             'payment_intent' => $this->assertIntentReference($paymentReference),
             'limit' => 100,
+            // A read, so the expansion is free of the idempotency hazard that
+            // keeps it off the create call: this is where the moment the money
+            // went back can be had, and it is the path a webhook drives.
+            'expand' => ['data.balance_transaction'],
         ]);
 
         if ($this->client->failureIn($body, $this->errors) !== null) {
@@ -432,6 +436,7 @@ final class StripeGateway implements PaymentGateway
                 reference: is_string($refund['id'] ?? null) ? $refund['id'] : '',
                 amount: $settled,
                 status: $status,
+                settledAt: $this->refundMoment($refund),
             );
         }
 
@@ -439,6 +444,29 @@ final class StripeGateway implements PaymentGateway
         // did not look at — a payment with more than a hundred partial refunds
         // is not a thing today, and when it is, this is where paging goes.
         return null;
+    }
+
+    /**
+     * When the money went back, on the provider's clock.
+     *
+     * The balance transaction first, because that is the field the
+     * reconciliation windows on, then the refund's own `created`, then
+     * nothing. The last of the four moments this adapter had to learn to read,
+     * and the only one whose path is live today.
+     *
+     * @param  array<string, mixed>  $refund
+     */
+    private function refundMoment(array $refund): ?Carbon
+    {
+        $balanceTransaction = $refund['balance_transaction'] ?? null;
+
+        if (is_array($balanceTransaction) && is_int($balanceTransaction['created'] ?? null)) {
+            return Carbon::createFromTimestampUTC($balanceTransaction['created']);
+        }
+
+        return is_int($refund['created'] ?? null)
+            ? Carbon::createFromTimestampUTC($refund['created'])
+            : null;
     }
 
     /**
