@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fx\Infrastructure;
 
+use App\Modules\Fx\Domain\AppliedRate;
 use App\Modules\Fx\Domain\Contracts\Fx;
 use App\Modules\Fx\Domain\Contracts\FxRates;
 use App\Modules\Fx\Domain\FxConversion;
@@ -28,8 +29,10 @@ use InvalidArgumentException;
  * the threshold — past it the answer is a refusal, because a document issued
  * on a rate nobody published states a forint figure to a tax authority.
  *
- * Every result carries the id of the quotation it used, so an amount can be
- * reconstructed afterwards: which day, which multiplier.
+ * Every result carries the quotations it used — all of them, so an amount can
+ * be reconstructed afterwards: which day, which multiplier. A cross-currency
+ * conversion consults two, and naming only one would be a citation that reads
+ * as complete.
  *
  * And an amount is rounded once in its life. A conversion between two foreign
  * currencies computes in one expression rather than converting through the
@@ -39,6 +42,13 @@ use InvalidArgumentException;
  */
 final readonly class RateTableFx implements Fx
 {
+    /**
+     * The source recorded on the synthetic quotation of the book currency. Not
+     * a value any adapter may use: the factory's driver names are what reach
+     * the `source` column, and none of them is this.
+     */
+    private const PIVOT = 'ledger';
+
     public function __construct(
         private FxRates $rates,
         private Outbox $outbox,
@@ -52,7 +62,7 @@ final readonly class RateTableFx implements Fx
             // Nothing is consulted and nothing is recorded. A rate id here
             // would name a quotation this conversion did not use, and a
             // "multiply by one" path would be a lie with a citation on it.
-            return new FxConversion($amount, null, $onDate);
+            return new FxConversion($amount);
         }
 
         $from = $this->rateFor($amount->currency, $onDate);
@@ -64,13 +74,20 @@ final readonly class RateTableFx implements Fx
         // unit exponents folded in — one expression, one rounding. The scales
         // of the two rates cancel through the multiplier and the divisor
         // rather than by rounding either of them first.
+        //
+        // Assembled in bcmath, not with PHP's `*`. Two six-decimal quotations
+        // and a two-digit exponent already multiply out to 4e16; eight
+        // decimals reach 4e20, where a native integer silently becomes a
+        // float and the factor stops being exact. The stored rate's scale is
+        // bounded by a CHECK constraint, but the arithmetic must not depend on
+        // that bound holding — the two live in different files.
         [$fromRate, $fromScale] = $this->scaled($from->rate);
         [$toRate, $toScale] = $this->scaled($to->rate);
 
-        $converted = Rounding::halfUp(
-            $amount->amountMinor,
-            $fromRate * $toScale * $to->unit * (10 ** $into->exponent),
-            $toRate * $fromScale * $from->unit * (10 ** $amount->currency->exponent),
+        $converted = Rounding::halfUpExact(
+            (string) $amount->amountMinor,
+            $this->product([$fromRate, $toScale, (string) $to->unit, $this->power($into->exponent)]),
+            $this->product([$toRate, $fromScale, (string) $from->unit, $this->power($amount->currency->exponent)]),
         );
 
         if ($stale) {
@@ -79,12 +96,48 @@ final readonly class RateTableFx implements Fx
 
         return new FxConversion(
             amount: Money::of($converted, $into),
-            rateId: $from->currency === $this->ledgerCurrency() ? $to->id : $from->id,
-            // The quotation's own day, not the day asked for: whoever reads
-            // this back has to be able to see which day's rate was applied.
-            quoteDate: $this->olderOf($from, $to),
+            // Both quotations, not one. The one that ends up in the divisor is
+            // as much a part of the answer as the one in the multiplier, and a
+            // citation naming only half of it is a citation that reads as
+            // complete.
+            rates: array_values(array_filter([$this->applied($from), $this->applied($to)])),
             stale: $stale,
         );
+    }
+
+    /**
+     * The quotation as evidence, or null for the book currency.
+     *
+     * The pivot is not a row in `fx_rates` and must not be cited as one: an id
+     * that resolves to nothing is worse than an absence, because somebody will
+     * try to look it up.
+     */
+    private function applied(StoredRate $rate): ?AppliedRate
+    {
+        if ($rate->source === self::PIVOT) {
+            return null;
+        }
+
+        return new AppliedRate(
+            rateId: $rate->id,
+            currency: $rate->currency,
+            rate: $rate->rate,
+            unit: $rate->unit,
+            quoteDate: $rate->quoteDate,
+        );
+    }
+
+    /**
+     * @param  list<string>  $factors
+     */
+    private function product(array $factors): string
+    {
+        return array_reduce($factors, fn (string $carry, string $factor): string => bcmul($carry, $factor, 0), '1');
+    }
+
+    private function power(int $exponent): string
+    {
+        return bcpow('10', (string) $exponent, 0);
     }
 
     /**
@@ -103,7 +156,7 @@ final readonly class RateTableFx implements Fx
                 unit: 1,
                 rate: '1',
                 quoteDate: $onDate,
-                source: 'ledger',
+                source: self::PIVOT,
             );
         }
 
@@ -113,7 +166,11 @@ final readonly class RateTableFx implements Fx
             throw FxRateTooOld::for($currency->code, 'never', $onDate, $this->threshold());
         }
 
-        $age = Carbon::parse($rate->quoteDate)->diffInDays(Carbon::parse($onDate));
+        // Never negative. applicableOn() already refuses a quotation from
+        // after the day asked for, but this file must not depend on that
+        // filter surviving in the other one: a future quotation arriving here
+        // with an age of −2 would pass the threshold silently.
+        $age = max(0, (int) Carbon::parse($rate->quoteDate)->diffInDays(Carbon::parse($onDate)));
 
         if ($age > $this->threshold()) {
             throw FxRateTooOld::for($currency->code, $rate->quoteDate, $onDate, $this->threshold());
@@ -124,7 +181,7 @@ final readonly class RateTableFx implements Fx
 
     private function isStale(StoredRate $rate, string $onDate): bool
     {
-        return $rate->source !== 'ledger' && $rate->quoteDate !== $onDate;
+        return $rate->source !== self::PIVOT && $rate->quoteDate !== $onDate;
     }
 
     private function olderOf(StoredRate $from, StoredRate $to): string
@@ -135,10 +192,14 @@ final readonly class RateTableFx implements Fx
     /**
      * A decimal string as an integer and the power of ten it was scaled by.
      *
-     * `'402.37'` becomes `[40237, 100]`. Both go into the one rounding below,
-     * so the rate's decimals never round anything on their own.
+     * `'402.37'` becomes `['40237', '100']`. Both go into the one rounding
+     * above, so the rate's decimals never round anything on their own.
      *
-     * @return array{0: int, 1: int}
+     * Strings, not integers, and that is the point: `(int) '40237000…'` past
+     * 19 digits is PHP_INT_MAX with no exception raised, which is a rate
+     * quietly replaced by a different one.
+     *
+     * @return array{0: string, 1: string}
      */
     private function scaled(string $rate): array
     {
@@ -147,9 +208,8 @@ final readonly class RateTableFx implements Fx
         }
 
         $decimals = str_contains($rate, '.') ? strlen(explode('.', $rate)[1]) : 0;
-        $digits = str_replace('.', '', $rate);
 
-        return [(int) $digits, 10 ** $decimals];
+        return [str_replace('.', '', $rate), $this->power($decimals)];
     }
 
     private function announceStale(string $from, string $into, StoredRate $a, StoredRate $b, string $onDate): void

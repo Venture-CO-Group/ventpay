@@ -38,6 +38,7 @@ $ownership = [
     // bérlőre szűrve. Egy jövőbeli Reporting- vagy Admin-lekérdezés rajta
     // MINDEN bérlő eseményeit látná, és semmi nem szólna érte.
     'Webhooks' => ['gateway_events', 'gateway_event_processing'],
+    'Fx' => ['fx_rates'],
 ];
 
 /**

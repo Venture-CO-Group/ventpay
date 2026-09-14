@@ -59,6 +59,60 @@
       árfolyamunk" egy olyan konverzióra, ami sosem néz árfolyamot
 - [x] nyolc ültetett hiba, mind elbukott
 
+### A biztonsági review után (2. kör)
+
+A `venture-security` négy blokkolóval elutasította az első kört. Mind a négy
+javítva, tesztekkel:
+
+- [x] **a null driver kitalált árfolyamai nem érnek adatbázisig.** Az
+      alapértelmezett éles konfiguráció `FX_PROVIDER=null`, az ütemezés pedig
+      feltétel nélkül fut: naponta négy hamis sor került volna az `fx_rates`-be
+      (EUR 400,00), és egy számla azon forintosított volna, `stale=false`-szal.
+      A betöltő forrás nélkül nem ír, az olvasó forrás nélkül nem olvas, és az
+      `applicableOn` **a beállított forrásra szűr** — egy másik adapter sora
+      nem versenyezhet, és azonos napon nem is dőlhet el véletlenszerűen. Ára:
+      forrás nélküli telepítésen a konverzió megtagad. Ez a helyes kudarc
+- [x] **kereszt-devizás konverziónál MINDKÉT jegyzés rögzítve.** Az osztóban
+      ülő árfolyam ugyanúgy része a válasznak; csak az egyiket rögzítve a
+      bizonyíték teljesnek LÁTSZIK. Eltérő napú jegyzéseknél a régi válasz
+      önmagának mondott ellent: a rate_id a 03-16-i soré, a dátum a 03-13-i
+      jegyzésé. Az `FxConversion` most `AppliedRate` listát hordoz
+- [x] **a szorzó bcmath-ban épül.** Két nyolc tizedesű jegyzés és egy kétjegyű
+      kitevő szorzata 4·10^20: egész aritmetikával némán float, `strict_types`
+      mellett `TypeError` egy számlázási úton. A `Rounding::halfUpExact` a
+      64 bites ellenőrzést oda teszi, ahová való — az EREDMÉNYRE. A `scaled()`
+      `(int)` castja is elment: `(int) '4023…'` 19 jegy fölött `PHP_INT_MAX`,
+      kivétel nélkül. A tárolt skálát ezen felül CHECK korlátozza (12 egész,
+      8 tizedes) — ezt adta volna ingyen a `NUMERIC(p,s)`, és a szöveges
+      oszlopnál ki kell mondani
+- [x] **property-based teszt a konverzióra.** Nem második implementáció — az
+      ugyanazt a hibát követné el —, hanem a „fél felfelé" DEFINÍCIÓJA pontos
+      egész aritmetikával: |N − r·D|·2 ≤ |D|, döntetlennél a nullától elfelé.
+      Ezer véletlen eset, negatív összegekkel; mellé a jóváírás tükrözése
+      ötszáz eseten és a monotonitás
+
+Komoly szintű javítások ugyanebben a körben:
+
+- [x] az MNB endpoint alapértéke **https**, explicit timeouttal és
+      válaszmérettel: titkosítatlan csatornán bárki megválaszthatta volna a
+      számla árfolyamát
+- [x] **a publikáló helyesbítése eltárolható.** A régi kulcs
+      `(source, currency, quote_date)` volt, a betöltő pedig szótlanul nyelte
+      az ütközést — az MNB helyesbítése után ventPay örökre a rosszat
+      használta volna, riadó nélkül, „0 jegyzés tárolva" üzenettel. A kulcsban
+      most a közzétett ÉRTÉK is benne van, a helyesbítés új sor, és az olvasó a
+      legutolsó lekérést veszi
+- [x] `fx.rate_stale` felkerült a `ventpay.outbox.alarms` listára — enélkül a
+      „riadó" egy adatbázissor volt olvasó nélkül
+- [x] `fx_rates` felkerült a modul-tulajdonosi térképre
+- [x] **egy olvashatatlan jegyzés nem viszi magával a nap többi devizáját.** A
+      küszöb mindegyiken egyszerre ketyeg, tehát egy rossz mező a forrás
+      oldalán néhány nap alatt leállította volna a devizás számlázást. Az
+      elérhetetlen forrás viszont NEM devizánkénti probléma: `FxSourceUnavailable`
+      azonnal megáll, nem kérdez rá hatszor
+- [x] a válaszból származó nyers szöveg csonkolva és normalizálva kerül
+      hibaüzenetbe: sortöréssel log-injekció, hosszal loginfláció
+
 ## Amit az M3.1 NEM csinál
 
 - a `fx_fallback_enabled` katalógus-konverzió (spec 7.4) — a rögzített

@@ -6,6 +6,7 @@ namespace App\Modules\Fx\Infrastructure;
 
 use App\Modules\Fx\Domain\Contracts\FxProvider;
 use App\Modules\Fx\Domain\Contracts\FxRates;
+use App\Modules\Fx\Domain\FxSourceUnreadable;
 use App\Modules\Fx\Domain\StoredRate;
 use App\Modules\Fx\Domain\UnknownFxCurrency;
 use App\Modules\Platform\Domain\Contracts\Currencies;
@@ -20,13 +21,25 @@ use Illuminate\Support\Str;
  * The stored quotations (specifikáció 7.3).
  *
  * Nothing here converts and nothing here estimates: it fetches, it writes once
- * per day and currency, and it answers which quotation applies. The separation
- * is deliberate — a converter that could fetch would fetch on the request path
- * the first time a rate was missing, and a customer would wait on a central
- * bank for a figure that should already be on disk.
+ * per day, currency and published value, and it answers which quotation
+ * applies. The separation is deliberate — a converter that could fetch would
+ * fetch on the request path the first time a rate was missing, and a customer
+ * would wait on a central bank for a figure that should already be on disk.
+ *
+ * Both ends of this class are keyed to the configured source, and that is the
+ * load-bearing part. A row written under a different adapter — or under the
+ * null driver, whose numbers are invented — is not a quotation this deployment
+ * may cite, and on a shared day the two would otherwise compete with nothing
+ * to separate them.
  */
 final readonly class DatabaseFxRates implements FxRates
 {
+    /**
+     * The driver name that means "no publisher". Its quotations are invented,
+     * and neither the writer nor the reader below touches the table under it.
+     */
+    private const NO_SOURCE = 'null';
+
     public function __construct(
         private DatabaseManager $database,
         private FxProviderFactory $providers,
@@ -35,9 +48,26 @@ final readonly class DatabaseFxRates implements FxRates
 
     public function load(string $quoteDate): int
     {
+        $source = $this->source();
+
+        if ($source === self::NO_SOURCE) {
+            // The null driver publishes nothing; it invents round numbers so
+            // the system builds and the suite runs with no credentials. This
+            // table is exactly where an invented number turns into a figure on
+            // a document, so it is not written here — not even behind FX_LIVE,
+            // which the null driver is deliberately allowed past.
+            //
+            // A deployment with no source configured therefore has no rates,
+            // and a conversion refuses. That is the correct failure: a refusal
+            // somebody has to answer beats an invoice issued at 400,00.
+            return 0;
+        }
+
         $provider = $this->provider();
-        $source = (string) Config::get('ventpay.fx.provider');
         $stored = 0;
+
+        /** @var list<string> $unreadable */
+        $unreadable = [];
 
         foreach ($this->currencies->all() as $currency) {
             if ($currency->code === $this->ledgerCurrency()) {
@@ -53,6 +83,20 @@ final readonly class DatabaseFxRates implements FxRates
                 // The source does not publish this one. Not an error — the
                 // registry holds what we can price in, the source holds what
                 // it quotes, and the two are allowed to differ.
+                continue;
+            } catch (FxSourceUnreadable) {
+                // This quotation, not the day. One currency the adapter cannot
+                // parse must not take the others with it: the staleness
+                // threshold counts on all of them at once, so a single bad
+                // field on the source's side would stop foreign currency
+                // billing entirely within a few days. The run still fails —
+                // loudly, at the end, naming what it had to skip.
+                //
+                // FxSourceUnavailable is deliberately not caught here: a
+                // service that is down is not a per-currency problem, and
+                // asking it once per currency is work done for nothing.
+                $unreadable[] = $currency->code;
+
                 continue;
             }
 
@@ -73,10 +117,15 @@ final readonly class DatabaseFxRates implements FxRates
 
                 $stored++;
             } catch (UniqueConstraintViolationException) {
-                // Already loaded. The daily job run twice is the ordinary
-                // case, not an error — and a quotation is a fact of a day, so
-                // the second run has nothing to correct.
+                // The same quotation again. The daily job run twice is the
+                // ordinary case, not an error — and the key covers the value
+                // and the unit too, so a *corrected* quotation is a different
+                // row and does get in. The migration says why that matters.
             }
+        }
+
+        if ($unreadable !== []) {
+            throw FxSourceUnreadable::forCurrencies($unreadable, $quoteDate);
         }
 
         return $stored;
@@ -84,13 +133,29 @@ final readonly class DatabaseFxRates implements FxRates
 
     public function applicableOn(string $currency, string $onDate): ?StoredRate
     {
+        $source = $this->source();
+
+        if ($source === self::NO_SOURCE) {
+            // Nothing was loaded, so nothing may be read. Without this, rows
+            // left behind by an earlier configuration would answer for a
+            // deployment that has no source at all.
+            return null;
+        }
+
         $row = $this->table()
             ->where('currency', strtoupper($currency))
+            ->where('source', $source)
             // Never a later one. A quotation published tomorrow is as invented
             // for today's performance as one we made up — interpolation in the
             // other direction.
             ->where('quote_date', '<=', $onDate)
             ->orderByDesc('quote_date')
+            // The publisher's correction wins over what it first published,
+            // and the ordering is deterministic all the way down: two rows
+            // that tied would otherwise be separated by whatever order the
+            // table happened to hand back.
+            ->orderByDesc('fetched_at')
+            ->orderByDesc('id')
             ->first();
 
         if ($row === null) {
@@ -112,6 +177,11 @@ final readonly class DatabaseFxRates implements FxRates
     private function provider(): FxProvider
     {
         return $this->providers->make();
+    }
+
+    private function source(): string
+    {
+        return (string) Config::get('ventpay.fx.provider');
     }
 
     private function ledgerCurrency(): string

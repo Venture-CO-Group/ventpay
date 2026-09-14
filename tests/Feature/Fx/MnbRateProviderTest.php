@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fx\Domain\FxSourceUnavailable;
 use App\Modules\Fx\Domain\FxSourceUnreadable;
 use App\Modules\Fx\Domain\UnknownFxCurrency;
 use App\Modules\Fx\Infrastructure\MnbRateProvider;
@@ -83,10 +84,13 @@ it('az üres burkolót is', function () {
     expect(fn () => $this->provider->quote('EUR', '2026-03-16'))->toThrow(FxSourceUnreadable::class);
 });
 
-it('a hibás válaszkódot is', function () {
+it('a hibás válaszkód a forrás ELÉRHETETLENSÉGE, nem olvashatatlansága', function () {
+    // A kettő megkülönböztetése nem szőrszálhasogatás: az olvashatatlan jegyzést
+    // a betöltő devizánként elnyeli és a nap többi devizáját eltárolja, az
+    // elérhetetlen forrásnál viszont azonnal abbahagyja.
     Http::fake(['mnb.example/*' => Http::response('', 503)]);
 
-    expect(fn () => $this->provider->quote('EUR', '2026-03-16'))->toThrow(FxSourceUnreadable::class);
+    expect(fn () => $this->provider->quote('EUR', '2026-03-16'))->toThrow(FxSourceUnavailable::class);
 });
 
 it('az egység nélküli jegyzésre NEM esik vissza egyre', function () {

@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Modules\Fx\Domain\Contracts\FxRates;
+use App\Modules\Fx\Domain\FxSourceUnreadable;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
@@ -37,6 +40,10 @@ final class VentpayLoadFxRatesCommand extends Command
     /** @var string */
     protected $description = 'Load the day\'s exchange rates from the configured source.';
 
+    private const BACKOFF_SECONDS = 2;
+
+    private const PUBLISHER_TIMEZONE = 'Europe/Budapest';
+
     public function handle(FxRates $rates, TenantDirectory $tenants): int
     {
         try {
@@ -45,6 +52,17 @@ final class VentpayLoadFxRatesCommand extends Command
             $this->error($e->getMessage());
 
             return self::FAILURE;
+        }
+
+        if ((string) Config::get('ventpay.fx.provider') === 'null') {
+            // Said out loud rather than reported as "0 quotations stored":
+            // those two lines look the same in a log and mean opposite things.
+            // One is a day the source published nothing; this one is a
+            // deployment with no source at all, and a conversion here will
+            // refuse rather than quietly use an invented figure.
+            $this->info('No exchange rate source is configured; no rates loaded.');
+
+            return self::SUCCESS;
         }
 
         $tenant = $tenants->all()[0] ?? null;
@@ -81,6 +99,13 @@ final class VentpayLoadFxRatesCommand extends Command
                     'attempt' => $attempt,
                     'reason' => $e->getMessage(),
                 ]);
+
+                if ($attempt < $attempts) {
+                    // Backed off, because an immediate retry against a service
+                    // that is briefly down is three requests in one second and
+                    // no more likely to succeed than one.
+                    Sleep::for($attempt * self::BACKOFF_SECONDS)->seconds();
+                }
             }
         }
 
@@ -88,6 +113,10 @@ final class VentpayLoadFxRatesCommand extends Command
             'date' => $date,
             'attempts' => $attempts,
             'reason' => $last->getMessage(),
+            // Which quotations, when the source was readable but some of its
+            // rows were not: "the load failed" is not actionable, "JPY could
+            // not be read" is.
+            'currencies' => $last instanceof FxSourceUnreadable ? implode(', ', $last->currencies) : '',
         ]);
 
         // Non-zero, so the scheduler's own alerting sees it. A day with no
@@ -102,7 +131,10 @@ final class VentpayLoadFxRatesCommand extends Command
         $given = $this->option('date');
 
         if (! is_string($given) || $given === '') {
-            return Carbon::now('Europe/Budapest')->toDateString();
+            // The publisher's calendar, not a tenant's: a quotation is a fact
+            // of the central bank's day, and a tenant in Lisbon does not ask
+            // the same source for a different one.
+            return Carbon::now(self::PUBLISHER_TIMEZONE)->toDateString();
         }
 
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $given) !== 1) {

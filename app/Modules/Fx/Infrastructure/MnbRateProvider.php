@@ -6,6 +6,7 @@ namespace App\Modules\Fx\Infrastructure;
 
 use App\Modules\Fx\Domain\Contracts\FxProvider;
 use App\Modules\Fx\Domain\FxQuote;
+use App\Modules\Fx\Domain\FxSourceUnavailable;
 use App\Modules\Fx\Domain\FxSourceUnreadable;
 use App\Modules\Fx\Domain\UnknownFxCurrency;
 use Illuminate\Http\Client\ConnectionException;
@@ -41,6 +42,13 @@ use Throwable;
 final class MnbRateProvider implements FxProvider
 {
     private const SOAP_ACTION = 'http://www.mnb.hu/webservices/GetExchangeRates';
+
+    private const TIMEOUT_SECONDS = 10;
+
+    private const CONNECT_TIMEOUT_SECONDS = 5;
+
+    /** A day of quotations is a few kilobytes; this is two orders of margin. */
+    private const MAX_BODY_BYTES = 262_144;
 
     public function __construct(private readonly Http $http) {}
 
@@ -99,13 +107,25 @@ final class MnbRateProvider implements FxProvider
             $response = $this->http
                 ->withHeaders(['Content-Type' => 'text/xml; charset=utf-8', 'SOAPAction' => self::SOAP_ACTION])
                 ->withBody($envelope, 'text/xml')
+                // Explicit, because this runs on a schedule: the framework's
+                // default would let one hung connection hold the job for half a
+                // minute per currency, and the job holds a lock while it does.
+                ->timeout(self::TIMEOUT_SECONDS)
+                ->connectTimeout(self::CONNECT_TIMEOUT_SECONDS)
                 ->post((string) Config::get('ventpay.fx.mnb.endpoint'));
         } catch (ConnectionException $e) {
-            throw FxSourceUnreadable::because('the service did not answer', $e);
+            throw FxSourceUnavailable::because('the service did not answer', $e);
         }
 
         if ($response->failed()) {
-            throw FxSourceUnreadable::because('the service answered '.$response->status());
+            throw FxSourceUnavailable::because('the service answered '.$response->status());
+        }
+
+        if (strlen($response->body()) > self::MAX_BODY_BYTES) {
+            // A day's quotations are a few kilobytes. Anything past this is not
+            // the document we asked for, and parsing it twice — envelope, then
+            // the document inside it — is work done on somebody else's terms.
+            throw FxSourceUnreadable::because('the answer was larger than a day of quotations can be');
         }
 
         return $this->parseRates($this->unwrap($response->body()));
@@ -161,7 +181,9 @@ final class MnbRateProvider implements FxProvider
         if (preg_match('/^\d+$/', $unit) !== 1 || (int) $unit < 1) {
             // Never defaulted to one. Some currencies are quoted per hundred,
             // and a missing unit read as one is an amount a hundred times off.
-            throw FxSourceUnreadable::because("a quotation carries no usable unit ('{$unit}')");
+            throw FxSourceUnreadable::because(
+                "a quotation carries no usable unit ('".FxSourceUnreadable::excerpt($unit)."')"
+            );
         }
 
         return (int) $unit;
@@ -174,8 +196,13 @@ final class MnbRateProvider implements FxProvider
         // a string from here to the database.
         $value = str_replace(',', '.', trim((string) $rate));
 
-        if (preg_match('/^\d+(\.\d+)?$/', $value) !== 1 || (float) $value <= 0) {
-            throw FxSourceUnreadable::because("a quotation carries no usable rate ('{$value}')");
+        // The "is it zero" check is on the string, not on `(float) $value`:
+        // casting to compare would be the very thing the line above exists to
+        // avoid, and it reads to anybody scanning for floats as one.
+        if (preg_match('/^\d+(\.\d+)?$/', $value) !== 1 || preg_match('/^0+(\.0+)?$/', $value) === 1) {
+            throw FxSourceUnreadable::because(
+                "a quotation carries no usable rate ('".FxSourceUnreadable::excerpt($value)."')"
+            );
         }
 
         return $value;

@@ -165,7 +165,7 @@ return [
             // in the adapter so a move does not need a deployment — and
             // checked against the live service before FX_LIVE is flipped
             // (HUMAN-QUEUE #5).
-            'endpoint' => env('MNB_ENDPOINT', 'http://www.mnb.hu/arfolyamok.asmx'),
+            'endpoint' => env('MNB_ENDPOINT', 'https://www.mnb.hu/arfolyamok.asmx'),
         ],
     ],
 
@@ -285,6 +285,9 @@ return [
             'payment.money_after_close',
             // Differences between the provider's books and ours.
             'reconciliation.items_open',
+            // A conversion ran on a quotation older than the day asked for.
+            // Inside the threshold it is allowed; it is never silent.
+            'fx.rate_stale',
         ],
     ],
 
