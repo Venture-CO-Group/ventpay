@@ -7,6 +7,7 @@ namespace App\Modules\Fx\Infrastructure;
 use App\Modules\Fx\Domain\Contracts\FxProvider;
 use App\Modules\Fx\Domain\FxQuote;
 use App\Modules\Fx\Domain\UnknownFxCurrency;
+use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
 
 /**
@@ -48,7 +49,7 @@ final class NullFxProvider implements FxProvider
             // the wrong moment.
             quoteDate: $quoteDate,
             source: 'null',
-            stale: false,
+            observedAt: Date::now(),
         );
     }
 }

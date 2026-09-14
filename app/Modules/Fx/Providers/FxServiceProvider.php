@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Fx\Providers;
 
+use App\Modules\Fx\Domain\Contracts\Fx;
 use App\Modules\Fx\Domain\Contracts\FxProvider;
+use App\Modules\Fx\Domain\Contracts\FxRates;
+use App\Modules\Fx\Infrastructure\DatabaseFxRates;
 use App\Modules\Fx\Infrastructure\FxProviderFactory;
+use App\Modules\Fx\Infrastructure\RateTableFx;
 use App\Providers\ModuleServiceProvider;
 
 /**
@@ -13,6 +17,17 @@ use App\Providers\ModuleServiceProvider;
  */
 final class FxServiceProvider extends ModuleServiceProvider
 {
+    /**
+     * @return array<class-string, class-string>
+     */
+    public function contractBindings(): array
+    {
+        return [
+            Fx::class => RateTableFx::class,
+            FxRates::class => DatabaseFxRates::class,
+        ];
+    }
+
     public function register(): void
     {
         parent::register();

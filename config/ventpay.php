@@ -157,8 +157,16 @@ return [
 
     'fx' => [
         'provider' => env('FX_PROVIDER') ?: 'null',
-        'max_stale_days' => env('FX_MAX_STALE_DAYS', 3),
+        'max_stale_days' => (int) env('FX_MAX_STALE_DAYS', 3),
         'fallback_enabled_default' => false,
+
+        'mnb' => [
+            // The published SOAP endpoint. Pinned in configuration rather than
+            // in the adapter so a move does not need a deployment — and
+            // checked against the live service before FX_LIVE is flipped
+            // (HUMAN-QUEUE #5).
+            'endpoint' => env('MNB_ENDPOINT', 'https://www.mnb.hu/arfolyamok.asmx'),
+        ],
     ],
 
     'tax' => [
@@ -277,6 +285,9 @@ return [
             'payment.money_after_close',
             // Differences between the provider's books and ours.
             'reconciliation.items_open',
+            // A conversion ran on a quotation older than the day asked for.
+            // Inside the threshold it is allowed; it is never silent.
+            'fx.rate_stale',
         ],
     ],
 

@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
-**Aktuális fázis:** M0 és M1 **kész** → M2 lezárás alatt (Track B)
-**Aktuális packet:** M2.4 — Rekonciliáció (`feat/m2-reconciliation`)
+**Aktuális fázis:** M0, M1, M2 **kész** (`m2` tag) → M3 indul (Track C)
+**Aktuális packet:** M3.1 — MNB FX (`feat/m3-fx`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -12,11 +12,245 @@
 |---|---|---|
 | M0 — Alap | ✅ kész | `m0` |
 | M1 — Katalógus + előfizetés (Track A) | ✅ kész | `m1` |
-| M2 — Stripe (Track B) | 🟡 folyamatban | — |
-| M3 — Adó + FX + Számlázz.hu (Track C) | ⬜ indítható | — |
+| M2 — Stripe (Track B) | ✅ kész | `m2` |
+| M3 — Adó + FX + Számlázz.hu (Track C) | 🟡 folyamatban | — |
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M3.1 packet állapota — MNB FX (2026-09-18)
+
+Ág: `feat/m3-fx`. Spec 7.
+
+- [x] `fx_rates` — nem bérlőre szűrt, mint a `currencies`: egy árfolyam egy nap
+      ténye, mindenkinek ugyanaz, és egy bérlőnkénti másolat egy második hely
+      lenne, ahol elromolhat. `select, insert`, semmi más: egy jegyzés
+      helyesbítése új sor egy új lekérésből, nem a régi átírása
+- [x] **az árfolyam SZÖVEGKÉNT tárolódik**, és ez szándékos. A `NUMERIC` lett
+      volna a kézenfekvő, és az lett volna a rossz: a tizennégy tiltás
+      `DECIMAL`-t és `FLOAT`-ot tilt a migrációban, és egy szerződéses teszt
+      kivétel nélkül betartatja — abban a pillanatban, amikor ennek kivétel
+      kell, megszűnik szabály lenni, és a következő kivétel egy pénzoszlopon
+      lesz. Az árfolyam nem pénz, de a DB soha nem is számol vele: az
+      alkalmazás sztringként olvassa és bcmath-tal szoroz
+- [x] **az egységszorzó OLVASVA, nem feltételezve.** A jen forint per SZÁZ
+      jenben van jegyezve; egyet feltételezve a számla százszoros, és a kódban
+      ez semminek látszik. Az adapter a hiányzó egységre nem esik vissza egyre,
+      hanem elutasítja a jegyzést
+- [x] **a tizedesVESSZŐ.** A közzétett alak `402,37`; `(float) '402,37'` a
+      PHP-ban 402.0 — a tört csendben elveszik, minden jegyzésen, olyan
+      irányban, amit senki nem vesz észre. Az érték sztringként megy a
+      forrástól az adatbázisig
+- [x] **egy összeg életében egy kerekítés.** Két deviza közti konverzió EGY
+      kifejezésben számol, nem forinton át kétszer: 79 € → 85,41 $, nem 85,40.
+      A két árfolyam skálája a szorzón és az osztón át kiegyenlítődik, nem
+      úgy, hogy előbb kerekítjük valamelyiket
+- [x] **árfolyamot nem becsülünk.** Nincs interpoláció, nincs jövőbeli jegyzés
+      a mai teljesítésre, és a küszöbön túl nincs „elég közeli": a válasz
+      elutasítás, mert egy kitalált árfolyamon kiállított bizonylat olyan
+      forintösszeget állít az adóhatóság felé, amit senki nem publikált
+- [x] a hétvége nem hiány: az előző munkanap jegyzése érvényes, `stale`
+      jelöléssel, és a válasz a JEGYZÉS napját adja vissza, nem a kérdését
+- [x] a stale konverzió riadót ad — devizapáronként és naponként egyszer, mert
+      konverziónként egy riadó az a mennyiség, aminél a riadót nem olvassák
+- [x] a napi betöltés idempotens (az első körben a tábla kulcsán — a harmadik
+      kör ezt a legutolsó megfigyeléshez mérő összehasonlításra cserélte, lásd
+      lent), a parancs újrapróbál,
+      és a végén nem tesz úgy, mintha sikerült volna. A könyvelési devizára nem
+      tárol jegyzést: egy 1.0-s HUF sor azt tenné igazzá, hogy „van
+      árfolyamunk" egy olyan konverzióra, ami sosem néz árfolyamot
+- [x] nyolc ültetett hiba, mind elbukott
+
+### A biztonsági review után (2. kör)
+
+A `venture-security` négy blokkolóval elutasította az első kört. Mind a négy
+javítva, tesztekkel:
+
+- [x] **a null driver kitalált árfolyamai nem érnek adatbázisig.** Az
+      alapértelmezett éles konfiguráció `FX_PROVIDER=null`, az ütemezés pedig
+      feltétel nélkül fut: naponta négy hamis sor került volna az `fx_rates`-be
+      (EUR 400,00), és egy számla azon forintosított volna, `stale=false`-szal.
+      A betöltő forrás nélkül nem ír, az olvasó forrás nélkül nem olvas, és az
+      `applicableOn` **a beállított forrásra szűr** — egy másik adapter sora
+      nem versenyezhet, és azonos napon nem is dőlhet el véletlenszerűen. Ára:
+      forrás nélküli telepítésen a konverzió megtagad. Ez a helyes kudarc
+- [x] **kereszt-devizás konverziónál MINDKÉT jegyzés rögzítve.** Az osztóban
+      ülő árfolyam ugyanúgy része a válasznak; csak az egyiket rögzítve a
+      bizonyíték teljesnek LÁTSZIK. Eltérő napú jegyzéseknél a régi válasz
+      önmagának mondott ellent: a rate_id a 03-16-i soré, a dátum a 03-13-i
+      jegyzésé. Az `FxConversion` most `AppliedRate` listát hordoz
+- [x] **a szorzó bcmath-ban épül.** Két nyolc tizedesű jegyzés és egy kétjegyű
+      kitevő szorzata 4·10^20: egész aritmetikával némán float, `strict_types`
+      mellett `TypeError` egy számlázási úton. A `Rounding::halfUpExact` a
+      64 bites ellenőrzést oda teszi, ahová való — az EREDMÉNYRE. A `scaled()`
+      `(int)` castja is elment: `(int) '4023…'` 19 jegy fölött `PHP_INT_MAX`,
+      kivétel nélkül. A tárolt skálát ezen felül CHECK korlátozza (12 egész,
+      8 tizedes) — ezt adta volna ingyen a `NUMERIC(p,s)`, és a szöveges
+      oszlopnál ki kell mondani
+- [x] **property-based teszt a konverzióra.** Nem második implementáció — az
+      ugyanazt a hibát követné el —, hanem a „fél felfelé" DEFINÍCIÓJA pontos
+      egész aritmetikával: |N − r·D|·2 ≤ |D|, döntetlennél a nullától elfelé.
+      Ezer véletlen eset, negatív összegekkel; mellé a jóváírás tükrözése
+      ötszáz eseten és a monotonitás
+
+Komoly szintű javítások ugyanebben a körben:
+
+- [x] az MNB endpoint alapértéke **https**, explicit timeouttal és
+      válaszmérettel: titkosítatlan csatornán bárki megválaszthatta volna a
+      számla árfolyamát
+- [x] **a publikáló helyesbítése eltárolható.** A régi kulcs
+      `(source, currency, quote_date)` volt, a betöltő pedig szótlanul nyelte
+      az ütközést — az MNB helyesbítése után ventPay örökre a rosszat
+      használta volna, riadó nélkül, „0 jegyzés tárolva" üzenettel. A kulcsban
+      most a közzétett ÉRTÉK is benne van, a helyesbítés új sor, és az olvasó a
+      legutolsó lekérést veszi
+- [x] `fx.rate_stale` felkerült a `ventpay.outbox.alarms` listára — enélkül a
+      „riadó" egy adatbázissor volt olvasó nélkül
+- [x] `fx_rates` felkerült a modul-tulajdonosi térképre
+- [x] **egy olvashatatlan jegyzés nem viszi magával a nap többi devizáját.** A
+      küszöb mindegyiken egyszerre ketyeg, tehát egy rossz mező a forrás
+      oldalán néhány nap alatt leállította volna a devizás számlázást. Az
+      elérhetetlen forrás viszont NEM devizánkénti probléma: `FxSourceUnavailable`
+      azonnal megáll, nem kérdez rá hatszor
+- [x] a válaszból származó nyers szöveg csonkolva és normalizálva kerül
+      hibaüzenetbe: sortöréssel log-injekció, hosszal loginfláció
+
+### A második review-kör után
+
+Blokkoló nem volt; három komoly pont és a nitek javítva.
+
+- [x] **a visszavont helyesbítés is helyesen végződik.** A→B→A sorozatban a
+      harmadik megfigyelés a közzétett értékre kulcsolva a SAJÁT első sorával
+      ütközött volna, a betöltő „már megvan"-ként lenyelte volna, és a
+      visszavont B maradt volna érvényben — örökre. A sorrendet most monoton
+      `sequence` számláló dönti, nem a `fetched_at`: annak a kapcsolat
+      dátumformátuma elveszi a mikroszekundumát, tehát két azonos másodpercben
+      írt sor döntetlenjét egy véletlen UUID döntötte volna el — egy
+      helyesbítés és a helyesbített szám között, sorsolással
+- [x] **a séma elutasítása is devizánkénti.** A CHECK-sértés SQLSTATE 23514,
+      ami NEM `UniqueConstraintViolationException` — elkapatlanul kirobbant
+      volna a ciklusból, és a regiszterben utána következő devizák be sem
+      töltődtek volna. Pontosan az a kimenet, ami ellen az előző kör javítása
+      készült
+- [x] **a property-teszt döntetlen-ága mostantól állít is valamit.** Eddig csak
+      annyit mért, hogy az eredmény nem nulla — a fél felfelé és a fél lefelé
+      egyaránt átment rajta, vagyis a packet saját tézise (a jóváírás a számla
+      tükre) a property-tesztben nem volt mérve. A döntetlen ráadásul véletlen
+      árfolyamokkal elhanyagolható valószínűségű, tehát a ciklusban lévő ág
+      ŐR; a fedezetet egy szándékosan előállított eset adja (EUR 1,00 /
+      USD 2,00 mellett a hányados pontosan az összeg fele). A generátor
+      tartománya is kiszélesedett: 1-nél kisebb árfolyam és a CHECK 12 jegyű
+      felső vége is előáll, és az egzakt hányados már nem a `scaled()`
+      sztring-darabolásának másolatából épül
+- [x] az adapter nem írhat más forrás neve alatt, mint amiként regisztrálva
+      van; a dokumentumszintű bukás (értelmezhetetlen boríték, méretkorlát) a
+      válasz baja, nem egy devizáé, tehát nem legyeződik szét; az `excerpt()`
+      érvénytelen UTF-8-on hexet ad, nem üres sztringet; a `Sleep` fake-elve, a
+      visszalépés mérve; a nulla árfolyamot a konverter is elutasítja, nem csak
+      a CHECK; a `halfUp` forró útja nem futtat alakellenőrzést sztringeken,
+      amik `(string) int`-ből jönnek
+
+### A harmadik review-kör után
+
+Blokkoló megint nem volt. A három komoly pont mindegyike arról szólt, hogy az
+előző kör javítása EGY lépéssel korábban állt meg:
+
+- [x] **a lekérés pillanata dönt, nem a soré.** Két átfedő betöltésnél — egy
+      kézi visszatöltés az ütemezett mellett — az, amelyik korábban kérdezte a
+      forrást, később írhat sort. A `sequence` ezt nem tudja megoldani, mert
+      azt a BESZÚRÁS osztja: épp a felülírt jegyzést tette volna legfelülre, a
+      helyesbítés fölé, tartósan — a táblán nincs update jog, és egy visszavont
+      helyesbítésnél soha nem jön újabb publikálás, ami helyrerakná. A
+      megfigyelés pillanata most az `FxQuote`-on utazik, az adapter állítja be a
+      hívás ELŐTT, és mikroszekundummal együtt kerül a sorba (sztringként — a
+      kapcsolat dátumformátuma a másodpercnél megáll). A `sequence` maradt
+      végső döntetlenfeloldónak
+- [x] **az infrastruktúra hibája nem „olvashatatlan jegyzés".** A `QueryException`
+      elkapása mindent elnyelt, amit a Postgres adhat: kapcsolatvesztés,
+      deadlock, hiányzó grant. Egy kieső adatbázisnál a parancs azt logolta
+      volna, hogy a JEGYZÉSEKET nem lehetett olvasni, felsorolva minden devizát
+      — miközben az MNB hibátlanul válaszolt. Most a 23-as osztály és a 22001
+      esik a devizánkénti ágra, SQLSTATE-tel logolva; minden más tovább dobódik
+- [x] **a halott ág és a hamis komment kivezetve** — illetve csak átíródott, és
+      a negyedik kör ezt megint elkapta: a `UniqueConstraintViolationException`
+      helyére került `23505` ág ugyanazt a nemlétező védelmet írta le. Most
+      nincs ilyen ág, és a helyén az áll, hogy MIÉRT nincs. A parancs
+      docblockja is javítva („idempotent by the table's own key" — olyan kulcs
+      nincs)
+
+Mellé: a válasz devizája és napja is ellenőrzött, nem csak a forrás neve (egy
+rossz deviza alatt bejegyzett árfolyam közvetlenül számlaösszeg); a teljesen
+jegyzés nélküli nap figyelmeztetést ír, mert hétvégén ez az igazság, de egy
+megváltozott dátumformátum a forrás oldalán pontosan így néz ki — MUNKANAPON,
+mert hétvégén az MNB amúgy sem jegyez semmit, és évi száznégy hamis riadóban
+tűnne el az az egy, ami számít (ezt a szűkítést az ötödik kör hozta); az `FxQuote`
+elavultság-mezője kivezetve, mert senki nem olvasta.
+
+### A negyedik review-kör után — 1 BLOKKOLÓ, 2 komoly
+
+- [x] **`timestampTz('fetched_at')` = `timestamptz(0)`.** A Laravel
+      alapértelmezett timestamp-precizitása NULLA, a Postgres pedig a
+      `timestamptz(0)`-ba íráskor a legközelebbi másodpercre KEREKÍT. A
+      harmadik kör egész munkája — „a lekérés pillanata dönt, mikroszekundum
+      pontossággal" — így a sémában nem létezett: egy másodpercen belül a
+      `sequence` döntött, vagyis pontosan az, amit a harmadik kör leváltott.
+      A javítás egy karakter (`timestampTz('fetched_at', 6)`), a tanulság nem:
+      **a garancia négy helyen le volt írva — kódkommentben, commit üzenetben,
+      a teszt nevében és a tulajdonosi sorban — és egy helyen sem volt
+      implementálva.** A bizonyító teszt ráadásul VÉLETLENÜL ment át: `.100000`
+      és `.900000` másodpercre kerekítve két KÜLÖNBÖZŐ másodperc, tehát
+      precizitás nélkül is átment volna. Most `.100000` / `.400000`, ami
+      kerekítve egybeesik, és a készlet magát a séma-precizitást is állítja
+      (`datetime_precision = 6`), nem csak a viselkedést
+- [x] **változóárnyékolás a válasz-őr ciklusában.** A destrukturálás elvette a
+      devizaszámláló nevét (`$asked`), tehát az első sikeres jegyzés után a
+      számláló egy dátumsztringet tartott, és devizánként egy `E_DEPRECATED`-et
+      írt minden napi futásban. A figyelmeztető ág ma is helyes marad, de a
+      vezérlés véletlenéből, nem tervből
+- [x] **a 23505-ös ág megint halott volt, megint hamis kommenttel.** Az előző
+      kör kivezette a `UniqueConstraintViolationException` elkapását — és a
+      helyére tett SQLSTATE-ág ugyanazt a nemlétező védelmet írta le. A táblán
+      a közzétett érték kikerülésével nincs mivel ütközni. Most nincs ilyen ág,
+      és a helyén az áll, hogy MIÉRT nincs
+
+### Az ötödik review-kör után — nincs blokkoló, 4 SHOULD (mind dokumentáció)
+
+Mind a négy azt a hibát ismételte, amit ez a packet minden körben termelt: a
+komment, ami nem azt írja le, amit a kód csinál.
+
+- [x] a `PHASE.md` a hétvégi figyelmeztetésről az ellenkezőjét állította a
+      kódnak; a `routes/console.php` „a bérlő zónájá"-ra hivatkozott, holott a
+      publikálóé — és az ütemezés zónáját semmi nem őrizte. Most teszt köti a
+      parancs `PUBLISHER_TIMEZONE` konstansához: a kettő két külön fájlban
+      külön-külön is értelmesnek látszik, együtt viszont az a szabály, hogy a
+      lekérés a közzététel UTÁN essen
+- [x] az `FxProvider` szerződése háromból egy kivételt mondott ki. A különbség
+      üzemeltetési súlyú (átlép / devizánként tűr / a nap egészét elhagyja), és
+      egy jövőbeli adapter írója ezt máshonnan nem tudná meg
+- [x] ez a tracker a harmadik körnél megállt — a negyedik kör blokkolója és két
+      komolyja nyomtalan volt benne, beleértve azt, hogy a `timestampTz`
+      második paramétere a packet legdrágább karaktere
+
+### Amit ez az öt kör tanított
+
+Egy hiba osztály ötször jött vissza, mindig egy ajtóval arrébb: **a komment,
+ami a lecserélt implementációt írja le.** A harmadik, a negyedik és az ötödik
+kör legélesebb találata mind ez volt, kétszer olyan kommentről, amit az ELŐZŐ
+kör commit üzenete javítottnak mondott. (A második köré nem: ott a visszavont
+helyesbítés, a 23514-es leképzés és a semmit nem állító property-ág állt, mind
+viselkedési hiba. Az első változat ezt a kört is ide sorolta — az az állítás
+ugyanaz a hiba volt, amiről a bekezdés szól.) A második
+visszatérő alak ehhez tartozik: **a teszt, ami jó okból látszik zöldnek.**
+Három ilyen volt (a `fetched_at`-rendezés, ami kétszer háromból szerencsével
+ment át; a nulla árfolyam, amihez a kód el sem jutott; a mikroszekundum, amit
+a kerekítés aritmetikája fedett el). Mindhármat az ültetett hiba fogta meg,
+egyiket sem az, hogy a teszt zöld volt.
+
+## Amit az M3.1 NEM csinál
+
+- a `fx_fallback_enabled` katalógus-konverzió (spec 7.4) — a rögzített
+  per-deviza ár az elsődleges, és a származtatott ár tárolása a Catalog dolga
+- a fiskális forintosítás bekötése a bizonylatba — az M3.3-é, a Tax után
 
 ## M2.4 packet állapota — rekonciliáció (2026-09-17)
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Fx\Domain\Contracts\FxProvider;
 use App\Modules\Fx\Domain\UnknownFxCurrency;
+use Illuminate\Support\Carbon;
 
 beforeEach(function () {
     $this->fx = app(FxProvider::class);
@@ -26,7 +27,15 @@ it('a quote_date determinisztikus — a kért napot adja vissza', function () {
 });
 
 it('ugyanarra a napra ugyanazt az árfolyamot adja', function () {
-    expect($this->fx->quote('USD', '2026-09-11'))->toEqual($this->fx->quote('USD', '2026-09-11'));
+    // A jegyzés maga, nem az egész objektum: az `observedAt` KÜLÖNBÖZIK a két
+    // hívásban, és helyesen — az a lekérés pillanata, nem a jegyzés tulajdonsága.
+    $first = $this->fx->quote('USD', '2026-09-11');
+    $second = $this->fx->quote('USD', '2026-09-11');
+
+    expect($second->rate)->toBe($first->rate)
+        ->and($second->unit)->toBe($first->unit)
+        ->and($second->quoteDate)->toBe($first->quoteDate)
+        ->and($second->currency)->toBe($first->currency);
 });
 
 it('az árfolyam nem float — sztring, bcmath-ra', function () {
@@ -47,6 +56,13 @@ it('ismeretlen devizára nem talál ki árfolyamot', function () {
     expect(fn () => $this->fx->quote('XYZ', '2026-09-11'))->toThrow(UnknownFxCurrency::class);
 });
 
-it('a Null jegyzés sosem elavult, és ezt ki is mondja', function () {
-    expect($this->fx->quote('EUR', '2026-09-11')->stale)->toBeFalse();
+it('a jegyzés magával hozza, MIKOR kérdeztük', function () {
+    // Nem a beírás pillanata: két átfedő betöltés közül az dönt, amelyik
+    // később KÉRDEZTE a forrást, nem amelyik később írt sort.
+    Carbon::setTestNow(Carbon::parse('2026-09-11T10:00:00Z'));
+
+    expect($this->fx->quote('EUR', '2026-09-11')->observedAt->toIso8601String())
+        ->toBe(Carbon::parse('2026-09-11T10:00:00Z')->toIso8601String());
+
+    Carbon::setTestNow();
 });

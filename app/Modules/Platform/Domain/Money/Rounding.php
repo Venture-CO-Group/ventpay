@@ -28,14 +28,49 @@ final class Rounding
      */
     public static function halfUp(int $value, int $multiplier, int $divisor): int
     {
-        if ($divisor === 0) {
+        // Straight to the arithmetic: the shape check below exists for callers
+        // that arrive with strings, and an int cast to a string cannot fail it.
+        // This is the allocation loops' hot path.
+        return self::divide((string) $value, (string) $multiplier, (string) $divisor);
+    }
+
+    /**
+     * The same rounding where a factor is already past what an int holds.
+     *
+     * An exchange rate's scale leaves the 64-bit range long before any amount
+     * does: two six-decimal quotations and a two-digit minor unit exponent
+     * multiply out to 4e16, eight decimals to 4e20. Assembled as PHP integers
+     * those become floats silently, and a float factor is the one thing this
+     * kernel exists to prevent — so the factors arrive as bcmath strings and
+     * the 64-bit check applies to the *result*, where it belongs.
+     */
+    public static function halfUpExact(string $value, string $multiplier, string $divisor): int
+    {
+        foreach (['value' => $value, 'multiplier' => $multiplier, 'divisor' => $divisor] as $name => $number) {
+            if (preg_match('/^-?\\d+$/', $number) !== 1) {
+                // A decimal point here is precision that was already lost
+                // somewhere upstream; scientific notation is a float that has
+                // been to a string and back.
+                throw new InvalidArgumentException("The {$name} '{$number}' is not an integer.");
+            }
+        }
+
+        return self::divide($value, $multiplier, $divisor);
+    }
+
+    /**
+     * The arithmetic itself, with the shapes already known good.
+     */
+    private static function divide(string $value, string $multiplier, string $divisor): int
+    {
+        if (bccomp($divisor, '0', 0) === 0) {
             throw new InvalidArgumentException('Cannot divide by zero.');
         }
 
-        $product = bcmul((string) $value, (string) $multiplier, 0);
-        $absoluteDivisor = self::withoutSign((string) $divisor);
+        $product = bcmul($value, $multiplier, 0);
+        $absoluteDivisor = self::withoutSign($divisor);
 
-        $negative = (bccomp($product, '0', 0) < 0) !== ($divisor < 0);
+        $negative = (bccomp($product, '0', 0) < 0) !== (bccomp($divisor, '0', 0) < 0);
         $absoluteProduct = self::withoutSign($product);
 
         $quotient = bcdiv($absoluteProduct, $absoluteDivisor, 0);

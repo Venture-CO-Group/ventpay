@@ -1,6 +1,6 @@
 # Fx modul
 
-**Felelősség:** lásd `docs/ventpay-specifikacio.md` 5. fejezet.
+**Felelősség:** lásd `docs/ventpay-specifikacio.md` 7. fejezet.
 
 ## Határok
 
