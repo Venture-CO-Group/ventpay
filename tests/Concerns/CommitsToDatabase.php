@@ -58,6 +58,17 @@ trait CommitsToDatabase
         // on purpose (a published version's rows are not disposable), and a
         // tenant delete cascades through products → plans → plan_versions.
         $owner->table('tenants')->delete();
+
+        // The gateway tables have no tenant_id, so the cascade above does not
+        // reach them — which is the same property that makes them useful and
+        // the same one that would leave a committed event visible to every
+        // test that follows.
+        $owner->table('gateway_event_processing')->delete();
+        $owner->table('gateway_events')->delete();
+        // Same property, same consequence: a maintenance run has no tenant,
+        // so nothing above carries it away.
+        $owner->table('maintenance_runs')->delete();
+
         $owner->statement('refresh materialized view ledger_balances_snapshot');
     }
 }

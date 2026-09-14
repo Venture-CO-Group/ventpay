@@ -30,8 +30,8 @@
 | # | Packet | Ág | Állapot |
 |---|---|---|---|
 | M2.1 | Gateway absztrakció és Stripe adapter | `feat/m2-stripe-adapter` | ✅ mergelve (4 review-kör) |
-| M2.2 | Payment intent, SCA, MIT | `feat/m2-payment-flow` | 🟡 |
-| M2.3 | Webhook fogadás | `feat/m2-webhook-ingest` | ⬜ |
+| M2.2 | Payment intent, SCA, MIT | `feat/m2-payment-flow` | ✅ mergelve (6 review-kör) |
+| M2.3 | Webhook fogadás | `feat/m2-webhook-ingest` | ✅ mergelve (5 review-kör) |
 | M2.4 | Rekonciliáció | `feat/m2-reconciliation` | ⬜ |
 
 ## M3 — Adó, FX, fiskális számlázás (Track C)
@@ -269,24 +269,43 @@ lezárult ablak **tárolása**: oszlop a `subscriptions`-ön, írás az
 `advancePeriod()`-ban, mező a `SubscriptionRef`-en, és a planner onnan olvas —
 Subscriptions-séma, kontraktus-DTO és Billing egyszerre.
 
-## M2.3-ba átvitt kötelezettségek (az M2.2-ből)
+## M2.3-ba átvitt kötelezettségek (az M2.2-ből) — állapot
 
-**A `processing` állapotban ragadt visszatérítés ma soha nem rendeződik — két
-okból, és mindkettőt fel kell oldani.** (1) A szolgáltató `pending` választ
-adhat; (2) a szolgáltató **más összeget** válaszolhat, mint amit kértünk
-(`GatewayContradiction`) — ilyenkor a sor `processing` marad, riadót és
-auditsort hagy (`payment.refund_contradicted`), de a kimenetelét semmi nem
-dönti el. Mindkét esetben a `refund()` az „ismert állapot" ágon korán
-visszatér, webhook pedig nincs. Az M2.3 webhook-feldolgozójának **mindkettőt**
-fel kell oldania (`charge.refund.updated`), ugyanúgy, ahogy a bizonytalan
-kimenetelű terhelést és visszatérítést — és a `payment.refund_contradicted`
-riadónak fogyasztót kell kapnia, különben a legsúlyosabb pénzügyi tényt senki
-nem olvassa.
+**A `pending` visszatérítés ✅ feloldva.** A `refund.updated` / `charge.refund.updated`
+esemény a `RoutingEventProcessor`-on át `Payments::syncFromProvider(..., Refund)`-ot
+hív, az pedig az `askAgain()` visszakérdezésével dönti el a kimenetet — a
+`processing` sor onnantól vagy `succeeded`, vagy `failed`, eseménnyel együtt.
+Teszt: `tests/Feature/Webhooks/GatewayEventProcessorTest.php`.
 
-**A payments Horizon-sor.** A fázisterv az M2.2-höz írja, de ott nincs mire
-kösse magát: a fizetési hívások szinkronok, job nincs. A sor az M2.3-mal jön,
-ahol a webhook-feldolgozás valódi aszinkron munka — és ott a `payments` sor
-legmagasabb prioritása is mérhető lesz, nem csak deklarált.
+**A KÉSZ ELLENTMONDOTT visszatérítés ⬜ nem oldódott fel, és ezt ki kell mondani.**
+Amikor a szolgáltató más összeget válaszol, a `GatewayContradiction` az adapterben
+száll, **mielőtt** a `re_…` hivatkozás eljutna hozzánk — a sor `processing`-ben
+marad, `gateway_reference` nélkül. Egy erről szóló webhook `re_…`-t nevez meg,
+amire nálunk nincs találat: `UnknownGatewayObject` → holtlevél. Az út, ami ezt
+lezárja, nem esemény-alapú: a `findRefund()` a **saját** metaadat-azonosítónkra
+keres, tehát egy periodikus söprés a `processing` visszatérítéseken megtalálja
+őket hivatkozás nélkül is. Ez az **M2.4 (rekonciliáció)** dolga, és ott a helye.
+
+**A `payment.refund_contradicted` riadónak ⬜ továbbra sincs fogyasztója.** Az
+outbox-relay maga sincs bekötve (M4/M5), tehát ma egyetlen `payment.*` esemény
+sem jut el senkihez. A riadó attól még megvan és dedupolt; a fogyasztó kérdése
+az outbox-továbbítással együtt dől el.
+
+**A Horizon-sor ✅ bekötve, de `gateway-events` néven.** A fázisterv M2.3-as
+szövege ezt a nevet mondja (`ProcessGatewayEvent job, Horizon gateway-events
+soron`), az M2.2-es szakasz `payments`-et; a fázisterv saját M2.3-as brief-je a
+későbbi és a konkrétabb, azt követtem. A `config/horizon.php` két supervisort
+tart: `ventpay-gateway-events` (saját workerek, a pénz útja) és `ventpay-default`.
+
+## M3-ba / a SEPA-ACH packetbe átvitt kötelezettség
+
+**A `PayloadRedaction`-t felül kell vizsgálni, amikor bankszámlás fizetés
+bekerül.** Ma a `us_bank_account.routing_number`, az `iban` és az
+`account_holder_name` átmegy a szűrőn: egyik sem esik a tizennégy tiltás alá, és
+a SEPA/ACH út egyáltalán nincs bekötve, tehát ilyen mező ma nem is érkezik. Az a
+packet viszont, ami bekötni fogja, **ezeket a mezőket hozza először** — és attól
+kezdve „nem érinti a tiltásokat" már nem lesz igaz válasz. A felülvizsgálat
+annak a packetnek a része, nem külön emberi kapu.
 
 ## M2.2-be átvitt kötelezettségek (az M2.1 review-jaiból)
 

@@ -19,6 +19,7 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\ReadsPayloadDepth;
 use InvalidArgumentException;
 use JsonException;
 
@@ -36,6 +37,8 @@ use JsonException;
  */
 final class NullGateway implements PaymentGateway
 {
+    use ReadsPayloadDepth;
+
     public function __construct(private readonly TenantContext $tenants) {}
 
     public function capabilities(): GatewayCapabilities
@@ -85,6 +88,14 @@ final class NullGateway implements PaymentGateway
         return new CancelResult($reference, PaymentIntentStatus::Canceled);
     }
 
+    public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult
+    {
+        // Nothing is stored, so there is nothing to ask about. Answering
+        // "succeeded" would be the Null driver deciding a payment\'s outcome,
+        // which is the one thing a fake must never do.
+        return null;
+    }
+
     public function findRefund(string $paymentReference, string $ourReference, Money $expected): ?RefundResult
     {
         // Nothing is stored, so there is nothing to find. Null means "the
@@ -109,7 +120,7 @@ final class NullGateway implements PaymentGateway
     {
         try {
             /** @var array<string, mixed> $decoded */
-            $decoded = json_decode($payload, true, 8, JSON_THROW_ON_ERROR);
+            $decoded = json_decode($payload, true, self::maxPayloadDepth(), JSON_THROW_ON_ERROR);
         } catch (JsonException) {
             throw new InvalidArgumentException('The payload is not JSON.');
         }

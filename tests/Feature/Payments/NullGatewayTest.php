@@ -135,3 +135,10 @@ it('a null driver lemondása lemondás, és visszatérítést nem talál', funct
     // nem egy kitalált siker.
     expect($this->gateway->findRefund('pi_null', 'refund:1', Money::of(100, $this->huf)))->toBeNull();
 });
+
+it('a Null driver nem dönt el fizetés-kimenetet visszakérdezésre sem', function () {
+    // A „sikerült" válasz itt azt jelentené, hogy egy hamis eldönti egy
+    // fizetés sorsát. Nincs mit tárolnia, tehát nincs mit mondania.
+    expect($this->gateway->findPaymentIntent('pi_barmi', Money::of(31_000, new Currency('HUF', 0))))
+        ->toBeNull();
+});

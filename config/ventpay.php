@@ -111,6 +111,20 @@ return [
         ],
     ],
 
+    'webhooks' => [
+        /*
+         * How deep an inbound payload may nest, for everything that reads one.
+         *
+         * One value because three readers have to agree: the adapter that
+         * parses the event, the verifier that lifts its id out, and the
+         * redactor that strips it before storage. A redactor that allows more
+         * than the parser never reports anything; one that allows less quietly
+         * starts throwing payloads away the day somebody raises the parser.
+         * A contract test holds the three to this number.
+         */
+        'max_payload_depth' => 16,
+    ],
+
     'invoicing' => [
         'driver' => env('INVOICING_DRIVER') ?: 'null',
     ],
@@ -212,6 +226,35 @@ return [
         // Specifikáció 19.2: 1 m, 5 m, 30 m, 2 h, 6 h, 24 h, then dead letter.
         'retry_minutes' => [1, 5, 30, 120, 360, 1440],
         'batch' => 100,
+
+        /*
+         * Events that mean somebody has to look.
+         *
+         * The outbox is where the system says what happened; these are the
+         * ones where "said" is not enough until a consumer exists to hear it.
+         * Every name here is recorded as an error in the log as well, so the
+         * alerting that already watches the log catches them — see
+         * HUMAN-QUEUE #26, which is the standing condition that each of these
+         * gets a reader before PAYMENTS_LIVE is flipped.
+         *
+         * One list, in the module that owns the outbox, rather than a
+         * Log::error beside each raise: the raises live in four different
+         * methods across two packets, and a rule spread that thin is a rule
+         * the fifth raise forgets.
+         */
+        'alarms' => [
+            // The provider never decided, so the money may or may not have
+            // moved. Neither failed nor succeeded may be assumed.
+            'payment.outcome_unknown',
+            'payment.refund_outcome_unknown',
+            // The provider answered something that cannot be true of what we
+            // asked.
+            'payment.refund_contradicted',
+            // A chargeback larger than the payment it disputes.
+            'dispute.exceeds_payment',
+            // Money arrived for a payment that is already over.
+            'payment.money_after_close',
+        ],
     ],
 
     'api' => [
@@ -224,6 +267,12 @@ return [
         // per-tenant bucket does the shaping, and a tight number here would
         // have looked like an outage on launch day.
         'unauthenticated_rate_limit_per_minute' => (int) env('VENTPAY_API_ANON_RATE_LIMIT', 600),
+
+        // The inbound webhook ceiling. Higher still, because the caller is a
+        // payment provider replaying a backlog after an outage, and throttling
+        // that is how a webhook endpoint gets disabled and a day of
+        // settlements goes unrecorded.
+        'webhook_rate_limit_per_minute' => (int) env('VENTPAY_WEBHOOK_RATE_LIMIT', 3000),
     ],
 
     'idempotency' => [

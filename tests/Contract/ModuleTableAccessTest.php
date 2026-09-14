@@ -13,37 +13,88 @@ use Symfony\Component\Finder\Finder;
  * `quantity`, nincs állapot, nincs semmi, amit a tulajdonos modul hozzátenne).
  */
 $ownership = [
-    'Platform' => ['tenants', 'idempotency_keys', 'audit_logs', 'outbox_events', 'currencies'],
+    'Platform' => ['tenants', 'idempotency_keys', 'audit_logs', 'outbox_events', 'currencies', 'maintenance_runs'],
     'Identity' => ['workspace_members', 'service_clients'],
     'Customers' => ['customers', 'addresses', 'tax_identities', 'customer_billing_profiles'],
     'Catalog' => ['products', 'plans', 'plan_versions', 'prices', 'price_tiers', 'features', 'plan_features', 'coupons', 'discounts'],
     'Subscriptions' => ['subscriptions', 'subscription_items', 'subscription_phases', 'subscription_schedules', 'subscription_events'],
     'Billing' => ['billing_runs', 'billing_documents', 'billing_document_lines', 'billing_run_items'],
     'Ledger' => ['ledger_accounts', 'journal_entries', 'journal_lines', 'ledger_balances', 'ledger_balances_snapshot'],
+    // A fizetési modul táblái. A `gateway_object_owners` külön figyelmet
+    // érdemel: RLS nélküli, tehát egy másik modul lekérdezése bérlőhatáron át
+    // olvasna — itt nem a modul-tisztaság a tét, hanem a tenancy.
+    'Payments' => [
+        'gateway_accounts', 'payment_methods', 'mandates', 'payments',
+        'payment_attempts', 'refunds', 'disputes', 'gateway_object_owners',
+    ],
+    // Ugyanez, még élesebben: a `gateway_events.payload` egy szolgáltató szó
+    // szerinti üzenete egy megnevezett vevő fizetéséről, és a tábla nincs
+    // bérlőre szűrve. Egy jövőbeli Reporting- vagy Admin-lekérdezés rajta
+    // MINDEN bérlő eseményeit látná, és semmi nem szólna érte.
+    'Webhooks' => ['gateway_events', 'gateway_event_processing'],
 ];
 
-it('egy modul nem olvassa nyersen egy másik tábláját', function () use ($ownership) {
+/**
+ * Egy fájl sértései a tulajdonosi térkép szerint.
+ *
+ * Kiemelve, hogy ne csak a repó mai állapotára lehessen ráengedni, hanem egy
+ * szintetikus párra is — enélkül az „őr tényleg megszólal" teszt a saját
+ * keresőkifejezését keresi a saját maga összeállított sztringjében, ami a
+ * PHP-t méri, nem az őrt.
+ *
+ * @param  array<string, list<string>>  $ownership
+ * @return list<string>
+ */
+function table_access_violations(array $ownership, string $module, string $contents): array
+{
     $violations = [];
 
     foreach ($ownership as $owner => $tables) {
+        if ($module === $owner) {
+            continue;
+        }
+
         foreach ($tables as $table) {
-            $finder = (new Finder)->files()->in(base_path('app/Modules'))->name('*.php');
-
-            foreach ($finder as $file) {
-                $module = explode('/', $file->getRelativePathname())[0];
-
-                if ($module === $owner) {
-                    continue;
-                }
-
-                if (str_contains($file->getContents(), "table('{$table}')")) {
-                    $violations[] = "{$module} → {$table} (a {$owner} modulé)";
-                }
+            if (str_contains($contents, "table('{$table}')")) {
+                $violations[] = "{$module} → {$table} (a {$owner} modulé)";
             }
         }
     }
 
+    return $violations;
+}
+
+it('egy modul nem olvassa nyersen egy másik tábláját', function () use ($ownership) {
+    $violations = [];
+    $finder = (new Finder)->files()->in(base_path('app/Modules'))->name('*.php');
+
+    foreach ($finder as $file) {
+        $module = explode('/', $file->getRelativePathname())[0];
+
+        $violations = [
+            ...$violations,
+            ...table_access_violations($ownership, $module, $file->getContents()),
+        ];
+    }
+
     expect($violations)->toBe([]);
+});
+
+it('az őr tényleg megszólal egy határátlépésre — és a térképről kivett névre nem', function () use ($ownership) {
+    // Ugyanaz a predikátum, szintetikus bemeneten. Így egy TÉRKÉPRŐL KIVETT
+    // név is mérhető: az alábbi állítás elbukik, ha a tábla lekerül a listáról.
+    expect(table_access_violations($ownership, 'Reporting', "<?php DB::table('maintenance_runs')->get();"))
+        ->toBe(['Reporting → maintenance_runs (a Platform modulé)']);
+
+    // A saját tábláját a tulajdonos olvashatja — enélkül az őr minden modult
+    // megállítana a saját adatain.
+    expect(table_access_violations($ownership, 'Platform', "<?php DB::table('maintenance_runs')->get();"))
+        ->toBe([]);
+
+    // És a térképen kívüli tábla nem sértés: az őr a nevesített halmazt őrzi,
+    // nem mindent, ami táblának néz ki.
+    expect(table_access_violations($ownership, 'Reporting', "<?php DB::table('valami_mas')->get();"))
+        ->toBe([]);
 });
 
 it('van mit őriznie ennek a tesztnek', function () use ($ownership) {

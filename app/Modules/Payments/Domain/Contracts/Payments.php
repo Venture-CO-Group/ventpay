@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Domain\Contracts;
 
+use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Payments\Domain\Payment\DisputeRef;
 use App\Modules\Payments\Domain\Payment\DisputeState;
 use App\Modules\Payments\Domain\Payment\MandateRef;
@@ -131,6 +132,21 @@ interface Payments
      * customer's entitlement is revoked unless somebody overrides it.
      */
     public function advanceDispute(string $disputeId, DisputeState $to): DisputeRef;
+
+    /**
+     * Asks the provider about one of its objects and writes down the answer.
+     *
+     * The other half of the fourth prohibition (specifikáció 12.5): a webhook
+     * is a reason to ask, and this is the asking. Nothing here reads a field
+     * out of a notification — the caller passes a reference and a kind, and
+     * what the provider says about that object is what gets recorded.
+     *
+     * Idempotent: called twice for the same reference it asks twice and
+     * arrives at the same state, because the provider's answer is the same
+     * both times. A tenant must be bound — the caller resolves it through
+     * GatewayObjectOwners first.
+     */
+    public function syncFromProvider(string $gatewayReference, GatewayObjectKind $kind): void;
 
     public function find(string $paymentId): PaymentRef;
 }

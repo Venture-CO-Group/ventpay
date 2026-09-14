@@ -39,6 +39,14 @@ final class GatewayContradiction extends RuntimeException
         );
     }
 
+    public static function differentObject(string $asked, string $answered): self
+    {
+        return new self(
+            "The gateway was asked about {$asked} and answered about {$answered}. Recording that "
+            .'answer would move one payment on another payment\'s evidence.'
+        );
+    }
+
     public static function missingAmount(Money $asked): self
     {
         return new self(

@@ -21,6 +21,7 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\UnsupportedAmount;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\ReadsPayloadDepth;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
 use JsonException;
@@ -38,6 +39,8 @@ use JsonException;
  */
 final class StripeGateway implements PaymentGateway
 {
+    use ReadsPayloadDepth;
+
     public function __construct(
         private readonly StripeClient $client,
         private readonly StripeAmountMapper $amounts,
@@ -84,6 +87,7 @@ final class StripeGateway implements PaymentGateway
             'currency' => $this->amounts->currencyFor($request->amount),
             'customer' => $request->customerReference,
             'payment_method_types' => ['card'],
+            'metadata' => ['ventpay_operation' => $this->operationHandle($request->idempotencyKey)],
         ];
 
         if ($request->paymentMethodToken !== null) {
@@ -116,6 +120,7 @@ final class StripeGateway implements PaymentGateway
             // exemption the mandate was taken for.
             'off_session' => 'true',
             'mandate' => $request->mandateReference,
+            'metadata' => ['ventpay_operation' => $this->operationHandle($request->idempotencyKey)],
         ], 'payment_intent', $request->idempotencyKey);
 
         return $this->intentResult($body, $request->amount);
@@ -210,6 +215,85 @@ final class StripeGateway implements PaymentGateway
         }
 
         return $reference;
+    }
+
+    public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult
+    {
+        // GET, not another POST. Re-posting the create endpoint looks like a
+        // question only while the provider's idempotency key is alive, and
+        // becomes a second payment the moment it expires.
+        $body = $this->client->get('payment_intents/'.$this->assertIntentReference($reference), []);
+
+        if ($this->client->failureIn($body, $this->errors) !== null) {
+            // We could not ask. Returning a state here would be inventing one,
+            // and the caller reads a state as the provider's word.
+            return null;
+        }
+
+        try {
+            $answered = $this->reference($body, 'payment_intent');
+
+            if ($answered !== $reference) {
+                // Asked about one intent, told about another. Written down, it
+                // repoints our payment at somebody else's money — and every
+                // later question about it asks the wrong object.
+                throw GatewayContradiction::differentObject($reference, $answered);
+            }
+
+            return new PaymentIntentResult(
+                reference: $answered,
+                status: $this->status($body),
+                amount: $this->settledAmount($body, $expected),
+                requiresActionUrl: $this->redirectUrl($body),
+                failureCode: $this->lastFailureCode($body),
+            );
+        } catch (InvalidArgumentException) {
+            // An unmapped status or a body with no id. Null rather than an
+            // exception: the caller is a webhook processor, and "could not
+            // read the answer" is a thing it must be able to retry, not a
+            // stack trace in a queue worker.
+            return null;
+        }
+    }
+
+    /**
+     * Why the last attempt on this intent did not go through.
+     *
+     * Stripe puts it on `last_payment_error`, which is the same shape as the
+     * error body a failed create returns — so it goes through the same mapper
+     * and the core never sees the provider's own code.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    private function lastFailureCode(array $body): ?string
+    {
+        $error = $body['last_payment_error'] ?? null;
+
+        if (! is_array($error)) {
+            return null;
+        }
+
+        return $this->client->failureIn(['error' => $error], $this->errors)?->value;
+    }
+
+    /**
+     * A handle on the operation, for finding a charge we lost the answer to.
+     *
+     * When the create call comes apart before its response reaches us, the
+     * provider's reference never arrives and this is the only way back to a
+     * charge that may exist — the same reason our own id travels with every
+     * refund.
+     *
+     * Hashed rather than sent as it is. The key is `payment:{uuid}:{ordinal}`,
+     * so sending it plain would put our internal payment identifier into the
+     * provider's object and, through the webhook, into `gateway_events` — a
+     * table with no tenant column on it. A digest is exactly as findable,
+     * because the side looking for it can compute the same one, and it says
+     * nothing to anyone who cannot.
+     */
+    private function operationHandle(string $idempotencyKey): string
+    {
+        return 'vp_'.substr(hash('sha256', $idempotencyKey), 0, 32);
     }
 
     public function findRefund(string $paymentReference, string $ourReference, Money $expected): ?RefundResult
@@ -346,7 +430,7 @@ final class StripeGateway implements PaymentGateway
     {
         try {
             /** @var array<string, mixed> $decoded */
-            $decoded = json_decode($payload, true, 16, JSON_THROW_ON_ERROR);
+            $decoded = json_decode($payload, true, self::maxPayloadDepth(), JSON_THROW_ON_ERROR);
         } catch (JsonException) {
             throw new InvalidArgumentException('The webhook payload is not JSON.');
         }

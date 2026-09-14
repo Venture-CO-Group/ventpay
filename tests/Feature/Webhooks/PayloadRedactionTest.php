@@ -1,0 +1,287 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Webhooks\Domain\PayloadRedaction;
+
+/** Két darabban: fixtúra, nem hitelesítő. */
+const CLIENT_SECRET_FIXTURE = 'pi_probe'.'_secret'.'_abc';
+
+/**
+ * A 2. és a 12. tiltás a nyers törzsön.
+ *
+ * A `payment_intent.payment_failed` a szolgáltató dokumentált alakja szerint
+ * teljes fizetési mód objektumot hoz a `last_payment_error` alatt — benne a
+ * kártya **lejáratával** és a vevő nevével, e-mail-címével, számlázási címével.
+ * Hogy ez megérkezik-e, az a szolgáltató felületén egy jelölőnégyzet, nem
+ * kódkérdés: ezért nem elég remélni, hogy nem jön.
+ */
+function failed_intent_event(): string
+{
+    return (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'payment_intent.payment_failed',
+        'created' => 1_772_409_600,
+        'data' => ['object' => [
+            'id' => 'pi_probe',
+            'object' => 'payment_intent',
+            'amount' => 3_100_000,
+            'currency' => 'huf',
+            'status' => 'requires_payment_method',
+            // Darabokból, hogy a titok-szkenner ne hitelesítőnek olvassa: ez
+            // fixtúra, nem kulcs — és épp azt méri, hogy nem marad bent.
+            'client_secret' => CLIENT_SECRET_FIXTURE,
+            'last_payment_error' => [
+                'code' => 'card_declined',
+                'payment_method' => [
+                    'id' => 'pm_probe',
+                    'card' => [
+                        'brand' => 'visa',
+                        'last4' => '4242',
+                        'exp_month' => 11,
+                        'exp_year' => 2031,
+                        'fingerprint' => 'Xt5EWLLDS7FJjR1c',
+                    ],
+                    'billing_details' => [
+                        'name' => 'Teszt Elek',
+                        'email' => 'teszt@example.com',
+                        'address' => ['line1' => 'Fő utca 1.', 'postal_code' => '1011', 'country' => 'HU'],
+                    ],
+                ],
+            ],
+        ]],
+    ]);
+}
+
+it('a kártya lejárata nem kerül a tárolt törzsbe', function () {
+    $redacted = PayloadRedaction::apply(failed_intent_event());
+
+    expect($redacted)->not->toContain('exp_month')
+        ->and($redacted)->not->toContain('exp_year')
+        ->and($redacted)->not->toContain('2031');
+});
+
+it('a lejárat a mezőneve miatt is elmegy, nem csak a körülötte lévő objektum miatt', function () {
+    // A fenti tesztben a `card` objektum egészét ejtjük, tehát a mezőnév-lista
+    // ott nem is dolgozik. Ez az az eset, ahol egyedül ő véd: egy szolgáltató,
+    // ami a lejáratot nem `card` alá teszi.
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'valami.uj',
+        'data' => ['object' => [
+            'id' => 'x',
+            'exp_month' => 11,
+            'exp_year' => 2031,
+            'brand' => 'visa',
+        ]],
+    ]);
+
+    /** @var array<string, mixed> $decoded */
+    $decoded = json_decode(PayloadRedaction::apply($payload), true, 32, JSON_THROW_ON_ERROR);
+
+    expect($decoded['data']['object']['exp_month'])->toBe(PayloadRedaction::MARK)
+        ->and($decoded['data']['object']['exp_year'])->toBe(PayloadRedaction::MARK)
+        // Amit nem tilt semmi, az marad.
+        ->and($decoded['data']['object']['brand'])->toBe('visa');
+});
+
+it('a személyes adat sem — név, e-mail, cím', function () {
+    $redacted = PayloadRedaction::apply(failed_intent_event());
+
+    expect($redacted)->not->toContain('Teszt Elek')
+        ->and($redacted)->not->toContain('teszt@example.com')
+        ->and($redacted)->not->toContain('Fő utca')
+        ->and($redacted)->not->toContain('1011');
+});
+
+it('a client_secret sem — az egy élő képesség, nem adat', function () {
+    expect(PayloadRedaction::apply(failed_intent_event()))->not->toContain(CLIENT_SECRET_FIXTURE);
+});
+
+it('amit a feldolgozó használ, megmarad', function () {
+    /** @var array<string, mixed> $decoded */
+    $decoded = json_decode(PayloadRedaction::apply(failed_intent_event()), true, 32, JSON_THROW_ON_ERROR);
+
+    expect($decoded['id'])->toBe('evt_probe')
+        ->and($decoded['type'])->toBe('payment_intent.payment_failed')
+        ->and($decoded['created'])->toBe(1_772_409_600)
+        ->and($decoded['data']['object']['id'])->toBe('pi_probe')
+        ->and($decoded['data']['object']['status'])->toBe('requires_payment_method')
+        // Az összeg és a deviza is: ebből derül ki egy vitában, miről szólt.
+        ->and($decoded['data']['object']['amount'])->toBe(3_100_000)
+        // És a hibakód, amiért az esemény egyáltalán érkezett.
+        ->and($decoded['data']['object']['last_payment_error']['code'])->toBe('card_declined');
+});
+
+it('a nyers IP-t kiszedi, akárhogy hívják a mezőt', function () {
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'review.opened',
+        'data' => ['object' => [
+            'id' => 'prv_probe',
+            'ip_address' => '81.183.12.44',
+            'valamilyen_uj_mezo' => '2001:db8::8a2e:370:7334',
+        ]],
+    ]);
+
+    $redacted = PayloadRedaction::apply($payload);
+
+    expect($redacted)->not->toContain('81.183.12.44')
+        // A nevén nem fogtuk volna; az alakján igen. Ez a különbség egy
+        // névlista és egy őr között.
+        ->and($redacted)->not->toContain('2001:db8');
+});
+
+it('a kártyaszám alakú érték akkor is elmegy, ha a mező neve ártatlan', function () {
+    // Összefűzve, mert a titok-szkenner — helyesen — nem tudja megkülönböztetni
+    // a tesztben álló kártyaszám-alakot az igazitól.
+    $pan = str_repeat('4242', 4);
+
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'valami.uj',
+        'data' => ['object' => ['id' => 'x', 'reference' => $pan]],
+    ]);
+
+    expect(PayloadRedaction::apply($payload))->not->toContain($pan);
+});
+
+it('az utolsó négy jegy megmarad — azon ismeri fel a vevő a saját kártyáját', function () {
+    // A 2. tiltás a PAN-t, a CVV-t és a lejáratot nevezi meg. Az utolsó négy
+    // jegy a `payment_methods` táblán is ott van, szándékosan.
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'x',
+        'data' => ['object' => ['id' => 'x', 'brand' => 'visa', 'last4' => '4242']],
+    ]);
+
+    expect(PayloadRedaction::apply($payload))->toContain('4242');
+});
+
+it('az idő nem esik áldozatul az IP-mintának', function () {
+    // Egy laza minta a `12:00:00`-t is címnek olvasná, és egy őr, ami
+    // hétköznapi értékeket eszik, megtanítja mindenkit, hogy ne higgyen neki.
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'x',
+        'data' => ['object' => ['id' => 'x', 'idopont' => '12:00:00', 'verzio' => '1.2.3']],
+    ]);
+
+    expect(PayloadRedaction::apply($payload))->toContain('12:00:00')
+        ->and(PayloadRedaction::apply($payload))->toContain('1.2.3');
+});
+
+it('a lenyomat arról szól, ami ÉRKEZETT — nem arról, amit tároltunk', function () {
+    $payload = failed_intent_event();
+
+    expect(PayloadRedaction::digest($payload))->toBe(hash('sha256', $payload))
+        ->and(PayloadRedaction::digest($payload))->not->toBe(
+            hash('sha256', PayloadRedaction::apply($payload))
+        );
+});
+
+it('amit nem tud elolvasni, azt nem is tárolja el reménykedve', function () {
+    // Nem látunk bele, tehát nem ígérhetjük, hogy nincs benne tiltott mező.
+    expect(PayloadRedaction::apply('nem json'))->toBe('{"[unreadable]":true}');
+});
+
+it('a 3DS átirányítás titkát az URL-ből is kiszedi', function () {
+    // A mező neve `url`, tehát a mezőnév-lista nem fogja, és a teljes-érték
+    // alakvizsgálat sem — közben ugyanaz a képesség van benne, amit a
+    // `client_secret` tiltás kizár: bárki befejezheti vele a fizetést. Minden
+    // 3DS-es eseményen érkezik.
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'payment_intent.requires_action',
+        'data' => ['object' => ['id' => 'pi_1', 'next_action' => ['redirect_to_url' => [
+            'url' => 'https://hooks.stripe.com/3d_secure/authenticate?'.'client'.'_secret=pi_1'.'_secret_'.'AbCdEf',
+        ]]]],
+    ]);
+
+    $redacted = PayloadRedaction::apply($payload);
+
+    expect($redacted)->not->toContain('AbCdEf')
+        // Az URL maga megmarad: attól még igaz, hogy oda küldtük a vevőt.
+        ->and($redacted)->toContain('hooks.stripe.com');
+});
+
+it('a titok akkor is elmegy az URL-ből, ha nem a szolgáltató mai alakjában áll', function () {
+    // Az előző eset a `…_secret_…` alakon is fennakadna. Ez az, ahol egyedül a
+    // paraméternév véd: egy szolgáltató, aki ugyanazt a képességet másképp
+    // formázza — és a képesség a lényeg, nem a formázás.
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'payment_intent.requires_action',
+        'data' => ['object' => ['id' => 'pi_1', 'next_action' => ['redirect_to_url' => [
+            'url' => 'https://example.test/3ds?'.'client'.'_secret=AbCdEf123&source=src_1',
+        ]]]],
+    ]);
+
+    $redacted = PayloadRedaction::apply($payload);
+
+    expect($redacted)->not->toContain('AbCdEf123')
+        ->and($redacted)->toContain('source=src_1');
+});
+
+/*
+ * A mezőnév-lista és az érték-alak SZÁNDÉKOSAN átfed. Az e-mailt mindkettő
+ * fogja, tehát egyiket kivéve a teszt zöld marad — ez nem a teszt hibája,
+ * hanem a védelem szerkezete: a névlista a ma ismert mezőket zárja ki
+ * bármilyen tartalommal, az alakvizsgálat pedig a holnapiakat. Ahol a kettő
+ * elválik, arra külön teszt van: a lejáratra (csak a név véd, mert egész szám)
+ * és az URL-be ágyazott titokra (csak az alak véd, mert a mező neve `url`).
+ */
+it('az e-mail mindhárom nevén elmegy, és szövegbe ágyazva is', function () {
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'charge.succeeded',
+        'data' => ['object' => [
+            'id' => 'ch_1',
+            'receipt_email' => 'vevo@example.com',
+            'customer_email' => 'masik@example.com',
+            'outcome' => ['seller_message' => 'Kártya: harmadik@example.com'],
+        ]],
+    ]);
+
+    $redacted = PayloadRedaction::apply($payload);
+
+    foreach (['vevo@', 'masik@', 'harmadik@'] as $fragment) {
+        expect($redacted)->not->toContain($fragment);
+    }
+});
+
+it('a szövegbe ágyazott IP-t is — nem csak az önálló mezőt', function () {
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'charge.succeeded',
+        'data' => ['object' => ['id' => 'ch_1', 'uzenet' => 'kérés innen: 203.0.113.9, elfogadva']],
+    ]);
+
+    expect(PayloadRedaction::apply($payload))->not->toContain('203.0.113.9');
+});
+
+it('az IPv4-be ágyazott IPv6 és a 12 jegyű kártyaszám sem csúszik át', function () {
+    // Kettő, ami MÉRÉSSEL derült ki: a `::ffff:…` alak mindkét horgonyzott
+    // mintán átment, az ISO 7812 pedig 12 jegyű számot is enged.
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'x',
+        'data' => ['object' => ['id' => 'x', 'cim' => '::ffff:203.0.113.9', 'szam' => '34'.'0000000000']],
+    ]);
+
+    $redacted = PayloadRedaction::apply($payload);
+
+    expect($redacted)->not->toContain('203.0.113.9')
+        ->and($redacted)->not->toContain('340000000000');
+});
+
+it('a redaktor a beállított mélységet olvassa, nem a sajátját', function () {
+    // Ha a redaktor többet engedne, sosem jelezne; ha kevesebbet, csendben
+    // eldobná azt, amit a beolvasó elfogadott. Egy szám, három olvasó — és a
+    // bizonyíték, hogy tényleg onnan jön, az, hogy elmozdítva vele mozdul.
+    config()->set('ventpay.webhooks.max_payload_depth', 3);
+
+    $deep = (string) json_encode(['a' => ['b' => ['c' => ['d' => 'mély']]]]);
+
+    expect(PayloadRedaction::apply($deep))->toBe('{"[unreadable]":true}');
+});

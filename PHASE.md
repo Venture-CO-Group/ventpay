@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 és M1 **kész** → M2 indul (Track B)
-**Aktuális packet:** M2.2 — Payment intent, SCA, MIT (`feat/m2-payment-flow`)
+**Aktuális packet:** M2.3 — Webhook fogadás (`feat/m2-webhook-ingest`) — review-ra vár
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,270 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M2.3 packet állapota — webhook fogadás (2026-09-16)
+
+Ág: `feat/m2-webhook-ingest`. Spec 12.5, a negyedik tiltás packetje.
+
+- [x] `POST /webhooks/{provider}` — **a `/v1` szerződésen kívül**, zárt
+      szolgáltatói listával. Nincs bérlő és nincs `Idempotency-Key`: a hívó a
+      szolgáltató, ami egyiket sem tudja; az idempotencia-kulcs az esemény
+      azonosítója, és a unique index az, ahol az ismételt kézbesítés megáll
+- [x] a sorrend, amit a szabály mond: **aláírás → nyers tárolás → azonnali 200
+      → aszinkron feldolgozás**. Mind a négy mérve, a válaszidő is
+- [x] a törzs **bitre** úgy tárolva, ahogy érkezett — az aláírás EZEKRE a
+      bájtokra szól, és egy újraszerializált másolat már nem ellenőrizhető
+- [x] **két tábla, nem egy**: a `gateway_events` append-only (grant, nem
+      alkalmazáslogika), mert a payload teljes értéke az, hogy a szolgáltató
+      szó szerinti üzenete; a mozgó munkaállapot (`attempts`, `last_error`)
+      mellette áll a `gateway_event_processing`-ben. Egy táblán az UPDATE jog
+      pont az a jog lenne, amivel a payload átírható
+- [x] **a feldolgozó VISSZAKÉRDEZ** (GET), és a kapott állapotot használja. A
+      teszt szándékosan ellentmondó payloadot küld: a webhook azt mondja,
+      sikerült, a szolgáltató azt, hogy még vár — és a rendszer az utóbbit írja
+- [x] a kérdés a **saját összegünkkel** megy ki, és az adapter elutasítja a
+      más objektumról vagy más összegről szóló választ (`GatewayContradiction`)
+- [x] **sorrend-függetlenség** a szolgáltatói óra szerint: egy régebbi esemény
+      nem kérdez vissza újra, és nem ír felül újabb állapotot. A második zár a
+      fizetés-állapotgép: rendezett fizetésből nem vezet ki nyíl
+- [x] ismeretlen típus → tárolva, feldolgozatlanul, **riasztás nélkül**; zárt
+      típuslista, nem prefix-illesztés
+- [x] ismeretlen objektum → **kivétel**, nem csendes eldobás: jellemzően verseny
+      (a Stripe hamarabb szól, mint ahogy commitoltunk), tehát a sor vár és
+      újrapróbál, majd holtlevél
+- [x] holtlevél + újrajátszás: `php artisan ventpay:replay-gateway-events` — és
+      az újrajátszás a MOSTANI állapotot kérdezi meg, nem a régi eseményt hiszi
+- [x] **HUMAN-QUEUE #23 lezárva**: a bérlő a PSP-hivatkozásból derül ki, a
+      `gateway_object_owners` táblán át. A tábla szándékosan az RLS határán
+      kívül van, és ezt a `RowLevelSecurityTest` nevesíti és indokolja
+- [x] **HUMAN-QUEUE #24 részben lezárva**: az `unknown` fizetés a
+      visszakérdezéssel feloldódik; az esemény nélküli, periodikus feloldás az
+      M2.4-é
+- [x] két őr pontosítva, nem lazítva: a `KernelGuaranteesTest` szóhatárral
+      keresi az `Event::dispatch`-et (a részsztring a
+      `ProcessGatewayEvent::dispatch`-et is találatnak olvasta), a
+      `RowLevelSecurityTest` pedig nevesített, indokolt kivétellistát kapott
+- [x] `make check` zöld (pint, Larastan 6, titok-szkenner, 1443 teszt)
+- [x] hét ültetett hiba mind elbukott — és a nyolcadik (a sorrend-őr kivétele)
+      **átment**: a teszt segédfüggvénye álló tesztórán `received_at` szerint
+      választott sort, tehát kétszer ugyanazt az eseményt dolgozta fel. A
+      sorrend-teszt eddig nem mért semmit; a szolgáltatói azonosító szerinti
+      keresés után már mér
+
+## M2.3 — biztonsági review első kör (2026-09-16): 2 blokkoló, 7 komoly
+
+- [x] **B1 — a nyers törzs kártyalejáratot és személyes adatot hordozott, egy
+      olyan táblán, aminek nincs DELETE joga.** A szolgáltató dokumentált
+      alakjai a `last_payment_error.payment_method.card.exp_*`-ot, a vevő nevét,
+      e-mail-címét és számlázási címét hozzák, a `review.*` pedig nyers IP-t —
+      és hogy melyik típus érkezik, az a szolgáltató felületén egy
+      jelölőnégyzet. A 2. és a 12. tiltás abszolút, a „tárold nyersen" nem:
+      `PayloadRedaction` mezőnév-lista **és** érték-alak alapján szűr, a
+      ténylegesen érkezett bájtok SHA-256 lenyomata pedig külön oszlopban áll.
+      A `ventpay.retention.gateway_events_months` végre hajtva is van
+      (`ventpay:prune-gateway-events`, a tulajdonos kapcsolatán) — eddig egy
+      megőrzési szabály volt kód nélkül. Az eltérést a spec szövegétől a
+      HUMAN-QUEUE #31 rögzíti
+- [x] **B2 — a visszakérdezés a fizetés hivatkozásából kereste az objektumot.**
+      Egy újrapróbálás új intentet nyit és felülírja azt a hivatkozást, tehát a
+      régiről szóló minden esemény holtlevél lett volna — és a legrosszabb eset
+      **kétszeres terhelés**: a vevő visszamegy a nyitva hagyott fizetési
+      oldalra, a régi intent fizet, és a rendszer egyetlen „ismeretlen objektum"
+      sorral reagál. Most a **kísérlet** hivatkozásából oldódik fel, és három
+      kimenet van: nem rendezett → csak a kísérlet sora; rendezett, a fizetés
+      nyitott → ez a fizetés rendezése, akármilyen régi az intent; rendezett, a
+      fizetés máshol már rendezett → `payment.double_settlement` riadó,
+      felülírás nélkül (HUMAN-QUEUE #30)
+- [x] S1 — a sorrend-őr `>=`-t használt, a szolgáltatói óra viszont másodpercet
+      számol: egy azonnali fizetés `processing` és `succeeded` eseménye
+      ugyanabba a másodpercbe esik, és a második némán kimaradt. Szigorú `>`,
+      és a sor kizárja önmagát
+- [x] S2 — a `payment.failed` / `payment.requires_action` / `payment.outcome_unknown`
+      nem volt deduplikálva. Amíg csak a saját hívás írta, ez kísérletenként egy
+      esemény volt; webhookról ismételve **annyi dunning-lépés és annyi levél,
+      ahány értesítés**. `recordOnce`, kísértetenként és állapotonként — a
+      hibakód szándékosan nincs a kulcsban: ugyanaz az elutasítás máshogy van
+      megfogalmazva a létrehozás hibatestjében és a visszaolvasott intenten
+- [x] S3 — ugyanaz a gyökér, mint a B2, ugyanaz a javítás
+- [x] S4 — a `gateway_object_owners.tenant_id` FK `cascadeOnDelete` nélkül volt:
+      egyetlen PSP-objektummal rendelkező bérlőt nem lehetett volna törölni
+- [x] S5 — a `/v1`-en kívülre tétel egy **névteret** nyitott meg, amiről egyik
+      szerződéses teszt sem mondott semmit. A gyökér-útvonalak halmaza most
+      nevesített és zárt, az írhatók ütemkorláttal, a Horizon kapuja külön
+      állítással
+- [x] S6 — a `gateway_events`, `gateway_event_processing` és
+      `gateway_object_owners` felkerült a tábla-tulajdonosi térképre: RLS
+      nélküli táblákon egy jövőbeli Reporting-lekérdezés bérlőhatáron át
+      olvasna, és semmi nem szólt volna érte
+- [x] S7 — az RLS-őr szó szerint a `tenant_id` oszlopnevet kereste, tehát a
+      `resolved_tenant_id`-t nem is mérlegelte. `like '%tenant_id'`, és a
+      kivétellista mindkét táblát nevesíti
+- [x] a megfontolandókból: a szolgáltató-név mostantól egyeznie kell a
+      beállított driverrel (különben egy bennmaradt titok mellett egy null
+      driveres telepítés valódi eseményeket kezdene feldolgozni); explicit
+      1 MiB törzsméret-korlát (enélkül a plafon a PHP `post_max_size`-a, ami
+      ÜRES törzset ad, tehát egy jogos nagy esemény hamis aláírásnak látszana);
+      az azonosító-oszlopok 255-re bővítve és a hosszabb 400-at kap, nem 500-at;
+      index a `gateway_reference` oszlopokra; az ütemkorlát kulcsa hashelt cím;
+      a `Dispatchable` trait-re külön őr; a Webhooks saját kivételt dob, nem a
+      Payments-ét
+- [x] a kísérlet-azonosítónk mostantól a fizetési intent metaadatában is ott van
+      (`ventpay_attempt_id`) — enélkül egy elveszett létrehozó válasz olyan
+      terhelés, amit semmi nem talál meg
+- [x] tizennégy ültetett hiba, mind elbukott
+
+## M2.3 — biztonsági review második kör (2026-09-16): 1 blokkoló, 2 komoly
+
+- [x] **A negyedik eset, amit magam kerestem és nem találtam meg.** Az
+      `isSettled()` csak a `succeeded`-et jelenti, az állapotgép viszont a
+      `failed`-ből és a `canceled`-ből sem enged nyilat sehová — a „nem
+      rendezett, tehát nyitott" olvasat egy lezárt fizetésnél
+      `ForbiddenPaymentTransition`-be futott. Az út mai kódon végigjárható:
+      elutasított kártya → újrapróbálás → az is véglegesen bukik → a vevő a
+      nyitva hagyott fülön befejezi az ELSŐ intentet. **A pénz a bankban, a
+      fizetés `failed`, a bizonylat nyitva, a dunning újra terhel** — és a
+      jelzés nem a riadó, hanem egy átmenet-hiba a holtlevélben. A vágás most
+      `isFinal()`, az esemény neve pedig `payment.money_after_close`: a régi
+      `double_settlement` egy bukott fizetésnél a rossz helyzetet írta le
+- [x] **A 3DS átirányítás `client_secret`-je túlélte a szűrést.** A mező neve
+      `url`, tehát a névlista nem fogta, az alakvizsgálat pedig teljes értékre
+      illesztett — miközben ugyanaz a képesség van benne, amit a `client_secret`
+      tiltás kizár, és MINDEN 3DS-es eseményen érkezik. Részsztring-szabályok a
+      string értékekre: titok, szövegbe ágyazott IP, szövegbe ágyazott e-mail
+- [x] **Az e-mail három mezőnéven is bent maradt** (`receipt_email`,
+      `customer_email`, `email`), miközben ugyanaz az e-mail a
+      `billing_details`-en belül eltűnt. Nem a 2./12. tiltás esete, de pont ez
+      az a mező, amiről egy törlési kérés szól — egy bérlőhöz nem kötött
+      táblában, amit a feldolgozó nem is olvas
+- [x] mért rések, mind mérésből: IPv4-be ágyazott IPv6 (`::ffff:…`), szövegbe
+      ágyazott IP, 12 jegyű PAN (az ISO 7812 enged ilyet, a minta 13-tól indult)
+- [x] a redaktor és a beolvasó mélységkorlátja közös konstans — a lazább
+      redaktor csendben `[unreadable]`-t termelne, ha valaki a parsert emeli
+- [x] a megelőzött kísérlet állapotírása auditsort hagy; a kísérlet-keresés
+      rendezett (`ordinal`), nem a `first()` néma választása
+- [x] a `payment.failed` dedupe-kulcsa a hibakód helyett a **következményeket**
+      viszi (`retryable`/`needs_customer`/`must_detach`): ugyanannak az
+      elutasításnak a két megfogalmazása összeolvad, egy MÁSIK következményű
+      viszont átmegy — a vevő ugyanazt az intentet másik kártyával is
+      megerősítheti, új kísérlet-sor nélkül. A `requires_action` kulcsában ott
+      az `action_url` lenyomata: egy lecserélt kihívásnál a régi címre
+      visszaküldeni a vevőt annyi, mint sehová
+- [x] a >8 MiB törzs eddig **aláírás-hibaként** naplózódott: a PHP
+      `post_max_size`-a némán üres törzset ad, amit a HMAC elutasít. A
+      `Content-Length` és az üres törzs együtt 413-at ad, nem hamisítvány-riadót
+- [x] a `metadata.ventpay_attempt_id` valójában `payment:{uuid}:{ordinal}` volt,
+      tehát a belső fizetés-azonosítónkat vitte a bérlőre nem szűrt payloadba.
+      Most átlátszatlan `ventpay_operation` lenyomat — ugyanúgy megtalálható
+      annak, aki ki tudja számolni, és semmit nem mond annak, aki nem
+- [x] a takarítás nyomot hagy és darabol; a nyom a logban, nem az
+      `audit_logs`-ban — minden auditsor egy bérlőé, ezeknek az eseményeknek
+      pedig nincs bérlőjük, és a futást bérlőnként szétosztva olyasmit
+      rögzítenénk, ami bérlőnként nem történt meg
+- [x] hét ültetett hiba; **három túlélte**, és mindhárom lelet volt: az URL-ben
+      álló titkot egy másik szabály is fogta (külön teszt kellett arra az
+      alakra, ahol csak a paraméternév véd), az e-mail-névlista és az
+      alakvizsgálat szándékosan átfed (kimondva, nem teszttel álcázva), a
+      darabolás és a `horizon/` prefix pedig olyan pontosítás, aminek ma nincs
+      megfigyelhető különbsége — ez is kimondva
+
+## M2.3 — biztonsági review harmadik kör (2026-09-16): 0 blokkoló, 2 komoly
+
+- [x] **A blokkoló javítása teljes, nem csak szűkítés.** A reviewer végigvette
+      az állapotgépet: mind az öt nem-végleges állapotból vezet nyíl a
+      `succeeded`-be, a középső ág célállapota pedig mindig az — tehát az
+      `isFinal()` vágás után a `settle()` ebből az ágból **egyáltalán nem tud**
+      átmenet-hibát dobni
+- [x] **A riadó nem lett halkabb.** A javítás előtt ez az eset holtlevélbe
+      esett: rossz mechanizmus, de zajos. Egy outbox-sorra cserélve, aminek
+      nincs fogyasztója, a rendszer csendesebb lett volna arról, hogy pénz van a
+      bankban, amit egy fizetés sem fedez — ez pont az a csere, amit a
+      HUMAN-QUEUE #26 tilt. Mostantól `Log::error` is megy, és a #26 kimondja,
+      hogy **három** olvasó nélküli riadó van, és mindháromnak gazdát kell
+      találni a `PAYMENTS_LIVE` előtt
+- [x] **A takarítás nyomvonala tábla lett, nem logsor.** A reviewer nem vitatta,
+      hogy az `audit_logs` nem lehet a helye (bérlőre szűrt, RLS alatt, a
+      bérlővel cascade-del törlődik) — hanem azt mutatta meg, mit NEM ad a log:
+      a spec nyolc évet ad az auditnak és semmit a naplónak, egy logsor nem
+      append-only senkivel szemben, és az `actor` mező **mindig null** volt,
+      mert a kötetlen `RequestActor` `system()`-et ad `id` nélkül. Új
+      `maintenance_runs`: bérlő nélküli, `select, insert`, FK nélkül (nincs
+      honnan cascade-elni), **kötegenként** írva, a törléssel egy tranzakcióban
+      — egy félbeszakadt futás így is elszámol azzal, amit már elvitt
+- [x] **A közös mélységkorlát eddig csak állítás volt.** A `MAX_DEPTH`
+      docblockja azt írta, „shared rather than chosen twice", miközben
+      mindhárom olvasó a saját beégetett 16-osával hívott — vagyis pontosan az
+      a hiba, amit a komment leír. Most `ventpay.webhooks.max_payload_depth`,
+      egy `ReadsPayloadDepth` trait, és egy szerződéses teszt, ami tiltja a
+      `json_decode` mélység-literált a Payments és a Webhooks alatt
+- [x] a túl-redakció iránya (minden pontozott négyes érték `[redacted]` lesz)
+      kimondva; a SEPA/ACH mezők felülvizsgálata a BACKLOG-ban, annál a
+      packetnél, ami először hozza őket
+- [x] a harmadik túlélő mutánsról a reviewernek volt igaza: a `horizon/`
+      pontosításnak **van** mérhető különbsége, csak a másik tesztben — egy
+      jövőbeli `horizon-export` a régi prefixszel kiesett volna a
+      gyökér-listából, az újjal beesik és a nevesített lista elbukik rajta
+
+## M2.3 — biztonsági review negyedik kör (2026-09-16): 1 komoly, 0 blokkoló
+
+- [x] **A nyomvonal az ALAPÉRTELMEZETT kapcsolatra írt** — vagyis pontosan az a
+      hiba állt fenn a javításban, amit a javítás orvosolni akart: három
+      docblock állította, hogy a törléssel egy tranzakcióban van, a
+      `DatabaseManager::connection()` argumentum nélkül viszont az
+      alkalmazás-role kapcsolatát adja, míg a takarítás a tulajdonoséra nyit
+      tranzakciót. Az insert ott is átment (van rá jog), csak autocommitban, a
+      tranzakción kívül — egy visszagördülő törlés mellett maradt volna egy
+      sor, ami azt állítja, hogy megtörtént. Az ültetett hibám sem fogta: a
+      hívás HELYE volt jó, a KAPCSOLAT rossz, és arra a mutáns nem kérdezett rá.
+      A `record()` mostantól kötelezően kapja a kapcsolatnevet
+- [x] a nyomvonal sorszámot kapott, az `audit_logs` mintájára: a grant a
+      tulajdonost nem köti, ugyanaz a szerep törli az eseményeket és tudná
+      törölni a törlés nyomát — a monoton, egyedi sorszám ezt nem
+      megakadályozza, hanem **láthatóvá teszi**. Négy sor, és pont az ellen véd,
+      amiért a tábla létezik
+- [x] trigger nem kell: a `maintenance_runs`-ra nem mutat FK, tehát nincs
+      cascade, ami a jogosultság-ellenőrzést megkerülné — kimondva, nem
+      feltételezve. `options` `jsonb`, hogy az admin később kérdezhessen rá
+- [x] **a riadó nem három, hanem öt**, és a `payment.refund_outcome_unknown`-t
+      magamtól nem soroltam fel. A megoldás nem öt `Log::error` szétszórva:
+      `ventpay.outbox.alarms` lista, és a `DatabaseOutbox` minden rajta
+      szereplőt logol is — egy változtatás, abban a modulban, ami az outboxot
+      birtokolja, és a hatodikat is lefedi magától
+- [x] a mélységkorlát traitje a `Platform\Domain`-be került: a szám egyik modul
+      fogalma sem, a bejövő-törzs csővezetéké, amiben a Payments és a Webhooks
+      is áll. Ezzel a két mechanizmus (trait az adaptereknek, közvetlen
+      `Config` a redaktornak) eggyé vált — az aszimmetria volt az, ami az
+      elsődleges csúszást is okozta
+- [x] a `maintenance_runs` felkerült a tábla-tulajdonosi térképre (Platform)
+
+## M2.3 — biztonsági review ötödik kör (2026-09-16): tiszta
+
+- [x] nincs blokkoló, nincs komoly; a reviewer a maga részéről mergelhetőnek
+      mondta. Három apróság javítva merge előtt:
+- [x] a migráció kommentje félrevihetett: **a hézag nem bizonyíték törlésre.**
+      A Postgres sorszáma nem tranzakciós, tehát egy visszagördülő köteg is
+      elhasznál egy számot — és épp most vezettük be a kötegenkénti
+      tranzakciót. Amit a sorszám garantál, az a szűkebb állítás: egy kivett sor
+      helye nem tölthető ki utólag
+- [x] **a saját új tesztem tautológia volt.** Az „őr tényleg megszólal"
+      állítás ugyanabból a táblanévből építette a sztringet, amiben aztán
+      kereste — vagyis a PHP-t mérte, nem az őrt, és a térképről kivett név
+      ellen sem védett. A predikátum kiemelve egy függvénybe, és ugyanazzal
+      hívva szintetikus bemeneten: most a „kivett név" mutáns elbukik rajta
+- [x] egy tesztnév négyet mondott, miközben ötöt állított
+- [x] az outbox-riadó kommentje pontosítva: az insert azért a jó hely, mert az
+      dönti el, hogy ez **új** esemény-e — egy deduplikált ismétlésnél a
+      kivétel száll, és a riadó el sem indul. A fordított sorrend nem „riadó
+      nélküli eseményt" adna, hanem minden ismétlésnél riasztana
+- [x] a riadó logsora viszi az `outbox_event_id`-t, tehát a riasztásból
+      egyenesen a sorra lehet ugrani
+
+## Amit ez a packet NEM csinál
+
+- **vita- és `charge.*` események** (HUMAN-QUEUE #28): tárolva, feldolgozatlanul.
+  Az M2.2-ben megírt `openDispute`/`advanceDispute` útnak ezért ma nincs hívója
+- **ellentmondott visszatérítés** feloldása: hivatkozás nélkül maradt sor,
+  amit csak periodikus söprés talál meg — M2.4
+- kimenő webhook-továbbítás a bérlők felé (M5)
 
 ## M2.2 packet állapota — fizetési folyamat, SCA, MIT (2026-09-15)
 

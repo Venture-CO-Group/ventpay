@@ -2,8 +2,13 @@
 #
 # Repo secret scan — CLAUDE.md 4.13 (titok a repóban) and 4.2 (kártyaadat bárhol).
 #
-# It scans the files git tracks, and only those: an untracked .env legitimately
-# holds development secrets, and vendor/ is not ours.
+# It scans the files git tracks, plus the ones git *would* track — anything
+# untracked that .gitignore does not exclude. The second half is not thorough-
+# ness for its own sake: a file that is about to be committed is not tracked
+# yet, so `make check` used to pass on exactly the change that would fail in
+# CI, and the scan ran clean on a working tree holding the thing it exists to
+# find. An ignored file is still skipped — an untracked .env legitimately holds
+# development secrets, and vendor/ is not ours.
 #
 # Nothing is skipped by name, this script included. The patterns are assembled
 # at runtime so the literals never appear in the file — a by-name exclusion is
@@ -18,6 +23,12 @@ trap 'rm -f "$tracked" "$tracked".all' EXIT
 
 if ! git ls-files > "$tracked".all; then
   echo "FAIL — cannot list tracked files (is this a git checkout, and is git installed?)"
+  exit 1
+fi
+
+# --others: untracked. --exclude-standard: minus whatever .gitignore excludes.
+if ! git ls-files --others --exclude-standard >> "$tracked".all; then
+  echo "FAIL — cannot list untracked files"
   exit 1
 fi
 

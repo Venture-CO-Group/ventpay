@@ -6,12 +6,14 @@ namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentResult;
@@ -34,6 +36,7 @@ use App\Modules\Payments\Domain\Payment\PaymentStateMachine;
 use App\Modules\Payments\Domain\Payment\RefundRef;
 use App\Modules\Payments\Domain\Payment\RefundReferenceReused;
 use App\Modules\Payments\Domain\Payment\RefundTooLarge;
+use App\Modules\Payments\Domain\UnknownGatewayObject;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
@@ -48,6 +51,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use RuntimeException;
@@ -77,6 +81,7 @@ final class DatabasePayments implements Payments
         private readonly Outbox $outbox,
         private readonly CurrentActor $actors,
         private readonly PaymentStateMachine $machine,
+        private readonly GatewayObjectOwners $owners,
     ) {}
 
     public function storePaymentMethod(
@@ -585,6 +590,8 @@ final class DatabasePayments implements Payments
                 'updated_at' => $now,
             ]);
 
+            $this->owners->claim($result->reference, GatewayObjectKind::Refund);
+
             $this->audit->record(
                 action: 'payment.refund_'.$state->value,
                 resourceType: 'payment',
@@ -698,6 +705,11 @@ final class DatabasePayments implements Payments
                 'failure_code' => $state->isSettled() ? null : $this->refundFailureCode($refund->id),
                 'updated_at' => $now,
             ]);
+
+            // The reference may be the first one we have ever seen for this
+            // refund: a timeout leaves us with our own id only, and the answer
+            // to the question is where the provider's finally arrives.
+            $this->owners->claim($found->reference, GatewayObjectKind::Refund);
 
             if ($state->isSettled()) {
                 $this->outbox->recordOnce(
@@ -1216,6 +1228,239 @@ final class DatabasePayments implements Payments
         );
     }
 
+    public function syncFromProvider(string $gatewayReference, GatewayObjectKind $kind): void
+    {
+        match ($kind) {
+            GatewayObjectKind::PaymentIntent => $this->syncPayment($gatewayReference),
+            GatewayObjectKind::Refund => $this->syncRefund($gatewayReference),
+        };
+    }
+
+    /**
+     * What the provider says the intent is now, applied to our payment.
+     *
+     * This is also the resolution HUMAN-QUEUE #24 was raised for: a payment
+     * left `unknown` because the provider came apart mid-answer is decided
+     * here, by asking rather than by assuming.
+     *
+     * Resolved through the *attempt*, not through the payment. A retry gives
+     * the payment a new intent and overwrites `payments.gateway_reference`
+     * with it; the old intent then names an attempt and nothing else. Looked
+     * up the other way, every late event about a superseded intent became a
+     * dead letter — and the one case that matters, an abandoned intent the
+     * customer went back and completed, would have been a customer charged
+     * twice with nothing but a log line about an unknown object.
+     */
+    private function syncPayment(string $gatewayReference): void
+    {
+        $attempt = $this->table('payment_attempts')
+            ->where('gateway_reference', $gatewayReference)
+            // Ordered, because first() without one lets the database choose.
+            // Two attempts cannot share a reference today — every attempt()
+            // opens its own intent — but "cannot happen" decided silently is
+            // the shape of a later bug, and the ordinal is what says which
+            // came first.
+            ->orderBy('ordinal')
+            ->first();
+
+        if ($attempt === null) {
+            throw UnknownGatewayObject::reference($gatewayReference);
+        }
+
+        $payment = $this->find((string) $attempt->payment_id);
+
+        // Our own figure goes with the question, so the adapter can refuse an
+        // answer about a different amount. Reading the response's amount and
+        // believing it is how a payment for 31 000 Ft gets recorded as
+        // 310,00 EUR.
+        $observed = $this->gateway()->findPaymentIntent($gatewayReference, $payment->amount);
+
+        if ($observed === null) {
+            // We could not ask. Not an outcome — the caller retries, and an
+            // event that never gets an answer becomes a dead letter somebody
+            // looks at.
+            throw GatewayCallFailed::unanswered("what became of {$gatewayReference}");
+        }
+
+        $offSession = (bool) $attempt->off_session;
+
+        // The intent the payment is currently pointed at. settle() restates
+        // that pointer, so it may only run for this one — or for an older one
+        // that turns out to be where the money actually is.
+        if ($payment->gatewayReference === $gatewayReference) {
+            // settle() holds the state machine, which is what keeps an event
+            // that arrives out of order from moving a payment backwards: there
+            // is no arrow out of succeeded, and a stale notification cannot
+            // make one.
+            $this->settle($payment->id, (string) $attempt->id, $observed, $offSession);
+
+            return;
+        }
+
+        $this->syncSupersededAttempt($payment, $attempt, $observed, $offSession);
+    }
+
+    private function syncRefund(string $gatewayReference): void
+    {
+        $row = $this->table('refunds')->where('gateway_reference', $gatewayReference)->first();
+
+        if ($row === null) {
+            throw UnknownGatewayObject::reference($gatewayReference);
+        }
+
+        $refund = $this->refundFrom($row);
+
+        // The same question the refund path already asks after a timeout,
+        // asked because the provider said something changed. It moves the
+        // refund only on evidence, which is what closes out the `processing`
+        // refunds M2.2 had no way to resolve.
+        $this->askAgain($refund, $refund->paymentId);
+    }
+
+    /**
+     * An event about an intent the payment has moved on from.
+     *
+     * Three outcomes, and the difference between them is money:
+     *
+     * - it did not settle — the attempt row learns its final state and the
+     *   payment is left alone; the current intent is what the payment is;
+     * - it settled and the payment is still open — then *this* is where the
+     *   money is, however old the intent, and the payment settles against it;
+     * - it settled and the payment is closed — the money arrived for an
+     *   invoice that is already paid, or for one this payment gave up on.
+     *   Recorded loudly and not written over.
+     *
+     * The cut for the last two is `isFinal()`, not `isSettled()`. A `failed`
+     * or `canceled` payment is not settled, and the state machine has no arrow
+     * out of either — so reading "not settled" as "still open" sent a
+     * superseded intent's settlement into settle(), which threw
+     * ForbiddenPaymentTransition. The path is reachable on today's code: a
+     * refused card, a retry, the retry fails for good, and the customer then
+     * finishes the first intent on a tab nobody closed. The money is in the
+     * bank, the payment says failed, the invoice is open, and dunning charges
+     * again — with the only trace a transition error in the dead letter,
+     * instead of the alarm built for exactly this.
+     */
+    private function syncSupersededAttempt(
+        PaymentRef $payment,
+        object $attempt,
+        PaymentIntentResult $observed,
+        bool $offSession,
+    ): void {
+        $state = $this->stateFrom($observed->status);
+
+        if (! $state->isSettled()) {
+            $this->recordAttemptState($attempt, $state, $observed);
+
+            return;
+        }
+
+        if (! $payment->state->isFinal()) {
+            $this->settle($payment->id, (string) $attempt->id, $observed, $offSession);
+
+            return;
+        }
+
+        $this->recordMoneyAfterClose($payment, $attempt, $observed, $state);
+    }
+
+    /**
+     * A superseded attempt's own outcome, written down and audited.
+     *
+     * Audited because it is a domain write, and the platform rule does not
+     * carve out the small ones: this row is what a chargeback defence reads to
+     * show which card was tried when, and a change to it with no trail is a
+     * change nobody can account for.
+     */
+    private function recordAttemptState(object $attempt, PaymentState $state, PaymentIntentResult $observed): void
+    {
+        $this->database->connection()->transaction(function () use ($attempt, $state, $observed): void {
+            $this->table('payment_attempts')->where('id', $attempt->id)->update([
+                'state' => $state->value,
+                'failure_code' => $observed->failureCode,
+                'updated_at' => Date::now(),
+            ]);
+
+            $this->audit->record(
+                action: 'payment.attempt_'.$state->value,
+                resourceType: 'payment',
+                resourceId: (string) $attempt->payment_id,
+                actor: $this->actors->actor(),
+                changes: [
+                    'attempt_id' => (string) $attempt->id,
+                    'state' => $state->value,
+                    'failure_code' => $observed->failureCode,
+                    'learned_from' => 'a provider notification about a superseded intent',
+                ],
+            );
+        });
+    }
+
+    /**
+     * Money that arrived for a payment that is already over.
+     *
+     * Two shapes, one record: the invoice was collected on another intent and
+     * the customer has now paid twice, or this payment failed and gave up
+     * while an abandoned intent went through anyway. Both leave money in the
+     * bank that the payment does not account for, both need a human, and
+     * neither may be repaired automatically — which of two charges to give
+     * back, or whether to reopen an invoice somebody wrote off, is a decision
+     * with a customer at the other end of it.
+     */
+    private function recordMoneyAfterClose(
+        PaymentRef $payment,
+        object $attempt,
+        PaymentIntentResult $observed,
+        PaymentState $state,
+    ): void {
+        $this->database->connection()->transaction(function () use ($payment, $attempt, $observed, $state): void {
+            $this->recordAttemptState($attempt, $state, $observed);
+
+            $changes = [
+                'attempt_id' => (string) $attempt->id,
+                'payment_state' => $payment->state->value,
+                // Named for what it is rather than for the happy case: on a
+                // failed payment there is no settled reference, and calling it
+                // one would describe the wrong situation to whoever reads this
+                // row a year from now.
+                'payment_reference' => $payment->gatewayReference,
+                'settled_reference' => $observed->reference,
+                'amount_minor' => $observed->amount->amountMinor,
+                'currency' => $observed->amount->currency->code,
+            ];
+
+            $this->audit->record(
+                action: 'payment.money_after_close',
+                resourceType: 'payment',
+                resourceId: $payment->id,
+                actor: $this->actors->actor(),
+                changes: $changes,
+            );
+
+            // Once per attempt: the same event redelivered must not raise the
+            // alarm again, or whoever reads it cannot tell one stray charge
+            // from four notifications about one.
+            $this->outbox->recordOnce(
+                new OutboxEvent('payment.money_after_close', [
+                    'payment_id' => $payment->id,
+                    'attempt_id' => (string) $attempt->id,
+                    'payment_state' => $payment->state->value,
+                    'billing_document_id' => $payment->billingDocumentId,
+                    'customer_id' => $payment->customerId,
+                    'amount_minor' => $observed->amount->amountMinor,
+                    'currency' => $observed->amount->currency->code,
+                ]),
+                'payment.money_after_close:'.$attempt->id,
+            );
+        });
+
+        // The alarm itself is the outbox event: `payment.money_after_close` is
+        // on ventpay.outbox.alarms, so recording it also reaches the log. Not
+        // repeated here — before the isFinal() fix this case was loud by
+        // accident (a transition error in a dead letter), and making it quiet
+        // would have been the trade HUMAN-QUEUE #26 forbids.
+    }
+
     public function find(string $paymentId): PaymentRef
     {
         $row = $this->table('payments')->where('id', $paymentId)->first();
@@ -1441,6 +1686,12 @@ final class DatabasePayments implements Payments
                 'updated_at' => $now,
             ]);
 
+            // Inside the same transaction as the reference it names. A webhook
+            // about this intent can arrive before the commit, and an owners
+            // row written afterwards would leave the processor unable to find
+            // the tenant for a payment that already exists.
+            $this->owners->claim($result->reference, GatewayObjectKind::PaymentIntent);
+
             $this->audit->record(
                 action: 'payment.'.$state->value,
                 resourceType: 'payment',
@@ -1466,13 +1717,26 @@ final class DatabasePayments implements Payments
             // Specifikáció 12.3: never a silent retry. The event is what asks
             // the customer to come back and confirm, and without it an
             // off-session renewal simply stops with nobody told.
-            $this->outbox->record(new OutboxEvent('payment.requires_action', [
-                'payment_id' => $paymentId,
-                'billing_document_id' => $payment->billingDocumentId,
-                'customer_id' => $payment->customerId,
-                'off_session' => $offSession,
-                'action_url' => $result->requiresActionUrl,
-            ]));
+            // Once per attempt. Since M2.3 the same settle() can be reached
+            // again by a webhook — the provider sends more than one event for
+            // one intent — and an undeduplicated event means the customer is
+            // asked to finish the same challenge three times.
+            $this->outbox->recordOnce(
+                new OutboxEvent('payment.requires_action', [
+                    'payment_id' => $paymentId,
+                    'billing_document_id' => $payment->billingDocumentId,
+                    'customer_id' => $payment->customerId,
+                    'off_session' => $offSession,
+                    'action_url' => $result->requiresActionUrl,
+                ]),
+                // The URL is in the key, not only the attempt. A challenge
+                // the customer never finished can be replaced by a new one on
+                // the same intent, and sending them back to the old address is
+                // sending them somewhere that may no longer work. Hashed, so
+                // the dedupe key carries no capability of its own.
+                'payment.requires_action:'.$attemptId.':'
+                    .substr(hash('sha256', (string) $result->requiresActionUrl), 0, 16),
+            );
 
             return $payment;
         }
@@ -1483,14 +1747,17 @@ final class DatabasePayments implements Payments
             // the ledger money arrived. An event of its own, so somebody can
             // see which payments are in doubt and M2.3 can resolve them by
             // asking the provider.
-            $this->outbox->record(new OutboxEvent('payment.outcome_unknown', [
-                'payment_id' => $paymentId,
-                'billing_document_id' => $payment->billingDocumentId,
-                'customer_id' => $payment->customerId,
-                'amount_minor' => $payment->amount->amountMinor,
-                'currency' => $payment->amount->currency->code,
-                'gateway_reference' => $payment->gatewayReference,
-            ]));
+            $this->outbox->recordOnce(
+                new OutboxEvent('payment.outcome_unknown', [
+                    'payment_id' => $paymentId,
+                    'billing_document_id' => $payment->billingDocumentId,
+                    'customer_id' => $payment->customerId,
+                    'amount_minor' => $payment->amount->amountMinor,
+                    'currency' => $payment->amount->currency->code,
+                    'gateway_reference' => $payment->gatewayReference,
+                ]),
+                'payment.outcome_unknown:'.$attemptId,
+            );
 
             return $payment;
         }
@@ -1506,15 +1773,39 @@ final class DatabasePayments implements Payments
         // intent is alive and another card would do.
         $failure = GatewayFailure::tryFrom($result->failureCode);
 
-        $this->outbox->record(new OutboxEvent('payment.failed', [
-            'payment_id' => $paymentId,
-            'billing_document_id' => $payment->billingDocumentId,
-            'customer_id' => $payment->customerId,
-            'payment_state' => $state->value,
-            'failure_code' => $result->failureCode,
-            'retryable' => $failure?->isRetryable() ?? false,
-            'needs_customer' => $failure?->needsCustomer() ?? false,
-        ]));
+        // Once per attempt and state, not once per call. A provider sends
+        // several events about one intent, and since M2.3 each of them reaches
+        // here — announced every time, dunning starts a step and mails the
+        // customer for every notification about the same refusal.
+        //
+        // The failure *code* is deliberately not in the key, but its
+        // consequences are. What varies between the create response and a
+        // later read of the same intent is how one refusal is worded
+        // (`insufficient_funds` in the error body, `card_declined` on
+        // `last_payment_error`), and wording is not a second fact.
+        //
+        // The customer can, though, confirm the same intent again with another
+        // card from the browser — no new attempt row, same state, a genuinely
+        // different refusal. What makes that worth announcing is not the new
+        // word but the new consequence: whether dunning may retry, whether the
+        // customer has to act, whether the card comes off file. Those three go
+        // in the key, so a second refusal that changes nothing stays quiet and
+        // one that changes what happens next gets through.
+        $this->outbox->recordOnce(
+            new OutboxEvent('payment.failed', [
+                'payment_id' => $paymentId,
+                'billing_document_id' => $payment->billingDocumentId,
+                'customer_id' => $payment->customerId,
+                'payment_state' => $state->value,
+                'failure_code' => $result->failureCode,
+                'retryable' => $failure?->isRetryable() ?? false,
+                'needs_customer' => $failure?->needsCustomer() ?? false,
+            ]),
+            'payment.failed:'.$attemptId.':'.$state->value.':'
+                .($failure?->isRetryable() ?? false ? 'r' : '-')
+                .($failure?->needsCustomer() ?? false ? 'c' : '-')
+                .($failure?->mustDetach() ?? false ? 'd' : '-'),
+        );
 
         if ($failure?->mustDetach() ?? false) {
             // .claude/rules/payments.md: zero retries *and* the method off

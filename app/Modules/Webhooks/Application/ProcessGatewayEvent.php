@@ -1,0 +1,81 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Webhooks\Application;
+
+use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
+use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+/**
+ * One stored event, processed away from the request that received it.
+ *
+ * Carries an id and nothing else. A job that carried the payload would be a
+ * second copy of the provider's message, living in Redis, ageing — and the
+ * row it came from is the one thing that is allowed to be the record.
+ */
+final class ProcessGatewayEvent implements ShouldQueue
+{
+    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    /**
+     * Its own queue, worked ahead of the rest: money waits for nobody — a 3DS
+     * challenge the customer just finished, a refund the provider settled —
+     * and a slow report must not sit in front of it.
+     */
+    public const QUEUE = 'gateway-events';
+
+    /**
+     * Attempts here are the queue's, not the row's. Past them the event is a
+     * dead letter with its raw body intact — replayable once the reason it
+     * failed is fixed.
+     */
+    public int $tries = 5;
+
+    public function __construct(public readonly string $gatewayEventId)
+    {
+        $this->onQueue(self::QUEUE);
+    }
+
+    public function handle(GatewayEventProcessor $processor): void
+    {
+        $processor->process($this->gatewayEventId);
+    }
+
+    /**
+     * Growing waits, because the commonest reason to be here is a race: the
+     * notification arrived before our own transaction committed. Retrying
+     * immediately five times loses to it five times.
+     *
+     * @return list<int>
+     */
+    public function backoff(): array
+    {
+        return [5, 30, 120, 600];
+    }
+
+    /**
+     * The dead letter (specifikáció 12.5).
+     *
+     * The raw body is still in `gateway_events` and is still exactly what the
+     * provider sent, so the event is replayable once whatever broke is fixed.
+     * What this records is why it could not be done now — which is the part
+     * that would otherwise be lost with the worker process.
+     */
+    public function failed(Throwable $e): void
+    {
+        app(GatewayEvents::class)->markFailed($this->gatewayEventId, $e->getMessage());
+
+        Log::error('A gateway event could not be processed.', [
+            'gateway_event_id' => $this->gatewayEventId,
+            'reason' => $e->getMessage(),
+        ]);
+    }
+}

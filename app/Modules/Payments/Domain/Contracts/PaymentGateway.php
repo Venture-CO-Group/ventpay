@@ -69,6 +69,24 @@ interface PaymentGateway
      */
     public function findRefund(string $paymentReference, string $ourReference, Money $expected): ?RefundResult;
 
+    /**
+     * Asks the provider what the intent's state is right now.
+     *
+     * The fourth prohibition in one method: a webhook says a payment
+     * succeeded, and this is how we find out whether it did. The answer here
+     * is the truth, the notification was only the reason to ask.
+     *
+     * `$expected` is what our own row says the payment is for, and it is held
+     * to it here for the same reason findRefund() holds a refund: the adapter
+     * is the only layer that sees the question and the answer together, and a
+     * read that skips the check is the weaker proof of the two.
+     *
+     * Null means the question could not be answered — the provider refused,
+     * or has no such intent. Never a guessed state: a payment reported as
+     * failed because a read timed out is a double charge waiting for dunning.
+     */
+    public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult;
+
     public function detachPaymentMethod(string $token): void;
 
     /**
