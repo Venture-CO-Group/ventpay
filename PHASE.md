@@ -181,25 +181,12 @@ előző kör javítása EGY lépéssel korábban állt meg:
 Mellé: a válasz devizája és napja is ellenőrzött, nem csak a forrás neve (egy
 rossz deviza alatt bejegyzett árfolyam közvetlenül számlaösszeg); a teljesen
 jegyzés nélküli nap figyelmeztetést ír, mert hétvégén ez az igazság, de egy
-megváltozott dátumformátum a forrás oldalán pontosan így néz ki (az ötödik kör
-ezt MUNKANAPRA szűkítette: hétvégén az MNB semmit nem jegyez, és évi száznégy
-hamis riadóban tűnne el az az egy, ami számít); az `FxQuote`
+megváltozott dátumformátum a forrás oldalán pontosan így néz ki — MUNKANAPON,
+mert hétvégén az MNB amúgy sem jegyez semmit, és évi száznégy hamis riadóban
+tűnne el az az egy, ami számít (ezt a szűkítést az ötödik kör hozta); az `FxQuote`
 elavultság-mezője kivezetve, mert senki nem olvasta.
 
-### A negyedik review-kör után — 2 komoly
-
-- [x] **változóárnyékolás a válasz-őr ciklusában.** A destrukturálás elvette a
-      devizaszámláló nevét (`$asked`), tehát az első sikeres jegyzés után a
-      számláló egy dátumsztringet tartott, és devizánként egy `E_DEPRECATED`-et
-      írt minden napi futásban. A figyelmeztető ág ma is helyes marad, de a
-      vezérlés véletlenéből, nem tervből
-- [x] **a 23505-ös ág megint halott volt, megint hamis kommenttel.** Az előző
-      kör kivezette a `UniqueConstraintViolationException` elkapását — és a
-      helyére tett SQLSTATE-ág ugyanazt a nemlétező védelmet írta le. A táblán
-      a közzétett érték kikerülésével nincs mivel ütközni. Most nincs ilyen ág,
-      és a helyén az áll, hogy MIÉRT nincs
-
-### Az ötödik review-kör után — 1 BLOKKOLÓ
+### A negyedik review-kör után — 1 BLOKKOLÓ, 2 komoly
 
 - [x] **`timestampTz('fetched_at')` = `timestamptz(0)`.** A Laravel
       alapértelmezett timestamp-precizitása NULLA, a Postgres pedig a
@@ -215,20 +202,44 @@ elavultság-mezője kivezetve, mert senki nem olvasta.
       precizitás nélkül is átment volna. Most `.100000` / `.400000`, ami
       kerekítve egybeesik, és a készlet magát a séma-precizitást is állítja
       (`datetime_precision = 6`), nem csak a viselkedést
+- [x] **változóárnyékolás a válasz-őr ciklusában.** A destrukturálás elvette a
+      devizaszámláló nevét (`$asked`), tehát az első sikeres jegyzés után a
+      számláló egy dátumsztringet tartott, és devizánként egy `E_DEPRECATED`-et
+      írt minden napi futásban. A figyelmeztető ág ma is helyes marad, de a
+      vezérlés véletlenéből, nem tervből
+- [x] **a 23505-ös ág megint halott volt, megint hamis kommenttel.** Az előző
+      kör kivezette a `UniqueConstraintViolationException` elkapását — és a
+      helyére tett SQLSTATE-ág ugyanazt a nemlétező védelmet írta le. A táblán
+      a közzétett érték kikerülésével nincs mivel ütközni. Most nincs ilyen ág,
+      és a helyén az áll, hogy MIÉRT nincs
 
-Mellé: az `FxProvider` szerződése mostantól mindhárom kivételt kimondja, nem
-csak az egyiket — a különbség üzemeltetési súlyú (átlép / devizánként tűr / a
-nap egészét elhagyja), és egy jövőbeli adapter írója ezt máshonnan nem tudná
-meg; az ütemezés zónáját teszt köti a parancs `PUBLISHER_TIMEZONE`
-konstansához, mert a kettő két külön fájlban külön-külön is értelmesnek
-látszik, együtt viszont az a szabály, hogy a lekérés a közzététel UTÁN essen.
+### Az ötödik review-kör után — nincs blokkoló, 4 SHOULD (mind dokumentáció)
+
+Mind a négy azt a hibát ismételte, amit ez a packet minden körben termelt: a
+komment, ami nem azt írja le, amit a kód csinál.
+
+- [x] a `PHASE.md` a hétvégi figyelmeztetésről az ellenkezőjét állította a
+      kódnak; a `routes/console.php` „a bérlő zónájá"-ra hivatkozott, holott a
+      publikálóé — és az ütemezés zónáját semmi nem őrizte. Most teszt köti a
+      parancs `PUBLISHER_TIMEZONE` konstansához: a kettő két külön fájlban
+      külön-külön is értelmesnek látszik, együtt viszont az a szabály, hogy a
+      lekérés a közzététel UTÁN essen
+- [x] az `FxProvider` szerződése háromból egy kivételt mondott ki. A különbség
+      üzemeltetési súlyú (átlép / devizánként tűr / a nap egészét elhagyja), és
+      egy jövőbeli adapter írója ezt máshonnan nem tudná meg
+- [x] ez a tracker a harmadik körnél megállt — a negyedik kör blokkolója és két
+      komolyja nyomtalan volt benne, beleértve azt, hogy a `timestampTz`
+      második paramétere a packet legdrágább karaktere
 
 ### Amit ez az öt kör tanított
 
 Egy hiba osztály ötször jött vissza, mindig egy ajtóval arrébb: **a komment,
-ami a lecserélt implementációt írja le.** Nem egyszer — a második, harmadik,
-negyedik és ötödik kör legélesebb találata mind ez volt, és kétszer olyan
-kommentről, amit az ELŐZŐ kör commit üzenete javítottnak mondott. A második
+ami a lecserélt implementációt írja le.** A harmadik, a negyedik és az ötödik
+kör legélesebb találata mind ez volt, kétszer olyan kommentről, amit az ELŐZŐ
+kör commit üzenete javítottnak mondott. (A második köré nem: ott a visszavont
+helyesbítés, a 23514-es leképzés és a semmit nem állító property-ág állt, mind
+viselkedési hiba. Az első változat ezt a kört is ide sorolta — az az állítás
+ugyanaz a hiba volt, amiről a bekezdés szól.) A második
 visszatérő alak ehhez tartozik: **a teszt, ami jó okból látszik zöldnek.**
 Három ilyen volt (a `fetched_at`-rendezés, ami kétszer háromból szerencsével
 ment át; a nulla árfolyam, amihez a kód el sem jutott; a mikroszekundum, amit
