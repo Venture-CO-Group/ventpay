@@ -274,8 +274,12 @@ it('a MIKROSZEKUNDUM is számít: egy másodpercen belül is a későbbi lekér�
     // kötve két töredék másodperccel eltérő lekérés a DB-ben azonos idő lenne,
     // és a `sequence` döntene — ami itt épp a rosszat választaná, mert a
     // KÉSŐBBI lekérés íródik be ELŐBB.
+    // Ugyanaz a másodperc MÁSODPERCRE KEREKÍTVE is: .100000 és .400000 egyaránt
+    // 11:15:00. Az eredeti .900000 felfelé kerekedett a következő másodpercre,
+    // tehát a teszt akkor is átment volna, ha az oszlop nem tárol
+    // mikroszekundumot — vagyis nem azt mérte, amit a neve állít.
     $early = Carbon::parse('2026-03-16T11:15:00.100000Z');
-    $late = Carbon::parse('2026-03-16T11:15:00.900000Z');
+    $late = Carbon::parse('2026-03-16T11:15:00.400000Z');
 
     $quotes = new ArrayObject([]);
 
@@ -490,4 +494,43 @@ it('az infrastruktúra hibáját NEM könyveli el olvashatatlan jegyzésként', 
     } finally {
         $owner->statement("grant insert on fx_rates to {$role}");
     }
+});
+
+it('a lekérés pillanata MIKROSZEKUNDUMMAL tárolódik, nem másodpercre kerekítve', function () {
+    // A Laravel alapértelmezett timestamp-precizitása NULLA, és a Postgres a
+    // `timestamptz(0)`-ba íráskor a legközelebbi másodpercre KEREKÍT. Ezen az
+    // egy oszlopon múlik, melyik jegyzés áll egy napra; a séma és a kód
+    // egymástól külön fájlban él, tehát ezt ki kell mondani.
+    /** @var object{datetime_precision: int|string}|null $column */
+    $column = DB::selectOne(
+        "select datetime_precision from information_schema.columns
+         where table_name = 'fx_rates' and column_name = 'fetched_at'"
+    );
+
+    expect((int) $column?->datetime_precision)->toBe(6);
+
+    // És a tárolt érték is megőrzi.
+    DB::table('fx_rates')->insert([
+        'id' => (string) Str::uuid(), 'currency' => 'EUR', 'unit' => 1, 'rate' => '402.37',
+        'quote_date' => '2026-03-16', 'source' => 'mnb',
+        'fetched_at' => '2026-03-16 11:15:00.123456+00',
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    expect((string) DB::table('fx_rates')->value('fetched_at'))->toContain('.123456');
+});
+
+it('a hétvégi üres nap NEM ír figyelmeztetést', function () {
+    // Az MNB szombaton-vasárnap semmit nem jegyez. Benne hagyva ez évi
+    // száznégy hamis riadó lenne, és pont abban tűnne el az az egy, ami
+    // számít — egy megváltozott dátumformátum a forrás oldalán.
+    Log::spy();
+
+    // A válasz a péntek jegyzéseit hozza; szombatra egyik deviza sincs benne.
+    Http::fake(['mnb.example/*' => Http::response(mnb_day())]);
+
+    // 2026-03-21 szombat.
+    expect(app(FxRates::class)->load('2026-03-21'))->toBe(0);
+
+    Log::shouldNotHaveReceived('warning');
 });

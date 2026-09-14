@@ -14,6 +14,7 @@ use App\Modules\Platform\Domain\Contracts\Currencies;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
@@ -23,11 +24,16 @@ use LogicException;
 /**
  * The stored quotations (specifikáció 7.3).
  *
- * Nothing here converts and nothing here estimates: it fetches, it writes once
- * per day, currency and published value, and it answers which quotation
- * applies. The separation is deliberate — a converter that could fetch would
- * fetch on the request path the first time a rate was missing, and a customer
- * would wait on a central bank for a figure that should already be on disk.
+ * Nothing here converts and nothing here estimates: it fetches, it records what
+ * changed, and it answers which quotation applies. The separation is deliberate
+ * — a converter that could fetch would fetch on the request path the first time
+ * a rate was missing, and a customer would wait on a central bank for a figure
+ * that should already be on disk.
+ *
+ * A day and a currency may hold several rows. Loading the same figure twice
+ * writes nothing, but a publisher that corrects a day — or withdraws the
+ * correction — writes a further observation, and the one that stands is the one
+ * whose *reading* is newest, not the one whose row arrived last.
  *
  * Both ends of this class are keyed to the configured source, and that is the
  * load-bearing part. A row written under a different adapter — or under the
@@ -120,11 +126,11 @@ final readonly class DatabaseFxRates implements FxRates
                 'source' => [$source, $quote->source],
                 'currency' => [$currency->code, $quote->currency],
                 'quotation day' => [$quoteDate, $quote->quoteDate],
-            ] as $field => [$asked, $answered]) {
-                if ($asked !== $answered) {
+            ] as $field => [$expected, $answered]) {
+                if ($expected !== $answered) {
                     throw new LogicException(
                         "Asked the '{$source}' source for {$currency->code} on {$quoteDate} and the "
-                        ."{$field} came back as '{$answered}' rather than '{$asked}'."
+                        ."{$field} came back as '{$answered}' rather than '{$expected}'."
                     );
                 }
             }
@@ -166,12 +172,12 @@ final readonly class DatabaseFxRates implements FxRates
             } catch (QueryException $e) {
                 $state = (string) $e->getCode();
 
-                if ($state === '23505') {
-                    // Two loads racing on the same row. Both would write the
-                    // same thing, so losing is the same as winning.
-                    continue;
-                }
-
+                // No 23505 branch, deliberately. The only unique constraints on
+                // this table are a random UUID and the sequence, so two
+                // concurrent loads do not collide — they both insert, and the
+                // ordering decides. A branch here would describe a protection
+                // that does not exist, and the last three rounds of review all
+                // turned up a comment doing exactly that.
                 if (! str_starts_with($state, '23') && $state !== '22001') {
                     // Classes 23 and 22001 are the schema refusing *this
                     // quotation* — a CHECK, most likely, because the adapter's
@@ -205,13 +211,16 @@ final readonly class DatabaseFxRates implements FxRates
             throw FxSourceUnreadable::forCurrencies($unreadable, $quoteDate);
         }
 
-        if ($asked > 0 && $unknown === $asked) {
-            // Every currency came back unquoted. On a weekend or a holiday that
-            // is the truth and nothing is wrong — but it is also what a changed
-            // date format on the source's side looks like, and that version
-            // ends in every conversion refusing three days later with nothing
-            // in any log to explain it. Said out loud here, it is one line
-            // somebody can read on the day it starts.
+        if ($asked > 0 && $unknown === $asked && ! Carbon::parse($quoteDate)->isWeekend()) {
+            // Every currency came back unquoted. On a holiday that is the
+            // truth and nothing is wrong — but it is also what a changed date
+            // format on the source's side looks like, and that version ends in
+            // every conversion refusing three days later with nothing in any
+            // log to explain it.
+            //
+            // Weekends are excluded because they are not news: left in, this
+            // line would fire a hundred and four times a year, and the one
+            // firing that means something would be invisible among them.
             Log::warning('The exchange rate source quoted nothing at all.', [
                 'quote_date' => $quoteDate,
                 'currencies_asked' => $asked,

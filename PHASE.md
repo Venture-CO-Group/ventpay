@@ -171,11 +171,12 @@ előző kör javítása EGY lépéssel korábban állt meg:
       volna, hogy a JEGYZÉSEKET nem lehetett olvasni, felsorolva minden devizát
       — miközben az MNB hibátlanul válaszolt. Most a 23-as osztály és a 22001
       esik a devizánkénti ágra, SQLSTATE-tel logolva; minden más tovább dobódik
-- [x] **a halott ág és a hamis komment kivezetve.** A `UniqueConstraintViolationException`
-      elkapása olyan védelmet állított, ami a kulcs megszűnésével elveszett — a
-      komment azt üzente, hogy a párhuzamos betöltést az adatbázis kezeli. Nem
-      kezeli. A parancs docblockja ugyanezt állította („idempotent by the
-      table's own key")
+- [x] **a halott ág és a hamis komment kivezetve** — illetve csak átíródott, és
+      a negyedik kör ezt megint elkapta: a `UniqueConstraintViolationException`
+      helyére került `23505` ág ugyanazt a nemlétező védelmet írta le. Most
+      nincs ilyen ág, és a helyén az áll, hogy MIÉRT nincs. A parancs
+      docblockja is javítva („idempotent by the table's own key" — olyan kulcs
+      nincs)
 
 Mellé: a válasz devizája és napja is ellenőrzött, nem csak a forrás neve (egy
 rossz deviza alatt bejegyzett árfolyam közvetlenül számlaösszeg); a teljesen

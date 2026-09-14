@@ -30,7 +30,9 @@ use Illuminate\Support\Facades\Schema;
  * A day and a currency may carry several rows: the table is append-only, there
  * is no UPDATE grant, and a publisher correcting a day publishes a new
  * observation rather than editing the old one. Which one stands is decided by
- * the `sequence` counter — see the column for why not by `fetched_at`.
+ * `fetched_at` — the moment the source was *asked*, set by the adapter before
+ * the call — with the `sequence` counter underneath it as a tie-break. See both
+ * columns for why that order and not the reverse.
  *
  * `unit` is on the row because the source quotes some currencies per hundred:
  * JPY is quoted as forint per 100 yen. Assuming one is the mistake that makes
@@ -64,28 +66,31 @@ return new class extends Migration
             $table->string('rate', 24);
             $table->date('quote_date');
             $table->string('source', 32);
-            $table->timestampTz('fetched_at');
+            // Six digits, explicitly. Laravel's default timestamp precision is
+            // *zero*, and Postgres ROUNDS to the second on the way into a
+            // timestamptz(0) — so two readings a fraction apart would land on
+            // the same instant and the order between them would fall through to
+            // the counter below, which answers a different question (which row
+            // arrived, not which reading is newer). This column is the one that
+            // decides which quotation of a day stands; it needs the precision
+            // the value actually carries.
+            $table->timestampTz('fetched_at', 6);
             $table->timestampsTz();
 
         });
 
-        // Which observation is the latest, decided by a counter rather than by
-        // a clock.
+        // The tie-break underneath `fetched_at`, and only that.
         //
-        // This table is append-only and a publisher may correct a day it has
-        // already published — so a day and a currency can carry several rows,
-        // and something has to say which one stands. `fetched_at` looked like
-        // that something and is not: the connection's date format drops the
-        // microseconds, so two observations in the same second tie, and the tie
-        // would then be broken by a random UUID. A correction and the figure it
-        // corrects would be chosen between by chance.
+        // A counter cannot decide which observation is the newest, because it
+        // is handed out when the row is INSERTED, not when the source was
+        // asked: two loads can overlap — a manual backfill beside the scheduled
+        // run — and the one that asked earlier can write later. Ordered by the
+        // counter alone, the stale reading would then stand over the
+        // correction, permanently, on a table with no UPDATE grant.
         //
-        // The counter also makes a *withdrawn* correction work. Published A,
-        // corrected to B, then back to A: keyed on the published value, that
-        // third observation would collide with the first row and be swallowed
-        // as "already loaded", leaving the withdrawn B standing for ever —
-        // exactly the silent-wrong-rate failure this table exists to prevent.
-        // With a counter, re-publishing A is a new observation that wins.
+        // What it is good for is making the order *total*. Two readings that
+        // genuinely share a microsecond, or a load run against a frozen clock,
+        // would otherwise be separated by a random UUID.
         DB::statement('create sequence fx_rates_sequence_seq as bigint');
         DB::statement(
             "alter table fx_rates add column sequence bigint not null
@@ -93,11 +98,12 @@ return new class extends Migration
         );
         DB::statement('alter sequence fx_rates_sequence_seq owned by fx_rates.sequence');
         DB::statement('alter table fx_rates add constraint fx_rates_sequence_unique unique (sequence)');
-        // The read path in one index: currency and source filtered, then
-        // ordered by day and observation. After the column, which the blueprint
-        // above cannot carry — it is added by a raw statement.
+        // The read path in one index, in the order applicableOn() asks for it.
+        // Created here rather than in the blueprint above because the last
+        // column is added by a raw statement.
         DB::statement(
-            'create index fx_rates_read_path_index on fx_rates (currency, source, quote_date desc, sequence desc)'
+            'create index fx_rates_read_path_index on fx_rates
+             (currency, source, quote_date desc, fetched_at desc, sequence desc)'
         );
 
         DB::statement('alter table fx_rates add constraint fx_rates_unit_positive check (unit > 0)');
