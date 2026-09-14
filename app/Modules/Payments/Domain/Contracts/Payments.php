@@ -133,6 +133,16 @@ interface Payments
          * one correct dispute.
          */
         ?Carbon $openedAt = null,
+        /**
+         * When the provider resolved it, if it arrived already decided.
+         *
+         * Separate from `$openedAt` because they are separate facts on the
+         * provider's side too — the dispute's `created` for one, a second
+         * balance transaction for the other. Absent, the row simply has no
+         * resolution date, which is an obviously incomplete row; taken from
+         * the opening it would be a confident wrong one.
+         */
+        ?Carbon $resolvedAt = null,
     ): DisputeRef;
 
     /**

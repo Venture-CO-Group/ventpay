@@ -106,6 +106,11 @@ final class NullGateway implements PaymentGateway
         return null;
     }
 
+    public function assertUsable(): void
+    {
+        // No provider, no account to be written down, nothing to refuse.
+    }
+
     public function balanceTransactions(
         Carbon $from,
         Carbon $until,

@@ -83,7 +83,20 @@ final readonly class DatabaseReconciliation implements Reconciliation
             // difference between a window nobody reconciled and a window that
             // came back clean — and close() would grant the month on the
             // strength of the second reading of the first.
-            $this->recordFailure($provider, $from, $until, $currency, $e->getMessage());
+            try {
+                $this->recordFailure($provider, $from, $until, $currency, $e->getMessage());
+            } catch (Throwable $recording) {
+                // The month closed while the provider was not answering. The
+                // outage is what the caller has to hear about; a "the month is
+                // closed" error thrown from the recording would replace it
+                // with the wrong story, in exactly the race the check exists
+                // for.
+                Log::error('A failed reconciliation run could not be recorded.', [
+                    'window' => $from->toIso8601String().'/'.$until->toIso8601String(),
+                    'currency' => $currency->code,
+                    'reason' => $recording->getMessage(),
+                ]);
+            }
 
             throw $e;
         }
@@ -113,7 +126,11 @@ final readonly class DatabaseReconciliation implements Reconciliation
             // over the same window, so a log line per tenant is two hundred
             // identical entries a night — which is how a job's most alarming
             // signal teaches everybody to ignore it. The command says it once.
-            diagnostics: new ReconciliationDiagnostics($foreign, $unattributed),
+            diagnostics: new ReconciliationDiagnostics(
+                $foreign,
+                $unattributed,
+                $this->providerLedger->unreadableIn($from, $until),
+            ),
         );
     }
 
@@ -146,12 +163,18 @@ final readonly class DatabaseReconciliation implements Reconciliation
         // Not covered by a test, and deliberately: batched and unbatched give
         // the same answers, so a test could only assert the query count back
         // to this line rather than anything the reconciliation does.
-        $owners = $this->owners->findMany($provider, array_values(array_filter(array_map(
-            fn (BalanceTransaction $transaction): ?string => $transaction->type->expectsOurRecord()
-                ? $transaction->sourceReference
-                : null,
-            $transactions,
-        ))));
+        $owners = $this->owners->findMany($provider, array_values(array_filter(
+            array_map(
+                fn (BalanceTransaction $transaction): ?string => $transaction->type->expectsOurRecord()
+                    ? $transaction->sourceReference
+                    : null,
+                $transactions,
+            ),
+            // Explicit, so the filter says what it means: without a callback
+            // it would also drop an empty-string reference, which is a
+            // different thing from an absent one.
+            fn (?string $reference): bool => $reference !== null,
+        )));
 
         foreach ($transactions as $transaction) {
             if (! $transaction->type->expectsOurRecord()) {

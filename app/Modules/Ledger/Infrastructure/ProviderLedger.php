@@ -7,6 +7,7 @@ namespace App\Modules\Ledger\Infrastructure;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Gateway\BalanceTransaction;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Config;
 
 /**
  * The provider's ledger for a window, fetched once.
@@ -31,8 +32,21 @@ final class ProviderLedger
     /** @var array<string, list<BalanceTransaction>> */
     private array $windows = [];
 
+    /** @var array<string, list<string>> */
+    private array $unreadableRows = [];
+
     /** A page count no honest window reaches, and a runaway loop does. */
     private const MAX_PAGES = 1_000;
+
+    /**
+     * And a movement count, because the page ceiling is not a memory ceiling.
+     *
+     * A hundred thousand transactions, each with three Money objects and a
+     * Carbon, is a couple of hundred megabytes against a CLI default of a
+     * hundred and twenty-eight. Failing with a sentence beats failing with an
+     * out-of-memory on the monthly re-run.
+     */
+    private const MAX_TRANSACTIONS = 50_000;
 
     public function __construct(private readonly PaymentGateway $gateway) {}
 
@@ -41,17 +55,59 @@ final class ProviderLedger
      */
     public function between(Carbon $from, Carbon $until): array
     {
-        $key = $from->toIso8601String().'/'.$until->toIso8601String();
+        // Before the memo, every time. What is saved by reusing the fetch is
+        // the network call; the check that this tenant has a provider account
+        // written down is not part of the saving. Behind the memo, the second
+        // tenant onwards would never reach it — and a tenant that never
+        // configured the provider, or configured a live account against a test
+        // key, would reconcile cleanly and close its months.
+        $this->gateway->assertUsable();
 
-        return $this->windows[$key] ??= $this->fetch($from, $until);
+        $key = $this->key($from, $until);
+
+        if (! isset($this->windows[$key])) {
+            [$this->windows[$key], $this->unreadableRows[$key]] = $this->fetch($from, $until);
+        }
+
+        return $this->windows[$key];
     }
 
     /**
-     * @return list<BalanceTransaction>
+     * Rows in this window the adapter could not read, by the provider's own id.
+     *
+     * Reported rather than thrown: the ledger is the whole platform's, so one
+     * row in a shape the adapter has not been taught would otherwise stop
+     * every tenant's reconciliation until somebody shipped a fix — and no
+     * month would close in the meantime.
+     *
+     * @return list<string>
+     */
+    public function unreadableIn(Carbon $from, Carbon $until): array
+    {
+        return $this->unreadableRows[$this->key($from, $until)] ?? [];
+    }
+
+    private function key(Carbon $from, Carbon $until): string
+    {
+        return $this->provider().'|'.$from->toIso8601String().'/'.$until->toIso8601String();
+    }
+
+    /**
+     * In the key because the memo outlives no more than one command, but the
+     * key should still say what it is keyed on.
+     */
+    private function provider(): string
+    {
+        return (string) Config::get('ventpay.payments.driver');
+    }
+
+    /**
+     * @return array{0: list<BalanceTransaction>, 1: list<string>}
      */
     private function fetch(Carbon $from, Carbon $until): array
     {
         $transactions = [];
+        $unreadable = [];
         $cursor = null;
         $pages = 0;
 
@@ -70,7 +126,18 @@ final class ProviderLedger
                 $transactions[] = $transaction;
             }
 
+            foreach ($page->unreadable as $reference) {
+                $unreadable[] = $reference;
+            }
+
             $cursor = $page->nextCursor;
+
+            if (count($transactions) > self::MAX_TRANSACTIONS) {
+                throw new \RuntimeException(sprintf(
+                    'The window holds more than %d provider movements; reconcile it in shorter windows.',
+                    self::MAX_TRANSACTIONS,
+                ));
+            }
 
             if (++$pages > self::MAX_PAGES) {
                 // A provider that never stops paging would otherwise hold this
@@ -82,6 +149,6 @@ final class ProviderLedger
             }
         } while ($cursor !== null);
 
-        return $transactions;
+        return [$transactions, $unreadable];
     }
 }

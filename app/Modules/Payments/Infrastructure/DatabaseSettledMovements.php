@@ -147,16 +147,19 @@ final readonly class DatabaseSettledMovements implements SettledMovements
             $this->table('disputes')
                 ->where('state', DisputeState::Won->value)
                 ->where('currency', $currency->code)
-                ->whereNotNull('resolved_at')
-                ->where('resolved_at', '>=', $from)
-                ->where('resolved_at', '<', $until)
+                // The provider's moment, not ours. A won dispute we were never
+                // told the date of is not a movement yet — better an obviously
+                // incomplete row than a confident wrong one in the wrong month.
+                ->whereNotNull('provider_resolved_at')
+                ->where('provider_resolved_at', '>=', $from)
+                ->where('provider_resolved_at', '<', $until)
                 ->get() as $row
         ) {
             $movements[] = new SettledMovement(
                 gatewayReference: (string) $row->gateway_reference,
                 type: BalanceTransactionType::DisputeReversal,
                 amount: Money::of((int) $row->amount_minor, $currency),
-                occurredAt: Carbon::parse((string) $row->resolved_at),
+                occurredAt: Carbon::parse((string) $row->provider_resolved_at),
             );
         }
 

@@ -21,8 +21,13 @@ final readonly class ReconciliationDiagnostics
     /**
      * @param  list<string>  $unattributed  provider references no tenant claims
      */
+    /**
+     * @param  list<string>  $unattributed  provider references no tenant claims
+     * @param  list<string>  $unreadable  provider movements the adapter could not read
+     */
     public function __construct(
         public int $foreignCount = 0,
         public array $unattributed = [],
+        public array $unreadable = [],
     ) {}
 }

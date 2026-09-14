@@ -48,6 +48,8 @@ final class VentpayReconcileCommand extends Command
         $failed = 0;
         /** @var array<string, true> $unattributed */
         $unattributed = [];
+        /** @var array<string, true> $unreadable */
+        $unreadable = [];
 
         foreach ($tenants->all() as $tenant) {
             if (is_string($only) && $only !== '' && $tenant->id !== $only) {
@@ -84,6 +86,10 @@ final class VentpayReconcileCommand extends Command
                     $unattributed[$reference] = true;
                 }
 
+                foreach ($outcome->diagnostics->unreadable as $reference) {
+                    $unreadable[$reference] = true;
+                }
+
                 if ($outcome->result->findings === []) {
                     continue;
                 }
@@ -110,6 +116,17 @@ final class VentpayReconcileCommand extends Command
             Log::error('The provider reported movements no tenant claims.', [
                 'window' => $from->toIso8601String().'/'.$until->toIso8601String(),
                 'references' => array_keys($unattributed),
+            ]);
+        }
+
+        if ($unreadable !== []) {
+            // A movement the adapter could not parse. Not fatal — one row in a
+            // new shape must not stop every tenant's reconciliation — but the
+            // operator sees exactly which row, and the provider's answer for
+            // it is unaccounted for until somebody teaches the adapter.
+            Log::error('The provider reported movements this adapter could not read.', [
+                'window' => $from->toIso8601String().'/'.$until->toIso8601String(),
+                'references' => array_keys($unreadable),
             ]);
         }
 

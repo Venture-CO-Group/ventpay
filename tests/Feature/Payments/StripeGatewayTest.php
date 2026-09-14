@@ -880,7 +880,7 @@ it('az olvashatatlan lekérdezésből nem lesz bizonyíték', function () {
 
 it('a visszakérdezés GET-tel megy, és a kapott állapotot adja vissza', function () {
     Http::fake([
-        'api.stripe.com/v1/payment_intents/pi_kerdes' => Http::response(
+        'api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
             ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_requires_action')
         ),
     ]);
@@ -888,7 +888,7 @@ it('a visszakérdezés GET-tel megy, és a kapott állapotot adja vissza', funct
     $result = $this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf));
 
     Http::assertSent(fn (Request $request): bool => $request->method() === 'GET'
-        && $request->url() === 'https://api.stripe.com/v1/payment_intents/pi_kerdes');
+        && str_starts_with($request->url(), 'https://api.stripe.com/v1/payment_intents/pi_kerdes'));
 
     expect($result?->status)->toBe(PaymentIntentStatus::RequiresAction)
         ->and($result?->amount->amountMinor)->toBe(31_000);
@@ -896,7 +896,7 @@ it('a visszakérdezés GET-tel megy, és a kapott állapotot adja vissza', funct
 
 it('a visszakérdezés a legutóbbi hibakódot is leképezve hozza', function () {
     Http::fake([
-        'api.stripe.com/v1/payment_intents/pi_kerdes' => Http::response([
+        'api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response([
             'id' => 'pi_kerdes',
             'object' => 'payment_intent',
             'amount' => 3_100_000,
@@ -915,7 +915,7 @@ it('a visszakérdezés a legutóbbi hibakódot is leképezve hozza', function ()
 
 it('ha nem tudunk kérdezni, a visszakérdezés nem talál ki állapotot', function () {
     Http::fake([
-        'api.stripe.com/v1/payment_intents/pi_kerdes' => Http::response(stripe_fixture('rate_limited'), 429),
+        'api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(stripe_fixture('rate_limited'), 429),
     ]);
 
     // Null, nem „failed". Egy sikertelen olvasásból kitalált bukás szabadon
@@ -925,7 +925,7 @@ it('ha nem tudunk kérdezni, a visszakérdezés nem talál ki állapotot', funct
 
 it('a nem leképezhető státuszra sem talál ki semmit', function () {
     Http::fake([
-        'api.stripe.com/v1/payment_intents/pi_kerdes' => Http::response([
+        'api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response([
             'id' => 'pi_kerdes',
             'object' => 'payment_intent',
             'amount' => 3_100_000,
@@ -939,7 +939,7 @@ it('a nem leképezhető státuszra sem talál ki semmit', function () {
 
 it('MÁS objektumról szóló válasz ellentmondás, nem eredmény', function () {
     Http::fake([
-        'api.stripe.com/v1/payment_intents/pi_kerdes' => Http::response(
+        'api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
             ['id' => 'pi_egy_masik'] + stripe_fixture('payment_intent_succeeded')
         ),
     ]);
@@ -952,7 +952,7 @@ it('MÁS objektumról szóló válasz ellentmondás, nem eredmény', function ()
 
 it('a visszakérdezés is a kért összeghez tartja a választ', function () {
     Http::fake([
-        'api.stripe.com/v1/payment_intents/pi_kerdes' => Http::response([
+        'api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response([
             'id' => 'pi_kerdes',
             'object' => 'payment_intent',
             'amount' => 9_900_000,
@@ -1080,17 +1080,30 @@ it('a devizás terhelésnél a megjelenítési összeg is megvan', function () {
         ->and($transaction->presented?->currency->code)->toBe('HUF');
 });
 
-it('az olvashatatlan sort elutasítja, nem olvassa nullának', function () {
+it('az olvashatatlan sort NEVESÍTI, nem olvassa nullának és nem is dobja el a futást', function () {
     // Némán nullává téve a teljes összeg hamis eltérésként jelenne meg, a
-    // hiányzó időbélyeg pedig 1970-be tenné a mozgást — rossz hónapba.
+    // hiányzó időbélyeg pedig 1970-be tenné a mozgást — rossz hónapba. Kivétellel
+    // viszont EGY ismeretlen alakú sor az EGÉSZ platform rekonciliációját
+    // megállítaná, minden bérlőét és minden devizáét, amíg valaki adapter-javítást
+    // nem szállít — és közben senki hónapja nem zárható.
     Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response([
         'object' => 'list',
         'has_more' => false,
-        'data' => [['id' => 'txn_1', 'object' => 'balance_transaction', 'type' => 'charge', 'currency' => 'huf']],
+        'data' => [
+            ['id' => 'txn_rossz', 'object' => 'balance_transaction', 'type' => 'charge', 'currency' => 'huf'],
+            ['id' => 'txn_jo', 'object' => 'balance_transaction', 'type' => 'charge', 'amount' => 3_100_000,
+                'fee' => 0, 'net' => 3_100_000, 'currency' => 'huf', 'created' => 1_772_409_600,
+                'source' => ['id' => 'ch_1', 'object' => 'charge', 'payment_intent' => 'pi_1']],
+        ],
     ])]);
 
-    expect(fn () => $this->gateway->balanceTransactions(now()->subDay(), now(), 'HUF'))
-        ->toThrow(InvalidArgumentException::class);
+    $page = $this->gateway->balanceTransactions(now()->subDay(), now(), 'HUF');
+
+    expect($page->unreadable)->toBe(['txn_rossz'])
+        // A többi sor feldolgozódik: egy ismeretlen alak nem veszi el a
+        // hónapot a többiektől.
+        ->and($page->transactions)->toHaveCount(1)
+        ->and($page->transactions[0]->sourceReference)->toBe('pi_1');
 });
 
 it('a lapozó kurzor a NYERS sorból jön, nem a feldolgozottból', function () {
@@ -1129,8 +1142,8 @@ it('az olvashatatlan megjelenítési összeget elutasítja, nem elszámolásinak
         ['id' => 'ch_1', 'object' => 'charge', 'payment_intent' => 'pi_1', 'currency' => 'eur', 'amount' => 'sok']
     ))]);
 
-    expect(fn () => $this->gateway->balanceTransactions(now()->subDay(), now(), 'HUF'))
-        ->toThrow(InvalidArgumentException::class);
+    expect($this->gateway->balanceTransactions(now()->subDay(), now(), 'HUF')->unreadable)
+        ->toBe(['txn_1']);
 });
 
 it('a megjelenítési összeg hiánya viszont nem hiba — az a hétköznapi eset', function () {
@@ -1142,7 +1155,31 @@ it('a megjelenítési összeg hiánya viszont nem hiba — az a hétköznapi ese
         ->toBeNull();
 });
 
-it('a fizetési szándék válasza viszi a szolgáltató időbélyegét', function () {
+it('a válasz a PÉNZMOZGÁS pillanatát viszi, nem az intent létrehozását', function () {
+    // A kettő a 3DS-kihívás két oldalán van, és akár két különböző hónapban.
+    Http::fake(['api.stripe.com/v1/payment_intents' => Http::response(
+        stripe_fixture('payment_intent_succeeded') + ['latest_charge' => [
+            'id' => 'ch_1',
+            'object' => 'charge',
+            'created' => 1_772_500_000,
+            'balance_transaction' => ['id' => 'txn_1', 'created' => 1_772_500_500],
+        ]]
+    )]);
+
+    $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-1',
+        paymentMethodToken: 'pm_probe',
+    ));
+
+    // A balance transaction: pontosan az a mező, amire a rekonciliáció ablakoz.
+    expect($result->settledAt?->getTimestamp())->toBe(1_772_500_500);
+});
+
+it('kibontott terhelés nélkül inkább semmit mond, mint az intent idejét', function () {
+    // Egy magabiztosan kimondott rossz pillanat rosszabb, mint egy hiányzó,
+    // amiről a hívó tudja, hogy visszaesett a saját órájára.
     Http::fake(['api.stripe.com/v1/payment_intents' => Http::response(stripe_fixture('payment_intent_succeeded'))]);
 
     $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
@@ -1152,5 +1189,5 @@ it('a fizetési szándék válasza viszi a szolgáltató időbélyegét', functi
         paymentMethodToken: 'pm_probe',
     ));
 
-    expect($result->settledAt?->getTimestamp())->toBe(1_772_409_600);
+    expect($result->settledAt)->toBeNull();
 });

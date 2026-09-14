@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Ledger\Domain\Contracts\Reconciliation;
 use App\Modules\Ledger\Domain\Reconciliation\MonthNotReconciled;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationItemType;
+use App\Modules\Ledger\Infrastructure\ProviderLedger;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionType;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
@@ -138,6 +139,12 @@ function fake_provider_ledger(array $rows, bool $hasMore = false): void
     $state['more'] = $hasMore;
     $state['fail'] = false;
 
+    // A memo egy PARANCS élettartamára szól: azon belül ugyanaz az ablak
+    // ugyanazt a választ adja. Egy teszt, ami menet közben másra cseréli a
+    // szolgáltató könyvét, egy KÖVETKEZŐ futást modellez — az pedig friss
+    // példánnyal indul.
+    app()->forgetInstance(ProviderLedger::class);
+
     owned_by_tenant(array_values(array_filter(array_map(
         fn (array $row): ?string => $row['source'],
         $rows,
@@ -174,6 +181,7 @@ function provider_unreachable(): void
 {
     ledger_state()['fail'] = true;
     app()->forgetInstance(Reconciliation::class);
+    app()->forgetInstance(ProviderLedger::class);
 }
 
 /**
@@ -1094,4 +1102,34 @@ it('a lefedettségi hiba megmondja, hiányzó vagy BUKOTT futás-e', function ()
     } catch (MonthNotReconciled $e) {
         expect($e->getMessage())->toContain('a run failed there');
     }
+});
+
+it('az olvashatatlan mozgás nevesítve van, és nem állítja meg a futást', function () {
+    // A könyv a platformé: egy ismeretlen alakú sor kivétellel MINDEN bérlő
+    // rekonciliációját megállítaná, és senki hónapja nem zárulna, amíg valaki
+    // adapter-javítást nem szállít. Egy megnevezett sor kisebb baj, mint egy
+    // hónap, ami nem zárható.
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response([
+        'object' => 'list',
+        'has_more' => false,
+        'data' => [
+            ['id' => 'txn_ismeretlen', 'object' => 'balance_transaction', 'type' => 'charge', 'currency' => 'huf'],
+            ['id' => 'txn_jo', 'object' => 'balance_transaction', 'type' => 'charge', 'amount' => 3_100_000,
+                'fee' => 0, 'net' => 3_100_000, 'currency' => 'huf', 'created' => 1_772_409_600,
+                'source' => ['id' => 'ch_1', 'object' => 'charge', 'payment_intent' => 'pi_1']],
+        ],
+    ])]);
+
+    owned_by_tenant(['pi_1']);
+    our_movements([['reference' => 'pi_1', 'type' => BalanceTransactionType::Charge, 'minor' => 31_000]]);
+
+    $outcome = reconciler()->run($this->from, $this->until, $this->huf);
+
+    expect($outcome->diagnostics->unreadable)->toBe(['txn_ismeretlen'])
+        // A többi sor összevetve: a futás lefutott, a hónap zárható marad.
+        ->and($outcome->result->findings)->toBe([]);
+
+    reconciler()->close(2026, 3, 'sso-anna');
+
+    expect(reconciler()->isClosed(2026, 3))->toBeTrue();
 });

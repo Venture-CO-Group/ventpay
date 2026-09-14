@@ -209,6 +209,51 @@ kulcson (1. kör), más devizában (2. kör), és most más **órán** ismerte e
       egy teszt csak a saját sorát állítaná vissza magának — ez kimondva áll
       ott, nem teszttel álcázva
 
+## M2.4 — biztonsági review negyedik kör (2026-09-17): 1 blokkoló, 4 komoly
+
+- [x] **R4-B1 — a `created`, amit olvastam, nem a pénzmozgás pillanata.** A
+      PaymentIntent `created`-je azt mondja meg, mikor NYITOTTUK a szándékot; a
+      rekonciliáció viszont a balance transaction `created`-jére ablakoz. Egy
+      3DS-fizetésnél a kettő a vevő kihívásának két oldalán van: 23:50-kor
+      nyitott, 00:10-kor befejezett intent egy helyes fizetésre márciusban
+      `unknown_transaction`, áprilisban `missing_event`. A `findPaymentIntent`
+      útján — épp azon az aszinkron úton, amiért a datálás készült — a rés
+      percektől napokig terjed. Mostantól `latest_charge.balance_transaction`
+      `created`-je, kibontva kérve; ha az nincs, a terhelésé; ha az sincs,
+      **semmi** — egy magabiztosan kimondott rossz pillanat rosszabb, mint egy
+      hiányzó, amiről a hívó tudja, hogy visszaesett a saját órájára
+- [x] **és a teszt NEGYEDSZER mérte a saját fixtúráját ebben a packetben**: a
+      fixtúra az intent `created`-jét a rendezés pillanatára állította, ami
+      csak a szinkron úton igaz — azon az egyetlen úton, ahol a javításra nem
+      volt szükség
+- [x] R4-K1 — **a memoizálás kikerülte a bérlőnkénti szolgáltatói-fiók
+      kaput.** A `StripeClient::get()` saját kommentje pont erről szól: „a
+      szabály megszűnik szabály lenni abban a pillanatban, amikor van egy
+      második kijárat az épületből" — a memo volt az. Egy bérlő, aki sosem
+      kötötte be a szolgáltatót, az első bérlő után simán rekonciliált és
+      zárhatta a hónapjait. A kapu most a memo ELŐTT fut, és a `ProviderLedger`
+      kötése kimondottan `scoped`, nem a konténer véletlenje
+- [x] R4-K2 — **egy olvashatatlan sor megállította volna az EGÉSZ platform
+      hónapzárását.** A kivétel önmagában helyes volt, de a másik javítás
+      megváltoztatta a hatókörét: a közös lekérésben keletkezve nem egy bérlő
+      futását dönti el, hanem mindenkiét — és mivel a memo csak sikerre ír,
+      minden bérlő újra végiglapoz és újra elhasal. A sort utasítjuk el, nem a
+      futást: a mozgás nevesítve megy a diagnosztikába, a többi összevetődik
+- [x] R4-K3 — a már eldöntötten érkező vita `resolved_at`-je nem a megnyitás
+      pillanata. Új `provider_resolved_at` oszlop: a `resolved_at` marad
+      „mikor írtuk le", a mozgás datálása a szolgáltató pillanatára megy, és
+      ennek hiányában a megnyert vita **nem mozgás** — egy nyilvánvalóan
+      hiányos sor jobb, mint két magabiztos hamis tétel két hónapban
+- [x] R4-K4 — az őr nem nézte az `app/Http`-t, pedig a saját docblockja egy
+      admin VÉGPONTOT nevez meg fenyegetésként. Szintetikus próbával mérve:
+      a bővített hatókörrel megszólal, a szűkítettel néma
+- [x] a megfontolandókból: a `recordFailure` kivétele nem nyeli el az eredetit
+      (a kimaradásról kell hallani, nem arról, hogy a hónap zárva) · a
+      szolgáltatói óra hiánya `Log::warning`-ot ad, mert egy VISSZATÉRŐ
+      fallback egy hónap rossz órán datált rendezéseit jelenti · a memónak
+      tételszám-plafonja is van, nem csak oldal- · az `array_filter` kimondja,
+      mit szűr
+
 ## Amit ez a packet NEM csinál
 
 - **a ledger 1100 összevetése ma `null`**, nem nulla. A leképzés az M4.1-é,

@@ -26,7 +26,16 @@ it('a diagnosztikát csak konzol-kód olvassa', function () {
         'Ledger/Infrastructure/DatabaseReconciliation.php',
     ];
 
-    foreach ((new Finder)->files()->in(base_path('app/Modules'))->name('*.php') as $file) {
+    // A `TenantDirectoryTest` három könyvtárát járjuk be. A saját
+    // docblockunk fenyegetésként egy admin VÉGPONTOT nevez meg, az pedig
+    // `app/Http` alá kerül — az őr eddig pont azt a helyet nem nézte, amiért
+    // megszületett.
+    $directories = array_values(array_filter(
+        [base_path('app/Modules'), base_path('app/Http'), base_path('app/Support')],
+        is_dir(...),
+    ));
+
+    foreach ((new Finder)->files()->in($directories)->name('*.php') as $file) {
         $path = $file->getRelativePathname();
 
         foreach ($allowed as $exception) {

@@ -223,8 +223,14 @@ it('a MEGNYERT vita visszahozza a pénzt — saját mozgásként, a saját napj�
     );
 
     DB::table('disputes')->update(['opened_at' => '2026-03-10T10:00:00Z']);
-    $this->payments->advanceDispute((string) DB::table('disputes')->value('id'), DisputeState::Won);
-    DB::table('disputes')->update(['resolved_at' => '2026-04-10T10:00:00Z']);
+
+    // A SZOLGÁLTATÓ feloldási pillanata, nem a miénk: a mozgás azon a napon
+    // van a szolgáltató könyvén, és a rekonciliáció arra ablakoz.
+    $this->payments->advanceDispute(
+        (string) DB::table('disputes')->value('id'),
+        DisputeState::Won,
+        resolvedAt: Carbon::parse('2026-04-10T10:00:00Z'),
+    );
 
     $april = $this->movements->between(
         Carbon::parse('2026-04-01T00:00:00Z'),
@@ -258,7 +264,22 @@ it('a fizetés a SZOLGÁLTATÓ óráján van datálva, nem a miénken', function
         'currency' => 'huf',
         'status' => 'succeeded',
         'livemode' => false,
-        'created' => $providerMoment->getTimestamp(),
+        // Az intent LÉTREHOZÁSA korábbi — ez az, amit nem szabad datálásra
+        // használni: egy 3DS-fizetésnél a kettő a vevő kihívásának két
+        // oldalán van, és akár két különböző hónapban.
+        'created' => $providerMoment->copy()->subHour()->getTimestamp(),
+        'latest_charge' => [
+            'id' => 'ch_kesei',
+            'object' => 'charge',
+            'created' => $providerMoment->getTimestamp(),
+            'balance_transaction' => [
+                'id' => 'txn_kesei',
+                'object' => 'balance_transaction',
+                // A pénzmozgás pillanata: pontosan az a mező, amire a
+                // rekonciliáció ablakoz.
+                'created' => $providerMoment->getTimestamp(),
+            ],
+        ],
     ])]);
 
     config()->set('ventpay.payments.driver', 'stripe');
@@ -308,4 +329,30 @@ it('a vita a szolgáltató megnyitási idejével kerül be', function () {
     );
 
     expect(DB::table('disputes')->value('opened_at'))->toContain('2026-03-28');
+});
+
+it('a megnyert vita a SZOLGÁLTATÓ feloldási pillanata nélkül nem mozgás', function () {
+    // Egy magabiztos rossz dátum két hamis tételt ad két hónapban; egy
+    // nyilvánvalóan hiányos sor nem ad egyet sem.
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    $this->payments->openDispute(
+        $payment->id,
+        'dp_1',
+        DisputeState::NeedsResponse,
+        Money::of(31_000, $this->huf),
+        'fraudulent',
+    );
+
+    DB::table('disputes')->update(['opened_at' => '2026-03-10T10:00:00Z']);
+    $this->payments->advanceDispute((string) DB::table('disputes')->value('id'), DisputeState::Won);
+
+    $movements = $this->movements->between(
+        Carbon::parse('2026-01-01T00:00:00Z'),
+        Carbon::parse('2026-12-01T00:00:00Z'),
+        $this->huf,
+    );
+
+    expect(array_filter($movements, fn ($m): bool => $m->type === BalanceTransactionType::DisputeReversal))
+        ->toBe([]);
 });

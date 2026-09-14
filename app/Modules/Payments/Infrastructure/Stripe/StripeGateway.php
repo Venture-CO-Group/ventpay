@@ -24,6 +24,7 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\UnsupportedAmount;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\UnknownCurrency;
 use App\Modules\Platform\Domain\ReadsPayloadDepth;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
@@ -94,6 +95,10 @@ final class StripeGateway implements PaymentGateway
             'customer' => $request->customerReference,
             'payment_method_types' => ['card'],
             'metadata' => ['ventpay_operation' => $this->operationHandle($request->idempotencyKey)],
+            // The moment the money moved, in the same response. Without it our
+            // row is dated by the intent's creation, which is a different
+            // instant — and on a 3DS payment a different month.
+            'expand' => ['latest_charge.balance_transaction'],
         ];
 
         if ($request->paymentMethodToken !== null) {
@@ -127,6 +132,7 @@ final class StripeGateway implements PaymentGateway
             'off_session' => 'true',
             'mandate' => $request->mandateReference,
             'metadata' => ['ventpay_operation' => $this->operationHandle($request->idempotencyKey)],
+            'expand' => ['latest_charge.balance_transaction'],
         ], 'payment_intent', $request->idempotencyKey);
 
         return $this->intentResult($body, $request->amount);
@@ -228,7 +234,9 @@ final class StripeGateway implements PaymentGateway
         // GET, not another POST. Re-posting the create endpoint looks like a
         // question only while the provider's idempotency key is alive, and
         // becomes a second payment the moment it expires.
-        $body = $this->client->get('payment_intents/'.$this->assertIntentReference($reference), []);
+        $body = $this->client->get('payment_intents/'.$this->assertIntentReference($reference), [
+            'expand' => ['latest_charge.balance_transaction'],
+        ]);
 
         if ($this->client->failureIn($body, $this->errors) !== null) {
             // We could not ask. Returning a state here would be inventing one,
@@ -264,19 +272,42 @@ final class StripeGateway implements PaymentGateway
     }
 
     /**
-     * The provider's own moment for an object, from its `created`.
+     * When the money moved, on the provider's clock.
      *
-     * Read so our rows can be dated by the clock the reconciliation windows
-     * on. Null when it is absent — guessing would be worse than falling back
-     * to ours, because ours is at least honestly ours.
+     * Deliberately *not* the intent's own `created`. That is when the intent
+     * was opened, and the reconciliation windows on the balance transaction —
+     * when the charge hit the provider's books. On a 3DS payment the two sit
+     * on either side of the customer's challenge: an intent opened at 23:50
+     * and completed at 00:10 is one correct payment reported as an unknown
+     * transaction in March and a missing event in April. Through
+     * findPaymentIntent(), which is the asynchronous path this dating exists
+     * for, the gap runs from minutes to days.
+     *
+     * So: the balance transaction if it is expanded, the charge if only that
+     * is, and otherwise nothing. Nothing rather than the intent's timestamp —
+     * a wrong moment stated confidently is worse than an absent one the caller
+     * knows it is falling back from.
      *
      * @param  array<string, mixed>  $body
      */
     private function providerMoment(array $body): ?Carbon
     {
-        $created = $body['created'] ?? null;
+        $charge = $body['latest_charge'] ?? null;
 
-        return is_int($created) ? Carbon::createFromTimestampUTC($created) : null;
+        if (! is_array($charge)) {
+            return null;
+        }
+
+        $balanceTransaction = $charge['balance_transaction'] ?? null;
+
+        if (is_array($balanceTransaction) && is_int($balanceTransaction['created'] ?? null)) {
+            // The exact field the reconciliation compares against.
+            return Carbon::createFromTimestampUTC($balanceTransaction['created']);
+        }
+
+        return is_int($charge['created'] ?? null)
+            ? Carbon::createFromTimestampUTC($charge['created'])
+            : null;
     }
 
     /**
@@ -408,6 +439,11 @@ final class StripeGateway implements PaymentGateway
         }
     }
 
+    public function assertUsable(): void
+    {
+        $this->client->assertAccountUsable();
+    }
+
     public function balanceTransactions(
         Carbon $from,
         Carbon $until,
@@ -446,6 +482,7 @@ final class StripeGateway implements PaymentGateway
 
         $rows = is_array($body['data'] ?? null) ? $body['data'] : [];
         $transactions = [];
+        $unreadable = [];
         $last = null;
 
         foreach ($rows as $row) {
@@ -460,7 +497,15 @@ final class StripeGateway implements PaymentGateway
             // is what the paging exists to prevent.
             $last = is_string($row['id'] ?? null) ? $row['id'] : $last;
 
-            $transactions[] = $this->balanceTransaction($row);
+            try {
+                $transactions[] = $this->balanceTransaction($row);
+            } catch (InvalidArgumentException|UnsupportedAmount|UnknownCurrency) {
+                // Named, not swallowed and not fatal. This list is the whole
+                // platform's, so throwing here stops every tenant's
+                // reconciliation over one row in a shape this adapter has not
+                // been taught — and nobody's month closes until it is.
+                $unreadable[] = is_string($row['id'] ?? null) ? $row['id'] : 'unknown';
+            }
         }
 
         return new BalanceTransactionPage(
@@ -469,6 +514,7 @@ final class StripeGateway implements PaymentGateway
             // size: a full last page would otherwise look like there is more,
             // and a short page caused by a filter would look like the end.
             nextCursor: ($body['has_more'] ?? false) === true ? $last : null,
+            unreadable: $unreadable,
         );
     }
 

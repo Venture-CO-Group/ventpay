@@ -211,3 +211,31 @@ it('a bérlőnek szóló eredmény nem hordoz platform-szintű adatot', function
 
     expect($fields)->toBe(['findings', 'ledgerTotal', 'providerTotal', 'recordedTotal', 'runId']);
 });
+
+it('a szolgáltatói fiók nélküli bérlő futása akkor is elbukik, ha másik bérlő már lekérte a könyvet', function () {
+    // A könyvet ablakonként egyszer lapozzuk végig, és a többi bérlő a
+    // memóriából kapja. A hálózati hívás megspórolható; a „nem hívunk olyan
+    // szolgáltatói fiókot, amit senki nem írt le" ellenőrzés nem — mögé bújva
+    // a második bérlőtől kezdve senki nem érné el, és egy bérlő, aki sosem
+    // kötötte be a szolgáltatót (vagy éles fiókot írt be teszt-kulcs mellé),
+    // simán rekonciliálna és zárná a hónapjait.
+    [$alpha, $alphaReference] = tenant_with_payment('alpha');
+
+    // Béta létezik, fizetése van — de szolgáltatói fiókja nincs bejegyezve.
+    [$beta] = tenant_with_payment('beta');
+    DB::table('gateway_accounts')->where('tenant_id', $beta)->delete();
+
+    platform_ledger([$alphaReference]);
+
+    // Alpha futása megmelegíti a memóriát.
+    $this->context->bind($alpha);
+    app()->forgetInstance(Reconciliation::class);
+    app(Reconciliation::class)->run($this->from, $this->until, $this->huf);
+
+    // A példányt NEM felejtjük el: a memoizálás így él, ahogy a parancsban is,
+    // és a teszt pont azt méri, hogy a kapu a memo ELŐTT fut.
+    $this->context->bind($beta);
+
+    expect(fn () => app(Reconciliation::class)->run($this->from, $this->until, $this->huf))
+        ->toThrow(RuntimeException::class);
+});

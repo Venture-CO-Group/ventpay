@@ -103,6 +103,18 @@ interface PaymentGateway
      * them — without the filter the caller sums minor units across currencies,
      * which is not a number.
      */
+    /**
+     * Refuses if this tenant has no usable provider account.
+     *
+     * The same gate every call already passes, exposed so a caller that
+     * *skips* the call can still pass it. The reconciliation fetches the
+     * provider's ledger once for the whole platform and reuses it for every
+     * tenant — without this, the second tenant onwards never reaches the
+     * network, and therefore never reaches the check that says we do not act
+     * on a provider account nobody wrote down.
+     */
+    public function assertUsable(): void;
+
     public function balanceTransactions(
         Carbon $from,
         Carbon $until,

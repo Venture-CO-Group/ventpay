@@ -181,7 +181,7 @@ it('a feldolgozó VISSZAKÉRDEZ, és a kapott állapotot használja — nem a pa
     // még mindig megerősítésre vár. Az utóbbi az igaz — a webhook csak annyi,
     // hogy érdemes megkérdezni.
     Http::fake([
-        'api.stripe.com/v1/payment_intents/'.INTENT => Http::response(
+        'api.stripe.com/v1/payment_intents/'.INTENT.'*' => Http::response(
             webhook_intent_response('payment_intent_requires_action')
         ),
     ]);
@@ -193,7 +193,7 @@ it('a feldolgozó VISSZAKÉRDEZ, és a kapott állapotot használja — nem a pa
     // Kimenő GET a hivatkozott objektumra. POST-tal újraküldeni a létrehozást
     // nem kérdés, hanem második fizetés.
     Http::assertSent(fn (Request $request): bool => $request->method() === 'GET'
-        && $request->url() === 'https://api.stripe.com/v1/payment_intents/'.INTENT);
+        && str_starts_with($request->url(), 'https://api.stripe.com/v1/payment_intents/'.INTENT));
 
     expect(DB::table('payments')->where('id', $paymentId)->value('state'))
         ->toBe(PaymentState::RequiresAction->value)
@@ -206,7 +206,7 @@ it('a visszakapott „sikerült" viszont rendezi a fizetést és a bizonylatot',
     $paymentId = webhook_payment_awaiting_action();
 
     Http::fake([
-        'api.stripe.com/v1/payment_intents/'.INTENT => Http::response(webhook_intent_response('payment_intent_succeeded')),
+        'api.stripe.com/v1/payment_intents/'.INTENT.'*' => Http::response(webhook_intent_response('payment_intent_succeeded')),
     ]);
 
     $eventId = webhook_stored_event('payment_intent.succeeded', INTENT);
@@ -227,7 +227,7 @@ it('ugyanaz az esemény kétszer feldolgozva egyszer könyvel', function () {
     webhook_payment_awaiting_action();
 
     Http::fake([
-        'api.stripe.com/v1/payment_intents/'.INTENT => Http::response(webhook_intent_response('payment_intent_succeeded')),
+        'api.stripe.com/v1/payment_intents/'.INTENT.'*' => Http::response(webhook_intent_response('payment_intent_succeeded')),
     ]);
 
     $eventId = webhook_stored_event('payment_intent.succeeded', INTENT);
@@ -242,7 +242,7 @@ it('a fordított sorrendben érkező RÉGEBBI esemény nem ír felül újabb ál
     webhook_payment_awaiting_action();
 
     Http::fake([
-        'api.stripe.com/v1/payment_intents/'.INTENT => Http::response(webhook_intent_response('payment_intent_succeeded')),
+        'api.stripe.com/v1/payment_intents/'.INTENT.'*' => Http::response(webhook_intent_response('payment_intent_succeeded')),
     ]);
 
     // Az újabb esemény érkezik előbb — ez a valóság, nem kivétel.
@@ -305,7 +305,7 @@ it('a bérlő a hivatkozásból derül ki, és a feldolgozás nem hagy kötést 
     webhook_payment_awaiting_action();
 
     Http::fake([
-        'api.stripe.com/v1/payment_intents/'.INTENT => Http::response(webhook_intent_response('payment_intent_succeeded')),
+        'api.stripe.com/v1/payment_intents/'.INTENT.'*' => Http::response(webhook_intent_response('payment_intent_succeeded')),
     ]);
 
     $this->context->forget();
@@ -391,7 +391,7 @@ it('a holtlevél újrajátszva a MOSTANI állapotot kérdezi meg, nem a régit',
     // Azóta a fizetés rendeződött. Az újrajátszás nem az eseményt hiszi el,
     // hanem újra kérdez — ezért nem számít, mennyi idő telt el.
     Http::fake([
-        'api.stripe.com/v1/payment_intents/'.INTENT => Http::response(webhook_intent_response('payment_intent_succeeded')),
+        'api.stripe.com/v1/payment_intents/'.INTENT.'*' => Http::response(webhook_intent_response('payment_intent_succeeded')),
     ]);
 
     $this->artisan('ventpay:replay-gateway-events')->assertSuccessful();
@@ -423,7 +423,7 @@ it('a MEGELŐZÖTT kísérlet intentjéről szóló esemény hazatalál', functi
     ]);
 
     Http::fake([
-        'api.stripe.com/v1/payment_intents/'.$oldIntent => Http::response(
+        'api.stripe.com/v1/payment_intents/'.$oldIntent.'*' => Http::response(
             webhook_intent_response('payment_intent_succeeded')
         ),
     ]);
@@ -451,7 +451,7 @@ it('ha MINDKÉT intent fizetett, az kétszeres terhelés — hangosan, felülír
     ]);
 
     Http::fake([
-        'api.stripe.com/v1/payment_intents/'.$oldIntent => Http::response(
+        'api.stripe.com/v1/payment_intents/'.$oldIntent.'*' => Http::response(
             webhook_intent_response('payment_intent_succeeded')
         ),
     ]);
@@ -485,7 +485,7 @@ it('a LEZÁRT, de nem rendezett fizetésre érkező pénz is riadó — nem kiv�
     ]);
 
     Http::fake([
-        'api.stripe.com/v1/payment_intents/'.INTENT => Http::response(
+        'api.stripe.com/v1/payment_intents/'.INTENT.'*' => Http::response(
             webhook_intent_response('payment_intent_succeeded')
         ),
     ]);
@@ -510,7 +510,7 @@ it('a megelőzött kísérlet NEM rendezett kimenetele csak a kísérlet sorát 
     ]);
 
     Http::fake([
-        'api.stripe.com/v1/payment_intents/'.INTENT => Http::response(
+        'api.stripe.com/v1/payment_intents/'.INTENT.'*' => Http::response(
             webhook_intent_response('payment_intent_requires_action')
         ),
     ]);
@@ -536,7 +536,7 @@ it('egy másodpercen belüli két esemény MINDEGYIKE lefut', function () {
     webhook_payment_awaiting_action();
 
     Http::fake([
-        'api.stripe.com/v1/payment_intents/'.INTENT => Http::response(
+        'api.stripe.com/v1/payment_intents/'.INTENT.'*' => Http::response(
             webhook_intent_response('payment_intent_succeeded')
         ),
     ]);
@@ -563,7 +563,7 @@ it('ugyanaz a bukás többször jelentve egy dunning-lépés marad', function ()
 
     Http::fake([
         'api.stripe.com/v1/payment_intents' => Http::response(stripe_declined_create(), 402),
-        'api.stripe.com/v1/payment_intents/'.$declined => Http::response(
+        'api.stripe.com/v1/payment_intents/'.$declined.'*' => Http::response(
             webhook_stripe_body('payment_intent_card_declined_object')
         ),
     ]);
