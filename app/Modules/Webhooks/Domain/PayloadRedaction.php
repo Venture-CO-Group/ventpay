@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Webhooks\Domain;
 
+use Illuminate\Support\Facades\Config;
+
 /**
  * What we are not allowed to keep, removed before the body is stored.
  *
@@ -121,18 +123,20 @@ final class PayloadRedaction
     ];
 
     /**
-     * The same depth the adapters parse at.
+     * The same depth the adapters parse at, from the one place that says so.
      *
-     * Shared rather than chosen twice: a redactor that allows more than the
-     * parser is a redactor that never reports anything, and one that allows
-     * less quietly starts throwing payloads away the day somebody raises the
-     * parser's limit.
+     * Read rather than repeated: the constant used to carry a docblock
+     * promising it was shared while all three readers held their own literal
+     * 16, which is the shape of a rule that is stated and never applied.
      */
-    public const MAX_DEPTH = 16;
+    public static function maxDepth(): int
+    {
+        return (int) Config::get('ventpay.webhooks.max_payload_depth');
+    }
 
     public static function apply(string $payload): string
     {
-        $decoded = json_decode($payload, true, self::MAX_DEPTH);
+        $decoded = json_decode($payload, true, self::maxDepth());
 
         if (! is_array($decoded)) {
             // Not JSON, or nested past what the adapters parse. We cannot see

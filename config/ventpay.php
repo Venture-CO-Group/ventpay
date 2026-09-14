@@ -111,6 +111,20 @@ return [
         ],
     ],
 
+    'webhooks' => [
+        /*
+         * How deep an inbound payload may nest, for everything that reads one.
+         *
+         * One value because three readers have to agree: the adapter that
+         * parses the event, the verifier that lifts its id out, and the
+         * redactor that strips it before storage. A redactor that allows more
+         * than the parser never reports anything; one that allows less quietly
+         * starts throwing payloads away the day somebody raises the parser.
+         * A contract test holds the three to this number.
+         */
+        'max_payload_depth' => 16,
+    ],
+
     'invoicing' => [
         'driver' => env('INVOICING_DRIVER') ?: 'null',
     ],

@@ -10,6 +10,7 @@ use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\FileStore;
 use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
 use App\Modules\Platform\Domain\Contracts\Mailer;
+use App\Modules\Platform\Domain\Contracts\MaintenanceLog;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Tenants;
@@ -17,6 +18,7 @@ use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Rounding;
 use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditLog;
 use App\Modules\Platform\Infrastructure\Audit\RequestActor;
+use App\Modules\Platform\Infrastructure\DatabaseMaintenanceLog;
 use App\Modules\Platform\Infrastructure\Idempotency\DatabaseIdempotencyStore;
 use App\Modules\Platform\Infrastructure\Mail\MailerFactory;
 use App\Modules\Platform\Infrastructure\Money\DatabaseCurrencies;
@@ -55,6 +57,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             Currencies::class => DatabaseCurrencies::class,
             IdempotencyStore::class => DatabaseIdempotencyStore::class,
             AuditLog::class => DatabaseAuditLog::class,
+            MaintenanceLog::class => DatabaseMaintenanceLog::class,
             Outbox::class => DatabaseOutbox::class,
             Trace::class => ContextTrace::class,
             CurrentActor::class => RequestActor::class,

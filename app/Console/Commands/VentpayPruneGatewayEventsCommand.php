@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\MaintenanceLog;
 use Illuminate\Console\Command;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
-use Illuminate\Support\Facades\Log;
 
 /**
  * Ends the raw inbound events, which `ventpay.retention.gateway_events_months`
@@ -26,6 +26,10 @@ use Illuminate\Support\Facades\Log;
  * here to enable a prune would also give it DELETE on the request path, and an
  * append-only table the request path can empty is not append-only. The
  * removal-guard trigger lets the owner through for exactly this.
+ *
+ * Every batch writes its own `maintenance_runs` row, in the same transaction as
+ * the deletion it describes — see that migration for why the audit log is not
+ * where this belongs.
  *
  * Only processed work is removed. A pending or dead-lettered event older than
  * the window is a question nobody answered, and deleting it would destroy the
@@ -44,8 +48,10 @@ final class VentpayPruneGatewayEventsCommand extends Command
     /** @var string */
     protected $description = 'Delete gateway events past their retention window.';
 
-    public function __construct(private readonly CurrentActor $actors)
-    {
+    public function __construct(
+        private readonly CurrentActor $actors,
+        private readonly MaintenanceLog $maintenance,
+    ) {
         parent::__construct();
     }
 
@@ -89,30 +95,26 @@ final class VentpayPruneGatewayEventsCommand extends Command
         // that asserted the batch count would be asserting this line back to
         // itself rather than anything the command does.
         foreach (array_chunk($ids, self::BATCH) as $batch) {
-            $connection->transaction(function () use ($connection, $batch): void {
+            $connection->transaction(function () use ($connection, $connectionName, $batch, $months, $cutoff): void {
                 // Children first: the work state points at the event, and the
                 // foreign key is what keeps a half-deleted pair from existing.
                 $connection->table('gateway_event_processing')->whereIn('gateway_event_id', $batch)->delete();
                 $connection->table('gateway_events')->whereIn('id', $batch)->delete();
+
+                // In the same transaction as the deletion, and per batch. A
+                // run that dies half way then still accounts for what it had
+                // already removed — written at the end instead, a crash means
+                // the rows are gone and nothing says so.
+                $this->maintenance->record(
+                    command: 'ventpay:prune-gateway-events',
+                    target: 'gateway_events',
+                    affected: count($batch),
+                    actor: $this->actors->actor(),
+                    options: ['connection' => $connectionName, 'retention_months' => $months],
+                    cutoff: $cutoff,
+                );
             });
         }
-
-        // Thinning an append-only table is exactly the operation that needs a
-        // trail: a run with the wrong retention window must not be able to
-        // leave nothing behind saying how much went.
-        //
-        // The log and not `audit_logs`, and the reason is the same one that
-        // shapes this whole packet. Every audit row belongs to a tenant, under
-        // row level security; these events belong to none, so there is no
-        // tenant to write the row under and no policy that would let anyone
-        // read it back. Splitting one maintenance run across every tenant's
-        // audit would be a record of something that did not happen per tenant.
-        Log::info('Gateway events pruned.', [
-            'deleted' => count($ids),
-            'retention_months' => $months,
-            'cutoff' => $cutoff->toIso8601String(),
-            'actor' => $this->actors->actor()->id,
-        ]);
 
         $this->info(count($ids).' gateway event(s) deleted.');
 

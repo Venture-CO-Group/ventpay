@@ -51,6 +51,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use RuntimeException;
@@ -1452,6 +1453,21 @@ final class DatabasePayments implements Payments
                 'payment.money_after_close:'.$attempt->id,
             );
         });
+
+        // Also to the log, and deliberately not only to the outbox. Before the
+        // isFinal() fix this case reached a dead letter with a transition
+        // error — the wrong mechanism, but a loud one. Replacing it with an
+        // outbox row nothing consumes would have made the system quieter about
+        // money sitting in the bank that no payment accounts for, which is the
+        // trade HUMAN-QUEUE #26 says not to make. The log-based alerting is
+        // what watches this until an outbox consumer exists.
+        Log::error('Money arrived for a payment that is already closed.', [
+            'payment_id' => $payment->id,
+            'attempt_id' => (string) $attempt->id,
+            'payment_state' => $payment->state->value,
+            'amount_minor' => $observed->amount->amountMinor,
+            'currency' => $observed->amount->currency->code,
+        ]);
     }
 
     public function find(string $paymentId): PaymentRef

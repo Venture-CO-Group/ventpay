@@ -183,6 +183,43 @@
       darabolás és a `horizon/` prefix pedig olyan pontosítás, aminek ma nincs
       megfigyelhető különbsége — ez is kimondva
 
+## M2.3 — biztonsági review harmadik kör (2026-09-16): 0 blokkoló, 2 komoly
+
+- [x] **A blokkoló javítása teljes, nem csak szűkítés.** A reviewer végigvette
+      az állapotgépet: mind az öt nem-végleges állapotból vezet nyíl a
+      `succeeded`-be, a középső ág célállapota pedig mindig az — tehát az
+      `isFinal()` vágás után a `settle()` ebből az ágból **egyáltalán nem tud**
+      átmenet-hibát dobni
+- [x] **A riadó nem lett halkabb.** A javítás előtt ez az eset holtlevélbe
+      esett: rossz mechanizmus, de zajos. Egy outbox-sorra cserélve, aminek
+      nincs fogyasztója, a rendszer csendesebb lett volna arról, hogy pénz van a
+      bankban, amit egy fizetés sem fedez — ez pont az a csere, amit a
+      HUMAN-QUEUE #26 tilt. Mostantól `Log::error` is megy, és a #26 kimondja,
+      hogy **három** olvasó nélküli riadó van, és mindháromnak gazdát kell
+      találni a `PAYMENTS_LIVE` előtt
+- [x] **A takarítás nyomvonala tábla lett, nem logsor.** A reviewer nem vitatta,
+      hogy az `audit_logs` nem lehet a helye (bérlőre szűrt, RLS alatt, a
+      bérlővel cascade-del törlődik) — hanem azt mutatta meg, mit NEM ad a log:
+      a spec nyolc évet ad az auditnak és semmit a naplónak, egy logsor nem
+      append-only senkivel szemben, és az `actor` mező **mindig null** volt,
+      mert a kötetlen `RequestActor` `system()`-et ad `id` nélkül. Új
+      `maintenance_runs`: bérlő nélküli, `select, insert`, FK nélkül (nincs
+      honnan cascade-elni), **kötegenként** írva, a törléssel egy tranzakcióban
+      — egy félbeszakadt futás így is elszámol azzal, amit már elvitt
+- [x] **A közös mélységkorlát eddig csak állítás volt.** A `MAX_DEPTH`
+      docblockja azt írta, „shared rather than chosen twice", miközben
+      mindhárom olvasó a saját beégetett 16-osával hívott — vagyis pontosan az
+      a hiba, amit a komment leír. Most `ventpay.webhooks.max_payload_depth`,
+      egy `ReadsPayloadDepth` trait, és egy szerződéses teszt, ami tiltja a
+      `json_decode` mélység-literált a Payments és a Webhooks alatt
+- [x] a túl-redakció iránya (minden pontozott négyes érték `[redacted]` lesz)
+      kimondva; a SEPA/ACH mezők felülvizsgálata a BACKLOG-ban, annál a
+      packetnél, ami először hozza őket
+- [x] a harmadik túlélő mutánsról a reviewernek volt igaza: a `horizon/`
+      pontosításnak **van** mérhető különbsége, csak a másik tesztben — egy
+      jövőbeli `horizon-export` a régi prefixszel kiesett volna a
+      gyökér-listából, az újjal beesik és a nevesített lista elbukik rajta
+
 ## Amit ez a packet NEM csinál
 
 - **vita- és `charge.*` események** (HUMAN-QUEUE #28): tárolva, feldolgozatlanul.

@@ -106,3 +106,41 @@ it('a próbafutás semmit nem töröl, de megmondja, mennyit törölne', functio
 
     expect(remaining_events())->toBe(1);
 });
+
+it('a takarítás nyomot hagy — bérlő nélküli, append-only táblán', function () {
+    stored_gateway_event('processed', Carbon::now()->subMonths(25));
+
+    $this->artisan('ventpay:prune-gateway-events')->assertSuccessful();
+
+    /** @var object{command: string, target: string, affected: int, actor_type: string, options: string} $run */
+    $run = DB::connection('pgsql_owner')->table('maintenance_runs')->first();
+
+    expect($run->command)->toBe('ventpay:prune-gateway-events')
+        ->and($run->target)->toBe('gateway_events')
+        ->and((int) $run->affected)->toBe(1)
+        // A típus, nem csak az azonosító: egy ütemezett futásnak nincs
+        // azonosítója, és egy örökké null mező nem mond semmit arról, ki
+        // futtatta.
+        ->and($run->actor_type)->toBe('system')
+        ->and($run->options)->toContain('retention_months');
+});
+
+it('ami nem történt, arról nem is marad nyom', function () {
+    stored_gateway_event('processed', Carbon::now()->subMonths(23));
+
+    $this->artisan('ventpay:prune-gateway-events')->assertSuccessful();
+
+    expect(DB::connection('pgsql_owner')->table('maintenance_runs')->count())->toBe(0);
+});
+
+it('a nyomvonalat az alkalmazás-role nem írhatja át és nem törölheti', function () {
+    foreach (['update', 'delete', 'truncate'] as $privilege) {
+        /** @var object{granted: bool} $result */
+        $result = DB::selectOne(
+            'select has_table_privilege(?, ?, ?) as granted',
+            [config('ventpay.tenancy.app_role'), 'maintenance_runs', $privilege]
+        );
+
+        expect($result->granted)->toBeFalse("maintenance_runs: {$privilege} jog van");
+    }
+});

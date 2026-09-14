@@ -65,6 +65,9 @@ trait CommitsToDatabase
         // test that follows.
         $owner->table('gateway_event_processing')->delete();
         $owner->table('gateway_events')->delete();
+        // Same property, same consequence: a maintenance run has no tenant,
+        // so nothing above carries it away.
+        $owner->table('maintenance_runs')->delete();
 
         $owner->statement('refresh materialized view ledger_balances_snapshot');
     }

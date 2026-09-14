@@ -14,6 +14,7 @@ use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentResult;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentStatus;
+use App\Modules\Payments\Domain\Gateway\ReadsPayloadDepth;
 use App\Modules\Payments\Domain\Gateway\RefundRequest;
 use App\Modules\Payments\Domain\Gateway\RefundResult;
 use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
@@ -38,6 +39,8 @@ use JsonException;
  */
 final class StripeGateway implements PaymentGateway
 {
+    use ReadsPayloadDepth;
+
     public function __construct(
         private readonly StripeClient $client,
         private readonly StripeAmountMapper $amounts,
@@ -427,7 +430,7 @@ final class StripeGateway implements PaymentGateway
     {
         try {
             /** @var array<string, mixed> $decoded */
-            $decoded = json_decode($payload, true, 16, JSON_THROW_ON_ERROR);
+            $decoded = json_decode($payload, true, $this->maxPayloadDepth(), JSON_THROW_ON_ERROR);
         } catch (JsonException) {
             throw new InvalidArgumentException('The webhook payload is not JSON.');
         }

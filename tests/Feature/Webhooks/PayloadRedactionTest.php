@@ -275,8 +275,15 @@ it('az IPv4-be ágyazott IPv6 és a 12 jegyű kártyaszám sem csúszik át', fu
         ->and($redacted)->not->toContain('340000000000');
 });
 
-it('a redaktor és a beolvasó ugyanazt a mélységet engedi', function () {
+it('a redaktor a beállított mélységet olvassa, nem a sajátját', function () {
     // Ha a redaktor többet engedne, sosem jelezne; ha kevesebbet, csendben
-    // eldobná azt, amit a beolvasó elfogadott. Egy konstans, két olvasó.
-    expect(PayloadRedaction::MAX_DEPTH)->toBe(16);
+    // eldobná azt, amit a beolvasó elfogadott. Egy szám, három olvasó — és a
+    // bizonyíték, hogy tényleg onnan jön, az, hogy elmozdítva vele mozdul.
+    expect(PayloadRedaction::maxDepth())->toBe((int) config('ventpay.webhooks.max_payload_depth'));
+
+    config()->set('ventpay.webhooks.max_payload_depth', 3);
+
+    $deep = (string) json_encode(['a' => ['b' => ['c' => ['d' => 'mély']]]]);
+
+    expect(PayloadRedaction::apply($deep))->toBe('{"[unreadable]":true}');
 });

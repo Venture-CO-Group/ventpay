@@ -31,7 +31,7 @@
 |---|---|---|---|
 | M2.1 | Gateway absztrakció és Stripe adapter | `feat/m2-stripe-adapter` | ✅ mergelve (4 review-kör) |
 | M2.2 | Payment intent, SCA, MIT | `feat/m2-payment-flow` | ✅ mergelve (6 review-kör) |
-| M2.3 | Webhook fogadás | `feat/m2-webhook-ingest` | 🟡 2 review-kör kész |
+| M2.3 | Webhook fogadás | `feat/m2-webhook-ingest` | 🟡 3 review-kör kész |
 | M2.4 | Rekonciliáció | `feat/m2-reconciliation` | ⬜ |
 
 ## M3 — Adó, FX, fiskális számlázás (Track C)
@@ -296,6 +296,16 @@ szövege ezt a nevet mondja (`ProcessGatewayEvent job, Horizon gateway-events
 soron`), az M2.2-es szakasz `payments`-et; a fázisterv saját M2.3-as brief-je a
 későbbi és a konkrétabb, azt követtem. A `config/horizon.php` két supervisort
 tart: `ventpay-gateway-events` (saját workerek, a pénz útja) és `ventpay-default`.
+
+## M3-ba / a SEPA-ACH packetbe átvitt kötelezettség
+
+**A `PayloadRedaction`-t felül kell vizsgálni, amikor bankszámlás fizetés
+bekerül.** Ma a `us_bank_account.routing_number`, az `iban` és az
+`account_holder_name` átmegy a szűrőn: egyik sem esik a tizennégy tiltás alá, és
+a SEPA/ACH út egyáltalán nincs bekötve, tehát ilyen mező ma nem is érkezik. Az a
+packet viszont, ami bekötni fogja, **ezeket a mezőket hozza először** — és attól
+kezdve „nem érinti a tiltásokat" már nem lesz igaz válasz. A felülvizsgálat
+annak a packetnek a része, nem külön emberi kapu.
 
 ## M2.2-be átvitt kötelezettségek (az M2.1 review-jaiból)
 
