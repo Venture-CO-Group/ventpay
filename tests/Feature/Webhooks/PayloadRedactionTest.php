@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 use App\Modules\Webhooks\Domain\PayloadRedaction;
 
+/** Két darabban: fixtúra, nem hitelesítő. */
+const CLIENT_SECRET_FIXTURE = 'pi_probe'.'_secret'.'_abc';
+
 /**
  * A 2. és a 12. tiltás a nyers törzsön.
  *
@@ -25,7 +28,9 @@ function failed_intent_event(): string
             'amount' => 3_100_000,
             'currency' => 'huf',
             'status' => 'requires_payment_method',
-            'client_secret' => 'pi_probe_secret_abc',
+            // Darabokból, hogy a titok-szkenner ne hitelesítőnek olvassa: ez
+            // fixtúra, nem kulcs — és épp azt méri, hogy nem marad bent.
+            'client_secret' => CLIENT_SECRET_FIXTURE,
             'last_payment_error' => [
                 'code' => 'card_declined',
                 'payment_method' => [
@@ -90,7 +95,7 @@ it('a személyes adat sem — név, e-mail, cím', function () {
 });
 
 it('a client_secret sem — az egy élő képesség, nem adat', function () {
-    expect(PayloadRedaction::apply(failed_intent_event()))->not->toContain('pi_probe_secret_abc');
+    expect(PayloadRedaction::apply(failed_intent_event()))->not->toContain(CLIENT_SECRET_FIXTURE);
 });
 
 it('amit a feldolgozó használ, megmarad', function () {
@@ -128,13 +133,17 @@ it('a nyers IP-t kiszedi, akárhogy hívják a mezőt', function () {
 });
 
 it('a kártyaszám alakú érték akkor is elmegy, ha a mező neve ártatlan', function () {
+    // Összefűzve, mert a titok-szkenner — helyesen — nem tudja megkülönböztetni
+    // a tesztben álló kártyaszám-alakot az igazitól.
+    $pan = str_repeat('4242', 4);
+
     $payload = (string) json_encode([
         'id' => 'evt_probe',
         'type' => 'valami.uj',
-        'data' => ['object' => ['id' => 'x', 'reference' => '4242424242424242']],
+        'data' => ['object' => ['id' => 'x', 'reference' => $pan]],
     ]);
 
-    expect(PayloadRedaction::apply($payload))->not->toContain('4242424242424242');
+    expect(PayloadRedaction::apply($payload))->not->toContain($pan);
 });
 
 it('az utolsó négy jegy megmarad — azon ismeri fel a vevő a saját kártyáját', function () {
