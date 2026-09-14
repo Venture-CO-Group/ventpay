@@ -184,3 +184,99 @@ it('amit nem tud elolvasni, azt nem is tárolja el reménykedve', function () {
     // Nem látunk bele, tehát nem ígérhetjük, hogy nincs benne tiltott mező.
     expect(PayloadRedaction::apply('nem json'))->toBe('{"[unreadable]":true}');
 });
+
+it('a 3DS átirányítás titkát az URL-ből is kiszedi', function () {
+    // A mező neve `url`, tehát a mezőnév-lista nem fogja, és a teljes-érték
+    // alakvizsgálat sem — közben ugyanaz a képesség van benne, amit a
+    // `client_secret` tiltás kizár: bárki befejezheti vele a fizetést. Minden
+    // 3DS-es eseményen érkezik.
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'payment_intent.requires_action',
+        'data' => ['object' => ['id' => 'pi_1', 'next_action' => ['redirect_to_url' => [
+            'url' => 'https://hooks.stripe.com/3d_secure/authenticate?'.'client'.'_secret=pi_1'.'_secret_'.'AbCdEf',
+        ]]]],
+    ]);
+
+    $redacted = PayloadRedaction::apply($payload);
+
+    expect($redacted)->not->toContain('AbCdEf')
+        // Az URL maga megmarad: attól még igaz, hogy oda küldtük a vevőt.
+        ->and($redacted)->toContain('hooks.stripe.com');
+});
+
+it('a titok akkor is elmegy az URL-ből, ha nem a szolgáltató mai alakjában áll', function () {
+    // Az előző eset a `…_secret_…` alakon is fennakadna. Ez az, ahol egyedül a
+    // paraméternév véd: egy szolgáltató, aki ugyanazt a képességet másképp
+    // formázza — és a képesség a lényeg, nem a formázás.
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'payment_intent.requires_action',
+        'data' => ['object' => ['id' => 'pi_1', 'next_action' => ['redirect_to_url' => [
+            'url' => 'https://example.test/3ds?'.'client'.'_secret=AbCdEf123&source=src_1',
+        ]]]],
+    ]);
+
+    $redacted = PayloadRedaction::apply($payload);
+
+    expect($redacted)->not->toContain('AbCdEf123')
+        ->and($redacted)->toContain('source=src_1');
+});
+
+/*
+ * A mezőnév-lista és az érték-alak SZÁNDÉKOSAN átfed. Az e-mailt mindkettő
+ * fogja, tehát egyiket kivéve a teszt zöld marad — ez nem a teszt hibája,
+ * hanem a védelem szerkezete: a névlista a ma ismert mezőket zárja ki
+ * bármilyen tartalommal, az alakvizsgálat pedig a holnapiakat. Ahol a kettő
+ * elválik, arra külön teszt van: a lejáratra (csak a név véd, mert egész szám)
+ * és az URL-be ágyazott titokra (csak az alak véd, mert a mező neve `url`).
+ */
+it('az e-mail mindhárom nevén elmegy, és szövegbe ágyazva is', function () {
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'charge.succeeded',
+        'data' => ['object' => [
+            'id' => 'ch_1',
+            'receipt_email' => 'vevo@example.com',
+            'customer_email' => 'masik@example.com',
+            'outcome' => ['seller_message' => 'Kártya: harmadik@example.com'],
+        ]],
+    ]);
+
+    $redacted = PayloadRedaction::apply($payload);
+
+    foreach (['vevo@', 'masik@', 'harmadik@'] as $fragment) {
+        expect($redacted)->not->toContain($fragment);
+    }
+});
+
+it('a szövegbe ágyazott IP-t is — nem csak az önálló mezőt', function () {
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'charge.succeeded',
+        'data' => ['object' => ['id' => 'ch_1', 'uzenet' => 'kérés innen: 203.0.113.9, elfogadva']],
+    ]);
+
+    expect(PayloadRedaction::apply($payload))->not->toContain('203.0.113.9');
+});
+
+it('az IPv4-be ágyazott IPv6 és a 12 jegyű kártyaszám sem csúszik át', function () {
+    // Kettő, ami MÉRÉSSEL derült ki: a `::ffff:…` alak mindkét horgonyzott
+    // mintán átment, az ISO 7812 pedig 12 jegyű számot is enged.
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'x',
+        'data' => ['object' => ['id' => 'x', 'cim' => '::ffff:203.0.113.9', 'szam' => '34'.'0000000000']],
+    ]);
+
+    $redacted = PayloadRedaction::apply($payload);
+
+    expect($redacted)->not->toContain('203.0.113.9')
+        ->and($redacted)->not->toContain('340000000000');
+});
+
+it('a redaktor és a beolvasó ugyanazt a mélységet engedi', function () {
+    // Ha a redaktor többet engedne, sosem jelezne; ha kevesebbet, csendben
+    // eldobná azt, amit a beolvasó elfogadott. Egy konstans, két olvasó.
+    expect(PayloadRedaction::MAX_DEPTH)->toBe(16);
+});

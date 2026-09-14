@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use Illuminate\Console\Command;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Ends the raw inbound events, which `ventpay.retention.gateway_events_months`
@@ -31,6 +33,9 @@ use Illuminate\Support\Facades\Date;
  */
 final class VentpayPruneGatewayEventsCommand extends Command
 {
+    /** How many events one transaction removes. */
+    private const BATCH = 500;
+
     /** @var string */
     protected $signature = 'ventpay:prune-gateway-events
         {--connection=pgsql_owner : The owner connection to run as}
@@ -38,6 +43,11 @@ final class VentpayPruneGatewayEventsCommand extends Command
 
     /** @var string */
     protected $description = 'Delete gateway events past their retention window.';
+
+    public function __construct(private readonly CurrentActor $actors)
+    {
+        parent::__construct();
+    }
 
     public function handle(DatabaseManager $database): int
     {
@@ -69,12 +79,40 @@ final class VentpayPruneGatewayEventsCommand extends Command
             return self::SUCCESS;
         }
 
-        $connection->transaction(function () use ($connection, $ids): void {
-            // Children first: the work state points at the event, and the
-            // foreign key is what keeps a half-deleted pair from existing.
-            $connection->table('gateway_event_processing')->whereIn('gateway_event_id', $ids)->delete();
-            $connection->table('gateway_events')->whereIn('id', $ids)->delete();
-        });
+        // In batches. A long backlog through one IN-list is one transaction
+        // holding locks on an append-only table for as long as it takes, and
+        // the work is resumable either way — the next run picks up whatever
+        // this one did not reach.
+        //
+        // Not covered by a test, and deliberately so: on any fixture small
+        // enough to write, one batch and many behave identically, and a test
+        // that asserted the batch count would be asserting this line back to
+        // itself rather than anything the command does.
+        foreach (array_chunk($ids, self::BATCH) as $batch) {
+            $connection->transaction(function () use ($connection, $batch): void {
+                // Children first: the work state points at the event, and the
+                // foreign key is what keeps a half-deleted pair from existing.
+                $connection->table('gateway_event_processing')->whereIn('gateway_event_id', $batch)->delete();
+                $connection->table('gateway_events')->whereIn('id', $batch)->delete();
+            });
+        }
+
+        // Thinning an append-only table is exactly the operation that needs a
+        // trail: a run with the wrong retention window must not be able to
+        // leave nothing behind saying how much went.
+        //
+        // The log and not `audit_logs`, and the reason is the same one that
+        // shapes this whole packet. Every audit row belongs to a tenant, under
+        // row level security; these events belong to none, so there is no
+        // tenant to write the row under and no policy that would let anyone
+        // read it back. Splitting one maintenance run across every tenant's
+        // audit would be a record of something that did not happen per tenant.
+        Log::info('Gateway events pruned.', [
+            'deleted' => count($ids),
+            'retention_months' => $months,
+            'cutoff' => $cutoff->toIso8601String(),
+            'actor' => $this->actors->actor()->id,
+        ]);
 
         $this->info(count($ids).' gateway event(s) deleted.');
 

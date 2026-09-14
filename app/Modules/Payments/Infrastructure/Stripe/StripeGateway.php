@@ -84,12 +84,7 @@ final class StripeGateway implements PaymentGateway
             'currency' => $this->amounts->currencyFor($request->amount),
             'customer' => $request->customerReference,
             'payment_method_types' => ['card'],
-            // Our own id travels with the intent, for the same reason it
-            // travels with a refund: when the create call comes apart before
-            // the response reaches us, the provider's reference never arrives,
-            // and this is then the only handle we have on a charge that may
-            // exist. Without it a lost response is a payment nobody can find.
-            'metadata' => ['ventpay_attempt_id' => $request->idempotencyKey],
+            'metadata' => ['ventpay_operation' => $this->operationHandle($request->idempotencyKey)],
         ];
 
         if ($request->paymentMethodToken !== null) {
@@ -122,7 +117,7 @@ final class StripeGateway implements PaymentGateway
             // exemption the mandate was taken for.
             'off_session' => 'true',
             'mandate' => $request->mandateReference,
-            'metadata' => ['ventpay_attempt_id' => $request->idempotencyKey],
+            'metadata' => ['ventpay_operation' => $this->operationHandle($request->idempotencyKey)],
         ], 'payment_intent', $request->idempotencyKey);
 
         return $this->intentResult($body, $request->amount);
@@ -276,6 +271,26 @@ final class StripeGateway implements PaymentGateway
         }
 
         return $this->client->failureIn(['error' => $error], $this->errors)?->value;
+    }
+
+    /**
+     * A handle on the operation, for finding a charge we lost the answer to.
+     *
+     * When the create call comes apart before its response reaches us, the
+     * provider's reference never arrives and this is the only way back to a
+     * charge that may exist — the same reason our own id travels with every
+     * refund.
+     *
+     * Hashed rather than sent as it is. The key is `payment:{uuid}:{ordinal}`,
+     * so sending it plain would put our internal payment identifier into the
+     * provider's object and, through the webhook, into `gateway_events` — a
+     * table with no tenant column on it. A digest is exactly as findable,
+     * because the side looking for it can compute the same one, and it says
+     * nothing to anyone who cannot.
+     */
+    private function operationHandle(string $idempotencyKey): string
+    {
+        return 'vp_'.substr(hash('sha256', $idempotencyKey), 0, 32);
     }
 
     public function findRefund(string $paymentReference, string $ourReference, Money $expected): ?RefundResult

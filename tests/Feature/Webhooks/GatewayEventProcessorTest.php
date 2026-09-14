@@ -460,12 +460,44 @@ it('ha MINDKÉT intent fizetett, az kétszeres terhelés — hangosan, felülír
 
     $this->processor->process($eventId);
 
-    expect(DB::table('outbox_events')->where('name', 'payment.double_settlement')->count())->toBe(1)
+    expect(DB::table('outbox_events')->where('name', 'payment.money_after_close')->count())->toBe(1)
         // A fizetés hivatkozása NEM mozdul: nem tudjuk, melyiket kellene
         // visszaadni, és ez egy döntés, aminek a másik végén egy vevő van.
         ->and(DB::table('payments')->where('id', $paymentId)->value('gateway_reference'))
         ->toBe('pi_ujabb_probalkozas')
-        ->and(DB::table('audit_logs')->where('action', 'payment.double_settlement')->count())->toBe(1);
+        ->and(DB::table('audit_logs')->where('action', 'payment.money_after_close')->count())->toBe(1);
+});
+
+it('a LEZÁRT, de nem rendezett fizetésre érkező pénz is riadó — nem kivétel', function () {
+    // A negyedik eset. Az `isSettled()` csak a `succeeded`-et jelenti, az
+    // állapotgép viszont a `failed`-ből és a `canceled`-ből sem enged nyilat
+    // sehová: a „nem rendezett, tehát nyitott" olvasat itt kivételbe fut,
+    // holott ez pont az az eset, amire a riadó készült.
+    //
+    // Az út: elutasított kártya → újrapróbálás → az is véglegesen bukik → a
+    // vevő a nyitva hagyott fülön befejezi az ELSŐ intentet. A pénz a bankban,
+    // a fizetés `failed`, a bizonylat nyitva, a dunning újra terhel.
+    $paymentId = webhook_payment_awaiting_action();
+
+    DB::table('payments')->where('id', $paymentId)->update([
+        'state' => 'failed',
+        'gateway_reference' => 'pi_ujabb_probalkozas',
+    ]);
+
+    Http::fake([
+        'api.stripe.com/v1/payment_intents/'.INTENT => Http::response(
+            webhook_intent_response('payment_intent_succeeded')
+        ),
+    ]);
+
+    $eventId = webhook_stored_event('payment_intent.succeeded', INTENT);
+
+    $this->processor->process($eventId);
+
+    expect(webhook_work_state($eventId)->state)->toBe('processed')
+        ->and(DB::table('outbox_events')->where('name', 'payment.money_after_close')->count())->toBe(1)
+        // A fizetés lezárt marad: az újranyitás döntés, nem következmény.
+        ->and(DB::table('payments')->where('id', $paymentId)->value('state'))->toBe('failed');
 });
 
 it('a megelőzött kísérlet NEM rendezett kimenetele csak a kísérlet sorát írja', function () {

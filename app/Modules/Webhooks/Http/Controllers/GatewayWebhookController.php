@@ -76,7 +76,23 @@ final class GatewayWebhookController
         // bytes, and json_encode(json_decode($body)) is a different string.
         $payload = $request->getContent();
 
-        if (strlen($payload) > self::MAX_BODY_BYTES) {
+        $declared = (int) $request->headers->get('Content-Length', '0');
+
+        if ($payload === '' && $declared > 0) {
+            // PHP discarded it before we ever saw it — `post_max_size` does
+            // that silently, and hands the handler an empty body. Read as a
+            // payload, an empty string fails the signature check, so a
+            // legitimate oversized event would be logged as a forgery and
+            // nobody would ever look for the real cause.
+            Log::error('A webhook body never reached the application.', [
+                'provider' => $provider,
+                'declared_bytes' => $declared,
+            ]);
+
+            return response()->json(['error' => 'payload_too_large'], 413);
+        }
+
+        if (strlen($payload) > self::MAX_BODY_BYTES || $declared > self::MAX_BODY_BYTES) {
             Log::warning('A webhook body was refused for its size.', [
                 'provider' => $provider,
                 'bytes' => strlen($payload),

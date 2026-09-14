@@ -117,7 +117,10 @@ function root_routes(): array
     return array_values(array_filter(
         Router::getRoutes()->getRoutes(),
         fn (Route $route): bool => ! str_starts_with($route->uri(), 'v1/')
-            && ! str_starts_with($route->uri(), 'horizon'),
+            // Pontosan a Horizon útvonalai, nem minden, ami így KEZDŐDIK: egy
+            // jövőbeli `horizon-export` a prefix-illesztésen kicsúszna.
+            && $route->uri() !== 'horizon'
+            && ! str_starts_with($route->uri(), 'horizon/'),
     ));
 }
 

@@ -54,6 +54,11 @@ final class PayloadRedaction
         // Not card data, but a live capability: a client secret in a table is
         // a way to confirm somebody else's payment.
         'client_secret',
+        // Not named by any prohibition, and kept out anyway. It is the field a
+        // deletion request is actually about, it sits here in a table with no
+        // tenant and no DELETE grant, and nothing in the processing path reads
+        // it. Three separate spellings, because the provider uses all three.
+        'email', 'receipt_email', 'customer_email',
     ];
 
     /**
@@ -71,8 +76,14 @@ final class PayloadRedaction
         'radar_options',
     ];
 
-    /** A card number's shape, with or without the usual separators. */
-    private const PAN_SHAPE = '/^\s*(?:\d[ -]?){12,18}\d\s*$/';
+    /**
+     * A card number's shape, with or without the usual separators.
+     *
+     * Twelve digits at the low end, not thirteen: ISO 7812 allows a
+     * twelve-digit number, and a pattern that starts at thirteen lets exactly
+     * those through.
+     */
+    private const PAN_SHAPE = '/^\s*(?:\d[ -]?){11,18}\d\s*$/';
 
     /**
      * An address literal, tightly. A loose pattern would also swallow a bare
@@ -81,21 +92,65 @@ final class PayloadRedaction
      */
     private const IPV4_SHAPE = '/^\s*(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}\s*$/';
 
-    private const IPV6_SHAPE = '/^\s*(?=.*::|(?:[0-9A-Fa-f]{1,4}:){7})[0-9A-Fa-f:]{2,45}\s*$/';
+    /**
+     * The dot is in the character class for the IPv4-mapped form
+     * (`::ffff:203.0.113.9`), which otherwise passed both patterns — the IPv6
+     * one because it rejected the dots, the IPv4 one because it is anchored.
+     */
+    private const IPV6_SHAPE = '/^\s*(?=.*::|(?:[0-9A-Fa-f]{1,4}:){7})[0-9A-Fa-f:.]{2,45}\s*$/';
+
+    /**
+     * Things that may not be kept even when they are only part of a longer
+     * string — which is where the whole-value patterns above stop being
+     * enough.
+     *
+     * A 3DS redirect is the case that matters: the field is called `url`, so
+     * no name rule fires, and the client secret sits in its query string.
+     * That URL is the capability the `client_secret` entry above exists to
+     * keep out, and it was walking straight past it on every
+     * `requires_action` event.
+     */
+    private const EMBEDDED_SHAPES = [
+        // A client secret, however it is carried.
+        '/[A-Za-z0-9_]*_secret_[A-Za-z0-9_-]+/',
+        '/client_secret=[^&\s"]+/i',
+        // An address literal inside a message.
+        '/(?<![0-9.])(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?![0-9.])/',
+        // An e-mail address inside a message.
+        '/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/',
+    ];
+
+    /**
+     * The same depth the adapters parse at.
+     *
+     * Shared rather than chosen twice: a redactor that allows more than the
+     * parser is a redactor that never reports anything, and one that allows
+     * less quietly starts throwing payloads away the day somebody raises the
+     * parser's limit.
+     */
+    public const MAX_DEPTH = 16;
 
     public static function apply(string $payload): string
     {
-        $decoded = json_decode($payload, true, 32);
+        $decoded = json_decode($payload, true, self::MAX_DEPTH);
 
         if (! is_array($decoded)) {
-            // Not JSON, or nested past anything a provider sends. We cannot
-            // see inside it, so we cannot promise it holds nothing forbidden —
-            // and storing it on that promise is the thing this class exists to
-            // stop. The digest still records what arrived.
+            // Not JSON, or nested past what the adapters parse. We cannot see
+            // inside it, so we cannot promise it holds nothing forbidden — and
+            // storing it on that promise is the thing this class exists to
+            // stop. What is left is the digest, which proves what arrived
+            // without keeping it, and the columns beside the payload: the
+            // type, the object it named, and when.
             return (string) json_encode(['[unreadable]' => true]);
         }
 
-        return (string) json_encode(self::walk($decoded), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $encoded = json_encode(self::walk($decoded), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+        // Encoding can fail on what decoding accepted — malformed UTF-8 inside
+        // a string, most plausibly. Storing nothing is better than storing
+        // `false` cast to an empty string and calling it the provider's
+        // message; the digest still records what arrived.
+        return $encoded === false ? (string) json_encode(['[unreadable]' => true]) : $encoded;
     }
 
     public static function digest(string $payload): string
@@ -148,6 +203,9 @@ final class PayloadRedaction
             }
         }
 
-        return $item;
+        // What is left is a value we keep, with the forbidden parts of it
+        // taken out — a redirect URL still says where the customer was sent,
+        // without carrying the secret that lets anyone finish the payment.
+        return (string) preg_replace(self::EMBEDDED_SHAPES, self::MARK, $item);
     }
 }

@@ -129,6 +129,60 @@
       terhelés, amit semmi nem talál meg
 - [x] tizennégy ültetett hiba, mind elbukott
 
+## M2.3 — biztonsági review második kör (2026-09-16): 1 blokkoló, 2 komoly
+
+- [x] **A negyedik eset, amit magam kerestem és nem találtam meg.** Az
+      `isSettled()` csak a `succeeded`-et jelenti, az állapotgép viszont a
+      `failed`-ből és a `canceled`-ből sem enged nyilat sehová — a „nem
+      rendezett, tehát nyitott" olvasat egy lezárt fizetésnél
+      `ForbiddenPaymentTransition`-be futott. Az út mai kódon végigjárható:
+      elutasított kártya → újrapróbálás → az is véglegesen bukik → a vevő a
+      nyitva hagyott fülön befejezi az ELSŐ intentet. **A pénz a bankban, a
+      fizetés `failed`, a bizonylat nyitva, a dunning újra terhel** — és a
+      jelzés nem a riadó, hanem egy átmenet-hiba a holtlevélben. A vágás most
+      `isFinal()`, az esemény neve pedig `payment.money_after_close`: a régi
+      `double_settlement` egy bukott fizetésnél a rossz helyzetet írta le
+- [x] **A 3DS átirányítás `client_secret`-je túlélte a szűrést.** A mező neve
+      `url`, tehát a névlista nem fogta, az alakvizsgálat pedig teljes értékre
+      illesztett — miközben ugyanaz a képesség van benne, amit a `client_secret`
+      tiltás kizár, és MINDEN 3DS-es eseményen érkezik. Részsztring-szabályok a
+      string értékekre: titok, szövegbe ágyazott IP, szövegbe ágyazott e-mail
+- [x] **Az e-mail három mezőnéven is bent maradt** (`receipt_email`,
+      `customer_email`, `email`), miközben ugyanaz az e-mail a
+      `billing_details`-en belül eltűnt. Nem a 2./12. tiltás esete, de pont ez
+      az a mező, amiről egy törlési kérés szól — egy bérlőhöz nem kötött
+      táblában, amit a feldolgozó nem is olvas
+- [x] mért rések, mind mérésből: IPv4-be ágyazott IPv6 (`::ffff:…`), szövegbe
+      ágyazott IP, 12 jegyű PAN (az ISO 7812 enged ilyet, a minta 13-tól indult)
+- [x] a redaktor és a beolvasó mélységkorlátja közös konstans — a lazább
+      redaktor csendben `[unreadable]`-t termelne, ha valaki a parsert emeli
+- [x] a megelőzött kísérlet állapotírása auditsort hagy; a kísérlet-keresés
+      rendezett (`ordinal`), nem a `first()` néma választása
+- [x] a `payment.failed` dedupe-kulcsa a hibakód helyett a **következményeket**
+      viszi (`retryable`/`needs_customer`/`must_detach`): ugyanannak az
+      elutasításnak a két megfogalmazása összeolvad, egy MÁSIK következményű
+      viszont átmegy — a vevő ugyanazt az intentet másik kártyával is
+      megerősítheti, új kísérlet-sor nélkül. A `requires_action` kulcsában ott
+      az `action_url` lenyomata: egy lecserélt kihívásnál a régi címre
+      visszaküldeni a vevőt annyi, mint sehová
+- [x] a >8 MiB törzs eddig **aláírás-hibaként** naplózódott: a PHP
+      `post_max_size`-a némán üres törzset ad, amit a HMAC elutasít. A
+      `Content-Length` és az üres törzs együtt 413-at ad, nem hamisítvány-riadót
+- [x] a `metadata.ventpay_attempt_id` valójában `payment:{uuid}:{ordinal}` volt,
+      tehát a belső fizetés-azonosítónkat vitte a bérlőre nem szűrt payloadba.
+      Most átlátszatlan `ventpay_operation` lenyomat — ugyanúgy megtalálható
+      annak, aki ki tudja számolni, és semmit nem mond annak, aki nem
+- [x] a takarítás nyomot hagy és darabol; a nyom a logban, nem az
+      `audit_logs`-ban — minden auditsor egy bérlőé, ezeknek az eseményeknek
+      pedig nincs bérlőjük, és a futást bérlőnként szétosztva olyasmit
+      rögzítenénk, ami bérlőnként nem történt meg
+- [x] hét ültetett hiba; **három túlélte**, és mindhárom lelet volt: az URL-ben
+      álló titkot egy másik szabály is fogta (külön teszt kellett arra az
+      alakra, ahol csak a paraméternév véd), az e-mail-névlista és az
+      alakvizsgálat szándékosan átfed (kimondva, nem teszttel álcázva), a
+      darabolás és a `horizon/` prefix pedig olyan pontosítás, aminek ma nincs
+      megfigyelhető különbsége — ez is kimondva
+
 ## Amit ez a packet NEM csinál
 
 - **vita- és `charge.*` események** (HUMAN-QUEUE #28): tárolva, feldolgozatlanul.
