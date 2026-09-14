@@ -594,7 +594,7 @@ it('a MEGERŐSÍTETT adószám bizonyíték nélkül is elég — és rögzíthe
     expect($decision->treatment)->toBe(TaxTreatment::ReverseCharge);
 
     $id = app(TaxDeterminations::class)
-        ->record((string) Str::uuid(), $decision);
+        ->record(null, $decision);
 
     expect(DB::table('tax_determinations')->where('id', $id)->value('treatment'))->toBe('reverse_charge');
 });
@@ -617,7 +617,7 @@ it('az elbírálás OKA is rögzül, nem csak a ténye', function () {
     expect($decision->reviewReason)->toBe(ReviewReason::ContradictingEvidence)
         ->and($decision->reference())->toBe('manual review');
 
-    $id = app(TaxDeterminations::class)->record((string) Str::uuid(), $decision);
+    $id = app(TaxDeterminations::class)->record(null, $decision);
 
     /** @var object{reference: string, review_reason: string} $row */
     $row = DB::table('tax_determinations')->where('id', $id)->first();
@@ -657,7 +657,7 @@ it('a KIMARADÁS alatt hozott OSS-döntés megkülönböztethető marad', functi
         ->and($decision->taxRateId)->toBe($de)
         ->and($decision->reviewReason)->toBe(ReviewReason::VerificationUnavailable);
 
-    $id = app(TaxDeterminations::class)->record((string) Str::uuid(), $decision);
+    $id = app(TaxDeterminations::class)->record(null, $decision);
 
     /** @var object{treatment: string, review_reason: string} $row */
     $row = DB::table('tax_determinations')->where('id', $id)->first();
@@ -688,7 +688,9 @@ it('az ALAP megnevezése követi a valóságot, nem egy alapértelmezést', func
     expect($this->engine->determine(tax_context('DE', business: true, vatNumber: 'DE123456789'))->grounds)
         ->toBe(DecisionGrounds::VerifiedVatNumber);
 
-    expect($at)->not->toBeEmpty();
+    // És az osztrák fogyasztó tényleg az osztrák kulcsot kapta — a bizonyíték
+    // mint alap nem jelent kulcs nélküli döntést.
+    expect($this->engine->determine(tax_context('AT'))->taxRateId)->toBe($at);
 });
 
 it('IDEGEN országú adószám a belföldi rövidítést sem nyitja ki', function () {

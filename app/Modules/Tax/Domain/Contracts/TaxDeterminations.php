@@ -18,7 +18,15 @@ use App\Modules\Tax\Domain\TaxDecision;
 interface TaxDeterminations
 {
     /**
+     * @param  ?string  $billingDocumentId  the document this decides, when
+     *                                      there is one. Null while the
+     *                                      decision is taken ahead of a
+     *                                      document — a preview, or M3.2 before
+     *                                      the Billing wiring in M3.3. The
+     *                                      column carries a foreign key, so a
+     *                                      non-null value has to name a real
+     *                                      document of this tenant.
      * @return string the determination's id, for the document to cite
      */
-    public function record(string $billingDocumentId, TaxDecision $decision): string;
+    public function record(?string $billingDocumentId, TaxDecision $decision): string;
 }

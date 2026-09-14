@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Tax\Domain\HomeRateAssumption;
 use Illuminate\Support\Facades\DB;
 use Tests\Concerns\LoadsTaxRates;
 use Tests\Concerns\RefreshesSchema;
@@ -9,99 +10,82 @@ use Tests\Concerns\RefreshesSchema;
 uses(RefreshesSchema::class, LoadsTaxRates::class);
 
 /**
- * A belföldi rövidítés feltevése, kimondva és ellenőrizve.
+ * A belföldi rövidítés feltevése, ellenőrizhetően.
  *
  * A motor a belföldi üzleti vevőnél nem kérdez VIES-t, és a belföldi adószámot
  * önmagában elfogadja az ország megállapítására. Az érvelés az, hogy ez a
- * BIZTOS irány: aki kitalál egy belföldi adószámot, több adót fizet, nem
- * kevesebbet.
+ * BIZTOS irány: aki kitalál egy belföldi adószámot, TÖBB adót fizet.
  *
- * Ez viszont nem a kódból következik, hanem abból, hogy a honos ország kulcsa a
- * legmagasabb a betöltöttek közül. A `home_country` env-ből jön, és egy második
- * telephely üzleti döntés — a nap, amikor a feltevés megdől, legyen CI-hiba, ne
- * csendes adókiesés.
+ * Ez nem a kódból következik, hanem abból, hogy a honos kulcs vezet minden
+ * átfedő időszakban — és a honos ország env-ből jön.
+ *
+ * Az előző változat ezt egy tesztbe írt hurokkal „őrizte", ami SOHA nem futott
+ * le: a kulcstábla szándékosan üres, és a trait ki is üríti. Egy másik teszt
+ * pedig ugyanazt a hurkot ÚJRA leírta, ahelyett hogy meghívta volna — vagyis az
+ * algoritmust bizonyította papíron, nem az őrt a fájlban. Két docblock mutatott
+ * erre a tesztre mint a feltevés ellenőrzésének helyére. Nem ellenőrizte sehol.
+ *
+ * A feltevés mostantól hívható kód (`HomeRateAssumption`), amit ez a fájl
+ * fixtúrákkal mér, és a `ventpay:check-tax-rates` parancs a VALÓDI kulcsokon —
+ * mert a kulcsokat ember tölti egy éles adatbázisba (#45), és amit a CI lát, az
+ * per definíció üres.
  */
-it('a honos ország kulcsa nem alacsonyabb egyetlen betöltött kulcsnál sem', function () {
-    // MINDEN kulcsnemre és MINDEN érvényességi ablakra — átfedésenként, mert
-    // egy visszamenőleges teljesítésre lezárt ablakok döntenek.
-    //
-    // A tábla ma szándékosan üres (#45), tehát az állítás üresen igaz. A teszt
-    // akkor is itt van, hogy a betöltés napján megszólaljon — és a
-    // `LoadsTaxRates` trait `tearDown`-ja garantálja, hogy amit itt lát, az
-    // tényleg a betöltés és nem az előző tesztfájl maradéka.
-    $home = (string) config('ventpay.tax.home_country');
-    $rates = DB::connection('pgsql_owner')->table('tax_rates')->get();
-
-    $violations = [];
-
-    // Ablakonként, nem a honos ország MAXIMUMÁHOZ mérve. A maximum összemossa
-    // az időt: HU 27% 2026-06-30-ig, HU 25% utána, DE 26% ugyanattól a naptól —
-    // a maximum (27) mindenkinél nagyobb, tehát a teszt zöld, holott
-    // 2026-07-01-től a kitalált magyar adószám KEVESEBB adót fizet. Épp az az
-    // eset, amiért ez az őr létezik.
-    foreach ($rates as $other) {
-        if ($other->country === $home) {
-            continue;
-        }
-
-        foreach ($rates as $ours) {
-            if ($ours->country !== $home || $ours->kind !== $other->kind) {
-                continue;
-            }
-
-            $overlap = ($ours->valid_to === null || $ours->valid_to >= $other->valid_from)
-                && ($other->valid_to === null || $other->valid_to >= $ours->valid_from);
-
-            if ($overlap && $other->rate_bps > $ours->rate_bps) {
-                $violations[] = "{$other->country} {$other->kind} {$other->rate_bps} > {$home} "
-                    ."{$ours->rate_bps} ({$ours->valid_from}…)";
-            }
-        }
-    }
-
-    expect($violations)->toBe([], implode('; ', $violations)
-        .' — a belföldi rövidítés „a biztos irány" érve megdőlt: egy kitalált belföldi '
-        .'adószám ettől kezdve KEVESEBB adót eredményez, nem többet.');
-});
-
-it('a kulcstábla üres, és ez szándékos', function () {
-    // A #45 emberi kapu: a kulcsok betöltése ember dolga, forrásmegjelöléssel.
-    // Ha ez a teszt egyszer megbukik, az azt jelenti, hogy valaki kulcsokat
-    // tett a repóba — és akkor a fenti teszt lesz az, ami számít.
-    expect(DB::connection('pgsql_owner')->table('tax_rates')->count())->toBe(0);
-});
-
-it('az őr ÁTFEDÉSENKÉNT mér, nem a honos maximumhoz', function () {
-    // A kényszer miatt nem lehet két átfedő HU sor, tehát a lezárás–nyitás pár
-    // a valódi alak: 27% júniusig, 25% júliustól. A német 26% júliustól KISEBB,
-    // mint a régi magyar maximum — a maximumhoz mérve ez átmenne.
+it('megtalálja, ha egy másik tagállam kulcsa ÁTFEDŐ időszakban magasabb', function () {
+    // A valódi alak: a kényszer miatt nem lehet két átfedő HU sor, tehát a
+    // kulcsváltás lezárás–nyitás párként áll. A német 26% júliustól KISEBB,
+    // mint a régi magyar 27% — a maximumhoz mérve ez átmenne.
     $this->loadTaxRate('HU', 'standard', 2_700, '2020-01-01', '2026-06-30');
     $this->loadTaxRate('HU', 'standard', 2_500, '2026-07-01');
     $this->loadTaxRate('DE', 'standard', 2_600, '2026-07-01');
 
-    $home = (string) config('ventpay.tax.home_country');
-    $rates = DB::connection('pgsql_owner')->table('tax_rates')->get();
+    expect(HomeRateAssumption::violations($this->ownedTaxRates()->get(), 'HU'))
+        ->toHaveCount(1)
+        ->and(HomeRateAssumption::violations($this->ownedTaxRates()->get(), 'HU')[0])
+        ->toContain('DE standard 2600 > HU 2500');
+});
 
-    $found = false;
+it('a nem átfedő magasabb kulcs viszont nem jogsértés', function () {
+    // A német 26% csak júniusig élt, a magyar 25% júliustól — nincs olyan nap,
+    // amikor mindkettő áll, tehát nincs mihez képest kevesebbet fizetni.
+    $this->loadTaxRate('HU', 'standard', 2_700, '2020-01-01', '2026-06-30');
+    $this->loadTaxRate('HU', 'standard', 2_500, '2026-07-01');
+    $this->loadTaxRate('DE', 'standard', 2_600, '2020-01-01', '2026-06-30');
 
-    foreach ($rates as $other) {
-        if ($other->country === $home) {
-            continue;
-        }
+    expect(HomeRateAssumption::violations($this->ownedTaxRates()->get(), 'HU'))->toBe([]);
+});
 
-        foreach ($rates as $ours) {
-            if ($ours->country !== $home || $ours->kind !== $other->kind) {
-                continue;
-            }
+it('kulcsnemenként külön mér', function () {
+    // Egy kedvezményes külföldi kulcs nem mérhető a honos STANDARD kulcshoz.
+    $this->loadTaxRate('HU', 'standard', 2_700);
+    $this->loadTaxRate('HU', 'reduced', 500);
+    $this->loadTaxRate('DE', 'reduced', 700);
 
-            $overlap = ($ours->valid_to === null || $ours->valid_to >= $other->valid_from)
-                && ($other->valid_to === null || $other->valid_to >= $ours->valid_from);
+    expect(HomeRateAssumption::violations($this->ownedTaxRates()->get(), 'HU'))
+        ->toHaveCount(1)
+        ->and(HomeRateAssumption::violations($this->ownedTaxRates()->get(), 'HU')[0])
+        ->toContain('DE reduced 700 > HU 500');
+});
 
-            if ($overlap && $other->rate_bps > $ours->rate_bps) {
-                $found = true;
-            }
-        }
-    }
+it('a parancs ÜRES kulcstáblára NEM mond rendben', function () {
+    // Ez volt a régi teszt csendje: üres táblán zöld. Üres tábla azt jelenti,
+    // hogy devizás számla egyáltalán nem állítható ki — ez nem siker.
+    $this->artisan('ventpay:check-tax-rates')->assertFailed();
+});
 
-    expect($found)->toBeTrue('a 2026-07-01-től átfedő DE 26% > HU 25% eltérést az őrnek meg kell találnia');
+it('a parancs megszólal a valódi kulcsokra', function () {
+    $this->loadTaxRate('HU', 'standard', 2_500, '2026-07-01');
+    $this->loadTaxRate('DE', 'standard', 2_600, '2026-07-01');
+
+    $this->artisan('ventpay:check-tax-rates')
+        ->expectsOutputToContain('DE standard 2600 > HU 2500')
+        ->assertFailed();
+});
+
+it('és rendben lévő kulcsokra sikerrel zár', function () {
+    $this->loadTaxRate('HU', 'standard', 2_700);
+    $this->loadTaxRate('DE', 'standard', 1_900);
+
+    $this->artisan('ventpay:check-tax-rates')->assertSuccessful();
+
+    expect(DB::connection('pgsql_owner')->table('tax_rates')->count())->toBe(2);
 });

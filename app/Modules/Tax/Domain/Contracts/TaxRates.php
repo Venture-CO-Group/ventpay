@@ -13,6 +13,17 @@ interface TaxRates
      *
      * Null rather than a default: the caller has to decide what an absent rate
      * means, and for a document it means a refusal.
+     *
+     * @param  string  $country  ISO 3166-1 alpha-2, UPPER CASE. This is a
+     *                           module boundary and the comparison is exact, so
+     *                           'hu' finds nothing and the caller is sent to
+     *                           the rate table to look for a row that is
+     *                           already there. CountryCode is what produces the
+     *                           canonical form.
+     * @param  string  $kind  one of standard, reduced, zero, exempt
+     * @param  string  $onDate  the day of supply, Y-m-d — not today: a
+     *                          document finalised in August for a July period
+     *                          charges July's rate
      */
     public function inForce(string $country, string $kind, string $onDate): ?StoredTaxRate;
 }

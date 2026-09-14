@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Tax\Infrastructure;
 
+use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
 use App\Modules\Tax\Domain\CountryCode;
@@ -29,6 +31,8 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
     public function __construct(
         private DatabaseManager $database,
         private TenantContext $tenants,
+        private AuditLog $audit,
+        private CurrentActor $actors,
     ) {}
 
     /**
@@ -67,8 +71,10 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
     /**
      * Whether the cited verification actually supports this decision.
      *
-     * Read inside the caller's transaction, so it cannot change between the
-     * check and the insert.
+     * Read inside the same transaction as the insert, so a row that passes the
+     * check cannot be gone by the time the determination lands. The insert
+     * happens first and this runs after it — a failure here rolls both back,
+     * which is what makes "the grounds are there" true of what is committed.
      */
     private function verificationSupports(TaxDecision $decision): bool
     {
@@ -91,7 +97,7 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
             && (string) $check->country === $decision->placeOfSupply;
     }
 
-    public function record(string $billingDocumentId, TaxDecision $decision): string
+    public function record(?string $billingDocumentId, TaxDecision $decision): string
     {
         $id = (string) Str::uuid();
         $tenantId = $this->tenants->id();
@@ -121,6 +127,30 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
                     .'Recording the conclusion without them is worse than recording nothing.'
                 );
             }
+
+            // The audit row, because the platform rule is that every domain
+            // write leaves one — and this module had none at all. The tables
+            // are append-only and tenant-scoped, which answers "what" and
+            // "whose"; it does not answer WHO, and this is the module whose
+            // rows a tax authority reads.
+            //
+            // The VAT number is deliberately not in it: it identifies a sole
+            // trader (HUMAN-QUEUE #47), and the determination cites the
+            // verification row that holds it.
+            $this->audit->record(
+                action: 'tax.determined',
+                resourceType: 'tax_determination',
+                resourceId: $id,
+                actor: $this->actors->actor(),
+                changes: [
+                    'billing_document_id' => $billingDocumentId,
+                    'treatment' => $decision->treatment->value,
+                    'place_of_supply' => $decision->placeOfSupply,
+                    'rate_bps' => $decision->rateBps,
+                    'grounds' => $decision->grounds?->value,
+                    'review_reason' => $decision->reviewReason?->value,
+                ],
+            );
 
             if ($decision->evidence === []) {
                 return;

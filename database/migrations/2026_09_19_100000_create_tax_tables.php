@@ -31,8 +31,10 @@ use Illuminate\Support\Facades\Schema;
  * of evidence, and one of the sources is the checkout's IP address — which is
  * personal data, and which the fourteen prohibitions forbid storing raw. The
  * country is what the tax decision needs; the address is what a breach would
- * leak. A CHECK constraint keeps the column to two letters, so an IP cannot be
- * put there by a caller who means well.
+ * leak. Two things keep it that way: the column is char(2), which is what
+ * actually refuses an IP address, and a CHECK requires two upper-case letters,
+ * which refuses everything else that fits in two characters. Worth separating,
+ * because the type was doing the work the CHECK was being credited with.
  */
 return new class extends Migration
 {
@@ -164,10 +166,9 @@ return new class extends Migration
         });
 
         // The verification a decision rests on, anchored like the rest of the
-        // chain. It was the one link left loose, and it is the link that
-        // carries the consultation number — the part a tax authority accepts as
-        // evidence. Unanchored, a determination could cite a row that does not
-        // exist, or another tenant's.
+        // chain — it carries the consultation number, the part a tax authority
+        // accepts as evidence. Unanchored, a determination could cite a row
+        // that does not exist, or another tenant's.
         DB::statement(
             'alter table tax_determinations add constraint tax_determinations_vies_same_tenant
              foreign key (tenant_id, vies_check_id) references vies_checks (tenant_id, id) on delete restrict'
@@ -177,6 +178,17 @@ return new class extends Migration
         // can never be attached to another tenant's determination.
         DB::statement(
             'alter table tax_determinations add constraint tax_determinations_tenant_id_unique unique (tenant_id, id)'
+        );
+
+        // And the document itself, for the same reason. This was the link that
+        // actually stayed loose while a comment claimed the other one was the
+        // last: every test passed a random uuid as the document id, so nothing
+        // ever noticed. A determination that cites a document nobody can find
+        // is a tax decision with no subject.
+        DB::statement(
+            'alter table tax_determinations add constraint tax_determinations_document_same_tenant
+             foreign key (tenant_id, billing_document_id) references billing_documents (tenant_id, id)
+             on delete restrict'
         );
 
         // One decision per document. The table is append-only, so a second

@@ -14,10 +14,11 @@ use Illuminate\Support\Str;
  * The rate table (specifikáció 11.4).
  *
  * Not tenant-scoped: what a member state charges on a day is the same fact for
- * everybody. Append-only: a rate change closes the old row and opens a new one,
- * so a document that cites a row can still be reconstructed after the change —
- * which is the entire reason the specification stores an id rather than a
- * percentage.
+ * everybody. Read-only to the application — the owner role loads and corrects
+ * rows, the application never writes one — and the intended discipline is that
+ * a rate change closes the old row and opens a new one, so a document citing a
+ * row can still be reconstructed after the change. That is what the
+ * specification's "store the id, not the percentage" rests on.
  */
 final readonly class DatabaseTaxRates implements TaxRates
 {

@@ -556,21 +556,21 @@ it('a rögzítő elutasítja a MÁS ORSZÁG ellenőrzésére hivatkozó döntés
     // külön eset kell hozzá.
     $checkId = cited_check($this->tenant->id, valid: true, country: 'DE');
 
-    expect(fn () => app(TaxDeterminations::class)->record((string) Str::uuid(), reverse_charge_citing($checkId)))
+    expect(fn () => app(TaxDeterminations::class)->record(null, reverse_charge_citing($checkId)))
         ->toThrow(LogicException::class);
 });
 
 it('a rögzítő elutasítja az ÉRVÉNYTELEN ellenőrzésre hivatkozó döntést', function () {
     $checkId = cited_check($this->tenant->id, valid: false, country: 'AT');
 
-    expect(fn () => app(TaxDeterminations::class)->record((string) Str::uuid(), reverse_charge_citing($checkId)))
+    expect(fn () => app(TaxDeterminations::class)->record(null, reverse_charge_citing($checkId)))
         ->toThrow(LogicException::class);
 });
 
 it('a megfelelő ellenőrzésre hivatkozó döntést viszont elfogadja', function () {
     $checkId = cited_check($this->tenant->id, valid: true, country: 'AT');
 
-    $id = app(TaxDeterminations::class)->record((string) Str::uuid(), reverse_charge_citing($checkId));
+    $id = app(TaxDeterminations::class)->record(null, reverse_charge_citing($checkId));
 
     expect(DB::table('tax_determinations')->where('id', $id)->value('grounds'))
         ->toBe('verified_vat_number');
@@ -582,7 +582,7 @@ it('a BELFÖLDI adószámra alapozott döntés bizonyíték nélkül is rögzít
     // keresett — belföldön viszont egyik sincs. A motor és a rögzítő így
     // ellentmondott egymásnak, és az első magyar B2B bizonylat, amihez a hívó
     // nem gyűjt jelzést, kezeletlen kivétellel vitte volna el a futást.
-    $id = app(TaxDeterminations::class)->record((string) Str::uuid(), new TaxDecision(
+    $id = app(TaxDeterminations::class)->record(null, new TaxDecision(
         treatment: TaxTreatment::Domestic,
         placeOfSupply: 'HU',
         taxRateId: $this->loadTaxRate('HU', 'standard', 2_700),
@@ -597,7 +597,7 @@ it('a BELFÖLDI adószámra alapozott döntés bizonyíték nélkül is rögzít
 });
 
 it('de a belföldi alapra hivatkozó döntés MÁS országra nem rögzíthető', function () {
-    expect(fn () => app(TaxDeterminations::class)->record((string) Str::uuid(), new TaxDecision(
+    expect(fn () => app(TaxDeterminations::class)->record(null, new TaxDecision(
         treatment: TaxTreatment::Oss,
         placeOfSupply: 'AT',
         taxRateId: $this->loadTaxRate('AT', 'standard', 2_000),
@@ -659,7 +659,7 @@ it('az őr a BIZONYÍTÉKOS úton is fut, nem csak üres bizonyítéknál', func
     // hogy a hivatkozott ellenőrzés érvényes és a megfelelő országé legyen.
     $checkId = cited_check($this->tenant->id, valid: false, country: 'AT');
 
-    expect(fn () => app(TaxDeterminations::class)->record((string) Str::uuid(), new TaxDecision(
+    expect(fn () => app(TaxDeterminations::class)->record(null, new TaxDecision(
         treatment: TaxTreatment::ReverseCharge,
         placeOfSupply: 'AT',
         taxRateId: null,
@@ -672,7 +672,7 @@ it('az őr a BIZONYÍTÉKOS úton is fut, nem csak üres bizonyítéknál', func
 });
 
 it('a bizonyítékra hivatkozó döntésnek TÉNYLEG kell bizonyíték', function () {
-    expect(fn () => app(TaxDeterminations::class)->record((string) Str::uuid(), new TaxDecision(
+    expect(fn () => app(TaxDeterminations::class)->record(null, new TaxDecision(
         treatment: TaxTreatment::Oss,
         placeOfSupply: 'AT',
         taxRateId: $this->loadTaxRate('AT', 'standard', 2_000),
@@ -690,7 +690,7 @@ it('a megerősített alap ELLENŐRZÉST is kell hogy nevezzen', function () {
     //
     // BIZONYÍTÉKKAL, szándékosan: bizonyíték nélkül a döntés a másik ágon is
     // elbukna, tehát a teszt nem ezt a feltételt mérné.
-    expect(fn () => app(TaxDeterminations::class)->record((string) Str::uuid(), new TaxDecision(
+    expect(fn () => app(TaxDeterminations::class)->record(null, new TaxDecision(
         treatment: TaxTreatment::ReverseCharge,
         placeOfSupply: 'AT',
         taxRateId: null,
@@ -701,7 +701,10 @@ it('a megerősített alap ELLENŐRZÉST is kell hogy nevezzen', function () {
         grounds: DecisionGrounds::VerifiedVatNumber,
     )))->toThrow(LogicException::class);
 
-    // És a séma is: a `grounds` megvan, de a hivatkozás nincs.
+    // És a rögzítés egészében visszagördül — nem fél sor marad. (Ezt az
+    // alkalmazás tranzakciója adja, nem egy kényszer: a sémában nincs olyan
+    // szabály, ami a `verified_vat_number` alapot nem-null hivatkozáshoz
+    // kötné, és ezt jobb kimondani, mint úgy tenni, mintha lenne.)
     expect(DB::table('tax_determinations')->count())->toBe(0);
 });
 
@@ -775,4 +778,94 @@ it('a kimaradás-kapcsoló csak a két értelmes értéket fogadja el', function
         amount: Money::of(10_000, new Currency('EUR', 2)),
         suppliedOn: '2026-04-10',
     )))->toThrow(RuntimeException::class, "only 'manual_review' and 'oss'");
+});
+
+it('a bizonyíték országa a CHECK-en is fennakad, nem csak a típus hosszán', function () {
+    // A `203.0.113.7` a `char(2)` HOSSZÁN bukik el, nem a CHECK-en — tehát a
+    // „nyers IP-t a CHECK zárja" állítás a típusra támaszkodott. Amit CSAK a
+    // CHECK fog: a kétkarakteres, de nem nagybetűs alak.
+    $id = app(TaxDeterminations::class)->record(null, new TaxDecision(
+        treatment: TaxTreatment::Oss,
+        placeOfSupply: 'AT',
+        taxRateId: $this->loadTaxRate('AT', 'standard', 2_000),
+        rateBps: 2_000,
+        taxAmount: Money::of(2_000, new Currency('EUR', 2)),
+        evidence: [new Evidence(EvidenceKind::BillingAddress, 'AT')],
+        grounds: DecisionGrounds::Evidence,
+    ));
+
+    foreach (['de', '12', 'a1'] as $notACountry) {
+        expect(fn () => DB::transaction(fn () => DB::table('tax_evidences')->insert([
+            'id' => (string) Str::uuid(),
+            'tenant_id' => $this->tenant->id,
+            'tax_determination_id' => $id,
+            'kind' => 'ip_country',
+            'country' => $notACountry,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ])))->toThrow(QueryException::class, 'tax_evidences_country_shape');
+    }
+
+    expect(fn () => DB::transaction(fn () => DB::table('tax_evidences')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'tax_determination_id' => $id,
+        'kind' => 'gyanu',
+        'country' => 'AT',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ])))->toThrow(QueryException::class, 'tax_evidences_kind_allowed');
+});
+
+it('az ÜRES érvényességi tartományt is elutasítja a séma', function () {
+    // `valid_to = valid_from − 1` üres tartományt épít, ami SEMMIVEL nem fed át
+    // — tehát a kizárási kényszer átengedi. Csak a `period_ordered` CHECK fogja,
+    // és arra eddig nem volt eset: a fordított tartományt a daterange maga
+    // dobta, ami elfedte, hogy a CHECK-nek is van dolga.
+    expect(fn () => DB::transaction(fn () => DB::connection('pgsql_owner')->table('tax_rates')->insert([
+        'id' => (string) Str::uuid(), 'country' => 'AT', 'kind' => 'standard', 'rate_bps' => 2_000,
+        'valid_from' => '2026-07-01', 'valid_to' => '2026-06-30', 'source' => 'teszt',
+        'created_at' => now(), 'updated_at' => now(),
+    ])))->toThrow(QueryException::class, 'tax_rates_period_ordered');
+});
+
+it('a kulcstábla alakkényszerei is élnek', function () {
+    $row = [
+        'country' => 'AT', 'kind' => 'standard', 'rate_bps' => 2_000,
+        'valid_from' => '2026-07-01', 'valid_to' => null, 'source' => 'teszt',
+        'created_at' => now(), 'updated_at' => now(),
+    ];
+
+    expect(fn () => DB::transaction(fn () => DB::connection('pgsql_owner')->table('tax_rates')
+        ->insert(['id' => (string) Str::uuid()] + ['country' => 'at'] + $row)))
+        ->toThrow(QueryException::class, 'tax_rates_country_shape')
+        ->and(fn () => DB::transaction(fn () => DB::connection('pgsql_owner')->table('tax_rates')
+            ->insert(['id' => (string) Str::uuid(), 'kind' => 'kedvezmenyes'] + $row)))
+        ->toThrow(QueryException::class, 'tax_rates_kind_allowed');
+});
+
+it('a VIES-sor alakkényszerei is élnek', function () {
+    $row = [
+        'tenant_id' => $this->tenant->id, 'vat_number' => 'DE123456789', 'country' => 'DE',
+        'requested_at' => now(), 'valid' => true, 'consultation_number' => 'W',
+        'created_at' => now(), 'updated_at' => now(),
+    ];
+
+    expect(fn () => DB::transaction(fn () => DB::table('vies_checks')
+        ->insert(['id' => (string) Str::uuid(), 'country' => 'de'] + $row)))
+        ->toThrow(QueryException::class, 'vies_checks_country_shape')
+        ->and(fn () => DB::transaction(fn () => DB::table('vies_checks')
+            ->insert(['id' => (string) Str::uuid(), 'vat_number' => 'de 1'] + $row)))
+        ->toThrow(QueryException::class, 'vies_checks_vat_shape');
+});
+
+it('a döntés teljesítési helye is alakhoz kötött', function () {
+    expect(fn () => DB::transaction(fn () => DB::table('tax_determinations')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id,
+        'billing_document_id' => (string) Str::uuid(), 'treatment' => 'oss',
+        'place_of_supply' => 'at', 'tax_rate_id' => $this->loadTaxRate('AT', 'standard', 2_000),
+        'rate_bps' => 2_000, 'vies_check_id' => null, 'reference' => 'oss',
+        'review_reason' => null, 'grounds' => 'evidence',
+        'decided_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ])))->toThrow(QueryException::class, 'tax_determinations_place_shape');
 });
