@@ -67,6 +67,68 @@
       sorrend-teszt eddig nem mért semmit; a szolgáltatói azonosító szerinti
       keresés után már mér
 
+## M2.3 — biztonsági review első kör (2026-09-16): 2 blokkoló, 7 komoly
+
+- [x] **B1 — a nyers törzs kártyalejáratot és személyes adatot hordozott, egy
+      olyan táblán, aminek nincs DELETE joga.** A szolgáltató dokumentált
+      alakjai a `last_payment_error.payment_method.card.exp_*`-ot, a vevő nevét,
+      e-mail-címét és számlázási címét hozzák, a `review.*` pedig nyers IP-t —
+      és hogy melyik típus érkezik, az a szolgáltató felületén egy
+      jelölőnégyzet. A 2. és a 12. tiltás abszolút, a „tárold nyersen" nem:
+      `PayloadRedaction` mezőnév-lista **és** érték-alak alapján szűr, a
+      ténylegesen érkezett bájtok SHA-256 lenyomata pedig külön oszlopban áll.
+      A `ventpay.retention.gateway_events_months` végre hajtva is van
+      (`ventpay:prune-gateway-events`, a tulajdonos kapcsolatán) — eddig egy
+      megőrzési szabály volt kód nélkül. Az eltérést a spec szövegétől a
+      HUMAN-QUEUE #31 rögzíti
+- [x] **B2 — a visszakérdezés a fizetés hivatkozásából kereste az objektumot.**
+      Egy újrapróbálás új intentet nyit és felülírja azt a hivatkozást, tehát a
+      régiről szóló minden esemény holtlevél lett volna — és a legrosszabb eset
+      **kétszeres terhelés**: a vevő visszamegy a nyitva hagyott fizetési
+      oldalra, a régi intent fizet, és a rendszer egyetlen „ismeretlen objektum"
+      sorral reagál. Most a **kísérlet** hivatkozásából oldódik fel, és három
+      kimenet van: nem rendezett → csak a kísérlet sora; rendezett, a fizetés
+      nyitott → ez a fizetés rendezése, akármilyen régi az intent; rendezett, a
+      fizetés máshol már rendezett → `payment.double_settlement` riadó,
+      felülírás nélkül (HUMAN-QUEUE #30)
+- [x] S1 — a sorrend-őr `>=`-t használt, a szolgáltatói óra viszont másodpercet
+      számol: egy azonnali fizetés `processing` és `succeeded` eseménye
+      ugyanabba a másodpercbe esik, és a második némán kimaradt. Szigorú `>`,
+      és a sor kizárja önmagát
+- [x] S2 — a `payment.failed` / `payment.requires_action` / `payment.outcome_unknown`
+      nem volt deduplikálva. Amíg csak a saját hívás írta, ez kísérletenként egy
+      esemény volt; webhookról ismételve **annyi dunning-lépés és annyi levél,
+      ahány értesítés**. `recordOnce`, kísértetenként és állapotonként — a
+      hibakód szándékosan nincs a kulcsban: ugyanaz az elutasítás máshogy van
+      megfogalmazva a létrehozás hibatestjében és a visszaolvasott intenten
+- [x] S3 — ugyanaz a gyökér, mint a B2, ugyanaz a javítás
+- [x] S4 — a `gateway_object_owners.tenant_id` FK `cascadeOnDelete` nélkül volt:
+      egyetlen PSP-objektummal rendelkező bérlőt nem lehetett volna törölni
+- [x] S5 — a `/v1`-en kívülre tétel egy **névteret** nyitott meg, amiről egyik
+      szerződéses teszt sem mondott semmit. A gyökér-útvonalak halmaza most
+      nevesített és zárt, az írhatók ütemkorláttal, a Horizon kapuja külön
+      állítással
+- [x] S6 — a `gateway_events`, `gateway_event_processing` és
+      `gateway_object_owners` felkerült a tábla-tulajdonosi térképre: RLS
+      nélküli táblákon egy jövőbeli Reporting-lekérdezés bérlőhatáron át
+      olvasna, és semmi nem szólt volna érte
+- [x] S7 — az RLS-őr szó szerint a `tenant_id` oszlopnevet kereste, tehát a
+      `resolved_tenant_id`-t nem is mérlegelte. `like '%tenant_id'`, és a
+      kivétellista mindkét táblát nevesíti
+- [x] a megfontolandókból: a szolgáltató-név mostantól egyeznie kell a
+      beállított driverrel (különben egy bennmaradt titok mellett egy null
+      driveres telepítés valódi eseményeket kezdene feldolgozni); explicit
+      1 MiB törzsméret-korlát (enélkül a plafon a PHP `post_max_size`-a, ami
+      ÜRES törzset ad, tehát egy jogos nagy esemény hamis aláírásnak látszana);
+      az azonosító-oszlopok 255-re bővítve és a hosszabb 400-at kap, nem 500-at;
+      index a `gateway_reference` oszlopokra; az ütemkorlát kulcsa hashelt cím;
+      a `Dispatchable` trait-re külön őr; a Webhooks saját kivételt dob, nem a
+      Payments-ét
+- [x] a kísérlet-azonosítónk mostantól a fizetési intent metaadatában is ott van
+      (`ventpay_attempt_id`) — enélkül egy elveszett létrehozó válasz olyan
+      terhelés, amit semmi nem talál meg
+- [x] tizennégy ültetett hiba, mind elbukott
+
 ## Amit ez a packet NEM csinál
 
 - **vita- és `charge.*` események** (HUMAN-QUEUE #28): tárolva, feldolgozatlanul.

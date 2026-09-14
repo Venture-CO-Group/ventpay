@@ -42,7 +42,12 @@ return new class extends Migration
             $table->timestampTz('created_at');
 
             $table->primary(['provider', 'object_reference']);
-            $table->foreign('tenant_id')->references('id')->on('tenants');
+            // Cascading, like every other tenant-bearing table. Without it a
+            // tenant with a single PSP object cannot be deleted at all
+            // (SQLSTATE 23503) and the application role cannot clear the rows
+            // either — the offboarding path would stop here, on a table whose
+            // whole content is a reference and an id.
+            $table->foreign('tenant_id')->references('id')->on('tenants')->cascadeOnDelete();
         });
 
         DB::statement(

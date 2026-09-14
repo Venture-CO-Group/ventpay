@@ -93,14 +93,19 @@ it('a policy írásra is szűr, nem csak olvasásra', function () {
  * lenne. A tábla ezért a legkevesebbet tartja: egy átlátszatlan hivatkozást,
  * egy típust és egy bérlő-azonosítót. Összeg, ügyfél, payload nincs benne.
  *
+ * A `gateway_event_processing` ugyanezért van itt: a `resolved_tenant_id` az,
+ * amit a feldolgozó KIDERÍTETT, nem az, akié a sor — és a sor a nyers esemény
+ * mellett áll, aminek szintén nincs bérlője. Payloadot nem tart, csak
+ * munkaállapotot.
+ *
  * Aki ezt a listát bővíti, ugyanezt a bekezdést tartozik megírni.
  *
  * @var list<string>
  */
-const DELIBERATELY_UNSCOPED = ['gateway_object_owners'];
+const DELIBERATELY_UNSCOPED = ['gateway_object_owners', 'gateway_event_processing'];
 
-it('a szándékosan RLS-en kívüli táblák listája egy elemű és indokolt', function () {
-    expect(DELIBERATELY_UNSCOPED)->toBe(['gateway_object_owners']);
+it('a szándékosan RLS-en kívüli táblák listája rövid és indokolt', function () {
+    expect(DELIBERATELY_UNSCOPED)->toBe(['gateway_object_owners', 'gateway_event_processing']);
 
     // És tényleg csak azt tartja, amiről a fenti bekezdés szól: egy pénzösszeg
     // vagy egy ügyfél-hivatkozás itt már a tenancy határán kívüli adat lenne.
@@ -116,12 +121,17 @@ it('a szándékosan RLS-en kívüli táblák listája egy elemű és indokolt', 
 it('nincs tenant_id oszlopú tábla a scoped listán kívül', function () {
     // relkind 'r': valódi tábla. A nézetek külön kérdés — rájuk nem az RLS
     // vonatkozik, hanem az alábbi két teszt.
+    //
+    // `like '%tenant_id'`, nem egyenlőség: a `gateway_event_processing`
+    // `resolved_tenant_id`-je ugyanúgy bérlő-azonosító egy RLS nélküli
+    // táblán, és a szó szerinti névre szűrő lekérdezés nem is látta. Egy
+    // átkeresztelt oszlop nem kerülheti meg ezt az őrt.
     $rows = DB::select(
         "select c.relname as table_name
            from pg_attribute a
            join pg_class c on c.oid = a.attrelid
            join pg_namespace n on n.oid = c.relnamespace
-          where n.nspname = 'public' and a.attname = 'tenant_id'
+          where n.nspname = 'public' and a.attname like '%tenant_id'
             and a.attnum > 0 and not a.attisdropped and c.relkind = 'r'"
     );
 

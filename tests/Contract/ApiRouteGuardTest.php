@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Routing\Route;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route as Router;
 
 /**
@@ -96,4 +97,66 @@ it('a hitelesítetlen korlát a tenant-feloldás elé van kötve', function () {
             ->and($tenant)->not->toBeFalse()
             ->and($anonymous)->toBeLessThan($tenant);
     }
+});
+
+/**
+ * Az útvonalak, amik NEM a `/v1` alatt vannak.
+ *
+ * A webhook végpont kivétele a `/v1` őrei alól indokolt — nincs bérlő,
+ * nincs `Idempotency-Key`, a hívó egy szolgáltató. Amit viszont ez a kivétel
+ * mellékesen megnyitott, az egy névtér: az `apiPrefix: ''` miatt a gyökér
+ * szintre bármi felkerülhet, és a `v1_routes()` egyikről sem mond semmit.
+ * Innentől a következő gyökér-útvonalat is látja valaki.
+ *
+ * A Horizon saját irányítópultja külön kérdés, és lentebb külön állítás van rá.
+ *
+ * @return list<Route>
+ */
+function root_routes(): array
+{
+    return array_values(array_filter(
+        Router::getRoutes()->getRoutes(),
+        fn (Route $route): bool => ! str_starts_with($route->uri(), 'v1/')
+            && ! str_starts_with($route->uri(), 'horizon'),
+    ));
+}
+
+it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
+    $uris = array_map(
+        fn (Route $route): string => $route->methods()[0].' '.$route->uri(),
+        root_routes(),
+    );
+
+    sort($uris);
+
+    expect($uris)->toBe([
+        // A kezdőlap.
+        'GET /',
+        // Az egészség-végpont: állapotot nem ír, adatot nem ad.
+        'GET up',
+        // Spec 12.5. Aláírás-ellenőrzés mögött, zárt szolgáltatói listával.
+        'POST webhooks/{provider}',
+    ], 'Új gyökér-útvonal került a rendszerbe. Ha szándékos, vedd fel ide — és '
+        .'előtte mondd meg, mi védi, mert a /v1 őrei nem látják.');
+});
+
+it('a gyökér szintű írható útvonal korlátozott ütemű', function () {
+    foreach (root_routes() as $route) {
+        if (array_intersect(['POST', 'PUT', 'PATCH', 'DELETE'], $route->methods()) === []) {
+            continue;
+        }
+
+        $throttled = array_filter(
+            $route->gatherMiddleware(),
+            fn (mixed $middleware): bool => is_string($middleware) && str_starts_with($middleware, 'throttle'),
+        );
+
+        expect($throttled)->not->toBe([], $route->uri().': nincs ütemkorlát egy hitelesítetlen íráson');
+    }
+});
+
+it('a Horizon irányítópultja senkinek nincs nyitva', function () {
+    // A Horizon POST és DELETE útvonalakat is publikál (job-újrapróbálás,
+    // monitor-törlés). A kapu az egyetlen, ami előttük áll.
+    expect(Gate::allows('viewHorizon'))->toBeFalse();
 });

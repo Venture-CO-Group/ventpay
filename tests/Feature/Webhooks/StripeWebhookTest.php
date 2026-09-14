@@ -288,3 +288,87 @@ it('a semmit sem megnevező eseményt holtlevélbe teszi, nem dolgozza fel', fun
     expect($work->state)->toBe('failed')
         ->and($work->last_error)->toContain('names no object');
 });
+
+it('a tárolt törzs már szűrt, és a lenyomat arról szól, ami érkezett', function () {
+    Queue::fake();
+
+    $payload = (string) json_encode([
+        'id' => 'evt_kartyas',
+        'type' => 'payment_intent.payment_failed',
+        'created' => Carbon::now()->getTimestamp(),
+        'data' => ['object' => [
+            'id' => 'pi_kartyas',
+            'object' => 'payment_intent',
+            'status' => 'requires_payment_method',
+            'last_payment_error' => ['payment_method' => ['card' => [
+                'brand' => 'visa', 'last4' => '4242', 'exp_month' => 11, 'exp_year' => 2031,
+            ]]],
+        ]],
+    ]);
+
+    post_stripe_webhook($payload, webhook_signature_header($payload))->assertOk();
+
+    /** @var object{payload: string, payload_digest: string} $row */
+    $row = stored_webhook_events()->first();
+
+    // A 2. tiltás egy olyan táblán, aminek nincs DELETE joga: ha bekerül, soha
+    // nem jön ki.
+    expect($row->payload)->not->toContain('exp_month')
+        ->and($row->payload)->not->toContain('2031')
+        // És ami érkezett, az bizonyítható marad anélkül, hogy megtartanánk.
+        ->and($row->payload_digest)->toBe(hash('sha256', $payload));
+});
+
+it('a túl nagy törzsre 413, és HMAC-ot sem számolunk rá', function () {
+    // Explicit korlát nélkül a plafon a PHP `post_max_size`-a, ami üres
+    // törzset ad — tehát egy jogos, nagy esemény HAMIS ALÁÍRÁSKÉNT naplózódna.
+    $payload = (string) json_encode([
+        'id' => 'evt_nagy',
+        'type' => 'payment_intent.succeeded',
+        'created' => Carbon::now()->getTimestamp(),
+        'data' => ['object' => ['id' => 'pi_nagy', 'toltelek' => str_repeat('a', 1_100_000)]],
+    ]);
+
+    post_stripe_webhook($payload, webhook_signature_header($payload))->assertStatus(413);
+
+    expect(stored_webhook_events()->count())->toBe(0);
+});
+
+it('az oszlopnál hosszabb azonosítóra 400, nem 500', function () {
+    // Egy 22001 a szolgáltató felé 500, amit újrapróbál, majd letiltja a
+    // végpontot. Egy eseményt elveszíteni olcsóbb, mint a csatornát.
+    $payload = (string) json_encode([
+        'id' => 'evt_hosszu',
+        'type' => str_repeat('a', 300),
+        'created' => Carbon::now()->getTimestamp(),
+        'data' => ['object' => ['id' => 'pi_hosszu']],
+    ]);
+
+    post_stripe_webhook($payload, webhook_signature_header($payload))->assertStatus(400);
+
+    expect(stored_webhook_events()->count())->toBe(0);
+});
+
+it('a beállított drivertől eltérő szolgáltatóra nem indul feldolgozás', function () {
+    // Egy bennmaradt STRIPE_WEBHOOK_SECRET mellett egy null driveren álló
+    // telepítés különben valódi eseményeket kezdene feldolgozni.
+    config()->set('ventpay.payments.driver', 'null');
+
+    $payload = webhook_event_payload();
+
+    post_stripe_webhook($payload, webhook_signature_header($payload))->assertStatus(503);
+
+    expect(stored_webhook_events()->count())->toBe(0);
+});
+
+it('az app role akkor sem törölheti, ha a megőrzési idő letelt', function () {
+    Queue::fake();
+
+    $payload = webhook_event_payload();
+    post_stripe_webhook($payload, webhook_signature_header($payload))->assertOk();
+
+    // A takarítás a tulajdonos kapcsolatán fut. DELETE jogot adni ide azért
+    // nem lehet, mert azzal a kérés útvonala is megkapná — és egy append-only
+    // tábla, amit a kérés útvonala kiüríthet, nem append-only.
+    expect(fn () => DB::delete('delete from gateway_events'))->toThrow(QueryException::class);
+});

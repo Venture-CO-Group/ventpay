@@ -9,7 +9,6 @@ use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Payment\PaymentState;
-use App\Modules\Payments\Domain\UnknownGatewayObject;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -18,6 +17,7 @@ use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use App\Modules\Webhooks\Application\ProcessGatewayEvent;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
+use App\Modules\Webhooks\Domain\UnresolvedGatewayObject;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -284,7 +284,7 @@ it('ismeretlen objektumra nem talál ki semmit — újrapróbálható hibát dob
     // tranzakciónk commitolt. Ezért kivétel, nem csendes eldobás.
     $eventId = webhook_stored_event('payment_intent.succeeded', 'pi_soha_nem_lattuk');
 
-    expect(fn () => $this->processor->process($eventId))->toThrow(UnknownGatewayObject::class);
+    expect(fn () => $this->processor->process($eventId))->toThrow(UnresolvedGatewayObject::class);
 
     expect(webhook_work_state($eventId)->state)->toBe('pending');
 });
@@ -408,6 +408,151 @@ it('a holtlevél újrajátszva a MOSTANI állapotot kérdezi meg, nem a régit',
         ->and((int) webhook_work_state($eventId)->attempts)->toBe(1)
         ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('paid');
 });
+
+it('a MEGELŐZÖTT kísérlet intentjéről szóló esemény hazatalál', function () {
+    // Egy elutasított kártya után a vevő másikat ad: a `retryWith` új intentet
+    // nyit, és a fizetés hivatkozása az újra mutat. A régi intent onnantól
+    // csak a kísérlet során van meg — a fizetés felől keresve minden róla
+    // szóló esemény holtlevél lenne.
+    $paymentId = webhook_payment_awaiting_action();
+    $oldIntent = INTENT;
+
+    DB::table('payments')->where('id', $paymentId)->update([
+        'state' => 'requires_payment_method',
+        'gateway_reference' => 'pi_ujabb_probalkozas',
+    ]);
+
+    Http::fake([
+        'api.stripe.com/v1/payment_intents/'.$oldIntent => Http::response(
+            webhook_intent_response('payment_intent_succeeded')
+        ),
+    ]);
+
+    $eventId = webhook_stored_event('payment_intent.succeeded', $oldIntent);
+
+    $this->processor->process($eventId);
+
+    // A pénz a RÉGI intenten van, és a számla nincs kifizetve — tehát ez a
+    // fizetés rendezése, akármilyen régi az intent.
+    expect(DB::table('payments')->where('id', $paymentId)->value('state'))->toBe('succeeded')
+        ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('paid')
+        ->and(DB::table('payments')->where('id', $paymentId)->value('gateway_reference'))->toBe($oldIntent);
+});
+
+it('ha MINDKÉT intent fizetett, az kétszeres terhelés — hangosan, felülírás nélkül', function () {
+    $paymentId = webhook_payment_awaiting_action();
+    $oldIntent = INTENT;
+
+    // A fizetés egy MÁSIK intenten már rendeződött.
+    DB::table('payments')->where('id', $paymentId)->update([
+        'state' => 'succeeded',
+        'gateway_reference' => 'pi_ujabb_probalkozas',
+        'settled_at' => now(),
+    ]);
+
+    Http::fake([
+        'api.stripe.com/v1/payment_intents/'.$oldIntent => Http::response(
+            webhook_intent_response('payment_intent_succeeded')
+        ),
+    ]);
+
+    $eventId = webhook_stored_event('payment_intent.succeeded', $oldIntent);
+
+    $this->processor->process($eventId);
+
+    expect(DB::table('outbox_events')->where('name', 'payment.double_settlement')->count())->toBe(1)
+        // A fizetés hivatkozása NEM mozdul: nem tudjuk, melyiket kellene
+        // visszaadni, és ez egy döntés, aminek a másik végén egy vevő van.
+        ->and(DB::table('payments')->where('id', $paymentId)->value('gateway_reference'))
+        ->toBe('pi_ujabb_probalkozas')
+        ->and(DB::table('audit_logs')->where('action', 'payment.double_settlement')->count())->toBe(1);
+});
+
+it('a megelőzött kísérlet NEM rendezett kimenetele csak a kísérlet sorát írja', function () {
+    $paymentId = webhook_payment_awaiting_action();
+
+    DB::table('payments')->where('id', $paymentId)->update([
+        'state' => 'succeeded',
+        'gateway_reference' => 'pi_ujabb_probalkozas',
+        'settled_at' => now(),
+    ]);
+
+    Http::fake([
+        'api.stripe.com/v1/payment_intents/'.INTENT => Http::response(
+            webhook_intent_response('payment_intent_requires_action')
+        ),
+    ]);
+
+    $eventId = webhook_stored_event('payment_intent.requires_action', INTENT);
+
+    $this->processor->process($eventId);
+
+    // Az állapotgépnek nincs nyila a rendezettből visszafelé; egy vak
+    // `settle()` itt kivételt dobott volna egy ártalmatlan, elkésett
+    // értesítésre, és holtlevélbe tette volna.
+    expect(DB::table('payments')->where('id', $paymentId)->value('state'))->toBe('succeeded')
+        ->and(webhook_work_state($eventId)->state)->toBe('processed')
+        ->and(DB::table('payment_attempts')->where('gateway_reference', INTENT)->value('state'))
+        ->toBe('requires_action');
+});
+
+it('egy másodpercen belüli két esemény MINDEGYIKE lefut', function () {
+    // A szolgáltatói óra másodpercet számol, és egy azonnali fizetésnél a
+    // `processing` meg a `succeeded` ugyanabba a másodpercbe esik. A `>=`
+    // mellett a második megelőzöttnek számított, a visszakérdezés el sem ment,
+    // és a fizetés `processing`-ben ragadt nyitott számlával.
+    webhook_payment_awaiting_action();
+
+    Http::fake([
+        'api.stripe.com/v1/payment_intents/'.INTENT => Http::response(
+            webhook_intent_response('payment_intent_succeeded')
+        ),
+    ]);
+
+    $first = webhook_stored_event('payment_intent.processing', INTENT, created: 1_772_409_600);
+    $this->processor->process($first);
+
+    $requests = count(Http::recorded());
+
+    $second = webhook_stored_event('payment_intent.succeeded', INTENT, created: 1_772_409_600);
+    $this->processor->process($second);
+
+    expect(count(Http::recorded()))->toBe($requests + 1)
+        ->and(DB::table('payments')->value('state'))->toBe('succeeded');
+});
+
+it('ugyanaz a bukás többször jelentve egy dunning-lépés marad', function () {
+    // A szolgáltató egy intentről több eseményt küld, és az M2.3 óta
+    // mindegyik ideér. Deduplikálás nélkül a dunning annyi lépést indít és
+    // annyi levelet küld, ahány értesítés jött ugyanarról az elutasításról.
+    // Az elutasított létrehozás saját intentet nevez meg a hibatestben — ezt
+    // jegyzi be a rendszer, és erről fog szólni a webhook is.
+    $declined = 'pi_3Oq1aB2eZvKYlo2C0opqrstu';
+
+    Http::fake([
+        'api.stripe.com/v1/payment_intents' => Http::response(stripe_declined_create(), 402),
+        'api.stripe.com/v1/payment_intents/'.$declined => Http::response(
+            webhook_stripe_body('payment_intent_card_declined_object')
+        ),
+    ]);
+
+    $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect(DB::table('outbox_events')->where('name', 'payment.failed')->count())->toBe(1)
+        ->and(DB::table('payments')->value('gateway_reference'))->toBe($declined);
+
+    foreach (['payment_intent.payment_failed', 'payment_intent.processing'] as $index => $type) {
+        $eventId = webhook_stored_event($type, $declined, created: 1_772_409_600 + $index);
+        $this->processor->process($eventId);
+    }
+
+    expect(DB::table('outbox_events')->where('name', 'payment.failed')->count())->toBe(1);
+});
+
+function stripe_declined_create(): array
+{
+    return webhook_stripe_body('payment_intent_card_declined');
+}
 
 function webhook_refund_key(): string
 {

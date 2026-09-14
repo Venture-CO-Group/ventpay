@@ -7,11 +7,11 @@ namespace App\Modules\Webhooks\Infrastructure;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
-use App\Modules\Payments\Domain\UnknownGatewayObject;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
 use App\Modules\Webhooks\Domain\StoredEvent;
+use App\Modules\Webhooks\Domain\UnresolvedGatewayObject;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
@@ -99,10 +99,10 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
             // Usually the notification overtaking our own commit: Stripe fires
             // while the transaction that recorded the reference is still open.
             // Thrown, so the queue backs off and asks again.
-            throw UnknownGatewayObject::reference($reference);
+            throw UnresolvedGatewayObject::reference($event->provider, $reference);
         }
 
-        if ($this->events->newerProcessedExists($event->provider, $reference, $event->providerCreatedAt)) {
+        if ($this->events->newerProcessedExists($event->id, $event->provider, $reference, $event->providerCreatedAt)) {
             // An event about this object, at least as new, has already been
             // applied. Asking again would read the same current state and
             // change nothing — but it would also make a replay of an old

@@ -145,14 +145,14 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             $actor = $this->app->make(CurrentActor::class)->actor();
             $client = $actor->id === null ? '' : ':'.$actor->id;
 
-            $key = $tenants->has() ? 'tenant:'.$tenants->id().$client : 'ip:'.$request->ip();
+            $key = $tenants->has() ? 'tenant:'.$tenants->id().$client : self::addressKey($request);
 
             return Limit::perMinute((int) Config::get('ventpay.api.rate_limit_per_minute'))->by($key);
         });
 
         RateLimiter::for('ventpay-unauthenticated', fn (Request $request): Limit => Limit::perMinute(
             (int) Config::get('ventpay.api.unauthenticated_rate_limit_per_minute')
-        )->by('ip:'.$request->ip()));
+        )->by(self::addressKey($request)));
 
         // A third bucket, because a provider's webhook endpoint is neither of
         // the above. It is unauthenticated, so it needs a ceiling; but it is
@@ -162,7 +162,25 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         // allowance of the real provider.
         RateLimiter::for('ventpay-webhook', fn (Request $request): Limit => Limit::perMinute(
             (int) Config::get('ventpay.api.webhook_rate_limit_per_minute')
-        )->by('ip:'.$request->ip()));
+        )->by(self::addressKey($request)));
+    }
+
+    /**
+     * A caller's bucket, without keeping the address that names it.
+     *
+     * A rate limiter needs to tell one caller from another; it does not need
+     * to know which caller. The twelfth prohibition says raw addresses are not
+     * stored, and a Redis key is storage — it outlives the request, it is in
+     * the backup, and it is readable by anything with the cache credentials.
+     * A digest separates callers exactly as well.
+     *
+     * Not reversible in practice either: an address space small enough to
+     * enumerate is the theoretical objection, and the answer to it is that
+     * these keys expire in a minute.
+     */
+    private static function addressKey(Request $request): string
+    {
+        return 'ip:'.hash('sha256', (string) $request->ip());
     }
 
     /**

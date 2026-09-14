@@ -37,6 +37,28 @@ it('a modulok nem dispatchelnek eseményt az outbox megkerülésével', function
     expect($offenders)->toBe([]);
 });
 
+it('egy modul osztálya sem veszi fel a Dispatchable trait-et', function () {
+    // A szóhatárra szűkített minta egy rést hagyott: a korábbi részsztring
+    // véletlenül elkapta a `…Event::dispatch(` alakot is, tehát egy
+    // `PaymentSucceededEvent::dispatch($id)` eddig elbukott. A szándék nem a
+    // hívás alakja, hanem az, hogy az outbox az egyetlen út — ezt a trait
+    // jelenléte mondja meg, nem a hívási hely.
+    //
+    // A queue jobok nem ezt a trait-et használják:
+    // `Illuminate\Foundation\Bus\Dispatchable` a munkáé,
+    // `Illuminate\Foundation\Events\Dispatchable` az eseményé.
+    $offenders = [];
+    $finder = (new Finder)->files()->in(base_path('app/Modules'))->name('*.php');
+
+    foreach ($finder as $file) {
+        if (str_contains($file->getContents(), 'Illuminate\\Foundation\\Events\\Dispatchable')) {
+            $offenders[] = $file->getRelativePathname();
+        }
+    }
+
+    expect($offenders)->toBe([]);
+});
+
 it('van mit őriznie ennek a tesztnek', function () {
     // A mintát elgépelve az előző állítás vákuumban igaz. A három alak, amit
     // tiltania kell, és a kettő, amit nem szabad összetévesztenie vele.

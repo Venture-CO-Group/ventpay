@@ -84,6 +84,12 @@ final class StripeGateway implements PaymentGateway
             'currency' => $this->amounts->currencyFor($request->amount),
             'customer' => $request->customerReference,
             'payment_method_types' => ['card'],
+            // Our own id travels with the intent, for the same reason it
+            // travels with a refund: when the create call comes apart before
+            // the response reaches us, the provider's reference never arrives,
+            // and this is then the only handle we have on a charge that may
+            // exist. Without it a lost response is a payment nobody can find.
+            'metadata' => ['ventpay_attempt_id' => $request->idempotencyKey],
         ];
 
         if ($request->paymentMethodToken !== null) {
@@ -116,6 +122,7 @@ final class StripeGateway implements PaymentGateway
             // exemption the mandate was taken for.
             'off_session' => 'true',
             'mandate' => $request->mandateReference,
+            'metadata' => ['ventpay_attempt_id' => $request->idempotencyKey],
         ], 'payment_intent', $request->idempotencyKey);
 
         return $this->intentResult($body, $request->amount);

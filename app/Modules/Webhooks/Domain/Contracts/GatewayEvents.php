@@ -49,8 +49,17 @@ interface GatewayEvents
      * Events arrive out of order, and the provider's own clock is the only one
      * that can put them back in it. Ours cannot: every replay would look newer
      * than everything before it.
+     *
+     * Strictly newer, and never this event itself. Equal timestamps are
+     * ordinary — the provider's clock counts seconds — and treating equal as
+     * newer drops the second of two events that share one.
      */
-    public function newerProcessedExists(string $provider, string $objectReference, ?string $providerCreatedAt): bool;
+    public function newerProcessedExists(
+        string $id,
+        string $provider,
+        string $objectReference,
+        ?string $providerCreatedAt
+    ): bool;
 
     public function markFailed(string $id, string $error): void;
 

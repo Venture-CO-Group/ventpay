@@ -20,6 +20,18 @@ $ownership = [
     'Subscriptions' => ['subscriptions', 'subscription_items', 'subscription_phases', 'subscription_schedules', 'subscription_events'],
     'Billing' => ['billing_runs', 'billing_documents', 'billing_document_lines', 'billing_run_items'],
     'Ledger' => ['ledger_accounts', 'journal_entries', 'journal_lines', 'ledger_balances', 'ledger_balances_snapshot'],
+    // A fizetési modul táblái. A `gateway_object_owners` külön figyelmet
+    // érdemel: RLS nélküli, tehát egy másik modul lekérdezése bérlőhatáron át
+    // olvasna — itt nem a modul-tisztaság a tét, hanem a tenancy.
+    'Payments' => [
+        'gateway_accounts', 'payment_methods', 'mandates', 'payments',
+        'payment_attempts', 'refunds', 'disputes', 'gateway_object_owners',
+    ],
+    // Ugyanez, még élesebben: a `gateway_events.payload` egy szolgáltató szó
+    // szerinti üzenete egy megnevezett vevő fizetéséről, és a tábla nincs
+    // bérlőre szűrve. Egy jövőbeli Reporting- vagy Admin-lekérdezés rajta
+    // MINDEN bérlő eseményeit látná, és semmi nem szólna érte.
+    'Webhooks' => ['gateway_events', 'gateway_event_processing'],
 ];
 
 it('egy modul nem olvassa nyersen egy másik tábláját', function () use ($ownership) {

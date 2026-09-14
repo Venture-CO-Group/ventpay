@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Webhooks\Http\Controllers;
 
+use App\Modules\Payments\Domain\Gateway\GatewayEvent;
 use App\Modules\Webhooks\Application\ProcessGatewayEvent;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
 use App\Modules\Webhooks\Domain\Contracts\WebhookGateways;
@@ -42,6 +43,18 @@ final class GatewayWebhookController
         private readonly GatewayEvents $events,
     ) {}
 
+    /**
+     * Generous for a provider's largest event and far below the point where
+     * an unauthenticated caller can cost us anything.
+     *
+     * Checked before the signature, because the HMAC runs over whatever
+     * arrives and the point is not to do that work for a stranger. Without an
+     * explicit limit the ceiling is PHP's `post_max_size`, which is implicit,
+     * untested, and — worse — delivers an empty body rather than an error, so
+     * a legitimate oversized event would be logged as a forged signature.
+     */
+    private const MAX_BODY_BYTES = 1_048_576;
+
     public function __invoke(Request $request, string $provider): JsonResponse
     {
         try {
@@ -62,6 +75,15 @@ final class GatewayWebhookController
         // getContent(), not the parsed input: the signature covers these exact
         // bytes, and json_encode(json_decode($body)) is a different string.
         $payload = $request->getContent();
+
+        if (strlen($payload) > self::MAX_BODY_BYTES) {
+            Log::warning('A webhook body was refused for its size.', [
+                'provider' => $provider,
+                'bytes' => strlen($payload),
+            ]);
+
+            return response()->json(['error' => 'payload_too_large'], 413);
+        }
 
         $verification = $gateway->verifyWebhook($payload, $this->headers($request));
 
@@ -91,6 +113,20 @@ final class GatewayWebhookController
             return response()->json(['error' => 'unreadable_payload'], 400);
         }
 
+        if (! $this->fits($event)) {
+            // An identifier or type longer than the column. Stored anyway it
+            // is a 22001, which reaches the provider as a 500 — retried, then
+            // the endpoint disabled. A 400 with a log entry loses one event;
+            // the alternative loses the channel.
+            Log::error('A webhook named an identifier longer than we can store.', [
+                'provider' => $provider,
+                'type_length' => strlen($event->type),
+                'event_id_length' => strlen($event->id),
+            ]);
+
+            return response()->json(['error' => 'identifier_too_long'], 400);
+        }
+
         $stored = $this->events->record($provider, $event, $payload);
 
         // Null means we already have it. Answering 200 is the point: a repeat
@@ -101,6 +137,16 @@ final class GatewayWebhookController
         }
 
         return response()->json(['received' => true]);
+    }
+
+    /**
+     * Whether the identifiers fit the columns that hold them.
+     */
+    private function fits(GatewayEvent $event): bool
+    {
+        return strlen($event->id) <= 255
+            && strlen($event->type) <= 255
+            && strlen($event->objectReference) <= 255;
     }
 
     /**

@@ -6,6 +6,7 @@ namespace App\Modules\Webhooks\Infrastructure;
 
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
+use App\Modules\Webhooks\Domain\PayloadRedaction;
 use App\Modules\Webhooks\Domain\StoredEvent;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -46,7 +47,8 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
                     'provider' => $provider,
                     'external_event_id' => $event->id,
                     'type' => $event->type,
-                    'payload' => $payload,
+                    'payload' => PayloadRedaction::apply($payload),
+                    'payload_digest' => PayloadRedaction::digest($payload),
                     // Empty normalised to null: the column means "we know
                     // what this is about", and '' is not a reference — it
                     // would only ever match other events that name nothing.
@@ -117,8 +119,12 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
         );
     }
 
-    public function newerProcessedExists(string $provider, string $objectReference, ?string $providerCreatedAt): bool
-    {
+    public function newerProcessedExists(
+        string $id,
+        string $provider,
+        string $objectReference,
+        ?string $providerCreatedAt
+    ): bool {
         if ($providerCreatedAt === null) {
             // No moment to compare against. Treating that as "superseded"
             // would drop the event; treating it as "go ahead" makes the
@@ -131,8 +137,19 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
             ->join('gateway_event_processing', 'gateway_event_processing.gateway_event_id', '=', 'gateway_events.id')
             ->where('gateway_events.provider', $provider)
             ->where('gateway_events.object_reference', $objectReference)
+            // Not this one. A replay of an event that already ran would
+            // otherwise find its own row and decline to do anything.
+            ->where('gateway_events.id', '<>', $id)
             ->where('gateway_event_processing.state', 'processed')
-            ->where('gateway_event_processing.object_version_at', '>=', $providerCreatedAt)
+            // Strictly newer. The provider's clock has one-second resolution,
+            // and two events about the same object inside one second are
+            // ordinary — a `processing` and a `succeeded` on an instant
+            // payment share a timestamp. With `>=` the second one was declared
+            // superseded, the query-back never went out, and the payment sat
+            // in `processing` with the invoice open until something else
+            // happened to look. Asking again costs one GET and the answer is
+            // the same either way; not asking loses the settlement.
+            ->where('gateway_event_processing.object_version_at', '>', $providerCreatedAt)
             ->exists();
     }
 

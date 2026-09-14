@@ -40,15 +40,26 @@ return new class extends Migration
         Schema::create('gateway_events', function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->string('provider', 32);
-            $table->string('external_event_id', 128);
-            $table->string('type', 80);
-            // The body exactly as it arrived. Not parsed columns: the
-            // signature covers these bytes, and a re-serialised copy no longer
-            // verifies.
+            $table->string('external_event_id', 255);
+            $table->string('type', 255);
+            // The body as it arrived, minus what nobody is allowed to keep —
+            // see App\Modules\Webhooks\Domain\PayloadRedaction for which
+            // fields those are and why the prohibitions win over "store it
+            // raw". Everything the processor reads survives.
             $table->text('payload');
+            // SHA-256 of the bytes that actually arrived, before redaction.
+            // This is what makes the redaction honest: the signature was
+            // checked against those bytes, and this says what they were
+            // without keeping them.
+            $table->char('payload_digest', 64);
             // What the event is about, lifted out only to find the tenant and
             // to have something to ask the provider about. Never used as truth.
-            $table->string('object_reference', 128)->nullable();
+            //
+            // 255 rather than the shortest value a provider happens to send
+            // today: an over-length insert is a 22001, which reaches the
+            // provider as a 500, which it retries and then disables the
+            // endpoint over. Losing the channel is the expensive failure here.
+            $table->string('object_reference', 255)->nullable();
             $table->timestampTz('provider_created_at')->nullable();
             $table->timestampTz('received_at');
             $table->timestampTz('created_at');
