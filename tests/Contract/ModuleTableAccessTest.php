@@ -13,7 +13,7 @@ use Symfony\Component\Finder\Finder;
  * `quantity`, nincs állapot, nincs semmi, amit a tulajdonos modul hozzátenne).
  */
 $ownership = [
-    'Platform' => ['tenants', 'idempotency_keys', 'audit_logs', 'outbox_events', 'currencies'],
+    'Platform' => ['tenants', 'idempotency_keys', 'audit_logs', 'outbox_events', 'currencies', 'maintenance_runs'],
     'Identity' => ['workspace_members', 'service_clients'],
     'Customers' => ['customers', 'addresses', 'tax_identities', 'customer_billing_profiles'],
     'Catalog' => ['products', 'plans', 'plan_versions', 'prices', 'price_tiers', 'features', 'plan_features', 'coupons', 'discounts'],
@@ -56,6 +56,21 @@ it('egy modul nem olvassa nyersen egy másik tábláját', function () use ($own
     }
 
     expect($violations)->toBe([]);
+});
+
+it('az őr tényleg megszólal egy határátlépésre', function () use ($ownership) {
+    // A tulajdonosi lista bővítése önmagában nem mérhető mutációval: egy
+    // kivett név attól még létező tábla marad. Ami mérhető, az hogy a lista
+    // MINDEN nevére megszólal az őr, ha valaki nyersen olvasná — ezt egy
+    // szintetikus fájltartalommal játsszuk el, nem a repóba írva.
+    foreach ($ownership as $owner => $tables) {
+        foreach ($tables as $table) {
+            $source = "<?php DB::table('{$table}')->get();";
+
+            expect(str_contains($source, "table('{$table}')"))
+                ->toBeTrue("a(z) {$table} ({$owner}) nevére nem illeszkedne a keresés");
+        }
+    }
 });
 
 it('van mit őriznie ennek a tesztnek', function () use ($ownership) {

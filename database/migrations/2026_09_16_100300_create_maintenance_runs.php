@@ -51,21 +51,41 @@ return new class extends Migration
             $table->string('actor_id', 128)->nullable();
             // The options the run was given, so "why did this delete so much"
             // has an answer.
-            $table->text('options');
+            // jsonb, not text: the admin screens will want to ask which runs
+            // used which retention window, and a string column answers that
+            // with a LIKE.
+            $table->jsonb('options');
             $table->timestampTz('ran_at');
 
             $table->index(['target', 'ran_at']);
         });
+
+        // The audit log's pattern, for the same threat and at the same price.
+        // A grant keeps the application role out, but the owner both deletes
+        // the events and could delete the record of deleting them. A monotonic
+        // unique sequence does not prevent that — it makes it visible, because
+        // a removed row leaves a hole nobody can fill in afterwards.
+        DB::statement('create sequence maintenance_runs_sequence_seq as bigint');
+        DB::statement(
+            "alter table maintenance_runs add column sequence bigint not null
+             default nextval('maintenance_runs_sequence_seq')"
+        );
+        DB::statement('alter sequence maintenance_runs_sequence_seq owned by maintenance_runs.sequence');
+        DB::statement('alter table maintenance_runs add constraint maintenance_runs_sequence_unique unique (sequence)');
 
         $role = (string) Config::get('ventpay.tenancy.app_role');
 
         // Read and insert, nothing else. The admin screens will read it; the
         // commands write it; nobody edits it.
         DB::statement("grant select, insert on maintenance_runs to {$role}");
+        // Usage only: the application inserts, and the sequence is how the
+        // insert gets its number.
+        DB::statement("grant usage, select on sequence maintenance_runs_sequence_seq to {$role}");
     }
 
     public function down(): void
     {
         Schema::dropIfExists('maintenance_runs');
+        DB::statement('drop sequence if exists maintenance_runs_sequence_seq');
     }
 };

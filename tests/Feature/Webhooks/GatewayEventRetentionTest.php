@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Platform\Domain\Audit\AuditActor;
+use App\Modules\Platform\Domain\Contracts\MaintenanceLog;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -143,4 +145,89 @@ it('a nyomvonalat az alkalmazás-role nem írhatja át és nem törölheti', fun
 
         expect($result->granted)->toBeFalse("maintenance_runs: {$privilege} jog van");
     }
+});
+
+it('a nyomvonal a TÖRLÉS kapcsolatán íródik, nem az alapértelmezetten', function () {
+    // A `connection()` argumentum nélkül az ALAPÉRTELMEZETT kapcsolatot adja —
+    // az alkalmazás-role-ét —, a takarítás viszont a tulajdonoséra nyit
+    // tranzakciót. Az insert ott is átmenne (van rá jog), csak épp a
+    // tranzakción KÍVÜL, autocommitban: egy visszagördülő törlés mellett
+    // maradna egy sor, ami azt állítja, hogy megtörtént.
+    stored_gateway_event('processed', Carbon::now()->subMonths(25));
+
+    $this->artisan('ventpay:prune-gateway-events')->assertSuccessful();
+
+    /** @var object{options: string} $run */
+    $run = DB::connection('pgsql_owner')->table('maintenance_runs')->first();
+
+    /** @var array{connection: string} $options */
+    $options = json_decode($run->options, true, 8, JSON_THROW_ON_ERROR);
+
+    expect($options['connection'])->toBe('pgsql_owner');
+
+    // És a mérés, ami a mai hibát fogná: a sor a tulajdonos KAPCSOLATÁN
+    // keletkezett. Egy visszagördített tranzakció után nem maradhat belőle
+    // semmi.
+    $before = DB::connection('pgsql_owner')->table('maintenance_runs')->count();
+
+    DB::connection('pgsql_owner')->beginTransaction();
+    app(MaintenanceLog::class)->record(
+        connection: 'pgsql_owner',
+        command: 'proba',
+        target: 'gateway_events',
+        affected: 7,
+        actor: AuditActor::system(),
+        options: [],
+    );
+    DB::connection('pgsql_owner')->rollBack();
+
+    expect(DB::connection('pgsql_owner')->table('maintenance_runs')->count())->toBe($before);
+});
+
+it('a sorszám kötelező és egyedi — enélkül a hézag nem látszana', function () {
+    // A hézag maga a Postgres sequence tulajdonsága; ami a MIÉNK, az hogy a
+    // sor kap ilyet, hogy nem lehet null, és hogy nem lehet két azonos. E
+    // három nélkül a következő teszt a Postgrest méri, nem minket.
+    /** @var object{is_nullable: string, column_default: ?string}|null $column */
+    $column = DB::connection('pgsql_owner')->selectOne(
+        "select is_nullable, column_default from information_schema.columns
+          where table_schema = 'public' and table_name = 'maintenance_runs' and column_name = 'sequence'"
+    );
+
+    expect($column?->is_nullable)->toBe('NO')
+        ->and($column?->column_default)->toContain('maintenance_runs_sequence_seq');
+
+    /** @var object{count: int}|null $unique */
+    $unique = DB::connection('pgsql_owner')->selectOne(
+        "select count(*) as count from pg_constraint
+          where conrelid = 'maintenance_runs'::regclass and contype = 'u'"
+    );
+
+    expect((int) ($unique?->count ?? 0))->toBeGreaterThan(0);
+});
+
+it('a nyomvonal sorszáma hézagot hagy, ha valaki kivesz belőle egy sort', function () {
+    // A grant a tulajdonost nem köti: ugyanaz a szerep törli az eseményeket és
+    // tudná törölni a törlés nyomát is. A monoton, egyedi sorszám nem
+    // megakadályozza ezt, hanem LÁTHATÓVÁ teszi — egy kivett sor hézagot hagy,
+    // amit utólag senki nem tud kitölteni.
+    stored_gateway_event('processed', Carbon::now()->subMonths(25));
+    stored_gateway_event('processed', Carbon::now()->subMonths(26));
+
+    $this->artisan('ventpay:prune-gateway-events')->assertSuccessful();
+
+    /** @var list<int> $sequences */
+    $sequences = DB::connection('pgsql_owner')->table('maintenance_runs')->orderBy('sequence')->pluck('sequence')->all();
+
+    expect($sequences)->toHaveCount(1);
+
+    // A sorszám nem használható újra: egy törölt sor helye üresen marad.
+    $taken = (int) $sequences[0];
+    DB::connection('pgsql_owner')->table('maintenance_runs')->delete();
+
+    stored_gateway_event('processed', Carbon::now()->subMonths(27));
+    $this->artisan('ventpay:prune-gateway-events')->assertSuccessful();
+
+    expect((int) DB::connection('pgsql_owner')->table('maintenance_runs')->value('sequence'))
+        ->toBeGreaterThan($taken);
 });

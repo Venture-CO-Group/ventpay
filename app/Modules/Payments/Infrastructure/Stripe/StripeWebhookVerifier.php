@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Infrastructure\Stripe;
 
-use App\Modules\Payments\Domain\Gateway\ReadsPayloadDepth;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
+use App\Modules\Platform\Domain\ReadsPayloadDepth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use JsonException;
@@ -150,7 +150,7 @@ final class StripeWebhookVerifier
     {
         try {
             /** @var array<string, mixed> $decoded */
-            $decoded = json_decode($payload, true, $this->maxPayloadDepth(), JSON_THROW_ON_ERROR);
+            $decoded = json_decode($payload, true, self::maxPayloadDepth(), JSON_THROW_ON_ERROR);
         } catch (JsonException) {
             return null;
         }

@@ -106,6 +106,7 @@ final class VentpayPruneGatewayEventsCommand extends Command
                 // already removed — written at the end instead, a crash means
                 // the rows are gone and nothing says so.
                 $this->maintenance->record(
+                    connection: $connectionName,
                     command: 'ventpay:prune-gateway-events',
                     target: 'gateway_events',
                     affected: count($batch),

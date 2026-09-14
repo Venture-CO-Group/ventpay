@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Webhooks\Domain;
 
-use Illuminate\Support\Facades\Config;
+use App\Modules\Platform\Domain\ReadsPayloadDepth;
 
 /**
  * What we are not allowed to keep, removed before the body is stored.
@@ -37,6 +37,8 @@ use Illuminate\Support\Facades\Config;
  */
 final class PayloadRedaction
 {
+    use ReadsPayloadDepth;
+
     public const MARK = '[redacted]';
 
     /**
@@ -122,21 +124,9 @@ final class PayloadRedaction
         '/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/',
     ];
 
-    /**
-     * The same depth the adapters parse at, from the one place that says so.
-     *
-     * Read rather than repeated: the constant used to carry a docblock
-     * promising it was shared while all three readers held their own literal
-     * 16, which is the shape of a rule that is stated and never applied.
-     */
-    public static function maxDepth(): int
-    {
-        return (int) Config::get('ventpay.webhooks.max_payload_depth');
-    }
-
     public static function apply(string $payload): string
     {
-        $decoded = json_decode($payload, true, self::maxDepth());
+        $decoded = json_decode($payload, true, self::maxPayloadDepth());
 
         if (! is_array($decoded)) {
             // Not JSON, or nested past what the adapters parse. We cannot see

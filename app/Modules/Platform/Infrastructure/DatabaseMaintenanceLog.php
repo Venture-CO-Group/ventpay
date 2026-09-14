@@ -19,6 +19,7 @@ final readonly class DatabaseMaintenanceLog implements MaintenanceLog
      * @param  array<string, scalar|null>  $options
      */
     public function record(
+        string $connection,
         string $command,
         string $target,
         int $affected,
@@ -26,11 +27,13 @@ final readonly class DatabaseMaintenanceLog implements MaintenanceLog
         array $options,
         ?Carbon $cutoff = null,
     ): void {
-        // On whatever connection the caller is using. A prune runs as the
-        // owner, because that is the only role allowed to delete; its trail
-        // has to be written in the same transaction as the deletion, or a
-        // crash between the two leaves rows gone and nothing saying so.
-        $this->database->connection()->table('maintenance_runs')->insert([
+        // The caller's connection, named by the caller. `connection()` with no
+        // argument returns the *default* one — the application role — while a
+        // prune holds its transaction open on the owner. The insert would
+        // succeed there (the role has the grant) and commit on its own, beside
+        // the transaction instead of inside it, so a deletion that then rolled
+        // back would leave a row claiming it happened.
+        $this->database->connection($connection)->table('maintenance_runs')->insert([
             'id' => (string) Str::uuid(),
             'command' => $command,
             'target' => $target,

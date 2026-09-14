@@ -279,8 +279,6 @@ it('a redaktor a beállított mélységet olvassa, nem a sajátját', function (
     // Ha a redaktor többet engedne, sosem jelezne; ha kevesebbet, csendben
     // eldobná azt, amit a beolvasó elfogadott. Egy szám, három olvasó — és a
     // bizonyíték, hogy tényleg onnan jön, az, hogy elmozdítva vele mozdul.
-    expect(PayloadRedaction::maxDepth())->toBe((int) config('ventpay.webhooks.max_payload_depth'));
-
     config()->set('ventpay.webhooks.max_payload_depth', 3);
 
     $deep = (string) json_encode(['a' => ['b' => ['c' => ['d' => 'mély']]]]);

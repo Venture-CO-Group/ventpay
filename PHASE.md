@@ -220,6 +220,38 @@
       jövőbeli `horizon-export` a régi prefixszel kiesett volna a
       gyökér-listából, az újjal beesik és a nevesített lista elbukik rajta
 
+## M2.3 — biztonsági review negyedik kör (2026-09-16): 1 komoly, 0 blokkoló
+
+- [x] **A nyomvonal az ALAPÉRTELMEZETT kapcsolatra írt** — vagyis pontosan az a
+      hiba állt fenn a javításban, amit a javítás orvosolni akart: három
+      docblock állította, hogy a törléssel egy tranzakcióban van, a
+      `DatabaseManager::connection()` argumentum nélkül viszont az
+      alkalmazás-role kapcsolatát adja, míg a takarítás a tulajdonoséra nyit
+      tranzakciót. Az insert ott is átment (van rá jog), csak autocommitban, a
+      tranzakción kívül — egy visszagördülő törlés mellett maradt volna egy
+      sor, ami azt állítja, hogy megtörtént. Az ültetett hibám sem fogta: a
+      hívás HELYE volt jó, a KAPCSOLAT rossz, és arra a mutáns nem kérdezett rá.
+      A `record()` mostantól kötelezően kapja a kapcsolatnevet
+- [x] a nyomvonal sorszámot kapott, az `audit_logs` mintájára: a grant a
+      tulajdonost nem köti, ugyanaz a szerep törli az eseményeket és tudná
+      törölni a törlés nyomát — a monoton, egyedi sorszám ezt nem
+      megakadályozza, hanem **láthatóvá teszi**. Négy sor, és pont az ellen véd,
+      amiért a tábla létezik
+- [x] trigger nem kell: a `maintenance_runs`-ra nem mutat FK, tehát nincs
+      cascade, ami a jogosultság-ellenőrzést megkerülné — kimondva, nem
+      feltételezve. `options` `jsonb`, hogy az admin később kérdezhessen rá
+- [x] **a riadó nem három, hanem öt**, és a `payment.refund_outcome_unknown`-t
+      magamtól nem soroltam fel. A megoldás nem öt `Log::error` szétszórva:
+      `ventpay.outbox.alarms` lista, és a `DatabaseOutbox` minden rajta
+      szereplőt logol is — egy változtatás, abban a modulban, ami az outboxot
+      birtokolja, és a hatodikat is lefedi magától
+- [x] a mélységkorlát traitje a `Platform\Domain`-be került: a szám egyik modul
+      fogalma sem, a bejövő-törzs csővezetéké, amiben a Payments és a Webhooks
+      is áll. Ezzel a két mechanizmus (trait az adaptereknek, közvetlen
+      `Config` a redaktornak) eggyé vált — az aszimmetria volt az, ami az
+      elsődleges csúszást is okozta
+- [x] a `maintenance_runs` felkerült a tábla-tulajdonosi térképre (Platform)
+
 ## Amit ez a packet NEM csinál
 
 - **vita- és `charge.*` események** (HUMAN-QUEUE #28): tárolva, feldolgozatlanul.
