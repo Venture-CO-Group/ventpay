@@ -27,10 +27,15 @@ Schedule::call(fn () => app(RelayOutbox::class)->handle())
 
 // Specifikáció 7.3: the day's exchange rates, once a day.
 //
-// Late morning, in the tenant's zone: the central bank publishes in the
-// morning, and asking before it has is a failed run with a healthy service on
-// the other end. Before the reconciliation of the previous day has any use for
-// them, and long before a document needs one.
+// Late morning, in the PUBLISHER's zone — not a tenant's. The central bank
+// publishes in the morning Budapest time, and asking before it has is a failed
+// run with a healthy service on the other end; a tenant in Lisbon does not get
+// a different day's rate from the same source. Moving this zone moves the run
+// relative to the publication, not relative to anybody's working hours, and
+// outside Europe it would land before the rates exist.
+//
+// Before the reconciliation of the previous day has any use for them, and long
+// before a document needs one.
 Schedule::command('ventpay:load-fx-rates')
     ->dailyAt('11:15')
     ->timezone('Europe/Budapest')

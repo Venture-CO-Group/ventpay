@@ -181,8 +181,59 @@ előző kör javítása EGY lépéssel korábban állt meg:
 Mellé: a válasz devizája és napja is ellenőrzött, nem csak a forrás neve (egy
 rossz deviza alatt bejegyzett árfolyam közvetlenül számlaösszeg); a teljesen
 jegyzés nélküli nap figyelmeztetést ír, mert hétvégén ez az igazság, de egy
-megváltozott dátumformátum a forrás oldalán pontosan így néz ki; az `FxQuote`
+megváltozott dátumformátum a forrás oldalán pontosan így néz ki (az ötödik kör
+ezt MUNKANAPRA szűkítette: hétvégén az MNB semmit nem jegyez, és évi száznégy
+hamis riadóban tűnne el az az egy, ami számít); az `FxQuote`
 elavultság-mezője kivezetve, mert senki nem olvasta.
+
+### A negyedik review-kör után — 2 komoly
+
+- [x] **változóárnyékolás a válasz-őr ciklusában.** A destrukturálás elvette a
+      devizaszámláló nevét (`$asked`), tehát az első sikeres jegyzés után a
+      számláló egy dátumsztringet tartott, és devizánként egy `E_DEPRECATED`-et
+      írt minden napi futásban. A figyelmeztető ág ma is helyes marad, de a
+      vezérlés véletlenéből, nem tervből
+- [x] **a 23505-ös ág megint halott volt, megint hamis kommenttel.** Az előző
+      kör kivezette a `UniqueConstraintViolationException` elkapását — és a
+      helyére tett SQLSTATE-ág ugyanazt a nemlétező védelmet írta le. A táblán
+      a közzétett érték kikerülésével nincs mivel ütközni. Most nincs ilyen ág,
+      és a helyén az áll, hogy MIÉRT nincs
+
+### Az ötödik review-kör után — 1 BLOKKOLÓ
+
+- [x] **`timestampTz('fetched_at')` = `timestamptz(0)`.** A Laravel
+      alapértelmezett timestamp-precizitása NULLA, a Postgres pedig a
+      `timestamptz(0)`-ba íráskor a legközelebbi másodpercre KEREKÍT. A
+      harmadik kör egész munkája — „a lekérés pillanata dönt, mikroszekundum
+      pontossággal" — így a sémában nem létezett: egy másodpercen belül a
+      `sequence` döntött, vagyis pontosan az, amit a harmadik kör leváltott.
+      A javítás egy karakter (`timestampTz('fetched_at', 6)`), a tanulság nem:
+      **a garancia négy helyen le volt írva — kódkommentben, commit üzenetben,
+      a teszt nevében és a tulajdonosi sorban — és egy helyen sem volt
+      implementálva.** A bizonyító teszt ráadásul VÉLETLENÜL ment át: `.100000`
+      és `.900000` másodpercre kerekítve két KÜLÖNBÖZŐ másodperc, tehát
+      precizitás nélkül is átment volna. Most `.100000` / `.400000`, ami
+      kerekítve egybeesik, és a készlet magát a séma-precizitást is állítja
+      (`datetime_precision = 6`), nem csak a viselkedést
+
+Mellé: az `FxProvider` szerződése mostantól mindhárom kivételt kimondja, nem
+csak az egyiket — a különbség üzemeltetési súlyú (átlép / devizánként tűr / a
+nap egészét elhagyja), és egy jövőbeli adapter írója ezt máshonnan nem tudná
+meg; az ütemezés zónáját teszt köti a parancs `PUBLISHER_TIMEZONE`
+konstansához, mert a kettő két külön fájlban külön-külön is értelmesnek
+látszik, együtt viszont az a szabály, hogy a lekérés a közzététel UTÁN essen.
+
+### Amit ez az öt kör tanított
+
+Egy hiba osztály ötször jött vissza, mindig egy ajtóval arrébb: **a komment,
+ami a lecserélt implementációt írja le.** Nem egyszer — a második, harmadik,
+negyedik és ötödik kör legélesebb találata mind ez volt, és kétszer olyan
+kommentről, amit az ELŐZŐ kör commit üzenete javítottnak mondott. A második
+visszatérő alak ehhez tartozik: **a teszt, ami jó okból látszik zöldnek.**
+Három ilyen volt (a `fetched_at`-rendezés, ami kétszer háromból szerencsével
+ment át; a nulla árfolyam, amihez a kód el sem jutott; a mikroszekundum, amit
+a kerekítés aritmetikája fedett el). Mindhármat az ültetett hiba fogta meg,
+egyiket sem az, hogy a teszt zöld volt.
 
 ## Amit az M3.1 NEM csinál
 

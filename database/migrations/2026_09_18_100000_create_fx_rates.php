@@ -75,6 +75,10 @@ return new class extends Migration
             // decides which quotation of a day stands; it needs the precision
             // the value actually carries.
             $table->timestampTz('fetched_at', 6);
+            // And only here. `created_at` and `updated_at` below stay at the
+            // framework's default of zero on purpose: they order nothing, and
+            // a precision that exists because a neighbour has it is a precision
+            // nobody can explain later.
             $table->timestampsTz();
 
         });

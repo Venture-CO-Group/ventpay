@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Fx\Domain\Contracts;
 
 use App\Modules\Fx\Domain\FxQuote;
+use App\Modules\Fx\Domain\FxSourceUnavailable;
+use App\Modules\Fx\Domain\FxSourceUnreadable;
+use App\Modules\Fx\Domain\UnknownFxCurrency;
 
 /**
  * Where exchange rates come from (specifikáció 7).
@@ -25,7 +28,29 @@ use App\Modules\Fx\Domain\FxQuote;
 interface FxProvider
 {
     /**
+     * The three failures below are not interchangeable, and the difference is
+     * operational rather than cosmetic: the loader steps over the first,
+     * tolerates the second one currency at a time, and abandons the whole day
+     * on the third. An adapter that raises something of its own for a single
+     * bad field therefore takes every other currency down with it, and three
+     * days later every foreign currency conversion refuses. Raise one of these.
+     *
      * @param  string  $quoteDate  ISO-8601 date (Y-m-d)
+     *
+     * @throws UnknownFxCurrency the source does not
+     *                           quote this currency on
+     *                           this day — an answer,
+     *                           not a failure
+     * @throws FxSourceUnreadable this quotation's own
+     *                            fields make no sense;
+     *                            the day's others are
+     *                            unaffected
+     * @throws FxSourceUnavailable the source gave no
+     *                             usable answer at all —
+     *                             true for every
+     *                             currency, so asking
+     *                             again per currency is
+     *                             work for nothing
      */
     public function quote(string $currency, string $quoteDate): FxQuote;
 }

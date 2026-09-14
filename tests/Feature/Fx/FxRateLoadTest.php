@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Console\Commands\VentpayLoadFxRatesCommand;
 use App\Modules\Fx\Domain\Contracts\Fx;
 use App\Modules\Fx\Domain\Contracts\FxProvider;
 use App\Modules\Fx\Domain\Contracts\FxRates;
@@ -16,6 +17,7 @@ use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -460,9 +462,10 @@ it('a NULL driveres futás után a konverzió MEGTAGADJA, nem talál ki árfolya
 });
 
 it('a teljesen jegyzés nélküli nap hangos, nem néma siker', function () {
-    // Hétvégén ez az igazság. De egy megváltozott dátumformátum a forrás
-    // oldalán PONTOSAN így néz ki, és az a változat három nappal később
-    // konverzió-megtagadásként derül ki, nulla nyommal bármelyik logban.
+    // Munkanapon. Egy megváltozott dátumformátum a forrás oldalán PONTOSAN így
+    // néz ki, és az a változat három nappal később konverzió-megtagadásként
+    // derül ki, nulla nyommal bármelyik logban. (Hétvégén ugyanez az igazság és
+    // nem hír — azt a lentebbi teszt méri.)
     Log::spy();
 
     Http::fake(['mnb.example/*' => Http::response(str_replace('2026-03-16', '2026-03-20', mnb_day()))]);
@@ -533,4 +536,20 @@ it('a hétvégi üres nap NEM ír figyelmeztetést', function () {
     expect(app(FxRates::class)->load('2026-03-21'))->toBe(0);
 
     Log::shouldNotHaveReceived('warning');
+});
+
+it('az ütemezés a PUBLIKÁLÓ zónájában fut, a parancs saját konstansa szerint', function () {
+    // A kettő két külön fájlban él, és külön-külön mindkettő értelmesnek látszik.
+    // Együtt viszont az a szabály, hogy a lekérés a jegybank közzététele UTÁN
+    // essen: az ütemezés zónáját Európán kívülre állítva a 11:15 helyi idő már a
+    // közzététel elé kerülne, és minden futás üresen térne vissza — három nap
+    // múlva pedig minden devizás konverzió megtagadna.
+    $events = collect(app(Schedule::class)->events())
+        ->filter(fn ($event): bool => $event->description === 'ventpay:load-fx-rates');
+
+    expect($events)->toHaveCount(1);
+
+    $reflection = new ReflectionClass(VentpayLoadFxRatesCommand::class);
+
+    expect($events->first()->timezone)->toBe($reflection->getConstant('PUBLISHER_TIMEZONE'));
 });
