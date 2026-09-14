@@ -204,6 +204,11 @@ return [
         'idempotency_grace_hours' => env('VENTPAY_IDEMPOTENCY_RETENTION_HOURS', 72),
         'outbox_days' => env('VENTPAY_OUTBOX_RETENTION_DAYS', 30),
         'fiscal_years' => 8,
+        // `accounting_periods.closed_by` is a ventSSO subject and therefore
+        // personal data, and it has no prune of its own on purpose: who closed
+        // a month is part of the fiscal record the eight years above cover,
+        // the same way the coded reason on a subscription event is. It ends
+        // when the period does.
         'gateway_events_months' => 24,
         'webhook_log_days' => 90,
         'entitlement_snapshot_months' => 24,
@@ -225,12 +230,17 @@ return [
         'change_note_days' => env('VENTPAY_CHANGE_NOTE_RETENTION_DAYS', 730),
 
         // A person's account of a reconciliation difference, and the ventSSO
-        // subject who gave it. Same shape as the change note and the same
-        // reason: it is somebody's words about a named customer's payment, and
-        // the migration promised it a retention rule. Longer, because the
-        // month it explains is kept for the accounting period and an
-        // explanation outliving its month is the point of writing it down.
-        'reconciliation_explanation_days' => env('VENTPAY_RECONCILIATION_NOTE_RETENTION_DAYS', 1826),
+        // subject who gave it. Somebody's words about a named customer's
+        // payment, so it has an end — but the end is the fiscal one, not a
+        // shorter convenience.
+        //
+        // Eight years, matching `fiscal_years`, because the month it explains
+        // is kept that long: an audit opened in the sixth year would otherwise
+        // find a closed month whose reason reads `[retention]`, which is the
+        // one question the explanation exists to answer. Five years, as this
+        // first said, was shorter than the thing it belongs to — and the
+        // comment claimed the opposite.
+        'reconciliation_explanation_days' => env('VENTPAY_RECONCILIATION_NOTE_RETENTION_DAYS', 2922),
     ],
 
     'outbox' => [

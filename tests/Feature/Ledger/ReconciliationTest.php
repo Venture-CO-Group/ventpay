@@ -54,8 +54,12 @@ beforeEach(function () {
     Carbon::setTestNow(Carbon::parse('2026-04-02T09:00:00Z'));
 
     $this->huf = new Currency(HUF, 0);
-    $this->from = Carbon::parse('2026-03-01T00:00:00Z');
-    $this->until = Carbon::parse('2026-04-01T00:00:00Z');
+    // A BÉRLŐ márciusa, nem az UTC-é. A zárás a bérlő naptárát kéri számon —
+    // és élesben a napi futások minden UTC-napot lefednek, tehát a helyi
+    // hónap két végén lógó órák is megvannak. Egy UTC-hónapra szűkített
+    // tesztablak ezt a valóságot nem utánozza.
+    $this->from = Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest');
+    $this->until = Carbon::parse('2026-04-01T00:00:00', 'Europe/Budapest');
 
     // Nem itt oldjuk fel: a `SettledMovements` kötést a tesztek cserélik le,
     // és egy korán felépített rekonciliáló az EREDETI olvasót tartaná meg.
@@ -128,25 +132,48 @@ function fake_provider_ledger(array $rows, bool $hasMore = false): void
     // EGY closure, egy megosztott állapoton. A `Http::fake` hívások gyűlnek, és
     // az elsőként illeszkedő minta nyer — egy második regisztráció sosem
     // futna le, tehát egy kétszer futtató teszt némán kétszer ugyanazt mérné.
-    $state = app()->bound('teszt.konyv') ? app('teszt.konyv') : new ArrayObject(['rows' => [], 'more' => false]);
-
-    if (! app()->bound('teszt.konyv')) {
-        app()->instance('teszt.konyv', $state);
-
-        Http::fake([
-            'api.stripe.com/v1/balance_transactions*' => fn () => Http::response(
-                stripe_balance_page($state['rows'], $state['more'])
-            ),
-        ]);
-    }
+    $state = ledger_state();
 
     $state['rows'] = $rows;
     $state['more'] = $hasMore;
+    $state['fail'] = false;
 
     owned_by_tenant(array_values(array_filter(array_map(
         fn (array $row): ?string => $row['source'],
         $rows,
     ))));
+}
+
+/**
+ * A megosztott állapot, amin az egyetlen `Http::fake` closure dolgozik.
+ */
+function ledger_state(): ArrayObject
+{
+    if (! app()->bound('teszt.konyv')) {
+        $state = new ArrayObject(['rows' => [], 'more' => false, 'fail' => false]);
+        app()->instance('teszt.konyv', $state);
+
+        Http::fake([
+            'api.stripe.com/v1/balance_transactions*' => fn () => $state['fail']
+                ? Http::response(['error' => ['type' => 'api_error', 'code' => 'lock_timeout']], 500)
+                : Http::response(stripe_balance_page($state['rows'], $state['more'])),
+        ]);
+    }
+
+    /** @var ArrayObject<string, mixed> $bound */
+    $bound = app('teszt.konyv');
+
+    return $bound;
+}
+
+/**
+ * A szolgáltató nem válaszol. Ugyanazon a closure-ön át, mert a `Http::fake`
+ * hívások gyűlnek, és egy második regisztráció sosem futna le.
+ */
+function provider_unreachable(): void
+{
+    ledger_state()['fail'] = true;
+    app()->forgetInstance(Reconciliation::class);
 }
 
 /**
@@ -235,7 +262,7 @@ it('egyező hónapra nulla eltérést ad — és megmondja, MIT hasonlított ös
         ['reference' => 're_1', 'type' => BalanceTransactionType::Refund, 'minor' => -10_000],
     ]);
 
-    $result = reconciler()->run($this->from, $this->until, $this->huf);
+    $result = reconciler()->run($this->from, $this->until, $this->huf)->result;
 
     expect($result->findings)->toBe([])
         ->and($result->balances())->toBeTrue()
@@ -252,7 +279,7 @@ it('a szolgáltatónál megvan, nálunk nincs → missing_event', function () {
 
     our_movements([]);
 
-    $result = reconciler()->run($this->from, $this->until, $this->huf);
+    $result = reconciler()->run($this->from, $this->until, $this->huf)->result;
 
     expect($result->findings)->toHaveCount(1)
         ->and($result->findings[0]->type)->toBe(ReconciliationItemType::MissingEvent)
@@ -269,7 +296,7 @@ it('nálunk megvan, a szolgáltatónál nincs → unknown_transaction', function
         ['reference' => 'pi_csak_nalunk', 'type' => BalanceTransactionType::Charge, 'minor' => 31_000],
     ]);
 
-    $result = reconciler()->run($this->from, $this->until, $this->huf);
+    $result = reconciler()->run($this->from, $this->until, $this->huf)->result;
 
     expect($result->findings)->toHaveCount(1)
         ->and($result->findings[0]->type)->toBe(ReconciliationItemType::UnknownTransaction)
@@ -288,7 +315,7 @@ it('mindkettőnél megvan, más összeggel → amount_mismatch, a különbözet 
         ['reference' => 'pi_1', 'type' => BalanceTransactionType::Charge, 'minor' => 30_000],
     ]);
 
-    $result = reconciler()->run($this->from, $this->until, $this->huf);
+    $result = reconciler()->run($this->from, $this->until, $this->huf)->result;
 
     expect($result->findings)->toHaveCount(1)
         ->and($result->findings[0]->type)->toBe(ReconciliationItemType::AmountMismatch)
@@ -309,7 +336,7 @@ it('a szolgáltató díja nem eltérés — a bruttót hasonlítjuk, nem a nett�
         ['reference' => 'pi_1', 'type' => BalanceTransactionType::Charge, 'minor' => 31_000],
     ]);
 
-    expect(reconciler()->run($this->from, $this->until, $this->huf)->findings)->toBe([]);
+    expect(reconciler()->run($this->from, $this->until, $this->huf)->result->findings)->toBe([]);
 });
 
 it('a kifizetés nem hiányzó esemény — nincs mögötte fizetés', function () {
@@ -322,7 +349,7 @@ it('a kifizetés nem hiányzó esemény — nincs mögötte fizetés', function 
 
     our_movements([]);
 
-    expect(reconciler()->run($this->from, $this->until, $this->huf)->findings)->toBe([]);
+    expect(reconciler()->run($this->from, $this->until, $this->huf)->result->findings)->toBe([]);
 });
 
 it('az eltérés sort kap, nyitott állapotban', function () {
@@ -364,7 +391,7 @@ it('megmagyarázva viszont zárható — és a magyarázat egy emberé', functio
 
     our_movements([]);
 
-    $result = reconciler()->run($this->from, $this->until, $this->huf);
+    $result = reconciler()->run($this->from, $this->until, $this->huf)->result;
 
     reconciler()->explain(
         $result->findings[0]->id,
@@ -390,7 +417,7 @@ it('az üres magyarázat nem magyarázat', function () {
 
     our_movements([]);
 
-    $result = reconciler()->run($this->from, $this->until, $this->huf);
+    $result = reconciler()->run($this->from, $this->until, $this->huf)->result;
 
     expect(fn () => reconciler()->explain($result->findings[0]->id, '   ', 'sso-anna'))
         ->toThrow(InvalidArgumentException::class);
@@ -407,7 +434,7 @@ it('a zárás nem simítja el az eltérést korrekciós tétellel', function () 
 
     our_movements([]);
 
-    $result = reconciler()->run($this->from, $this->until, $this->huf);
+    $result = reconciler()->run($this->from, $this->until, $this->huf)->result;
     reconciler()->explain($result->findings[0]->id, 'Átvezetve kézzel.', 'sso-anna');
     reconciler()->close(2026, 3, 'sso-bertold');
 
@@ -436,7 +463,7 @@ it('a magyarázat túléli az újrafuttatást', function () {
 
     our_movements([]);
 
-    $result = reconciler()->run($this->from, $this->until, $this->huf);
+    $result = reconciler()->run($this->from, $this->until, $this->huf)->result;
     reconciler()->explain($result->findings[0]->id, 'Késve könyvelt terhelés.', 'sso-anna');
 
     reconciler()->run($this->from, $this->until, $this->huf);
@@ -467,7 +494,7 @@ it('a lapozott választ végigolvassa', function () {
         ['reference' => 'pi_2', 'type' => BalanceTransactionType::Charge, 'minor' => 10_000],
     ]);
 
-    $result = reconciler()->run($this->from, $this->until, $this->huf);
+    $result = reconciler()->run($this->from, $this->until, $this->huf)->result;
 
     expect($result->findings)->toBe([])
         ->and($result->providerTotal->amountMinor)->toBe(41_000);
@@ -513,7 +540,7 @@ it('devizás eltérés árfolyam miatt → fx_difference, külön kezelve', func
         ['reference' => 'pi_fx', 'type' => BalanceTransactionType::Charge, 'minor' => 31_500],
     ]);
 
-    $result = reconciler()->run($this->from, $this->until, $this->huf);
+    $result = reconciler()->run($this->from, $this->until, $this->huf)->result;
 
     expect($result->findings)->toHaveCount(1)
         ->and($result->findings[0]->type)->toBe(ReconciliationItemType::FxDifference)
@@ -584,7 +611,7 @@ it('az eltűnt eltérés lezáródik, de nem törlődik', function () {
         ['reference' => 'pi_1', 'type' => BalanceTransactionType::Charge, 'minor' => 31_000],
     ]);
 
-    $result = reconciler()->run($this->from, $this->until, $this->huf);
+    $result = reconciler()->run($this->from, $this->until, $this->huf)->result;
 
     expect($result->findings)->toBe([])
         ->and(DB::table('reconciliation_items')->count())->toBe(1)
@@ -628,7 +655,7 @@ it('a megmagyarázott tétel akkor is megmarad, ha az eltérés utóbb elmúlik'
     ]);
 
     our_movements([]);
-    $result = reconciler()->run($this->from, $this->until, $this->huf);
+    $result = reconciler()->run($this->from, $this->until, $this->huf)->result;
     reconciler()->explain($result->findings[0]->id, 'Késve könyvelt terhelés.', 'sso-anna');
 
     our_movements([['reference' => 'pi_1', 'type' => BalanceTransactionType::Charge, 'minor' => 31_000]]);
@@ -649,7 +676,7 @@ it('a ledger összevetése nem hallgat arról, hogy még nem hivatalos', functio
     our_movements([]);
 
     expect(config('ventpay.live.ledger_authoritative'))->toBeFalse()
-        ->and(reconciler()->run($this->from, $this->until, $this->huf)->ledgerTotal)->toBeNull();
+        ->and(reconciler()->run($this->from, $this->until, $this->huf)->result->ledgerTotal)->toBeNull();
 });
 
 it('a hónap nem zárható, amit soha nem rekonciliáltunk', function () {
@@ -678,10 +705,9 @@ it('a részben lefedett hónap sem zárható', function () {
 });
 
 it('az elhasalt futás sort hagy — a negatív bizonyíték is bizonyíték', function () {
-    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response(['error' => [
-        'type' => 'api_error', 'code' => 'lock_timeout',
-    ]], 500)]);
+    fake_provider_ledger([]);
     our_movements([]);
+    provider_unreachable();
 
     expect(fn () => reconciler()->run($this->from, $this->until, $this->huf))->toThrow(GatewayCallFailed::class);
 
@@ -695,6 +721,36 @@ it('az elhasalt futás sort hagy — a negatív bizonyíték is bizonyíték', f
     expect(fn () => reconciler()->close(2026, 3, 'sso-anna'))->toThrow(MonthNotReconciled::class);
 });
 
+it('egy KÉSŐBBI kimaradás nem veszi vissza a már elvégzett összevetést', function () {
+    // A lefedettség befejezett futásokat számol. Egy átmeneti szolgáltatói
+    // kimaradás rögzíti magát, de nem írhatja vissza `failed`-re azt az
+    // ablakot, amit egyszer már összevetettünk — különben egy már
+    // rekonciliált hónap zárhatatlanná válna, amíg valaki újra nem futtatja,
+    // és a kimaradás a szolgáltatóé, nem a könyveké.
+    fake_provider_ledger([]);
+    our_movements([]);
+
+    reconciler()->run($this->from, $this->until, $this->huf);
+
+    expect(DB::table('reconciliation_runs')->value('state'))->toBe('completed');
+
+    provider_unreachable();
+
+    expect(fn () => reconciler()->run($this->from, $this->until, $this->huf))
+        ->toThrow(GatewayCallFailed::class);
+
+    /** @var object{state: string, failure_reason: ?string} $run */
+    $run = DB::table('reconciliation_runs')->first();
+
+    expect($run->state)->toBe('completed')
+        // A kimaradás nyoma megmarad.
+        ->and($run->failure_reason)->not->toBeNull();
+
+    reconciler()->close(2026, 3, 'sso-anna');
+
+    expect(reconciler()->isClosed(2026, 3))->toBeTrue();
+});
+
 it('a megmagyarázott tétel ÚJRA NYÍLIK, ha az összeg megváltozik', function () {
     // Egy magyarázat egy SZÁMRA szól. Állva hagyva egy másik szám fölött egy
     // egyforintos kerekítésre adott mondat lefedne félmilliót is.
@@ -703,7 +759,7 @@ it('a megmagyarázott tétel ÚJRA NYÍLIK, ha az összeg megváltozik', functio
     ]);
     our_movements([['reference' => 'pi_1', 'type' => BalanceTransactionType::Charge, 'minor' => 31_000]]);
 
-    $result = reconciler()->run($this->from, $this->until, $this->huf);
+    $result = reconciler()->run($this->from, $this->until, $this->huf)->result;
     reconciler()->explain($result->findings[0]->id, 'Kerekítés.', 'sso-anna');
 
     expect(DB::table('reconciliation_items')->value('state'))->toBe('explained');
@@ -735,7 +791,7 @@ it('UGYANARRA a hivatkozásra szóló két mozgás két tétel marad', function 
     ]);
     our_movements([]);
 
-    $result = reconciler()->run($this->from, $this->until, $this->huf);
+    $result = reconciler()->run($this->from, $this->until, $this->huf)->result;
 
     expect($result->findings)->toHaveCount(2)
         ->and(DB::table('reconciliation_items')->count())->toBe(2)
@@ -753,7 +809,7 @@ it('a terhelés és a visszatérítése két külön tétel marad', function () 
     ]);
     our_movements([]);
 
-    $result = reconciler()->run($this->from, $this->until, $this->huf);
+    $result = reconciler()->run($this->from, $this->until, $this->huf)->result;
 
     expect($result->findings)->toHaveCount(2)
         ->and(DB::table('reconciliation_items')->count())->toBe(2);
@@ -768,7 +824,7 @@ it('egy MÁSIK nyitott tétel új riadót ad, nem csendet', function () {
     ]);
     our_movements([]);
 
-    $first = reconciler()->run($this->from, $this->until, $this->huf);
+    $first = reconciler()->run($this->from, $this->until, $this->huf)->result;
 
     expect(DB::table('outbox_events')->where('name', 'reconciliation.items_open')->count())->toBe(1);
 
@@ -808,6 +864,39 @@ it('jövőbeli hónap nem zárható', function () {
     expect(fn () => reconciler()->close(2027, 1, 'sso-anna'))->toThrow(InvalidArgumentException::class);
 });
 
+it('a helyi hónap PEREMÉT is fedni kell — egy UTC-napnyi lyuk megállítja a zárást', function () {
+    // A reviewer esete, pontosan: egy Europe/Budapest bérlő helyi áprilisa a
+    // UTC 03-31 22:00-kor kezdődik. Ha az az éjszaka elhasal, a helyi április
+    // első két órájára nincs befejezett futás — és mivel a zárás
+    // visszafordíthatatlan, ezt el kell kapni. Napcímkére kerekítve az a két
+    // óra láthatatlan: a 04-01Z-kor kezdődő futás „lefedi a 04-01-et".
+    // Április már véget ért: egy le nem zárult hónap nem zárható.
+    Carbon::setTestNow(Carbon::parse('2026-05-02T09:00:00Z'));
+
+    fake_provider_ledger([]);
+    our_movements([]);
+
+    // Április MINDEN UTC-napja, kivéve a 03-31-et.
+    reconciler()->run(
+        Carbon::parse('2026-04-01T00:00:00Z'),
+        Carbon::parse('2026-05-01T00:00:00Z'),
+        $this->huf,
+    );
+
+    expect(fn () => reconciler()->close(2026, 4, 'sso-anna'))->toThrow(MonthNotReconciled::class);
+
+    // A hiányzó nappal együtt viszont zárható.
+    reconciler()->run(
+        Carbon::parse('2026-03-31T00:00:00Z'),
+        Carbon::parse('2026-04-01T00:00:00Z'),
+        $this->huf,
+    );
+
+    reconciler()->close(2026, 4, 'sso-anna');
+
+    expect(reconciler()->isClosed(2026, 4))->toBeTrue();
+});
+
 it('a hónap a BÉRLŐ naptára szerint zárul, nem az UTC-é', function () {
     // Minden más határ a bérlő zónájában számolódik. UTC-ben számolva a
     // „március" a helyi április első két óráját hordozná, a helyi március
@@ -824,6 +913,144 @@ it('a hónap a BÉRLŐ naptára szerint zárul, nem az UTC-é', function () {
         Carbon::parse('2026-04-01T00:00:00', 'Europe/Budapest'),
         $this->huf,
     );
+
+    reconciler()->close(2026, 3, 'sso-anna');
+
+    expect(reconciler()->isClosed(2026, 3))->toBeTrue();
+});
+
+it('a devizás fizetés EGY futásba számít, nem kettőbe', function () {
+    // A vevőt euróban terhelték, a szolgáltató forintban számolt el. A
+    // megjelenítési ÉS az elszámolási devizára is illesztve ugyanaz a fizetés
+    // két futásba esne: az euróban a rögzítésünk állna mozgás nélkül
+    // (`unknown_transaction`), a forintban a mozgás rögzítés nélkül
+    // (`missing_event`) — egy helyes fizetésre két nyitott tétel, mindkettőt
+    // embernek kell kimagyaráznia egy visszafordíthatatlan zárás előtt.
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response([
+        'object' => 'list',
+        'has_more' => false,
+        'data' => [[
+            'id' => 'txn_fx',
+            'object' => 'balance_transaction',
+            'type' => 'charge',
+            'amount' => 3_100_000,
+            'fee' => 0,
+            'net' => 3_100_000,
+            'currency' => 'huf',
+            'created' => Carbon::parse('2026-03-15T10:00:00Z')->getTimestamp(),
+            'source' => [
+                'id' => 'ch_fx',
+                'object' => 'charge',
+                'payment_intent' => 'pi_fx',
+                'currency' => 'eur',
+                'amount' => 7_900,
+            ],
+        ]],
+    ])]);
+
+    owned_by_tenant(['pi_fx']);
+
+    // A FORINT futás nem látja: a vevőt nem forintban terhelték.
+    our_movements([]);
+
+    expect(reconciler()->run($this->from, $this->until, $this->huf)->result->findings)->toBe([]);
+
+    // És a szolgáltatótól deviza-szűrő NÉLKÜL kérünk. A szűrője az
+    // ELSZÁMOLÁSI devizára szól, a keresett mozgás viszont abban van, amiben
+    // a vevőt terhelték — `currency=eur`-ral ez a sor láthatatlan lenne, és a
+    // forint futásban bukkanna fel, ahol semmi nem párosul hozzá.
+    Http::assertSent(fn ($request): bool => ! str_contains($request->url(), 'currency='));
+});
+
+it('a devizás eltérés az EURÓ futásban jelenik meg, a megjelenítési összeghez mérve', function () {
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response([
+        'object' => 'list',
+        'has_more' => false,
+        'data' => [[
+            'id' => 'txn_fx',
+            'object' => 'balance_transaction',
+            'type' => 'charge',
+            'amount' => 3_100_000,
+            'fee' => 0,
+            'net' => 3_100_000,
+            'currency' => 'huf',
+            'created' => Carbon::parse('2026-03-15T10:00:00Z')->getTimestamp(),
+            'source' => [
+                'id' => 'ch_fx',
+                'object' => 'charge',
+                'payment_intent' => 'pi_fx',
+                'currency' => 'eur',
+                'amount' => 7_900,
+            ],
+        ]],
+    ])]);
+
+    owned_by_tenant(['pi_fx']);
+
+    $eur = new Currency('EUR', 2);
+
+    app()->forgetInstance(Reconciliation::class);
+    app()->instance(SettledMovements::class, new class($eur) implements SettledMovements
+    {
+        public function __construct(private readonly Currency $eur) {}
+
+        public function currenciesUsed(): array
+        {
+            return [$this->eur];
+        }
+
+        public function between(Carbon $from, Carbon $until, Currency $currency): array
+        {
+            if ($currency->code !== 'EUR') {
+                return [];
+            }
+
+            return [new SettledMovement(
+                gatewayReference: 'pi_fx',
+                type: BalanceTransactionType::Charge,
+                // A vevő 78,00 €-t fizetett a mi könyvünk szerint, a
+                // szolgáltató 79,00 €-t mond.
+                amount: Money::of(7_800, $this->eur),
+                occurredAt: Carbon::parse('2026-03-15T10:00:00Z'),
+            )];
+        }
+    });
+
+    $result = reconciler()->run($this->from, $this->until, $eur)->result;
+
+    expect($result->findings)->toHaveCount(1)
+        // Devizás, tehát saját típus: a kérdés az, hogy az árfolyam
+        // magyarázza-e, és azt csak ember mondhatja meg.
+        ->and($result->findings[0]->type)->toBe(ReconciliationItemType::FxDifference)
+        ->and($result->findings[0]->difference->amountMinor)->toBe(100)
+        ->and($result->findings[0]->difference->currency->code)->toBe('EUR');
+});
+
+it('a vita a MEGNYITÁS napján párosul, a megnyerése a sajátján', function () {
+    // Ugyanaz a `dp_…` KÉT mozgás: a szolgáltató a megnyitáskor levon, a
+    // megnyeréskor visszaad. Csak a hivatkozásra párosítva a második némán
+    // felülírná az elsőt, és az egyik oldal mindig eltérésként maradna.
+    fake_provider_ledger([
+        ['id' => 'txn_d', 'source' => 'dp_1', 'type' => 'adjustment', 'gross' => -3_100_000, 'fee' => 0],
+        ['id' => 'txn_r', 'source' => 'dp_1', 'type' => 'adjustment', 'gross' => 3_100_000, 'fee' => 0],
+    ]);
+
+    our_movements([
+        ['reference' => 'dp_1', 'type' => BalanceTransactionType::Dispute, 'minor' => -31_000],
+        ['reference' => 'dp_1', 'type' => BalanceTransactionType::DisputeReversal, 'minor' => 31_000],
+    ]);
+
+    expect(reconciler()->run($this->from, $this->until, $this->huf)->result->findings)->toBe([]);
+});
+
+it('a fizetés nélküli bérlő hónapja is zárható', function () {
+    // A napi futás csak a HASZNÁLT devizákra megy. Üres halmaznál futás sem
+    // keletkezne, a zárás pedig a hónap minden napját hiányzónak jelentené —
+    // egy frissen felvett bérlő soha egyetlen hónapot sem tudna lezárni.
+    fake_provider_ledger([]);
+    our_movements([]);
+
+    reconciler()->run($this->from, $this->until, $this->huf);
 
     reconciler()->close(2026, 3, 'sso-anna');
 

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Domain\Contracts;
 
-use App\Modules\Ledger\Domain\Reconciliation\ReconciliationResult;
+use App\Modules\Ledger\Domain\Reconciliation\ReconciliationOutcome;
 use App\Modules\Platform\Domain\Money\Currency;
 use Illuminate\Support\Carbon;
 
@@ -26,7 +26,7 @@ interface Reconciliation
      * provider and replaces that window's findings, rather than producing a
      * second set of the same rows.
      */
-    public function run(Carbon $from, Carbon $until, Currency $currency): ReconciliationResult;
+    public function run(Carbon $from, Carbon $until, Currency $currency): ReconciliationOutcome;
 
     /**
      * A person's account of why a difference is not a problem.

@@ -8,6 +8,7 @@ use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Ledger\Domain\Contracts\Reconciliation;
+use App\Modules\Ledger\Domain\Reconciliation\ReconciliationResult;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -141,13 +142,14 @@ it('egy bérlő futása nem látja a másik bérlő mozgásait', function () {
 
     $this->context->bind($alpha);
     app()->forgetInstance(Reconciliation::class);
-    $result = app(Reconciliation::class)->run($this->from, $this->until, $this->huf);
+    $outcome = app(Reconciliation::class)->run($this->from, $this->until, $this->huf);
+    $result = $outcome->result;
 
     expect($result->findings)->toBe([])
-        // A másik bérlő mozgása nem tétel, de nem is láthatatlan: a szám
-        // megkülönbözteti a „nem volt mit összevetni"-t a „minden másé volt"-tól.
-        ->and($result->foreignCount)->toBe(1)
-        ->and($result->unattributed)->toBe([])
+        // A másik bérlő mozgása nem tétel, de nem is láthatatlan — csak nem a
+        // bérlő eredményén, hanem az üzemeltetőén.
+        ->and($outcome->diagnostics->foreignCount)->toBe(1)
+        ->and($outcome->diagnostics->unattributed)->toBe([])
         // Egyetlen bérlő összege, nem a platformé.
         ->and($result->providerTotal->amountMinor)->toBe(31_000)
         ->and($result->recordedTotal->amountMinor)->toBe(31_000);
@@ -165,7 +167,7 @@ it('a másik bérlő hivatkozása nem kerül be idegen tételként', function ()
 
     $this->context->bind($alpha);
     app()->forgetInstance(Reconciliation::class);
-    $result = app(Reconciliation::class)->run($this->from, $this->until, $this->huf);
+    $result = app(Reconciliation::class)->run($this->from, $this->until, $this->huf)->result;
 
     // Alpha SAJÁT fizetése hiányzik a szolgáltatótól — ez valódi tétel.
     expect($result->findings)->toHaveCount(1)
@@ -186,8 +188,26 @@ it('a senkihez nem tartozó mozgás nem lesz csendben egy bérlőé', function (
 
     $this->context->bind($alpha);
     app()->forgetInstance(Reconciliation::class);
-    $result = app(Reconciliation::class)->run($this->from, $this->until, $this->huf);
+    $outcome = app(Reconciliation::class)->run($this->from, $this->until, $this->huf);
 
-    expect($result->findings)->toBe([])
-        ->and($result->unattributed)->toBe(['pi_senkie']);
+    expect($outcome->result->findings)->toBe([])
+        // A gazdátlan mozgás nem a bérlő eredményén utazik: egy admin képernyő
+        // biztosan azt rendereli, és ott más bérlők hivatkozásai jelennének
+        // meg — a B1 szivárgás visszatérve egy másik ajtón.
+        ->and($outcome->diagnostics->unattributed)->toBe(['pi_senkie']);
+});
+
+it('a bérlőnek szóló eredmény nem hordoz platform-szintű adatot', function () {
+    // Az első review blokkolója az volt, hogy más bérlők hivatkozásai ennek a
+    // bérlőnek a soraiba kerültek. Ugyanaz visszatérhetne egy másik ajtón: egy
+    // admin képernyő biztosan a `ReconciliationResult`-ot rendereli, és ami
+    // ráteszünk, az ott meg is jelenik.
+    $fields = array_map(
+        fn (ReflectionProperty $property): string => $property->getName(),
+        (new ReflectionClass(ReconciliationResult::class))->getProperties(),
+    );
+
+    sort($fields);
+
+    expect($fields)->toBe(['findings', 'ledgerTotal', 'providerTotal', 'recordedTotal', 'runId']);
 });

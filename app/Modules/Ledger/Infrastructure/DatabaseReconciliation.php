@@ -7,13 +7,16 @@ namespace App\Modules\Ledger\Infrastructure;
 use App\Modules\Ledger\Domain\Contracts\Ledger;
 use App\Modules\Ledger\Domain\Contracts\Reconciliation;
 use App\Modules\Ledger\Domain\Reconciliation\MonthNotReconciled;
+use App\Modules\Ledger\Domain\Reconciliation\ReconciliationDiagnostics;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationFinding;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationItemType;
+use App\Modules\Ledger\Domain\Reconciliation\ReconciliationOutcome;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationResult;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Payments\Domain\Gateway\BalanceTransaction;
+use App\Modules\Payments\Domain\Gateway\BalanceTransactionType;
 use App\Modules\Payments\Domain\Payment\SettledMovement;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
@@ -63,9 +66,17 @@ final readonly class DatabaseReconciliation implements Reconciliation
         private GatewayObjectOwners $owners,
     ) {}
 
-    public function run(Carbon $from, Carbon $until, Currency $currency): ReconciliationResult
+    public function run(Carbon $from, Carbon $until, Currency $currency): ReconciliationOutcome
     {
         $provider = (string) Config::get('ventpay.payments.driver');
+
+        // To UTC before anything stores or compares them. A Carbon carrying a
+        // tenant's offset is written to `timestamptz` through the connection's
+        // format, which drops the offset — so a window given as local midnight
+        // came back an hour later as an instant, and the coverage check then
+        // found a hole at the start of every month it was supposed to pass.
+        $from = $from->copy()->utc();
+        $until = $until->copy()->utc();
 
         $this->assertWindowOpen($from, $until);
 
@@ -94,27 +105,19 @@ final readonly class DatabaseReconciliation implements Reconciliation
             $provider, $from, $until, $currency, $providerTotal, $recordedTotal, $ledgerTotal, $findings
         );
 
-        if ($unattributed !== []) {
-            // Movements on the provider's books that no tenant claims. Not
-            // written into this tenant's findings — they are not this tenant's
-            // — but not dropped either: a charge nobody created is the single
-            // most alarming thing this job can see.
-            Log::error('The provider reported movements no tenant claims.', [
-                'provider' => $provider,
-                'window' => $from->toIso8601String().'/'.$until->toIso8601String(),
-                'currency' => $currency->code,
-                'references' => $unattributed,
-            ]);
-        }
-
-        return new ReconciliationResult(
-            runId: $runId,
-            providerTotal: $providerTotal,
-            recordedTotal: $recordedTotal,
-            ledgerTotal: $ledgerTotal,
-            findings: $this->findingsOf($runId),
-            foreignCount: $foreign,
-            unattributed: $unattributed,
+        return new ReconciliationOutcome(
+            result: new ReconciliationResult(
+                runId: $runId,
+                providerTotal: $providerTotal,
+                recordedTotal: $recordedTotal,
+                ledgerTotal: $ledgerTotal,
+                findings: $this->findingsOf($runId),
+            ),
+            // Not logged here. The list is the same for every tenant that runs
+            // over the same window, so a log line per tenant is two hundred
+            // identical entries a night — which is how a job's most alarming
+            // signal teaches everybody to ignore it. The command says it once.
+            diagnostics: new ReconciliationDiagnostics($foreign, $unattributed),
         );
     }
 
@@ -275,8 +278,16 @@ final readonly class DatabaseReconciliation implements Reconciliation
         });
     }
 
+    public function isClosed(int $year, int $month): bool
+    {
+        return $this->table('accounting_periods')
+            ->where('year', $year)
+            ->where('month', $month)
+            ->exists();
+    }
+
     /**
-     * Every day of the month has a completed run behind it.
+     * Every moment of the month has a completed run behind it.
      *
      * Zero open items is not the same statement as "the books agree", and the
      * difference is the whole reason a run records the figures it compared. A
@@ -291,46 +302,49 @@ final readonly class DatabaseReconciliation implements Reconciliation
             ->where('state', 'completed')
             ->where('period_start', '<', $end)
             ->where('period_end', '>', $start)
+            ->orderBy('period_start')
             ->get();
 
-        $days = [];
+        // Intervals, not day labels. Rounding each run down to the day it
+        // starts on over-claims by up to a day: for a Europe/Budapest tenant
+        // a run over UTC 04-01..05-01 begins at local 04-01 02:00, and read as
+        // "covers local 04-01" it hides the two hours before it — the hours a
+        // failed run over UTC 03-31 was supposed to look at. The close cannot
+        // be undone, so the check is on time.
+        $reached = $start->copy();
 
         foreach ($covered as $run) {
-            $at = Carbon::parse((string) $run->period_start);
-            $until = Carbon::parse((string) $run->period_end);
+            $runStart = Carbon::parse((string) $run->period_start);
+            $runEnd = Carbon::parse((string) $run->period_end);
 
-            while ($at < $until) {
-                $days[$at->toDateString()] = true;
-                $at = $at->addDay();
+            if ($runStart > $reached) {
+                // A hole. Ordered by start, so nothing later can fill it.
+                break;
+            }
+
+            if ($runEnd > $reached) {
+                $reached = $runEnd;
+            }
+
+            if ($reached >= $end) {
+                return;
             }
         }
 
-        $missing = [];
-        $day = $start->copy();
-
-        while ($day < $end) {
-            if (! isset($days[$day->toDateString()])) {
-                $missing[] = $day->toDateString();
-            }
-
-            $day = $day->addDay();
+        if ($reached < $end) {
+            throw MonthNotReconciled::uncovered($year, $month, $reached);
         }
-
-        if ($missing !== []) {
-            throw MonthNotReconciled::uncovered($year, $month, $missing);
-        }
-    }
-
-    public function isClosed(int $year, int $month): bool
-    {
-        return $this->table('accounting_periods')
-            ->where('year', $year)
-            ->where('month', $month)
-            ->exists();
     }
 
     /**
-     * Every page of the provider's ledger for the window.
+     * The provider's whole ledger for the window, every currency.
+     *
+     * Not filtered at the provider, deliberately. Its `currency` filter is on
+     * the *settlement* currency, and the movements this run is looking for are
+     * the ones the customer was charged in — a EUR payment settled into a HUF
+     * balance is invisible to `currency=eur` and lands in the HUF list, where
+     * no record of ours matches it. Filtering here instead, on the
+     * presentment, is what puts each movement in exactly one run.
      *
      * @return list<BalanceTransaction>
      */
@@ -341,7 +355,7 @@ final readonly class DatabaseReconciliation implements Reconciliation
         $pages = 0;
 
         do {
-            $page = $this->gateway->balanceTransactions($from, $until, $currency->code, $cursor);
+            $page = $this->gateway->balanceTransactions($from, $until, null, $cursor);
             $transactions = [...$transactions, ...$page->transactions];
             $cursor = $page->nextCursor;
 
@@ -367,8 +381,12 @@ final readonly class DatabaseReconciliation implements Reconciliation
     {
         $ours = [];
 
+        // Keyed on the kind as well as the reference. One reference can carry
+        // two movements — a dispute takes money when it opens and returns it
+        // when it is won, both against the same `dp_…` — and keyed on the
+        // reference alone the second silently replaces the first.
         foreach ($recorded as $movement) {
-            $ours[$movement->gatewayReference] = $movement;
+            $ours[$this->movementKey($movement->type, $movement->gatewayReference)] = $movement;
         }
 
         $findings = [];
@@ -386,8 +404,9 @@ final readonly class DatabaseReconciliation implements Reconciliation
             }
 
             $reference = (string) $transaction->sourceReference;
-            $seen[$reference] = true;
-            $mine = $ours[$reference] ?? null;
+            $key = $this->movementKey($transaction->type, $reference);
+            $seen[$key] = true;
+            $mine = $ours[$key] ?? null;
 
             if ($mine === null) {
                 // Money moved and we did not notice. The whole amount is the
@@ -425,7 +444,7 @@ final readonly class DatabaseReconciliation implements Reconciliation
         }
 
         foreach ($recorded as $movement) {
-            if (isset($seen[$movement->gatewayReference])) {
+            if (isset($seen[$this->movementKey($movement->type, $movement->gatewayReference)])) {
                 continue;
             }
 
@@ -442,25 +461,28 @@ final readonly class DatabaseReconciliation implements Reconciliation
         return $findings;
     }
 
+    private function movementKey(BalanceTransactionType $type, string $reference): string
+    {
+        return $type->value.'|'.$reference;
+    }
+
     /**
      * The transaction's amount in the run's currency, or nothing.
      *
-     * Our own rows hold what the customer was charged, so that is the figure
-     * to compare against: the presentment amount when the provider settled in
-     * a different balance, and the settled amount when it did not. A
-     * transaction that is neither belongs to another currency's run.
+     * Our own rows hold what the customer was charged, so the presentment
+     * amount is the figure to compare against — and it also decides which run
+     * a movement belongs to. Exactly one, which is the point: matching on
+     * either the presented or the settled currency put a cross-border payment
+     * in two runs at once, where the presentment run found our record with no
+     * movement behind it and the settlement run found a movement with no
+     * record — one correct payment, two open items, both needing a person
+     * before an irreversible close.
      */
     private function comparableAmount(BalanceTransaction $transaction, Currency $currency): ?Money
     {
-        if ($transaction->presented !== null && $transaction->presented->currency->code === $currency->code) {
-            return $transaction->presented;
-        }
+        $presented = $transaction->presented ?? $transaction->gross;
 
-        if ($transaction->gross->currency->code === $currency->code) {
-            return $transaction->gross;
-        }
-
-        return null;
+        return $presented->currency->code === $currency->code ? $presented : null;
     }
 
     /**
@@ -565,10 +587,21 @@ final readonly class DatabaseReconciliation implements Reconciliation
                 return;
             }
 
-            // A window that succeeded before and failed now: the earlier
-            // findings stay, and the state says the latest attempt did not
-            // land. Overwriting the totals with nothing would erase a real
-            // comparison on the strength of an outage.
+            if ((string) $existing->state === 'completed') {
+                // This window has already been compared. A later outage
+                // records itself, but must not take the comparison back:
+                // coverage counts completed runs, so downgrading the state
+                // would make an already-reconciled month unclosable until
+                // somebody re-ran it — and the outage is the provider's, not
+                // the books'.
+                $this->runs()->where('id', $existing->id)->update([
+                    'failure_reason' => Str::limit($reason, 480),
+                    'updated_at' => $now,
+                ]);
+
+                return;
+            }
+
             $this->runs()->where('id', $existing->id)->update($row);
         });
     }
@@ -598,6 +631,12 @@ final readonly class DatabaseReconciliation implements Reconciliation
                 ->where('currency', $currency->code)
                 ->lockForUpdate()
                 ->first();
+
+            // Asked again inside the transaction. The first check runs before
+            // the provider call, which takes as long as the provider takes —
+            // long enough for a close to land in between, and the close cannot
+            // be undone.
+            $this->assertWindowOpen($from, $until);
 
             $runId = $existing === null ? (string) Str::uuid() : (string) $existing->id;
 
@@ -874,8 +913,15 @@ final readonly class DatabaseReconciliation implements Reconciliation
     private function monthWindow(int $year, int $month): array
     {
         $start = Carbon::create($year, $month, 1, 0, 0, 0, $this->tenantRecords->timezone());
+        $end = $start->copy()->addMonth();
 
-        return [$start, $start->copy()->addMonth()];
+        // Computed in the tenant's calendar, handed back as instants. A Carbon
+        // carrying an offset is bound into a query through the connection's
+        // date format, which drops it — so a Budapest month start went to
+        // PostgreSQL as an hour later than it is, and a run ending exactly on
+        // the boundary fell out of the coverage query. The zone decides which
+        // moments the month is; UTC is how they travel.
+        return [$start->utc(), $end->utc()];
     }
 
     private function runs(): Builder

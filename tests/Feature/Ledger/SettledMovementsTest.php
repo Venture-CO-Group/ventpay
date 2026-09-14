@@ -127,28 +127,28 @@ it('a más devizájú mozgás nem keveredik bele', function () {
     expect($this->movements->between($this->from, $this->until, new Currency('EUR', 2)))->toBe([]);
 });
 
-it('az elvesztett vita negatív mozgás, a RENDEZÉS napján', function () {
-    // A dátum az, amikor a pénz mozdult, nem az, amikor a sort utoljára
-    // írtuk. `updated_at`-ra kötve egy márciusban elvesztett vita, aminek a
-    // sorát áprilisban bármi megérinti — egy ismételten kézbesített
-    // `charge.dispute.closed`, bármilyen későbbi írás —, kiesne márciusból és
-    // megjelenne áprilisban: ugyanarra a pénzre március hiányzó eseményt,
-    // április ismeretlen tranzakciót adna, akár egy már lezárt hónapba.
+it('a vita a MEGNYITÁSKOR mozgat pénzt, nem a lezáráskor', function () {
+    // A szolgáltató a vita létrehozásakor vonja le az összeget — ez a negatív
+    // adjustment a könyvén. Az elvesztés semmit nem mozdít: a pénz hetekkel
+    // korábban elment.
+    //
+    // Az állapotra (`lost`) és a `resolved_at`-re kötve minden vitás fizetés
+    // HÁROM hamis tételt adott volna: hiányzó eseményt a megnyitás napján (a
+    // szolgáltató mozgatott, mi nem mutattunk semmit), ismeretlen tranzakciót
+    // a lezárás napján (mi mutattunk, ő nem mozgatott), megnyert vitánál pedig
+    // hiányzó eseményt a visszatérítésre, mert a megnyert vita ki sem került
+    // az olvasómodellből.
     $payment = $this->payments->payDocument($this->documentId, $this->method->id);
 
     $this->payments->openDispute(
         $payment->id,
         'dp_1',
-        DisputeState::Lost,
+        DisputeState::NeedsResponse,
         Money::of(31_000, $this->huf),
         'fraudulent',
     );
 
-    DB::table('disputes')->update([
-        'resolved_at' => '2026-04-10T10:00:00Z',
-        // Sokkal később megérintve — ez a mező nem a mozgás ideje.
-        'updated_at' => '2026-06-01T10:00:00Z',
-    ]);
+    DB::table('disputes')->update(['opened_at' => '2026-04-10T10:00:00Z']);
 
     $april = $this->movements->between(
         Carbon::parse('2026-04-01T00:00:00Z'),
@@ -156,35 +156,86 @@ it('az elvesztett vita negatív mozgás, a RENDEZÉS napján', function () {
         $this->huf,
     );
 
-    $dispute = array_values(array_filter(
+    $disputes = array_values(array_filter(
         $april,
         fn ($m): bool => $m->type === BalanceTransactionType::Dispute,
     ));
 
-    expect($dispute)->toHaveCount(1)
-        ->and($dispute[0]->gatewayReference)->toBe('dp_1')
-        ->and($dispute[0]->amount->amountMinor)->toBe(-31_000);
-
-    // És júniusban, ahova az `updated_at` tenné, nincs semmi.
-    expect($this->movements->between(
-        Carbon::parse('2026-06-01T00:00:00Z'),
-        Carbon::parse('2026-07-01T00:00:00Z'),
-        $this->huf,
-    ))->toBe([]);
+    // Még el sem dőlt, a pénz viszont már ment.
+    expect($disputes)->toHaveCount(1)
+        ->and($disputes[0]->gatewayReference)->toBe('dp_1')
+        ->and($disputes[0]->amount->amountMinor)->toBe(-31_000);
 });
 
-it('a rendezetlen vita nem mozgás — a pénzt visszatartják, de nem mozdítják', function () {
+it('az elvesztés nem mozgat semmit — a pénz már elment', function () {
     $payment = $this->payments->payDocument($this->documentId, $this->method->id);
 
     $this->payments->openDispute(
         $payment->id,
-        'dp_2',
+        'dp_1',
         DisputeState::NeedsResponse,
         Money::of(31_000, $this->huf),
         'fraudulent',
     );
 
-    $movements = $this->movements->between($this->from, $this->until, $this->huf);
+    DB::table('disputes')->update(['opened_at' => '2026-03-10T10:00:00Z']);
+    $this->payments->advanceDispute((string) DB::table('disputes')->value('id'), DisputeState::Lost);
+    DB::table('disputes')->update(['resolved_at' => '2026-04-10T10:00:00Z']);
 
-    expect(array_filter($movements, fn ($m): bool => $m->type === BalanceTransactionType::Dispute))->toBe([]);
+    // Áprilisban — ahol a lezárás történt — nincs vita-mozgás.
+    $april = $this->movements->between(
+        Carbon::parse('2026-04-01T00:00:00Z'),
+        Carbon::parse('2026-05-01T00:00:00Z'),
+        $this->huf,
+    );
+
+    expect(array_filter($april, fn ($m): bool => $m->type !== BalanceTransactionType::Charge))->toBe([]);
+
+    // Márciusban, ahol megnyílt, igen.
+    $march = $this->movements->between(
+        Carbon::parse('2026-03-01T00:00:00Z'),
+        Carbon::parse('2026-04-01T00:00:00Z'),
+        $this->huf,
+    );
+
+    $opened = array_values(array_filter(
+        $march,
+        fn ($m): bool => $m->type === BalanceTransactionType::Dispute,
+    ));
+
+    expect($opened)->toHaveCount(1)
+        ->and($opened[0]->amount->amountMinor)->toBe(-31_000);
+});
+
+it('a MEGNYERT vita visszahozza a pénzt — saját mozgásként, a saját napján', function () {
+    // Külön mozgás, nem a megnyitás nettózása: egy egyik hónapban megnyitott,
+    // másikban megnyert vita különben mindkettőből eltűnne.
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    $this->payments->openDispute(
+        $payment->id,
+        'dp_1',
+        DisputeState::NeedsResponse,
+        Money::of(31_000, $this->huf),
+        'fraudulent',
+    );
+
+    DB::table('disputes')->update(['opened_at' => '2026-03-10T10:00:00Z']);
+    $this->payments->advanceDispute((string) DB::table('disputes')->value('id'), DisputeState::Won);
+    DB::table('disputes')->update(['resolved_at' => '2026-04-10T10:00:00Z']);
+
+    $april = $this->movements->between(
+        Carbon::parse('2026-04-01T00:00:00Z'),
+        Carbon::parse('2026-05-01T00:00:00Z'),
+        $this->huf,
+    );
+
+    $reversals = array_values(array_filter(
+        $april,
+        fn ($m): bool => $m->type === BalanceTransactionType::DisputeReversal,
+    ));
+
+    expect($reversals)->toHaveCount(1)
+        ->and($reversals[0]->gatewayReference)->toBe('dp_1')
+        ->and($reversals[0]->amount->amountMinor)->toBe(31_000);
 });

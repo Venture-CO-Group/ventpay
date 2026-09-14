@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Domain\Contracts\Reconciliation;
+use App\Modules\Ledger\Domain\Reconciliation\ReconciliationDiagnostics;
+use App\Modules\Ledger\Domain\Reconciliation\ReconciliationOutcome;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationResult;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -31,13 +33,16 @@ afterEach(fn () => Carbon::setTestNow());
 /**
  * @param  list<string>  $failFor  a bérlő-azonosítók, amikre a futás elhasal
  */
-function recording_reconciliation(array &$seen, array $failFor = []): void
+/**
+ * @param  list<Currency>  $used
+ */
+function movements_using(array $used): void
 {
-    // A parancs a bérlő ÁLTAL HASZNÁLT devizákat kéri, nem az összes
-    // regisztráltat — különben minden éjjel végigjárná a szolgáltató könyvét
-    // bérlőnként és devizánként, olyan egyenlegekért, amik nem léteznek.
-    app()->instance(SettledMovements::class, new class implements SettledMovements
+    app()->instance(SettledMovements::class, new class($used) implements SettledMovements
     {
+        /** @param  list<Currency>  $used */
+        public function __construct(private readonly array $used) {}
+
         public function between(Carbon $from, Carbon $until, Currency $currency): array
         {
             return [];
@@ -45,9 +50,17 @@ function recording_reconciliation(array &$seen, array $failFor = []): void
 
         public function currenciesUsed(): array
         {
-            return [new Currency('HUF', 0)];
+            return $this->used;
         }
     });
+}
+
+function recording_reconciliation(array &$seen, array $failFor = []): void
+{
+    // A parancs a bérlő ÁLTAL HASZNÁLT devizákat kéri, nem az összes
+    // regisztráltat — különben minden éjjel végigjárná a szolgáltató könyvét
+    // bérlőnként és devizánként, olyan egyenlegekért, amik nem léteznek.
+    movements_using([new Currency('HUF', 0)]);
 
     app()->instance(Reconciliation::class, new class($seen, $failFor) implements Reconciliation
     {
@@ -57,7 +70,7 @@ function recording_reconciliation(array &$seen, array $failFor = []): void
          */
         public function __construct(private array &$seen, private readonly array $failFor) {}
 
-        public function run(Carbon $from, Carbon $until, Currency $currency): ReconciliationResult
+        public function run(Carbon $from, Carbon $until, Currency $currency): ReconciliationOutcome
         {
             $tenant = app(TenantContext::class)->id();
 
@@ -72,12 +85,15 @@ function recording_reconciliation(array &$seen, array $failFor = []): void
                 'currency' => $currency->code,
             ];
 
-            return new ReconciliationResult(
-                runId: 'run',
-                providerTotal: Money::of(0, $currency),
-                recordedTotal: Money::of(0, $currency),
-                ledgerTotal: null,
-                findings: [],
+            return new ReconciliationOutcome(
+                result: new ReconciliationResult(
+                    runId: 'run',
+                    providerTotal: Money::of(0, $currency),
+                    recordedTotal: Money::of(0, $currency),
+                    ledgerTotal: null,
+                    findings: [],
+                ),
+                diagnostics: new ReconciliationDiagnostics,
             );
         }
 
@@ -172,4 +188,22 @@ it('a futás nem hagy bérlő-kötést maga után', function () {
     $this->artisan('ventpay:reconcile')->assertSuccessful();
 
     expect(app(TenantContext::class)->has())->toBeFalse();
+});
+
+it('a fizetés nélküli bérlő is kap futást — különben sosem zárhatna hónapot', function () {
+    // Üres deviza-halmaznál a belső ciklus le sem futna, futás nem keletkezne,
+    // a zárás pedig a hónap minden napját hiányzónak jelentené. Egy frissen
+    // felvett bérlő így SOHA egyetlen hónapot sem tudna lezárni.
+    $seen = [];
+    recording_reconciliation($seen);
+    movements_using([]);
+
+    $this->artisan('ventpay:reconcile')->assertSuccessful();
+
+    $currencies = array_values(array_unique(array_map(fn (array $s): string => $s['currency'], $seen)));
+
+    expect($seen)->not->toBe([])
+        // A ledger devizája: egy üres futás azt mondja ki, hogy megnéztük és
+        // nem volt semmi — ami más állítás, mint a hallgatás.
+        ->and($currencies)->toBe([config('ventpay.money.ledger_currency')]);
 });

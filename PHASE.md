@@ -113,6 +113,60 @@ rendben volt. A baj a másik oldalon: a szolgáltatói könyv OLVASÁSA.
       hivatkozásaik már eleve különböznek; a valódi eset két mozgás UGYANARRA a
       hivatkozásra
 
+## M2.4 — biztonsági review második kör (2026-09-17): 2 blokkoló, 6 komoly
+
+Ugyanaz a minta, mint az első körben, egy réteggel beljebb: a két könyv
+ugyanazt a pénzt **más devizában, illetve más időpontban** ismeri el.
+
+- [x] **R2-B1 — az `fx_difference` élesben nem tudott lefutni, és minden
+      devizás fizetés KÉT hamis tételt gyártott.** A javításom két féllépésből
+      állt, és a kettő kioltotta egymást: a szolgáltató `currency` szűrője az
+      ELSZÁMOLÁSI devizára szól, tehát a megjelenítési oldal sosem egyezhetett
+      a futás devizájával. Egy EUR-ban terhelt, HUF-ban elszámolt fizetés az
+      euró futásban `unknown_transaction`, a forintban `missing_event` lett
+      volna — egy helyes fizetésre két nyitott tétel. Most a szolgáltatótól
+      szűrő NÉLKÜL kérünk, és a megjelenítési deviza dönti el, melyik futásba
+      tartozik egy mozgás: pontosan egybe
+- [x] **R2-B2 — a vita a szolgáltatónál a MEGNYITÁSKOR mozgatja a pénzt,
+      nálunk a lezáráskor.** Az olvasómodell csak `lost` sorokat adott,
+      `resolved_at`-tel datálva; a Stripe viszont a létrehozáskor von le és a
+      megnyeréskor ad vissza. Vitánként három hamis tétel: hiányzó esemény a
+      megnyitás napján, ismeretlen tranzakció a lezárás napján, és megnyert
+      vitánál hiányzó esemény a visszatérítésre — mert a megnyert vita ki sem
+      került az olvasómodellből. A docblockom tényként mondta ki a hibát
+      („a dispute under review withholds money without moving it"), és a teszt
+      a rossz felét rögzítette bizonyítékként. Most két mozgás: levonás a
+      megnyitáskor, visszatérítés a megnyeréskor, és a párosítás a mozgás
+      FAJTÁJÁRA is kulcsol — egy `dp_…` két mozgást hordoz
+- [x] R2-K1 a fizetés nélküli bérlő is kap futást, különben sosem zárhatna
+      hónapot · R2-K2 a lefedettség intervallumon számol, nem napcímkén — a
+      napra kerekítés akár egy napot fed el, és a helyi hónap peremén pont azt
+      az órát, amit egy elhasalt futás nézett volna · R2-K3 a platform-szintű
+      jelzések (`foreignCount`, `unattributed`) lekerültek a bérlőnek szóló
+      eredményről egy külön `ReconciliationDiagnostics`-ra, szerkezeti
+      teszttel őrizve · R2-K4 a gazdátlan mozgás riasztása futásonként egyszer
+      szól, nem bérlőnként×devizánként · R2-K5 a magyarázat megőrzése nyolc
+      év, a fiskális rekordé — öt év rövidebb volt annál, amihez tartozik, és
+      a komment az ellenkezőjét állította · R2-K6 a hivatkozás-ütközés hangos:
+      ez a sor már nem útvonalat választ, hanem azt dönti el, kinek a könyvébe
+      kerül egy pénzmozgás
+- [x] a megfontolandókból: egy későbbi kimaradás nem veszi vissza a már
+      elvégzett összevetést · a `reconciliation_items` egyedi indexe
+      `coalesce()`-on áll, mert Postgresben két NULL nem ütközik — épp a
+      leggyakoribb tétel-alakot engedte volna duplázni · az ablak a futás
+      tranzakcióján belül újra ellenőrződik
+- [x] **két időzóna-hiba, amit a mutánsok találtak meg, nem a review**: egy
+      offsetet hordozó Carbon a kapcsolat dátumformátumán át ELVESZTI az
+      eltolást — előbb tárolásnál (a helyi hónapkezdet egy órával későbbi
+      pillanatként került be), aztán a lekérdezés kötéseinél (a határon
+      végződő futás kiesett a lefedettségi lekérdezésből). Mindkettő UTC-re
+      normalizálva; a bérlő naptára dönti el, MELY pillanatok a hónap, az UTC
+      pedig azt, hogyan utaznak
+- [x] tizenhat ültetett hiba; három csak a második tervezés után bukott el, és
+      mindhárom lelet volt: a deviza-szűrő hiányát csak a kimenő kérésen lehet
+      mérni, a lefedettség napra kerekítését csak a helyi hónap peremén, a
+      kimaradás utáni állapotot pedig csak egy MÁR befejezett futás mellett
+
 ## Amit ez a packet NEM csinál
 
 - **a ledger 1100 összevetése ma `null`**, nem nulla. A leképzés az M4.1-é,

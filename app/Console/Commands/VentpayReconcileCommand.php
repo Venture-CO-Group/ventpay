@@ -6,11 +6,13 @@ namespace App\Console\Commands;
 
 use App\Modules\Ledger\Domain\Contracts\Reconciliation;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
+use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Money\Currency;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -44,6 +46,8 @@ final class VentpayReconcileCommand extends Command
 
         $only = $this->option('tenant');
         $failed = 0;
+        /** @var array<string, true> $unattributed */
+        $unattributed = [];
 
         foreach ($tenants->all() as $tenant) {
             if (is_string($only) && $only !== '' && $tenant->id !== $only) {
@@ -56,7 +60,7 @@ final class VentpayReconcileCommand extends Command
             // balances that do not exist.
             foreach ($this->currenciesFor($context, $tenant->id) as $currency) {
                 try {
-                    $result = $context->runFor(
+                    $outcome = $context->runFor(
                         $tenant->id,
                         fn () => app(Reconciliation::class)->run($from, $until, $currency)
                     );
@@ -76,7 +80,11 @@ final class VentpayReconcileCommand extends Command
                     continue;
                 }
 
-                if ($result->findings === []) {
+                foreach ($outcome->diagnostics->unattributed as $reference) {
+                    $unattributed[$reference] = true;
+                }
+
+                if ($outcome->result->findings === []) {
                     continue;
                 }
 
@@ -84,9 +92,25 @@ final class VentpayReconcileCommand extends Command
                     '%s %s: %d difference(s).',
                     $tenant->slug,
                     $currency->code,
-                    count($result->findings),
+                    count($outcome->result->findings),
                 ));
             }
+        }
+
+        if ($unattributed !== []) {
+            // Once, at the end, and deduplicated. The provider's ledger is the
+            // whole platform's, so every tenant's run sees the same
+            // unclaimed movements — said per tenant it is two hundred
+            // identical lines a night, which is how the most alarming thing
+            // this job can report becomes the thing nobody reads.
+            //
+            // A movement no tenant claims is a charge nobody created, or one
+            // whose ownership row was lost. Neither belongs in a tenant's
+            // findings, and neither may be dropped.
+            Log::error('The provider reported movements no tenant claims.', [
+                'window' => $from->toIso8601String().'/'.$until->toIso8601String(),
+                'references' => array_keys($unattributed),
+            ]);
         }
 
         if ($failed > 0) {
@@ -117,7 +141,19 @@ final class VentpayReconcileCommand extends Command
      */
     private function currenciesFor(TenantContext $context, string $tenantId): array
     {
-        return $context->runFor($tenantId, fn (): array => app(SettledMovements::class)->currenciesUsed());
+        $used = $context->runFor($tenantId, fn (): array => app(SettledMovements::class)->currenciesUsed());
+
+        if ($used !== []) {
+            return $used;
+        }
+
+        // A tenant that has settled nothing still needs a run, because the
+        // close asks whether every day of the month was looked at — and a
+        // tenant with no payments would otherwise never be able to close a
+        // month at all, for ever. One empty run over the ledger currency says
+        // "we looked, there was nothing", which is a different statement from
+        // silence.
+        return [app(Currencies::class)->get((string) Config::get('ventpay.money.ledger_currency'))];
     }
 
     private function day(): Carbon

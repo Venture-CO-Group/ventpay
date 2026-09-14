@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Domain\Reconciliation;
 
+use Illuminate\Support\Carbon;
 use RuntimeException;
 
 /**
@@ -16,19 +17,15 @@ use RuntimeException;
  */
 final class MonthNotReconciled extends RuntimeException
 {
-    /**
-     * @param  list<string>  $days
-     */
-    public static function uncovered(int $year, int $month, array $days): self
+    public static function uncovered(int $year, int $month, Carbon $from): self
     {
         return new self(
             sprintf(
-                '%04d-%02d has %d day(s) no completed reconciliation run covers, starting %s. Zero open '
+                '%04d-%02d is not covered by completed reconciliation runs from %s onwards. Zero open '
                 .'items is not the same statement as "the books agree" — a provider outage produces both.',
                 $year,
                 $month,
-                count($days),
-                $days[0],
+                $from->toIso8601String(),
             )
         );
     }

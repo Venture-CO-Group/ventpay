@@ -104,34 +104,63 @@ final readonly class DatabaseSettledMovements implements SettledMovements
     }
 
     /**
+     * Two movements, not one, and neither is where the state says.
+     *
+     * The provider takes the money when a dispute is *opened* — a negative
+     * adjustment on its books that day — and gives it back when the dispute is
+     * *won*. Losing one moves nothing: the money left weeks earlier.
+     *
+     * Read off `state = lost` and dated by `resolved_at`, as this did, every
+     * disputed payment produced three false findings: a missing event on the
+     * day it opened (the provider moved money, we showed nothing), an unknown
+     * transaction on the day it was lost (we showed a movement, the provider
+     * had none), and for a won dispute a missing event for the return, because
+     * a won dispute never entered the read model at all.
+     *
      * @return list<SettledMovement>
      */
     private function disputes(Carbon $from, Carbon $until, Currency $currency): array
     {
-        // Only the lost ones. A dispute under review withholds money without
-        // moving it, and a won one gives it back — neither is a movement on
-        // the provider's books in this window.
-        return $this->table('disputes')
-            ->where('state', DisputeState::Lost->value)
-            ->where('currency', $currency->code)
-            // `resolved_at`, not `updated_at`. A movement's date is when the
-            // money moved, not when we last wrote the row: a dispute lost in
-            // March whose row is touched in April — a redelivered
-            // `charge.dispute.closed`, any later write — would drop out of
-            // March and appear in April, so March reports a missing event and
-            // April an unknown transaction for the same money, possibly into a
-            // month that is already closed.
-            ->whereNotNull('resolved_at')
-            ->where('resolved_at', '>=', $from)
-            ->where('resolved_at', '<', $until)
-            ->get()
-            ->map(fn (object $row): SettledMovement => new SettledMovement(
+        $movements = [];
+
+        // Opened: the money goes, whatever the dispute later becomes.
+        foreach (
+            $this->table('disputes')
+                ->where('currency', $currency->code)
+                ->where('opened_at', '>=', $from)
+                ->where('opened_at', '<', $until)
+                ->get() as $row
+        ) {
+            $movements[] = new SettledMovement(
                 gatewayReference: (string) $row->gateway_reference,
                 type: BalanceTransactionType::Dispute,
                 amount: Money::of(-(int) $row->amount_minor, $currency),
+                occurredAt: Carbon::parse((string) $row->opened_at),
+            );
+        }
+
+        // Won: it comes back. A separate movement, on its own day, because
+        // that is how the provider books it — and because netting the two
+        // would make a dispute opened in one month and won in the next vanish
+        // from both.
+        foreach (
+            $this->table('disputes')
+                ->where('state', DisputeState::Won->value)
+                ->where('currency', $currency->code)
+                ->whereNotNull('resolved_at')
+                ->where('resolved_at', '>=', $from)
+                ->where('resolved_at', '<', $until)
+                ->get() as $row
+        ) {
+            $movements[] = new SettledMovement(
+                gatewayReference: (string) $row->gateway_reference,
+                type: BalanceTransactionType::DisputeReversal,
+                amount: Money::of((int) $row->amount_minor, $currency),
                 occurredAt: Carbon::parse((string) $row->resolved_at),
-            ))
-            ->all();
+            );
+        }
+
+        return $movements;
     }
 
     private function table(string $table): Builder

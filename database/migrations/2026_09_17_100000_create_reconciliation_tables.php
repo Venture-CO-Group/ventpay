@@ -115,14 +115,24 @@ return new class extends Migration
 
             $table->index(['tenant_id', 'state']);
             $table->index(['tenant_id', 'reconciliation_run_id']);
-            // One row per distinct finding, enforced here and not only in the
-            // code that writes it: an in-memory map is a guarantee that lasts
-            // until the next caller.
-            $table->unique(
-                ['tenant_id', 'reconciliation_run_id', 'type', 'external_reference', 'internal_reference', 'provider_reference'],
-                'reconciliation_items_distinct'
-            );
         });
+
+        // One row per distinct finding, enforced in the database and not only
+        // in the code that writes it: an in-memory map is a guarantee that
+        // lasts until the next caller.
+        //
+        // Over coalesce(), not the columns themselves. Three of the six are
+        // nullable, and in PostgreSQL two rows differing only in a NULL do not
+        // collide — so a plain unique would let exactly the findings that name
+        // one side (every unknown transaction) duplicate freely, which is the
+        // case it was written for.
+        DB::statement(
+            "create unique index reconciliation_items_distinct on reconciliation_items (
+                 tenant_id, reconciliation_run_id, type,
+                 coalesce(external_reference, ''), coalesce(internal_reference, ''),
+                 coalesce(provider_reference, '')
+             )"
+        );
 
         DB::statement(
             "alter table reconciliation_items add constraint reconciliation_items_type_known
