@@ -39,6 +39,7 @@ $ownership = [
     // MINDEN bérlő eseményeit látná, és semmi nem szólna érte.
     'Webhooks' => ['gateway_events', 'gateway_event_processing'],
     'Fx' => ['fx_rates'],
+    'Tax' => ['tax_rates', 'vies_checks', 'tax_determinations', 'tax_evidences'],
 ];
 
 /**

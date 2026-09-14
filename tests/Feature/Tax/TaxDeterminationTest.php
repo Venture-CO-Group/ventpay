@@ -1,0 +1,347 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Tax\Domain\Contracts\TaxEngine;
+use App\Modules\Tax\Domain\Contracts\Vies;
+use App\Modules\Tax\Domain\Evidence;
+use App\Modules\Tax\Domain\EvidenceKind;
+use App\Modules\Tax\Domain\TaxContext;
+use App\Modules\Tax\Domain\TaxTreatment;
+use App\Modules\Tax\Domain\UndeterminableTax;
+use App\Modules\Tax\Domain\ViesOutcome;
+use App\Modules\Tax\Domain\ViesUnavailable;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+/**
+ * Specifikáció 11.1, a döntési fa MINDEN ága.
+ *
+ * Ez a fájl mérnöki keretet mér, nem adótanácsot (HUMAN-QUEUE #4). Épp ezért
+ * minden ág külön teszt: ha egy szabály adótanácsadói megerősítés után
+ * változik, pontosan látszik, melyik állítás dől meg vele.
+ */
+beforeEach(function () {
+    $this->context = app(TenantContext::class);
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-10T09:00:00Z'));
+
+    $this->engine = app(TaxEngine::class);
+});
+
+afterEach(fn () => Carbon::setTestNow());
+
+function tax_rate(string $country, string $kind, int $bps, string $from = '2020-01-01', ?string $to = null): string
+{
+    $id = (string) Str::uuid();
+
+    DB::table('tax_rates')->insert([
+        'id' => $id,
+        'country' => $country,
+        'kind' => $kind,
+        'rate_bps' => $bps,
+        'valid_from' => $from,
+        'valid_to' => $to,
+        'source' => 'teszt',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    return $id;
+}
+
+/**
+ * A stubbed verification service.
+ *
+ * Stubbed rather than faked over HTTP, because these tests are about the
+ * decision TREE: routing the answer through a SOAP fixture would make every
+ * branch depend on the adapter's parsing, and a change there would fail
+ * fourteen tests that have nothing to do with it.
+ */
+function vies_says(string $vatNumber, bool $valid): void
+{
+    app()->instance(Vies::class, new class($vatNumber, $valid) implements Vies
+    {
+        public function __construct(private string $number, private bool $valid) {}
+
+        public function check(string $vatNumber): ViesOutcome
+        {
+            if ($vatNumber !== $this->number) {
+                throw ViesUnavailable::because('this stub only knows '.$this->number);
+            }
+
+            return new ViesOutcome($this->valid, Carbon::now(), 'WAPI-TESZT', (string) Str::uuid());
+        }
+    });
+
+    app()->forgetInstance(TaxEngine::class);
+    test()->engine = app(TaxEngine::class);
+}
+
+function vies_is_down(): void
+{
+    app()->instance(Vies::class, new class implements Vies
+    {
+        public function check(string $vatNumber): ViesOutcome
+        {
+            throw ViesUnavailable::because('a teszt szerint nem válaszol');
+        }
+    });
+
+    app()->forgetInstance(TaxEngine::class);
+    test()->engine = app(TaxEngine::class);
+}
+
+/**
+ * @param  list<Evidence>  $evidence
+ */
+function tax_context(
+    string $country,
+    bool $business = false,
+    ?string $vatNumber = null,
+    array $evidence = [],
+): TaxContext {
+    return new TaxContext(
+        customerCountry: $country,
+        isBusiness: $business,
+        vatNumber: $vatNumber,
+        evidence: $evidence === [] ? [
+            new Evidence(EvidenceKind::BillingAddress, $country),
+            new Evidence(EvidenceKind::PaymentMethodCountry, $country),
+        ] : $evidence,
+        amount: Money::of(10_000, new Currency('EUR', 2)),
+        suppliedOn: '2026-04-10',
+    );
+}
+
+it('EU-n kívüli vevő: nincs EU ÁFA, outside scope hivatkozással', function () {
+    tax_rate('HU', 'standard', 2_700);
+
+    $decision = $this->engine->determine(tax_context('US'));
+
+    expect($decision->treatment)->toBe(TaxTreatment::OutsideScope)
+        ->and($decision->rateBps)->toBe(0)
+        ->and($decision->taxAmount->amountMinor)->toBe(0)
+        ->and($decision->taxRateId)->toBeNull()
+        ->and($decision->reference())->toBe('outside scope');
+});
+
+it('EU B2B érvényes VIES: fordított adózás, 0%, reverse charge hivatkozással', function () {
+    tax_rate('HU', 'standard', 2_700);
+    tax_rate('DE', 'standard', 1_900);
+
+    vies_says('DE123456789', valid: true);
+
+    $decision = $this->engine->determine(tax_context('DE', business: true, vatNumber: 'DE123456789'));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ReverseCharge)
+        ->and($decision->rateBps)->toBe(0)
+        ->and($decision->taxAmount->amountMinor)->toBe(0)
+        ->and($decision->reference())->toBe('reverse charge');
+});
+
+it('EU B2B ÉRVÉNYTELEN VIES: B2C-ként kezelve, a vevő tagállamának kulcsával', function () {
+    // Nem hiba és nem elutasítás: a spec 11.1 szerint az érvénytelen közösségi
+    // adószámú üzleti vevő ugyanúgy fogyasztó, mint aki nem is adott meg egyet.
+    tax_rate('HU', 'standard', 2_700);
+    $de = tax_rate('DE', 'standard', 1_900);
+
+    vies_says('DE999999999', valid: false);
+
+    $decision = $this->engine->determine(tax_context('DE', business: true, vatNumber: 'DE999999999'));
+
+    expect($decision->treatment)->toBe(TaxTreatment::Oss)
+        ->and($decision->rateBps)->toBe(1_900)
+        ->and($decision->taxRateId)->toBe($de)
+        ->and($decision->taxAmount->amountMinor)->toBe(1_900);
+});
+
+it('EU B2C más tagállam: a VEVŐ tagállamának kulcsa, OSS jelöléssel', function () {
+    tax_rate('HU', 'standard', 2_700);
+    $at = tax_rate('AT', 'standard', 2_000);
+
+    $decision = $this->engine->determine(tax_context('AT'));
+
+    expect($decision->treatment)->toBe(TaxTreatment::Oss)
+        ->and($decision->rateBps)->toBe(2_000)
+        ->and($decision->taxRateId)->toBe($at)
+        ->and($decision->placeOfSupply)->toBe('AT')
+        ->and($decision->taxAmount->amountMinor)->toBe(2_000);
+});
+
+it('belföldi B2C: magyar kulcs, belföldi ÁFA', function () {
+    $hu = tax_rate('HU', 'standard', 2_700);
+
+    $decision = $this->engine->determine(tax_context('HU'));
+
+    expect($decision->treatment)->toBe(TaxTreatment::Domestic)
+        ->and($decision->rateBps)->toBe(2_700)
+        ->and($decision->taxRateId)->toBe($hu)
+        ->and($decision->taxAmount->amountMinor)->toBe(2_700);
+});
+
+it('belföldi B2B: magyar kulcs, NEM fordított adózás', function () {
+    // A fordított adózás határon átnyúló; belföldön a magyar ÁFA áll, akkor is,
+    // ha a vevőnek érvényes közösségi adószáma van.
+    $hu = tax_rate('HU', 'standard', 2_700);
+
+    vies_says('HU12345678', valid: true);
+
+    $decision = $this->engine->determine(tax_context('HU', business: true, vatNumber: 'HU12345678'));
+
+    expect($decision->treatment)->toBe(TaxTreatment::Domestic)
+        ->and($decision->taxRateId)->toBe($hu);
+});
+
+it('az adókulcs SOHA nincs kódba égetve — kulcs nélkül nem talál ki egyet', function () {
+    // A tizennégy tiltás egyike. Kulcs hiányában a válasz elutasítás, nem egy
+    // „szokásos" 27%: egy kitalált kulcsú számla adóhatóság felé tett állítás.
+    expect(fn () => $this->engine->determine(tax_context('AT')))
+        ->toThrow(UndeterminableTax::class);
+});
+
+it('ellentmondó bizonyítékoknál emberi elbírálás, NEM a legvalószínűbb ország', function () {
+    tax_rate('HU', 'standard', 2_700);
+    tax_rate('AT', 'standard', 2_000);
+    tax_rate('DE', 'standard', 1_900);
+
+    $decision = $this->engine->determine(tax_context('AT', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'AT'),
+        new Evidence(EvidenceKind::PaymentMethodCountry, 'DE'),
+    ]));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview)
+        ->and($decision->taxRateId)->toBeNull()
+        // Kettő közül a „valószínűbb" választása pont az a döntés, amit nem
+        // szabad gépre bízni: a különbség egy adóhatóság felé tett állítás.
+        ->and($decision->placeOfSupply)->toBeNull();
+});
+
+it('B2C-nél KÉT bizonyíték kell — egy nem elég', function () {
+    tax_rate('AT', 'standard', 2_000);
+
+    $decision = $this->engine->determine(tax_context('AT', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'AT'),
+    ]));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview);
+});
+
+it('B2B-nél a VIES a bizonyíték, nem kell kettő', function () {
+    // A fordított adózásnál a vevő helyét az érvényes közösségi adószám
+    // azonosítja; a két bizonyíték a fogyasztói ügylet szabálya.
+    tax_rate('HU', 'standard', 2_700);
+
+    vies_says('DE123456789', valid: true);
+
+    $decision = $this->engine->determine(tax_context('DE', business: true, vatNumber: 'DE123456789', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'DE'),
+    ]));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ReverseCharge);
+});
+
+it('a bizonyítékok között NINCS nyers IP — csak országkód', function () {
+    // A tizennégy tiltás: nyers IP sehol. Az `Evidence` konstruktora ezt
+    // szerkezetileg zárja, nem csak a hívó fegyelmére bízza.
+    expect(fn () => new Evidence(EvidenceKind::IpCountry, '203.0.113.7'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a kulcsváltozás a régi bizonylatot nem írja át — a teljesítés napja dönt', function () {
+    // A `tax_rates` append-only: kulcsváltozás új sor. A bizonylat a konkrét
+    // sort hivatkozza, tehát visszamenőleg rekonstruálható, mivel számoltunk.
+    $old = tax_rate('HU', 'standard', 2_700, from: '2020-01-01', to: '2026-06-30');
+    $new = tax_rate('HU', 'standard', 2_500, from: '2026-07-01');
+
+    $before = $this->engine->determine(tax_context('HU'));
+
+    expect($before->taxRateId)->toBe($old)->and($before->rateBps)->toBe(2_700);
+
+    $after = $this->engine->determine(new TaxContext(
+        customerCountry: 'HU',
+        isBusiness: false,
+        vatNumber: null,
+        evidence: [
+            new Evidence(EvidenceKind::BillingAddress, 'HU'),
+            new Evidence(EvidenceKind::PaymentMethodCountry, 'HU'),
+        ],
+        amount: Money::of(10_000, new Currency('EUR', 2)),
+        suppliedOn: '2026-08-01',
+    ));
+
+    expect($after->taxRateId)->toBe($new)->and($after->rateBps)->toBe(2_500);
+});
+
+it('a döntési fa a KONFIGURÁCIÓBÓL jön, nem a kódból', function () {
+    // HUMAN-QUEUE #4: a szabályok adótanácsadói megerősítést igényelnek. Ha
+    // egy megerősítés mást mond, az konfigurációs változás legyen, ne kódé.
+    tax_rate('HU', 'standard', 2_700);
+    tax_rate('NO', 'standard', 2_500);
+
+    expect($this->engine->determine(tax_context('NO'))->treatment)->toBe(TaxTreatment::OutsideScope);
+
+    // Norvégia az EU-tagállamok listájára véve — a kód egy sorát sem érintve.
+    config()->set('ventpay.tax.eu_member_states', [...config('ventpay.tax.eu_member_states'), 'NO']);
+
+    expect(app(TaxEngine::class)->determine(tax_context('NO'))->treatment)->toBe(TaxTreatment::Oss);
+});
+
+it('ismeretlen alakú országkódra nem dönt', function () {
+    expect(fn () => $this->engine->determine(tax_context('Magyarorszag')))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a VIES KIMARADÁSA nem érvénytelenség — emberi elbírálásra megy', function () {
+    // A kettő összemosása egy kimaradás hosszáig MINDEN fordított adózású
+    // vevőnek ÁFÁ-t számláz, és mindegyik számlát utólag helyesbíteni kell.
+    // A `vies_unavailable_treatment` alapértéke ezért `manual_review`
+    // (HUMAN-QUEUE #44): a hibás adóügyi állítás drágább, mint a késedelem.
+    tax_rate('HU', 'standard', 2_700);
+    tax_rate('DE', 'standard', 1_900);
+
+    vies_is_down();
+
+    $decision = $this->engine->determine(tax_context('DE', business: true, vatNumber: 'DE123456789'));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview)
+        ->and($decision->taxAmount->amountMinor)->toBe(0)
+        ->and($decision->taxRateId)->toBeNull();
+});
+
+it('a kimaradás kezelése KONFIGURÁCIÓ, nem kód — B2C-re állítva az OSS ág fut', function () {
+    tax_rate('HU', 'standard', 2_700);
+    $de = tax_rate('DE', 'standard', 1_900);
+
+    config()->set('ventpay.tax.vies_unavailable_treatment', 'oss');
+    vies_is_down();
+
+    $decision = $this->engine->determine(tax_context('DE', business: true, vatNumber: 'DE123456789'));
+
+    expect($decision->treatment)->toBe(TaxTreatment::Oss)
+        ->and($decision->taxRateId)->toBe($de)
+        // És NEM hivatkozik ellenőrzésre, ami nem történt meg.
+        ->and($decision->viesCheckId)->toBeNull();
+});
+
+it('belföldi B2B-nél a VIES-t meg sem kérdezi', function () {
+    // A belföldi elbánás nem függ a választól, tehát a kérdés egy hálózati
+    // hívás, aminek az eredményét eldobjuk — és egy kimaradás, ami egy
+    // belföldi számlát semmiért állít meg.
+    $hu = tax_rate('HU', 'standard', 2_700);
+
+    vies_is_down();
+
+    expect($this->engine->determine(tax_context('HU', business: true, vatNumber: 'HU12345678'))->taxRateId)
+        ->toBe($hu);
+});

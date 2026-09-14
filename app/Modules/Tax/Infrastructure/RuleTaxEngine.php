@@ -1,0 +1,282 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Tax\Infrastructure;
+
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\Rounding;
+use App\Modules\Tax\Domain\Contracts\TaxEngine;
+use App\Modules\Tax\Domain\Contracts\TaxRates;
+use App\Modules\Tax\Domain\Contracts\Vies;
+use App\Modules\Tax\Domain\TaxContext;
+use App\Modules\Tax\Domain\TaxDecision;
+use App\Modules\Tax\Domain\TaxTreatment;
+use App\Modules\Tax\Domain\UndeterminableTax;
+use App\Modules\Tax\Domain\ViesOutcome;
+use App\Modules\Tax\Domain\ViesUnavailable;
+use Illuminate\Support\Facades\Config;
+use RuntimeException;
+
+/**
+ * The decision tree of specifikáció 11.1, evaluated from configuration.
+ *
+ * The chapter opens by saying it is an engineering frame and not tax advice,
+ * and that its rules need a tax adviser's confirmation before anything goes
+ * live (HUMAN-QUEUE #4). That warning is only honoured if a correction is a
+ * configuration change: written as nested conditions, every correction becomes
+ * a release, and the first correction made under time pressure gets a special
+ * case bolted onto the side of the tree instead of into it.
+ *
+ * So the tree is data and this class is only its interpreter. It knows how to
+ * establish four facts about a customer and how to walk an ordered list. It
+ * does not know that Hungary charges 27%, that Austria is in the Union, or that
+ * a business with a bad VAT number is treated as a consumer — all three live in
+ * configuration or in the rate table, and all three have been wrong at some
+ * point in somebody's history.
+ *
+ * Two things this will not do, both from the specification and both the reason
+ * the class exists rather than a few ifs at the call site.
+ *
+ * It never invents a rate. A country the tree says to charge, with no rate on
+ * file, is a refusal — not "the usual one". An invoice states a figure to a tax
+ * authority; a guessed figure is a false statement, and the fourteen
+ * prohibitions name hardcoded rates for exactly this reason.
+ *
+ * And it never picks between contradicting evidence. Two pieces pointing at
+ * different countries is the case where a machine would be most useful and most
+ * dangerous: the likelier one is still a guess, and the difference between AT
+ * and DE is the difference between two tax authorities. That goes to a person.
+ */
+final readonly class RuleTaxEngine implements TaxEngine
+{
+    public function __construct(
+        private TaxRates $rates,
+        private Vies $vies,
+    ) {}
+
+    public function determine(TaxContext $context): TaxDecision
+    {
+        $review = $this->evidenceProblem($context);
+
+        if ($review !== null) {
+            return $this->undecided($context);
+        }
+
+        $check = $this->viesOutcome($context);
+
+        if ($check === self::UNAVAILABLE) {
+            // The service is down and nothing usable is cached, for a customer
+            // whose treatment turns on the answer. What to do here is the
+            // owner's call (HUMAN-QUEUE #44), because both readings of the
+            // specification cost something real: charging OSS VAT to a business
+            // that was reverse-charge-eligible, or the reverse.
+            return $this->unavailableTreatment($context);
+        }
+
+        $treatment = $this->walk($context, $check);
+
+        return match ($treatment) {
+            TaxTreatment::ReverseCharge => $this->zeroRated($context, $treatment, $context->customerCountry, $check),
+            TaxTreatment::OutsideScope => $this->zeroRated($context, $treatment, null, $check),
+            TaxTreatment::Domestic => $this->charged($context, $treatment, $this->homeCountry(), $check),
+            TaxTreatment::Oss => $this->charged($context, $treatment, $context->customerCountry, $check),
+            TaxTreatment::ManualReview => $this->undecided($context),
+        };
+    }
+
+    /**
+     * A sentinel distinct from null: "not checked" and "could not be checked"
+     * lead to different treatments, and a single null would merge them.
+     */
+    private const UNAVAILABLE = 'unavailable';
+
+    /**
+     * Walks the configured tree. The first rule whose every condition holds
+     * decides; a fact a rule does not mention is not consulted.
+     */
+    private function walk(TaxContext $context, ViesOutcome|string|null $check): TaxTreatment
+    {
+        $facts = [
+            'in_eu' => $this->inUnion($context->customerCountry),
+            'domestic' => $context->customerCountry === $this->homeCountry(),
+            'business' => $context->isBusiness,
+            'vies_valid' => $check instanceof ViesOutcome ? $check->valid : false,
+        ];
+
+        // Typed loosely on purpose: this comes from a file somebody edits, and
+        // the shape is checked here rather than asserted. A tree with a typo
+        // that PHPStan was told to believe is a tree that fails at runtime on
+        // an invoice.
+        /** @var list<mixed> $tree */
+        $tree = Config::get('ventpay.tax.decision_tree', []);
+
+        foreach ($tree as $index => $rule) {
+            if (! is_array($rule) || ! isset($rule['then']) || ! is_string($rule['then'])) {
+                throw new RuntimeException("The tax decision tree's rule {$index} has no treatment.");
+            }
+
+            $conditions = $rule['when'] ?? [];
+
+            if (! is_array($conditions)) {
+                throw new RuntimeException("The tax decision tree's rule {$index} has a malformed condition set.");
+            }
+
+            foreach ($conditions as $fact => $expected) {
+                if (! array_key_exists($fact, $facts)) {
+                    // A typo in the tree would otherwise silently never match,
+                    // and the rule below it would quietly take over.
+                    throw new RuntimeException(
+                        "The tax decision tree's rule {$index} tests '{$fact}', which is not a fact this "
+                        .'engine establishes. Known facts: '.implode(', ', array_keys($facts)).'.'
+                    );
+                }
+
+                if ($facts[$fact] !== $expected) {
+                    continue 2;
+                }
+            }
+
+            return TaxTreatment::from($rule['then']);
+        }
+
+        // No default. A treatment chosen because nothing else fitted is the
+        // invented answer this whole module exists to prevent.
+        throw UndeterminableTax::noRuleMatched($context->customerCountry);
+    }
+
+    /**
+     * Why the evidence cannot support a decision, or null when it can.
+     *
+     * Business customers are outside this: their location is established by the
+     * VAT number the service confirmed, which is stronger than two indications.
+     * The two-evidence rule is the consumer rule.
+     */
+    private function evidenceProblem(TaxContext $context): ?string
+    {
+        if ($context->isBusiness && $context->vatNumber !== null) {
+            return null;
+        }
+
+        if (! $this->inUnion($context->customerCountry)) {
+            // Outside the Union nothing is charged either way, so the evidence
+            // decides nothing and demanding it would block a sale for no gain.
+            return null;
+        }
+
+        $countries = $context->evidenceCountries();
+
+        if (count($countries) > 1) {
+            return 'contradicting';
+        }
+
+        $required = Config::get('ventpay.tax.require_two_evidences') === true ? 2 : 1;
+
+        return count($context->evidence) < $required ? 'insufficient' : null;
+    }
+
+    private function viesOutcome(TaxContext $context): ViesOutcome|string|null
+    {
+        if (! $context->isBusiness || $context->vatNumber === null) {
+            return null;
+        }
+
+        if ($context->customerCountry === $this->homeCountry()) {
+            // Domestic: the treatment does not turn on the answer, so asking
+            // would be a network call whose result is discarded — and an outage
+            // that blocks a domestic invoice for nothing.
+            return null;
+        }
+
+        try {
+            return $this->vies->check($context->vatNumber);
+        } catch (ViesUnavailable) {
+            return self::UNAVAILABLE;
+        }
+    }
+
+    private function unavailableTreatment(TaxContext $context): TaxDecision
+    {
+        $configured = TaxTreatment::from((string) Config::get('ventpay.tax.vies_unavailable_treatment'));
+
+        if ($configured === TaxTreatment::ManualReview) {
+            return $this->undecided($context);
+        }
+
+        // The only other sensible setting is "treat as a consumer", which is
+        // the OSS branch — reached through the same path as a number that came
+        // back invalid, so the two cannot drift apart.
+        return $this->charged($context, TaxTreatment::Oss, $context->customerCountry, null);
+    }
+
+    private function charged(
+        TaxContext $context,
+        TaxTreatment $treatment,
+        string $country,
+        ViesOutcome|string|null $check,
+    ): TaxDecision {
+        $rate = $this->rates->inForce($country, 'standard', $context->suppliedOn);
+
+        if ($rate === null) {
+            throw UndeterminableTax::noRate($country, 'standard', $context->suppliedOn);
+        }
+
+        return new TaxDecision(
+            treatment: $treatment,
+            placeOfSupply: $country,
+            taxRateId: $rate->id,
+            rateBps: $rate->rateBps,
+            // One rounding, on integers: basis points out of ten thousand.
+            taxAmount: Money::of(
+                Rounding::halfUp($context->amount->amountMinor, $rate->rateBps, 10_000),
+                $context->amount->currency,
+            ),
+            evidence: $context->evidence,
+            viesCheckId: $check instanceof ViesOutcome ? $check->checkId : null,
+        );
+    }
+
+    private function zeroRated(
+        TaxContext $context,
+        TaxTreatment $treatment,
+        ?string $country,
+        ViesOutcome|string|null $check,
+    ): TaxDecision {
+        return new TaxDecision(
+            treatment: $treatment,
+            placeOfSupply: $country,
+            // No rate row, because nothing was charged from one. A citation
+            // here would name a rate this decision did not apply.
+            taxRateId: null,
+            rateBps: 0,
+            taxAmount: Money::of(0, $context->amount->currency),
+            evidence: $context->evidence,
+            viesCheckId: $check instanceof ViesOutcome ? $check->checkId : null,
+        );
+    }
+
+    private function undecided(TaxContext $context): TaxDecision
+    {
+        return new TaxDecision(
+            treatment: TaxTreatment::ManualReview,
+            placeOfSupply: null,
+            taxRateId: null,
+            rateBps: 0,
+            taxAmount: Money::of(0, $context->amount->currency),
+            evidence: $context->evidence,
+        );
+    }
+
+    private function inUnion(string $country): bool
+    {
+        /** @var list<string> $states */
+        $states = Config::get('ventpay.tax.eu_member_states', []);
+
+        return in_array($country, $states, true);
+    }
+
+    private function homeCountry(): string
+    {
+        return (string) Config::get('ventpay.tax.home_country');
+    }
+}

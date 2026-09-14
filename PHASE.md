@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2 **kész** (`m2` tag) → M3 indul (Track C)
-**Aktuális packet:** M3.1 — MNB FX (`feat/m3-fx`)
+**Aktuális packet:** M3.2 — Adómeghatározás (`feat/m3-tax`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,60 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M3.2 packet állapota — Adómeghatározás (2026-09-19)
+
+Ág: `feat/m3-tax`. Spec 11.
+
+> A fejezet maga mondja ki: **mérnöki keret, nem adótanács.** Ez a packet ezt
+> nem enyhíti, hanem szerkezetbe teszi.
+
+- [x] **a döntési fa KONFIGURÁCIÓ, nem kód** (`ventpay.tax.decision_tree`).
+      Rendezett szabálylista, az első illeszkedő dönt; a motor négy tényt tud
+      megállapítani (`in_eu`, `domestic`, `business`, `vies_valid`) és egy
+      listát végigjárni. Azt nem tudja, hogy Magyarország 27%-ot számít, hogy
+      Ausztria uniós tagállam, vagy hogy a rossz adószámú cég fogyasztó —
+      mindhárom konfigurációban vagy a kulcstáblában él, és mindhárom volt már
+      valakinél rossz. Ha egy adótanácsadói megerősítés mást mond, az telepítés,
+      nem kiadás
+- [x] **adókulcs sehol nincs kódba égetve.** Kulcs hiányában `UndeterminableTax`
+      — nem „a szokásos 27%". Egy számla adóhatóság felé tett állítás, és egy
+      kitalált kulcsú számla hamis állítás. A `tax_rates` tábla ezért
+      **szándékosan üres**: a feltöltése emberi döntés, forrásmegjelöléssel (#45)
+- [x] **ellentmondó bizonyítéknál emberi elbírálás.** Nem „a legvalószínűbb"
+      ország: ez az az eset, ahol a gép a leghasznosabb és a legveszélyesebb
+      lenne egyszerre, mert AT és DE között a különbség két adóhatóság. A DB
+      kényszere is zárja: `manual_review` sor nem hordozhat teljesítési helyet
+      vagy kulcsot, különben előbb-utóbb válaszként olvassák
+- [x] **bizonyítékban csak ORSZÁGKÓD.** Az `Evidence` konstruktora és a
+      `char(2)` + CHECK is zárja. A checkout IP-címe a határon lép be és
+      országként lép ki: a tizennégy tiltás nem a hívó fegyelmén áll
+- [x] **a VIES KIMARADÁSA ≠ érvénytelen.** A kettő összemosása egy kimaradás
+      hosszáig minden fordított adózású vevőnek ÁFÁ-t számláz, és mindegyik
+      számlát utólag helyesbíteni kell. A gyorsítótárat CSAK bukás után nézi —
+      élő szolgáltatás mellett használva minden hitelesítés csendben öregedne —,
+      és csak SIKERES ellenőrzés helyettesít
+- [x] belföldi B2B-nél meg sem kérdezi a VIES-t: a válasz nem változtat a
+      elbánáson, tehát egy kimaradás semmiért állítana meg egy belföldi számlát
+- [x] **a döntés és minden bizonyítéka egy tranzakcióban rögzül**, append-only
+      táblán. Egy döntés, aminek a bizonyítékai nem íródtak meg, rosszabb a
+      semminél: teljesítési helyet állít, mögötte semmivel
+- [x] a null VIES driver **soha nem mond érvényeset**. A kézenfekvő fake —
+      „érvényes, hogy a tesztek átmenjenek" — nulla százalékos fordított adózású
+      számlákat gyártana hitelesítő adat nélkül
+- [x] devizás bizonylaton az adó a bizonylat devizájában dől el, és UTÁNA
+      forintosodik az Fx modulon át — fordítva két kerekítés lenne ugyanazon az
+      összegen
+- [x] tizenhárom ültetett hiba, mind elbukott (hármat csak a második körben: a
+      VIES-kimaradás útja fedetlen volt)
+
+## Amit az M3.2 NEM csinál
+
+- Nem állít ki bizonylatot — az az M3.3.
+- Nem tölti be a kulcsokat. A tábla üres, és ez nem hiányosság: a feltöltés
+  emberi döntés (#45).
+- Nem hívja meg magát a `Billing` véglegesítésekor. A `TaxDeterminations::record`
+  megvan és tesztelt, a bekötés az M3.3 dolga, amikor van mit kiállítani.
 
 ## M3.1 packet állapota — MNB FX (2026-09-18)
 

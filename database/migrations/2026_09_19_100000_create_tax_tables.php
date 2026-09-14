@@ -1,0 +1,195 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Support\Database\TenantPolicy;
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * The tax rates, the checks behind a decision, and the decisions themselves
+ * (specifikáció 11).
+ *
+ * `tax_rates` is not tenant-scoped, like `currencies` and `fx_rates`: what a
+ * member state charges on a day is a fact about that state, identical for
+ * everybody, and a per-tenant copy would be a second place for it to be wrong.
+ * A rate change is a new row and never an UPDATE — the specification is
+ * explicit that a document stores the `tax_rate_id` rather than the
+ * percentage, so that what it charged can be reconstructed years later. That
+ * only holds if the row it points at cannot be edited underneath it.
+ *
+ * `vies_checks` and `tax_determinations` are append-only for the same reason
+ * in a different key: they are the evidence that a decision was taken and on
+ * what grounds. A tax audit asks "why did you charge nothing here", and the
+ * answer has to be a row from the day, not a row as it stands today.
+ *
+ * `tax_evidences` holds COUNTRY CODES and nothing else. The specification asks
+ * for the customer's location to be supported by two non-contradicting pieces
+ * of evidence, and one of the sources is the checkout's IP address — which is
+ * personal data, and which the fourteen prohibitions forbid storing raw. The
+ * country is what the tax decision needs; the address is what a breach would
+ * leak. A CHECK constraint keeps the column to two letters, so an IP cannot be
+ * put there by a caller who means well.
+ */
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('tax_rates', function (Blueprint $table): void {
+            $table->uuid('id')->primary();
+            $table->char('country', 2);
+            $table->string('kind', 20);
+            // Basis points, integer. A percentage as a decimal is the same
+            // mistake as money as a float, one layer up: 27% is 2700 and stays
+            // an integer through the multiplication.
+            $table->unsignedInteger('rate_bps');
+            $table->date('valid_from');
+            // Null means "still in force". A rate change closes the old row and
+            // opens a new one; nothing is ever edited in place.
+            $table->date('valid_to')->nullable();
+            $table->string('source', 120);
+            $table->timestampsTz();
+
+            $table->index(['country', 'kind', 'valid_from']);
+        });
+
+        DB::statement("alter table tax_rates add constraint tax_rates_country_shape check (country ~ '^[A-Z]{2}$')");
+        DB::statement(
+            'alter table tax_rates add constraint tax_rates_kind_allowed
+             check (kind in (\'standard\', \'reduced\', \'zero\', \'exempt\'))'
+        );
+        // Twenty thousand basis points is two hundred per cent — far past any
+        // rate a member state has ever charged, and the point is not the
+        // number but that a misplaced decimal cannot reach a document.
+        DB::statement('alter table tax_rates add constraint tax_rates_rate_range check (rate_bps <= 20000)');
+        DB::statement(
+            'alter table tax_rates add constraint tax_rates_period_ordered
+             check (valid_to is null or valid_to >= valid_from)'
+        );
+        // One rate of a kind in force at a time, per country. Without this a
+        // second row covering the same day would make "which rate applied"
+        // a question with two answers.
+        DB::statement(
+            'create unique index tax_rates_no_overlap on tax_rates
+             (country, kind, valid_from) where valid_to is null'
+        );
+
+        Schema::create('vies_checks', function (Blueprint $table): void {
+            $table->uuid('id')->primary();
+            $table->foreignUuid('tenant_id')->constrained('tenants')->cascadeOnDelete();
+            $table->string('vat_number', 20);
+            $table->char('country', 2);
+            $table->timestampTz('requested_at');
+            $table->boolean('valid');
+            // The service's own reference for the consultation. This is what a
+            // tax authority accepts as proof that the number was checked on the
+            // day — our own log is not evidence of anything.
+            $table->string('consultation_number', 64)->nullable();
+            $table->timestampsTz();
+
+            $table->index(['tenant_id', 'vat_number', 'requested_at']);
+        });
+
+        DB::statement("alter table vies_checks add constraint vies_checks_country_shape check (country ~ '^[A-Z]{2}$')");
+        DB::statement(
+            "alter table vies_checks add constraint vies_checks_vat_shape check (vat_number ~ '^[A-Z]{2}[0-9A-Z]{2,18}$')"
+        );
+
+        Schema::create('tax_determinations', function (Blueprint $table): void {
+            $table->uuid('id')->primary();
+            $table->foreignUuid('tenant_id')->constrained('tenants')->cascadeOnDelete();
+            $table->uuid('billing_document_id')->nullable();
+            $table->string('treatment', 20);
+            // Null on a decision that could not be taken: a manual review has
+            // no place of supply, because choosing one is exactly the judgement
+            // the specification says a machine must not make.
+            $table->char('place_of_supply', 2)->nullable();
+            $table->uuid('tax_rate_id')->nullable();
+            $table->unsignedInteger('rate_bps');
+            $table->uuid('vies_check_id')->nullable();
+            $table->string('reference', 60);
+            $table->timestampTz('decided_at');
+            $table->timestampsTz();
+
+            $table->index(['tenant_id', 'billing_document_id']);
+            $table->foreign('tax_rate_id')->references('id')->on('tax_rates')->restrictOnDelete();
+        });
+
+        // The composite key the evidence rows hang off, so a piece of evidence
+        // can never be attached to another tenant's determination.
+        DB::statement(
+            'alter table tax_determinations add constraint tax_determinations_tenant_id_unique unique (tenant_id, id)'
+        );
+
+        DB::statement(
+            'alter table tax_determinations add constraint tax_determinations_treatment_allowed
+             check (treatment in (\'domestic\', \'reverse_charge\', \'oss\', \'outside_scope\', \'manual_review\'))'
+        );
+        DB::statement(
+            "alter table tax_determinations add constraint tax_determinations_place_shape
+             check (place_of_supply is null or place_of_supply ~ '^[A-Z]{2}$')"
+        );
+        // A decision that charges tax names the row it charged from. Without
+        // this the specification's "the document stores the tax_rate_id" is a
+        // convention, and a determination with a rate and no citation is one
+        // nobody can reconstruct.
+        DB::statement(
+            'alter table tax_determinations add constraint tax_determinations_rate_cited
+             check ((rate_bps = 0) = (tax_rate_id is null))'
+        );
+        DB::statement(
+            'alter table tax_determinations add constraint tax_determinations_review_undecided
+             check (treatment <> \'manual_review\' or (place_of_supply is null and tax_rate_id is null))'
+        );
+
+        Schema::create('tax_evidences', function (Blueprint $table): void {
+            $table->uuid('id')->primary();
+            $table->foreignUuid('tenant_id')->constrained('tenants')->cascadeOnDelete();
+            $table->uuid('tax_determination_id');
+            $table->string('kind', 30);
+            // The country, and only the country. Two letters is not a size
+            // limit here — it is the prohibition on storing a raw IP, enforced
+            // by the column rather than by whoever writes to it.
+            $table->char('country', 2);
+            $table->timestampsTz();
+
+            $table->index(['tenant_id', 'tax_determination_id']);
+        });
+
+        DB::statement(
+            'alter table tax_evidences add constraint tax_evidences_determination_same_tenant
+             foreign key (tenant_id, tax_determination_id) references tax_determinations (tenant_id, id) on delete cascade'
+        );
+        DB::statement(
+            "alter table tax_evidences add constraint tax_evidences_country_shape check (country ~ '^[A-Z]{2}$')"
+        );
+        DB::statement(
+            'alter table tax_evidences add constraint tax_evidences_kind_allowed
+             check (kind in (\'billing_address\', \'ip_country\', \'payment_method_country\', \'phone_country\'))'
+        );
+
+        // Not tenant-scoped, and no policy: what a member state charges is the
+        // same fact for everybody. Read and insert only — a rate change is a
+        // new row.
+        DB::statement('grant select, insert on tax_rates to '.(string) Config::get('ventpay.tenancy.app_role'));
+
+        // The other three are the tenant's own record of its own decisions, and
+        // all three are append-only. A re-check and a re-determination are new
+        // rows: what a document charged has to stay readable as it stood on the
+        // day, not as somebody would write it today.
+        TenantPolicy::apply('vies_checks', ['select', 'insert']);
+        TenantPolicy::apply('tax_determinations', ['select', 'insert']);
+        TenantPolicy::apply('tax_evidences', ['select', 'insert']);
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('tax_evidences');
+        Schema::dropIfExists('tax_determinations');
+        Schema::dropIfExists('vies_checks');
+        Schema::dropIfExists('tax_rates');
+    }
+};
