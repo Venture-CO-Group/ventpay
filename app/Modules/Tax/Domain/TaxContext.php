@@ -49,12 +49,22 @@ final readonly class TaxContext
             throw new InvalidArgumentException("'{$rateKind}' is not a tax rate kind (specifikáció 11.4).");
         }
 
-        if ($vatNumber !== null && preg_match('/^[A-Za-z]{2}[\s0-9A-Za-z]{2,24}$/', $vatNumber) !== 1) {
-            // Checked here so a malformed number becomes a refusal the caller
-            // can act on, rather than an InvalidArgumentException leaving the
-            // tax engine halfway through — which is a stopped billing run
-            // instead of a document for review.
-            throw new InvalidArgumentException("'{$vatNumber}' is not shaped like a community VAT number.");
+        if ($vatNumber !== null && ! VatNumber::looksValid($vatNumber)) {
+            // Checked at the boundary, through the same type every other caller
+            // uses. Written out separately here it disagreed with the adapters
+            // — a number this accepted threw out of the null driver — and the
+            // shape difference then arrived as a raw exception halfway through
+            // the tax engine.
+            //
+            // This still throws, and deliberately: a malformed VAT number is
+            // the caller's mistake and not a judgement call, so it belongs at
+            // the edge where the caller can see it, not as a document for a
+            // person to review. What changed is that it now happens BEFORE the
+            // engine starts rather than in the middle of it.
+            //
+            // Without the number in the message: it identifies a sole trader
+            // (HUMAN-QUEUE #47), and an exception message reaches a log.
+            throw new InvalidArgumentException('The customer\'s VAT number is not shaped like one.');
         }
     }
 

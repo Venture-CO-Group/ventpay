@@ -116,6 +116,11 @@ return new class extends Migration
         DB::statement(
             "alter table vies_checks add constraint vies_checks_vat_shape check (vat_number ~ '^[A-Z]{2}[0-9A-Z]{2,18}$')"
         );
+        // The composite key a determination's citation hangs off, so a decision
+        // can never cite another tenant's verification.
+        DB::statement(
+            'alter table vies_checks add constraint vies_checks_tenant_id_unique unique (tenant_id, id)'
+        );
 
         Schema::create('tax_determinations', function (Blueprint $table): void {
             $table->uuid('id')->primary();
@@ -136,6 +141,16 @@ return new class extends Migration
             $table->index(['tenant_id', 'billing_document_id']);
             $table->foreign('tax_rate_id')->references('id')->on('tax_rates')->restrictOnDelete();
         });
+
+        // The verification a decision rests on, anchored like the rest of the
+        // chain. It was the one link left loose, and it is the link that
+        // carries the consultation number — the part a tax authority accepts as
+        // evidence. Unanchored, a determination could cite a row that does not
+        // exist, or another tenant's.
+        DB::statement(
+            'alter table tax_determinations add constraint tax_determinations_vies_same_tenant
+             foreign key (tenant_id, vies_check_id) references vies_checks (tenant_id, id) on delete restrict'
+        );
 
         // The composite key the evidence rows hang off, so a piece of evidence
         // can never be attached to another tenant's determination.

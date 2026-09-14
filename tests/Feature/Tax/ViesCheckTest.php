@@ -21,7 +21,6 @@ uses(RefreshesSchema::class, LoadsTaxRates::class);
  * megáll, egy hónapban többször áll meg.
  */
 beforeEach(function () {
-    $this->clearTaxRates();
     config()->set('ventpay.tax.vies_driver', 'eu');
     config()->set('ventpay.live.invoicing', true);
     config()->set('ventpay.tax.vies_endpoint', 'https://vies.example/services/checkVatService');

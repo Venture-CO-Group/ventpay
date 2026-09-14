@@ -6,6 +6,7 @@ namespace App\Modules\Tax\Infrastructure;
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Tax\Domain\Contracts\Vies;
+use App\Modules\Tax\Domain\VatNumber;
 use App\Modules\Tax\Domain\ViesOutcome;
 use App\Modules\Tax\Domain\ViesUnavailable;
 use Illuminate\Database\DatabaseManager;
@@ -61,16 +62,16 @@ final readonly class EuVies implements Vies
         // call, as a raw QueryException that the tax engine has no branch for.
         // The lookup below would miss for the same reason, so a cached check
         // written under the canonical form would sit there unread.
-        [$canonical, $country] = $this->split($vatNumber);
+        $number = VatNumber::parse($vatNumber);
 
         try {
-            $answer = $this->ask($country, substr($canonical, 2));
+            $answer = $this->ask($number->prefix, $number->digits());
         } catch (ViesUnavailable $e) {
             // The cache is consulted only after the service has actually
             // failed, never instead of asking. A check that is on file is
             // evidence about the day it was made, and using it while the
             // service is up would silently age every verification.
-            $cached = $this->recentCheck($canonical);
+            $cached = $this->recentCheck($number->value);
 
             if ($cached === null) {
                 throw $e;
@@ -79,7 +80,7 @@ final readonly class EuVies implements Vies
             return $cached;
         }
 
-        return $this->record($canonical, $country, $answer);
+        return $this->record($number, $answer);
     }
 
     /**
@@ -155,7 +156,7 @@ final readonly class EuVies implements Vies
     /**
      * @param  array{0: bool, 1: ?string}  $answer
      */
-    private function record(string $vatNumber, string $country, array $answer): ViesOutcome
+    private function record(VatNumber $number, array $answer): ViesOutcome
     {
         [$valid, $consultation] = $answer;
 
@@ -170,8 +171,11 @@ final readonly class EuVies implements Vies
             // call — losing the service's answer — instead of the domain error
             // the caller can act on.
             'tenant_id' => $this->tenants->id(),
-            'vat_number' => $vatNumber,
-            'country' => $country,
+            'vat_number' => $number->value,
+            // The ISO country, not the prefix: 'EL' is not a member state and a
+            // reader comparing this column against the registry would find
+            // nothing for every Greek customer.
+            'country' => $number->country(),
             'requested_at' => $requestedAt,
             'valid' => $valid,
             'consultation_number' => $consultation,
@@ -236,31 +240,6 @@ final readonly class EuVies implements Vies
         }
 
         return $endpoint;
-    }
-
-    /**
-     * The canonical number and its country prefix.
-     *
-     * Returning the canonical form rather than only its halves is the point:
-     * everything downstream — the request, the row, the lookup — has to use the
-     * same string, and a normalisation that stays inside this method is a
-     * normalisation three callers do not get.
-     *
-     * @return array{0: string, 1: string}
-     */
-    private function split(string $vatNumber): array
-    {
-        // Inner whitespace too: 'HU 12345678' is how people write it, and it is
-        // a shape question rather than a validity one.
-        $canonical = strtoupper(preg_replace('/\s+/', '', $vatNumber) ?? '');
-
-        if (preg_match('/^([A-Z]{2})[0-9A-Z]{2,18}$/', $canonical, $matches) !== 1) {
-            // It goes into the request body, and into a column with a CHECK on
-            // it. Neither is a good place to find out the shape was wrong.
-            throw new InvalidArgumentException("'{$vatNumber}' is not a community VAT number.");
-        }
-
-        return [$canonical, $matches[1]];
     }
 
     private function envelope(string $country, string $number): string

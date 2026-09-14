@@ -37,7 +37,6 @@ uses(RefreshesSchema::class, LoadsTaxRates::class);
  * MÉGIS ad egy választ — és az a válasz egy adóhatóság felé tett állítás.
  */
 beforeEach(function () {
-    $this->clearTaxRates();
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
     $this->context->bind($this->tenant->id);
@@ -350,4 +349,103 @@ it('a listán kívüli HOME_COUNTRY megállítja a motort, nem nullkulcsosít', 
     // És nem csak a honos országra kérdezve: bármely belföldi döntés útjába esik.
     expect(fn () => app(TaxEngine::class)->determine(refusal_context('HU')))
         ->toThrow(RuntimeException::class, 'not in ventpay.tax.eu_member_states');
+});
+
+it('MINDEN átfedő érvényességi időszakot elutasít, nem csak az azonos kezdetűeket', function () {
+    // A kidobott részleges unique index CSAK az azonos `valid_from`-ú, nyitott
+    // végű párt fogta. Az alábbi három alak mind átcsúszott rajta, és mind azt
+    // eredményezte, hogy „melyik kulcs volt érvényes" kérdésre két válasz van —
+    // amit a lekérdezés sorrendje dönt el, nem a szabály.
+    $this->loadTaxRate('HU', 'standard', 2_700, '2020-01-01');
+
+    // Nyitott vég, MÁS kezdettel.
+    expect(fn () => $this->loadTaxRate('HU', 'standard', 2_500, '2026-07-01'))
+        ->toThrow(QueryException::class, 'tax_rates_no_overlap');
+
+    // Zárt sor, ami belelóg a nyitottba.
+    expect(fn () => $this->loadTaxRate('HU', 'standard', 500, '2021-01-01', '2021-12-31'))
+        ->toThrow(QueryException::class, 'tax_rates_no_overlap');
+});
+
+it('két ZÁRT időszak egyetlen közös napon is ütközik', function () {
+    $this->loadTaxRate('HU', 'standard', 2_700, '2026-01-01', '2026-06-30');
+
+    expect(fn () => $this->loadTaxRate('HU', 'standard', 2_500, '2026-06-30', '2026-12-31'))
+        ->toThrow(QueryException::class, 'tax_rates_no_overlap');
+});
+
+it('a SZOMSZÉDOS időszakok viszont megengedettek — ez a kulcsváltás alakja', function () {
+    // Ha ez ütközne, egy kulcsváltást nem lehetne rögzíteni. A `valid_to`
+    // inkluzív, a daterange felső vége exkluzív: a +1 köti össze a kettőt.
+    $this->loadTaxRate('HU', 'standard', 2_700, '2020-01-01', '2026-06-30');
+    $this->loadTaxRate('HU', 'standard', 2_500, '2026-07-01');
+
+    expect($this->ownedTaxRates()->count())->toBe(2);
+});
+
+it('más ország vagy más kulcsnem ugyanabban az ablakban rendben van', function () {
+    $this->loadTaxRate('HU', 'standard', 2_700, '2020-01-01');
+    $this->loadTaxRate('AT', 'standard', 2_000, '2020-01-01');
+    $this->loadTaxRate('HU', 'reduced', 500, '2020-01-01');
+
+    expect($this->ownedTaxRates()->count())->toBe(3);
+});
+
+it('az alkalmazás-szerep NEM írhat a globális kulcstáblába', function () {
+    // Globális tábla: egy sor minden bérlő ÁFÁ-ját megváltoztatja. Ha egy
+    // kérés-útról elérhető lenne, egy bérlő hibája mindenki számláit átírná.
+    expect(fn () => DB::table('tax_rates')->insert([
+        'id' => (string) Str::uuid(), 'country' => 'HU', 'kind' => 'standard', 'rate_bps' => 100,
+        'valid_from' => '2020-01-01', 'valid_to' => null, 'source' => 'teszt',
+        'created_at' => now(), 'updated_at' => now(),
+    ]))->toThrow(QueryException::class, 'permission denied');
+});
+
+it('a null driver UGYANÚGY kanonizál, mint az éles', function () {
+    // A két implementáció külön megírva elcsúszott: ez csak a széleket vágta,
+    // az éles a belső szóközt is. Egy „HU 12345678" — ahogy az emberek írják —
+    // átment a kontextuson és az éles adapteren, és kivétellel szállt el az
+    // ALAPÉRTELMEZETT driverből, ami minden `INVOICING_LIVE=false` környezetben
+    // fut. Vagyis a hibaalak ugyanaz maradt, csak arrébb költözött.
+    $outcome = (new NullVies)->check(' hu 12345678 ');
+
+    expect($outcome->valid)->toBeFalse();
+
+    // És amit a kontextus elfogad, azt mindkét driver elfogadja — a három
+    // alakszabály egy helyen él.
+    foreach ([' hu 12345678 ', 'HU12345678', 'de 123456789'] as $written) {
+        expect(fn () => new TaxContext(
+            customerCountry: 'HU',
+            isBusiness: true,
+            vatNumber: $written,
+            evidence: [],
+            amount: Money::of(1, new Currency('EUR', 2)),
+            suppliedOn: '2026-04-10',
+        ))->not->toThrow(InvalidArgumentException::class)
+            ->and(fn () => (new NullVies)->check($written))->not->toThrow(InvalidArgumentException::class);
+    }
+});
+
+it('a döntés nem hivatkozhat MÁS bérlő ellenőrzésére', function () {
+    // Ez a lánc egyetlen szeme volt horgonyzatlan — és épp az, ami a
+    // konzultációs számot hordozza, vagyis amit egy adóellenőrzés bizonyítékként
+    // elfogad.
+    $rateId = $this->loadTaxRate('AT', 'standard', 2_000);
+
+    expect(fn () => DB::table('tax_determinations')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'billing_document_id' => (string) Str::uuid(),
+        'treatment' => 'oss',
+        'place_of_supply' => 'AT',
+        'tax_rate_id' => $rateId,
+        'rate_bps' => 2_000,
+        // Nem létező ellenőrzés — egy másik bérlőé ugyanígy viselkedik, mert a
+        // kulcs a (tenant_id, id) páron megy.
+        'vies_check_id' => (string) Str::uuid(),
+        'reference' => 'oss',
+        'decided_at' => now(),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]))->toThrow(QueryException::class);
 });

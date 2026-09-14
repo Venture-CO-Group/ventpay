@@ -30,7 +30,6 @@ uses(RefreshesSchema::class, LoadsTaxRates::class);
  * forintra váltva, majd adózva — két kerekítés lenne ugyanazon az összegen.
  */
 beforeEach(function () {
-    $this->clearTaxRates();
     config()->set('ventpay.fx.provider', 'mnb');
     config()->set('ventpay.live.fx', true);
 

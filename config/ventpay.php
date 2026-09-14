@@ -234,6 +234,22 @@ return [
         // readings, so the choice is the owner's (HUMAN-QUEUE #44).
         'vies_unavailable_treatment' => env('VENTPAY_VIES_UNAVAILABLE') ?: 'manual_review',
 
+        /*
+         * Where a VAT number's prefix is not the country's ISO code.
+         *
+         * Greece is the live case: ISO 3166 says GR, a VAT number says EL. Read
+         * as a country code, EL is not a member state — which puts an
+         * intra-Union sale on the outside-scope branch at zero per cent.
+         * Compared against GR directly, no Greek business can ever be
+         * confirmed. Both directions are wrong and both are silent.
+         *
+         * XI (Northern Ireland) belongs here too the day that trade is in
+         * scope; it is deliberately absent while it is not.
+         */
+        'vat_prefix_countries' => [
+            'EL' => 'GR',
+        ],
+
         'vies_driver' => env('VIES_DRIVER') ?: 'null',
         'vies_endpoint' => env('VIES_ENDPOINT', 'https://ec.europa.eu/taxation_customs/vies/services/checkVatService'),
     ],

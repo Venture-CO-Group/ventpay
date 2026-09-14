@@ -30,7 +30,6 @@ uses(RefreshesSchema::class, LoadsTaxRates::class);
  * változik, pontosan látszik, melyik állítás dől meg vele.
  */
 beforeEach(function () {
-    $this->clearTaxRates();
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
     $this->context->bind($this->tenant->id);
@@ -90,22 +89,27 @@ function vies_is_down(): void
 }
 
 /**
- * @param  list<Evidence>  $evidence
+ * A `null` bizonyíték „nem adtam meg, használd az alapértelmezett kettőt", az
+ * üres tömb „SZÁNDÉKOSAN nulla". A két eset korábban összemosódott, és ezzel a
+ * nulla bizonyítékos ág soha nem futott le egyetlen tesztben sem — pont az,
+ * amit a review körkörösnek talált.
+ *
+ * @param  list<Evidence>|null  $evidence
  */
 function tax_context(
     string $country,
     bool $business = false,
     ?string $vatNumber = null,
-    array $evidence = [],
+    ?array $evidence = null,
 ): TaxContext {
     return new TaxContext(
         customerCountry: $country,
         isBusiness: $business,
         vatNumber: $vatNumber,
-        evidence: $evidence === [] ? [
+        evidence: $evidence ?? [
             new Evidence(EvidenceKind::BillingAddress, $country),
             new Evidence(EvidenceKind::PaymentMethodCountry, $country),
-        ] : $evidence,
+        ],
         amount: Money::of(10_000, new Currency('EUR', 2)),
         suppliedOn: '2026-04-10',
     );
@@ -380,14 +384,53 @@ it('EU-n KÍVÜLI állítás sem áll, ha a bizonyíték az Unióba mutat', func
     expect($decision->treatment)->toBe(TaxTreatment::ManualReview);
 });
 
-it('EU-n kívüli vevőnél bizonyíték NÉLKÜL sem áll meg a számlázás', function () {
-    // Se ide, se oda nem számolunk ÁFÁ-t, tehát egy második jelzés egyetlen
-    // számot sem változtatna — és a követelése egy eladást állítana meg
-    // semmiért.
+it('EU-n KÍVÜLI ügylet sem áll bizonyíték nélkül', function () {
+    // A korábbi felmentés körkörös volt: „úgyis nulla ÁFA" azt feltételezi,
+    // hogy MÁR tudjuk, a vevő az Unión kívül van — pedig épp ezt hivatott a
+    // bizonyíték alátámasztani. Nulla bizonyítékkal az ország a vevő puszta
+    // szava, és a második jelzés dönti el, hogy 0% vagy a tagállama kulcsa.
     tax_rate('HU', 'standard', 2_700);
 
     expect($this->engine->determine(tax_context('US', evidence: []))->treatment)
-        ->toBe(TaxTreatment::OutsideScope);
+        ->toBe(TaxTreatment::ManualReview);
+});
+
+it('EU-n kívüli ügylet KÉT bizonyítékkal áll, outside scope-ként', function () {
+    tax_rate('HU', 'standard', 2_700);
+
+    expect($this->engine->determine(tax_context('US'))->treatment)->toBe(TaxTreatment::OutsideScope);
+});
+
+it('a GÖRÖG adószám EL-lel kezdődik, az ország mégis GR', function () {
+    // Az ISO 3166 szerint GR, a közösségi adószámon EL. A kettőt közvetlenül
+    // összehasonlítva EGYETLEN görög üzleti vevő sem mentesülhetne a
+    // darabszám-szabály alól — és fordítva, a prefixből vett ország `EL`-t
+    // adna, ami nem tagállam, tehát egy uniós ügylet NULLA százalékra futna.
+    tax_rate('HU', 'standard', 2_700);
+
+    vies_says('EL123456789', valid: true);
+
+    $decision = $this->engine->determine(tax_context('GR', business: true, vatNumber: 'EL123456789', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'GR'),
+    ]));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ReverseCharge);
+});
+
+it('a megerősített adószámot egy ELTÉRŐ jelzés nem üti ki', function () {
+    // VPN-ről vásárló német cég, osztrák IP-vel. A megerősített adószám az
+    // erősebb alap; ezeket emberi elbírálásra küldve tökéletesen megmagyarázható
+    // számlák folyama menne oda. A jelzés attól még rögzül.
+    tax_rate('HU', 'standard', 2_700);
+
+    vies_says('DE123456789', valid: true);
+
+    $decision = $this->engine->determine(tax_context('DE', business: true, vatNumber: 'DE123456789', evidence: [
+        new Evidence(EvidenceKind::IpCountry, 'AT'),
+    ]));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ReverseCharge)
+        ->and($decision->evidence)->toHaveCount(1);
 });
 
 it('a fordított adózáshoz az adószám ORSZÁGA is egyeznie kell', function () {

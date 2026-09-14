@@ -14,6 +14,7 @@ use App\Modules\Tax\Domain\TaxContext;
 use App\Modules\Tax\Domain\TaxDecision;
 use App\Modules\Tax\Domain\TaxTreatment;
 use App\Modules\Tax\Domain\UndeterminableTax;
+use App\Modules\Tax\Domain\VatNumber;
 use App\Modules\Tax\Domain\ViesOutcome;
 use App\Modules\Tax\Domain\ViesUnavailable;
 use Illuminate\Support\Facades\Config;
@@ -32,9 +33,17 @@ use RuntimeException;
  * So the tree is data and this class is only its interpreter. It knows how to
  * establish four facts about a customer and how to walk an ordered list. It
  * does not know that Hungary charges 27%, that Austria is in the Union, or that
- * a business with a bad VAT number is treated as a consumer — all three live in
- * configuration or in the rate table, and all three have been wrong at some
- * point in somebody's history.
+ * a business with a bad VAT number is treated as a consumer — the first two
+ * live in the rate table and in configuration, and the third falls out of the
+ * tree's order rather than out of a condition here.
+ *
+ * What does live in this file, and should be read as part of the rule rather
+ * than as plumbing: what counts as support for a country (a confirmed VAT
+ * number, or enough independent indications agreeing with it), and that two
+ * indications of the same kind are one indication written twice. Those are
+ * judgements about specifikáció 11.2, not mechanics, and moving them into
+ * configuration would make them look adjustable when what they need is a tax
+ * adviser (HUMAN-QUEUE #45).
  *
  * Two things this will not do, both from the specification and both the reason
  * the class exists rather than a few ifs at the call site.
@@ -194,13 +203,24 @@ final readonly class RuleTaxEngine implements TaxEngine
         $confirmed = $check instanceof ViesOutcome
             && $check->valid
             && $context->vatNumber !== null
-            // The number's own prefix has to be the country being acted on,
-            // or it establishes a different country than the one charged.
-            && str_starts_with(strtoupper(preg_replace('/\s+/', '', $context->vatNumber) ?? ''), $context->customerCountry);
+            // The number's own country has to be the one being acted on, or it
+            // establishes a different country than the one charged. Through
+            // VatNumber, not by comparing the prefix: Greece is GR in ISO and
+            // EL on a VAT number, and a direct comparison means no Greek
+            // business is ever confirmed.
+            && VatNumber::parse($context->vatNumber)->country() === $context->customerCountry;
 
-        foreach ($context->evidence as $evidence) {
-            if ($evidence->country !== $context->customerCountry) {
-                return 'contradicting';
+        if (! $confirmed) {
+            // Only when the country rests on the evidence. A confirmed VAT
+            // number is the stronger ground, and a customer buying over a VPN
+            // or with a card issued elsewhere is ordinary — blocking those
+            // would send a stream of perfectly explicable invoices to a person.
+            // The indications are still recorded; they just do not overrule the
+            // number the service confirmed.
+            foreach ($context->evidence as $evidence) {
+                if ($evidence->country !== $context->customerCountry) {
+                    return 'contradicting';
+                }
             }
         }
 
@@ -208,15 +228,12 @@ final readonly class RuleTaxEngine implements TaxEngine
             return null;
         }
 
-        if (! $this->inUnion($context->customerCountry)) {
-            // Outside the Union nothing is charged either way, so a second
-            // indication would change no figure — and demanding one would stop
-            // a sale for nothing. The consistency check above still applies:
-            // evidence pointing into the Union while the customer claims to be
-            // outside it is the case that matters, and it goes to a person.
-            return null;
-        }
-
+        // The count rule applies outside the Union too. The earlier exemption
+        // was circular: "nothing is charged either way" presumes we already
+        // know the customer is outside it, which is the very thing the evidence
+        // establishes. With none at all the country is the customer's own word,
+        // and the second indication is exactly what decides between zero per
+        // cent and their member state's rate.
         $required = Config::get('ventpay.tax.require_two_evidences') === true ? 2 : 1;
 
         if (count($context->evidence) < $required) {

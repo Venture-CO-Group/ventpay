@@ -30,11 +30,14 @@ final readonly class DatabaseTaxRates implements TaxRates
             ->where('kind', $kind)
             ->where('valid_from', '<=', $onDate)
             ->where(fn (Builder $query) => $query->whereNull('valid_to')->orWhere('valid_to', '>=', $onDate))
-            // The latest one that covers the day. Overlapping rows should not
-            // exist — a partial unique index refuses a second open-ended one —
-            // but the ordering makes the answer deterministic rather than
-            // dependent on what the table hands back first.
+            // The one that covers the day. Overlapping rows cannot exist: an
+            // exclusion constraint over the validity range refuses them, in
+            // every shape — two open-ended rows with different starts, a closed
+            // row inside an open one, two closed ones sharing a single day. The
+            // ordering is belt and braces, so that if the constraint were ever
+            // weakened the answer would still not depend on the scan order.
             ->orderByDesc('valid_from')
+            ->orderByDesc('id')
             ->first();
 
         if ($row === null) {

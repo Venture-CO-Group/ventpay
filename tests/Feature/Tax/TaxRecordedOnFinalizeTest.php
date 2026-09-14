@@ -27,7 +27,6 @@ uses(RefreshesSchema::class, LoadsTaxRates::class);
  * kiállított bizonylat.
  */
 beforeEach(function () {
-    $this->clearTaxRates();
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
     $this->context->bind($this->tenant->id);
@@ -169,4 +168,56 @@ it('a fordított adózás nulla kulccsal, kulcs-hivatkozás nélkül rögzül', 
     expect($row->treatment)->toBe('reverse_charge')
         ->and((int) $row->rate_bps)->toBe(0)
         ->and($row->reference)->toBe('reverse charge');
+});
+
+it('egy bizonylatra CSAK EGY döntés állhat', function () {
+    // A tábla append-only, tehát egy második döntést nem lehetne összeegyeztetni
+    // az elsővel: mindkettő állna, és semmi nem mondaná meg, melyikkel számlázott
+    // a bizonylat. Ha az adónak változnia kell, a bizonylat sztornózódik és
+    // újra kiáll — így működik minden más javítás is ebben a rendszerben.
+    $rateId = recorded_tax_rate('AT', 'standard', 2_000);
+    $documentId = (string) Str::uuid();
+
+    $this->determinations->record($documentId, recorded_decision(TaxTreatment::Oss, $rateId, 2_000));
+
+    expect(fn () => $this->determinations->record($documentId, recorded_decision(TaxTreatment::Oss, $rateId, 2_000)))
+        ->toThrow(QueryException::class);
+});
+
+it('teljesítési helyet állító döntés bizonyíték NÉLKÜL nem rögzíthető', function () {
+    // Egy sor, ami országot nevez meg és nincs mögötte semmi, pont az, amit egy
+    // adóellenőrzés válaszként olvas. A motor ilyet nem gyárt — előbb elutasít
+    // —, de ez nem a tábla tulajdonsága, csak a motoré.
+    $rateId = recorded_tax_rate('AT', 'standard', 2_000);
+
+    $decision = new TaxDecision(
+        treatment: TaxTreatment::Oss,
+        placeOfSupply: 'AT',
+        taxRateId: $rateId,
+        rateBps: 2_000,
+        taxAmount: Money::of(2_000, new Currency('EUR', 2)),
+        evidence: [],
+    );
+
+    expect(fn () => $this->determinations->record((string) Str::uuid(), $decision))
+        ->toThrow(LogicException::class);
+
+    expect(DB::table('tax_determinations')->count())->toBe(0);
+});
+
+it('a NULLA kulcsú tétel hivatkozhat kulcssorra — a kényszer nem zárja ki', function () {
+    // A spec 11.4 `zero` kulcsneme valódi sor, forrásmegjelöléssel, ahol épp a
+    // hivatkozás a lényeg. Egy bikondicionális kényszer ezt kizárná.
+    $zeroRate = recorded_tax_rate('AT', 'zero', 0);
+
+    $id = $this->determinations->record((string) Str::uuid(), new TaxDecision(
+        treatment: TaxTreatment::Oss,
+        placeOfSupply: 'AT',
+        taxRateId: $zeroRate,
+        rateBps: 0,
+        taxAmount: Money::of(0, new Currency('EUR', 2)),
+        evidence: [new Evidence(EvidenceKind::BillingAddress, 'AT')],
+    ));
+
+    expect(DB::table('tax_determinations')->where('id', $id)->value('tax_rate_id'))->toBe($zeroRate);
 });

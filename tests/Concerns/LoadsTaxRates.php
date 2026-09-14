@@ -28,6 +28,16 @@ use Illuminate\Support\Str;
  */
 trait LoadsTaxRates
 {
+    /**
+     * Laravel calls this for every trait a test uses, so no test has to
+     * remember. One that forgot would get a failure whose cause is in another
+     * test file — the worst kind to chase.
+     */
+    protected function setUpLoadsTaxRates(): void
+    {
+        $this->clearTaxRates();
+    }
+
     protected function clearTaxRates(): void
     {
         $this->ownedTaxRates()->delete();
