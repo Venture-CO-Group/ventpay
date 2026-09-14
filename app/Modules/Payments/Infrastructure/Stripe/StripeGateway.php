@@ -87,6 +87,27 @@ final class StripeGateway implements PaymentGateway
         );
     }
 
+    /**
+     * No `expand` on this request, and the reason is worth the paragraph.
+     *
+     * The settlement moment would be useful here too — but this is an
+     * idempotent POST, and the provider compares an incoming request's
+     * parameters against the original's and refuses when they differ. A key
+     * issued before a deployment and retried after it would come back as an
+     * `idempotency_error`, which this adapter maps to a non-retryable refusal:
+     * the payment ends permanently failed while the first request may well
+     * have charged the customer.
+     *
+     * Versioning the idempotency key would avoid that refusal and buy
+     * something worse — a fresh key is a *new* request to the provider, so the
+     * retry of a call that already charged charges again.
+     *
+     * So the expansion lives on the read (findPaymentIntent), which is where
+     * the moment actually matters: a synchronous confirm settles inside this
+     * round trip, where our clock and the provider's differ by milliseconds. A
+     * payment that settles later does so through a webhook, and that path
+     * reads the expanded intent.
+     */
     public function createPaymentIntent(PaymentIntentRequest $request): PaymentIntentResult
     {
         $payload = [
@@ -95,10 +116,6 @@ final class StripeGateway implements PaymentGateway
             'customer' => $request->customerReference,
             'payment_method_types' => ['card'],
             'metadata' => ['ventpay_operation' => $this->operationHandle($request->idempotencyKey)],
-            // The moment the money moved, in the same response. Without it our
-            // row is dated by the intent's creation, which is a different
-            // instant — and on a 3DS payment a different month.
-            'expand' => ['latest_charge.balance_transaction'],
         ];
 
         if ($request->paymentMethodToken !== null) {
@@ -132,7 +149,6 @@ final class StripeGateway implements PaymentGateway
             'off_session' => 'true',
             'mandate' => $request->mandateReference,
             'metadata' => ['ventpay_operation' => $this->operationHandle($request->idempotencyKey)],
-            'expand' => ['latest_charge.balance_transaction'],
         ], 'payment_intent', $request->idempotencyKey);
 
         return $this->intentResult($body, $request->amount);

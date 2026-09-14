@@ -1155,10 +1155,10 @@ it('a megjelenítési összeg hiánya viszont nem hiba — az a hétköznapi ese
         ->toBeNull();
 });
 
-it('a válasz a PÉNZMOZGÁS pillanatát viszi, nem az intent létrehozását', function () {
+it('a VISSZAKÉRDEZÉS a pénzmozgás pillanatát viszi, nem az intent létrehozását', function () {
     // A kettő a 3DS-kihívás két oldalán van, és akár két különböző hónapban.
-    Http::fake(['api.stripe.com/v1/payment_intents' => Http::response(
-        stripe_fixture('payment_intent_succeeded') + ['latest_charge' => [
+    Http::fake(['api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
+        ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_succeeded') + ['latest_charge' => [
             'id' => 'ch_1',
             'object' => 'charge',
             'created' => 1_772_500_000,
@@ -1166,28 +1166,39 @@ it('a válasz a PÉNZMOZGÁS pillanatát viszi, nem az intent létrehozását', 
         ]]
     )]);
 
-    $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
-        amount: Money::of(31_000, $this->huf),
-        customerReference: 'cus_probe',
-        idempotencyKey: 'op-1',
-        paymentMethodToken: 'pm_probe',
-    ));
+    $result = $this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf));
 
     // A balance transaction: pontosan az a mező, amire a rekonciliáció ablakoz.
-    expect($result->settledAt?->getTimestamp())->toBe(1_772_500_500);
+    expect($result?->settledAt?->getTimestamp())->toBe(1_772_500_500);
 });
 
 it('kibontott terhelés nélkül inkább semmit mond, mint az intent idejét', function () {
     // Egy magabiztosan kimondott rossz pillanat rosszabb, mint egy hiányzó,
     // amiről a hívó tudja, hogy visszaesett a saját órájára.
+    Http::fake(['api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
+        ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_succeeded')
+    )]);
+
+    expect($this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf))?->settledAt)
+        ->toBeNull();
+});
+
+it('a LÉTREHOZÓ kérés nem kap új paramétert — az idempotencia-kulcsok miatt', function () {
+    // A szolgáltató az idempotens kérés paramétereit összeveti az eredetiével,
+    // és eltérésre hibát ad. Egy telepítés előtt kiadott, utána újrapróbált
+    // kulcs így `idempotency_error`-t kapna — amit ez az adapter NEM
+    // újrapróbálhatóra képez —, tehát a fizetés véglegesen bukna, miközben az
+    // első kérés jó eséllyel már terhelt. A kulcs verziózása a másik irányba
+    // rontana: egy friss kulcs ÚJ kérés, vagyis második terhelés.
     Http::fake(['api.stripe.com/v1/payment_intents' => Http::response(stripe_fixture('payment_intent_succeeded'))]);
 
-    $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+    $this->gateway->createPaymentIntent(new PaymentIntentRequest(
         amount: Money::of(31_000, $this->huf),
         customerReference: 'cus_probe',
         idempotencyKey: 'op-1',
         paymentMethodToken: 'pm_probe',
     ));
 
-    expect($result->settledAt)->toBeNull();
+    Http::assertSent(fn (Request $request): bool => $request->method() === 'POST'
+        && ! array_key_exists('expand', (array) $request->data()));
 });

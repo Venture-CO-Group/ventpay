@@ -254,6 +254,44 @@ kulcson (1. kör), más devizában (2. kör), és most más **órán** ismerte e
       tételszám-plafonja is van, nem csak oldal- · az `array_filter` kimondja,
       mit szűr
 
+## M2.4 — biztonsági review ötödik kör (2026-09-17): 1 blokkoló, 3 komoly
+
+- [x] **R5-B1 — az `expand[]` egy IDEMPOTENS POST kérésalakját változtatta
+      meg.** A szolgáltató az idempotens kérés paramétereit összeveti az
+      eredetiével, és eltérésre hibát ad; a kulcsok legalább 24 órát élnek. Egy
+      telepítés előtt kiadott, utána újrapróbált kulcs `idempotency_error`-t
+      kapna — amit ez az adapter **nem újrapróbálhatóra** képez —, tehát a
+      fizetés véglegesen bukna, miközben az első kérés jó eséllyel már
+      terhelt. Gördülő telepítésnél mindkét irányban működik
+- [x] **a javítás nem a javasolt út.** A kulcs verziózása elkerülné a hibát és
+      rosszabbat venne: egy friss kulcs a szolgáltató felé ÚJ kérés, vagyis egy
+      olyan hívás újrapróbálása, ami már terhelt, **másodszor terhel**. Az
+      `expand` ezért lekerült a létrehozó POST-ról, és csak az olvasáson
+      (`findPaymentIntent`) maradt — ott, ahol a pillanat számít: egy szinkron
+      megerősítés ezen a körfordulaton belül rendeződik, ahol a két óra
+      ezredmásodpercekben tér el, a később rendeződő fizetés pedig webhookon
+      át, kibontott olvasással érkezik
+- [x] R5-K1 — **a két óra szétválasztása aszimmetrikus volt**: a feloldás
+      megkapta a szolgáltatói oszlopot, a MEGNYITÁS nem — pedig az a láb, ami
+      mindig létezik (minden vitát megnyitnak, csak a megnyerteket fordítják
+      vissza). A kevert oszlop a gyakoribb ágon maradt. Új
+      `provider_opened_at`, ugyanazzal a szabállyal: hiányában a megnyitás sem
+      mozgás
+- [x] R5-K2 — **a `MAX_TRANSACTIONS` olyan lépést kért, ami nem létezett.** A
+      parancs csak egész napot fogadott, a hibaüzenet viszont rövidebb ablakot
+      kért — és a hónapot, amit blokkol, semmilyen más úton nem lehet lezárni
+      (#33). A parancs mostantól `--from`/`--until`-t is fogad, a fél ablakot
+      pedig elutasítja, mert a másik fele némán a napra esne vissza
+- [x] R5-K3 — az `expand` a PII-felületet a legforgalmasabb útra vitte volna;
+      a POST-ról levéve ez nagyrészt megszűnt. Ami marad, arra őr van: a
+      gateway-válasz törzse nem kerülhet naplóba, sorosításba vagy
+      kivétel-üzenetbe, önteszttel együtt. Ma nincs szivárgási pont — ez a
+      következő embert állítja meg, aki egy `Log::debug($body)`-t tesz be
+- [x] a megfontolandókból: a nem rögzíthető futás naplósora **mindkét** hibát
+      viszi (a felülírót és az eredetit); a szolgáltatói óra hiányára szóló
+      figyelmeztetés a visszakérdezés útjára szűkült, ahol számít; a
+      duplikált `@param` törölve
+
 ## Amit ez a packet NEM csinál
 
 - **a ledger 1100 összevetése ma `null`**, nem nulla. A leképzés az M4.1-é,

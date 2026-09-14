@@ -131,6 +131,10 @@ interface Payments
          * lands in a different window from the movement it describes: a
          * missing event in one month, an unknown transaction in the next, for
          * one correct dispute.
+         *
+         * Absent, the dispute is recorded but is not a movement yet. That is
+         * deliberate: a movement on the wrong day is two confident false items
+         * in two months, and a missing one is an obviously incomplete row.
          */
         ?Carbon $openedAt = null,
         /**

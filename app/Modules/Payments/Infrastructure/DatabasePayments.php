@@ -999,10 +999,15 @@ final class DatabasePayments implements Payments
                     'reason' => $reason,
                     'amount_minor' => $amount->amountMinor,
                     'currency' => $amount->currency->code,
-                    // The provider's clock. See the contract for why ours is
-                    // only the fallback: a dispute reaches us through a queue,
-                    // and the reconciliation windows on the provider's ledger.
-                    'opened_at' => $openedAt ?? $now,
+                    // When this system recorded it, which is what a support
+                    // screen wants.
+                    'opened_at' => $now,
+                    // And when the provider took the money, separately: that
+                    // is the clock the reconciliation windows on, and the gap
+                    // between the two is a queue, a retry and possibly a
+                    // replay days later. Only when we were told — a movement
+                    // on the wrong day is worse than no movement yet.
+                    'provider_opened_at' => $openedAt,
                     'respond_by' => $respondBy,
                     // A dispute can arrive already decided: webhooks come out of
                     // order, and a `closed` event may be the first we hear of it
@@ -1309,6 +1314,18 @@ final class DatabasePayments implements Payments
             // event that never gets an answer becomes a dead letter somebody
             // looks at.
             throw GatewayCallFailed::unanswered("what became of {$gatewayReference}");
+        }
+
+        if ($this->stateFrom($observed->status)->isSettled() && $observed->settledAt === null) {
+            // Said out loud, and only here. On the synchronous path our clock
+            // and the provider's differ by a round trip; on this one — a
+            // webhook, a queue, possibly a replay days later — they differ by
+            // however long that took, and a month's settlements dated by the
+            // wrong one is a month that will not close.
+            Log::warning('The provider did not say when a payment settled; using our own clock.', [
+                'payment_id' => $payment->id,
+                'gateway_reference' => $gatewayReference,
+            ]);
         }
 
         $offSession = (bool) $attempt->off_session;
@@ -1688,17 +1705,6 @@ final class DatabasePayments implements Payments
     ): PaymentRef {
         $state = $this->stateFrom($result->status);
         $now = Date::now();
-
-        if ($state->isSettled() && $result->settledAt === null) {
-            // Said out loud. Falling back to our own clock is the documented
-            // behaviour, but a *recurring* fallback is a reconciliation quietly
-            // dating a month's settlements by the wrong clock — and the first
-            // anybody hears of it is a month that will not close.
-            Log::warning('The provider did not say when a payment settled; using our own clock.', [
-                'payment_id' => $paymentId,
-                'gateway_reference' => $result->reference,
-            ]);
-        }
 
         $this->database->connection()->transaction(function () use (
             $paymentId, $attemptId, $result, $state, $offSession, $now

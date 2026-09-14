@@ -134,7 +134,8 @@ final class ProviderLedger
 
             if (count($transactions) > self::MAX_TRANSACTIONS) {
                 throw new \RuntimeException(sprintf(
-                    'The window holds more than %d provider movements; reconcile it in shorter windows.',
+                    'The window holds more than %d provider movements. Split it: '
+                    .'ventpay:reconcile --from=… --until=… takes any window, not only a whole day.',
                     self::MAX_TRANSACTIONS,
                 ));
             }

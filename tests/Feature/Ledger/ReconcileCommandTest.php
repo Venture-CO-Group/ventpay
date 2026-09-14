@@ -207,3 +207,32 @@ it('a fizetés nélküli bérlő is kap futást — különben sosem zárhatna h
         // nem volt semmi — ami más állítás, mint a hallgatás.
         ->and($currencies)->toBe([config('ventpay.money.ledger_currency')]);
 });
+
+it('megadott ablakot is elfogad, nem csak egész napot', function () {
+    // A könyv-lekérés visszautasít egy ablakot, ami több mozgást hordoz, mint
+    // amennyi memóriába fér, és rövidebbet kér — ez az a lépés, amit addig
+    // senki nem tudott megtenni, amíg a parancs csak egész napot fogadott. Egy
+    // hibaüzenet, ami nem létező lépést kér, rosszabb, mint a hiba nélküli
+    // állapot: a hónapot, amit blokkol, semmilyen más úton nem lehet lezárni.
+    $seen = [];
+    recording_reconciliation($seen);
+
+    $this->artisan('ventpay:reconcile', [
+        '--from' => '2026-03-15T00:00:00Z',
+        '--until' => '2026-03-15T06:00:00Z',
+    ])->assertSuccessful();
+
+    expect($seen[0]['from'])->toBe(Carbon::parse('2026-03-15T00:00:00Z')->toIso8601String())
+        ->and($seen[0]['until'])->toBe(Carbon::parse('2026-03-15T06:00:00Z')->toIso8601String());
+});
+
+it('a fél ablak nem ablak', function () {
+    // Csak az egyiket megadva a másik némán a napra esne vissza, és a futás
+    // egy olyan ablakot rögzítene, amit senki nem kért.
+    $seen = [];
+    recording_reconciliation($seen);
+
+    $this->artisan('ventpay:reconcile', ['--from' => '2026-03-15T00:00:00Z'])->assertFailed();
+
+    expect($seen)->toBe([]);
+});

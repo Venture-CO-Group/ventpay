@@ -94,7 +94,12 @@ final readonly class DatabaseReconciliation implements Reconciliation
                 Log::error('A failed reconciliation run could not be recorded.', [
                     'window' => $from->toIso8601String().'/'.$until->toIso8601String(),
                     'currency' => $currency->code,
+                    // Both, in one place. The recording error is why there is
+                    // no row; the original is what actually went wrong, and an
+                    // operator reading only the first would chase the wrong
+                    // thing.
                     'reason' => $recording->getMessage(),
+                    'original' => $e->getMessage(),
                 ]);
             }
 

@@ -127,15 +127,19 @@ final readonly class DatabaseSettledMovements implements SettledMovements
         foreach (
             $this->table('disputes')
                 ->where('currency', $currency->code)
-                ->where('opened_at', '>=', $from)
-                ->where('opened_at', '<', $until)
+                // The provider's moment, like the reversal. This is the leg
+                // that always exists — every dispute is opened, only a won one
+                // is reversed — so a mixed column here is the commoner bug.
+                ->whereNotNull('provider_opened_at')
+                ->where('provider_opened_at', '>=', $from)
+                ->where('provider_opened_at', '<', $until)
                 ->get() as $row
         ) {
             $movements[] = new SettledMovement(
                 gatewayReference: (string) $row->gateway_reference,
                 type: BalanceTransactionType::Dispute,
                 amount: Money::of(-(int) $row->amount_minor, $currency),
-                occurredAt: Carbon::parse((string) $row->opened_at),
+                occurredAt: Carbon::parse((string) $row->provider_opened_at),
             );
         }
 

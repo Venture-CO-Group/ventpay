@@ -14,6 +14,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
+use InvalidArgumentException;
 use Throwable;
 
 /**
@@ -33,6 +34,8 @@ final class VentpayReconcileCommand extends Command
     /** @var string */
     protected $signature = 'ventpay:reconcile
         {--date= : The day to reconcile, YYYY-MM-DD. Defaults to yesterday.}
+        {--from= : Start of an explicit window, ISO 8601. Use with --until.}
+        {--until= : End of an explicit window, exclusive. Use with --from.}
         {--tenant= : One tenant id, instead of every tenant.}';
 
     /** @var string */
@@ -40,9 +43,16 @@ final class VentpayReconcileCommand extends Command
 
     public function handle(TenantDirectory $tenants, TenantContext $context): int
     {
-        $date = $this->day();
-        $from = $date->copy()->startOfDay();
-        $until = $from->copy()->addDay();
+        try {
+            [$from, $until] = $this->window();
+        } catch (InvalidArgumentException $e) {
+            // A command answers a bad option with a message and an exit code,
+            // not a stack trace: the operator running this at four in the
+            // morning is reading a scheduler's mail, not a debugger.
+            $this->error($e->getMessage());
+
+            return self::FAILURE;
+        }
 
         $only = $this->option('tenant');
         $failed = 0;
@@ -139,7 +149,7 @@ final class VentpayReconcileCommand extends Command
             return self::FAILURE;
         }
 
-        $this->info('Reconciliation finished for '.$date->toDateString().'.');
+        $this->info('Reconciliation finished for '.$from->toIso8601String().'/'.$until->toIso8601String().'.');
 
         return self::SUCCESS;
     }
@@ -171,6 +181,44 @@ final class VentpayReconcileCommand extends Command
         // "we looked, there was nothing", which is a different statement from
         // silence.
         return [app(Currencies::class)->get((string) Config::get('ventpay.money.ledger_currency'))];
+    }
+
+    /**
+     * The window to reconcile.
+     *
+     * A day by default, and an explicit pair when a day is too much. That pair
+     * is not a convenience: the ledger fetch refuses a window holding more
+     * movements than it will hold in memory, and it tells the operator to use
+     * a shorter one — which was an instruction nobody could follow while this
+     * command took only whole days. An error that asks for a step that does
+     * not exist is worse than no error, because the month it blocks cannot be
+     * closed any other way.
+     *
+     * @return array{0: Carbon, 1: Carbon}
+     */
+    private function window(): array
+    {
+        $from = $this->option('from');
+        $until = $this->option('until');
+
+        if (is_string($from) && $from !== '' && is_string($until) && $until !== '') {
+            $start = Carbon::parse($from, 'UTC');
+            $end = Carbon::parse($until, 'UTC');
+
+            if ($start >= $end) {
+                throw new InvalidArgumentException('--from must be before --until.');
+            }
+
+            return [$start, $end];
+        }
+
+        if (is_string($from) || is_string($until)) {
+            throw new InvalidArgumentException('--from and --until are given together or not at all.');
+        }
+
+        $day = $this->day();
+
+        return [$day->copy()->startOfDay(), $day->copy()->startOfDay()->addDay()];
     }
 
     private function day(): Carbon
