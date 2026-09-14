@@ -1,0 +1,117 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Console\Commands;
+
+use App\Modules\Ledger\Domain\Contracts\Reconciliation;
+use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Tenants;
+use Illuminate\Console\Command;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+/**
+ * The daily run of specifikáció 14.5.
+ *
+ * Every tenant, every currency it has actually moved money in, for one day.
+ * Daily rather than monthly because a difference found on the second of the
+ * month is a question somebody can still answer from memory, and one found on
+ * the thirtieth is an archaeology project.
+ *
+ * One tenant's failure does not stop the others. A provider outage during the
+ * night would otherwise mean no tenant gets reconciled, and the first anybody
+ * hears of it is a month that will not close.
+ */
+final class VentpayReconcileCommand extends Command
+{
+    /** @var string */
+    protected $signature = 'ventpay:reconcile
+        {--date= : The day to reconcile, YYYY-MM-DD. Defaults to yesterday.}
+        {--tenant= : One tenant id, instead of every tenant.}';
+
+    /** @var string */
+    protected $description = 'Compare the provider\'s books with ours for one day.';
+
+    public function handle(
+        Tenants $tenants,
+        TenantContext $context,
+        Currencies $currencies,
+    ): int {
+        $date = $this->day();
+        $from = $date->copy()->startOfDay();
+        $until = $from->copy()->addDay();
+
+        $only = $this->option('tenant');
+        $failed = 0;
+
+        foreach ($tenants->all() as $tenant) {
+            if (is_string($only) && $only !== '' && $tenant->id !== $only) {
+                continue;
+            }
+
+            foreach ($currencies->all() as $currency) {
+                try {
+                    $result = $context->runFor(
+                        $tenant->id,
+                        fn () => app(Reconciliation::class)->run($from, $until, $currency)
+                    );
+                } catch (Throwable $e) {
+                    // Logged and carried on. One tenant's provider outage must
+                    // not leave every other tenant unreconciled — and an
+                    // exception that stops the loop is exactly how that
+                    // happens, silently, for as long as the outage lasts.
+                    $failed++;
+
+                    Log::error('A reconciliation run failed.', [
+                        'tenant_id' => $tenant->id,
+                        'currency' => $currency->code,
+                        'reason' => $e->getMessage(),
+                    ]);
+
+                    continue;
+                }
+
+                if ($result->findings === []) {
+                    continue;
+                }
+
+                $this->warn(sprintf(
+                    '%s %s: %d difference(s).',
+                    $tenant->slug,
+                    $currency->code,
+                    count($result->findings),
+                ));
+            }
+        }
+
+        if ($failed > 0) {
+            // A non-zero exit, so the scheduler's own alerting sees it. A
+            // reconciliation that silently did not run is indistinguishable
+            // from one that found nothing.
+            $this->error("{$failed} reconciliation run(s) failed; see the log.");
+
+            return self::FAILURE;
+        }
+
+        $this->info('Reconciliation finished for '.$date->toDateString().'.');
+
+        return self::SUCCESS;
+    }
+
+    private function day(): Carbon
+    {
+        $given = $this->option('date');
+
+        if (is_string($given) && $given !== '') {
+            return Carbon::parse($given, 'UTC');
+        }
+
+        // Yesterday, not today: the provider's own books for a day are not
+        // settled until the day is over, and reconciling a day still in
+        // progress reports every payment made since midnight as missing.
+        return Carbon::now('UTC')->subDay();
+    }
+}

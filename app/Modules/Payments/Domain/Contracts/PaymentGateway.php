@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Domain\Contracts;
 
+use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
@@ -16,6 +17,7 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Platform\Domain\Money\Money;
+use Illuminate\Support\Carbon;
 
 /**
  * Specifikáció 12.1. Everything a provider can do, in the core's own words.
@@ -86,6 +88,21 @@ interface PaymentGateway
      * failed because a read timed out is a double charge waiting for dunning.
      */
     public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult;
+
+    /**
+     * The provider's own ledger for a window, a page at a time
+     * (specifikáció 14.5).
+     *
+     * Paged rather than "give me the month": a busy month is tens of thousands
+     * of movements, and a call that asks for all of them times out half way
+     * and leaves the reconciliation holding a partial answer it cannot tell
+     * from a complete one.
+     */
+    public function balanceTransactions(
+        Carbon $from,
+        Carbon $until,
+        ?string $cursor = null,
+    ): BalanceTransactionPage;
 
     public function detachPaymentMethod(string $token): void;
 

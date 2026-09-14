@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
@@ -20,6 +21,7 @@ use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\ReadsPayloadDepth;
+use Illuminate\Support\Carbon;
 use InvalidArgumentException;
 use JsonException;
 
@@ -102,6 +104,15 @@ final class NullGateway implements PaymentGateway
         // provider has no such refund", which is true here and is what the
         // caller has to be able to act on.
         return null;
+    }
+
+    public function balanceTransactions(Carbon $from, Carbon $until, ?string $cursor = null): BalanceTransactionPage
+    {
+        // Nothing is stored, so there is nothing to report. An empty page and
+        // not a fabricated one: a reconciliation that ran against invented
+        // movements would report a clean month, which is the one answer a fake
+        // must never give.
+        return new BalanceTransactionPage([]);
     }
 
     public function detachPaymentMethod(string $token): void

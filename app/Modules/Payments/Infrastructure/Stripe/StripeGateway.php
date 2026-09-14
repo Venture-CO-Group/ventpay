@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure\Stripe;
 
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Domain\Gateway\BalanceTransaction;
+use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
+use App\Modules\Payments\Domain\Gateway\BalanceTransactionType;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
@@ -21,6 +24,7 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\UnsupportedAmount;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\UnknownCurrency;
 use App\Modules\Platform\Domain\ReadsPayloadDepth;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
@@ -40,6 +44,9 @@ use JsonException;
 final class StripeGateway implements PaymentGateway
 {
     use ReadsPayloadDepth;
+
+    /** The provider's maximum, so a month takes as few round trips as it can. */
+    private const BALANCE_PAGE = 100;
 
     public function __construct(
         private readonly StripeClient $client,
@@ -383,6 +390,163 @@ final class StripeGateway implements PaymentGateway
         } catch (InvalidArgumentException) {
             return null;
         }
+    }
+
+    public function balanceTransactions(Carbon $from, Carbon $until, ?string $cursor = null): BalanceTransactionPage
+    {
+        $query = [
+            // The provider's window is inclusive at the start and exclusive at
+            // the end here, matching how every other window in this system is
+            // written — a day counted twice is a day reconciled twice.
+            'created' => ['gte' => $from->getTimestamp(), 'lt' => $until->getTimestamp()],
+            'limit' => self::BALANCE_PAGE,
+            // The source object in the same call. Fetched separately it is one
+            // request per transaction, which on a real month is tens of
+            // thousands of calls and a rate limit.
+            'expand' => ['data.source'],
+        ];
+
+        if ($cursor !== null) {
+            $query['starting_after'] = $cursor;
+        }
+
+        $body = $this->client->get('balance_transactions', $query);
+
+        if ($this->client->failureIn($body, $this->errors) !== null) {
+            throw GatewayCallFailed::unanswered('what moved on its balance in this window');
+        }
+
+        $rows = is_array($body['data'] ?? null) ? $body['data'] : [];
+        $transactions = [];
+
+        foreach ($rows as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $transactions[] = $this->balanceTransaction($row);
+        }
+
+        return new BalanceTransactionPage(
+            transactions: $transactions,
+            // The provider's own paging signal, not a guess from the page
+            // size: a full last page would otherwise look like there is more,
+            // and a short page caused by a filter would look like the end.
+            nextCursor: ($body['has_more'] ?? false) === true && $transactions !== []
+                ? $transactions[count($transactions) - 1]->reference
+                : null,
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function balanceTransaction(array $row): BalanceTransaction
+    {
+        $currency = is_string($row['currency'] ?? null) ? $row['currency'] : '';
+        // Signed: on the provider's own ledger a refund, a payout and a
+        // dispute are negative, and that is their meaning rather than a fault.
+        $gross = $this->amounts->signedFromStripe(is_int($row['amount'] ?? null) ? $row['amount'] : 0, $currency);
+        $fee = $this->amounts->signedFromStripe(is_int($row['fee'] ?? null) ? $row['fee'] : 0, $currency);
+
+        return new BalanceTransaction(
+            reference: $this->reference($row, 'balance_transaction'),
+            sourceReference: $this->sourceReference($row),
+            type: $this->balanceType($row),
+            gross: $gross,
+            fee: $fee,
+            net: $gross->minus($fee),
+            occurredAt: Carbon::createFromTimestampUTC(is_int($row['created'] ?? null) ? $row['created'] : 0),
+            presented: $this->presentedAmount($row),
+        );
+    }
+
+    /**
+     * What the customer was actually charged, when that is not what settled.
+     *
+     * The provider keeps its balance in one currency and may have charged the
+     * customer in another; the two figures are then supposed to differ, and
+     * the reconciliation has to be able to say so instead of reporting every
+     * cross-border payment as a wrong amount. Read off the expanded source,
+     * because only the source knows what the customer saw.
+     *
+     * Null when the source says nothing, or says the same currency: an absent
+     * answer must not read as "a foreign one".
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private function presentedAmount(array $row): ?Money
+    {
+        $source = $row['source'] ?? null;
+
+        if (! is_array($source)) {
+            return null;
+        }
+
+        $currency = $source['currency'] ?? null;
+        $amount = $source['amount'] ?? null;
+
+        if (! is_string($currency) || ! is_int($amount)) {
+            return null;
+        }
+
+        try {
+            return $this->amounts->signedFromStripe($amount, $currency);
+        } catch (UnsupportedAmount|UnknownCurrency) {
+            // A currency this adapter is not defined for, or a figure that
+            // does not convert. Null rather than a guess: the caller reads a
+            // presented amount as "the customer was charged this", and an
+            // invented one would turn a readable difference into a wrong one.
+            return null;
+        }
+    }
+
+    /**
+     * What the movement is about, in the reference the rest of the system uses.
+     *
+     * A charge's balance transaction names the charge, and we key everything
+     * on the payment intent — so the expanded source is read for the intent it
+     * belongs to, and the charge id only when there is nothing better. Keyed
+     * on the charge, every payment would look like a missing event.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private function sourceReference(array $row): ?string
+    {
+        $source = $row['source'] ?? null;
+
+        if (is_string($source)) {
+            return $source;
+        }
+
+        if (! is_array($source)) {
+            return null;
+        }
+
+        foreach (['payment_intent', 'id'] as $field) {
+            if (is_string($source[$field] ?? null)) {
+                return $source[$field];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function balanceType(array $row): BalanceTransactionType
+    {
+        return match ($row['type'] ?? null) {
+            'charge', 'payment' => BalanceTransactionType::Charge,
+            'refund', 'payment_refund' => BalanceTransactionType::Refund,
+            'adjustment' => BalanceTransactionType::Dispute,
+            'payout' => BalanceTransactionType::Payout,
+            // Everything else is a movement we do not act on. Mapped to Other
+            // rather than guessed: a type this adapter has not been taught is
+            // one the reconciliation must not invent a counterpart for.
+            default => BalanceTransactionType::Other,
+        };
     }
 
     public function detachPaymentMethod(string $token): void

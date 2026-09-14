@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
-**Aktuális fázis:** M0 és M1 **kész** → M2 indul (Track B)
-**Aktuális packet:** M2.3 — Webhook fogadás (`feat/m2-webhook-ingest`) — review-ra vár
+**Aktuális fázis:** M0 és M1 **kész** → M2 lezárás alatt (Track B)
+**Aktuális packet:** M2.4 — Rekonciliáció (`feat/m2-reconciliation`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,56 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M2.4 packet állapota — rekonciliáció (2026-09-17)
+
+Ág: `feat/m2-reconciliation`. Spec 14.5.
+
+- [x] `reconciliation_runs` / `reconciliation_items` / `accounting_periods`.
+      A futás a HASONLÍTOTT SZÁMOKAT is eltárolja, nem csak az eltéréseket:
+      egy „nulla eltérés" a figurák nélkül megkülönböztethetetlen attól, hogy
+      semmit nem hasonlítottunk össze
+- [x] a négy típus a spec szerint: `missing_event`, `unknown_transaction`,
+      `amount_mismatch`, `fx_difference` — az utolsó KÜLÖN, mert ott a két
+      számnak kell eltérnie, és a kérdés az, hogy az árfolyam magyarázza-e
+- [x] **BRUTTÓT hasonlítunk, nem nettót.** A nettót olvasva minden egyes
+      tranzakció pont a jutalékkal térne el, a lista csupa hamis tétel lenne —
+      és egy lista, amin minden eltérés, olyan, mint egy üres lista
+- [x] a kifizetés (`payout`) nem hiányzó esemény: nincs és nem is lehet mögötte
+      fizetés
+- [x] **előjeles olvasómodell** (`SettledMovements`): a visszatérítés és az
+      elvesztett vita negatív. Abszolút értékként összegezve egy hónap pont a
+      visszatérítések KÉTSZERESÉVEL térne el — ami rendszerszintű szolgáltatói
+      hibának néz ki, nem a mi számtanunknak
+- [x] **automatikus elsimítás nincs** — a packet egyetlen tiltása, teszttel
+      őrizve: a zárás után nulla journal-tétel keletkezik
+- [x] a hó végi zárás **elutasítja** a zárást nyitott tétellel, és a magyarázat
+      egy emberé: üres szöveg és névtelen magyarázó elutasítva
+- [x] az újrafuttatás nem törli, amit valaki leírt; az eltűnt eltérés
+      `resolved` lesz, nem törlődik — egy findings tábla, amit a napi job
+      kiüríthet, semmit nem bizonyít. A visszatérő eltérés újra nyílik
+- [x] a `balance_transactions` lapozva olvasódik végig; az első oldalnál
+      megállva minden további tranzakció „nálunk van, ott nincs" lenne
+- [x] a napi futás a TEGNAPI napot nézi (egy futó nap könyvei nem zárultak le),
+      minden bérlőt végigjár, és **egy bérlő hibája nem állítja meg a többit** —
+      egy éjszakai kimaradás különben egyetlen bérlőt sem rekonciliálna, és az
+      első hír róla egy zárhatatlan hónap lenne
+- [x] `signedFromStripe`: a szolgáltató saját könyvén a visszatérítés, a
+      kifizetés és a vita negatív, és ez a jelentésük, nem hiba. A szigorú
+      `fromStripe` (terhelés csak pozitív lehet) változatlan
+- [x] tizenegy ültetett hiba, mind elbukott — egy csak a második tervezés
+      után: a magyarázat-megőrzés őrét egy MEGLÉVŐ eltérésen nem lehet mérni,
+      mert az ág oda el sem jut; a valódi eset az, amikor a magyarázat után az
+      adat utoléri magát
+
+## Amit ez a packet NEM csinál
+
+- **a ledger 1100 összevetése ma `null`**, nem nulla. A leképzés az M4.1-é,
+  tehát az 1100 egyenlege ma azért nulla, aminek semmi köze a szolgáltatóhoz —
+  némán nullaként kezelve MINDEN tranzakció eltérés lenne. A spec szövege az
+  1100-hoz méri; amíg az nem hivatalos forrás (HUMAN-QUEUE #1), a
+  rekonciliáció a saját rögzítéseinkhez mér, és ezt kimondja
+- admin nézet a tételekhez (M5.1)
 
 ## M2.3 packet állapota — webhook fogadás (2026-09-16)
 

@@ -25,6 +25,26 @@ Schedule::call(fn () => app(RelayOutbox::class)->handle())
     // because each event is claimed with a conditional update before dispatch.
     ->withoutOverlapping(5);
 
+// Specifikáció 14.5: the provider's books against ours, every day for the day
+// before. After the prune, so a run never competes with it for locks, and
+// early enough that a difference reaches somebody during working hours.
+//
+// Daily rather than monthly because a difference found on the second is a
+// question somebody can still answer from memory, and one found on the
+// thirtieth is an archaeology project.
+Schedule::command('ventpay:reconcile')
+    ->dailyAt('04:10')
+    ->name('ventpay:reconcile')
+    // A run that overlaps its predecessor would ask the provider for the same
+    // window twice and race itself over the same findings rows.
+    ->withoutOverlapping(30);
+
+// The raw provider events have a retention period too, and the application
+// role cannot enforce it — no DELETE grant, deliberately.
+Schedule::command('ventpay:prune-gateway-events')
+    ->weeklyOn(1, '03:40')
+    ->name('ventpay:prune-gateway-events');
+
 // The kernel's working data has a retention period, and this is what ends it.
 // On the owner connection: the application role has no DELETE on these tables,
 // and it should not get one just to enable a prune.

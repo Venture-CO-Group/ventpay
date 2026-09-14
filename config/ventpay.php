@@ -63,6 +63,9 @@ return [
             'payment_attempts',
             'refunds',
             'disputes',
+            'reconciliation_runs',
+            'reconciliation_items',
+            'accounting_periods',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -254,6 +257,8 @@ return [
             'dispute.exceeds_payment',
             // Money arrived for a payment that is already over.
             'payment.money_after_close',
+            // Differences between the provider's books and ours.
+            'reconciliation.items_open',
         ],
     ],
 

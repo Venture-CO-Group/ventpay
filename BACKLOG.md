@@ -32,7 +32,7 @@
 | M2.1 | Gateway absztrakció és Stripe adapter | `feat/m2-stripe-adapter` | ✅ mergelve (4 review-kör) |
 | M2.2 | Payment intent, SCA, MIT | `feat/m2-payment-flow` | ✅ mergelve (6 review-kör) |
 | M2.3 | Webhook fogadás | `feat/m2-webhook-ingest` | ✅ mergelve (5 review-kör) |
-| M2.4 | Rekonciliáció | `feat/m2-reconciliation` | ⬜ |
+| M2.4 | Rekonciliáció | `feat/m2-reconciliation` | 🟡 review-ra vár |
 
 ## M3 — Adó, FX, fiskális számlázás (Track C)
 
@@ -276,6 +276,13 @@ esemény a `RoutingEventProcessor`-on át `Payments::syncFromProvider(..., Refun
 hív, az pedig az `askAgain()` visszakérdezésével dönti el a kimenetet — a
 `processing` sor onnantól vagy `succeeded`, vagy `failed`, eseménnyel együtt.
 Teszt: `tests/Feature/Webhooks/GatewayEventProcessorTest.php`.
+
+**A KÉSZ ELLENTMONDOTT visszatérítés ⬜ még mindig nem oldódott fel.** Az M2.4
+rekonciliációja a szolgáltató könyveit a mi rögzítéseinkhez méri, tehát egy
+`processing`-ben ragadt, hivatkozás nélküli visszatérítés `unknown_transaction`
+tételként **megjelenik** — ami több a semminél, de nem feloldás: a sort egy
+embernek kell megmagyaráznia. A `findRefund()`-ra épülő söprés, ami hivatkozás
+nélkül is megtalálja, továbbra is hátravan. Eredeti szöveg:
 
 **A KÉSZ ELLENTMONDOTT visszatérítés ⬜ nem oldódott fel, és ezt ki kell mondani.**
 Amikor a szolgáltató más összeget válaszol, a `GatewayContradiction` az adapterben

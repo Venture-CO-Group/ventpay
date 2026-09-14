@@ -149,7 +149,11 @@ final class StripeClient
     }
 
     /**
-     * @param  array<string, string|int>  $query
+     * Nested values allowed, because the provider's list filters are nested:
+     * `created[gte]`, `expand[]`. Laravel's client serialises them in the
+     * bracket form the provider expects.
+     *
+     * @param  array<string, string|int|array<string|int, string|int>>  $query
      * @return array<string, mixed>
      */
     public function get(string $path, array $query): array
