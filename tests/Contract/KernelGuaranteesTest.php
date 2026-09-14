@@ -22,14 +22,48 @@ it('a modulok nem dispatchelnek eseményt az outbox megkerülésével', function
 
         $contents = $file->getContents();
 
-        foreach (['Event::dispatch(', 'event(new ', '->dispatch(new '] as $needle) {
-            if (str_contains($contents, $needle)) {
-                $offenders[] = $file->getRelativePathname().' → '.$needle;
+        // Szóhatárral, nem részsztringgel. A puszta `str_contains` a
+        // `ProcessGatewayEvent::dispatch()`-ot is `Event::dispatch()`-nak
+        // olvasta — egy queue job feladása pedig nem az, amit ez az őr tilt.
+        // A bővebb minta nem lazább: pontosan a Facade-ot és a segédfüggvényt
+        // fogja, viszont nem egy osztálynév végét.
+        foreach (['/(?<![A-Za-z0-9_])Event::dispatch\(/', '/(?<![A-Za-z0-9_])event\(new /', '/->dispatch\(new /'] as $pattern) {
+            if (preg_match($pattern, $contents) === 1) {
+                $offenders[] = $file->getRelativePathname().' → '.$pattern;
             }
         }
     }
 
     expect($offenders)->toBe([]);
+});
+
+it('van mit őriznie ennek a tesztnek', function () {
+    // A mintát elgépelve az előző állítás vákuumban igaz. A három alak, amit
+    // tiltania kell, és a kettő, amit nem szabad összetévesztenie vele.
+    $patterns = [
+        '/(?<![A-Za-z0-9_])Event::dispatch\(/',
+        '/(?<![A-Za-z0-9_])event\(new /',
+        '/->dispatch\(new /',
+    ];
+
+    $forbidden = [
+        'Event::dispatch(new SubscriptionRenewed($id));',
+        'event(new SubscriptionRenewed($id));',
+        '$this->bus->dispatch(new SubscriptionRenewed($id));',
+    ];
+
+    foreach ($forbidden as $line) {
+        $caught = array_filter($patterns, fn (string $p): bool => preg_match($p, $line) === 1);
+
+        expect($caught)->not->toBe([], "átcsúszott: {$line}");
+    }
+
+    // Egy job feladása és egy saját nevű esemény-osztály nem ugyanaz.
+    foreach (['ProcessGatewayEvent::dispatch($id);', 'ProcessGatewayEvent::dispatch($this->id);'] as $line) {
+        $caught = array_filter($patterns, fn (string $p): bool => preg_match($p, $line) === 1);
+
+        expect($caught)->toBe([], "téves találat: {$line}");
+    }
 });
 
 it('az append-only táblák grantje írja elő az append-only-t, nem trigger', function () {

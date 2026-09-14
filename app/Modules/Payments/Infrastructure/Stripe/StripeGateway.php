@@ -212,6 +212,65 @@ final class StripeGateway implements PaymentGateway
         return $reference;
     }
 
+    public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult
+    {
+        // GET, not another POST. Re-posting the create endpoint looks like a
+        // question only while the provider's idempotency key is alive, and
+        // becomes a second payment the moment it expires.
+        $body = $this->client->get('payment_intents/'.$this->assertIntentReference($reference), []);
+
+        if ($this->client->failureIn($body, $this->errors) !== null) {
+            // We could not ask. Returning a state here would be inventing one,
+            // and the caller reads a state as the provider's word.
+            return null;
+        }
+
+        try {
+            $answered = $this->reference($body, 'payment_intent');
+
+            if ($answered !== $reference) {
+                // Asked about one intent, told about another. Written down, it
+                // repoints our payment at somebody else's money — and every
+                // later question about it asks the wrong object.
+                throw GatewayContradiction::differentObject($reference, $answered);
+            }
+
+            return new PaymentIntentResult(
+                reference: $answered,
+                status: $this->status($body),
+                amount: $this->settledAmount($body, $expected),
+                requiresActionUrl: $this->redirectUrl($body),
+                failureCode: $this->lastFailureCode($body),
+            );
+        } catch (InvalidArgumentException) {
+            // An unmapped status or a body with no id. Null rather than an
+            // exception: the caller is a webhook processor, and "could not
+            // read the answer" is a thing it must be able to retry, not a
+            // stack trace in a queue worker.
+            return null;
+        }
+    }
+
+    /**
+     * Why the last attempt on this intent did not go through.
+     *
+     * Stripe puts it on `last_payment_error`, which is the same shape as the
+     * error body a failed create returns — so it goes through the same mapper
+     * and the core never sees the provider's own code.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    private function lastFailureCode(array $body): ?string
+    {
+        $error = $body['last_payment_error'] ?? null;
+
+        if (! is_array($error)) {
+            return null;
+        }
+
+        return $this->client->failureIn(['error' => $error], $this->errors)?->value;
+    }
+
     public function findRefund(string $paymentReference, string $ourReference, Money $expected): ?RefundResult
     {
         // A read, not another write. The refund we are asking about may have

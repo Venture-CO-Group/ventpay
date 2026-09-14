@@ -6,12 +6,14 @@ namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentResult;
@@ -34,6 +36,7 @@ use App\Modules\Payments\Domain\Payment\PaymentStateMachine;
 use App\Modules\Payments\Domain\Payment\RefundRef;
 use App\Modules\Payments\Domain\Payment\RefundReferenceReused;
 use App\Modules\Payments\Domain\Payment\RefundTooLarge;
+use App\Modules\Payments\Domain\UnknownGatewayObject;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
@@ -77,6 +80,7 @@ final class DatabasePayments implements Payments
         private readonly Outbox $outbox,
         private readonly CurrentActor $actors,
         private readonly PaymentStateMachine $machine,
+        private readonly GatewayObjectOwners $owners,
     ) {}
 
     public function storePaymentMethod(
@@ -585,6 +589,8 @@ final class DatabasePayments implements Payments
                 'updated_at' => $now,
             ]);
 
+            $this->owners->claim($result->reference, GatewayObjectKind::Refund);
+
             $this->audit->record(
                 action: 'payment.refund_'.$state->value,
                 resourceType: 'payment',
@@ -698,6 +704,11 @@ final class DatabasePayments implements Payments
                 'failure_code' => $state->isSettled() ? null : $this->refundFailureCode($refund->id),
                 'updated_at' => $now,
             ]);
+
+            // The reference may be the first one we have ever seen for this
+            // refund: a timeout leaves us with our own id only, and the answer
+            // to the question is where the provider's finally arrives.
+            $this->owners->claim($found->reference, GatewayObjectKind::Refund);
 
             if ($state->isSettled()) {
                 $this->outbox->recordOnce(
@@ -1216,6 +1227,84 @@ final class DatabasePayments implements Payments
         );
     }
 
+    public function syncFromProvider(string $gatewayReference, GatewayObjectKind $kind): void
+    {
+        match ($kind) {
+            GatewayObjectKind::PaymentIntent => $this->syncPayment($gatewayReference),
+            GatewayObjectKind::Refund => $this->syncRefund($gatewayReference),
+        };
+    }
+
+    /**
+     * What the provider says the intent is now, applied to our payment.
+     *
+     * This is also the resolution HUMAN-QUEUE #24 was raised for: a payment
+     * left `unknown` because the provider came apart mid-answer is decided
+     * here, by asking rather than by assuming.
+     */
+    private function syncPayment(string $gatewayReference): void
+    {
+        $row = $this->table('payments')->where('gateway_reference', $gatewayReference)->first();
+
+        if ($row === null) {
+            throw UnknownGatewayObject::reference($gatewayReference);
+        }
+
+        $payment = $this->paymentFrom($row);
+
+        // Our own figure goes with the question, so the adapter can refuse an
+        // answer about a different amount. Reading the response's amount and
+        // believing it is how a payment for 31 000 Ft gets recorded as
+        // 310,00 EUR.
+        $observed = $this->gateway()->findPaymentIntent($gatewayReference, $payment->amount);
+
+        if ($observed === null) {
+            // We could not ask. Not an outcome — the caller retries, and an
+            // event that never gets an answer becomes a dead letter somebody
+            // looks at.
+            throw GatewayCallFailed::unanswered("what became of {$gatewayReference}");
+        }
+
+        $attemptId = $this->table('payment_attempts')
+            ->where('payment_id', $payment->id)
+            ->orderByDesc('created_at')
+            ->value('id');
+
+        if ($attemptId === null) {
+            // Unreachable by construction — a payment gets its reference from
+            // settle(), which only ever runs after attempt() wrote a row — and
+            // deliberately not covered by a test, because building the state
+            // means deleting an attempt out from under a payment, which proves
+            // nothing about the system. It stays because "by construction" is
+            // a property of today's call sites, and this is the branch where a
+            // future one would otherwise move a payment on evidence belonging
+            // to no attempt at all.
+            throw UnknownGatewayObject::reference($gatewayReference);
+        }
+
+        // settle() holds the state machine, which is what keeps an event that
+        // arrives out of order from moving a payment backwards: there is no
+        // arrow out of succeeded, and a stale notification cannot make one.
+        $this->settle($payment->id, (string) $attemptId, $observed, offSession: false);
+    }
+
+    private function syncRefund(string $gatewayReference): void
+    {
+        $row = $this->table('refunds')->where('gateway_reference', $gatewayReference)->first();
+
+        if ($row === null) {
+            throw UnknownGatewayObject::reference($gatewayReference);
+        }
+
+        $refund = $this->refundFrom($row);
+
+        // The same question the refund path already asks after a timeout,
+        // asked because the provider said something changed. It moves the
+        // refund only on evidence, which is what closes out the `processing`
+        // refunds M2.2 had no way to resolve.
+        $this->askAgain($refund, $refund->paymentId);
+    }
+
     public function find(string $paymentId): PaymentRef
     {
         $row = $this->table('payments')->where('id', $paymentId)->first();
@@ -1440,6 +1529,12 @@ final class DatabasePayments implements Payments
                 'settled_at' => $state->isSettled() ? $now : null,
                 'updated_at' => $now,
             ]);
+
+            // Inside the same transaction as the reference it names. A webhook
+            // about this intent can arrive before the commit, and an owners
+            // row written afterwards would leave the processor unable to find
+            // the tenant for a payment that already exists.
+            $this->owners->claim($result->reference, GatewayObjectKind::PaymentIntent);
 
             $this->audit->record(
                 action: 'payment.'.$state->value,

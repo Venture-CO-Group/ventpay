@@ -85,6 +85,14 @@ final class NullGateway implements PaymentGateway
         return new CancelResult($reference, PaymentIntentStatus::Canceled);
     }
 
+    public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult
+    {
+        // Nothing is stored, so there is nothing to ask about. Answering
+        // "succeeded" would be the Null driver deciding a payment\'s outcome,
+        // which is the one thing a fake must never do.
+        return null;
+    }
+
     public function findRefund(string $paymentReference, string $ourReference, Money $expected): ?RefundResult
     {
         // Nothing is stored, so there is nothing to find. Null means "the

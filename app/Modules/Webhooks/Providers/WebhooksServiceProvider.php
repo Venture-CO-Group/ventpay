@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Webhooks\Providers;
 
+use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
+use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
+use App\Modules\Webhooks\Infrastructure\DatabaseGatewayEvents;
+use App\Modules\Webhooks\Infrastructure\RoutingEventProcessor;
 use App\Providers\ModuleServiceProvider;
 
 /**
@@ -16,6 +20,9 @@ final class WebhooksServiceProvider extends ModuleServiceProvider
      */
     public function contractBindings(): array
     {
-        return [];
+        return [
+            GatewayEvents::class => DatabaseGatewayEvents::class,
+            GatewayEventProcessor::class => RoutingEventProcessor::class,
+        ];
     }
 }

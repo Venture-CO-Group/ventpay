@@ -23,6 +23,23 @@ final class GatewayCallFailed extends RuntimeException
         parent::__construct($message);
     }
 
+    /**
+     * We asked and got no answer we could read.
+     *
+     * Distinct from `because()`: there the provider decided and refused, here
+     * it did not decide at all. The caller is usually a webhook processor, and
+     * the difference is whether waiting helps — which is why the failure
+     * carried is the retryable one.
+     */
+    public static function unanswered(string $question): self
+    {
+        return new self(
+            "The gateway would not say {$question}. Recording a state now would be inventing one, "
+            .'and a state is read as the provider\'s word.',
+            GatewayFailure::TemporarilyUnavailable,
+        );
+    }
+
     public static function because(string $operation, GatewayFailure $failure): self
     {
         return new self(

@@ -153,6 +153,16 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         RateLimiter::for('ventpay-unauthenticated', fn (Request $request): Limit => Limit::perMinute(
             (int) Config::get('ventpay.api.unauthenticated_rate_limit_per_minute')
         )->by('ip:'.$request->ip()));
+
+        // A third bucket, because a provider's webhook endpoint is neither of
+        // the above. It is unauthenticated, so it needs a ceiling; but it is
+        // also how money reaches us, and a 429 makes Stripe retry and
+        // eventually disable the endpoint. Generous enough that only an attack
+        // reaches it, and keyed by address so one source cannot spend the
+        // allowance of the real provider.
+        RateLimiter::for('ventpay-webhook', fn (Request $request): Limit => Limit::perMinute(
+            (int) Config::get('ventpay.api.webhook_rate_limit_per_minute')
+        )->by('ip:'.$request->ip()));
     }
 
     /**

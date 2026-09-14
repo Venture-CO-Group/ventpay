@@ -1,0 +1,122 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Webhooks\Http\Controllers;
+
+use App\Modules\Webhooks\Application\ProcessGatewayEvent;
+use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
+use App\Modules\Webhooks\Domain\Contracts\WebhookGateways;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use InvalidArgumentException;
+use RuntimeException;
+
+/**
+ * Specifikáció 12.5, in the order the rule states it:
+ * signature → raw storage → immediate 200 → asynchronous processing.
+ *
+ * Every one of those four is load-bearing. Verifying first means an
+ * unauthenticated caller cannot make us store anything. Storing raw means the
+ * bytes the signature covers survive, so the event can be re-read and replayed
+ * after any bug in how we understood it. Answering immediately means a slow
+ * handler cannot make the provider retry and eventually disable the endpoint.
+ * And processing afterwards is what lets the processor ask the provider what
+ * is true, instead of believing what a request body claimed.
+ *
+ * One controller for every provider, because none of the four steps is
+ * provider-shaped. The signature scheme is — and it lives where every other
+ * provider-shaped thing lives, inside the adapter. A second gateway is a route
+ * entry here, not a second copy of this file with a different header name in
+ * it.
+ *
+ * There is no tenant and no `Idempotency-Key`: the caller is a provider that
+ * knows neither. The event id is the idempotency key, and the unique index on
+ * it is where a repeat delivery stops.
+ */
+final class GatewayWebhookController
+{
+    public function __construct(
+        private readonly WebhookGateways $gateways,
+        private readonly GatewayEvents $events,
+    ) {}
+
+    public function __invoke(Request $request, string $provider): JsonResponse
+    {
+        try {
+            $gateway = $this->gateways->for($provider);
+        } catch (RuntimeException $e) {
+            // The adapter exists but is not switched on, or does not exist at
+            // all. 503 rather than 400: the request is not wrong, we are not
+            // ready — and a provider that retries will get through once a
+            // human has flipped the switch.
+            Log::error('A webhook arrived for a gateway that is not answering.', [
+                'provider' => $provider,
+                'reason' => $e->getMessage(),
+            ]);
+
+            return response()->json(['error' => 'gateway_unavailable'], 503);
+        }
+
+        // getContent(), not the parsed input: the signature covers these exact
+        // bytes, and json_encode(json_decode($body)) is a different string.
+        $payload = $request->getContent();
+
+        $verification = $gateway->verifyWebhook($payload, $this->headers($request));
+
+        if (! $verification->verified) {
+            // The reason goes to the log and nowhere else. A response that
+            // explains which half of the check failed helps a forger more than
+            // it helps the provider, which cannot act on it either way.
+            Log::warning('A webhook was refused.', [
+                'provider' => $provider,
+                'reason' => $verification->reason,
+            ]);
+
+            return response()->json(['error' => 'invalid_signature'], 400);
+        }
+
+        try {
+            $event = $gateway->parseEvent($payload);
+        } catch (InvalidArgumentException $e) {
+            // Signed by us and still unreadable: that is our problem, not a
+            // forgery. Worth an alarm, but still a 400 — a retry of the same
+            // bytes would be no more readable.
+            Log::error('A verified webhook could not be read.', [
+                'provider' => $provider,
+                'reason' => $e->getMessage(),
+            ]);
+
+            return response()->json(['error' => 'unreadable_payload'], 400);
+        }
+
+        $stored = $this->events->record($provider, $event, $payload);
+
+        // Null means we already have it. Answering 200 is the point: a repeat
+        // delivery is the provider doing its job, and anything else asks it to
+        // keep trying.
+        if ($stored !== null) {
+            ProcessGatewayEvent::dispatch($stored->id);
+        }
+
+        return response()->json(['received' => true]);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function headers(Request $request): array
+    {
+        $headers = [];
+
+        foreach ($request->headers->all() as $name => $values) {
+            // Symfony gives a list per header; the first value is the one a
+            // signature scheme reads. An absent one stays an empty string
+            // rather than a null that the adapter would have to re-check.
+            $headers[$name] = (string) ($values[0] ?? '');
+        }
+
+        return $headers;
+    }
+}

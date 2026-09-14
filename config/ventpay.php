@@ -224,6 +224,12 @@ return [
         // per-tenant bucket does the shaping, and a tight number here would
         // have looked like an outage on launch day.
         'unauthenticated_rate_limit_per_minute' => (int) env('VENTPAY_API_ANON_RATE_LIMIT', 600),
+
+        // The inbound webhook ceiling. Higher still, because the caller is a
+        // payment provider replaying a backlog after an outage, and throttling
+        // that is how a webhook endpoint gets disabled and a day of
+        // settlements goes unrecorded.
+        'webhook_rate_limit_per_minute' => (int) env('VENTPAY_WEBHOOK_RATE_LIMIT', 3000),
     ],
 
     'idempotency' => [

@@ -7,6 +7,7 @@ use App\Modules\Catalog\Http\Controllers\CouponController;
 use App\Modules\Catalog\Http\Controllers\PlanController;
 use App\Modules\Catalog\Http\Controllers\PlanVersionController;
 use App\Modules\Catalog\Http\Controllers\PriceController;
+use App\Modules\Webhooks\Http\Controllers\GatewayWebhookController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -51,4 +52,32 @@ Route::prefix('v1')
                 Route::post('coupons', [CouponController::class, 'store']);
             });
         });
+    });
+
+/*
+ * Inbound provider webhooks (specifikáció 12.5).
+ *
+ * Outside /v1 on purpose, and outside every piece of middleware it carries.
+ * There is no tenant to scope to — a webhook arrives unauthenticated and names
+ * an opaque reference — and no `Idempotency-Key`, because the caller is a
+ * payment provider and providers do not send one. The event id is the key, and
+ * the unique index on it is where a repeat delivery stops.
+ *
+ * It is unversioned for the same reason: it is not part of the /v1 contract
+ * that consumer apps read. Its shape is the provider's, and it changes when
+ * the provider's does.
+ *
+ * The provider is a path segment against a closed list, so the URL a provider
+ * is given is its own — and a second gateway is one more entry here, not a
+ * second controller.
+ */
+Route::prefix('webhooks')
+    // A public endpoint with no ceiling is a way to fill a disk with signed
+    // rubbish — or unsigned, which costs an HMAC each. Generous, because a
+    // 429 means a retry and eventually a disabled endpoint, and losing the
+    // channel is worse than absorbing a burst.
+    ->middleware('throttle:ventpay-webhook')
+    ->group(function (): void {
+        Route::post('{provider}', GatewayWebhookController::class)
+            ->whereIn('provider', ['stripe']);
     });

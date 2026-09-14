@@ -82,6 +82,37 @@ it('a policy írásra is szűr, nem csak olvasásra', function () {
     expect($withoutCheck)->toBe([]);
 });
 
+/**
+ * A bérlő-oszlopos táblák, amik szándékosan nincsenek RLS mögött.
+ *
+ * Pontosan egy van, és a kivételt nem enyhíteni kell, hanem indokolni:
+ * `gateway_object_owners` az a tábla, ami megmondja, kié egy szolgáltatói
+ * hivatkozás (HUMAN-QUEUE #23). A bejövő webhooknak nincs bérlője — épp azt
+ * keresi —, tehát nincs session változó, amire egy policy illeszthetne, és a
+ * FORCE RLS a tulajdonost is köti: policy mögött a kérdés megválaszolhatatlan
+ * lenne. A tábla ezért a legkevesebbet tartja: egy átlátszatlan hivatkozást,
+ * egy típust és egy bérlő-azonosítót. Összeg, ügyfél, payload nincs benne.
+ *
+ * Aki ezt a listát bővíti, ugyanezt a bekezdést tartozik megírni.
+ *
+ * @var list<string>
+ */
+const DELIBERATELY_UNSCOPED = ['gateway_object_owners'];
+
+it('a szándékosan RLS-en kívüli táblák listája egy elemű és indokolt', function () {
+    expect(DELIBERATELY_UNSCOPED)->toBe(['gateway_object_owners']);
+
+    // És tényleg csak azt tartja, amiről a fenti bekezdés szól: egy pénzösszeg
+    // vagy egy ügyfél-hivatkozás itt már a tenancy határán kívüli adat lenne.
+    $columns = DB::select(
+        "select column_name from information_schema.columns
+          where table_schema = 'public' and table_name = 'gateway_object_owners'"
+    );
+
+    expect(array_map(fn (object $c): string => (string) $c->column_name, $columns))
+        ->toEqualCanonicalizing(['provider', 'object_reference', 'object_kind', 'tenant_id', 'created_at']);
+});
+
 it('nincs tenant_id oszlopú tábla a scoped listán kívül', function () {
     // relkind 'r': valódi tábla. A nézetek külön kérdés — rájuk nem az RLS
     // vonatkozik, hanem az alábbi két teszt.
@@ -96,7 +127,7 @@ it('nincs tenant_id oszlopú tábla a scoped listán kívül', function () {
 
     $withTenantId = array_map(fn (object $r): string => (string) $r->table_name, $rows);
 
-    expect(array_values(array_diff($withTenantId, scoped_tables())))->toBe([]);
+    expect(array_values(array_diff($withTenantId, scoped_tables(), DELIBERATELY_UNSCOPED)))->toBe([]);
 });
 
 /**

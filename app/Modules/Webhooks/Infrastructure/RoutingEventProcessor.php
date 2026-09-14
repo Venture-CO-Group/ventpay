@@ -1,0 +1,137 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Webhooks\Infrastructure;
+
+use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
+use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
+use App\Modules\Payments\Domain\UnknownGatewayObject;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
+use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
+use App\Modules\Webhooks\Domain\StoredEvent;
+use Illuminate\Support\Facades\Log;
+use RuntimeException;
+
+/**
+ * A router, and deliberately nothing more (specifikáció 12.5, point 4).
+ *
+ * It decides three things and hands the rest away: which object the event is
+ * about, whose that object is, and whether we have already applied something
+ * newer. It never reads a figure, a status or an amount out of the payload —
+ * the module that owns the object asks the provider and believes the answer.
+ * That is the whole of the fourth prohibition, and it is the reason this class
+ * has no idea what a payment is.
+ */
+final readonly class RoutingEventProcessor implements GatewayEventProcessor
+{
+    /**
+     * Which event types we act on, and what kind of object each one names.
+     *
+     * A closed list on purpose. An open one — "anything starting with
+     * payment_intent" — would have us asking the provider about objects we
+     * have no handling for, and would quietly start acting on a type Stripe
+     * adds next year without anybody deciding to.
+     *
+     * @var array<string, GatewayObjectKind>
+     */
+    private const HANDLED = [
+        'payment_intent.succeeded' => GatewayObjectKind::PaymentIntent,
+        'payment_intent.payment_failed' => GatewayObjectKind::PaymentIntent,
+        'payment_intent.requires_action' => GatewayObjectKind::PaymentIntent,
+        'payment_intent.processing' => GatewayObjectKind::PaymentIntent,
+        'payment_intent.canceled' => GatewayObjectKind::PaymentIntent,
+        'payment_intent.partially_funded' => GatewayObjectKind::PaymentIntent,
+        'charge.refund.updated' => GatewayObjectKind::Refund,
+        'refund.updated' => GatewayObjectKind::Refund,
+        'refund.failed' => GatewayObjectKind::Refund,
+    ];
+
+    public function __construct(
+        private GatewayEvents $events,
+        private GatewayObjectOwners $owners,
+        private Payments $payments,
+        private TenantContext $tenants,
+    ) {}
+
+    public function process(string $gatewayEventId): void
+    {
+        $event = $this->events->find($gatewayEventId);
+
+        if ($event === null) {
+            throw new RuntimeException("No stored gateway event {$gatewayEventId}.");
+        }
+
+        if (! $event->isPending()) {
+            // Already dealt with. The second delivery of an event that raced
+            // past the unique index gets here, and doing the round trip again
+            // would be harmless and pointless.
+            return;
+        }
+
+        $kind = self::HANDLED[$event->type] ?? null;
+
+        if ($kind === null) {
+            // Stored, unprocessed, no alarm. Stripe sends types nobody
+            // subscribed to, and an alarm for each would train whoever reads
+            // the alarms to ignore them.
+            $this->events->markIgnored($event->id);
+
+            return;
+        }
+
+        $reference = $event->objectReference;
+
+        if ($reference === null) {
+            // Verified, of a type we handle, and naming nothing. That is our
+            // parser disagreeing with the provider, not noise — it goes to the
+            // dead letter where somebody sees it.
+            $this->events->markFailed($event->id, "A {$event->type} event names no object.");
+
+            return;
+        }
+
+        $owner = $this->owners->find($event->provider, $reference);
+
+        if ($owner === null) {
+            // Usually the notification overtaking our own commit: Stripe fires
+            // while the transaction that recorded the reference is still open.
+            // Thrown, so the queue backs off and asks again.
+            throw UnknownGatewayObject::reference($reference);
+        }
+
+        if ($this->events->newerProcessedExists($event->provider, $reference, $event->providerCreatedAt)) {
+            // An event about this object, at least as new, has already been
+            // applied. Asking again would read the same current state and
+            // change nothing — but it would also make a replay of an old
+            // event look like fresh news in the audit trail.
+            $this->settle($event, $owner->tenantId, superseded: true);
+
+            return;
+        }
+
+        $this->tenants->runFor(
+            $owner->tenantId,
+            fn () => $this->payments->syncFromProvider($reference, $owner->kind)
+        );
+
+        $this->settle($event, $owner->tenantId, superseded: false);
+    }
+
+    private function settle(StoredEvent $event, string $tenantId, bool $superseded): void
+    {
+        if ($superseded) {
+            Log::info('A gateway event was superseded by a newer one.', [
+                'gateway_event_id' => $event->id,
+                'type' => $event->type,
+            ]);
+        }
+
+        // The provider's own moment, not ours: it is what the next event out
+        // of order will be compared against, and our clock would make every
+        // replay the newest thing that ever happened.
+        $this->events->markProcessed($event->id, $tenantId, $event->providerCreatedAt);
+    }
+}

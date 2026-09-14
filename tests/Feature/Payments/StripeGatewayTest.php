@@ -875,3 +875,97 @@ it('az olvashatatlan lekérdezésből nem lesz bizonyíték', function () {
 
     expect($this->gateway->findRefund('pi_probe', 'refund:1', Money::of(100, $this->huf)))->toBeNull();
 });
+
+it('a visszakérdezés GET-tel megy, és a kapott állapotot adja vissza', function () {
+    Http::fake([
+        'api.stripe.com/v1/payment_intents/pi_kerdes' => Http::response(
+            ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_requires_action')
+        ),
+    ]);
+
+    $result = $this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf));
+
+    Http::assertSent(fn (Request $request): bool => $request->method() === 'GET'
+        && $request->url() === 'https://api.stripe.com/v1/payment_intents/pi_kerdes');
+
+    expect($result?->status)->toBe(PaymentIntentStatus::RequiresAction)
+        ->and($result?->amount->amountMinor)->toBe(31_000);
+});
+
+it('a visszakérdezés a legutóbbi hibakódot is leképezve hozza', function () {
+    Http::fake([
+        'api.stripe.com/v1/payment_intents/pi_kerdes' => Http::response([
+            'id' => 'pi_kerdes',
+            'object' => 'payment_intent',
+            'amount' => 3_100_000,
+            'currency' => 'huf',
+            'status' => 'requires_payment_method',
+            'last_payment_error' => ['type' => 'card_error', 'code' => 'card_declined'],
+        ]),
+    ]);
+
+    $result = $this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf));
+
+    // A saját kódunk, nem a Stripe-é: a dunning ebből dönt, és egy nyers
+    // szolgáltatói sztring ott már szivárgás.
+    expect($result?->failureCode)->toBe(GatewayFailure::Declined->value);
+});
+
+it('ha nem tudunk kérdezni, a visszakérdezés nem talál ki állapotot', function () {
+    Http::fake([
+        'api.stripe.com/v1/payment_intents/pi_kerdes' => Http::response(stripe_fixture('rate_limited'), 429),
+    ]);
+
+    // Null, nem „failed". Egy sikertelen olvasásból kitalált bukás szabadon
+    // engedi a bizonylatot, és a vevő másodszor is fizet.
+    expect($this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf)))->toBeNull();
+});
+
+it('a nem leképezhető státuszra sem talál ki semmit', function () {
+    Http::fake([
+        'api.stripe.com/v1/payment_intents/pi_kerdes' => Http::response([
+            'id' => 'pi_kerdes',
+            'object' => 'payment_intent',
+            'amount' => 3_100_000,
+            'currency' => 'huf',
+            'status' => 'valami_uj_allapot',
+        ]),
+    ]);
+
+    expect($this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf)))->toBeNull();
+});
+
+it('MÁS objektumról szóló válasz ellentmondás, nem eredmény', function () {
+    Http::fake([
+        'api.stripe.com/v1/payment_intents/pi_kerdes' => Http::response(
+            ['id' => 'pi_egy_masik'] + stripe_fixture('payment_intent_succeeded')
+        ),
+    ]);
+
+    // Leírva a mi fizetésünket más pénzére állítaná át, és onnantól minden
+    // további kérdés a rossz objektumot kérdezné.
+    expect(fn () => $this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf)))
+        ->toThrow(GatewayContradiction::class);
+});
+
+it('a visszakérdezés is a kért összeghez tartja a választ', function () {
+    Http::fake([
+        'api.stripe.com/v1/payment_intents/pi_kerdes' => Http::response([
+            'id' => 'pi_kerdes',
+            'object' => 'payment_intent',
+            'amount' => 9_900_000,
+            'currency' => 'huf',
+            'status' => 'succeeded',
+        ]),
+    ]);
+
+    expect(fn () => $this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf)))
+        ->toThrow(GatewayContradiction::class);
+});
+
+it('a szabálytalan alakú hivatkozás nem kerül bele a kérés útvonalába', function () {
+    Http::preventStrayRequests();
+
+    expect(fn () => $this->gateway->findPaymentIntent('../refunds', Money::of(31_000, $this->huf)))
+        ->toThrow(InvalidArgumentException::class);
+});

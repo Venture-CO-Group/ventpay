@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0 és M1 **kész** → M2 indul (Track B)
-**Aktuális packet:** M2.2 — Payment intent, SCA, MIT (`feat/m2-payment-flow`)
+**Aktuális packet:** M2.3 — Webhook fogadás (`feat/m2-webhook-ingest`) — review-ra vár
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,63 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M2.3 packet állapota — webhook fogadás (2026-09-16)
+
+Ág: `feat/m2-webhook-ingest`. Spec 12.5, a negyedik tiltás packetje.
+
+- [x] `POST /webhooks/{provider}` — **a `/v1` szerződésen kívül**, zárt
+      szolgáltatói listával. Nincs bérlő és nincs `Idempotency-Key`: a hívó a
+      szolgáltató, ami egyiket sem tudja; az idempotencia-kulcs az esemény
+      azonosítója, és a unique index az, ahol az ismételt kézbesítés megáll
+- [x] a sorrend, amit a szabály mond: **aláírás → nyers tárolás → azonnali 200
+      → aszinkron feldolgozás**. Mind a négy mérve, a válaszidő is
+- [x] a törzs **bitre** úgy tárolva, ahogy érkezett — az aláírás EZEKRE a
+      bájtokra szól, és egy újraszerializált másolat már nem ellenőrizhető
+- [x] **két tábla, nem egy**: a `gateway_events` append-only (grant, nem
+      alkalmazáslogika), mert a payload teljes értéke az, hogy a szolgáltató
+      szó szerinti üzenete; a mozgó munkaállapot (`attempts`, `last_error`)
+      mellette áll a `gateway_event_processing`-ben. Egy táblán az UPDATE jog
+      pont az a jog lenne, amivel a payload átírható
+- [x] **a feldolgozó VISSZAKÉRDEZ** (GET), és a kapott állapotot használja. A
+      teszt szándékosan ellentmondó payloadot küld: a webhook azt mondja,
+      sikerült, a szolgáltató azt, hogy még vár — és a rendszer az utóbbit írja
+- [x] a kérdés a **saját összegünkkel** megy ki, és az adapter elutasítja a
+      más objektumról vagy más összegről szóló választ (`GatewayContradiction`)
+- [x] **sorrend-függetlenség** a szolgáltatói óra szerint: egy régebbi esemény
+      nem kérdez vissza újra, és nem ír felül újabb állapotot. A második zár a
+      fizetés-állapotgép: rendezett fizetésből nem vezet ki nyíl
+- [x] ismeretlen típus → tárolva, feldolgozatlanul, **riasztás nélkül**; zárt
+      típuslista, nem prefix-illesztés
+- [x] ismeretlen objektum → **kivétel**, nem csendes eldobás: jellemzően verseny
+      (a Stripe hamarabb szól, mint ahogy commitoltunk), tehát a sor vár és
+      újrapróbál, majd holtlevél
+- [x] holtlevél + újrajátszás: `php artisan ventpay:replay-gateway-events` — és
+      az újrajátszás a MOSTANI állapotot kérdezi meg, nem a régi eseményt hiszi
+- [x] **HUMAN-QUEUE #23 lezárva**: a bérlő a PSP-hivatkozásból derül ki, a
+      `gateway_object_owners` táblán át. A tábla szándékosan az RLS határán
+      kívül van, és ezt a `RowLevelSecurityTest` nevesíti és indokolja
+- [x] **HUMAN-QUEUE #24 részben lezárva**: az `unknown` fizetés a
+      visszakérdezéssel feloldódik; az esemény nélküli, periodikus feloldás az
+      M2.4-é
+- [x] két őr pontosítva, nem lazítva: a `KernelGuaranteesTest` szóhatárral
+      keresi az `Event::dispatch`-et (a részsztring a
+      `ProcessGatewayEvent::dispatch`-et is találatnak olvasta), a
+      `RowLevelSecurityTest` pedig nevesített, indokolt kivétellistát kapott
+- [x] `make check` zöld (pint, Larastan 6, titok-szkenner, 1443 teszt)
+- [x] hét ültetett hiba mind elbukott — és a nyolcadik (a sorrend-őr kivétele)
+      **átment**: a teszt segédfüggvénye álló tesztórán `received_at` szerint
+      választott sort, tehát kétszer ugyanazt az eseményt dolgozta fel. A
+      sorrend-teszt eddig nem mért semmit; a szolgáltatói azonosító szerinti
+      keresés után már mér
+
+## Amit ez a packet NEM csinál
+
+- **vita- és `charge.*` események** (HUMAN-QUEUE #28): tárolva, feldolgozatlanul.
+  Az M2.2-ben megírt `openDispute`/`advanceDispute` útnak ezért ma nincs hívója
+- **ellentmondott visszatérítés** feloldása: hivatkozás nélkül maradt sor,
+  amit csak periodikus söprés talál meg — M2.4
+- kimenő webhook-továbbítás a bérlők felé (M5)
 
 ## M2.2 packet állapota — fizetési folyamat, SCA, MIT (2026-09-15)
 
