@@ -167,6 +167,48 @@ ugyanazt a pénzt **más devizában, illetve más időpontban** ismeri el.
       mérni, a lefedettség napra kerekítését csak a helyi hónap peremén, a
       kimaradás utáni állapotot pedig csak egy MÁR befejezett futás mellett
 
+## M2.4 — biztonsági review harmadik kör (2026-09-17): 1 blokkoló, 4 komoly
+
+Ugyanannak a családnak a harmadik tagja: a két könyv ugyanazt a pénzt más
+kulcson (1. kör), más devizában (2. kör), és most más **órán** ismerte el.
+
+- [x] **R3-B1 — a mi oldalunk a saját óránkkal datált, a szolgáltató a
+      sajátjával, az ablak pedig kemény határ.** A `settled_at`, az `opened_at`
+      és a `resolved_at` mind a feldolgozás pillanatát írta. A vita **soha nem
+      szinkron** — kizárólag webhookon jön, sorbaállítással, újrapróbálással és
+      holtlevélből újrajátszással —, tehát a rés nincs korlátozva: egy
+      2026-03-28 23:58Z-kor nyitott, 04-05-én újrajátszott vita márciusban
+      `missing_event`, áprilisban `unknown_transaction`. Egy helyes vitára két
+      nyitott tétel, két hónapban. Mostantól a szolgáltató `created` mezője
+      datál, a mi óránk csak a kimondott fallback
+- [x] R3-K1 — **a könyv a platformé, tehát ablakonként EGYSZER lapozzuk
+      végig.** Futásonként újrakérve 200 bérlő × 2 deviza × 50 oldal húszezer
+      kérés éjszakánként egy 100/s plafon ellen: a job saját magát fojtaná meg,
+      a 429-ből olvashatatlan válasz lenne, az ablak `failed`, a hónap
+      zárhatatlan. Új `ProviderLedger` memoizál; a tulajdonos-keresés
+      kötegelve megy egy lekérdezésben; a lapozás nem spread-del épít (az
+      négyzetes másolás egy forgalmas hónapon)
+- [x] R3-K2 — **az olvashatatlan megjelenítési összeg elutasítva**, nem
+      elszámolásiként olvasva. A 2. kör óta ez a mező dönti el, melyik deviza
+      futásába tartozik egy mozgás: egy „nem tudtam elolvasni" null pontosan
+      azt a két hamis tételt gyártaná, amit a mező megelőzni hivatott. Az
+      adapter mindenhol máshol elutasítja, amit nem tud elolvasni — itt is
+- [x] R3-K3 — a `ReconciliationDiagnostics` szétválasztása önmagában
+      konvenció; szerződéses őr mondja ki, hogy csak konzol-kód olvashatja.
+      A #32 miatt a tartalma tartósan MÁS bérlők régi hivatkozása lesz, és az
+      M5.1 admin végpontja egy kézmozdulatnyira van attól, hogy megjelenítse
+- [x] R3-K4 — a nulla-forgalmú bérlő a K1 memoizálásával megszűnt külön
+      teherként
+- [x] a megfontolandókból: a bukott futás sem íródik lezárt hónapba · a
+      lefedettségi hiba megmondja, **hiányzó vagy bukott** futás-e (a kettő más
+      választ kíván) · explicit `->utc()` a lefedettség-összehasonlításban
+- [x] hat ültetett hiba; kettő csak a második tervezés után bukott el (a
+      memoizálást két futással kell mérni, a hibaüzenet tartalmát pedig
+      állítani), egy pedig **szándékosan túlélte**: a kötegelt
+      tulajdonos-keresés ugyanazt a választ adja kötegelve és anélkül, tehát
+      egy teszt csak a saját sorát állítaná vissza magának — ez kimondva áll
+      ott, nem teszttel álcázva
+
 ## Amit ez a packet NEM csinál
 
 - **a ledger 1100 összevetése ma `null`**, nem nulla. A leképzés az M4.1-é,

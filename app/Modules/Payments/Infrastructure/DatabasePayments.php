@@ -937,6 +937,7 @@ final class DatabasePayments implements Payments
         Money $amount,
         ?string $reason = null,
         ?Carbon $respondBy = null,
+        ?Carbon $openedAt = null,
     ): DisputeRef {
         $payment = $this->find($paymentId);
 
@@ -976,7 +977,7 @@ final class DatabasePayments implements Payments
 
         $this->database->connection()->transaction(function () use (
             $id, $paymentId, $payment, $gatewayReference, $state, $amount, $reason, $respondBy,
-            $exceedsPayment, $alreadyGone, $now, &$claimed
+            $openedAt, $exceedsPayment, $alreadyGone, $now, &$claimed
         ): void {
             try {
                 // Narrow on purpose: the catch describes the dispute insert
@@ -997,13 +998,18 @@ final class DatabasePayments implements Payments
                     'reason' => $reason,
                     'amount_minor' => $amount->amountMinor,
                     'currency' => $amount->currency->code,
-                    'opened_at' => $now,
+                    // The provider's clock. See the contract for why ours is
+                    // only the fallback: a dispute reaches us through a queue,
+                    // and the reconciliation windows on the provider's ledger.
+                    'opened_at' => $openedAt ?? $now,
                     'respond_by' => $respondBy,
                     // A dispute can arrive already decided: webhooks come out of
                     // order, and a `closed` event may be the first we hear of it
                     // (specifikáció 12.5). Recording it as unresolved would leave a
                     // finished dispute looking open for ever.
-                    'resolved_at' => $state->isResolved() ? $now : null,
+                    // A dispute that arrives already decided was decided at the
+                    // provider's moment too; we only learned of it now.
+                    'resolved_at' => $state->isResolved() ? ($openedAt ?? $now) : null,
                     'created_at' => $now,
                     'updated_at' => $now,
                 ]));
@@ -1087,7 +1093,7 @@ final class DatabasePayments implements Payments
         return $this->disputeFrom($this->table('disputes')->where('id', $id)->first());
     }
 
-    public function advanceDispute(string $disputeId, DisputeState $to): DisputeRef
+    public function advanceDispute(string $disputeId, DisputeState $to, ?Carbon $resolvedAt = null): DisputeRef
     {
         $row = $this->table('disputes')->where('id', $disputeId)->first();
 
@@ -1122,7 +1128,7 @@ final class DatabasePayments implements Payments
         $moved = 0;
 
         $this->database->connection()->transaction(function () use (
-            $disputeId, $from, $to, $row, $now, &$moved
+            $disputeId, $from, $to, $row, $resolvedAt, $now, &$moved
         ): void {
             $moved = $this->table('disputes')
                 ->where('id', $disputeId)
@@ -1132,7 +1138,7 @@ final class DatabasePayments implements Payments
                 ->where('state', $from->value)
                 ->update([
                     'state' => $to->value,
-                    'resolved_at' => $to->isResolved() ? $now : null,
+                    'resolved_at' => $to->isResolved() ? ($resolvedAt ?? $now) : null,
                     'updated_at' => $now,
                 ]);
 
@@ -1696,7 +1702,14 @@ final class DatabasePayments implements Payments
                 'state' => $state->value,
                 'failure_code' => $result->failureCode,
                 'gateway_reference' => $result->reference === '' ? null : $result->reference,
-                'settled_at' => $state->isSettled() ? $now : null,
+                // The provider's clock, not ours. The reconciliation compares
+                // a window of its ledger against our rows dated in the same
+                // window, so a payment it timed at 23:58 and we wrote at 00:03
+                // would be a missing event in one month and an unknown
+                // transaction in the next — one correct payment, two open
+                // items, both blocking a close that cannot be undone. Ours is
+                // the fallback, used knowingly when it said nothing.
+                'settled_at' => $state->isSettled() ? ($result->settledAt ?? $now) : null,
                 'updated_at' => $now,
             ]);
 

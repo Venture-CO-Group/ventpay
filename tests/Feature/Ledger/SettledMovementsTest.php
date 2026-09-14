@@ -19,6 +19,8 @@ use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
@@ -238,4 +240,72 @@ it('a MEGNYERT vita visszahozza a pénzt — saját mozgásként, a saját napj�
     expect($reversals)->toHaveCount(1)
         ->and($reversals[0]->gatewayReference)->toBe('dp_1')
         ->and($reversals[0]->amount->amountMinor)->toBe(31_000);
+});
+
+it('a fizetés a SZOLGÁLTATÓ óráján van datálva, nem a miénken', function () {
+    // A rekonciliáció a szolgáltató könyvének egy ablakát veti össze a mi
+    // ugyanabban az ablakban datált sorainkkal. Egy fizetés, amit a
+    // szolgáltató 23:58-ra időzít, mi pedig 00:03-kor írunk le — sorbaállt
+    // webhook, holtlevélből újrajátszás, egy forgalmas perc —, két különböző
+    // ablakba esik: hiányzó esemény az egyikben, ismeretlen tranzakció a
+    // másikban, egyetlen helyes fizetésre.
+    $providerMoment = Carbon::parse('2026-03-31T23:58:00Z');
+
+    Http::fake(['api.stripe.com/v1/payment_intents' => Http::response([
+        'id' => 'pi_kesei',
+        'object' => 'payment_intent',
+        'amount' => 3_100_000,
+        'currency' => 'huf',
+        'status' => 'succeeded',
+        'livemode' => false,
+        'created' => $providerMoment->getTimestamp(),
+    ])]);
+
+    config()->set('ventpay.payments.driver', 'stripe');
+    config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.payments.stripe.secret', 'rk_'.'test_placeholder');
+
+    DB::table('gateway_accounts')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'provider' => 'stripe',
+        'external_account_id' => 'acct_probe',
+        'livemode' => false,
+        'credential_source' => 'env',
+        'display_name' => 'sandbox',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    // A mi óránk egy nappal későbbi.
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:03:00Z'));
+
+    app(Payments::class)->payDocument($this->documentId, $this->method->id);
+
+    expect(DB::table('payments')->value('settled_at'))->toContain('2026-03-31');
+
+    // És ezért a MÁRCIUSI ablakban jelenik meg, ahol a szolgáltató is.
+    $march = $this->movements->between(
+        Carbon::parse('2026-03-01T00:00:00Z'),
+        Carbon::parse('2026-04-01T00:00:00Z'),
+        $this->huf,
+    );
+
+    expect($march)->toHaveCount(1)
+        ->and($march[0]->gatewayReference)->toBe('pi_kesei');
+});
+
+it('a vita a szolgáltató megnyitási idejével kerül be', function () {
+    $payment = app(Payments::class)->payDocument($this->documentId, $this->method->id);
+
+    app(Payments::class)->openDispute(
+        $payment->id,
+        'dp_kesei',
+        DisputeState::NeedsResponse,
+        Money::of(31_000, $this->huf),
+        'fraudulent',
+        openedAt: Carbon::parse('2026-03-28T23:58:00Z'),
+    );
+
+    expect(DB::table('disputes')->value('opened_at'))->toContain('2026-03-28');
 });

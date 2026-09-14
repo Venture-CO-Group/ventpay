@@ -122,6 +122,17 @@ interface Payments
         Money $amount,
         ?string $reason = null,
         ?Carbon $respondBy = null,
+        /**
+         * When the provider opened it, on its clock.
+         *
+         * The reconciliation windows on the provider's ledger, and a dispute
+         * reaches us only through a webhook — queued, retried, sometimes
+         * replayed out of a dead letter days later. Dated by our own clock it
+         * lands in a different window from the movement it describes: a
+         * missing event in one month, an unknown transaction in the next, for
+         * one correct dispute.
+         */
+        ?Carbon $openedAt = null,
     ): DisputeRef;
 
     /**
@@ -131,7 +142,7 @@ interface Payments
      * (specifikáció 12.6): the money is gone, the fee is an expense, and the
      * customer's entitlement is revoked unless somebody overrides it.
      */
-    public function advanceDispute(string $disputeId, DisputeState $to): DisputeRef;
+    public function advanceDispute(string $disputeId, DisputeState $to, ?Carbon $resolvedAt = null): DisputeRef;
 
     /**
      * Asks the provider about one of its objects and writes down the answer.

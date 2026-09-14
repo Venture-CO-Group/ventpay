@@ -92,6 +92,33 @@ final readonly class DatabaseGatewayObjectOwners implements GatewayObjectOwners
         return new GatewayObjectOwner($row->tenant_id, GatewayObjectKind::from($row->object_kind));
     }
 
+    public function findMany(string $provider, array $references): array
+    {
+        if ($references === []) {
+            return [];
+        }
+
+        $owners = [];
+
+        // Chunked: a month of a busy platform is tens of thousands of
+        // references, and PostgreSQL has a bind-parameter ceiling.
+        foreach (array_chunk(array_values(array_unique($references)), 1_000) as $chunk) {
+            foreach (
+                $this->table()
+                    ->where('provider', $provider)
+                    ->whereIn('object_reference', $chunk)
+                    ->get() as $row
+            ) {
+                $owners[(string) $row->object_reference] = new GatewayObjectOwner(
+                    (string) $row->tenant_id,
+                    GatewayObjectKind::from((string) $row->object_kind),
+                );
+            }
+        }
+
+        return $owners;
+    }
+
     private function table(): Builder
     {
         return $this->database->connection()->table('gateway_object_owners');

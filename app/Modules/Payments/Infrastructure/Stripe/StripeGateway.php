@@ -24,7 +24,6 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\UnsupportedAmount;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Platform\Domain\Money\Money;
-use App\Modules\Platform\Domain\Money\UnknownCurrency;
 use App\Modules\Platform\Domain\ReadsPayloadDepth;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
@@ -253,6 +252,7 @@ final class StripeGateway implements PaymentGateway
                 amount: $this->settledAmount($body, $expected),
                 requiresActionUrl: $this->redirectUrl($body),
                 failureCode: $this->lastFailureCode($body),
+                settledAt: $this->providerMoment($body),
             );
         } catch (InvalidArgumentException) {
             // An unmapped status or a body with no id. Null rather than an
@@ -261,6 +261,22 @@ final class StripeGateway implements PaymentGateway
             // stack trace in a queue worker.
             return null;
         }
+    }
+
+    /**
+     * The provider's own moment for an object, from its `created`.
+     *
+     * Read so our rows can be dated by the clock the reconciliation windows
+     * on. Null when it is absent — guessing would be worse than falling back
+     * to ours, because ours is at least honestly ours.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    private function providerMoment(array $body): ?Carbon
+    {
+        $created = $body['created'] ?? null;
+
+        return is_int($created) ? Carbon::createFromTimestampUTC($created) : null;
     }
 
     /**
@@ -502,8 +518,15 @@ final class StripeGateway implements PaymentGateway
      * cross-border payment as a wrong amount. Read off the expanded source,
      * because only the source knows what the customer saw.
      *
-     * Null when the source says nothing, or says the same currency: an absent
-     * answer must not read as "a foreign one".
+     * Null means the source names no presentment — the ordinary case, where
+     * the customer was charged in the settlement currency. It does *not* mean
+     * "we could not read one": since the reconciliation began deciding which
+     * currency's run a movement belongs to from this value, a null that stood
+     * for an unreadable answer would silently file the movement under the
+     * settlement currency, producing exactly the pair of false items — a
+     * missing event in one run, an unknown transaction in the other — that
+     * this field exists to prevent. An answer we cannot read is refused, the
+     * way this adapter refuses every other one.
      *
      * @param  array<string, mixed>  $row
      */
@@ -518,19 +541,21 @@ final class StripeGateway implements PaymentGateway
         $currency = $source['currency'] ?? null;
         $amount = $source['amount'] ?? null;
 
-        if (! is_string($currency) || ! is_int($amount)) {
+        if ($currency === null && $amount === null) {
+            // The source says nothing about a presentment. Not an unreadable
+            // answer — no answer, which is what an ordinary same-currency
+            // charge looks like.
             return null;
         }
 
-        try {
-            return $this->amounts->signedFromStripe($amount, $currency);
-        } catch (UnsupportedAmount|UnknownCurrency) {
-            // A currency this adapter is not defined for, or a figure that
-            // does not convert. Null rather than a guess: the caller reads a
-            // presented amount as "the customer was charged this", and an
-            // invented one would turn a readable difference into a wrong one.
-            return null;
+        if (! is_string($currency) || ! is_int($amount)) {
+            throw new InvalidArgumentException(
+                'A balance transaction names a presentment we cannot read, and reading it as the '
+                .'settlement currency would file the movement under the wrong reconciliation.'
+            );
         }
+
+        return $this->amounts->signedFromStripe($amount, $currency);
     }
 
     /**
@@ -698,6 +723,7 @@ final class StripeGateway implements PaymentGateway
             amount: $this->settledAmount($body, $requested),
             clientSecret: $this->string($body, 'client_secret'),
             requiresActionUrl: $this->redirectUrl($body),
+            settledAt: $this->providerMoment($body),
         );
     }
 

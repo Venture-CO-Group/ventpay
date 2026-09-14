@@ -29,4 +29,18 @@ interface GatewayObjectOwners
      * Reads without a tenant bound — that is the whole point.
      */
     public function find(string $provider, string $reference): ?GatewayObjectOwner;
+
+    /**
+     * The same question for many references at once.
+     *
+     * The reconciliation asks it for every movement on the provider's ledger,
+     * and that ledger is the whole platform's: one query per movement is a
+     * million single-row lookups a night for a deployment of any size. The
+     * answer is keyed by reference; a reference nobody claims is absent rather
+     * than null, so a caller cannot mistake "not asked" for "not claimed".
+     *
+     * @param  list<string>  $references
+     * @return array<string, GatewayObjectOwner>
+     */
+    public function findMany(string $provider, array $references): array;
 }

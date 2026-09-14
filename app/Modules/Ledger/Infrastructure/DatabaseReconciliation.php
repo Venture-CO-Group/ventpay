@@ -13,7 +13,6 @@ use App\Modules\Ledger\Domain\Reconciliation\ReconciliationItemType;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationOutcome;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationResult;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
-use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Payments\Domain\Gateway\BalanceTransaction;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionType;
@@ -49,13 +48,10 @@ use Throwable;
  */
 final readonly class DatabaseReconciliation implements Reconciliation
 {
-    /** A page count no honest month reaches, and a runaway loop does. */
-    private const MAX_PAGES = 1_000;
-
     public function __construct(
         private DatabaseManager $database,
         private TenantContext $tenants,
-        private PaymentGateway $gateway,
+        private ProviderLedger $providerLedger,
         private SettledMovements $movements,
         private Ledger $ledger,
         private AuditLog $audit,
@@ -81,7 +77,7 @@ final readonly class DatabaseReconciliation implements Reconciliation
         $this->assertWindowOpen($from, $until);
 
         try {
-            $transactions = $this->fetchAll($from, $until, $currency);
+            $transactions = $this->providerLedger->between($from, $until);
         } catch (Throwable $e) {
             // A failed run leaves a row saying so. Without one there is no
             // difference between a window nobody reconciled and a window that
@@ -143,6 +139,20 @@ final readonly class DatabaseReconciliation implements Reconciliation
         $unattributed = [];
         $tenantId = $this->tenants->id();
 
+        // One query for the whole ledger, not one per movement. The list is
+        // the platform's, so asking row by row is a single-row lookup for
+        // every movement of every tenant, every night.
+        //
+        // Not covered by a test, and deliberately: batched and unbatched give
+        // the same answers, so a test could only assert the query count back
+        // to this line rather than anything the reconciliation does.
+        $owners = $this->owners->findMany($provider, array_values(array_filter(array_map(
+            fn (BalanceTransaction $transaction): ?string => $transaction->type->expectsOurRecord()
+                ? $transaction->sourceReference
+                : null,
+            $transactions,
+        ))));
+
         foreach ($transactions as $transaction) {
             if (! $transaction->type->expectsOurRecord()) {
                 // A payout moves money from the provider's balance to our
@@ -159,7 +169,7 @@ final readonly class DatabaseReconciliation implements Reconciliation
                 continue;
             }
 
-            $owner = $this->owners->find($provider, $reference);
+            $owner = $owners[$reference] ?? null;
 
             if ($owner === null) {
                 $unattributed[] = $reference;
@@ -314,8 +324,11 @@ final readonly class DatabaseReconciliation implements Reconciliation
         $reached = $start->copy();
 
         foreach ($covered as $run) {
-            $runStart = Carbon::parse((string) $run->period_start);
-            $runEnd = Carbon::parse((string) $run->period_end);
+            // Explicit, though the comparison is on instants either way: the
+            // two bugs this check has already had both lived in an offset
+            // that travelled where nobody looked for it.
+            $runStart = Carbon::parse((string) $run->period_start)->utc();
+            $runEnd = Carbon::parse((string) $run->period_end)->utc();
 
             if ($runStart > $reached) {
                 // A hole. Ordered by start, so nothing later can fill it.
@@ -332,44 +345,21 @@ final readonly class DatabaseReconciliation implements Reconciliation
         }
 
         if ($reached < $end) {
-            throw MonthNotReconciled::uncovered($year, $month, $reached);
+            // Which kind of hole it is, because the answer decides what the
+            // operator does: a failed run is re-run, a missing one waited for.
+            $failed = $this->runs()
+                ->where('state', 'failed')
+                ->where('period_start', '<=', $reached)
+                ->where('period_end', '>', $reached)
+                ->value('failure_reason');
+
+            throw MonthNotReconciled::uncovered(
+                $year,
+                $month,
+                $reached,
+                $failed === null ? null : (string) $failed,
+            );
         }
-    }
-
-    /**
-     * The provider's whole ledger for the window, every currency.
-     *
-     * Not filtered at the provider, deliberately. Its `currency` filter is on
-     * the *settlement* currency, and the movements this run is looking for are
-     * the ones the customer was charged in — a EUR payment settled into a HUF
-     * balance is invisible to `currency=eur` and lands in the HUF list, where
-     * no record of ours matches it. Filtering here instead, on the
-     * presentment, is what puts each movement in exactly one run.
-     *
-     * @return list<BalanceTransaction>
-     */
-    private function fetchAll(Carbon $from, Carbon $until, Currency $currency): array
-    {
-        $transactions = [];
-        $cursor = null;
-        $pages = 0;
-
-        do {
-            $page = $this->gateway->balanceTransactions($from, $until, null, $cursor);
-            $transactions = [...$transactions, ...$page->transactions];
-            $cursor = $page->nextCursor;
-
-            if (++$pages > self::MAX_PAGES) {
-                // A provider that never stops paging would otherwise hold this
-                // process for ever, and a reconciliation that never finishes
-                // is a month that never closes.
-                throw new \RuntimeException(
-                    'The provider returned more balance transaction pages than any real window has.'
-                );
-            }
-        } while ($cursor !== null);
-
-        return $transactions;
     }
 
     /**
@@ -557,6 +547,11 @@ final readonly class DatabaseReconciliation implements Reconciliation
         $this->database->connection()->transaction(function () use (
             $provider, $from, $until, $currency, $reason, $now
         ): void {
+            // A closed month's rows are final, and that includes the ones that
+            // say a run failed. Written afterwards, a closed month would carry
+            // a record of work done after it closed.
+            $this->assertWindowOpen($from, $until);
+
             $existing = $this->runs()
                 ->where('provider', $provider)
                 ->where('period_start', $from)

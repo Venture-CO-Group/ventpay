@@ -1056,3 +1056,42 @@ it('a fizetés nélküli bérlő hónapja is zárható', function () {
 
     expect(reconciler()->isClosed(2026, 3))->toBeTrue();
 });
+
+it('a szolgáltató könyvét ablakonként EGYSZER lapozza végig, nem devizánként', function () {
+    // A könyv a platformé, tehát minden bérlő és minden deviza ugyanazt a
+    // listát kapná. Futásonként újrakérve 200 bérlő × 2 deviza × 50 oldal
+    // húszezer kérés éjszakánként, egy 100/s olvasási plafon ellen — a job
+    // saját magát fojtja meg, a 429 olvashatatlan válasz lesz, az ablak
+    // `failed`, és a hónap nem zárható, amíg valaki kézzel újra nem futtatja.
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
+    ]);
+    our_movements([['reference' => 'pi_1', 'type' => BalanceTransactionType::Charge, 'minor' => 31_000]]);
+
+    $reconciler = reconciler();
+    $reconciler->run($this->from, $this->until, $this->huf);
+
+    $afterFirst = count(Http::recorded());
+
+    // Ugyanaz az ablak, másik deviza — ugyanaz a lista.
+    $reconciler->run($this->from, $this->until, new Currency('EUR', 2));
+
+    expect(count(Http::recorded()))->toBe($afterFirst);
+});
+
+it('a lefedettségi hiba megmondja, hiányzó vagy BUKOTT futás-e', function () {
+    // A kettő más választ kíván az üzemeltetőtől: a bukottat újra kell
+    // futtatni, a hiányzót megvárni.
+    fake_provider_ledger([]);
+    our_movements([]);
+    provider_unreachable();
+
+    expect(fn () => reconciler()->run($this->from, $this->until, $this->huf))->toThrow(GatewayCallFailed::class);
+
+    try {
+        reconciler()->close(2026, 3, 'sso-anna');
+        expect(false)->toBeTrue('a zárásnak el kellett volna buknia');
+    } catch (MonthNotReconciled $e) {
+        expect($e->getMessage())->toContain('a run failed there');
+    }
+});

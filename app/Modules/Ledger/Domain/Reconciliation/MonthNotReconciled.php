@@ -17,15 +17,18 @@ use RuntimeException;
  */
 final class MonthNotReconciled extends RuntimeException
 {
-    public static function uncovered(int $year, int $month, Carbon $from): self
+    public static function uncovered(int $year, int $month, Carbon $from, ?string $failure = null): self
     {
         return new self(
             sprintf(
-                '%04d-%02d is not covered by completed reconciliation runs from %s onwards. Zero open '
+                '%04d-%02d is not covered by completed reconciliation runs from %s onwards%s. Zero open '
                 .'items is not the same statement as "the books agree" — a provider outage produces both.',
                 $year,
                 $month,
                 $from->toIso8601String(),
+                // Which kind of hole decides what to do about it: a run that
+                // failed is re-run now, one that never happened is waited for.
+                $failure === null ? ' (no run covers it)' : ' (a run failed there: '.$failure.')',
             )
         );
     }

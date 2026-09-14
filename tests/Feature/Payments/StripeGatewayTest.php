@@ -1119,3 +1119,38 @@ it('ha nem tudunk kérdezni, a könyv nem üres listaként jön vissza', functio
     expect(fn () => $this->gateway->balanceTransactions(now()->subDay(), now(), 'HUF'))
         ->toThrow(GatewayCallFailed::class);
 });
+
+it('az olvashatatlan megjelenítési összeget elutasítja, nem elszámolásinak olvassa', function () {
+    // Amióta a rekonciliáció ebből dönti el, MELYIK deviza futásába tartozik
+    // egy mozgás, egy „nem tudtam elolvasni" null azt állítaná, hogy a vevőt
+    // az elszámolási devizában terhelték — és pontosan azt a két hamis tételt
+    // gyártaná, amit a mező megelőzni hivatott.
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response(balance_page(
+        ['id' => 'ch_1', 'object' => 'charge', 'payment_intent' => 'pi_1', 'currency' => 'eur', 'amount' => 'sok']
+    ))]);
+
+    expect(fn () => $this->gateway->balanceTransactions(now()->subDay(), now(), 'HUF'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a megjelenítési összeg hiánya viszont nem hiba — az a hétköznapi eset', function () {
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response(balance_page(
+        ['id' => 'ch_1', 'object' => 'charge', 'payment_intent' => 'pi_1']
+    ))]);
+
+    expect($this->gateway->balanceTransactions(now()->subDay(), now(), 'HUF')->transactions[0]->presented)
+        ->toBeNull();
+});
+
+it('a fizetési szándék válasza viszi a szolgáltató időbélyegét', function () {
+    Http::fake(['api.stripe.com/v1/payment_intents' => Http::response(stripe_fixture('payment_intent_succeeded'))]);
+
+    $result = $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_probe',
+        idempotencyKey: 'op-1',
+        paymentMethodToken: 'pm_probe',
+    ));
+
+    expect($result->settledAt?->getTimestamp())->toBe(1_772_409_600);
+});
