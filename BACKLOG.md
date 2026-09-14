@@ -38,7 +38,7 @@
 
 | # | Packet | Ág | Állapot |
 |---|---|---|---|
-| M3.1 | MNB FX | `feat/m3-fx` | ⬜ |
+| M3.1 | MNB FX | `feat/m3-fx` | 🟡 review-ra vár |
 | M3.2 | Adómeghatározás | `feat/m3-tax` | ⬜ |
 | M3.3 | Számlázz.hu invoicer | `feat/m3-invoicing` | ⬜ |
 

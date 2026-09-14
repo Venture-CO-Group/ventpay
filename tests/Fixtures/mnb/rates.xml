@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body>
+    <GetExchangeRatesResponse xmlns="http://www.mnb.hu/webservices/">
+      <GetExchangeRatesResult>&lt;MNBExchangeRates&gt;&lt;Day date="2026-03-16"&gt;&lt;Rate unit="1" curr="EUR"&gt;402,37&lt;/Rate&gt;&lt;Rate unit="100" curr="JPY"&gt;249,50&lt;/Rate&gt;&lt;/Day&gt;&lt;/MNBExchangeRates&gt;</GetExchangeRatesResult>
+    </GetExchangeRatesResponse>
+  </soap:Body>
+</soap:Envelope>

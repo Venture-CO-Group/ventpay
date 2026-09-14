@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
-**Aktuális fázis:** M0 és M1 **kész** → M2 lezárás alatt (Track B)
-**Aktuális packet:** M2.4 — Rekonciliáció (`feat/m2-reconciliation`)
+**Aktuális fázis:** M0, M1, M2 **kész** (`m2` tag) → M3 indul (Track C)
+**Aktuális packet:** M3.1 — MNB FX (`feat/m3-fx`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -12,11 +12,58 @@
 |---|---|---|
 | M0 — Alap | ✅ kész | `m0` |
 | M1 — Katalógus + előfizetés (Track A) | ✅ kész | `m1` |
-| M2 — Stripe (Track B) | 🟡 folyamatban | — |
-| M3 — Adó + FX + Számlázz.hu (Track C) | ⬜ indítható | — |
+| M2 — Stripe (Track B) | ✅ kész | `m2` |
+| M3 — Adó + FX + Számlázz.hu (Track C) | 🟡 folyamatban | — |
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M3.1 packet állapota — MNB FX (2026-09-18)
+
+Ág: `feat/m3-fx`. Spec 7.
+
+- [x] `fx_rates` — nem bérlőre szűrt, mint a `currencies`: egy árfolyam egy nap
+      ténye, mindenkinek ugyanaz, és egy bérlőnkénti másolat egy második hely
+      lenne, ahol elromolhat. `select, insert`, semmi más: egy jegyzés
+      helyesbítése új sor egy új lekérésből, nem a régi átírása
+- [x] **az árfolyam SZÖVEGKÉNT tárolódik**, és ez szándékos. A `NUMERIC` lett
+      volna a kézenfekvő, és az lett volna a rossz: a tizennégy tiltás
+      `DECIMAL`-t és `FLOAT`-ot tilt a migrációban, és egy szerződéses teszt
+      kivétel nélkül betartatja — abban a pillanatban, amikor ennek kivétel
+      kell, megszűnik szabály lenni, és a következő kivétel egy pénzoszlopon
+      lesz. Az árfolyam nem pénz, de a DB soha nem is számol vele: az
+      alkalmazás sztringként olvassa és bcmath-tal szoroz
+- [x] **az egységszorzó OLVASVA, nem feltételezve.** A jen forint per SZÁZ
+      jenben van jegyezve; egyet feltételezve a számla százszoros, és a kódban
+      ez semminek látszik. Az adapter a hiányzó egységre nem esik vissza egyre,
+      hanem elutasítja a jegyzést
+- [x] **a tizedesVESSZŐ.** A közzétett alak `402,37`; `(float) '402,37'` a
+      PHP-ban 402.0 — a tört csendben elveszik, minden jegyzésen, olyan
+      irányban, amit senki nem vesz észre. Az érték sztringként megy a
+      forrástól az adatbázisig
+- [x] **egy összeg életében egy kerekítés.** Két deviza közti konverzió EGY
+      kifejezésben számol, nem forinton át kétszer: 79 € → 85,41 $, nem 85,40.
+      A két árfolyam skálája a szorzón és az osztón át kiegyenlítődik, nem
+      úgy, hogy előbb kerekítjük valamelyiket
+- [x] **árfolyamot nem becsülünk.** Nincs interpoláció, nincs jövőbeli jegyzés
+      a mai teljesítésre, és a küszöbön túl nincs „elég közeli": a válasz
+      elutasítás, mert egy kitalált árfolyamon kiállított bizonylat olyan
+      forintösszeget állít az adóhatóság felé, amit senki nem publikált
+- [x] a hétvége nem hiány: az előző munkanap jegyzése érvényes, `stale`
+      jelöléssel, és a válasz a JEGYZÉS napját adja vissza, nem a kérdését
+- [x] a stale konverzió riadót ad — devizapáronként és naponként egyszer, mert
+      konverziónként egy riadó az a mennyiség, aminél a riadót nem olvassák
+- [x] a napi betöltés idempotens a tábla saját kulcsán, a parancs újrapróbál,
+      és a végén nem tesz úgy, mintha sikerült volna. A könyvelési devizára nem
+      tárol jegyzést: egy 1.0-s HUF sor azt tenné igazzá, hogy „van
+      árfolyamunk" egy olyan konverzióra, ami sosem néz árfolyamot
+- [x] nyolc ültetett hiba, mind elbukott
+
+## Amit az M3.1 NEM csinál
+
+- a `fx_fallback_enabled` katalógus-konverzió (spec 7.4) — a rögzített
+  per-deviza ár az elsődleges, és a származtatott ár tárolása a Catalog dolga
+- a fiskális forintosítás bekötése a bizonylatba — az M3.3-é, a Tax után
 
 ## M2.4 packet állapota — rekonciliáció (2026-09-17)
 

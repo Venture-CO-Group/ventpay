@@ -25,6 +25,18 @@ Schedule::call(fn () => app(RelayOutbox::class)->handle())
     // because each event is claimed with a conditional update before dispatch.
     ->withoutOverlapping(5);
 
+// Specifikáció 7.3: the day's exchange rates, once a day.
+//
+// Late morning, in the tenant's zone: the central bank publishes in the
+// morning, and asking before it has is a failed run with a healthy service on
+// the other end. Before the reconciliation of the previous day has any use for
+// them, and long before a document needs one.
+Schedule::command('ventpay:load-fx-rates')
+    ->dailyAt('11:15')
+    ->timezone('Europe/Budapest')
+    ->name('ventpay:load-fx-rates')
+    ->withoutOverlapping(30);
+
 // Specifikáció 14.5: the provider's books against ours, every day for the day
 // before. After the prune, so a run never competes with it for locks, and
 // early enough that a difference reaches somebody during working hours.

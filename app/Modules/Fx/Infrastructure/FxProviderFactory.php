@@ -22,7 +22,9 @@ final class FxProviderFactory
 
         return match ($driver) {
             'null' => $this->container->make(NullFxProvider::class),
-            // The MNB adapter arrives in M3, together with the staleness rule.
+            'mnb' => $this->container->make(MnbRateProvider::class),
+            // The error says which of the two is missing: a switch that is off
+            // and an adapter that does not exist are different problems.
             default => throw new RuntimeException("No FX provider named '{$driver}' exists yet."),
         };
     }
