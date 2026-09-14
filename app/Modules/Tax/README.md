@@ -35,6 +35,9 @@ Http → Application → Domain ← Infrastructure
 
 - e-mailt küld (ventMail) · fájlt tárol (ventVault) · identitást kezel (ventSSO)
 - floattal számol pénzt · adókulcsot éget kódba · nyers IP-t tárol
+- idempotencia-kulcs nélkül ír állapotot — egy bizonylatra egy döntés áll, és ezt
+  a `tax_determinations_one_per_document` részleges unique index tartja be, nem
+  a hívó fegyelme
 
 ## Amit ez a modul NEM csinál
 

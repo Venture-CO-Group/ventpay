@@ -150,6 +150,12 @@ return new class extends Migration
             // into the field an invoice quotes, and made the column's length a
             // function of how the next reason happens to be phrased.
             $table->string('review_reason', 40)->nullable();
+            // What established the place of supply. Recorded rather than
+            // inferred: the recorder used to work it out from what was present,
+            // and could not recognise the one ground that leaves no other trace
+            // — an unverified domestic VAT number — so it refused decisions the
+            // engine legitimately takes.
+            $table->string('grounds', 30)->nullable();
             $table->timestampTz('decided_at');
             $table->timestampsTz();
 
@@ -209,15 +215,33 @@ return new class extends Migration
              check (treatment <> \'manual_review\' or (place_of_supply is null and tax_rate_id is null))'
         );
         DB::statement(
+            'alter table tax_determinations add constraint tax_determinations_grounds_allowed
+             check (grounds is null or grounds in
+                 (\'evidence\', \'verified_vat_number\', \'domestic_vat_number\'))'
+        );
+        // A decision naming a place of supply says what established it.
+        DB::statement(
+            'alter table tax_determinations add constraint tax_determinations_grounds_present
+             check (place_of_supply is null or treatment = \'manual_review\' or grounds is not null)'
+        );
+        DB::statement(
             'alter table tax_determinations add constraint tax_determinations_reason_allowed
              check (review_reason is null or review_reason in
                  (\'contradicting_evidence\', \'insufficient_evidence\', \'verification_unavailable\', \'no_rule\'))'
         );
-        // A review has a reason and a decision has none. Both directions: a
-        // decided row carrying one would read as half-refused.
+        // A review always has a reason. A decision normally has none — with one
+        // exception, and it is not a loophole: a decision taken while the
+        // verification service was unreachable is an ordinary decision that
+        // somebody may have to revisit, and HUMAN-QUEUE #44 turns on being able
+        // to find those afterwards. Without the mark the row is
+        // indistinguishable from a decision taken on a complete answer.
         DB::statement(
             'alter table tax_determinations add constraint tax_determinations_reason_matches_treatment
-             check ((treatment = \'manual_review\') = (review_reason is not null))'
+             check (
+                 (treatment = \'manual_review\' and review_reason is not null)
+                 or (treatment <> \'manual_review\'
+                     and (review_reason is null or review_reason = \'verification_unavailable\'))
+             )'
         );
 
         Schema::create('tax_evidences', function (Blueprint $table): void {

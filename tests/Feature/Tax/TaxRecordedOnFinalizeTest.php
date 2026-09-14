@@ -7,8 +7,10 @@ use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
+use App\Modules\Tax\Domain\DecisionGrounds;
 use App\Modules\Tax\Domain\Evidence;
 use App\Modules\Tax\Domain\EvidenceKind;
+use App\Modules\Tax\Domain\ReviewReason;
 use App\Modules\Tax\Domain\TaxDecision;
 use App\Modules\Tax\Domain\TaxTreatment;
 use Illuminate\Database\QueryException;
@@ -61,6 +63,8 @@ function recorded_decision(TaxTreatment $treatment, ?string $rateId, int $bps): 
             new Evidence(EvidenceKind::BillingAddress, 'AT'),
             new Evidence(EvidenceKind::IpCountry, 'AT'),
         ],
+        grounds: $treatment === TaxTreatment::ManualReview ? null : DecisionGrounds::Evidence,
+        reviewReason: $treatment === TaxTreatment::ManualReview ? ReviewReason::ContradictingEvidence : null,
     );
 }
 
@@ -197,6 +201,9 @@ it('teljesítési helyet állító döntés bizonyíték NÉLKÜL nem rögzíthe
         rateBps: 2_000,
         taxAmount: Money::of(2_000, new Currency('EUR', 2)),
         evidence: [],
+        // Bizonyítékra hivatkozik, de nincs bizonyíték. A `grounds` épp azt
+        // teszi ellenőrizhetővé, amit a rögzítő korábban találgatott.
+        grounds: DecisionGrounds::Evidence,
     );
 
     expect(fn () => $this->determinations->record((string) Str::uuid(), $decision))
@@ -217,6 +224,7 @@ it('a NULLA kulcsú tétel hivatkozhat kulcssorra — a kényszer nem zárja ki'
         rateBps: 0,
         taxAmount: Money::of(0, new Currency('EUR', 2)),
         evidence: [new Evidence(EvidenceKind::BillingAddress, 'AT')],
+        grounds: DecisionGrounds::Evidence,
     ));
 
     expect(DB::table('tax_determinations')->where('id', $id)->value('tax_rate_id'))->toBe($zeroRate);

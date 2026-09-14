@@ -63,7 +63,12 @@ final readonly class CountryCode
         /** @var array<string, string> $vatPrefixes */
         $vatPrefixes = Config::get('ventpay.tax.vat_prefix_countries', []);
 
-        if (array_key_exists($code, $vatPrefixes)) {
+        // Only for keys that are NOT themselves countries. Monaco is the case
+        // that will come: MC maps to FR for VAT purposes and is a real ISO
+        // code, so a blanket rejection would make every Monegasque customer
+        // throw at this boundary — with a message telling them to use FR, which
+        // would move the place of supply as well.
+        if (array_key_exists($code, $vatPrefixes) && ! in_array($code, self::ASSIGNED, true)) {
             // Named separately from "not a country", because the caller's
             // mistake is a specific and recoverable one: they have a VAT
             // prefix where they think they have a country, and the message
@@ -81,16 +86,5 @@ final readonly class CountryCode
         }
 
         return new self($code);
-    }
-
-    public static function isValid(string $input): bool
-    {
-        try {
-            self::parse($input);
-
-            return true;
-        } catch (InvalidArgumentException) {
-            return false;
-        }
     }
 }

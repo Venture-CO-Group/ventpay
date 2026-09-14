@@ -6,9 +6,11 @@ namespace App\Modules\Tax\Infrastructure;
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
+use App\Modules\Tax\Domain\DecisionGrounds;
 use App\Modules\Tax\Domain\Evidence;
 use App\Modules\Tax\Domain\TaxDecision;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use LogicException;
@@ -27,6 +29,33 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
         private DatabaseManager $database,
         private TenantContext $tenants,
     ) {}
+
+    /**
+     * Whether what the decision says established it is actually there.
+     *
+     * Asks the decision which ground it stood on rather than guessing. Guessing
+     * was the bug: it could only look for evidence rows or a verification, and
+     * an unverified domestic VAT number leaves neither — so the engine's
+     * ordinary domestic output was refused here.
+     */
+    private function groundsHold(TaxDecision $decision): bool
+    {
+        if ($decision->placeOfSupply === null || ! $decision->treatment->isDecided()) {
+            return true;
+        }
+
+        return match ($decision->grounds) {
+            // Evidence is the caller's own rows, and there are none — that is
+            // what brought us here.
+            DecisionGrounds::Evidence, null => false,
+            DecisionGrounds::VerifiedVatNumber => $this->verificationSupports($decision),
+            // The home country, checked against the same configuration the
+            // engine read. A decision claiming this ground for anywhere else
+            // is claiming a shortcut that does not exist.
+            DecisionGrounds::DomesticVatNumber => $decision->placeOfSupply
+                === (string) Config::get('ventpay.tax.home_country'),
+        };
+    }
 
     /**
      * Whether the cited verification actually supports this decision.
@@ -68,39 +97,20 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
                 'vies_check_id' => $decision->viesCheckId,
                 'reference' => $decision->treatment->reference(),
                 'review_reason' => $decision->reviewReason?->value,
+                'grounds' => $decision->grounds?->value,
                 'decided_at' => $now,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
 
-            if ($decision->evidence === []) {
-                if ($decision->treatment->isDecided()
-                    && $decision->placeOfSupply !== null
-                    // A confirmed VAT number is grounds on its own — that is
-                    // the engine's own rule, and without this the engine's
-                    // ordinary reverse-charge output would throw here.
-                    //
-                    // Confirmed, and for this country. The foreign key only
-                    // says the row exists and belongs to this tenant; it says
-                    // nothing about what the row CONTAINS, and a citation of a
-                    // German check that came back invalid would otherwise pass
-                    // as grounds for a zero-rated Austrian supply. The guard
-                    // exists because "the engine would not do that" is not a
-                    // property of the table — and it was making exactly that
-                    // assumption one level down.
-                    && ! $this->verificationSupports($decision)) {
-                    // A decision that names a place of supply with nothing
-                    // behind it is the row an audit reads as the answer. The
-                    // engine will not produce one — it refuses first — and this
-                    // is the guard for the caller that builds a decision by
-                    // hand, because "the engine would not do that" is not a
-                    // property of the table.
-                    throw new LogicException(
-                        'A tax determination naming a place of supply must carry the evidence for it. '
-                        .'Recording the conclusion without its grounds is worse than recording nothing.'
-                    );
-                }
+            if ($decision->evidence === [] && ! $this->groundsHold($decision)) {
+                throw new LogicException(
+                    'A tax determination naming a place of supply must carry the grounds it stood on. '
+                    .'Recording the conclusion without them is worse than recording nothing.'
+                );
+            }
 
+            if ($decision->evidence === []) {
                 return;
             }
 

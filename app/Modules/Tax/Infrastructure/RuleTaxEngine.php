@@ -9,6 +9,7 @@ use App\Modules\Platform\Domain\Money\Rounding;
 use App\Modules\Tax\Domain\Contracts\TaxEngine;
 use App\Modules\Tax\Domain\Contracts\TaxRates;
 use App\Modules\Tax\Domain\Contracts\Vies;
+use App\Modules\Tax\Domain\DecisionGrounds;
 use App\Modules\Tax\Domain\Evidence;
 use App\Modules\Tax\Domain\ReviewReason;
 use App\Modules\Tax\Domain\TaxContext;
@@ -102,13 +103,14 @@ final readonly class RuleTaxEngine implements TaxEngine
             return $this->unavailableTreatment($context);
         }
 
+        $grounds = $this->grounds($context, $check);
         $treatment = $this->walk($context, $check);
 
         return match ($treatment) {
-            TaxTreatment::ReverseCharge => $this->zeroRated($context, $treatment, $context->customerCountry, $check),
-            TaxTreatment::OutsideScope => $this->zeroRated($context, $treatment, null, $check),
-            TaxTreatment::Domestic => $this->charged($context, $treatment, $this->homeCountry(), $check),
-            TaxTreatment::Oss => $this->charged($context, $treatment, $context->customerCountry, $check),
+            TaxTreatment::ReverseCharge => $this->zeroRated($context, $treatment, $context->customerCountry, $check, $grounds),
+            TaxTreatment::OutsideScope => $this->zeroRated($context, $treatment, null, $check, null),
+            TaxTreatment::Domestic => $this->charged($context, $treatment, $this->homeCountry(), $check, $grounds),
+            TaxTreatment::Oss => $this->charged($context, $treatment, $context->customerCountry, $check, $grounds),
             TaxTreatment::ManualReview => $this->undecided($context, ReviewReason::NoRule),
         };
     }
@@ -269,6 +271,20 @@ final readonly class RuleTaxEngine implements TaxEngine
     }
 
     /**
+     * What established the country, said rather than left to be inferred.
+     */
+    private function grounds(TaxContext $context, ViesOutcome|string|null $check): DecisionGrounds
+    {
+        if (! $this->establishedByVatNumber($context, $check)) {
+            return DecisionGrounds::Evidence;
+        }
+
+        return $this->confirmedFor($context, $check)
+            ? DecisionGrounds::VerifiedVatNumber
+            : DecisionGrounds::DomesticVatNumber;
+    }
+
+    /**
      * Whether the verification service confirmed this number FOR THIS COUNTRY.
      *
      * The country half is not a detail: it is what makes the fact mean what the
@@ -358,7 +374,20 @@ final readonly class RuleTaxEngine implements TaxEngine
         // The only other sensible setting is "treat as a consumer", which is
         // the OSS branch — reached through the same path as a number that came
         // back invalid, so the two cannot drift apart.
-        return $this->charged($context, TaxTreatment::Oss, $context->customerCountry, null);
+        //
+        // Marked, though. Without it the recorded row is indistinguishable from
+        // an ordinary OSS decision, and HUMAN-QUEUE #44 turns on exactly that
+        // distinction: if the owner ever flips this switch, the invoices issued
+        // during an outage are the ones that may need correcting afterwards,
+        // and nobody could tell afterwards which those were.
+        return $this->charged(
+            $context,
+            TaxTreatment::Oss,
+            $context->customerCountry,
+            null,
+            DecisionGrounds::Evidence,
+            ReviewReason::VerificationUnavailable,
+        );
     }
 
     private function charged(
@@ -366,6 +395,8 @@ final readonly class RuleTaxEngine implements TaxEngine
         TaxTreatment $treatment,
         string $country,
         ViesOutcome|string|null $check,
+        DecisionGrounds $grounds,
+        ?ReviewReason $note = null,
     ): TaxDecision {
         $rate = $this->rates->inForce($country, $context->rateKind, $context->suppliedOn);
 
@@ -385,6 +416,8 @@ final readonly class RuleTaxEngine implements TaxEngine
             ),
             evidence: $context->evidence,
             viesCheckId: $check instanceof ViesOutcome ? $check->checkId : null,
+            reviewReason: $note,
+            grounds: $grounds,
         );
     }
 
@@ -393,6 +426,7 @@ final readonly class RuleTaxEngine implements TaxEngine
         TaxTreatment $treatment,
         ?string $country,
         ViesOutcome|string|null $check,
+        ?DecisionGrounds $grounds,
     ): TaxDecision {
         return new TaxDecision(
             treatment: $treatment,
@@ -404,6 +438,7 @@ final readonly class RuleTaxEngine implements TaxEngine
             taxAmount: Money::of(0, $context->amount->currency),
             evidence: $context->evidence,
             viesCheckId: $check instanceof ViesOutcome ? $check->checkId : null,
+            grounds: $grounds,
         );
     }
 

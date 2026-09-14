@@ -21,31 +21,39 @@ uses(RefreshesSchema::class);
  * csendes adókiesés.
  */
 it('a honos ország kulcsa nem alacsonyabb egyetlen betöltött kulcsnál sem', function () {
+    // MINDEN kulcsnemre és MINDEN érvényességi ablakra, nem csak a ma nyitott
+    // standardra: egy visszamenőleges teljesítésre lezárt ablakok döntenek, és
+    // a rövidítés azokra ugyanúgy áll.
+    //
+    // A tábla ma szándékosan üres (#45), tehát az állítás üresen igaz. A teszt
+    // akkor is itt van, hogy a betöltés napján megszólaljon — és a
+    // `LoadsTaxRates` trait `tearDown`-ja garantálja, hogy amit itt lát, az
+    // tényleg a betöltés és nem az előző tesztfájl maradéka.
     $home = (string) config('ventpay.tax.home_country');
+    $rates = DB::connection('pgsql_owner')->table('tax_rates')->get();
 
-    /** @var object{rate_bps: int}|null $homeRate */
-    $homeRate = DB::connection('pgsql_owner')->table('tax_rates')
-        ->where('country', $home)
-        ->where('kind', 'standard')
-        ->whereNull('valid_to')
-        ->first();
+    $violations = [];
 
-    if ($homeRate === null) {
-        // A tábla szándékosan üres, amíg a kulcsokat ember be nem tölti (#45).
-        // Üresen az állítás triviálisan igaz — de a teszt akkor is itt van,
-        // hogy a betöltés napján megszólaljon.
-        expect(DB::connection('pgsql_owner')->table('tax_rates')->count())->toBe(0);
+    foreach ($rates->groupBy('kind') as $kind => $ofKind) {
+        $homeBest = $ofKind->where('country', $home)->max('rate_bps');
 
-        return;
+        if ($homeBest === null) {
+            continue;
+        }
+
+        foreach ($ofKind->where('rate_bps', '>', $homeBest) as $higher) {
+            $violations[] = "{$higher->country} {$kind} {$higher->rate_bps} > {$home} {$homeBest}";
+        }
     }
 
-    $higher = DB::connection('pgsql_owner')->table('tax_rates')
-        ->where('kind', 'standard')
-        ->whereNull('valid_to')
-        ->where('rate_bps', '>', $homeRate->rate_bps)
-        ->pluck('country')
-        ->all();
+    expect($violations)->toBe([], implode('; ', $violations)
+        .' — a belföldi rövidítés „a biztos irány" érve megdőlt: egy kitalált belföldi '
+        .'adószám ettől kezdve KEVESEBB adót eredményez, nem többet.');
+});
 
-    expect($higher)->toBe([], implode(', ', $higher)
-        .' kulcsa magasabb a honos országénál — a belföldi rövidítés „a biztos irány" érve megdőlt.');
+it('a kulcstábla üres, és ez szándékos', function () {
+    // A #45 emberi kapu: a kulcsok betöltése ember dolga, forrásmegjelöléssel.
+    // Ha ez a teszt egyszer megbukik, az azt jelenti, hogy valaki kulcsokat
+    // tett a repóba — és akkor a fenti teszt lesz az, ami számít.
+    expect(DB::connection('pgsql_owner')->table('tax_rates')->count())->toBe(0);
 });

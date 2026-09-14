@@ -632,3 +632,29 @@ it('ugyanaz a bizonyítékfajta kétszer NEM két bizonyíték', function () {
 
     expect($decision->treatment)->toBe(TaxTreatment::ManualReview);
 });
+
+it('a KIMARADÁS alatt hozott OSS-döntés megkülönböztethető marad', function () {
+    // A #44 épp arra hivatkozva nevezi üzleti döntésnek a kapcsolót, hogy a
+    // kimaradás alatt kiállított bizonylatokat utólag HELYESBÍTENI kell. Jelölés
+    // nélkül a sor semmiben nem különbözik egy olyan OSS-döntéstől, ami teljes
+    // válaszon alapult — és utólag nem eldönthető, melyiket kell helyesbíteni.
+    tax_rate('HU', 'standard', 2_700);
+    $de = tax_rate('DE', 'standard', 1_900);
+
+    config()->set('ventpay.tax.vies_unavailable_treatment', 'oss');
+    vies_is_down();
+
+    $decision = $this->engine->determine(tax_context('DE', business: true, vatNumber: 'DE123456789'));
+
+    expect($decision->treatment)->toBe(TaxTreatment::Oss)
+        ->and($decision->taxRateId)->toBe($de)
+        ->and($decision->reviewReason)->toBe(ReviewReason::VerificationUnavailable);
+
+    $id = app(TaxDeterminations::class)->record((string) Str::uuid(), $decision);
+
+    /** @var object{treatment: string, review_reason: string} $row */
+    $row = DB::table('tax_determinations')->where('id', $id)->first();
+
+    expect($row->treatment)->toBe('oss')
+        ->and($row->review_reason)->toBe('verification_unavailable');
+});

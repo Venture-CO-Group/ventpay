@@ -10,6 +10,8 @@ use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
 use App\Modules\Tax\Domain\Contracts\TaxEngine;
 use App\Modules\Tax\Domain\Contracts\TaxRates;
 use App\Modules\Tax\Domain\Contracts\Vies;
+use App\Modules\Tax\Domain\CountryCode;
+use App\Modules\Tax\Domain\DecisionGrounds;
 use App\Modules\Tax\Domain\Evidence;
 use App\Modules\Tax\Domain\EvidenceKind;
 use App\Modules\Tax\Domain\TaxContext;
@@ -504,27 +506,31 @@ it('az ír örökölt adószámalakot elfogadja', function () {
         ->and(VatNumber::parse('IE1*23456A')->country())->toBe('IE');
 });
 
-it('a rögzítő megnézi, MIT mond a hivatkozott ellenőrzés', function () {
-    // Az idegen kulcs csak annyit mond, hogy a sor létezik és ugyanazé a
-    // bérlőé — a tartalmáról semmit. Enélkül egy kézzel összerakott döntés
-    // nulla százalékos osztrák teljesítést rögzíthetne egy NÉMET, ÉRVÉNYTELEN
-    // ellenőrzésre hivatkozva; és az őr épp azért íródott, mert „a motor nem
-    // csinál ilyet" nem a tábla tulajdonsága.
-    $checkId = (string) Str::uuid();
+/**
+ * Egy hivatkozott ellenőrzés, megadott tartalommal.
+ */
+function cited_check(string $tenantId, bool $valid, string $country): string
+{
+    $id = (string) Str::uuid();
 
     DB::table('vies_checks')->insert([
-        'id' => $checkId,
-        'tenant_id' => $this->tenant->id,
-        'vat_number' => 'DE123456789',
-        'country' => 'DE',
+        'id' => $id,
+        'tenant_id' => $tenantId,
+        'vat_number' => $country.'123456789',
+        'country' => $country,
         'requested_at' => now(),
-        'valid' => false,
+        'valid' => $valid,
         'consultation_number' => 'WAPI-X',
         'created_at' => now(),
         'updated_at' => now(),
     ]);
 
-    $decision = new TaxDecision(
+    return $id;
+}
+
+function reverse_charge_citing(string $checkId): TaxDecision
+{
+    return new TaxDecision(
         treatment: TaxTreatment::ReverseCharge,
         placeOfSupply: 'AT',
         taxRateId: null,
@@ -532,8 +538,109 @@ it('a rögzítő megnézi, MIT mond a hivatkozott ellenőrzés', function () {
         taxAmount: Money::of(0, new Currency('EUR', 2)),
         evidence: [],
         viesCheckId: $checkId,
+        grounds: DecisionGrounds::VerifiedVatNumber,
+    );
+}
+
+it('a rögzítő elutasítja a MÁS ORSZÁG ellenőrzésére hivatkozó döntést', function () {
+    // Külön teszt az őr két feléhez. Az előző változat egyetlen sort írt be,
+    // ami EGYSZERRE volt érvénytelen ÉS más országé — tehát bármelyik feltétel
+    // törölhető volt a kódból, és ez a teszt zöld maradt. Mutációval mérve: két
+    // külön eset kell hozzá.
+    $checkId = cited_check($this->tenant->id, valid: true, country: 'DE');
+
+    expect(fn () => app(TaxDeterminations::class)->record((string) Str::uuid(), reverse_charge_citing($checkId)))
+        ->toThrow(LogicException::class);
+});
+
+it('a rögzítő elutasítja az ÉRVÉNYTELEN ellenőrzésre hivatkozó döntést', function () {
+    $checkId = cited_check($this->tenant->id, valid: false, country: 'AT');
+
+    expect(fn () => app(TaxDeterminations::class)->record((string) Str::uuid(), reverse_charge_citing($checkId)))
+        ->toThrow(LogicException::class);
+});
+
+it('a megfelelő ellenőrzésre hivatkozó döntést viszont elfogadja', function () {
+    $checkId = cited_check($this->tenant->id, valid: true, country: 'AT');
+
+    $id = app(TaxDeterminations::class)->record((string) Str::uuid(), reverse_charge_citing($checkId));
+
+    expect(DB::table('tax_determinations')->where('id', $id)->value('grounds'))
+        ->toBe('verified_vat_number');
+});
+
+it('a BELFÖLDI adószámra alapozott döntés bizonyíték nélkül is rögzíthető', function () {
+    // A motor szerint a belföldi adószám önmagában alap; a rögzítő korábban
+    // ezt nem tudta felismerni, mert csak bizonyítéksort vagy VIES-sort
+    // keresett — belföldön viszont egyik sincs. A motor és a rögzítő így
+    // ellentmondott egymásnak, és az első magyar B2B bizonylat, amihez a hívó
+    // nem gyűjt jelzést, kezeletlen kivétellel vitte volna el a futást.
+    $id = app(TaxDeterminations::class)->record((string) Str::uuid(), new TaxDecision(
+        treatment: TaxTreatment::Domestic,
+        placeOfSupply: 'HU',
+        taxRateId: $this->loadTaxRate('HU', 'standard', 2_700),
+        rateBps: 2_700,
+        taxAmount: Money::of(2_700, new Currency('EUR', 2)),
+        evidence: [],
+        grounds: DecisionGrounds::DomesticVatNumber,
+    ));
+
+    expect(DB::table('tax_determinations')->where('id', $id)->value('grounds'))
+        ->toBe('domestic_vat_number');
+});
+
+it('de a belföldi alapra hivatkozó döntés MÁS országra nem rögzíthető', function () {
+    expect(fn () => app(TaxDeterminations::class)->record((string) Str::uuid(), new TaxDecision(
+        treatment: TaxTreatment::Oss,
+        placeOfSupply: 'AT',
+        taxRateId: $this->loadTaxRate('AT', 'standard', 2_000),
+        rateBps: 2_000,
+        taxAmount: Money::of(2_000, new Currency('EUR', 2)),
+        evidence: [],
+        grounds: DecisionGrounds::DomesticVatNumber,
+    )))->toThrow(LogicException::class);
+});
+
+it('az ISO-lista mérete rögzített — egy kieső sor nem csúszhat át', function () {
+    // Egy merge-konfliktusban elveszett ország csak akkor bukna ki, ha
+    // történetesen szerepel egy tesztben. A darabszám olcsó őr: a lista az
+    // ISO 3166-1 alpha-2 hivatalosan hozzárendelt kódjait tartalmazza.
+    $assigned = (new ReflectionClass(CountryCode::class))->getConstant('ASSIGNED');
+
+    expect($assigned)->toHaveCount(249)
+        ->and($assigned)->toBe(array_values(array_unique($assigned)))
+        ->and($assigned)->toBe([...$assigned]);
+
+    $sorted = $assigned;
+    sort($sorted);
+
+    expect($assigned)->toBe($sorted);
+});
+
+it('a kisbetűs országkód NORMALIZÁLVA tárolódik, nem hamis okkal bukik el', function () {
+    // Érvényesítve, de nyersen eltárolva a `de` semmivel nem egyezett — sem a
+    // tagállamlistával, sem a bizonyítékkal, ami nagybetűt követel —, tehát a
+    // bizonylat elbírálásra ment egy HAMIS okkal: „ellentmondó bizonyíték",
+    // miközben a bizonyítékkal semmi baj nem volt.
+    $context = new TaxContext(
+        customerCountry: ' de ',
+        isBusiness: false,
+        vatNumber: null,
+        evidence: [new Evidence(EvidenceKind::BillingAddress, 'de')],
+        amount: Money::of(10_000, new Currency('EUR', 2)),
+        suppliedOn: '2026-04-10',
     );
 
-    expect(fn () => app(TaxDeterminations::class)->record((string) Str::uuid(), $decision))
-        ->toThrow(LogicException::class);
+    expect($context->customerCountry)->toBe('DE')
+        ->and($context->evidence[0]->country)->toBe('DE');
+});
+
+it('egy valódi ISO-kód nem tűnik el attól, hogy prefix-leképzés kulcsa lesz', function () {
+    // Monaco jön egyszer: az `MC` ÁFA-célból Franciaország, de valódi ISO-kód.
+    // Vakon elutasítva minden monacói vevő a határon dobna — a hibaüzenet
+    // pedig azt mondaná, használjon `FR`-t, ami a teljesítés helyét is átírná.
+    config()->set('ventpay.tax.vat_prefix_countries', ['EL' => 'GR', 'MC' => 'FR']);
+
+    expect(CountryCode::parse('MC')->value)->toBe('MC')
+        ->and(fn () => CountryCode::parse('EL'))->toThrow(InvalidArgumentException::class);
 });

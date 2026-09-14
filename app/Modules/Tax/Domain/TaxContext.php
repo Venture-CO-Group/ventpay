@@ -18,10 +18,20 @@ use InvalidArgumentException;
 final readonly class TaxContext
 {
     /**
+     * Normalised, and that is why it is not promoted: validating the argument
+     * and then storing the raw string made CountryCode a validator in a value
+     * object's clothes. A lowercase 'de' passed the check and then matched
+     * nothing — not the member state list, not the evidence, which requires
+     * upper case — so every such invoice went to review with a false reason,
+     * blaming evidence that was perfectly fine.
+     */
+    public string $customerCountry;
+
+    /**
      * @param  list<Evidence>  $evidence
      */
     public function __construct(
-        public string $customerCountry,
+        string $customerCountry,
         public bool $isBusiness,
         public ?string $vatNumber,
         public array $evidence,
@@ -41,7 +51,7 @@ final readonly class TaxContext
         // SP, UK and XI, none of which is a member state — so each one lands on
         // the outside-scope branch at zero per cent, with self-consistent
         // evidence and nothing to review.
-        CountryCode::parse($customerCountry);
+        $this->customerCountry = CountryCode::parse($customerCountry)->value;
 
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $suppliedOn) !== 1) {
             throw new InvalidArgumentException("'{$suppliedOn}' is not a Y-m-d date.");
@@ -70,16 +80,4 @@ final readonly class TaxContext
         }
     }
 
-    /**
-     * The countries the evidence points at, each once.
-     *
-     * @return list<string>
-     */
-    public function evidenceCountries(): array
-    {
-        return array_values(array_unique(array_map(
-            fn (Evidence $evidence): string => $evidence->country,
-            $this->evidence,
-        )));
-    }
 }

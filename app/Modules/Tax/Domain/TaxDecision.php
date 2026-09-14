@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Tax\Domain;
 
 use App\Modules\Platform\Domain\Money\Money;
+use InvalidArgumentException;
 
 /**
  * What was decided, and the grounds for it (specifikáció 11).
@@ -43,7 +44,35 @@ final readonly class TaxDecision
          * should not have to re-derive which it was for every item.
          */
         public ?ReviewReason $reviewReason = null,
-    ) {}
+        /**
+         * What established the place of supply. Null on a review and on a
+         * treatment that names no place at all.
+         */
+        public ?DecisionGrounds $grounds = null,
+    ) {
+        $noted = $reviewReason === ReviewReason::VerificationUnavailable;
+
+        if ($treatment === TaxTreatment::ManualReview && $reviewReason === null) {
+            throw new InvalidArgumentException('A review has to say why.');
+        }
+
+        if ($treatment !== TaxTreatment::ManualReview && $reviewReason !== null && ! $noted) {
+            // The same invariant the column carries, stated where a caller can
+            // act on it. Left to the CHECK alone it arrives as a raw Postgres
+            // message in the middle of a billing run, while every other
+            // invariant here is a readable exception.
+            throw new InvalidArgumentException(
+                'Only an unreachable verification service is a note a decided determination may carry; '
+                .'every other reason means the decision was not taken.'
+            );
+        }
+
+        if ($placeOfSupply !== null && $grounds === null && $treatment->isDecided()) {
+            throw new InvalidArgumentException(
+                'A decision naming a place of supply has to say what established it.'
+            );
+        }
+    }
 
     /**
      * The wording a document carries. The treatment's, and only the treatment's

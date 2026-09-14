@@ -38,6 +38,20 @@ trait LoadsTaxRates
         $this->clearTaxRates();
     }
 
+    /**
+     * And afterwards, which matters more than it looks.
+     *
+     * The owner connection is outside the transaction the suite wraps each test
+     * in, so rows written here survive into whatever runs next — including
+     * tests that do not use this trait and therefore never clear. A contract
+     * test reading this table then measures the previous file's leftovers, and
+     * its result depends on the order Pest happened to pick.
+     */
+    protected function tearDownLoadsTaxRates(): void
+    {
+        $this->clearTaxRates();
+    }
+
     protected function clearTaxRates(): void
     {
         $this->ownedTaxRates()->delete();
