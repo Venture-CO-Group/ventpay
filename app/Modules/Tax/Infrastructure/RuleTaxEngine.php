@@ -10,6 +10,7 @@ use App\Modules\Tax\Domain\Contracts\TaxEngine;
 use App\Modules\Tax\Domain\Contracts\TaxRates;
 use App\Modules\Tax\Domain\Contracts\Vies;
 use App\Modules\Tax\Domain\Evidence;
+use App\Modules\Tax\Domain\ReviewReason;
 use App\Modules\Tax\Domain\TaxContext;
 use App\Modules\Tax\Domain\TaxDecision;
 use App\Modules\Tax\Domain\TaxTreatment;
@@ -74,6 +75,24 @@ final readonly class RuleTaxEngine implements TaxEngine
         // consumer — which is to say, under 11.2's two-evidence rule.
         $check = $this->viesOutcome($context);
 
+        // The evidence first, and before the outage branch — which used to
+        // return straight from here and skip this entirely. Under an outage
+        // configured to fall through to OSS, that meant contradicting evidence
+        // charged the customer's own claimed country instead of going to a
+        // person: the weakest signal winning, on the branch where the stronger
+        // one is missing. It also produced decisions with no evidence at all,
+        // which the recorder then refused, so the failure only appeared once
+        // the service was already down.
+        $problem = $this->evidenceProblem($context, $check);
+
+        if ($problem !== null) {
+            // With the verification, when one was actually made. A review over
+            // contradicting evidence still rests on a check that happened, and
+            // the consultation number is what a tax authority accepts as
+            // evidence that it did.
+            return $this->undecided($context, $problem, $check instanceof ViesOutcome ? $check->checkId : null);
+        }
+
         if ($check === self::UNAVAILABLE) {
             // The service is down and nothing usable is cached, for a customer
             // whose treatment turns on the answer. What to do here is the
@@ -83,12 +102,6 @@ final readonly class RuleTaxEngine implements TaxEngine
             return $this->unavailableTreatment($context);
         }
 
-        $problem = $this->evidenceProblem($context, $check);
-
-        if ($problem !== null) {
-            return $this->undecided($context, $problem);
-        }
-
         $treatment = $this->walk($context, $check);
 
         return match ($treatment) {
@@ -96,7 +109,7 @@ final readonly class RuleTaxEngine implements TaxEngine
             TaxTreatment::OutsideScope => $this->zeroRated($context, $treatment, null, $check),
             TaxTreatment::Domestic => $this->charged($context, $treatment, $this->homeCountry(), $check),
             TaxTreatment::Oss => $this->charged($context, $treatment, $context->customerCountry, $check),
-            TaxTreatment::ManualReview => $this->undecided($context, 'the tree'),
+            TaxTreatment::ManualReview => $this->undecided($context, ReviewReason::NoRule),
         };
     }
 
@@ -202,31 +215,33 @@ final readonly class RuleTaxEngine implements TaxEngine
      * recorded next to the conclusion, in the row an audit reads.
      *
      * The second is whether there is enough of it. A VAT number the service
-     * confirmed carries its own country and stands alone; an unconfirmed one
-     * carries nothing, and the specification's answer to that is to treat the
-     * customer as a consumer — which brings the two-evidence rule with it, not
-     * leaves it behind.
+     * confirmed carries its own country, as does a domestic one (see
+     * establishedByVatNumber for why the domestic case does not need the
+     * service); an unconfirmed cross-border number carries nothing, and the
+     * specification's answer to that is to treat the customer as a consumer —
+     * which brings the two-evidence rule with it, not leaves it behind.
      */
-    private function evidenceProblem(TaxContext $context, ViesOutcome|string|null $check): ?string
+    private function evidenceProblem(TaxContext $context, ViesOutcome|string|null $check): ?ReviewReason
     {
         $confirmed = $this->establishedByVatNumber($context, $check);
 
-        if (! $confirmed) {
-            // Only when the country rests on the evidence. A confirmed VAT
-            // number is the stronger ground, and a customer buying over a VPN
-            // or with a card issued elsewhere is ordinary — blocking those
-            // would send a stream of perfectly explicable invoices to a person.
-            // The indications are still recorded; they just do not overrule the
-            // number the service confirmed.
-            foreach ($context->evidence as $evidence) {
-                if ($evidence->country !== $context->customerCountry) {
-                    return 'contradicting';
-                }
-            }
-        }
+        $agreeing = array_filter(
+            $context->evidence,
+            fn (Evidence $evidence): bool => $evidence->country === $context->customerCountry,
+        );
 
         if ($confirmed) {
-            return null;
+            // The number establishes the country, so a card issued abroad or a
+            // VPN does not overrule it — but SOMETHING has to agree when there
+            // is anything to agree. A customer whose every indication points at
+            // another country, holding a VAT number of the country they claim,
+            // is the case where the number is the thing most likely to be
+            // wrong. The indications are recorded either way.
+            return $context->evidence !== [] && $agreeing === [] ? ReviewReason::ContradictingEvidence : null;
+        }
+
+        if (count($agreeing) !== count($context->evidence)) {
+            return ReviewReason::ContradictingEvidence;
         }
 
         // The count rule applies outside the Union too. The earlier exemption
@@ -238,7 +253,7 @@ final readonly class RuleTaxEngine implements TaxEngine
         $required = Config::get('ventpay.tax.require_two_evidences') === true ? 2 : 1;
 
         if (count($context->evidence) < $required) {
-            return 'insufficient';
+            return ReviewReason::InsufficientEvidence;
         }
 
         // Two of the same kind are one indication written twice. The
@@ -250,7 +265,7 @@ final readonly class RuleTaxEngine implements TaxEngine
             $context->evidence,
         ));
 
-        return count($kinds) < $required ? 'insufficient' : null;
+        return count($kinds) < $required ? ReviewReason::InsufficientEvidence : null;
     }
 
     /**
@@ -276,12 +291,23 @@ final readonly class RuleTaxEngine implements TaxEngine
      * number establishes nothing, and specifikáció 11.1 makes such a customer a
      * consumer, which brings 11.2's evidence rule with them.
      *
-     * Domestically it does not, and the reason is that nothing turns on it. The
-     * treatment is the home rate either way, and a customer who invents a
-     * domestic VAT number gets charged MORE tax rather than less — the safe
-     * direction. Demanding indications here instead would send every ordinary
-     * domestic business to a person the moment their card was issued abroad,
-     * which for a Revolut or Wise card is LT or BE and entirely unremarkable.
+     * Domestically it does not, and the reason is that nothing turns on it: the
+     * treatment is the home rate either way. Demanding a confirmation here
+     * would send every ordinary domestic business to a person the moment their
+     * card was issued abroad, which for a Revolut or Wise card is LT or BE and
+     * entirely unremarkable.
+     *
+     * The shortcut rests on an assumption that does NOT follow from this code:
+     * that inventing a domestic VAT number gets you charged more tax rather
+     * than less. That is true while the home country's rate is the highest of
+     * those loaded, and the home country comes from an environment variable.
+     * tests/Contract/TaxHomeRateTest.php states the assumption and fails the
+     * day it stops holding — because the alternative is a silent shortfall.
+     *
+     * The evidence still has to agree somewhere: a customer every one of whose
+     * indications points elsewhere, holding a number of the country they claim,
+     * goes to a person. That is the case where the number is the likeliest
+     * thing to be wrong.
      */
     private function establishedByVatNumber(TaxContext $context, ViesOutcome|string|null $check): bool
     {
@@ -326,7 +352,7 @@ final readonly class RuleTaxEngine implements TaxEngine
             );
 
         if ($configured === TaxTreatment::ManualReview) {
-            return $this->undecided($context, 'the verification service was unreachable');
+            return $this->undecided($context, ReviewReason::VerificationUnavailable);
         }
 
         // The only other sensible setting is "treat as a consumer", which is
@@ -381,7 +407,7 @@ final readonly class RuleTaxEngine implements TaxEngine
         );
     }
 
-    private function undecided(TaxContext $context, string $reason): TaxDecision
+    private function undecided(TaxContext $context, ReviewReason $reason, ?string $viesCheckId = null): TaxDecision
     {
         return new TaxDecision(
             treatment: TaxTreatment::ManualReview,
@@ -390,6 +416,7 @@ final readonly class RuleTaxEngine implements TaxEngine
             rateBps: 0,
             taxAmount: Money::of(0, $context->amount->currency),
             evidence: $context->evidence,
+            viesCheckId: $viesCheckId,
             // Carried, because it was computed and then thrown away. Whoever
             // works the review queue would otherwise re-derive for every item
             // why it is there, and "contradicting" and "not enough" need

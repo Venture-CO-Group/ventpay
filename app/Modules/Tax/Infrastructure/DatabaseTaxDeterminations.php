@@ -28,6 +28,28 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
         private TenantContext $tenants,
     ) {}
 
+    /**
+     * Whether the cited verification actually supports this decision.
+     *
+     * Read inside the caller's transaction, so it cannot change between the
+     * check and the insert.
+     */
+    private function verificationSupports(TaxDecision $decision): bool
+    {
+        if ($decision->viesCheckId === null) {
+            return false;
+        }
+
+        $check = $this->database->connection()
+            ->table('vies_checks')
+            ->where('id', $decision->viesCheckId)
+            ->first();
+
+        return $check !== null
+            && (bool) $check->valid
+            && (string) $check->country === $decision->placeOfSupply;
+    }
+
     public function record(string $billingDocumentId, TaxDecision $decision): string
     {
         $id = (string) Str::uuid();
@@ -44,7 +66,8 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
                 'tax_rate_id' => $decision->taxRateId,
                 'rate_bps' => $decision->rateBps,
                 'vies_check_id' => $decision->viesCheckId,
-                'reference' => $decision->reference(),
+                'reference' => $decision->treatment->reference(),
+                'review_reason' => $decision->reviewReason?->value,
                 'decided_at' => $now,
                 'created_at' => $now,
                 'updated_at' => $now,
@@ -54,11 +77,18 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
                 if ($decision->treatment->isDecided()
                     && $decision->placeOfSupply !== null
                     // A confirmed VAT number is grounds on its own — that is
-                    // the engine's own rule, and without this line the engine's
-                    // ordinary reverse-charge output would throw here. Two
-                    // statements about the same thing, and one of them wrong,
-                    // is how a billing run dies on an exception nobody expected.
-                    && $decision->viesCheckId === null) {
+                    // the engine's own rule, and without this the engine's
+                    // ordinary reverse-charge output would throw here.
+                    //
+                    // Confirmed, and for this country. The foreign key only
+                    // says the row exists and belongs to this tenant; it says
+                    // nothing about what the row CONTAINS, and a citation of a
+                    // German check that came back invalid would otherwise pass
+                    // as grounds for a zero-rated Austrian supply. The guard
+                    // exists because "the engine would not do that" is not a
+                    // property of the table — and it was making exactly that
+                    // assumption one level down.
+                    && ! $this->verificationSupports($decision)) {
                     // A decision that names a place of supply with nothing
                     // behind it is the row an audit reads as the answer. The
                     // engine will not produce one — it refuses first — and this

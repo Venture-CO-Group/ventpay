@@ -7,6 +7,18 @@
 
 ## Határok
 
+- Kifelé csak `Domain/Contracts` interfészen, domain eventen vagy Query objektumon keresztül.
+- Más modul `Application` vagy `Infrastructure` névtere **nem importálható**.
+- A `Domain` réteg semmit nem importál kifelé.
+
+## Rétegek
+
+```
+Http → Application → Domain ← Infrastructure
+```
+
+## A modul saját szabályai
+
 - A döntési fa **konfigurációból** jön (`ventpay.tax.decision_tree`), nem kódból.
   Egy szabály módosítása így nem kódváltozás, ami az egyetlen módja, hogy a fenti
   figyelmeztetés ne legyen üres.
@@ -18,6 +30,11 @@
   minden fordított adózású vevőnek ÁFÁ-t számláz.
 - A forintosítás az **Fx** modul dolga. Az adó a bizonylat devizájában dől el, és
   utána váltódik — fordítva két kerekítés lenne ugyanazon az összegen.
+
+## Amit ez a modul soha nem tesz
+
+- e-mailt küld (ventMail) · fájlt tárol (ventVault) · identitást kezel (ventSSO)
+- floattal számol pénzt · adókulcsot éget kódba · nyers IP-t tárol
 
 ## Amit ez a modul NEM csinál
 

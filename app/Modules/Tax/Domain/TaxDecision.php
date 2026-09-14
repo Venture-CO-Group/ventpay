@@ -42,15 +42,15 @@ final readonly class TaxDecision
          * different things done about them, and whoever works the review queue
          * should not have to re-derive which it was for every item.
          */
-        public ?string $reviewReason = null,
+        public ?ReviewReason $reviewReason = null,
     ) {}
 
+    /**
+     * The wording a document carries. The treatment's, and only the treatment's
+     * — the review reason is for whoever works the queue, not for an invoice.
+     */
     public function reference(): string
     {
-        if ($this->reviewReason === null) {
-            return $this->treatment->reference();
-        }
-
-        return $this->treatment->reference().': '.$this->reviewReason;
+        return $this->treatment->reference();
     }
 }

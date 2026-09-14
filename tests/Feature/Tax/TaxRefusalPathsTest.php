@@ -6,12 +6,14 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
 use App\Modules\Tax\Domain\Contracts\TaxEngine;
 use App\Modules\Tax\Domain\Contracts\TaxRates;
 use App\Modules\Tax\Domain\Contracts\Vies;
 use App\Modules\Tax\Domain\Evidence;
 use App\Modules\Tax\Domain\EvidenceKind;
 use App\Modules\Tax\Domain\TaxContext;
+use App\Modules\Tax\Domain\TaxDecision;
 use App\Modules\Tax\Domain\TaxTreatment;
 use App\Modules\Tax\Domain\UndeterminableTax;
 use App\Modules\Tax\Domain\VatNumber;
@@ -465,4 +467,73 @@ it('a hibás prefix-leképzés is a HÍVÁS ELŐTT derül ki', function () {
 
     expect(fn () => VatNumber::parse('EL123456789')->country())
         ->toThrow(InvalidArgumentException::class, 'not an ISO 3166-1 alpha-2 country code');
+});
+
+it('a nem hozzárendelt országkódokat is elutasítja — nem csak a VAT-prefixeket', function () {
+    // Az `EL` elutasítása egyelemű tiltólista volt. Minden MÁS kétbetűs pár
+    // átment, és mivel egyik sincs a tagállamlistán, mind az `outside_scope`
+    // ágra futott: NULLA százalék, önmagával konzisztens bizonyítékkal, soha
+    // el nem bírálva. Egy spanyol fogyasztó, akinek az országa `SP`-ként
+    // érkezik — elterjedt nem-ISO alias —, 21% helyett 0%-ot kapna.
+    foreach (['SP', 'UK', 'XI', 'ZZ', 'QQ'] as $notACountry) {
+        expect(fn () => refusal_context($notACountry))
+            ->toThrow(InvalidArgumentException::class, 'ISO 3166-1');
+    }
+
+    // A valódiak viszont átmennek.
+    foreach (['ES', 'GB', 'GR', 'HU', 'US'] as $country) {
+        expect(refusal_context($country)->customerCountry)->toBe($country);
+    }
+});
+
+it('a bizonyíték országa is a szabvány ellen ellenőrzött', function () {
+    // Enélkül minden görög vevő, akinek a bizonyíték-csővezetéke a VAT-prefixet
+    // adja, örökre az elbírálási sorban áll: EL bizonyíték GR ország mellett.
+    expect(fn () => new Evidence(EvidenceKind::BillingAddress, 'EL'))
+        ->toThrow(InvalidArgumentException::class, 'VAT number prefix')
+        ->and(fn () => new Evidence(EvidenceKind::BillingAddress, 'XI'))
+        ->toThrow(InvalidArgumentException::class, 'ISO 3166-1');
+});
+
+it('az ír örökölt adószámalakot elfogadja', function () {
+    // IE1+23456A: kivezetés alatt, de a meglévő regisztrációk élnek, és a
+    // Bizottság formátumleírása ma is tartalmazza. Elutasítva az ilyen vevőt
+    // EGYÁLTALÁN nem lehetne kiszámlázni — a kontextus dobna, mielőtt a motor
+    // elindul.
+    expect(VatNumber::parse('IE1+23456A')->value)->toBe('IE1+23456A')
+        ->and(VatNumber::parse('IE1*23456A')->country())->toBe('IE');
+});
+
+it('a rögzítő megnézi, MIT mond a hivatkozott ellenőrzés', function () {
+    // Az idegen kulcs csak annyit mond, hogy a sor létezik és ugyanazé a
+    // bérlőé — a tartalmáról semmit. Enélkül egy kézzel összerakott döntés
+    // nulla százalékos osztrák teljesítést rögzíthetne egy NÉMET, ÉRVÉNYTELEN
+    // ellenőrzésre hivatkozva; és az őr épp azért íródott, mert „a motor nem
+    // csinál ilyet" nem a tábla tulajdonsága.
+    $checkId = (string) Str::uuid();
+
+    DB::table('vies_checks')->insert([
+        'id' => $checkId,
+        'tenant_id' => $this->tenant->id,
+        'vat_number' => 'DE123456789',
+        'country' => 'DE',
+        'requested_at' => now(),
+        'valid' => false,
+        'consultation_number' => 'WAPI-X',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $decision = new TaxDecision(
+        treatment: TaxTreatment::ReverseCharge,
+        placeOfSupply: 'AT',
+        taxRateId: null,
+        rateBps: 0,
+        taxAmount: Money::of(0, new Currency('EUR', 2)),
+        evidence: [],
+        viesCheckId: $checkId,
+    );
+
+    expect(fn () => app(TaxDeterminations::class)->record((string) Str::uuid(), $decision))
+        ->toThrow(LogicException::class);
 });

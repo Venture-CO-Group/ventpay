@@ -114,7 +114,12 @@ return new class extends Migration
 
         DB::statement("alter table vies_checks add constraint vies_checks_country_shape check (country ~ '^[A-Z]{2}$')");
         DB::statement(
-            "alter table vies_checks add constraint vies_checks_vat_shape check (vat_number ~ '^[A-Z]{2}[0-9A-Z]{2,18}$')"
+            // The + and * are Ireland's legacy shape (IE1+23456A), still live
+            // for existing registrations and still in the Commission's own
+            // format list. Without them such a customer cannot be invoiced at
+            // all — the context throws before the engine starts.
+            "alter table vies_checks add constraint vies_checks_vat_shape
+             check (vat_number ~ '^[A-Z]{2}[0-9A-Z+*]{2,18}$')"
         );
         // The composite key a determination's citation hangs off, so a decision
         // can never cite another tenant's verification.
@@ -134,7 +139,17 @@ return new class extends Migration
             $table->uuid('tax_rate_id')->nullable();
             $table->unsignedInteger('rate_bps');
             $table->uuid('vies_check_id')->nullable();
+            // What a document says. The legal basis, in the wording the
+            // specification names for the zero-rated cases.
             $table->string('reference', 60);
+            // Why a decision could not be taken, from a closed set. Separate
+            // from the reference because they are read by different people for
+            // different reasons: one goes on an invoice, the other tells whoever
+            // works the review queue what to do about this item. Appending the
+            // second to the first put an engineering word — "contradicting" —
+            // into the field an invoice quotes, and made the column's length a
+            // function of how the next reason happens to be phrased.
+            $table->string('review_reason', 40)->nullable();
             $table->timestampTz('decided_at');
             $table->timestampsTz();
 
@@ -192,6 +207,17 @@ return new class extends Migration
         DB::statement(
             'alter table tax_determinations add constraint tax_determinations_review_undecided
              check (treatment <> \'manual_review\' or (place_of_supply is null and tax_rate_id is null))'
+        );
+        DB::statement(
+            'alter table tax_determinations add constraint tax_determinations_reason_allowed
+             check (review_reason is null or review_reason in
+                 (\'contradicting_evidence\', \'insufficient_evidence\', \'verification_unavailable\', \'no_rule\'))'
+        );
+        // A review has a reason and a decision has none. Both directions: a
+        // decided row carrying one would read as half-refused.
+        DB::statement(
+            'alter table tax_determinations add constraint tax_determinations_reason_matches_treatment
+             check ((treatment = \'manual_review\') = (review_reason is not null))'
         );
 
         Schema::create('tax_evidences', function (Blueprint $table): void {

@@ -44,7 +44,11 @@ final readonly class VatNumber
         // the plain \s+ left in place while the docblock claimed otherwise.
         $canonical = strtoupper(preg_replace('/[\s\p{Zs}.\-\x{00A0}]+/u', '', $input) ?? '');
 
-        if (preg_match('/^([A-Z]{2})[0-9A-Z]{2,18}$/', $canonical, $matches) !== 1) {
+        // + and * are Ireland's legacy shape (IE1+23456A): still valid for
+        // existing registrations, still listed by the Commission. Refusing them
+        // means such a customer cannot be invoiced at all, because this throws
+        // before the engine ever runs.
+        if (preg_match('/^([A-Z]{2})[0-9A-Z+*]{2,18}$/', $canonical, $matches) !== 1) {
             // Without the number itself. It is a personal identifier for a sole
             // trader (HUMAN-QUEUE #47), and an exception message is the most
             // reliable way to put a value into a log.

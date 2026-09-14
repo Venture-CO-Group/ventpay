@@ -11,6 +11,7 @@ use App\Modules\Tax\Domain\Contracts\TaxEngine;
 use App\Modules\Tax\Domain\Contracts\Vies;
 use App\Modules\Tax\Domain\Evidence;
 use App\Modules\Tax\Domain\EvidenceKind;
+use App\Modules\Tax\Domain\ReviewReason;
 use App\Modules\Tax\Domain\TaxContext;
 use App\Modules\Tax\Domain\TaxTreatment;
 use App\Modules\Tax\Domain\UndeterminableTax;
@@ -437,19 +438,75 @@ it('a GÖRÖG adószám EL-lel kezdődik, az ország mégis GR', function () {
 });
 
 it('a megerősített adószámot egy ELTÉRŐ jelzés nem üti ki', function () {
-    // VPN-ről vásárló német cég, osztrák IP-vel. A megerősített adószám az
-    // erősebb alap; ezeket emberi elbírálásra küldve tökéletesen megmagyarázható
-    // számlák folyama menne oda. A jelzés attól még rögzül.
+    // VPN-ről vásárló német cég, osztrák IP-vel — de német számlázási címmel.
+    // A megerősített adószám az erősebb alap; ezeket emberi elbírálásra küldve
+    // tökéletesen megmagyarázható számlák folyama menne oda. A jelzés attól még
+    // rögzül, csak nem üti ki a számot.
     tax_rate('HU', 'standard', 2_700);
 
     vies_says('DE123456789', valid: true);
 
     $decision = $this->engine->determine(tax_context('DE', business: true, vatNumber: 'DE123456789', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'DE'),
         new Evidence(EvidenceKind::IpCountry, 'AT'),
     ]));
 
     expect($decision->treatment)->toBe(TaxTreatment::ReverseCharge)
-        ->and($decision->evidence)->toHaveCount(1);
+        ->and($decision->evidence)->toHaveCount(2);
+});
+
+it('de ha EGYETLEN jelzés sem egyezik, a megerősített szám sem elég', function () {
+    // Ez a másik vég. Egy vevő, akinek MINDEN jelzése más országba mutat,
+    // miközben a bejelentett ország adószámát hozza — ott épp a szám a
+    // legvalószínűbben hibás adat. A Revolut-eset nem ilyen: ott a cím egyezik.
+    tax_rate('HU', 'standard', 2_700);
+    tax_rate('DE', 'standard', 1_900);
+
+    vies_says('DE123456789', valid: true);
+
+    $decision = $this->engine->determine(tax_context('DE', business: true, vatNumber: 'DE123456789', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'AT'),
+        new Evidence(EvidenceKind::PaymentMethodCountry, 'AT'),
+    ]));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview)
+        ->and($decision->reviewReason)->toBe(ReviewReason::ContradictingEvidence);
+});
+
+it('a KIMARADÁS ága sem kerüli meg a bizonyíték-szabályt', function () {
+    // A kimaradási ág korábban innen tért vissza, a bizonyíték-vizsgálat előtt.
+    // OSS-re állított kapcsolóval ez azt jelentette, hogy ellentmondó jelzések
+    // mellett a vevő SAJÁT állítása szerinti kulcsot számláztuk — a leggyengébb
+    // jelzés nyert, pont azon az ágon, ahol az erősebb hiányzik.
+    tax_rate('HU', 'standard', 2_700);
+    tax_rate('DE', 'standard', 1_900);
+
+    config()->set('ventpay.tax.vies_unavailable_treatment', 'oss');
+    vies_is_down();
+
+    $decision = $this->engine->determine(tax_context('DE', business: true, vatNumber: 'DE123456789', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'AT'),
+        new Evidence(EvidenceKind::PaymentMethodCountry, 'HU'),
+    ]));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview)
+        ->and($decision->reviewReason)->toBe(ReviewReason::ContradictingEvidence);
+});
+
+it('a kimaradás ága bizonyíték NÉLKÜL sem gyárt rögzíthetetlen döntést', function () {
+    // Nulla bizonyítékkal az OSS-ág olyan döntést adott, amit a rögzítő
+    // kivétellel utasít el — és ez pont akkor derült volna ki, amikor a
+    // szolgáltatás már amúgy is áll.
+    tax_rate('HU', 'standard', 2_700);
+    tax_rate('DE', 'standard', 1_900);
+
+    config()->set('ventpay.tax.vies_unavailable_treatment', 'oss');
+    vies_is_down();
+
+    $decision = $this->engine->determine(tax_context('DE', business: true, vatNumber: 'DE123456789', evidence: []));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview)
+        ->and($decision->reviewReason)->toBe(ReviewReason::InsufficientEvidence);
 });
 
 it('a fordított adózáshoz az adószám ORSZÁGA is egyeznie kell', function () {
@@ -486,7 +543,7 @@ it('EGY bizonyítékkal ugyanez emberi elbírálás — a két ok NEM keverendő
     ]));
 
     expect($decision->treatment)->toBe(TaxTreatment::ManualReview)
-        ->and($decision->reviewReason)->toBe('insufficient');
+        ->and($decision->reviewReason)->toBe(ReviewReason::InsufficientEvidence);
 });
 
 it('belföldi B2B-t egy KÜLFÖLDI kártyakibocsátó nem visz elbírálásra', function () {
@@ -546,14 +603,20 @@ it('az elbírálás OKA is rögzül, nem csak a ténye', function () {
         new Evidence(EvidenceKind::PaymentMethodCountry, 'DE'),
     ]));
 
-    expect($decision->reviewReason)->toBe('contradicting')
-        ->and($decision->reference())->toBe('manual review: contradicting');
+    // Az OK külön oszlopban, a bizonylat szövegétől elválasztva: az egyiket egy
+    // számla idézi, a másikat az olvassa, aki a sort feldolgozza. Egymáshoz
+    // fűzve egy mérnöki szó („contradicting") került volna a bizonylatra, és az
+    // oszlop hossza a következő ok megfogalmazásán múlt volna.
+    expect($decision->reviewReason)->toBe(ReviewReason::ContradictingEvidence)
+        ->and($decision->reference())->toBe('manual review');
 
-    $id = app(TaxDeterminations::class)
-        ->record((string) Str::uuid(), $decision);
+    $id = app(TaxDeterminations::class)->record((string) Str::uuid(), $decision);
 
-    expect(DB::table('tax_determinations')->where('id', $id)->value('reference'))
-        ->toBe('manual review: contradicting');
+    /** @var object{reference: string, review_reason: string} $row */
+    $row = DB::table('tax_determinations')->where('id', $id)->first();
+
+    expect($row->reference)->toBe('manual review')
+        ->and($row->review_reason)->toBe('contradicting_evidence');
 });
 
 it('ugyanaz a bizonyítékfajta kétszer NEM két bizonyíték', function () {

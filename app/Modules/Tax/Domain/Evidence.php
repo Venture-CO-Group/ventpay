@@ -27,5 +27,11 @@ final readonly class Evidence
                 .'nothing else — an address, an IP or a phone number must be reduced before it gets here.'
             );
         }
+
+        // And against the standard, through the same type the context uses. A
+        // Greek customer whose evidence pipeline hands over the VAT prefix
+        // would otherwise contradict their own GR country on every invoice, and
+        // sit in the review queue for ever.
+        CountryCode::parse($country);
     }
 }
