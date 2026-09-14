@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Ledger\Domain\Contracts\Reconciliation;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationResult;
+use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -32,6 +33,22 @@ afterEach(fn () => Carbon::setTestNow());
  */
 function recording_reconciliation(array &$seen, array $failFor = []): void
 {
+    // A parancs a bérlő ÁLTAL HASZNÁLT devizákat kéri, nem az összes
+    // regisztráltat — különben minden éjjel végigjárná a szolgáltató könyvét
+    // bérlőnként és devizánként, olyan egyenlegekért, amik nem léteznek.
+    app()->instance(SettledMovements::class, new class implements SettledMovements
+    {
+        public function between(Carbon $from, Carbon $until, Currency $currency): array
+        {
+            return [];
+        }
+
+        public function currenciesUsed(): array
+        {
+            return [new Currency('HUF', 0)];
+        }
+    });
+
     app()->instance(Reconciliation::class, new class($seen, $failFor) implements Reconciliation
     {
         /**

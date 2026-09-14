@@ -33,10 +33,14 @@ return new class extends Migration
         Schema::create('gateway_object_owners', function (Blueprint $table): void {
             $table->string('provider', 32);
             $table->string('object_reference', 128);
-            // 'payment_intent' | 'refund'. What the processor should ask the
-            // provider about — the reference alone does not say, and parsing
-            // the prefix would be reading a provider's naming convention as a
-            // contract.
+            // What the processor should ask the provider about — the
+            // reference alone does not say, and parsing the prefix would be
+            // reading a provider's naming convention as a contract.
+            //
+            // It is also how a reconciliation decides whose a movement is: one
+            // provider account serves every tenant (HUMAN-QUEUE #22), so the
+            // provider's own ledger is the whole platform's, and this table is
+            // the only thing that can say which row of it belongs to whom.
             $table->string('object_kind', 20);
             $table->uuid('tenant_id');
             $table->timestampTz('created_at');
@@ -52,7 +56,7 @@ return new class extends Migration
 
         DB::statement(
             "alter table gateway_object_owners add constraint gateway_object_owners_kind_known
-             check (object_kind in ('payment_intent', 'refund'))"
+             check (object_kind in ('payment_intent', 'refund', 'dispute'))"
         );
 
         $role = (string) Config::get('ventpay.tenancy.app_role');

@@ -16,6 +16,23 @@ use RuntimeException;
  */
 final class MonthNotReconciled extends RuntimeException
 {
+    /**
+     * @param  list<string>  $days
+     */
+    public static function uncovered(int $year, int $month, array $days): self
+    {
+        return new self(
+            sprintf(
+                '%04d-%02d has %d day(s) no completed reconciliation run covers, starting %s. Zero open '
+                .'items is not the same statement as "the books agree" — a provider outage produces both.',
+                $year,
+                $month,
+                count($days),
+                $days[0],
+            )
+        );
+    }
+
     public static function with(int $year, int $month, int $open): self
     {
         return new self(

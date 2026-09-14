@@ -9,6 +9,7 @@ use App\Modules\Payments\Domain\Gateway\BalanceTransactionType;
 use App\Modules\Payments\Domain\Payment\DisputeState;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Payments\Domain\Payment\SettledMovement;
+use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Database\DatabaseManager;
@@ -29,7 +30,10 @@ use Illuminate\Support\Carbon;
  */
 final readonly class DatabaseSettledMovements implements SettledMovements
 {
-    public function __construct(private DatabaseManager $database) {}
+    public function __construct(
+        private DatabaseManager $database,
+        private Currencies $currencies,
+    ) {}
 
     public function between(Carbon $from, Carbon $until, Currency $currency): array
     {
@@ -38,6 +42,21 @@ final readonly class DatabaseSettledMovements implements SettledMovements
             ...$this->refunds($from, $until, $currency),
             ...$this->disputes($from, $until, $currency),
         ];
+    }
+
+    public function currenciesUsed(): array
+    {
+        $codes = $this->table('payments')
+            ->whereNotNull('settled_at')
+            ->distinct()
+            ->orderBy('currency')
+            ->pluck('currency')
+            ->all();
+
+        return array_values(array_map(
+            fn (mixed $code): Currency => $this->currencies->get((string) $code),
+            $codes,
+        ));
     }
 
     /**
@@ -95,14 +114,22 @@ final readonly class DatabaseSettledMovements implements SettledMovements
         return $this->table('disputes')
             ->where('state', DisputeState::Lost->value)
             ->where('currency', $currency->code)
-            ->where('updated_at', '>=', $from)
-            ->where('updated_at', '<', $until)
+            // `resolved_at`, not `updated_at`. A movement's date is when the
+            // money moved, not when we last wrote the row: a dispute lost in
+            // March whose row is touched in April — a redelivered
+            // `charge.dispute.closed`, any later write — would drop out of
+            // March and appear in April, so March reports a missing event and
+            // April an unknown transaction for the same money, possibly into a
+            // month that is already closed.
+            ->whereNotNull('resolved_at')
+            ->where('resolved_at', '>=', $from)
+            ->where('resolved_at', '<', $until)
             ->get()
             ->map(fn (object $row): SettledMovement => new SettledMovement(
                 gatewayReference: (string) $row->gateway_reference,
                 type: BalanceTransactionType::Dispute,
                 amount: Money::of(-(int) $row->amount_minor, $currency),
-                occurredAt: Carbon::parse((string) $row->updated_at),
+                occurredAt: Carbon::parse((string) $row->resolved_at),
             ))
             ->all();
     }

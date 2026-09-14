@@ -13,6 +13,7 @@ use App\Modules\Platform\Domain\Contracts\Mailer;
 use App\Modules\Platform\Domain\Contracts\MaintenanceLog;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Rounding;
@@ -62,6 +63,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             Trace::class => ContextTrace::class,
             CurrentActor::class => RequestActor::class,
             Tenants::class => DatabaseTenants::class,
+            TenantDirectory::class => DatabaseTenants::class,
         ];
     }
 

@@ -106,8 +106,12 @@ final class NullGateway implements PaymentGateway
         return null;
     }
 
-    public function balanceTransactions(Carbon $from, Carbon $until, ?string $cursor = null): BalanceTransactionPage
-    {
+    public function balanceTransactions(
+        Carbon $from,
+        Carbon $until,
+        ?string $currency = null,
+        ?string $cursor = null,
+    ): BalanceTransactionPage {
         // Nothing is stored, so there is nothing to report. An empty page and
         // not a fabricated one: a reconciliation that ran against invented
         // movements would report a clean month, which is the one answer a fake

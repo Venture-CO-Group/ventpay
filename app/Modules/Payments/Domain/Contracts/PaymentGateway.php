@@ -97,10 +97,16 @@ interface PaymentGateway
      * of movements, and a call that asks for all of them times out half way
      * and leaves the reconciliation holding a partial answer it cannot tell
      * from a complete one.
+     *
+     * `$currency` narrows it to one settlement balance. A provider account
+     * holds one per currency, and a reconciliation is always about one of
+     * them — without the filter the caller sums minor units across currencies,
+     * which is not a number.
      */
     public function balanceTransactions(
         Carbon $from,
         Carbon $until,
+        ?string $currency = null,
         ?string $cursor = null,
     ): BalanceTransactionPage;
 

@@ -5,9 +5,10 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Modules\Ledger\Domain\Contracts\Reconciliation;
-use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
-use App\Modules\Platform\Domain\Contracts\Tenants;
+use App\Modules\Platform\Domain\Contracts\TenantDirectory;
+use App\Modules\Platform\Domain\Money\Currency;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -35,11 +36,8 @@ final class VentpayReconcileCommand extends Command
     /** @var string */
     protected $description = 'Compare the provider\'s books with ours for one day.';
 
-    public function handle(
-        Tenants $tenants,
-        TenantContext $context,
-        Currencies $currencies,
-    ): int {
+    public function handle(TenantDirectory $tenants, TenantContext $context): int
+    {
         $date = $this->day();
         $from = $date->copy()->startOfDay();
         $until = $from->copy()->addDay();
@@ -52,7 +50,11 @@ final class VentpayReconcileCommand extends Command
                 continue;
             }
 
-            foreach ($currencies->all() as $currency) {
+            // Only the currencies this tenant has actually moved money in.
+            // Every registered currency means a full paged walk of the
+            // provider's ledger per tenant per currency, every night, for
+            // balances that do not exist.
+            foreach ($this->currenciesFor($context, $tenant->id) as $currency) {
                 try {
                     $result = $context->runFor(
                         $tenant->id,
@@ -99,6 +101,23 @@ final class VentpayReconcileCommand extends Command
         $this->info('Reconciliation finished for '.$date->toDateString().'.');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The currencies this tenant has settled anything in.
+     *
+     * Through Payments' own read model, not a query against its table: the
+     * answer is a fact about its rows, and a console command reading them
+     * directly is the module boundary crossed where no import check would see
+     * it. Every registered currency instead would mean a full paged walk of
+     * the provider's ledger per tenant per currency, every night, for balances
+     * that do not exist.
+     *
+     * @return list<Currency>
+     */
+    private function currenciesFor(TenantContext $context, string $tenantId): array
+    {
+        return $context->runFor($tenantId, fn (): array => app(SettledMovements::class)->currenciesUsed());
     }
 
     private function day(): Carbon

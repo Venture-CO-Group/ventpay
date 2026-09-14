@@ -7,6 +7,7 @@ use App\Modules\Ledger\Domain\Reconciliation\MonthNotReconciled;
 use App\Modules\Ledger\Domain\Reconciliation\ReconciliationItemType;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionType;
+use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Payment\SettledMovement;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -71,6 +72,12 @@ function reconciler(): Reconciliation
 afterEach(fn () => Carbon::setTestNow());
 
 /**
+ * Egy oldal a szolgáltató könyvéből, KIBONTOTT forrásobjektummal.
+ *
+ * Az adapter `expand[]=data.source`-t kér, tehát élesben MINDIG objektumot
+ * kap — egy sztringet adó fixtúra pont azt az ágat hagyja ki, ami valójában
+ * fut, és a forrás típusa dönti el, melyik azonosítóra kulcsolunk.
+ *
  * @param  list<array{id: string, source: ?string, type: string, gross: int, fee: int}>  $rows
  */
 function stripe_balance_page(array $rows, bool $hasMore = false): array
@@ -87,9 +94,93 @@ function stripe_balance_page(array $rows, bool $hasMore = false): array
             'net' => $row['gross'] - $row['fee'],
             'currency' => 'huf',
             'created' => Carbon::parse('2026-03-15T10:00:00Z')->getTimestamp(),
-            'source' => $row['source'],
+            'source' => $row['source'] === null ? null : source_object($row['source']),
         ], $rows),
     ];
+}
+
+/**
+ * A forrásobjektum, abban az alakban, ahogy a szolgáltató kibontva küldi.
+ *
+ * @return array<string, mixed>
+ */
+function source_object(string $reference): array
+{
+    return match (substr($reference, 0, 3)) {
+        're_' => ['id' => $reference, 'object' => 'refund', 'payment_intent' => 'pi_a_terheles'],
+        'dp_' => ['id' => $reference, 'object' => 'dispute', 'payment_intent' => 'pi_a_terheles'],
+        'po_' => ['id' => $reference, 'object' => 'payout'],
+        default => ['id' => 'ch_'.substr($reference, 3), 'object' => 'charge', 'payment_intent' => $reference],
+    };
+}
+
+/**
+ * A szolgáltató könyve, és a bérlő tulajdonjoga a benne szereplő objektumokra.
+ *
+ * A kettő együtt jár: egy hivatkozás, amit ez a bérlő nem hozott létre, nem
+ * az övé — és egy teszt, ami csak a könyvet állítja be, az attribúciót kerüli
+ * meg, nem méri.
+ *
+ * @param  list<array{id: string, source: ?string, type: string, gross: int, fee: int}>  $rows
+ */
+function fake_provider_ledger(array $rows, bool $hasMore = false): void
+{
+    // EGY closure, egy megosztott állapoton. A `Http::fake` hívások gyűlnek, és
+    // az elsőként illeszkedő minta nyer — egy második regisztráció sosem
+    // futna le, tehát egy kétszer futtató teszt némán kétszer ugyanazt mérné.
+    $state = app()->bound('teszt.konyv') ? app('teszt.konyv') : new ArrayObject(['rows' => [], 'more' => false]);
+
+    if (! app()->bound('teszt.konyv')) {
+        app()->instance('teszt.konyv', $state);
+
+        Http::fake([
+            'api.stripe.com/v1/balance_transactions*' => fn () => Http::response(
+                stripe_balance_page($state['rows'], $state['more'])
+            ),
+        ]);
+    }
+
+    $state['rows'] = $rows;
+    $state['more'] = $hasMore;
+
+    owned_by_tenant(array_values(array_filter(array_map(
+        fn (array $row): ?string => $row['source'],
+        $rows,
+    ))));
+}
+
+/**
+ * A hivatkozások, amiket ez a bérlő hozott létre.
+ *
+ * Egy szolgáltatói fiók szolgál ki mindenkit, tehát a könyv a platformé — ez
+ * a tábla mondja meg, melyik sora kié. Enélkül minden tranzakció idegen.
+ *
+ * @param  list<string>  $references
+ */
+function owned_by_tenant(array $references): void
+{
+    foreach ($references as $reference) {
+        // Egy hivatkozás egyszer kerül be. A napi job kétszer futtatva
+        // ugyanazokról a mozgásokról szól, és a tulajdonjog nem változik.
+        if (DB::table('gateway_object_owners')
+            ->where('provider', 'stripe')
+            ->where('object_reference', $reference)
+            ->exists()) {
+            continue;
+        }
+
+        DB::table('gateway_object_owners')->insert([
+            'provider' => 'stripe',
+            'object_reference' => $reference,
+            'object_kind' => match (substr($reference, 0, 3)) {
+                're_' => 'refund',
+                'dp_' => 'dispute',
+                default => 'payment_intent',
+            },
+            'tenant_id' => app(TenantContext::class)->id(),
+            'created_at' => now(),
+        ]);
+    }
 }
 
 /**
@@ -109,8 +200,20 @@ function our_movements(array $movements): void
         /** @param  list<array{reference: string, type: BalanceTransactionType, minor: int}>  $movements */
         public function __construct(private readonly array $movements, private readonly Currency $currency) {}
 
+        public function currenciesUsed(): array
+        {
+            return [$this->currency];
+        }
+
         public function between(Carbon $from, Carbon $until, Currency $currency): array
         {
+            // A KÉRT devizát tiszteletben tartja. Eldobva a teszt a saját
+            // fixtúráját mérné: minden futás HUF-ot kapna vissza, akármit
+            // kértek, és a devizakeveredés észrevehetetlen lenne.
+            if ($currency->code !== $this->currency->code) {
+                return [];
+            }
+
             return array_map(fn (array $m): SettledMovement => new SettledMovement(
                 gatewayReference: $m['reference'],
                 type: $m['type'],
@@ -122,11 +225,9 @@ function our_movements(array $movements): void
 }
 
 it('egyező hónapra nulla eltérést ad — és megmondja, MIT hasonlított össze', function () {
-    Http::fake([
-        'api.stripe.com/v1/balance_transactions*' => Http::response(stripe_balance_page([
-            ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 90_000],
-            ['id' => 'txn_2', 'source' => 're_1', 'type' => 'refund', 'gross' => -1_000_000, 'fee' => 0],
-        ])),
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 90_000],
+        ['id' => 'txn_2', 'source' => 're_1', 'type' => 'refund', 'gross' => -1_000_000, 'fee' => 0],
     ]);
 
     our_movements([
@@ -145,10 +246,8 @@ it('egyező hónapra nulla eltérést ad — és megmondja, MIT hasonlított ös
 });
 
 it('a szolgáltatónál megvan, nálunk nincs → missing_event', function () {
-    Http::fake([
-        'api.stripe.com/v1/balance_transactions*' => Http::response(stripe_balance_page([
-            ['id' => 'txn_1', 'source' => 'pi_ismeretlen', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 90_000],
-        ])),
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_ismeretlen', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 90_000],
     ]);
 
     our_movements([]);
@@ -164,9 +263,7 @@ it('a szolgáltatónál megvan, nálunk nincs → missing_event', function () {
 });
 
 it('nálunk megvan, a szolgáltatónál nincs → unknown_transaction', function () {
-    Http::fake([
-        'api.stripe.com/v1/balance_transactions*' => Http::response(stripe_balance_page([])),
-    ]);
+    fake_provider_ledger([]);
 
     our_movements([
         ['reference' => 'pi_csak_nalunk', 'type' => BalanceTransactionType::Charge, 'minor' => 31_000],
@@ -183,10 +280,8 @@ it('nálunk megvan, a szolgáltatónál nincs → unknown_transaction', function
 });
 
 it('mindkettőnél megvan, más összeggel → amount_mismatch, a különbözet Money-ban', function () {
-    Http::fake([
-        'api.stripe.com/v1/balance_transactions*' => Http::response(stripe_balance_page([
-            ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
-        ])),
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
     ]);
 
     our_movements([
@@ -206,10 +301,8 @@ it('mindkettőnél megvan, más összeggel → amount_mismatch, a különbözet 
 it('a szolgáltató díja nem eltérés — a bruttót hasonlítjuk, nem a nettót', function () {
     // A nettót olvasva a hónap pont a jutalékkal nem stimmelne, és minden
     // tranzakció eltérésnek látszana — ami után senki nem nézi a listát.
-    Http::fake([
-        'api.stripe.com/v1/balance_transactions*' => Http::response(stripe_balance_page([
-            ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 90_000],
-        ])),
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 90_000],
     ]);
 
     our_movements([
@@ -223,10 +316,8 @@ it('a kifizetés nem hiányzó esemény — nincs mögötte fizetés', function 
     // Egy payout a szolgáltató egyenlegéről a bankunkba megy; nálunk nincs és
     // nem is lehet hozzá fizetés. Eltérésként jelentve minden hónap tele lenne
     // hamis tételekkel.
-    Http::fake([
-        'api.stripe.com/v1/balance_transactions*' => Http::response(stripe_balance_page([
-            ['id' => 'txn_p', 'source' => 'po_1', 'type' => 'payout', 'gross' => -2_000_000, 'fee' => 0],
-        ])),
+    fake_provider_ledger([
+        ['id' => 'txn_p', 'source' => 'po_1', 'type' => 'payout', 'gross' => -2_000_000, 'fee' => 0],
     ]);
 
     our_movements([]);
@@ -235,10 +326,8 @@ it('a kifizetés nem hiányzó esemény — nincs mögötte fizetés', function 
 });
 
 it('az eltérés sort kap, nyitott állapotban', function () {
-    Http::fake([
-        'api.stripe.com/v1/balance_transactions*' => Http::response(stripe_balance_page([
-            ['id' => 'txn_1', 'source' => 'pi_ismeretlen', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
-        ])),
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_ismeretlen', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
     ]);
 
     our_movements([]);
@@ -254,10 +343,8 @@ it('az eltérés sort kap, nyitott állapotban', function () {
 });
 
 it('a hó végi zárás elutasítja a zárást, ha van nyitott tétel', function () {
-    Http::fake([
-        'api.stripe.com/v1/balance_transactions*' => Http::response(stripe_balance_page([
-            ['id' => 'txn_1', 'source' => 'pi_ismeretlen', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
-        ])),
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_ismeretlen', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
     ]);
 
     our_movements([]);
@@ -271,10 +358,8 @@ it('a hó végi zárás elutasítja a zárást, ha van nyitott tétel', function
 });
 
 it('megmagyarázva viszont zárható — és a magyarázat egy emberé', function () {
-    Http::fake([
-        'api.stripe.com/v1/balance_transactions*' => Http::response(stripe_balance_page([
-            ['id' => 'txn_1', 'source' => 'pi_ismeretlen', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
-        ])),
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_ismeretlen', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
     ]);
 
     our_movements([]);
@@ -299,10 +384,8 @@ it('megmagyarázva viszont zárható — és a magyarázat egy emberé', functio
 });
 
 it('az üres magyarázat nem magyarázat', function () {
-    Http::fake([
-        'api.stripe.com/v1/balance_transactions*' => Http::response(stripe_balance_page([
-            ['id' => 'txn_1', 'source' => 'pi_ismeretlen', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
-        ])),
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_ismeretlen', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
     ]);
 
     our_movements([]);
@@ -318,10 +401,8 @@ it('az üres magyarázat nem magyarázat', function () {
 it('a zárás nem simítja el az eltérést korrekciós tétellel', function () {
     // A packet egyetlen tiltása. Egy ellentételező tétel, amit az ír, ami az
     // eltérést találta, semmit nem magyaráz — csak elveszi a nyomát.
-    Http::fake([
-        'api.stripe.com/v1/balance_transactions*' => Http::response(stripe_balance_page([
-            ['id' => 'txn_1', 'source' => 'pi_ismeretlen', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
-        ])),
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_ismeretlen', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
     ]);
 
     our_movements([]);
@@ -334,10 +415,8 @@ it('a zárás nem simítja el az eltérést korrekciós tétellel', function () 
 });
 
 it('a napi futás kétszer ugyanarra az ablakra egy sort hagy, nem kettőt', function () {
-    Http::fake([
-        'api.stripe.com/v1/balance_transactions*' => Http::response(stripe_balance_page([
-            ['id' => 'txn_1', 'source' => 'pi_ismeretlen', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
-        ])),
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_ismeretlen', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
     ]);
 
     our_movements([]);
@@ -351,10 +430,8 @@ it('a napi futás kétszer ugyanarra az ablakra egy sort hagy, nem kettőt', fun
 
 it('a magyarázat túléli az újrafuttatást', function () {
     // Enélkül a napi job minden éjjel eltörölné, amit egy ember aznap leírt.
-    Http::fake([
-        'api.stripe.com/v1/balance_transactions*' => Http::response(stripe_balance_page([
-            ['id' => 'txn_1', 'source' => 'pi_ismeretlen', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
-        ])),
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_ismeretlen', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
     ]);
 
     our_movements([]);
@@ -383,6 +460,8 @@ it('a lapozott választ végigolvassa', function () {
         ));
     });
 
+    owned_by_tenant(['pi_1', 'pi_2']);
+
     our_movements([
         ['reference' => 'pi_1', 'type' => BalanceTransactionType::Charge, 'minor' => 31_000],
         ['reference' => 'pi_2', 'type' => BalanceTransactionType::Charge, 'minor' => 10_000],
@@ -400,6 +479,10 @@ it('devizás eltérés árfolyam miatt → fx_difference, külön kezelve', func
     // kérdés az, hogy az árfolyam magyarázza-e, és azt csak ember mondhatja
     // meg. Az `amount_mismatch`-be keverve minden devizás tranzakció úgy
     // nézne ki, mint egy elrontott összeg.
+    // A vevőt FORINTBAN terhelték (a mi sorunk is HUF), a szolgáltató viszont
+    // euróban számolt el. A rögzítésünkhöz a MEGJELENÍTÉSI összeget kell mérni
+    // — az elszámolási devizát ehhez hasonlítva két deviza minor unitját
+    // vonnánk ki egymásból, ami nem szám.
     Http::fake([
         'api.stripe.com/v1/balance_transactions*' => Http::response([
             'object' => 'list',
@@ -408,15 +491,23 @@ it('devizás eltérés árfolyam miatt → fx_difference, külön kezelve', func
                 'id' => 'txn_fx',
                 'object' => 'balance_transaction',
                 'type' => 'charge',
-                'amount' => 3_100_000,
+                'amount' => 7_900,
                 'fee' => 0,
-                'net' => 3_100_000,
-                'currency' => 'huf',
+                'net' => 7_900,
+                'currency' => 'eur',
                 'created' => Carbon::parse('2026-03-15T10:00:00Z')->getTimestamp(),
-                'source' => ['id' => 'ch_fx', 'payment_intent' => 'pi_fx', 'currency' => 'eur', 'amount' => 7_900],
+                'source' => [
+                    'id' => 'ch_fx',
+                    'object' => 'charge',
+                    'payment_intent' => 'pi_fx',
+                    'currency' => 'huf',
+                    'amount' => 3_100_000,
+                ],
             ]],
         ]),
     ]);
+
+    owned_by_tenant(['pi_fx']);
 
     our_movements([
         ['reference' => 'pi_fx', 'type' => BalanceTransactionType::Charge, 'minor' => 31_500],
@@ -433,6 +524,10 @@ it('devizás eltérés árfolyam miatt → fx_difference, külön kezelve', func
 });
 
 it('a devizás eltérés nem keveredik az összeg-eltéréssel a zárásnál sem', function () {
+    // A vevőt FORINTBAN terhelték (a mi sorunk is HUF), a szolgáltató viszont
+    // euróban számolt el. A rögzítésünkhöz a MEGJELENÍTÉSI összeget kell mérni
+    // — az elszámolási devizát ehhez hasonlítva két deviza minor unitját
+    // vonnánk ki egymásból, ami nem szám.
     Http::fake([
         'api.stripe.com/v1/balance_transactions*' => Http::response([
             'object' => 'list',
@@ -441,15 +536,23 @@ it('a devizás eltérés nem keveredik az összeg-eltéréssel a zárásnál sem
                 'id' => 'txn_fx',
                 'object' => 'balance_transaction',
                 'type' => 'charge',
-                'amount' => 3_100_000,
+                'amount' => 7_900,
                 'fee' => 0,
-                'net' => 3_100_000,
-                'currency' => 'huf',
+                'net' => 7_900,
+                'currency' => 'eur',
                 'created' => Carbon::parse('2026-03-15T10:00:00Z')->getTimestamp(),
-                'source' => ['id' => 'ch_fx', 'payment_intent' => 'pi_fx', 'currency' => 'eur', 'amount' => 7_900],
+                'source' => [
+                    'id' => 'ch_fx',
+                    'object' => 'charge',
+                    'payment_intent' => 'pi_fx',
+                    'currency' => 'huf',
+                    'amount' => 3_100_000,
+                ],
             ]],
         ]),
     ]);
+
+    owned_by_tenant(['pi_fx']);
 
     our_movements([
         ['reference' => 'pi_fx', 'type' => BalanceTransactionType::Charge, 'minor' => 31_500],
@@ -468,10 +571,8 @@ it('az eltűnt eltérés lezáródik, de nem törlődik', function () {
     // A hiányzó esemény megérkezett — a különbözet elmúlt. Törölve a findings
     // tábla üríthető lenne a napi jobbal, és semmit nem bizonyítana; lezárva
     // viszont visszaolvasható, hogy volt és mikor múlt el.
-    Http::fake([
-        'api.stripe.com/v1/balance_transactions*' => Http::response(stripe_balance_page([
-            ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
-        ])),
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
     ]);
 
     our_movements([]);
@@ -496,10 +597,8 @@ it('az eltűnt eltérés lezáródik, de nem törlődik', function () {
 });
 
 it('a visszatérő eltérés újra nyílik, nem marad lezárva', function () {
-    Http::fake([
-        'api.stripe.com/v1/balance_transactions*' => Http::response(stripe_balance_page([
-            ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
-        ])),
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
     ]);
 
     our_movements([]);
@@ -524,10 +623,8 @@ it('a megmagyarázott tétel akkor is megmarad, ha az eltérés utóbb elmúlik'
     // magát. A sor ilyenkor sem válik „lezárttá" — a magyarázat maga a
     // rekord, és egy lezárt sor a kényszer szerint nem hordozhat magyarázatot,
     // tehát az átminősítés csendben eldobná, amit valaki leírt.
-    Http::fake([
-        'api.stripe.com/v1/balance_transactions*' => Http::response(stripe_balance_page([
-            ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
-        ])),
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
     ]);
 
     our_movements([]);
@@ -547,12 +644,188 @@ it('a ledger összevetése nem hallgat arról, hogy még nem hivatalos', functio
     // tehát ma az 1100 mindig nulla — némán nullaként kezelve minden
     // tranzakció eltérés lenne, és a lista használhatatlan. Nem hallgatunk
     // róla: a ledger-oldal `null`, amíg a ledger nem hivatalos forrás.
-    Http::fake([
-        'api.stripe.com/v1/balance_transactions*' => Http::response(stripe_balance_page([])),
-    ]);
+    fake_provider_ledger([]);
 
     our_movements([]);
 
     expect(config('ventpay.live.ledger_authoritative'))->toBeFalse()
         ->and(reconciler()->run($this->from, $this->until, $this->huf)->ledgerTotal)->toBeNull();
+});
+
+it('a hónap nem zárható, amit soha nem rekonciliáltunk', function () {
+    // Nulla nyitott tétel NEM ugyanaz az állítás, mint „a könyvek egyeznek" —
+    // és egy szolgáltatói kimaradás mindkettőt előállítja. A napi job
+    // szándékosan túléli a hibát és továbblép; enélkül az így kihagyott hónap
+    // a semmire zárulna, és az `accounting_periods` táblán nincs UPDATE jog,
+    // amivel vissza lehetne nyitni.
+    expect(fn () => reconciler()->close(2026, 3, 'sso-anna'))->toThrow(MonthNotReconciled::class);
+
+    expect(reconciler()->isClosed(2026, 3))->toBeFalse();
+});
+
+it('a részben lefedett hónap sem zárható', function () {
+    fake_provider_ledger([]);
+    our_movements([]);
+
+    // Csak március első napja.
+    reconciler()->run(
+        Carbon::parse('2026-03-01T00:00:00Z'),
+        Carbon::parse('2026-03-02T00:00:00Z'),
+        $this->huf,
+    );
+
+    expect(fn () => reconciler()->close(2026, 3, 'sso-anna'))->toThrow(MonthNotReconciled::class);
+});
+
+it('az elhasalt futás sort hagy — a negatív bizonyíték is bizonyíték', function () {
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response(['error' => [
+        'type' => 'api_error', 'code' => 'lock_timeout',
+    ]], 500)]);
+    our_movements([]);
+
+    expect(fn () => reconciler()->run($this->from, $this->until, $this->huf))->toThrow(GatewayCallFailed::class);
+
+    /** @var object{state: string, failure_reason: string} $run */
+    $run = DB::table('reconciliation_runs')->first();
+
+    expect($run->state)->toBe('failed')
+        ->and($run->failure_reason)->not->toBeEmpty();
+
+    // És az elhasalt futás nem fedi le a hónapot.
+    expect(fn () => reconciler()->close(2026, 3, 'sso-anna'))->toThrow(MonthNotReconciled::class);
+});
+
+it('a megmagyarázott tétel ÚJRA NYÍLIK, ha az összeg megváltozik', function () {
+    // Egy magyarázat egy SZÁMRA szól. Állva hagyva egy másik szám fölött egy
+    // egyforintos kerekítésre adott mondat lefedne félmilliót is.
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_100, 'fee' => 0],
+    ]);
+    our_movements([['reference' => 'pi_1', 'type' => BalanceTransactionType::Charge, 'minor' => 31_000]]);
+
+    $result = reconciler()->run($this->from, $this->until, $this->huf);
+    reconciler()->explain($result->findings[0]->id, 'Kerekítés.', 'sso-anna');
+
+    expect(DB::table('reconciliation_items')->value('state'))->toBe('explained');
+
+    // Ugyanaz a tranzakció, sokkal nagyobb eltéréssel.
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 8_100_000, 'fee' => 0],
+    ]);
+    our_movements([['reference' => 'pi_1', 'type' => BalanceTransactionType::Charge, 'minor' => 31_000]]);
+
+    reconciler()->run($this->from, $this->until, $this->huf);
+
+    expect(DB::table('reconciliation_items')->value('state'))->toBe('open')
+        ->and(DB::table('reconciliation_items')->value('explanation'))->toBeNull()
+        ->and((int) DB::table('reconciliation_items')->value('amount_minor'))->toBe(50_000);
+
+    expect(fn () => reconciler()->close(2026, 3, 'sso-bertold'))->toThrow(MonthNotReconciled::class);
+});
+
+it('UGYANARRA a hivatkozásra szóló két mozgás két tétel marad', function () {
+    // Ez az eset, ahol egyedül a szolgáltató saját mozgás-azonosítója
+    // különböztet: egy részletekben terhelt fizetés két sort hagy a
+    // szolgáltató könyvén, MINDKETTŐ ugyanarra a `pi_…`-re. Csak a
+    // forrás-hivatkozásra kulcsolva egyetlen sorrá olvadnának, az utoljára
+    // írt különbözettel — a másik nyomtalanul eltűnne.
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 2_000_000, 'fee' => 0],
+        ['id' => 'txn_2', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 1_100_000, 'fee' => 0],
+    ]);
+    our_movements([]);
+
+    $result = reconciler()->run($this->from, $this->until, $this->huf);
+
+    expect($result->findings)->toHaveCount(2)
+        ->and(DB::table('reconciliation_items')->count())->toBe(2)
+        ->and(DB::table('reconciliation_items')->orderBy('provider_reference')->pluck('provider_reference')->all())
+        ->toBe(['txn_1', 'txn_2']);
+});
+
+it('a terhelés és a visszatérítése két külön tétel marad', function () {
+    // Mindkettő ugyanarra a terhelésre mutat a szolgáltatónál. Csak a
+    // forrás-hivatkozásra kulcsolva EGY sorrá olvadnának, az utoljára írt
+    // különbözettel, és a másik nyomtalanul eltűnne.
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
+        ['id' => 'txn_2', 'source' => 're_1', 'type' => 'refund', 'gross' => -1_000_000, 'fee' => 0],
+    ]);
+    our_movements([]);
+
+    $result = reconciler()->run($this->from, $this->until, $this->huf);
+
+    expect($result->findings)->toHaveCount(2)
+        ->and(DB::table('reconciliation_items')->count())->toBe(2);
+});
+
+it('egy MÁSIK nyitott tétel új riadót ad, nem csendet', function () {
+    // A tételek SZÁMÁRA deduplikálva: az a nap, amikor egyet megmagyaráznak és
+    // egy másik keletkezik, ugyanazt a kulcsot adná, mint az előző — és az új
+    // eltérésről senki nem hallana.
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
+    ]);
+    our_movements([]);
+
+    $first = reconciler()->run($this->from, $this->until, $this->huf);
+
+    expect(DB::table('outbox_events')->where('name', 'reconciliation.items_open')->count())->toBe(1);
+
+    reconciler()->explain($first->findings[0]->id, 'Késve könyvelt.', 'sso-anna');
+
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
+        ['id' => 'txn_2', 'source' => 'pi_2', 'type' => 'charge', 'gross' => 1_000_000, 'fee' => 0],
+    ]);
+    our_movements([]);
+
+    reconciler()->run($this->from, $this->until, $this->huf);
+
+    expect(DB::table('outbox_events')->where('name', 'reconciliation.items_open')->count())->toBe(2);
+});
+
+it('lezárt hónapba nem ír új tételt egy későbbi futás', function () {
+    fake_provider_ledger([]);
+    our_movements([]);
+
+    reconciler()->run($this->from, $this->until, $this->huf);
+    reconciler()->close(2026, 3, 'sso-anna');
+
+    // A zárás azt mondja ki, hogy azok a számok véglegesek. Egy friss nyitott
+    // tétel utólag olyan hónapot hagyna, ami egyszerre zárt és
+    // rekonciliálatlan — és nincs mód megmondani, melyik igaz.
+    fake_provider_ledger([
+        ['id' => 'txn_1', 'source' => 'pi_1', 'type' => 'charge', 'gross' => 3_100_000, 'fee' => 0],
+    ]);
+    our_movements([]);
+
+    expect(fn () => reconciler()->run($this->from, $this->until, $this->huf))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('jövőbeli hónap nem zárható', function () {
+    expect(fn () => reconciler()->close(2027, 1, 'sso-anna'))->toThrow(InvalidArgumentException::class);
+});
+
+it('a hónap a BÉRLŐ naptára szerint zárul, nem az UTC-é', function () {
+    // Minden más határ a bérlő zónájában számolódik. UTC-ben számolva a
+    // „március" a helyi április első két óráját hordozná, a helyi március
+    // első kettőt pedig kihagyná — egy 2026-04-01 01:00 budapesti eltérés a
+    // MÁRCIUSI zárást akasztaná meg, és az áprilisiban sosem jelenne meg.
+    expect($this->tenant->timezone)->toBe('Europe/Budapest');
+
+    fake_provider_ledger([]);
+    our_movements([]);
+
+    // Március, a bérlő naptára szerint: 2026-02-28 23:00Z-től 2026-03-31 22:00Z-ig.
+    reconciler()->run(
+        Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'),
+        Carbon::parse('2026-04-01T00:00:00', 'Europe/Budapest'),
+        $this->huf,
+    );
+
+    reconciler()->close(2026, 3, 'sso-anna');
+
+    expect(reconciler()->isClosed(2026, 3))->toBeTrue();
 });

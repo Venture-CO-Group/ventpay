@@ -81,6 +81,12 @@ return new class extends Migration
             // provider's reference; an unknown transaction has only ours.
             $table->string('external_reference', 255)->nullable();
             $table->string('internal_reference', 255)->nullable();
+            // The provider's own id for the movement, which is what makes one
+            // finding distinguishable from another: a charge and each of its
+            // partial refunds share a source reference, and keyed on that
+            // alone they collapse into one row carrying whichever difference
+            // was written last.
+            $table->string('provider_reference', 255)->nullable();
 
             // The difference, as money. Positive means the provider has more
             // than we recorded; the sign is the whole information in an
@@ -109,6 +115,13 @@ return new class extends Migration
 
             $table->index(['tenant_id', 'state']);
             $table->index(['tenant_id', 'reconciliation_run_id']);
+            // One row per distinct finding, enforced here and not only in the
+            // code that writes it: an in-memory map is a guarantee that lasts
+            // until the next caller.
+            $table->unique(
+                ['tenant_id', 'reconciliation_run_id', 'type', 'external_reference', 'internal_reference', 'provider_reference'],
+                'reconciliation_items_distinct'
+            );
         });
 
         DB::statement(

@@ -1044,6 +1044,12 @@ final class DatabasePayments implements Payments
                 'exceeds_payment' => $exceedsPayment,
             ]));
 
+            // Claimed like every other provider reference we create a row
+            // for. One provider account serves every tenant, so the provider's
+            // own ledger is the whole platform's — and without this the
+            // reconciliation cannot tell whose a `dp_…` movement is.
+            $this->owners->claim($gatewayReference, GatewayObjectKind::Dispute);
+
             if ($exceedsPayment) {
                 $this->outbox->record(new OutboxEvent('dispute.exceeds_payment', [
                     'dispute_id' => $id,
@@ -1233,6 +1239,14 @@ final class DatabasePayments implements Payments
         match ($kind) {
             GatewayObjectKind::PaymentIntent => $this->syncPayment($gatewayReference),
             GatewayObjectKind::Refund => $this->syncRefund($gatewayReference),
+            // Claimed so the reconciliation can tell whose a `dp_…` movement
+            // is, but not yet synced: a dispute event names an object we have
+            // never seen, and resolving the tenant for it is its own design
+            // question (HUMAN-QUEUE #28). Loud rather than a silent no-op —
+            // the processor's dead letter is where an unhandled kind belongs.
+            GatewayObjectKind::Dispute => throw new RuntimeException(
+                "Dispute {$gatewayReference} cannot be synced yet; the dispute event path is not wired (#28)."
+            ),
         };
     }
 

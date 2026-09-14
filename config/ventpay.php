@@ -223,6 +223,14 @@ return [
         // answer "why did this change" from memory and short enough that it
         // does not become a permanent record of a phone call.
         'change_note_days' => env('VENTPAY_CHANGE_NOTE_RETENTION_DAYS', 730),
+
+        // A person's account of a reconciliation difference, and the ventSSO
+        // subject who gave it. Same shape as the change note and the same
+        // reason: it is somebody's words about a named customer's payment, and
+        // the migration promised it a retention rule. Longer, because the
+        // month it explains is kept for the accounting period and an
+        // explanation outliving its month is the point of writing it down.
+        'reconciliation_explanation_days' => env('VENTPAY_RECONCILIATION_NOTE_RETENTION_DAYS', 1826),
     ],
 
     'outbox' => [

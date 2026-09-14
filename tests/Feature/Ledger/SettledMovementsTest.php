@@ -10,6 +10,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionType;
+use App\Modules\Payments\Domain\Payment\DisputeState;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -124,4 +125,66 @@ it('a más devizájú mozgás nem keveredik bele', function () {
     $this->payments->payDocument($this->documentId, $this->method->id);
 
     expect($this->movements->between($this->from, $this->until, new Currency('EUR', 2)))->toBe([]);
+});
+
+it('az elvesztett vita negatív mozgás, a RENDEZÉS napján', function () {
+    // A dátum az, amikor a pénz mozdult, nem az, amikor a sort utoljára
+    // írtuk. `updated_at`-ra kötve egy márciusban elvesztett vita, aminek a
+    // sorát áprilisban bármi megérinti — egy ismételten kézbesített
+    // `charge.dispute.closed`, bármilyen későbbi írás —, kiesne márciusból és
+    // megjelenne áprilisban: ugyanarra a pénzre március hiányzó eseményt,
+    // április ismeretlen tranzakciót adna, akár egy már lezárt hónapba.
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    $this->payments->openDispute(
+        $payment->id,
+        'dp_1',
+        DisputeState::Lost,
+        Money::of(31_000, $this->huf),
+        'fraudulent',
+    );
+
+    DB::table('disputes')->update([
+        'resolved_at' => '2026-04-10T10:00:00Z',
+        // Sokkal később megérintve — ez a mező nem a mozgás ideje.
+        'updated_at' => '2026-06-01T10:00:00Z',
+    ]);
+
+    $april = $this->movements->between(
+        Carbon::parse('2026-04-01T00:00:00Z'),
+        Carbon::parse('2026-05-01T00:00:00Z'),
+        $this->huf,
+    );
+
+    $dispute = array_values(array_filter(
+        $april,
+        fn ($m): bool => $m->type === BalanceTransactionType::Dispute,
+    ));
+
+    expect($dispute)->toHaveCount(1)
+        ->and($dispute[0]->gatewayReference)->toBe('dp_1')
+        ->and($dispute[0]->amount->amountMinor)->toBe(-31_000);
+
+    // És júniusban, ahova az `updated_at` tenné, nincs semmi.
+    expect($this->movements->between(
+        Carbon::parse('2026-06-01T00:00:00Z'),
+        Carbon::parse('2026-07-01T00:00:00Z'),
+        $this->huf,
+    ))->toBe([]);
+});
+
+it('a rendezetlen vita nem mozgás — a pénzt visszatartják, de nem mozdítják', function () {
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    $this->payments->openDispute(
+        $payment->id,
+        'dp_2',
+        DisputeState::NeedsResponse,
+        Money::of(31_000, $this->huf),
+        'fraudulent',
+    );
+
+    $movements = $this->movements->between($this->from, $this->until, $this->huf);
+
+    expect(array_filter($movements, fn ($m): bool => $m->type === BalanceTransactionType::Dispute))->toBe([]);
 });

@@ -392,8 +392,12 @@ final class StripeGateway implements PaymentGateway
         }
     }
 
-    public function balanceTransactions(Carbon $from, Carbon $until, ?string $cursor = null): BalanceTransactionPage
-    {
+    public function balanceTransactions(
+        Carbon $from,
+        Carbon $until,
+        ?string $currency = null,
+        ?string $cursor = null,
+    ): BalanceTransactionPage {
         $query = [
             // The provider's window is inclusive at the start and exclusive at
             // the end here, matching how every other window in this system is
@@ -405,6 +409,14 @@ final class StripeGateway implements PaymentGateway
             // thousands of calls and a rate limit.
             'expand' => ['data.source'],
         ];
+
+        if ($currency !== null) {
+            // Asked for, not filtered afterwards. One provider account holds a
+            // balance per settlement currency, and a reconciliation is always
+            // about one of them: without this the caller sums minor units
+            // across currencies, which is not a number.
+            $query['currency'] = strtolower($currency);
+        }
 
         if ($cursor !== null) {
             $query['starting_after'] = $cursor;
@@ -418,11 +430,19 @@ final class StripeGateway implements PaymentGateway
 
         $rows = is_array($body['data'] ?? null) ? $body['data'] : [];
         $transactions = [];
+        $last = null;
 
         foreach ($rows as $row) {
             if (! is_array($row)) {
                 continue;
             }
+
+            // The cursor comes off the raw row, not off what we managed to
+            // parse. A row we skipped would otherwise be paged over twice, and
+            // a page we skipped entirely would end the walk while the provider
+            // says there is more — a partial answer that looks complete, which
+            // is what the paging exists to prevent.
+            $last = is_string($row['id'] ?? null) ? $row['id'] : $last;
 
             $transactions[] = $this->balanceTransaction($row);
         }
@@ -432,9 +452,7 @@ final class StripeGateway implements PaymentGateway
             // The provider's own paging signal, not a guess from the page
             // size: a full last page would otherwise look like there is more,
             // and a short page caused by a filter would look like the end.
-            nextCursor: ($body['has_more'] ?? false) === true && $transactions !== []
-                ? $transactions[count($transactions) - 1]->reference
-                : null,
+            nextCursor: ($body['has_more'] ?? false) === true ? $last : null,
         );
     }
 
@@ -443,20 +461,34 @@ final class StripeGateway implements PaymentGateway
      */
     private function balanceTransaction(array $row): BalanceTransaction
     {
-        $currency = is_string($row['currency'] ?? null) ? $row['currency'] : '';
+        $currency = $row['currency'] ?? null;
+        $amount = $row['amount'] ?? null;
+        $fee = $row['fee'] ?? null;
+        $created = $row['created'] ?? null;
+
+        if (! is_string($currency) || ! is_int($amount) || ! is_int($fee) || ! is_int($created)) {
+            // Refused, not read as zero. Everywhere else this adapter declines
+            // an answer it cannot read; here a silent zero would surface as a
+            // full-amount difference against a figure the provider never sent,
+            // and a 1970 timestamp would put the movement in the wrong month.
+            throw new InvalidArgumentException(
+                'A balance transaction arrived without a readable amount, fee, currency or moment.'
+            );
+        }
+
         // Signed: on the provider's own ledger a refund, a payout and a
         // dispute are negative, and that is their meaning rather than a fault.
-        $gross = $this->amounts->signedFromStripe(is_int($row['amount'] ?? null) ? $row['amount'] : 0, $currency);
-        $fee = $this->amounts->signedFromStripe(is_int($row['fee'] ?? null) ? $row['fee'] : 0, $currency);
+        $gross = $this->amounts->signedFromStripe($amount, $currency);
+        $feeAmount = $this->amounts->signedFromStripe($fee, $currency);
 
         return new BalanceTransaction(
             reference: $this->reference($row, 'balance_transaction'),
             sourceReference: $this->sourceReference($row),
             type: $this->balanceType($row),
             gross: $gross,
-            fee: $fee,
-            net: $gross->minus($fee),
-            occurredAt: Carbon::createFromTimestampUTC(is_int($row['created'] ?? null) ? $row['created'] : 0),
+            fee: $feeAmount,
+            net: $gross->minus($feeAmount),
+            occurredAt: Carbon::createFromTimestampUTC($created),
             presented: $this->presentedAmount($row),
         );
     }
@@ -523,13 +555,20 @@ final class StripeGateway implements PaymentGateway
             return null;
         }
 
-        foreach (['payment_intent', 'id'] as $field) {
-            if (is_string($source[$field] ?? null)) {
-                return $source[$field];
-            }
-        }
+        $id = is_string($source['id'] ?? null) ? $source['id'] : null;
 
-        return null;
+        // Which id we key on depends on what the source *is*, and reading the
+        // payment intent off every source is the mistake that looks harmless:
+        // a refund object carries `payment_intent` too, and so does a dispute.
+        // Keyed on that, every refund would report twice — the charge as a
+        // missing event and our own `re_…` as an unknown transaction — and a
+        // monthly window would produce an amount mismatch of minus twice the
+        // payment. We key refunds on `re_…` and disputes on `dp_…`, which is
+        // what our own rows hold.
+        return match ($source['object'] ?? null) {
+            'charge' => is_string($source['payment_intent'] ?? null) ? $source['payment_intent'] : $id,
+            default => $id,
+        };
     }
 
     /**
@@ -540,7 +579,13 @@ final class StripeGateway implements PaymentGateway
         return match ($row['type'] ?? null) {
             'charge', 'payment' => BalanceTransactionType::Charge,
             'refund', 'payment_refund' => BalanceTransactionType::Refund,
-            'adjustment' => BalanceTransactionType::Dispute,
+            // A dispute and its reversal are both `adjustment`; the sign is
+            // what tells them apart, because money leaving on a lost dispute
+            // comes back when it is won. Read as one type, a won dispute
+            // looked for a payment of ours that had already been counted.
+            'adjustment' => (is_int($row['amount'] ?? null) ? $row['amount'] : 0) >= 0
+                ? BalanceTransactionType::DisputeReversal
+                : BalanceTransactionType::Dispute,
             'payout' => BalanceTransactionType::Payout,
             // Everything else is a movement we do not act on. Mapped to Other
             // rather than guessed: a type this adapter has not been taught is

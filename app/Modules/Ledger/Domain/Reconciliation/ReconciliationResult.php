@@ -26,6 +26,24 @@ final readonly class ReconciliationResult
         /** Null while the ledger is not the official source (HUMAN-QUEUE #1). */
         public ?Money $ledgerTotal,
         public array $findings,
+        /**
+         * How many of the provider's movements belong to another tenant.
+         *
+         * One provider account serves every tenant, so its ledger is the whole
+         * platform's. The number is here so a reader can tell "we compared
+         * nothing because there was nothing" from "we compared nothing because
+         * it was all somebody else's".
+         */
+        public int $foreignCount = 0,
+        /**
+         * Movements no tenant claims, by reference.
+         *
+         * Not findings — they are not this tenant's — but not silence either:
+         * a charge nobody created is the most alarming thing this job can see.
+         *
+         * @var list<string>
+         */
+        public array $unattributed = [],
     ) {}
 
     public function balances(): bool

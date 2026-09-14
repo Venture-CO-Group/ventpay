@@ -59,6 +59,60 @@
       mert az ág oda el sem jut; a valódi eset az, amikor a magyarázat után az
       adat utoléri magát
 
+## M2.4 — biztonsági review első kör (2026-09-17): 3 blokkoló, 9 komoly
+
+A packet fegyelme (nem simít el, nem ír journal-tételt, a magyarázat emberé)
+rendben volt. A baj a másik oldalon: a szolgáltatói könyv OLVASÁSA.
+
+- [x] **B1 — a szolgáltatói könyv az egész platformé, az összevetés egy
+      bérlőé.** Egy fiók szolgál ki minden bérlőt (#22), tehát Béta `pi_…`
+      hivatkozása Alpha `reconciliation_items` sorába került volna
+      `missing_event`-ként: egy másik ügyfél azonosítója egy idegen bérlő
+      könyvelésébe, amit egy embernek kell kimagyaráznia zárás előtt. **A
+      tenancy-határ nem fogja meg**, mert a sor jogszerűen Alpháé. Az
+      attribúció most az M2.3-ban épített `gateway_object_owners`-en át megy;
+      a senkihez nem tartozó mozgás nem lesz csendben egy bérlőé, hanem
+      hangosan jelentve
+- [x] **B2 — devizakeveredés.** A listahívás nem szűrt devizára, az összegzés
+      viszont egy devizát feltételezett: egy EUR+HUF forgalmú bérlőnél MINDEN
+      futás `CurrencyMismatch`-re szállt volna el, nulla sort hagyva — és mivel
+      a zárás csak nyitott tételeket számol, a hónap ettől **simán zárult
+      volna**, minden hónapban. Most `currency` szűrő megy ki, és a
+      megjelenítési összeghez mérünk, nem az elszámolásihoz
+- [x] **B3 — a visszatérítés és a vita a fizetési szándékra kulcsolódott.** A
+      szolgáltató a refund ÉS a dispute objektumra is ráteszi a
+      `payment_intent`-et; a mi sorainkon viszont `re_…` és `dp_…` áll. Minden
+      visszatérítés két hamis tételt adott volna naponta (a terhelés hiányzó
+      eseményként, a saját sorunk ismeretlen tranzakcióként), havi ablakban
+      pedig a fizetés mínusz kétszeresét. A forrás TÍPUSA dönti el, mire
+      kulcsolunk
+- [x] K1 a zárás lefedettséget követel; az elhasalt futás sort hagy, mert a
+      negatív bizonyíték is bizonyíték · K2 a hónap a bérlő naptára szerint
+      zárul, nem UTC szerint · K3 a megmagyarázott tétel újra nyílik, ha az
+      összeg megváltozik — egy magyarázat egy SZÁMRA szól · K4 a lenyomatban
+      benne a szolgáltató mozgás-azonosítója, és adatbázis-unique őrzi · K5 a
+      riadó kulcsa abból jön, MELYIK tételek nyitottak, nem hányból · K6 a vita
+      dátuma `resolved_at`, nem `updated_at` · K7 a három tábla a tulajdonosi
+      térképen · K8 megőrzési szabály a magyarázatokra, redakcióval a
+      `prune-kernel`-ben · K9 a bérlő-felsorolás saját, konzolra kötött
+      kontraktus (`TenantDirectory`), szerződéses teszttel
+- [x] a megfontolandókból: az olvashatatlan sort elutasítjuk (némán nullává
+      téve teljes összegű hamis eltérés lett volna, és egy 1970-es időbélyeg
+      rossz hónapba tette volna a mozgást) · a lapozó kurzor a nyers sorból jön
+      · a megnyert vita külön típus · csak a bérlő által HASZNÁLT devizákra
+      futunk · a futás auditsort hagy · lezárt hónapba nem ír új tételt ·
+      jövőbeli hónap nem zárható
+- [x] **a tesztek a két döntő ponton a saját fixtúrájukat mérték**, ahogy a
+      reviewer mondta: a szintetikus olvasó eldobta a kért devizát (ez fedte el
+      a B2-t), a fixtúra pedig sztringet adott `source`-nak, amit az adapter
+      élesben soha nem kap (`expand[]=data.source`) — ez fedte el a B3-at. Új
+      adapter-szintű tesztek kibontott refund-, dispute- és devizás forrásra,
+      plusz egy **kétbérlős, valódi rekonciliálóval futó** teszt a B1-re
+- [x] tizenkét ültetett hiba; egy csak a második tervezés után bukott el — a
+      lenyomat-ütközést a terhelés+visszatérítés páron nem lehet mérni, mert a
+      hivatkozásaik már eleve különböznek; a valódi eset két mozgás UGYANARRA a
+      hivatkozásra
+
 ## Amit ez a packet NEM csinál
 
 - **a ledger 1100 összevetése ma `null`**, nem nulla. A leképzés az M4.1-é,

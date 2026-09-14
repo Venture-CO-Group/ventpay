@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Platform\Infrastructure\Tenancy;
 
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Tenancy\TenantSummary;
 use Illuminate\Database\DatabaseManager;
 use RuntimeException;
 
-final class DatabaseTenants implements Tenants
+final class DatabaseTenants implements TenantDirectory, Tenants
 {
     public function __construct(
         private readonly DatabaseManager $database,

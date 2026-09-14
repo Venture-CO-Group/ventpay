@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Payments\Domain\Gateway\BalanceTransactionType;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
@@ -20,6 +21,7 @@ use App\Modules\Platform\Domain\Money\UnknownCurrency;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Support\Drivers\LiveDriverDisabled;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -968,4 +970,152 @@ it('a szabálytalan alakú hivatkozás nem kerül bele a kérés útvonalába', 
 
     expect(fn () => $this->gateway->findPaymentIntent('../refunds', Money::of(31_000, $this->huf)))
         ->toThrow(InvalidArgumentException::class);
+});
+
+/**
+ * @param  array<string, mixed>  $source
+ * @return array<string, mixed>
+ */
+function balance_page(array $source, string $type = 'charge', int $amount = 3_100_000): array
+{
+    return [
+        'object' => 'list',
+        'has_more' => false,
+        'data' => [[
+            'id' => 'txn_1',
+            'object' => 'balance_transaction',
+            'type' => $type,
+            'amount' => $amount,
+            'fee' => 90_000,
+            'net' => $amount - 90_000,
+            'currency' => 'huf',
+            'created' => 1_772_409_600,
+            'source' => $source,
+        ]],
+    ];
+}
+
+it('a szolgáltatói könyv lekérése egy devizára szól, és az ablakra', function () {
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response(balance_page(
+        ['id' => 'ch_1', 'object' => 'charge', 'payment_intent' => 'pi_1']
+    ))]);
+
+    $this->gateway->balanceTransactions(
+        Carbon::parse('2026-03-01T00:00:00Z'),
+        Carbon::parse('2026-04-01T00:00:00Z'),
+        'HUF',
+    );
+
+    // Deviza nélkül a hívó több elszámolási egyenleg minor unitjait adná össze,
+    // ami nem szám.
+    Http::assertSent(fn (Request $request): bool => $request['currency'] === 'huf'
+        && $request['created']['gte'] === Carbon::parse('2026-03-01T00:00:00Z')->getTimestamp()
+        && $request['created']['lt'] === Carbon::parse('2026-04-01T00:00:00Z')->getTimestamp());
+});
+
+it('a TERHELÉS a fizetési szándékra kulcsolódik', function () {
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response(balance_page(
+        ['id' => 'ch_1', 'object' => 'charge', 'payment_intent' => 'pi_1']
+    ))]);
+
+    $page = $this->gateway->balanceTransactions(now()->subDay(), now(), 'HUF');
+
+    expect($page->transactions[0]->sourceReference)->toBe('pi_1');
+});
+
+it('a VISSZATÉRÍTÉS a saját azonosítójára, nem a fizetésére', function () {
+    // A szolgáltató a refund objektumra is ráteszi a `payment_intent`-et. Arra
+    // kulcsolva minden visszatérítés KÉTSZER jelentene: a terhelés hiányzó
+    // eseményként, a saját `re_…` sorunk pedig ismeretlen tranzakcióként.
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response(balance_page(
+        ['id' => 're_1', 'object' => 'refund', 'payment_intent' => 'pi_1'],
+        type: 'refund',
+        amount: -1_000_000,
+    ))]);
+
+    $page = $this->gateway->balanceTransactions(now()->subDay(), now(), 'HUF');
+
+    expect($page->transactions[0]->sourceReference)->toBe('re_1')
+        ->and($page->transactions[0]->type)->toBe(BalanceTransactionType::Refund)
+        // Előjelesen: a szolgáltató könyvén a visszatérítés negatív, és ez a
+        // jelentése, nem hiba.
+        ->and($page->transactions[0]->gross->amountMinor)->toBe(-10_000);
+});
+
+it('a VITA szintén a sajátjára', function () {
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response(balance_page(
+        ['id' => 'dp_1', 'object' => 'dispute', 'payment_intent' => 'pi_1'],
+        type: 'adjustment',
+        amount: -3_100_000,
+    ))]);
+
+    $page = $this->gateway->balanceTransactions(now()->subDay(), now(), 'HUF');
+
+    expect($page->transactions[0]->sourceReference)->toBe('dp_1')
+        ->and($page->transactions[0]->type)->toBe(BalanceTransactionType::Dispute);
+});
+
+it('a MEGNYERT vita nem ugyanaz, mint az elvesztett', function () {
+    // A szolgáltató mindkettőt `adjustment`-nek hívja; az előjel különbözteti
+    // meg őket. Egy típusnak olvasva egy megnyert vita olyan fizetést keresne,
+    // amit már egyszer leszámoltunk.
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response(balance_page(
+        ['id' => 'dp_1', 'object' => 'dispute', 'payment_intent' => 'pi_1'],
+        type: 'adjustment',
+        amount: 3_100_000,
+    ))]);
+
+    expect($this->gateway->balanceTransactions(now()->subDay(), now(), 'HUF')->transactions[0]->type)
+        ->toBe(BalanceTransactionType::DisputeReversal);
+});
+
+it('a devizás terhelésnél a megjelenítési összeg is megvan', function () {
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response(balance_page(
+        ['id' => 'ch_1', 'object' => 'charge', 'payment_intent' => 'pi_1', 'currency' => 'huf', 'amount' => 3_100_000]
+    ))]);
+
+    $transaction = $this->gateway->balanceTransactions(now()->subDay(), now(), 'HUF')->transactions[0];
+
+    expect($transaction->presented?->amountMinor)->toBe(31_000)
+        ->and($transaction->presented?->currency->code)->toBe('HUF');
+});
+
+it('az olvashatatlan sort elutasítja, nem olvassa nullának', function () {
+    // Némán nullává téve a teljes összeg hamis eltérésként jelenne meg, a
+    // hiányzó időbélyeg pedig 1970-be tenné a mozgást — rossz hónapba.
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response([
+        'object' => 'list',
+        'has_more' => false,
+        'data' => [['id' => 'txn_1', 'object' => 'balance_transaction', 'type' => 'charge', 'currency' => 'huf']],
+    ])]);
+
+    expect(fn () => $this->gateway->balanceTransactions(now()->subDay(), now(), 'HUF'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a lapozó kurzor a NYERS sorból jön, nem a feldolgozottból', function () {
+    // Egy kihagyott sor különben kétszer lapozódna át, egy egészen kihagyott
+    // oldal pedig csendben véget vetne a bejárásnak, miközben a szolgáltató
+    // azt mondja, van még — részleges válasz, ami teljesnek látszik.
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response([
+        'object' => 'list',
+        'has_more' => true,
+        'data' => [
+            ['id' => 'txn_1', 'object' => 'balance_transaction', 'type' => 'charge', 'amount' => 100,
+                'fee' => 0, 'net' => 100, 'currency' => 'huf', 'created' => 1_772_409_600,
+                'source' => ['id' => 'ch_1', 'object' => 'charge', 'payment_intent' => 'pi_1']],
+            'nem tömb',
+        ],
+    ])]);
+
+    expect($this->gateway->balanceTransactions(now()->subDay(), now(), 'HUF')->nextCursor)->toBe('txn_1');
+});
+
+it('ha nem tudunk kérdezni, a könyv nem üres listaként jön vissza', function () {
+    // Üres lapot adva a rekonciliáció minden rögzítésünket ismeretlen
+    // tranzakciónak jelentené — egy kimaradásból így lesz több száz hamis tétel.
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response(stripe_fixture('rate_limited'), 429)]);
+
+    expect(fn () => $this->gateway->balanceTransactions(now()->subDay(), now(), 'HUF'))
+        ->toThrow(GatewayCallFailed::class);
 });
