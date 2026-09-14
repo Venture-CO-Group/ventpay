@@ -38,7 +38,11 @@ final readonly class VatNumber
     {
         // Inner whitespace too, not just the edges: a number is written with
         // spaces as often as without, and that is not a validity question.
-        $canonical = strtoupper(preg_replace('/\s+/', '', $input) ?? '');
+        // Unicode-aware, and separators too. A number copied out of a PDF or a
+        // web page carries non-breaking spaces, and people write HU-12345678
+        // and HU.12345678 — none of which is a validity question, all of which
+        // the plain \s+ left in place while the docblock claimed otherwise.
+        $canonical = strtoupper(preg_replace('/[\s\p{Zs}.\-\x{00A0}]+/u', '', $input) ?? '');
 
         if (preg_match('/^([A-Z]{2})[0-9A-Z]{2,18}$/', $canonical, $matches) !== 1) {
             // Without the number itself. It is a personal identifier for a sole
@@ -73,7 +77,19 @@ final readonly class VatNumber
         /** @var array<string, string> $exceptions */
         $exceptions = Config::get('ventpay.tax.vat_prefix_countries', []);
 
-        return $exceptions[$this->prefix] ?? $this->prefix;
+        $country = $exceptions[$this->prefix] ?? $this->prefix;
+
+        if (preg_match('/^[A-Z]{2}$/', $country) !== 1) {
+            // A mistyped mapping would otherwise reach a char(2) column with a
+            // CHECK on it — after the network call, as a raw QueryException.
+            // Exactly the shape of failure this type was created to end.
+            throw new InvalidArgumentException(
+                "ventpay.tax.vat_prefix_countries maps '{$this->prefix}' to '{$country}', which is not an "
+                .'ISO 3166-1 alpha-2 country code.'
+            );
+        }
+
+        return $country;
     }
 
     /** The part after the country prefix, as the verification service wants it. */

@@ -83,8 +83,10 @@ final readonly class RuleTaxEngine implements TaxEngine
             return $this->unavailableTreatment($context);
         }
 
-        if ($this->evidenceProblem($context, $check) !== null) {
-            return $this->undecided($context);
+        $problem = $this->evidenceProblem($context, $check);
+
+        if ($problem !== null) {
+            return $this->undecided($context, $problem);
         }
 
         $treatment = $this->walk($context, $check);
@@ -94,7 +96,7 @@ final readonly class RuleTaxEngine implements TaxEngine
             TaxTreatment::OutsideScope => $this->zeroRated($context, $treatment, null, $check),
             TaxTreatment::Domestic => $this->charged($context, $treatment, $this->homeCountry(), $check),
             TaxTreatment::Oss => $this->charged($context, $treatment, $context->customerCountry, $check),
-            TaxTreatment::ManualReview => $this->undecided($context),
+            TaxTreatment::ManualReview => $this->undecided($context, 'the tree'),
         };
     }
 
@@ -114,7 +116,14 @@ final readonly class RuleTaxEngine implements TaxEngine
             'in_eu' => $this->inUnion($context->customerCountry),
             'domestic' => $context->customerCountry === $this->homeCountry(),
             'business' => $context->isBusiness,
-            'vies_valid' => $check instanceof ViesOutcome ? $check->valid : false,
+            // Confirmed FOR THIS COUNTRY. The service answering "valid" says
+            // nothing about whose country it is, and the tree's reverse-charge
+            // rule reads this fact directly: a German VAT number on a customer
+            // billing from Austria would otherwise buy zero-rated treatment on
+            // an Austrian supply, with the determination citing a check whose
+            // own country column says DE. A German company with an Austrian
+            // branch address is an ordinary state of affairs, not an attack.
+            'vies_valid' => $this->confirmedFor($context, $check),
         ];
 
         // Typed loosely on purpose: this comes from a file somebody edits, and
@@ -200,15 +209,7 @@ final readonly class RuleTaxEngine implements TaxEngine
      */
     private function evidenceProblem(TaxContext $context, ViesOutcome|string|null $check): ?string
     {
-        $confirmed = $check instanceof ViesOutcome
-            && $check->valid
-            && $context->vatNumber !== null
-            // The number's own country has to be the one being acted on, or it
-            // establishes a different country than the one charged. Through
-            // VatNumber, not by comparing the prefix: Greece is GR in ISO and
-            // EL on a VAT number, and a direct comparison means no Greek
-            // business is ever confirmed.
-            && VatNumber::parse($context->vatNumber)->country() === $context->customerCountry;
+        $confirmed = $this->establishedByVatNumber($context, $check);
 
         if (! $confirmed) {
             // Only when the country rests on the evidence. A confirmed VAT
@@ -252,6 +253,50 @@ final readonly class RuleTaxEngine implements TaxEngine
         return count($kinds) < $required ? 'insufficient' : null;
     }
 
+    /**
+     * Whether the verification service confirmed this number FOR THIS COUNTRY.
+     *
+     * The country half is not a detail: it is what makes the fact mean what the
+     * tree reads it as. Through VatNumber rather than by comparing the prefix,
+     * because Greece is GR in ISO and EL on a VAT number.
+     */
+    private function confirmedFor(TaxContext $context, ViesOutcome|string|null $check): bool
+    {
+        return $check instanceof ViesOutcome
+            && $check->valid
+            && $context->vatNumber !== null
+            && VatNumber::parse($context->vatNumber)->country() === $context->customerCountry;
+    }
+
+    /**
+     * Whether the customer's country rests on their VAT number rather than on
+     * indications.
+     *
+     * Cross-border, that needs the service's confirmation — an unconfirmed
+     * number establishes nothing, and specifikáció 11.1 makes such a customer a
+     * consumer, which brings 11.2's evidence rule with them.
+     *
+     * Domestically it does not, and the reason is that nothing turns on it. The
+     * treatment is the home rate either way, and a customer who invents a
+     * domestic VAT number gets charged MORE tax rather than less — the safe
+     * direction. Demanding indications here instead would send every ordinary
+     * domestic business to a person the moment their card was issued abroad,
+     * which for a Revolut or Wise card is LT or BE and entirely unremarkable.
+     */
+    private function establishedByVatNumber(TaxContext $context, ViesOutcome|string|null $check): bool
+    {
+        if ($context->vatNumber === null || ! $context->isBusiness) {
+            return false;
+        }
+
+        if (VatNumber::parse($context->vatNumber)->country() !== $context->customerCountry) {
+            return false;
+        }
+
+        return $context->customerCountry === $this->homeCountry()
+            || $this->confirmedFor($context, $check);
+    }
+
     private function viesOutcome(TaxContext $context): ViesOutcome|string|null
     {
         if (! $context->isBusiness || $context->vatNumber === null) {
@@ -281,7 +326,7 @@ final readonly class RuleTaxEngine implements TaxEngine
             );
 
         if ($configured === TaxTreatment::ManualReview) {
-            return $this->undecided($context);
+            return $this->undecided($context, 'the verification service was unreachable');
         }
 
         // The only other sensible setting is "treat as a consumer", which is
@@ -336,7 +381,7 @@ final readonly class RuleTaxEngine implements TaxEngine
         );
     }
 
-    private function undecided(TaxContext $context): TaxDecision
+    private function undecided(TaxContext $context, string $reason): TaxDecision
     {
         return new TaxDecision(
             treatment: TaxTreatment::ManualReview,
@@ -345,6 +390,11 @@ final readonly class RuleTaxEngine implements TaxEngine
             rateBps: 0,
             taxAmount: Money::of(0, $context->amount->currency),
             evidence: $context->evidence,
+            // Carried, because it was computed and then thrown away. Whoever
+            // works the review queue would otherwise re-derive for every item
+            // why it is there, and "contradicting" and "not enough" need
+            // different things done about them.
+            reviewReason: $reason,
         );
     }
 

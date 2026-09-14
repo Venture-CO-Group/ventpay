@@ -64,6 +64,34 @@
 - [x] tizenhárom ültetett hiba, mind elbukott (hármat csak a második körben: a
       VIES-kimaradás útja fedetlen volt)
 
+### A három review-kör után
+
+Hat blokkoló összesen — 3 az elsőben, 3 a másodikban, 2 a harmadikban —, és
+mind ugyanarra a két mintára megy vissza.
+
+**Az első: egy szabály, több helyen leírva, elcsúszik.** Az adószámra NÉGY
+alakszabály élt (kontextus, éles adapter, null driver, DB CHECK), és a
+legszigorúbb az alapértelmezett driveré volt: egy `HU 12345678` — ahogy az
+emberek írják — átment háromon és kivétellel szállt el a negyediken. Most egy
+`VatNumber` típus van, amin mind a négy hívó átmegy. Ugyanez a minta hozta a
+görög csapdát: az ISO kód `GR`, a közösségi adószám prefixe `EL`, és a kettő
+azonosítása egyszer minden görög B2B vevőt elbírálásra küldött, egyszer pedig
+egy görög fogyasztói számlát nulla százalékra vitt.
+
+**A második: a javítás a kimentésbe kerül, nem a tényre.** A harmadik kör
+blokkolója ez volt: az ország-egyezést a bizonyíték-kimentésbe tettem, miközben
+a döntési fa a nyers `vies_valid` tényt olvassa — tehát egy német adószám
+osztrák vevővel MEGKAPTA a fordított adózást, nulla ÁFÁ-val, egy `country='DE'`
+ellenőrzésre hivatkozva. A tesztem pedig egy bizonyítékkal futott, tehát a
+darabszám-szabályon bukott el, nem azon, amit a címe állít: átment volna a
+javítás nélkül is.
+
+Mellé a mérhető üzemi találat: a belföldi B2B-nél nem kérdezünk VIES-t, tehát a
+megerősített-kimentés sosem élt — és egy Revolut- vagy Wise-kártya kibocsátója
+LT vagy BE, amit a rendszer bizonyítékként hoz. Minden ilyen belföldi cég MINDEN
+bizonylata emberi sorba állt volna, miközben ugyanaz a cég határon átnyúlóan
+automatikusan eldől.
+
 ## Amit az M3.2 NEM csinál
 
 - Nem állít ki bizonylatot — az az M3.3.

@@ -14,6 +14,7 @@ use App\Modules\Tax\Domain\EvidenceKind;
 use App\Modules\Tax\Domain\TaxContext;
 use App\Modules\Tax\Domain\TaxTreatment;
 use App\Modules\Tax\Domain\UndeterminableTax;
+use App\Modules\Tax\Domain\VatNumber;
 use App\Modules\Tax\Domain\ViesUnavailable;
 use App\Modules\Tax\Infrastructure\NullVies;
 use App\Modules\Tax\Infrastructure\ViesFactory;
@@ -353,7 +354,7 @@ it('a listán kívüli HOME_COUNTRY megállítja a motort, nem nullkulcsosít', 
 
 it('MINDEN átfedő érvényességi időszakot elutasít, nem csak az azonos kezdetűeket', function () {
     // A kidobott részleges unique index CSAK az azonos `valid_from`-ú, nyitott
-    // végű párt fogta. Az alábbi három alak mind átcsúszott rajta, és mind azt
+    // végű párt fogta. Az alábbi két alak átcsúszott rajta, és mindkettő azt
     // eredményezte, hogy „melyik kulcs volt érvényes" kérdésre két válasz van —
     // amit a lekérdezés sorrendje dönt el, nem a szabály.
     $this->loadTaxRate('HU', 'standard', 2_700, '2020-01-01');
@@ -448,4 +449,20 @@ it('a döntés nem hivatkozhat MÁS bérlő ellenőrzésére', function () {
         'created_at' => now(),
         'updated_at' => now(),
     ]))->toThrow(QueryException::class);
+});
+
+it('a PDF-ből másolt nem törhető szóközt és a kötőjelet is kezeli', function () {
+    // „Ahogy az emberek írják" — és a PDF-ből másolt szám U+00A0-t hordoz, a
+    // kézzel írt pedig kötőjelet. A sima `\s+` egyiket sem vágta, tehát a
+    // docblock többet ígért, mint amit a kód tett.
+    foreach (["HU\u{00A0}12345678", 'HU-12345678', 'HU.12345678', 'hu 12345678'] as $written) {
+        expect(VatNumber::parse($written)->value)->toBe('HU12345678');
+    }
+});
+
+it('a hibás prefix-leképzés is a HÍVÁS ELŐTT derül ki', function () {
+    config()->set('ventpay.tax.vat_prefix_countries', ['EL' => 'GRC']);
+
+    expect(fn () => VatNumber::parse('EL123456789')->country())
+        ->toThrow(InvalidArgumentException::class, 'not an ISO 3166-1 alpha-2 country code');
 });

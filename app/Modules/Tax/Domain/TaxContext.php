@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Tax\Domain;
 
 use App\Modules\Platform\Domain\Money\Money;
+use Illuminate\Support\Facades\Config;
 use InvalidArgumentException;
 
 /**
@@ -39,6 +40,23 @@ final readonly class TaxContext
     ) {
         if (preg_match('/^[A-Z]{2}$/', $customerCountry) !== 1) {
             throw new InvalidArgumentException("'{$customerCountry}' is not an ISO 3166-1 alpha-2 country code.");
+        }
+
+        /** @var array<string, string> $vatPrefixes */
+        $vatPrefixes = Config::get('ventpay.tax.vat_prefix_countries', []);
+
+        if (array_key_exists($customerCountry, $vatPrefixes)) {
+            // A VAT prefix is not a country code, and the difference is worth a
+            // refusal rather than a quiet correction. EL is the live case: it
+            // passes the shape check above, it is not on the member state list,
+            // and it therefore puts a Greek consumer's invoice on the
+            // outside-scope branch at zero per cent with nothing to review.
+            // Whoever passed it has an EL somewhere they think is a country,
+            // and mapping it here would leave that source unfixed.
+            throw new InvalidArgumentException(
+                "'{$customerCountry}' is a VAT number prefix, not an ISO 3166-1 country code — "
+                ."use '{$vatPrefixes[$customerCountry]}'."
+            );
         }
 
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $suppliedOn) !== 1) {

@@ -34,10 +34,23 @@ final readonly class TaxDecision
         public Money $taxAmount,
         public array $evidence,
         public ?string $viesCheckId = null,
+        /**
+         * Why a decision could not be taken. Null on anything decided.
+         *
+         * Kept because the engine works it out and would otherwise discard it:
+         * "the indications disagree" and "there are not enough of them" need
+         * different things done about them, and whoever works the review queue
+         * should not have to re-derive which it was for every item.
+         */
+        public ?string $reviewReason = null,
     ) {}
 
     public function reference(): string
     {
-        return $this->treatment->reference();
+        if ($this->reviewReason === null) {
+            return $this->treatment->reference();
+        }
+
+        return $this->treatment->reference().': '.$this->reviewReason;
     }
 }

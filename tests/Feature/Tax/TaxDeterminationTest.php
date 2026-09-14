@@ -6,6 +6,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
 use App\Modules\Tax\Domain\Contracts\TaxEngine;
 use App\Modules\Tax\Domain\Contracts\Vies;
 use App\Modules\Tax\Domain\Evidence;
@@ -13,6 +14,7 @@ use App\Modules\Tax\Domain\EvidenceKind;
 use App\Modules\Tax\Domain\TaxContext;
 use App\Modules\Tax\Domain\TaxTreatment;
 use App\Modules\Tax\Domain\UndeterminableTax;
+use App\Modules\Tax\Domain\VatNumber;
 use App\Modules\Tax\Domain\ViesOutcome;
 use App\Modules\Tax\Domain\ViesUnavailable;
 use Illuminate\Support\Carbon;
@@ -66,7 +68,24 @@ function vies_says(string $vatNumber, bool $valid): void
                 throw ViesUnavailable::because('this stub only knows '.$this->number);
             }
 
-            return new ViesOutcome($this->valid, Carbon::now(), 'WAPI-TESZT', (string) Str::uuid());
+            // Valódi sort ír, mint az éles adapter. Kitalált azonosítót adva a
+            // döntés egy nem létező ellenőrzésre hivatkozna — amit az idegen
+            // kulcs helyesen elutasít, és amit ez a stub korábban elfedett.
+            $id = (string) Str::uuid();
+
+            DB::table('vies_checks')->insert([
+                'id' => $id,
+                'tenant_id' => app(TenantContext::class)->id(),
+                'vat_number' => $this->number,
+                'country' => VatNumber::parse($this->number)->country(),
+                'requested_at' => Carbon::now(),
+                'valid' => $this->valid,
+                'consultation_number' => 'WAPI-TESZT',
+                'created_at' => Carbon::now(),
+                'updated_at' => Carbon::now(),
+            ]);
+
+            return new ViesOutcome($this->valid, Carbon::now(), 'WAPI-TESZT', $id);
         }
     });
 
@@ -434,8 +453,29 @@ it('a megerősített adószámot egy ELTÉRŐ jelzés nem üti ki', function () 
 });
 
 it('a fordított adózáshoz az adószám ORSZÁGA is egyeznie kell', function () {
-    // Egy német adószám nem támasztja alá, hogy a vevő Ausztriában van. Enélkül
-    // a kimentés más országot igazolna, mint amire a döntés épül.
+    // Egy német adószám nem támasztja alá, hogy a vevő Ausztriában van. Egy
+    // osztrák fióktelepű német cég teljesen hétköznapi adatállapot — nem
+    // támadás —, és enélkül NULLA ÁFÁ-t kapna egy osztrák teljesítésre, a
+    // bizonylat pedig egy `country='DE'` ellenőrzésre hivatkozna.
+    //
+    // KÉT bizonyítékkal, szándékosan: az előző változat eggyel futott, tehát a
+    // darabszám-szabályon akadt meg, nem azon, amit a címe állít — és átment
+    // volna akkor is, ha az ország-egyezés hiányzik.
+    tax_rate('HU', 'standard', 2_700);
+    $at = tax_rate('AT', 'standard', 2_000);
+
+    vies_says('DE123456789', valid: true);
+
+    $decision = $this->engine->determine(tax_context('AT', business: true, vatNumber: 'DE123456789'));
+
+    // Fogyasztóként kezelve: a szám nem igazolja az országot, tehát a két
+    // bizonyíték dönt, és azok egyeznek az osztrák állítással.
+    expect($decision->treatment)->toBe(TaxTreatment::Oss)
+        ->and($decision->taxRateId)->toBe($at)
+        ->and($decision->rateBps)->toBe(2_000);
+});
+
+it('EGY bizonyítékkal ugyanez emberi elbírálás — a két ok NEM keverendő', function () {
     tax_rate('HU', 'standard', 2_700);
     tax_rate('AT', 'standard', 2_000);
 
@@ -445,7 +485,75 @@ it('a fordított adózáshoz az adószám ORSZÁGA is egyeznie kell', function (
         new Evidence(EvidenceKind::BillingAddress, 'AT'),
     ]));
 
-    expect($decision->treatment)->toBe(TaxTreatment::ManualReview);
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview)
+        ->and($decision->reviewReason)->toBe('insufficient');
+});
+
+it('belföldi B2B-t egy KÜLFÖLDI kártyakibocsátó nem visz elbírálásra', function () {
+    // Egy Revolut vagy Wise kártya kibocsátója LT vagy BE, és ezt a rendszer
+    // bizonyítékként hozza. Ellentmondásnak véve MINDEN ilyen belföldi cég
+    // MINDEN bizonylata emberi sorba állna — miközben ugyanaz a cég határon
+    // átnyúlóan automatikusan eldőlne.
+    //
+    // A belföldi adószám az alap: a teljesítés helye ugyanaz így is, úgy is, és
+    // aki kitalál egy magyar adószámot, TÖBB adót fizet, nem kevesebbet.
+    $hu = tax_rate('HU', 'standard', 2_700);
+
+    $decision = $this->engine->determine(tax_context('HU', business: true, vatNumber: 'HU12345678', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'HU'),
+        new Evidence(EvidenceKind::PaymentMethodCountry, 'LT'),
+    ]));
+
+    expect($decision->treatment)->toBe(TaxTreatment::Domestic)
+        ->and($decision->taxRateId)->toBe($hu);
+});
+
+it('az EL mint ORSZÁGKÓD elutasítva — nem csendben leképezve', function () {
+    // Az alakellenőrzésen átmegy, a tagállamlistán nincs rajta: elfogadva egy
+    // görög fogyasztói számla 24% helyett NULLA százalékon állna ki, „outside
+    // scope" hivatkozással, elbírálás nélkül. A csendes leképezés azért nem jó,
+    // mert a hívónál marad egy EL, amit országnak hisz.
+    expect(fn () => tax_context('EL'))
+        ->toThrow(InvalidArgumentException::class, 'is a VAT number prefix');
+});
+
+it('a MEGERŐSÍTETT adószám bizonyíték nélkül is elég — és rögzíthető', function () {
+    // A motor és a rögzítő ugyanazt kell mondja. A motor szerint a megerősített
+    // szám önmagában áll; ha a rögzítő ezt kivétellel utasítja el, az első ilyen
+    // fordított adózású számla kezeletlen hibával viszi el a futást.
+    tax_rate('HU', 'standard', 2_700);
+
+    vies_says('DE123456789', valid: true);
+
+    $decision = $this->engine->determine(tax_context('DE', business: true, vatNumber: 'DE123456789', evidence: []));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ReverseCharge);
+
+    $id = app(TaxDeterminations::class)
+        ->record((string) Str::uuid(), $decision);
+
+    expect(DB::table('tax_determinations')->where('id', $id)->value('treatment'))->toBe('reverse_charge');
+});
+
+it('az elbírálás OKA is rögzül, nem csak a ténye', function () {
+    // Aki az elbírálási sort dolgozza fel, különben minden tételnél újra
+    // levezeti, miért került oda — és az „ellentmondanak" meg a „kevés van
+    // belőlük" más teendőt kíván.
+    tax_rate('AT', 'standard', 2_000);
+
+    $decision = $this->engine->determine(tax_context('AT', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'AT'),
+        new Evidence(EvidenceKind::PaymentMethodCountry, 'DE'),
+    ]));
+
+    expect($decision->reviewReason)->toBe('contradicting')
+        ->and($decision->reference())->toBe('manual review: contradicting');
+
+    $id = app(TaxDeterminations::class)
+        ->record((string) Str::uuid(), $decision);
+
+    expect(DB::table('tax_determinations')->where('id', $id)->value('reference'))
+        ->toBe('manual review: contradicting');
 });
 
 it('ugyanaz a bizonyítékfajta kétszer NEM két bizonyíték', function () {

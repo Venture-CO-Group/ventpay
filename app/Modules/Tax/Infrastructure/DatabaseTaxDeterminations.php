@@ -51,7 +51,14 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
             ]);
 
             if ($decision->evidence === []) {
-                if ($decision->treatment->isDecided() && $decision->placeOfSupply !== null) {
+                if ($decision->treatment->isDecided()
+                    && $decision->placeOfSupply !== null
+                    // A confirmed VAT number is grounds on its own — that is
+                    // the engine's own rule, and without this line the engine's
+                    // ordinary reverse-charge output would throw here. Two
+                    // statements about the same thing, and one of them wrong,
+                    // is how a billing run dies on an exception nobody expected.
+                    && $decision->viesCheckId === null) {
                     // A decision that names a place of supply with nothing
                     // behind it is the row an audit reads as the answer. The
                     // engine will not produce one — it refuses first — and this
