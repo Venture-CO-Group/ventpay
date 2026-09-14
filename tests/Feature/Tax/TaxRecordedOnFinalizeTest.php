@@ -15,9 +15,10 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Concerns\LoadsTaxRates;
 use Tests\Concerns\RefreshesSchema;
 
-uses(RefreshesSchema::class);
+uses(RefreshesSchema::class, LoadsTaxRates::class);
 
 /**
  * Specifikáció 11: a döntés a véglegesítéskor RÖGZÜL, és onnantól nem számolódik
@@ -26,6 +27,7 @@ uses(RefreshesSchema::class);
  * kiállított bizonylat.
  */
 beforeEach(function () {
+    $this->clearTaxRates();
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
     $this->context->bind($this->tenant->id);
@@ -45,21 +47,7 @@ afterEach(fn () => Carbon::setTestNow());
  */
 function recorded_tax_rate(string $country, string $kind, int $bps): string
 {
-    $id = (string) Str::uuid();
-
-    DB::table('tax_rates')->insert([
-        'id' => $id,
-        'country' => $country,
-        'kind' => $kind,
-        'rate_bps' => $bps,
-        'valid_from' => '2020-01-01',
-        'valid_to' => null,
-        'source' => 'teszt',
-        'created_at' => now(),
-        'updated_at' => now(),
-    ]);
-
-    return $id;
+    return test()->loadTaxRate($country, $kind, $bps);
 }
 
 function recorded_decision(TaxTreatment $treatment, ?string $rateId, int $bps): TaxDecision

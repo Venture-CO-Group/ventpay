@@ -24,9 +24,10 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Tests\Concerns\LoadsTaxRates;
 use Tests\Concerns\RefreshesSchema;
 
-uses(RefreshesSchema::class);
+uses(RefreshesSchema::class, LoadsTaxRates::class);
 
 /**
  * A visszautasítási utak.
@@ -36,6 +37,7 @@ uses(RefreshesSchema::class);
  * MÉGIS ad egy választ — és az a válasz egy adóhatóság felé tett állítás.
  */
 beforeEach(function () {
+    $this->clearTaxRates();
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
     $this->context->bind($this->tenant->id);
@@ -71,12 +73,30 @@ it('a fa ismeretlen TÉNYRE megáll, nem lépi át a szabályt', function () {
         ->toThrow(RuntimeException::class, 'in_eu_');
 });
 
-it('a fa ismeretlen ELBÁNÁSRA is megáll', function () {
+it('a fa ismeretlen ELBÁNÁSRA is megáll, megnevezve a szabályt', function () {
+    // Nem nyers `ValueError`: a fa többi hibája megmondja, HÁNYADIK szabály
+    // rossz és mi a megengedett halmaz. Egy fájlt, amit emberek szerkesztenek,
+    // nem szabad úgy elutasítani, hogy a hibaüzenet nem mutat a sorra.
     config()->set('ventpay.tax.decision_tree', [
         ['when' => [], 'then' => 'kedvezmenyes'],
     ]);
 
-    expect(fn () => app(TaxEngine::class)->determine(refusal_context()))->toThrow(ValueError::class);
+    expect(fn () => app(TaxEngine::class)->determine(refusal_context()))
+        ->toThrow(RuntimeException::class, "rule 0 names the treatment 'kedvezmenyes'");
+});
+
+it('a fa nem BOOL értékű feltételére is megáll', function () {
+    // Az összehasonlítás szigorú, tehát a `'true'` sztring SOSEM illeszkedne —
+    // a szabály némán kikapcsolna, és az alatta lévő venné át. Ha ez a
+    // fordított adózás szabályával történik, minden határon átnyúló B2B vevőnek
+    // ÁFÁ-t számlázunk, amíg valaki észre nem veszi.
+    config()->set('ventpay.tax.decision_tree', [
+        ['when' => ['in_eu' => 'true'], 'then' => 'domestic'],
+        ['when' => [], 'then' => 'oss'],
+    ]);
+
+    expect(fn () => app(TaxEngine::class)->determine(refusal_context()))
+        ->toThrow(RuntimeException::class, 'every fact this engine establishes is a boolean');
 });
 
 it('elbánás nélküli szabály nem szabály', function () {
@@ -111,7 +131,7 @@ it('üres fa nem jelent szabad utat', function () {
 });
 
 it('a lezárt érvényességű kulcsot a lezárás UTÁN nem alkalmazza', function () {
-    DB::table('tax_rates')->insert([
+    $this->ownedTaxRates()->insert([
         'id' => (string) Str::uuid(), 'country' => 'HU', 'kind' => 'standard', 'rate_bps' => 2_700,
         'valid_from' => '2020-01-01', 'valid_to' => '2026-03-31', 'source' => 'teszt',
         'created_at' => now(), 'updated_at' => now(),
@@ -125,7 +145,7 @@ it('a lezárt érvényességű kulcsot a lezárás UTÁN nem alkalmazza', functi
 });
 
 it('az érvényesség KEZDETE előtt sem alkalmazza', function () {
-    DB::table('tax_rates')->insert([
+    $this->ownedTaxRates()->insert([
         'id' => (string) Str::uuid(), 'country' => 'HU', 'kind' => 'standard', 'rate_bps' => 2_500,
         'valid_from' => '2026-07-01', 'valid_to' => null, 'source' => 'teszt',
         'created_at' => now(), 'updated_at' => now(),
@@ -144,14 +164,14 @@ it('két nyitott végű kulcs ugyanarra az országra és fajtára NEM létezhet'
         'created_at' => now(), 'updated_at' => now(),
     ];
 
-    DB::table('tax_rates')->insert(['id' => (string) Str::uuid()] + $row);
+    $this->ownedTaxRates()->insert(['id' => (string) Str::uuid()] + $row);
 
-    expect(fn () => DB::table('tax_rates')->insert(['id' => (string) Str::uuid()] + $row))
+    expect(fn () => $this->ownedTaxRates()->insert(['id' => (string) Str::uuid()] + $row))
         ->toThrow(QueryException::class);
 });
 
 it('a lezárás nem eshet a kezdet elé', function () {
-    expect(fn () => DB::table('tax_rates')->insert([
+    expect(fn () => $this->ownedTaxRates()->insert([
         'id' => (string) Str::uuid(), 'country' => 'HU', 'kind' => 'standard', 'rate_bps' => 2_700,
         'valid_from' => '2026-07-01', 'valid_to' => '2026-01-01', 'source' => 'teszt',
         'created_at' => now(), 'updated_at' => now(),
@@ -161,7 +181,7 @@ it('a lezárás nem eshet a kezdet elé', function () {
 it('kétszáz százalék fölötti kulcsot a séma sem enged', function () {
     // Nem a szám a lényeg, hanem hogy egy elcsúszott tizedesjegy ne érjen el
     // bizonylatig: 27% helyett 2700% ugyanúgy „szám".
-    expect(fn () => DB::table('tax_rates')->insert([
+    expect(fn () => $this->ownedTaxRates()->insert([
         'id' => (string) Str::uuid(), 'country' => 'HU', 'kind' => 'standard', 'rate_bps' => 270_000,
         'valid_from' => '2020-01-01', 'valid_to' => null, 'source' => 'teszt',
         'created_at' => now(), 'updated_at' => now(),
@@ -253,4 +273,81 @@ it('a szabálytalan teljesítési dátumot a kontextus sem fogadja el', function
         amount: Money::of(1, new Currency('EUR', 2)),
         suppliedOn: 'tegnap',
     ))->toThrow(InvalidArgumentException::class);
+});
+
+it('a VIES végpont csak https lehet', function () {
+    // Ami itt utazik, az egy adószám; ami visszajön, az eldönti, hogy a számla
+    // számol-e ÁFÁ-t. Titkosítatlan csatornán mindkettőt az útvonalon lévő
+    // választja meg. Az alapérték https — az M3.1 megtanulta, hogy egy
+    // alapérték nem garancia.
+    config()->set('ventpay.tax.vies_driver', 'eu');
+    config()->set('ventpay.live.invoicing', true);
+    config()->set('ventpay.tax.vies_endpoint', 'http://vies.example/x');
+
+    Http::preventStrayRequests();
+
+    expect(fn () => app(Vies::class)->check('DE123456789'))->toThrow(InvalidArgumentException::class);
+});
+
+it('a nem kanonikus adószámot NORMALIZÁLJA, nem ejti el a hívás után', function () {
+    // Ahogy egy ügyfél beírja: kisbetűvel, szóközzel. A nyers alakot a DB CHECK
+    // elutasítja — a VIES viszont már válaszolt, tehát a hiba a hálózati hívás
+    // UTÁN jön, nyers QueryException-ként, amire az adómotornak nincs ága.
+    config()->set('ventpay.tax.vies_driver', 'eu');
+    config()->set('ventpay.live.invoicing', true);
+    config()->set('ventpay.tax.vies_endpoint', 'https://vies.example/x');
+
+    Http::fake(['vies.example/*' => Http::response(
+        '<?xml version="1.0"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">'
+        .'<soap:Body><checkVatResponse xmlns="urn:ec.europa.eu:taxud:vies:services:checkVat:types">'
+        .'<valid>true</valid><requestIdentifier>WAPI-1</requestIdentifier>'
+        .'</checkVatResponse></soap:Body></soap:Envelope>'
+    )]);
+
+    expect(app(Vies::class)->check(' de 123456789 ')->valid)->toBeTrue()
+        ->and(DB::table('vies_checks')->value('vat_number'))->toBe('DE123456789');
+});
+
+it('a nem kanonikus alakra a gyorsítótár is talál', function () {
+    config()->set('ventpay.tax.vies_driver', 'eu');
+    config()->set('ventpay.live.invoicing', true);
+    config()->set('ventpay.tax.vies_endpoint', 'https://vies.example/x');
+
+    $service = new ArrayObject(['up' => true]);
+
+    Http::fake(fn () => $service['up']
+        ? Http::response(
+            '<?xml version="1.0"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">'
+            .'<soap:Body><checkVatResponse xmlns="urn:ec.europa.eu:taxud:vies:services:checkVat:types">'
+            .'<valid>true</valid><requestIdentifier>WAPI-1</requestIdentifier>'
+            .'</checkVatResponse></soap:Body></soap:Envelope>'
+        )
+        : Http::response('', 503));
+
+    app(Vies::class)->check('DE123456789');
+
+    $service['up'] = false;
+
+    // Kisbetűvel, szóközzel — ugyanaz a szám. Enélkül a #44 döntése úgy sülne
+    // el, hogy a kimaradás mindig emberi elbírálás, a tárolt bizonyíték pedig
+    // olvasatlanul ül a táblában.
+    expect(app(Vies::class)->check(' de 123456789 ')->fromCache)->toBeTrue();
+});
+
+it('a listán kívüli HOME_COUNTRY megállítja a motort, nem nullkulcsosít', function () {
+    // A fa az `in_eu`-t a `domestic` ELŐTT vizsgálja, tehát egy tagállamlistán
+    // kívüli honos ország esetén MINDEN belföldi ügylet az outside_scope ágra
+    // fut: nulla százalék, „outside scope" hivatkozással, hiba nélkül. Egy
+    // elgépelt környezeti változó, vagy egy második telephely a lista
+    // frissítése nélkül — és a számlázás csendben ÁFA nélkül megy tovább.
+    $this->loadTaxRate('HU', 'standard', 2_700);
+
+    config()->set('ventpay.tax.home_country', 'CH');
+
+    expect(fn () => app(TaxEngine::class)->determine(refusal_context('CH')))
+        ->toThrow(RuntimeException::class, 'not in ventpay.tax.eu_member_states');
+
+    // És nem csak a honos országra kérdezve: bármely belföldi döntés útjába esik.
+    expect(fn () => app(TaxEngine::class)->determine(refusal_context('HU')))
+        ->toThrow(RuntimeException::class, 'not in ventpay.tax.eu_member_states');
 });

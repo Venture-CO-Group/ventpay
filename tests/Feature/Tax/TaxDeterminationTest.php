@@ -16,11 +16,11 @@ use App\Modules\Tax\Domain\UndeterminableTax;
 use App\Modules\Tax\Domain\ViesOutcome;
 use App\Modules\Tax\Domain\ViesUnavailable;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Concerns\LoadsTaxRates;
 use Tests\Concerns\RefreshesSchema;
 
-uses(RefreshesSchema::class);
+uses(RefreshesSchema::class, LoadsTaxRates::class);
 
 /**
  * Specifikáció 11.1, a döntési fa MINDEN ága.
@@ -30,6 +30,7 @@ uses(RefreshesSchema::class);
  * változik, pontosan látszik, melyik állítás dől meg vele.
  */
 beforeEach(function () {
+    $this->clearTaxRates();
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
     $this->context->bind($this->tenant->id);
@@ -43,21 +44,7 @@ afterEach(fn () => Carbon::setTestNow());
 
 function tax_rate(string $country, string $kind, int $bps, string $from = '2020-01-01', ?string $to = null): string
 {
-    $id = (string) Str::uuid();
-
-    DB::table('tax_rates')->insert([
-        'id' => $id,
-        'country' => $country,
-        'kind' => $kind,
-        'rate_bps' => $bps,
-        'valid_from' => $from,
-        'valid_to' => $to,
-        'source' => 'teszt',
-        'created_at' => now(),
-        'updated_at' => now(),
-    ]);
-
-    return $id;
+    return test()->loadTaxRate($country, $kind, $bps, $from, $to);
 }
 
 /**
@@ -344,4 +331,90 @@ it('belföldi B2B-nél a VIES-t meg sem kérdezi', function () {
 
     expect($this->engine->determine(tax_context('HU', business: true, vatNumber: 'HU12345678'))->taxRateId)
         ->toBe($hu);
+});
+
+it('ÉRVÉNYTELEN VIES után visszatér a két bizonyíték szabálya', function () {
+    // A kimentés indoklása az, hogy „a VIES a bizonyíték". Ez csak akkor áll,
+    // ha a VIES ÉRVÉNYESET mondott. Az érvénytelen szám a spec 11.1 szerint
+    // fogyasztóvá teszi a vevőt — és a 11.2 szabálya ezzel együtt jön, nem
+    // marad le róla.
+    tax_rate('HU', 'standard', 2_700);
+    tax_rate('DE', 'standard', 1_900);
+
+    vies_says('DE999999999', valid: false);
+
+    $decision = $this->engine->determine(tax_context('DE', business: true, vatNumber: 'DE999999999', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'DE'),
+    ]));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview);
+});
+
+it('a bizonyítéknak AZT az országot kell alátámasztania, amin a döntés áll', function () {
+    // Ez volt a rés: a bizonyítékok egymással egyeztek, csak épp mással, mint a
+    // vevő önbevallott országa. A döntés osztrák kulccsal számolt volna, és a
+    // MELLÉ rögzített bizonyíték Németországot mondja — pont az a sor, amit egy
+    // adóellenőrzés elolvas.
+    tax_rate('HU', 'standard', 2_700);
+    tax_rate('AT', 'standard', 2_000);
+
+    $decision = $this->engine->determine(tax_context('AT', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'DE'),
+        new Evidence(EvidenceKind::PaymentMethodCountry, 'DE'),
+    ]));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview)
+        ->and($decision->placeOfSupply)->toBeNull();
+});
+
+it('EU-n KÍVÜLI állítás sem áll, ha a bizonyíték az Unióba mutat', function () {
+    // Itt a tét a legnagyobb: elfogadva nulla ÁFÁ-t számláznánk egy uniós
+    // fogyasztónak. A darabszám-szabály alól az EU-n kívüli ügylet fel van
+    // mentve — a KÖVETKEZETESSÉG alól nem.
+    tax_rate('HU', 'standard', 2_700);
+
+    $decision = $this->engine->determine(tax_context('US', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'DE'),
+    ]));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview);
+});
+
+it('EU-n kívüli vevőnél bizonyíték NÉLKÜL sem áll meg a számlázás', function () {
+    // Se ide, se oda nem számolunk ÁFÁ-t, tehát egy második jelzés egyetlen
+    // számot sem változtatna — és a követelése egy eladást állítana meg
+    // semmiért.
+    tax_rate('HU', 'standard', 2_700);
+
+    expect($this->engine->determine(tax_context('US', evidence: []))->treatment)
+        ->toBe(TaxTreatment::OutsideScope);
+});
+
+it('a fordított adózáshoz az adószám ORSZÁGA is egyeznie kell', function () {
+    // Egy német adószám nem támasztja alá, hogy a vevő Ausztriában van. Enélkül
+    // a kimentés más országot igazolna, mint amire a döntés épül.
+    tax_rate('HU', 'standard', 2_700);
+    tax_rate('AT', 'standard', 2_000);
+
+    vies_says('DE123456789', valid: true);
+
+    $decision = $this->engine->determine(tax_context('AT', business: true, vatNumber: 'DE123456789', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'AT'),
+    ]));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview);
+});
+
+it('ugyanaz a bizonyítékfajta kétszer NEM két bizonyíték', function () {
+    // Két számlázási cím egy jelzés kétszer leírva. A spec „egymásnak nem
+    // ellentmondó" fordulata független forrásokat ért — egy cím önmagát
+    // megerősítve semmit nem erősít meg.
+    tax_rate('AT', 'standard', 2_000);
+
+    $decision = $this->engine->determine(tax_context('AT', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'AT'),
+        new Evidence(EvidenceKind::BillingAddress, 'AT'),
+    ]));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview);
 });

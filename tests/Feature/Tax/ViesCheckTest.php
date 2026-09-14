@@ -10,9 +10,10 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Tests\Concerns\LoadsTaxRates;
 use Tests\Concerns\RefreshesSchema;
 
-uses(RefreshesSchema::class);
+uses(RefreshesSchema::class, LoadsTaxRates::class);
 
 /**
  * Specifikáció 11.3. A VIES kimaradása nem kivétel, hanem üzemi állapot: a
@@ -20,6 +21,7 @@ uses(RefreshesSchema::class);
  * megáll, egy hónapban többször áll meg.
  */
 beforeEach(function () {
+    $this->clearTaxRates();
     config()->set('ventpay.tax.vies_driver', 'eu');
     config()->set('ventpay.live.invoicing', true);
     config()->set('ventpay.tax.vies_endpoint', 'https://vies.example/services/checkVatService');

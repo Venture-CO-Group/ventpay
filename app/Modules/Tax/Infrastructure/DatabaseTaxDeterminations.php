@@ -11,6 +11,7 @@ use App\Modules\Tax\Domain\TaxDecision;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
+use LogicException;
 
 /**
  * The decision, and the grounds it rested on, written down once.
@@ -50,6 +51,19 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
             ]);
 
             if ($decision->evidence === []) {
+                if ($decision->treatment->isDecided() && $decision->placeOfSupply !== null) {
+                    // A decision that names a place of supply with nothing
+                    // behind it is the row an audit reads as the answer. The
+                    // engine will not produce one — it refuses first — and this
+                    // is the guard for the caller that builds a decision by
+                    // hand, because "the engine would not do that" is not a
+                    // property of the table.
+                    throw new LogicException(
+                        'A tax determination naming a place of supply must carry the evidence for it. '
+                        .'Recording the conclusion without its grounds is worse than recording nothing.'
+                    );
+                }
+
                 return;
             }
 

@@ -7,6 +7,7 @@ use App\Modules\Fx\Domain\FxRateTooOld;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\Rounding;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Tax\Domain\Contracts\TaxEngine;
 use App\Modules\Tax\Domain\Evidence;
@@ -15,9 +16,10 @@ use App\Modules\Tax\Domain\TaxContext;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Concerns\LoadsTaxRates;
 use Tests\Concerns\RefreshesSchema;
 
-uses(RefreshesSchema::class);
+uses(RefreshesSchema::class, LoadsTaxRates::class);
 
 /**
  * Specifikáció 11 + 7: devizás bizonylaton a HUF ÁFA-érték a TELJESÍTÉS napi
@@ -28,6 +30,7 @@ uses(RefreshesSchema::class);
  * forintra váltva, majd adózva — két kerekítés lenne ugyanazon az összegen.
  */
 beforeEach(function () {
+    $this->clearTaxRates();
     config()->set('ventpay.fx.provider', 'mnb');
     config()->set('ventpay.live.fx', true);
 
@@ -37,7 +40,7 @@ beforeEach(function () {
 
     Carbon::setTestNow(Carbon::parse('2026-04-10T09:00:00Z'));
 
-    DB::table('tax_rates')->insert([
+    $this->ownedTaxRates()->insert([
         'id' => (string) Str::uuid(), 'country' => 'HU', 'kind' => 'standard', 'rate_bps' => 2_700,
         'valid_from' => '2020-01-01', 'valid_to' => null, 'source' => 'teszt',
         'created_at' => now(), 'updated_at' => now(),
@@ -82,12 +85,16 @@ it('az ÁFA a bizonylat devizájában dől el, és utána forintosodik — EGY k
         ->and($converted->rateIds())->toHaveCount(1);
 });
 
-it('az adó NEM a forintosított összegen számolódik', function () {
-    // Fordított sorrendben: 100,00 € → 40 237 Ft, annak 27%-a 10 864 Ft — ez
-    // történetesen ugyanaz. A különbség ott jön elő, ahol a két kerekítés
-    // eltérő irányba esik, és akkor egy bizonylat forintértéke nem egyezik az
-    // eurós összeg átváltásával. A sorrend ezért nem ízlés kérdése.
-    $net = Money::of(3_333, new Currency('EUR', 2));
+it('az adó NEM a forintosított összegen számolódik — és ez KÉT FORINT különbség', function () {
+    // Az előző változat 33,33 €-t használt, ahol a két sorrend történetesen
+    // ugyanazt adja — vagyis a teszt zöld maradt volna akkor is, ha valaki
+    // felcseréli őket. Egy őr, ami nem tud megbukni, dokumentáció.
+    //
+    // 10,01 € az első reális összeg, ahol a két kerekítés szétválik:
+    //   helyes  : 10,01 € × 27% = 2,70 € → × 402,37 = 1 086 Ft
+    //   fordítva: 10,01 € → 4 028 Ft   → × 27%     = 1 088 Ft
+    $net = Money::of(1_001, new Currency('EUR', 2));
+    $huf = new Currency('HUF', 0);
 
     $decision = app(TaxEngine::class)->determine(new TaxContext(
         customerCountry: 'HU',
@@ -103,17 +110,19 @@ it('az adó NEM a forintosított összegen számolódik', function () {
 
     $fx = app(Fx::class);
 
-    // 33,33 € × 27% = 8,9991 € → 9,00 € → 3 621,33 Ft → 3 621 Ft.
-    expect($decision->taxAmount->amountMinor)->toBe(900)
-        ->and($fx->convert($decision->taxAmount, new Currency('HUF', 0), '2026-04-10')->amount->amountMinor)
-        ->toBe(3_621);
+    expect($decision->taxAmount->amountMinor)->toBe(270);
 
-    // Míg a másik sorrend: 33,33 € → 13 411 Ft, annak 27%-a 3 621 Ft. Itt
-    // egyezik; a teszt azt rögzíti, MELYIK sorrend a szabály, nem azt, hogy
-    // mindig eltérnek.
-    $inHuf = $fx->convert($net, new Currency('HUF', 0), '2026-04-10');
+    $correct = $fx->convert($decision->taxAmount, $huf, '2026-04-10')->amount->amountMinor;
 
-    expect($inHuf->amount->amountMinor)->toBe(13_411);
+    expect($correct)->toBe(1_086);
+
+    // A tiltott sorrend, kiszámolva: előbb forintosít, aztán adózik.
+    $netInHuf = $fx->convert($net, $huf, '2026-04-10')->amount;
+    $wrong = Rounding::halfUp($netInHuf->amountMinor, 2_700, 10_000);
+
+    expect($wrong)->toBe(1_088)
+        // A teszt lényege: a kettő NEM ugyanaz, tehát a fenti állítás mérhető.
+        ->and($wrong)->not->toBe($correct);
 });
 
 it('árfolyam nélkül a forintosítás megtagad — az adó attól még eldől', function () {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Tax\Infrastructure;
 
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Tax\Domain\Contracts\Vies;
 use App\Modules\Tax\Domain\ViesOutcome;
 use App\Modules\Tax\Domain\ViesUnavailable;
@@ -49,20 +50,27 @@ final readonly class EuVies implements Vies
     public function __construct(
         private Http $http,
         private DatabaseManager $database,
+        private TenantContext $tenants,
     ) {}
 
     public function check(string $vatNumber): ViesOutcome
     {
-        [$country, $number] = $this->split($vatNumber);
+        // The canonical form, used from here on and nowhere else the raw input.
+        // A customer types 'de123456789 ' and the service happily answers it —
+        // and then the insert fails a CHECK constraint, *after* the network
+        // call, as a raw QueryException that the tax engine has no branch for.
+        // The lookup below would miss for the same reason, so a cached check
+        // written under the canonical form would sit there unread.
+        [$canonical, $country] = $this->split($vatNumber);
 
         try {
-            $answer = $this->ask($country, $number);
+            $answer = $this->ask($country, substr($canonical, 2));
         } catch (ViesUnavailable $e) {
             // The cache is consulted only after the service has actually
             // failed, never instead of asking. A check that is on file is
             // evidence about the day it was made, and using it while the
             // service is up would silently age every verification.
-            $cached = $this->recentCheck($vatNumber);
+            $cached = $this->recentCheck($canonical);
 
             if ($cached === null) {
                 throw $e;
@@ -71,7 +79,7 @@ final readonly class EuVies implements Vies
             return $cached;
         }
 
-        return $this->record($vatNumber, $country, $answer);
+        return $this->record($canonical, $country, $answer);
     }
 
     /**
@@ -85,7 +93,7 @@ final readonly class EuVies implements Vies
                 ->withBody($this->envelope($country, $number), 'text/xml')
                 ->timeout(self::TIMEOUT_SECONDS)
                 ->connectTimeout(self::CONNECT_TIMEOUT_SECONDS)
-                ->post((string) Config::get('ventpay.tax.vies_endpoint'));
+                ->post($this->endpoint());
         } catch (ConnectionException $e) {
             throw ViesUnavailable::because('the service did not answer', $e);
         }
@@ -94,6 +102,10 @@ final readonly class EuVies implements Vies
             throw ViesUnavailable::because('the service answered '.$response->status());
         }
 
+        // The parser's guard, not the socket's: by here the body has been read.
+        // A real limit on what arrives belongs in the HTTP client, and this one
+        // stops an oversized answer from being parsed twice rather than from
+        // being received.
         if (strlen($response->body()) > self::MAX_BODY_BYTES) {
             throw ViesUnavailable::because('the answer was larger than a verification can be');
         }
@@ -152,9 +164,12 @@ final readonly class EuVies implements Vies
 
         $this->table()->insert([
             'id' => $id,
-            'tenant_id' => $this->database->connection()->selectOne(
-                "select nullif(current_setting('".$this->sessionVariable()."', true), '')::uuid as id"
-            )?->id,
+            // Through the context, like every other writer in this system. Read
+            // straight from the session variable it could be null, and the
+            // failure would then be a not-null violation *after* the network
+            // call — losing the service's answer — instead of the domain error
+            // the caller can act on.
+            'tenant_id' => $this->tenants->id(),
             'vat_number' => $vatNumber,
             'country' => $country,
             'requested_at' => $requestedAt,
@@ -202,19 +217,50 @@ final readonly class EuVies implements Vies
     }
 
     /**
+     * The configured endpoint, over TLS.
+     *
+     * Checked rather than assumed: the default is https, and M3.1 learned that
+     * a default is not a guarantee — an env var is one line. What travels here
+     * is a VAT number and what comes back decides whether an invoice charges
+     * tax, so an unauthenticated channel lets anybody on the path choose both.
+     */
+    private function endpoint(): string
+    {
+        $endpoint = (string) Config::get('ventpay.tax.vies_endpoint');
+
+        if (! str_starts_with($endpoint, 'https://')) {
+            throw new InvalidArgumentException(
+                'The VAT verification endpoint must be https. Over plain HTTP anybody on the path can '
+                .'decide whether an invoice charges tax.'
+            );
+        }
+
+        return $endpoint;
+    }
+
+    /**
+     * The canonical number and its country prefix.
+     *
+     * Returning the canonical form rather than only its halves is the point:
+     * everything downstream — the request, the row, the lookup — has to use the
+     * same string, and a normalisation that stays inside this method is a
+     * normalisation three callers do not get.
+     *
      * @return array{0: string, 1: string}
      */
     private function split(string $vatNumber): array
     {
-        $vatNumber = strtoupper(trim($vatNumber));
+        // Inner whitespace too: 'HU 12345678' is how people write it, and it is
+        // a shape question rather than a validity one.
+        $canonical = strtoupper(preg_replace('/\s+/', '', $vatNumber) ?? '');
 
-        if (preg_match('/^([A-Z]{2})([0-9A-Z]{2,18})$/', $vatNumber, $matches) !== 1) {
+        if (preg_match('/^([A-Z]{2})[0-9A-Z]{2,18}$/', $canonical, $matches) !== 1) {
             // It goes into the request body, and into a column with a CHECK on
             // it. Neither is a good place to find out the shape was wrong.
             throw new InvalidArgumentException("'{$vatNumber}' is not a community VAT number.");
         }
 
-        return [$matches[1], $matches[2]];
+        return [$canonical, $matches[1]];
     }
 
     private function envelope(string $country, string $number): string
@@ -232,17 +278,6 @@ final readonly class EuVies implements Vies
               </soap:Body>
             </soap:Envelope>
             XML;
-    }
-
-    private function sessionVariable(): string
-    {
-        $variable = (string) Config::get('ventpay.tenancy.session_variable');
-
-        if (preg_match('/^[a-z_][a-z0-9_.]*$/', $variable) !== 1) {
-            throw new InvalidArgumentException("Refusing to use '{$variable}' as a session variable name.");
-        }
-
-        return $variable;
     }
 
     private function table(): Builder

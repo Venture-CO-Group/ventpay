@@ -69,12 +69,31 @@ return new class extends Migration
             'alter table tax_rates add constraint tax_rates_period_ordered
              check (valid_to is null or valid_to >= valid_from)'
         );
-        // One rate of a kind in force at a time, per country. Without this a
-        // second row covering the same day would make "which rate applied"
-        // a question with two answers.
+        // One rate of a kind in force at a time, per country — and this has to
+        // be an exclusion constraint, not a unique index.
+        //
+        // A partial unique index on (country, kind, valid_from) where valid_to
+        // is null catches only two open-ended rows starting on the same day. It
+        // lets through two open-ended rows with different starts, and any
+        // closed row overlapping an open one — which is what a hand-loaded
+        // table produces from one mistyped valid_to, and these rates are loaded
+        // by a person (HUMAN-QUEUE #45). Two rows in force on a day makes
+        // "which rate applied" a question with two answers, settled by whichever
+        // the scan reached first, and the document would cite the winner and
+        // look perfectly consistent with itself.
+        //
+        // daterange is half-open, so a rate ending on the 30th and one starting
+        // on the 1st do not overlap; the +1 turns the inclusive valid_to the
+        // column means into the exclusive upper bound the range wants. A null
+        // valid_to becomes an unbounded end, which is exactly "still in force".
+        DB::statement('create extension if not exists btree_gist');
         DB::statement(
-            'create unique index tax_rates_no_overlap on tax_rates
-             (country, kind, valid_from) where valid_to is null'
+            "alter table tax_rates add constraint tax_rates_no_overlap
+             exclude using gist (
+                 country with =,
+                 kind with =,
+                 daterange(valid_from, case when valid_to is null then null else valid_to + 1 end, '[)') with &&
+             )"
         );
 
         Schema::create('vies_checks', function (Blueprint $table): void {
@@ -124,6 +143,17 @@ return new class extends Migration
             'alter table tax_determinations add constraint tax_determinations_tenant_id_unique unique (tenant_id, id)'
         );
 
+        // One decision per document. The table is append-only, so a second
+        // determination for the same document could never be reconciled with
+        // the first: both would stand and nothing would say which one the
+        // document charged. A re-determination is refused rather than recorded
+        // — if a document's tax has to change, the document is voided and
+        // reissued, which is how every other correction in this system works.
+        DB::statement(
+            'create unique index tax_determinations_one_per_document on tax_determinations
+             (tenant_id, billing_document_id) where billing_document_id is not null'
+        );
+
         DB::statement(
             'alter table tax_determinations add constraint tax_determinations_treatment_allowed
              check (treatment in (\'domestic\', \'reverse_charge\', \'oss\', \'outside_scope\', \'manual_review\'))'
@@ -136,9 +166,13 @@ return new class extends Migration
         // this the specification's "the document stores the tax_rate_id" is a
         // convention, and a determination with a rate and no citation is one
         // nobody can reconstruct.
+        // An implication, not a biconditional. The obvious form — (rate_bps = 0)
+        // = (tax_rate_id is null) — also forbids citing a row whose rate is
+        // zero, and specifikáció 11.4 has a `zero` kind precisely for that: a
+        // real rate row, with a source, where the citation is the whole point.
         DB::statement(
             'alter table tax_determinations add constraint tax_determinations_rate_cited
-             check ((rate_bps = 0) = (tax_rate_id is null))'
+             check (tax_rate_id is not null or rate_bps = 0)'
         );
         DB::statement(
             'alter table tax_determinations add constraint tax_determinations_review_undecided
@@ -172,9 +206,14 @@ return new class extends Migration
         );
 
         // Not tenant-scoped, and no policy: what a member state charges is the
-        // same fact for everybody. Read and insert only — a rate change is a
-        // new row.
-        DB::statement('grant select, insert on tax_rates to '.(string) Config::get('ventpay.tenancy.app_role'));
+        // same fact for everybody.
+        //
+        // Read only, and that is deliberate. Nothing in the application writes
+        // rates — loading them is a human act with a source against each row
+        // (HUMAN-QUEUE #45) — and this table is global, so a write reachable
+        // from a request path would be one tenant's bug changing every tenant's
+        // VAT. The insert grant arrives with the loader that needs it.
+        DB::statement('grant select on tax_rates to '.(string) Config::get('ventpay.tenancy.app_role'));
 
         // The other three are the tenant's own record of its own decisions, and
         // all three are append-only. A re-check and a re-determination are new

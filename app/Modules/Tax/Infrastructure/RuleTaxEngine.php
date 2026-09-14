@@ -9,6 +9,7 @@ use App\Modules\Platform\Domain\Money\Rounding;
 use App\Modules\Tax\Domain\Contracts\TaxEngine;
 use App\Modules\Tax\Domain\Contracts\TaxRates;
 use App\Modules\Tax\Domain\Contracts\Vies;
+use App\Modules\Tax\Domain\Evidence;
 use App\Modules\Tax\Domain\TaxContext;
 use App\Modules\Tax\Domain\TaxDecision;
 use App\Modules\Tax\Domain\TaxTreatment;
@@ -57,12 +58,11 @@ final readonly class RuleTaxEngine implements TaxEngine
 
     public function determine(TaxContext $context): TaxDecision
     {
-        $review = $this->evidenceProblem($context);
-
-        if ($review !== null) {
-            return $this->undecided($context);
-        }
-
+        // The verification first, because whether the evidence rule applies
+        // depends on its answer. A confirmed VAT number establishes the
+        // customer's country on its own; an unconfirmed one establishes
+        // nothing, and specifikáció 11.1 then treats the customer as a
+        // consumer — which is to say, under 11.2's two-evidence rule.
         $check = $this->viesOutcome($context);
 
         if ($check === self::UNAVAILABLE) {
@@ -72,6 +72,10 @@ final readonly class RuleTaxEngine implements TaxEngine
             // specification cost something real: charging OSS VAT to a business
             // that was reverse-charge-eligible, or the reverse.
             return $this->unavailableTreatment($context);
+        }
+
+        if ($this->evidenceProblem($context, $check) !== null) {
+            return $this->undecided($context);
         }
 
         $treatment = $this->walk($context, $check);
@@ -132,12 +136,36 @@ final readonly class RuleTaxEngine implements TaxEngine
                     );
                 }
 
+                if (! is_bool($expected)) {
+                    // Every fact is a boolean and the comparison is strict, so
+                    // 'true' or 1 in the file would never match — the rule would
+                    // be silently switched off and the one below it would take
+                    // over. If that happened to the reverse-charge rule, every
+                    // cross-border business customer would be charged VAT until
+                    // somebody noticed.
+                    throw new RuntimeException(
+                        "The tax decision tree's rule {$index} expects '{$fact}' to be ".get_debug_type($expected)
+                        .'; every fact this engine establishes is a boolean.'
+                    );
+                }
+
                 if ($facts[$fact] !== $expected) {
                     continue 2;
                 }
             }
 
-            return TaxTreatment::from($rule['then']);
+            $treatment = TaxTreatment::tryFrom($rule['then']);
+
+            if ($treatment === null) {
+                throw new RuntimeException(
+                    "The tax decision tree's rule {$index} names the treatment '{$rule['then']}', which does "
+                    .'not exist. Known treatments: '
+                    .implode(', ', array_map(fn (TaxTreatment $case): string => $case->value, TaxTreatment::cases()))
+                    .'.'
+                );
+            }
+
+            return $treatment;
         }
 
         // No default. A treatment chosen because nothing else fitted is the
@@ -146,33 +174,65 @@ final readonly class RuleTaxEngine implements TaxEngine
     }
 
     /**
-     * Why the evidence cannot support a decision, or null when it can.
+     * Why the evidence cannot support the country the decision would act on,
+     * or null when it can.
      *
-     * Business customers are outside this: their location is established by the
-     * VAT number the service confirmed, which is stronger than two indications.
-     * The two-evidence rule is the consumer rule.
+     * Two separate questions, and the earlier version answered only half of
+     * one. The first is whether the evidence agrees with the country being
+     * acted on — not merely with itself. Evidence saying DE while the decision
+     * charges Austrian VAT is worse than no evidence: the contradiction is
+     * recorded next to the conclusion, in the row an audit reads.
+     *
+     * The second is whether there is enough of it. A VAT number the service
+     * confirmed carries its own country and stands alone; an unconfirmed one
+     * carries nothing, and the specification's answer to that is to treat the
+     * customer as a consumer — which brings the two-evidence rule with it, not
+     * leaves it behind.
      */
-    private function evidenceProblem(TaxContext $context): ?string
+    private function evidenceProblem(TaxContext $context, ViesOutcome|string|null $check): ?string
     {
-        if ($context->isBusiness && $context->vatNumber !== null) {
+        $confirmed = $check instanceof ViesOutcome
+            && $check->valid
+            && $context->vatNumber !== null
+            // The number's own prefix has to be the country being acted on,
+            // or it establishes a different country than the one charged.
+            && str_starts_with(strtoupper(preg_replace('/\s+/', '', $context->vatNumber) ?? ''), $context->customerCountry);
+
+        foreach ($context->evidence as $evidence) {
+            if ($evidence->country !== $context->customerCountry) {
+                return 'contradicting';
+            }
+        }
+
+        if ($confirmed) {
             return null;
         }
 
         if (! $this->inUnion($context->customerCountry)) {
-            // Outside the Union nothing is charged either way, so the evidence
-            // decides nothing and demanding it would block a sale for no gain.
+            // Outside the Union nothing is charged either way, so a second
+            // indication would change no figure — and demanding one would stop
+            // a sale for nothing. The consistency check above still applies:
+            // evidence pointing into the Union while the customer claims to be
+            // outside it is the case that matters, and it goes to a person.
             return null;
-        }
-
-        $countries = $context->evidenceCountries();
-
-        if (count($countries) > 1) {
-            return 'contradicting';
         }
 
         $required = Config::get('ventpay.tax.require_two_evidences') === true ? 2 : 1;
 
-        return count($context->evidence) < $required ? 'insufficient' : null;
+        if (count($context->evidence) < $required) {
+            return 'insufficient';
+        }
+
+        // Two of the same kind are one indication written twice. The
+        // specification asks for evidence that does not contradict itself,
+        // which presupposes independent sources — a billing address confirming
+        // a billing address confirms nothing.
+        $kinds = array_unique(array_map(
+            fn (Evidence $evidence): string => $evidence->kind->value,
+            $context->evidence,
+        ));
+
+        return count($kinds) < $required ? 'insufficient' : null;
     }
 
     private function viesOutcome(TaxContext $context): ViesOutcome|string|null
@@ -197,7 +257,11 @@ final readonly class RuleTaxEngine implements TaxEngine
 
     private function unavailableTreatment(TaxContext $context): TaxDecision
     {
-        $configured = TaxTreatment::from((string) Config::get('ventpay.tax.vies_unavailable_treatment'));
+        $configured = TaxTreatment::tryFrom((string) Config::get('ventpay.tax.vies_unavailable_treatment'))
+            ?? throw new RuntimeException(
+                'ventpay.tax.vies_unavailable_treatment names a treatment that does not exist. This decides '
+                .'what happens to every cross-border business invoice during a VIES outage (HUMAN-QUEUE #44).'
+            );
 
         if ($configured === TaxTreatment::ManualReview) {
             return $this->undecided($context);
@@ -215,10 +279,10 @@ final readonly class RuleTaxEngine implements TaxEngine
         string $country,
         ViesOutcome|string|null $check,
     ): TaxDecision {
-        $rate = $this->rates->inForce($country, 'standard', $context->suppliedOn);
+        $rate = $this->rates->inForce($country, $context->rateKind, $context->suppliedOn);
 
         if ($rate === null) {
-            throw UndeterminableTax::noRate($country, 'standard', $context->suppliedOn);
+            throw UndeterminableTax::noRate($country, $context->rateKind, $context->suppliedOn);
         }
 
         return new TaxDecision(
@@ -277,6 +341,20 @@ final readonly class RuleTaxEngine implements TaxEngine
 
     private function homeCountry(): string
     {
-        return (string) Config::get('ventpay.tax.home_country');
+        $home = (string) Config::get('ventpay.tax.home_country');
+
+        if (! $this->inUnion($home)) {
+            // The tree tests `in_eu` before `domestic`, so a home country that
+            // is not on the member state list sends every domestic sale down
+            // the outside-scope branch: zero per cent, "outside scope", with no
+            // error anywhere. One mistyped environment variable, or a second
+            // establishment added without updating the list.
+            throw new RuntimeException(
+                "ventpay.tax.home_country is '{$home}', which is not in ventpay.tax.eu_member_states. "
+                .'Every domestic sale would be treated as outside the scope of EU VAT.'
+            );
+        }
+
+        return $home;
     }
 }
