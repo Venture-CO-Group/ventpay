@@ -15,9 +15,10 @@ use RuntimeException;
  * quotation standing and try again — never to write a rate derived from a
  * document we did not understand.
  *
- * Distinct too from FxSourceUnavailable, which is the service itself being
- * unreachable. This one is per quotation, and the day's other currencies are
- * not implicated by it.
+ * Distinct too from FxSourceUnavailable, which covers everything that is a
+ * property of the *answer* rather than of one quotation — the service down, an
+ * error status, a body that is not a rate document at all. This one is per
+ * quotation, and the day's other currencies are not implicated by it.
  */
 final class FxSourceUnreadable extends RuntimeException
 {

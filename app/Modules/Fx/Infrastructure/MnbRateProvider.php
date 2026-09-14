@@ -12,6 +12,7 @@ use App\Modules\Fx\Domain\UnknownFxCurrency;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as Http;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
 use SimpleXMLElement;
 use Throwable;
@@ -54,6 +55,11 @@ final class MnbRateProvider implements FxProvider
 
     public function quote(string $currency, string $quoteDate): FxQuote
     {
+        // Before the call, not after: this is the moment the source was asked,
+        // and it is what decides which of two overlapping loads has the newer
+        // reading of a day.
+        $observedAt = Date::now();
+
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $quoteDate) !== 1) {
             throw new InvalidArgumentException("'{$quoteDate}' is not a Y-m-d date.");
         }
@@ -88,7 +94,7 @@ final class MnbRateProvider implements FxProvider
                     rate: $this->rate($rate),
                     quoteDate: $quoteDate,
                     source: 'mnb',
-                    stale: false,
+                    observedAt: $observedAt,
                 );
             }
         }

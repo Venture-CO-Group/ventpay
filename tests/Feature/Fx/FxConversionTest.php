@@ -309,3 +309,19 @@ it('a NULLA árfolyamot a konverter is elutasítja, nem csak a CHECK', function 
     expect(fn () => app(Fx::class)->convert(Money::of(7_900, $this->eur), $this->huf, '2026-03-16'))
         ->toThrow(InvalidArgumentException::class);
 });
+
+it('a válasz megmondja, MELYIK napra kérdeztük', function () {
+    // A `stale` csak annyit mond, hogy a jegyzés régebbi a kérdezett napnál —
+    // azt nem, hogy mennyivel. Aki egy év múlva olvassa vissza, épp ezt kérdezi,
+    // és a hívó oldalán külön eltárolva a kettő elcsúszhat.
+    store_rate('EUR', '400.000000', '2026-03-13');
+
+    $conversion = app(Fx::class)->convert(Money::of(7_900, $this->eur), $this->huf, '2026-03-16');
+
+    expect($conversion->askedFor)->toBe('2026-03-16')
+        ->and($conversion->quoteDate())->toBe('2026-03-13');
+
+    // No-op konverziónál is: ott nincs jegyzés, de a kérdezett nap ugyanúgy tény.
+    expect(app(Fx::class)->convert(Money::of(1, $this->huf), $this->huf, '2026-03-16')->askedFor)
+        ->toBe('2026-03-16');
+});

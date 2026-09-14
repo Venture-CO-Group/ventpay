@@ -9,12 +9,14 @@ use App\Modules\Fx\Domain\FxQuote;
 use App\Modules\Fx\Domain\FxRateTooOld;
 use App\Modules\Fx\Domain\FxSourceUnavailable;
 use App\Modules\Fx\Domain\FxSourceUnreadable;
+use App\Modules\Fx\Domain\UnknownFxCurrency;
 use App\Modules\Fx\Infrastructure\MnbRateProvider;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -230,6 +232,74 @@ it('a VISSZAVONT helyesbítés után újra az eredeti jegyzés áll', function (
         ->and(DB::table('fx_rates')->where('currency', 'EUR')->count())->toBe(3);
 });
 
+it('a később ÍRÓ, de korábban KÉRDEZŐ betöltés nem üti ki a helyesbítést', function () {
+    // Két átfedő futás: egy kézi visszatöltés az ütemezett mellett. A lassabb
+    // korábban kérdezte a forrást (még a régi számot kapta), de később ír sort.
+    // A sor beérkezése szerint rendezve a FELÜLÍRT jegyzés nyerne a helyesbítés
+    // felett — tartósan, mert a táblán nincs update jog, és egy visszavont
+    // helyesbítésnél soha nem jön újabb publikálás, ami helyrerakná.
+    //
+    // A `sequence` ezt nem tudja megoldani: azt a beszúrás osztja, tehát épp a
+    // rosszat teszi legfelülre. A lekérés pillanata dönti el.
+    $slow = Carbon::parse('2026-03-16T11:15:00Z');
+    $fast = Carbon::parse('2026-03-16T11:20:00Z');
+
+    $quotes = new ArrayObject([]);
+
+    app()->bind(MnbRateProvider::class, fn () => new class($quotes) implements FxProvider
+    {
+        public function __construct(private ArrayObject $quotes) {}
+
+        public function quote(string $currency, string $quoteDate): FxQuote
+        {
+            [$rate, $observedAt] = $this->quotes[$currency] ?? throw UnknownFxCurrency::of($currency);
+
+            return new FxQuote($currency, 1, $rate, $quoteDate, 'mnb', $observedAt);
+        }
+    });
+
+    // A gyors futás beír: ez a HELYESBÍTÉS.
+    $quotes['EUR'] = ['402.41', $fast];
+    expect(app(FxRates::class)->load('2026-03-16'))->toBe(1);
+
+    // A lassú futás csak most ér ide — a RÉGI számmal, amit korábban kérdezett.
+    $quotes['EUR'] = ['402.37', $slow];
+    app(FxRates::class)->load('2026-03-16');
+
+    expect(app(FxRates::class)->applicableOn('EUR', '2026-03-16')?->rate)->toBe('402.41');
+});
+
+it('a MIKROSZEKUNDUM is számít: egy másodpercen belül is a későbbi lekérés nyer', function () {
+    // A kapcsolat dátumformátuma `Y-m-d H:i:s`-nél megáll, tehát Carbonként
+    // kötve két töredék másodperccel eltérő lekérés a DB-ben azonos idő lenne,
+    // és a `sequence` döntene — ami itt épp a rosszat választaná, mert a
+    // KÉSŐBBI lekérés íródik be ELŐBB.
+    $early = Carbon::parse('2026-03-16T11:15:00.100000Z');
+    $late = Carbon::parse('2026-03-16T11:15:00.900000Z');
+
+    $quotes = new ArrayObject([]);
+
+    app()->bind(MnbRateProvider::class, fn () => new class($quotes) implements FxProvider
+    {
+        public function __construct(private ArrayObject $quotes) {}
+
+        public function quote(string $currency, string $quoteDate): FxQuote
+        {
+            [$rate, $observedAt] = $this->quotes[$currency] ?? throw UnknownFxCurrency::of($currency);
+
+            return new FxQuote($currency, 1, $rate, $quoteDate, 'mnb', $observedAt);
+        }
+    });
+
+    $quotes['EUR'] = ['402.41', $late];
+    app(FxRates::class)->load('2026-03-16');
+
+    $quotes['EUR'] = ['402.37', $early];
+    app(FxRates::class)->load('2026-03-16');
+
+    expect(app(FxRates::class)->applicableOn('EUR', '2026-03-16')?->rate)->toBe('402.41');
+});
+
 it('azonos másodpercben írt megfigyelések közül a SORSZÁM dönt, nem az óra', function () {
     // A `fetched_at` mikroszekundumát a kapcsolat dátumformátuma elveszi, tehát
     // két egy másodpercen belüli megfigyelés azon döntetlen — és a döntetlent
@@ -280,6 +350,22 @@ it('a séma által elutasított jegyzés sem viszi magával a nap többi devizá
     expect(DB::table('fx_rates')->pluck('currency')->all())->toBe(['JPY']);
 });
 
+it('a válasz devizája és napja is ellenőrzött, nem csak a forrás neve', function () {
+    // Egy rossz deviza alatt bejegyzett árfolyam közvetlenül számlaösszeg: az
+    // olvasó boldogan felolvassa. A nap ugyanígy.
+    app()->bind(MnbRateProvider::class, fn () => new class implements FxProvider
+    {
+        public function quote(string $currency, string $quoteDate): FxQuote
+        {
+            return new FxQuote('CHF', 1, '402.37', $quoteDate, 'mnb', Carbon::now());
+        }
+    });
+
+    expect(fn () => app(FxRates::class)->load('2026-03-16'))->toThrow(LogicException::class);
+
+    expect(DB::table('fx_rates')->count())->toBe(0);
+});
+
 it('az adapter nem írhat más forrás neve alatt, mint amiként regisztrálva van', function () {
     // A drivernév az, ami az oszlopba kerül, és az olvasó arra szűr. Egy
     // adapter, amit az egyik néven regisztrálnak és a másikként válaszol, olyan
@@ -288,7 +374,7 @@ it('az adapter nem írhat más forrás neve alatt, mint amiként regisztrálva v
     {
         public function quote(string $currency, string $quoteDate): FxQuote
         {
-            return new FxQuote($currency, 1, '402.37', $quoteDate, 'valami-mas');
+            return new FxQuote($currency, 1, '402.37', $quoteDate, 'valami-mas', Carbon::now());
         }
     });
 
@@ -367,4 +453,41 @@ it('a NULL driveres futás után a konverzió MEGTAGADJA, nem talál ki árfolya
         new Currency('HUF', 0),
         '2026-03-16',
     ))->toThrow(FxRateTooOld::class);
+});
+
+it('a teljesen jegyzés nélküli nap hangos, nem néma siker', function () {
+    // Hétvégén ez az igazság. De egy megváltozott dátumformátum a forrás
+    // oldalán PONTOSAN így néz ki, és az a változat három nappal később
+    // konverzió-megtagadásként derül ki, nulla nyommal bármelyik logban.
+    Log::spy();
+
+    Http::fake(['mnb.example/*' => Http::response(str_replace('2026-03-16', '2026-03-20', mnb_day()))]);
+
+    expect(app(FxRates::class)->load('2026-03-16'))->toBe(0);
+
+    Log::shouldHaveReceived('warning')->withArgs(
+        fn (string $message): bool => str_contains($message, 'quoted nothing at all')
+    );
+});
+
+it('az infrastruktúra hibáját NEM könyveli el olvashatatlan jegyzésként', function () {
+    // A jogosultsághiány, a kapcsolatvesztés és a deadlock mind QueryException.
+    // Devizánként elnyelve a parancs azt logolná, hogy a JEGYZÉSEKET nem
+    // lehetett olvasni — miközben a forrás hibátlanul válaszolt —, és az
+    // ügyeletet a rossz irányba küldené.
+    Http::fake(['mnb.example/*' => Http::response(mnb_day())]);
+
+    $role = (string) config('ventpay.tenancy.app_role');
+    $owner = DB::connection('pgsql_owner');
+
+    $owner->statement("revoke insert on fx_rates from {$role}");
+
+    try {
+        // 42501, nem 23xxx: a séma nem a JEGYZÉST utasította el, hanem az
+        // írást magát. Ennek tovább kell dobódnia.
+        expect(fn () => app(FxRates::class)->load('2026-03-16'))
+            ->toThrow(QueryException::class, 'permission denied');
+    } finally {
+        $owner->statement("grant insert on fx_rates to {$role}");
+    }
 });

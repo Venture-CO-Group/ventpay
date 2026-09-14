@@ -20,9 +20,12 @@ use Throwable;
 /**
  * The daily pull of the central bank's quotations (specifikáció 7.3).
  *
- * Idempotent by the table's own key, so running it twice in a day writes one
- * row per currency — which matters because the retry below is a real retry and
- * not an "if it looks like it failed" retry.
+ * Idempotent because the loader compares each quotation against the latest one
+ * already held for that day and skips it when nothing changed — which matters
+ * because the retry below is a real retry and not an "if it looks like it
+ * failed" retry. Not by a database key: keyed on the published value, a
+ * publisher that corrected a day and then withdrew the correction could never
+ * get back to its original figure.
  *
  * It binds a tenant only because the rates table is read through the
  * application connection like everything else; the rows themselves belong to

@@ -108,8 +108,13 @@ it('a konverzió a pontos hányados legközelebbi egésze, ezer véletlen eseten
             // különlegesség: ott az osztó nagyobb a számlálónál, az összeg
             // nullára kerekedhet, és a túlcsordulás profilja fordított. A
             // 12 jegyű felső vég pedig az, ahol a szorzó elhagyja a 64 bitet.
-            $wholeDigits = [1, 1, 2, 3, 5, 9, 12][mt_rand(0, 6)];
-            $whole = (string) mt_rand(0, min(PHP_INT_MAX, 10 ** $wholeDigits - 1));
+            // A nulla egész saját ága, nem a véletlen mellékterméke: a
+            // korábbi alakban háromezerből kilencven eset esett ide, ami
+            // nagyjából annyi, mint a semmi.
+            $wholeDigits = [0, 0, 1, 2, 3, 5, 9, 12][mt_rand(0, 7)];
+            $whole = $wholeDigits === 0
+                ? '0'
+                : (string) mt_rand(0, 10 ** $wholeDigits - 1);
 
             // Nulla egész csak tizedessel érvényes: a CHECK a csupa nullát
             // kizárja, és egy nulla árfolyam a szorzó oldalán néma 0 Ft.

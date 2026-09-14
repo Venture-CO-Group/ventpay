@@ -11,7 +11,7 @@ teljesen működik nélkülük; ezek az élesítés feltételei.
 | 2 | **Stripe fiók + éles kulcsok**, a HUF összegkezelési szabály ellenőrzése a hatályos doksiban | `PAYMENTS_LIVE=true` | ⬜ |
 | 3 | **Számlázz.hu agent kulcs**, számlaszám-tartomány, teljesítési dátum konvenció, Agent API mezőnév- és hibakód-ellenőrzés | `INVOICING_LIVE=true` | ⬜ |
 | 4 | **Adótanácsadói megerősítés:** OSS-regisztráció, MNB árfolyamválasztás bejelentése, fordított adózás számlaszövege, számlaszöveg-követelmények | M3 élesítés | ⬜ |
-| 5 | **MNB árfolyam-szolgáltatás** hívási formájának ellenőrzése | `FX_LIVE=true` | ⬜ |
+| 5 | **MNB árfolyam-szolgáltatás** hívási formájának ellenőrzése. **Ezt is mérni kell:** mit ad a szolgáltatás egy általa NEM jegyzett devizanévre — az adapter ma azt feltételezi, hogy üres dokumentumot, és ha SOAP Faultot vagy 400-at ad, akkor a regiszter egyetlen egzotikus devizája megállítja a nap TELJES betöltését, három nap múlva pedig minden devizás konverzió megtagad. | `FX_LIVE=true` | ⬜ |
 | 6 | **Adatkezelési tájékoztató** frissítése a spec 21.4 táblája alapján | v1 launch | ⬜ |
 | 7 | **Dispute képviseleti folyamat** — ki válaszol, milyen bizonyítékkal, milyen határidőn belül | M2 élesítés | ⬜ |
 | 8 | **Visszatérítési politika** — mikor sztornó, mikor helyesbítő, ki hagyja jóvá | M3 élesítés | ⬜ |

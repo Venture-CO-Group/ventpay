@@ -26,7 +26,7 @@ final class FxSourceUnavailable extends RuntimeException
     public static function because(string $reason, ?Throwable $previous = null): self
     {
         return new self(
-            "The exchange rate source could not be reached: {$reason}. Yesterday's quotation stands.",
+            "The exchange rate source gave no usable answer: {$reason}. Yesterday's quotation stands.",
             previous: $previous,
         );
     }

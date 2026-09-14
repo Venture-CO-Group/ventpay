@@ -14,9 +14,9 @@ use App\Modules\Platform\Domain\Contracts\Currencies;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
-use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use LogicException;
 
@@ -68,6 +68,8 @@ final readonly class DatabaseFxRates implements FxRates
 
         $provider = $this->provider();
         $stored = 0;
+        $asked = 0;
+        $unknown = 0;
 
         /** @var list<string> $unreadable */
         $unreadable = [];
@@ -80,9 +82,13 @@ final readonly class DatabaseFxRates implements FxRates
                 continue;
             }
 
+            $asked++;
+
             try {
                 $quote = $provider->quote($currency->code, $quoteDate);
             } catch (UnknownFxCurrency) {
+                $unknown++;
+
                 // The source does not publish this one. Not an error — the
                 // registry holds what we can price in, the source holds what
                 // it quotes, and the two are allowed to differ.
@@ -103,16 +109,24 @@ final readonly class DatabaseFxRates implements FxRates
                 continue;
             }
 
-            if ($quote->source !== $source) {
-                // The driver's registered name and what the adapter says it is
-                // have to agree, because the first is what lands in the column
-                // the reader filters on. An adapter registered under one name
-                // and answering as another would write quotations nothing ever
-                // reads — silently, which is the part that matters.
-                throw new LogicException(
-                    "The '{$source}' driver answered as '{$quote->source}'; the source a quotation "
-                    .'is stored under must be the source it came from.'
-                );
+            // Every field of the row's identity, checked against what was
+            // asked for. The source name matters because it is what the reader
+            // filters on — an adapter registered under one name and answering
+            // as another writes quotations nothing ever reads. The currency and
+            // the day matter more: a quotation filed under the wrong currency
+            // is a rate that multiplies the wrong invoice, and the reader would
+            // happily use it.
+            foreach ([
+                'source' => [$source, $quote->source],
+                'currency' => [$currency->code, $quote->currency],
+                'quotation day' => [$quoteDate, $quote->quoteDate],
+            ] as $field => [$asked, $answered]) {
+                if ($asked !== $answered) {
+                    throw new LogicException(
+                        "Asked the '{$source}' source for {$currency->code} on {$quoteDate} and the "
+                        ."{$field} came back as '{$answered}' rather than '{$asked}'."
+                    );
+                }
             }
 
             if ($this->alreadyObserved($source, $quote)) {
@@ -139,31 +153,69 @@ final readonly class DatabaseFxRates implements FxRates
                     'rate' => $quote->rate,
                     'quote_date' => $quote->quoteDate,
                     'source' => $source,
-                    'fetched_at' => Date::now(),
+                    // With the microseconds, written as a string: bound as a
+                    // Carbon it would go through the connection's date format,
+                    // which stops at the second — and two readings a fraction
+                    // apart would then tie.
+                    'fetched_at' => $quote->observedAt->format('Y-m-d H:i:s.uP'),
                     'created_at' => Date::now(),
                     'updated_at' => Date::now(),
                 ]));
 
                 $stored++;
-            } catch (UniqueConstraintViolationException) {
-                // Two loads racing on the same new figure. Both would write the
-                // same thing, so losing is the same as winning.
-            } catch (QueryException) {
-                // The schema refused it — a CHECK, most likely: the adapter's
-                // shape rules are looser than the column's, so a rate with
-                // twenty decimals passes one and not the other.
-                //
+            } catch (QueryException $e) {
+                $state = (string) $e->getCode();
+
+                if ($state === '23505') {
+                    // Two loads racing on the same row. Both would write the
+                    // same thing, so losing is the same as winning.
+                    continue;
+                }
+
+                if (! str_starts_with($state, '23') && $state !== '22001') {
+                    // Classes 23 and 22001 are the schema refusing *this
+                    // quotation* — a CHECK, most likely, because the adapter's
+                    // shape rules are looser than the column's. Everything else
+                    // is the database itself: a lost connection, a deadlock, a
+                    // missing grant. Swallowing those would report the source's
+                    // quotations as unreadable when the source answered
+                    // perfectly, and send whoever is on call the wrong way.
+                    throw $e;
+                }
+
                 // Caught per currency for the same reason the unreadable
                 // quotations are: uncaught, this leaves the loop, and every
                 // currency *after* it in the registry goes unloaded too. The
                 // staleness threshold counts on all of them at once, so within
                 // a few days that is foreign currency billing stopped.
+                //
+                // Logged with the SQLSTATE, because "EUR could not be read"
+                // without a reason is not something anybody can act on.
+                Log::warning('A quotation was refused by the schema.', [
+                    'currency' => $currency->code,
+                    'quote_date' => $quoteDate,
+                    'sqlstate' => $state,
+                ]);
+
                 $unreadable[] = $currency->code;
             }
         }
 
         if ($unreadable !== []) {
             throw FxSourceUnreadable::forCurrencies($unreadable, $quoteDate);
+        }
+
+        if ($asked > 0 && $unknown === $asked) {
+            // Every currency came back unquoted. On a weekend or a holiday that
+            // is the truth and nothing is wrong — but it is also what a changed
+            // date format on the source's side looks like, and that version
+            // ends in every conversion refusing three days later with nothing
+            // in any log to explain it. Said out loud here, it is one line
+            // somebody can read on the day it starts.
+            Log::warning('The exchange rate source quoted nothing at all.', [
+                'quote_date' => $quoteDate,
+                'currencies_asked' => $asked,
+            ]);
         }
 
         return $stored;
@@ -188,11 +240,14 @@ final readonly class DatabaseFxRates implements FxRates
             // other direction.
             ->where('quote_date', '<=', $onDate)
             ->orderByDesc('quote_date')
-            // The latest observation of that day, by the counter rather than
-            // by the clock: `fetched_at` loses its microseconds on the way into
-            // the column, so two observations in one second would tie and be
-            // separated by a random UUID — a correction and the figure it
-            // corrects chosen between by chance.
+            // The latest *reading* of that day, not the latest row. Two loads
+            // can overlap — a manual backfill beside the scheduled run — and
+            // the one that asked earlier can insert later; ordered by the row's
+            // own arrival, the stale reading would then beat the correction,
+            // permanently, on a table with no UPDATE grant.
+            ->orderByDesc('fetched_at')
+            // And the counter underneath, so the order is total even when two
+            // readings share a microsecond.
             ->orderByDesc('sequence')
             ->first();
 
@@ -221,6 +276,7 @@ final readonly class DatabaseFxRates implements FxRates
             ->where('source', $source)
             ->where('currency', $quote->currency)
             ->where('quote_date', $quote->quoteDate)
+            ->orderByDesc('fetched_at')
             ->orderByDesc('sequence')
             ->first();
 

@@ -53,7 +53,9 @@
       jelöléssel, és a válasz a JEGYZÉS napját adja vissza, nem a kérdését
 - [x] a stale konverzió riadót ad — devizapáronként és naponként egyszer, mert
       konverziónként egy riadó az a mennyiség, aminél a riadót nem olvassák
-- [x] a napi betöltés idempotens a tábla saját kulcsán, a parancs újrapróbál,
+- [x] a napi betöltés idempotens (az első körben a tábla kulcsán — a harmadik
+      kör ezt a legutolsó megfigyeléshez mérő összehasonlításra cserélte, lásd
+      lent), a parancs újrapróbál,
       és a végén nem tesz úgy, mintha sikerült volna. A könyvelési devizára nem
       tárol jegyzést: egy 1.0-s HUF sor azt tenné igazzá, hogy „van
       árfolyamunk" egy olyan konverzióra, ami sosem néz árfolyamot
@@ -147,6 +149,39 @@ Blokkoló nem volt; három komoly pont és a nitek javítva.
       visszalépés mérve; a nulla árfolyamot a konverter is elutasítja, nem csak
       a CHECK; a `halfUp` forró útja nem futtat alakellenőrzést sztringeken,
       amik `(string) int`-ből jönnek
+
+### A harmadik review-kör után
+
+Blokkoló megint nem volt. A három komoly pont mindegyike arról szólt, hogy az
+előző kör javítása EGY lépéssel korábban állt meg:
+
+- [x] **a lekérés pillanata dönt, nem a soré.** Két átfedő betöltésnél — egy
+      kézi visszatöltés az ütemezett mellett — az, amelyik korábban kérdezte a
+      forrást, később írhat sort. A `sequence` ezt nem tudja megoldani, mert
+      azt a BESZÚRÁS osztja: épp a felülírt jegyzést tette volna legfelülre, a
+      helyesbítés fölé, tartósan — a táblán nincs update jog, és egy visszavont
+      helyesbítésnél soha nem jön újabb publikálás, ami helyrerakná. A
+      megfigyelés pillanata most az `FxQuote`-on utazik, az adapter állítja be a
+      hívás ELŐTT, és mikroszekundummal együtt kerül a sorba (sztringként — a
+      kapcsolat dátumformátuma a másodpercnél megáll). A `sequence` maradt
+      végső döntetlenfeloldónak
+- [x] **az infrastruktúra hibája nem „olvashatatlan jegyzés".** A `QueryException`
+      elkapása mindent elnyelt, amit a Postgres adhat: kapcsolatvesztés,
+      deadlock, hiányzó grant. Egy kieső adatbázisnál a parancs azt logolta
+      volna, hogy a JEGYZÉSEKET nem lehetett olvasni, felsorolva minden devizát
+      — miközben az MNB hibátlanul válaszolt. Most a 23-as osztály és a 22001
+      esik a devizánkénti ágra, SQLSTATE-tel logolva; minden más tovább dobódik
+- [x] **a halott ág és a hamis komment kivezetve.** A `UniqueConstraintViolationException`
+      elkapása olyan védelmet állított, ami a kulcs megszűnésével elveszett — a
+      komment azt üzente, hogy a párhuzamos betöltést az adatbázis kezeli. Nem
+      kezeli. A parancs docblockja ugyanezt állította („idempotent by the
+      table's own key")
+
+Mellé: a válasz devizája és napja is ellenőrzött, nem csak a forrás neve (egy
+rossz deviza alatt bejegyzett árfolyam közvetlenül számlaösszeg); a teljesen
+jegyzés nélküli nap figyelmeztetést ír, mert hétvégén ez az igazság, de egy
+megváltozott dátumformátum a forrás oldalán pontosan így néz ki; az `FxQuote`
+elavultság-mezője kivezetve, mert senki nem olvasta.
 
 ## Amit az M3.1 NEM csinál
 
