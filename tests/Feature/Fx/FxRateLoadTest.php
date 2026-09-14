@@ -3,10 +3,13 @@
 declare(strict_types=1);
 
 use App\Modules\Fx\Domain\Contracts\Fx;
+use App\Modules\Fx\Domain\Contracts\FxProvider;
 use App\Modules\Fx\Domain\Contracts\FxRates;
+use App\Modules\Fx\Domain\FxQuote;
 use App\Modules\Fx\Domain\FxRateTooOld;
 use App\Modules\Fx\Domain\FxSourceUnavailable;
 use App\Modules\Fx\Domain\FxSourceUnreadable;
+use App\Modules\Fx\Infrastructure\MnbRateProvider;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -16,6 +19,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
 
@@ -36,6 +40,11 @@ beforeEach(function () {
     app(TenantContext::class)->bind($this->tenant->id);
 
     Carbon::setTestNow(Carbon::parse('2026-03-16T11:15:00', 'Europe/Budapest'));
+
+    // A parancs visszalépése valódi alvás, és fake nélkül a CI-ben is az:
+    // három próbálkozás hat másodperc a teszt közben. Fake-elve gyorsabb, és
+    // mellesleg mérhető is lesz — ma semmi nem méri, hogy visszalép-e.
+    Sleep::fake();
 });
 
 afterEach(fn () => Carbon::setTestNow());
@@ -86,6 +95,10 @@ it('a parancs újrapróbál, és a végén nem tesz úgy, mintha sikerült volna
     expect(DB::table('fx_rates')->count())->toBe(0);
 
     Log::shouldHaveReceived('error');
+
+    // Két próbálkozás, egy visszalépés közöttük — és az UTOLSÓ után nincs, mert
+    // az már csak a parancs kilépését késleltetné.
+    Sleep::assertSleptTimes(1);
 });
 
 it('a sikeres futás tárol, és nulla kilépési kóddal zár', function () {
@@ -191,6 +204,97 @@ it('a publikáló HELYESBÍTÉSÉT eltárolja, és onnantól azt használja', fu
     expect(app(FxRates::class)->load('2026-03-16'))->toBe(1)
         ->and(DB::table('fx_rates')->where('currency', 'EUR')->count())->toBe(2)
         ->and(app(FxRates::class)->applicableOn('EUR', '2026-03-16')?->rate)->toBe('402.41');
+});
+
+it('a VISSZAVONT helyesbítés után újra az eredeti jegyzés áll', function () {
+    // A→B→A. A közzétett értékre kulcsolva a harmadik megfigyelés a SAJÁT első
+    // sorával ütközött volna, a betöltő „már megvan"-ként lenyelte volna, és a
+    // visszavont B maradt volna érvényben — örökre, riadó nélkül. Ugyanaz a
+    // néma rossz árfolyam, amit a kulcs kibővítése zárni akart, csak szűkebb
+    // kiváltóval.
+    $day = new ArrayObject(['body' => mnb_day()]);
+    Http::fake(fn () => Http::response($day['body']));
+
+    $rates = app(FxRates::class);
+
+    expect($rates->load('2026-03-16'))->toBe(2);
+
+    $day['body'] = str_replace('402,37', '402,41', mnb_day());
+    expect($rates->load('2026-03-16'))->toBe(1)
+        ->and($rates->applicableOn('EUR', '2026-03-16')?->rate)->toBe('402.41');
+
+    // A publikáló visszavonja: újra az eredeti szám.
+    $day['body'] = mnb_day();
+    expect($rates->load('2026-03-16'))->toBe(1)
+        ->and($rates->applicableOn('EUR', '2026-03-16')?->rate)->toBe('402.37')
+        ->and(DB::table('fx_rates')->where('currency', 'EUR')->count())->toBe(3);
+});
+
+it('azonos másodpercben írt megfigyelések közül a SORSZÁM dönt, nem az óra', function () {
+    // A `fetched_at` mikroszekundumát a kapcsolat dátumformátuma elveszi, tehát
+    // két egy másodpercen belüli megfigyelés azon döntetlen — és a döntetlent
+    // egy véletlen UUID oldaná fel. Egy helyesbítés és a helyesbített szám
+    // között sorsolással.
+    //
+    // A két id szándékosan úgy van választva, hogy az `id desc` a RÉGEBBIT
+    // hozná: ha a rendezés valaha visszaesik rá, ez a teszt megbukik, nem
+    // pedig kétszer háromból átmegy.
+    $fields = [
+        'currency' => 'EUR', 'unit' => 1, 'quote_date' => '2026-03-16', 'source' => 'mnb',
+        'fetched_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ];
+
+    DB::table('fx_rates')->insert(['id' => 'ffffffff-ffff-4fff-8fff-ffffffffffff', 'rate' => '402.37'] + $fields);
+    DB::table('fx_rates')->insert(['id' => '00000000-0000-4000-8000-000000000000', 'rate' => '402.41'] + $fields);
+
+    expect(app(FxRates::class)->applicableOn('EUR', '2026-03-16')?->rate)->toBe('402.41');
+});
+
+it('a változatlan jegyzés nem hagy új sort, hányszor is fut', function () {
+    // A visszavonás kezeléséhez az összehasonlítás egyoldalú lett: a LEGUTOLSÓ
+    // megfigyeléshez mérünk, nem a tábla egészéhez. Az idempotencia ettől nem
+    // sérülhet — különben a napi job minden futásnál új sort hagyna, és a
+    // „melyik az igazi" kérdésre megint nem lenne válasz.
+    Http::fake(['mnb.example/*' => Http::response(mnb_day())]);
+
+    $rates = app(FxRates::class);
+
+    expect($rates->load('2026-03-16'))->toBe(2)
+        ->and($rates->load('2026-03-16'))->toBe(0)
+        ->and($rates->load('2026-03-16'))->toBe(0)
+        ->and(DB::table('fx_rates')->count())->toBe(2);
+});
+
+it('a séma által elutasított jegyzés sem viszi magával a nap többi devizáját', function () {
+    // Az adapter alakszabályai lazábbak a sémáénál: a `rate()` regexe korlátlan
+    // tizedest enged, a CHECK nyolcat. Egy ilyen jegyzés SQLSTATE 23514-et ad,
+    // ami NEM UniqueConstraintViolationException — elkapatlanul kirobbanna a
+    // ciklusból, és a regiszterben utána következő devizák be sem töltődnének.
+    Http::fake(['mnb.example/*' => Http::response(
+        str_replace('402,37', '402,123456789', mnb_day())
+    )]);
+
+    expect(fn () => app(FxRates::class)->load('2026-03-16'))->toThrow(FxSourceUnreadable::class);
+
+    // A jen bement, pedig az euró sora előtte bukott el.
+    expect(DB::table('fx_rates')->pluck('currency')->all())->toBe(['JPY']);
+});
+
+it('az adapter nem írhat más forrás neve alatt, mint amiként regisztrálva van', function () {
+    // A drivernév az, ami az oszlopba kerül, és az olvasó arra szűr. Egy
+    // adapter, amit az egyik néven regisztrálnak és a másikként válaszol, olyan
+    // jegyzéseket írna, amiket soha senki nem olvas — némán.
+    app()->bind(MnbRateProvider::class, fn () => new class implements FxProvider
+    {
+        public function quote(string $currency, string $quoteDate): FxQuote
+        {
+            return new FxQuote($currency, 1, '402.37', $quoteDate, 'valami-mas');
+        }
+    });
+
+    expect(fn () => app(FxRates::class)->load('2026-03-16'))->toThrow(LogicException::class);
+
+    expect(DB::table('fx_rates')->count())->toBe(0);
 });
 
 it('egy olvashatatlan jegyzés nem viszi magával a nap többi devizáját', function () {

@@ -28,7 +28,10 @@ final class Rounding
      */
     public static function halfUp(int $value, int $multiplier, int $divisor): int
     {
-        return self::halfUpExact((string) $value, (string) $multiplier, (string) $divisor);
+        // Straight to the arithmetic: the shape check below exists for callers
+        // that arrive with strings, and an int cast to a string cannot fail it.
+        // This is the allocation loops' hot path.
+        return self::divide((string) $value, (string) $multiplier, (string) $divisor);
     }
 
     /**
@@ -52,6 +55,14 @@ final class Rounding
             }
         }
 
+        return self::divide($value, $multiplier, $divisor);
+    }
+
+    /**
+     * The arithmetic itself, with the shapes already known good.
+     */
+    private static function divide(string $value, string $multiplier, string $divisor): int
+    {
         if (bccomp($divisor, '0', 0) === 0) {
             throw new InvalidArgumentException('Cannot divide by zero.');
         }

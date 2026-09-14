@@ -58,6 +58,14 @@ final class FxSourceUnreadable extends RuntimeException
      */
     public static function excerpt(string $value): string
     {
+        // Invalid UTF-8 first, because `/u` makes preg_replace return null on
+        // it — and the `?? ''` that would follow turns the one case where the
+        // excerpt matters most into an empty string indistinguishable from a
+        // field that was simply blank. Shown as hex, it is still diagnosable.
+        if (mb_check_encoding($value, 'UTF-8') === false) {
+            return '0x'.substr(bin2hex($value), 0, 32);
+        }
+
         $clean = preg_replace('/[^\PC\n]|\s+/u', ' ', $value) ?? '';
 
         return mb_strlen($clean) > 32 ? mb_substr($clean, 0, 32).'…' : $clean;

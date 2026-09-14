@@ -125,7 +125,7 @@ final class MnbRateProvider implements FxProvider
             // A day's quotations are a few kilobytes. Anything past this is not
             // the document we asked for, and parsing it twice — envelope, then
             // the document inside it — is work done on somebody else's terms.
-            throw FxSourceUnreadable::because('the answer was larger than a day of quotations can be');
+            throw FxSourceUnavailable::because('the answer was larger than a day of quotations can be');
         }
 
         return $this->parseRates($this->unwrap($response->body()));
@@ -140,7 +140,7 @@ final class MnbRateProvider implements FxProvider
         $result = (string) ($envelope->xpath('//*[local-name()="GetExchangeRatesResult"]')[0] ?? '');
 
         if (trim($result) === '') {
-            throw FxSourceUnreadable::because('the envelope carried no rate document');
+            throw FxSourceUnavailable::because('the envelope carried no rate document');
         }
 
         return $result;
@@ -168,7 +168,11 @@ final class MnbRateProvider implements FxProvider
         }
 
         if ($parsed === false) {
-            throw FxSourceUnreadable::because("{$what} is not XML this adapter can read");
+            // Unavailable, not unreadable: an answer that is not the document
+            // we asked for is the same answer for every currency, and asking
+            // again per currency is a fan-out for nothing. Only the fields
+            // *inside* a quotation are that quotation's own problem.
+            throw FxSourceUnavailable::because("{$what} is not XML this adapter can read");
         }
 
         return $parsed;

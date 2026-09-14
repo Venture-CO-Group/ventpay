@@ -113,6 +113,41 @@ Komoly szintű javítások ugyanebben a körben:
 - [x] a válaszból származó nyers szöveg csonkolva és normalizálva kerül
       hibaüzenetbe: sortöréssel log-injekció, hosszal loginfláció
 
+### A második review-kör után
+
+Blokkoló nem volt; három komoly pont és a nitek javítva.
+
+- [x] **a visszavont helyesbítés is helyesen végződik.** A→B→A sorozatban a
+      harmadik megfigyelés a közzétett értékre kulcsolva a SAJÁT első sorával
+      ütközött volna, a betöltő „már megvan"-ként lenyelte volna, és a
+      visszavont B maradt volna érvényben — örökre. A sorrendet most monoton
+      `sequence` számláló dönti, nem a `fetched_at`: annak a kapcsolat
+      dátumformátuma elveszi a mikroszekundumát, tehát két azonos másodpercben
+      írt sor döntetlenjét egy véletlen UUID döntötte volna el — egy
+      helyesbítés és a helyesbített szám között, sorsolással
+- [x] **a séma elutasítása is devizánkénti.** A CHECK-sértés SQLSTATE 23514,
+      ami NEM `UniqueConstraintViolationException` — elkapatlanul kirobbant
+      volna a ciklusból, és a regiszterben utána következő devizák be sem
+      töltődtek volna. Pontosan az a kimenet, ami ellen az előző kör javítása
+      készült
+- [x] **a property-teszt döntetlen-ága mostantól állít is valamit.** Eddig csak
+      annyit mért, hogy az eredmény nem nulla — a fél felfelé és a fél lefelé
+      egyaránt átment rajta, vagyis a packet saját tézise (a jóváírás a számla
+      tükre) a property-tesztben nem volt mérve. A döntetlen ráadásul véletlen
+      árfolyamokkal elhanyagolható valószínűségű, tehát a ciklusban lévő ág
+      ŐR; a fedezetet egy szándékosan előállított eset adja (EUR 1,00 /
+      USD 2,00 mellett a hányados pontosan az összeg fele). A generátor
+      tartománya is kiszélesedett: 1-nél kisebb árfolyam és a CHECK 12 jegyű
+      felső vége is előáll, és az egzakt hányados már nem a `scaled()`
+      sztring-darabolásának másolatából épül
+- [x] az adapter nem írhat más forrás neve alatt, mint amiként regisztrálva
+      van; a dokumentumszintű bukás (értelmezhetetlen boríték, méretkorlát) a
+      válasz baja, nem egy devizáé, tehát nem legyeződik szét; az `excerpt()`
+      érvénytelen UTF-8-on hexet ad, nem üres sztringet; a `Sleep` fake-elve, a
+      visszalépés mérve; a nulla árfolyamot a konverter is elutasítja, nem csak
+      a CHECK; a `halfUp` forró útja nem futtat alakellenőrzést sztringeken,
+      amik `(string) int`-ből jönnek
+
 ## Amit az M3.1 NEM csinál
 
 - a `fx_fallback_enabled` katalógus-konverzió (spec 7.4) — a rögzített

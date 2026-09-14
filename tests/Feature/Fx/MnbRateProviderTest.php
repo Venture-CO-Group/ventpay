@@ -68,20 +68,30 @@ it('a kérés a kért napra és devizára szól', function () {
         && str_contains($request->body(), '<currencyNames>EUR</currencyNames>'));
 });
 
-it('az olvashatatlan választ elutasítja, nem épít belőle árfolyamot', function () {
+it('az olvashatatlan válasz a VÁLASZ baja, nem egy jegyzésé', function () {
+    // Egy dokumentum, ami nem az, amit kértünk, minden devizára ugyanaz a
+    // válasz: devizánként újrakérdezve hat kérés lenne három próbálkozáson át,
+    // tizennyolc kérés egy WAF-oldalért. Csak a jegyzés SAJÁT mezői tartoznak
+    // arra a devizára.
     Http::fake(['mnb.example/*' => Http::response('nem xml')]);
 
-    expect(fn () => $this->provider->quote('EUR', '2026-03-16'))->toThrow(FxSourceUnreadable::class);
+    expect(fn () => $this->provider->quote('EUR', '2026-03-16'))->toThrow(FxSourceUnavailable::class);
 });
 
-it('az üres burkolót is', function () {
+it('a napi jegyzésnél nagyobb választ el sem olvassa', function () {
+    Http::fake(['mnb.example/*' => Http::response(str_repeat('x', 300_000))]);
+
+    expect(fn () => $this->provider->quote('EUR', '2026-03-16'))->toThrow(FxSourceUnavailable::class);
+});
+
+it('az üres burkolót is — szintén a válasz baja', function () {
     Http::fake(['mnb.example/*' => Http::response(
         '<?xml version="1.0"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">'
         .'<soap:Body><GetExchangeRatesResponse><GetExchangeRatesResult></GetExchangeRatesResult>'
         .'</GetExchangeRatesResponse></soap:Body></soap:Envelope>'
     )]);
 
-    expect(fn () => $this->provider->quote('EUR', '2026-03-16'))->toThrow(FxSourceUnreadable::class);
+    expect(fn () => $this->provider->quote('EUR', '2026-03-16'))->toThrow(FxSourceUnavailable::class);
 });
 
 it('a hibás válaszkód a forrás ELÉRHETETLENSÉGE, nem olvashatatlansága', function () {

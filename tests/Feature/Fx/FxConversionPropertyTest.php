@@ -49,24 +49,22 @@ afterEach(fn () => Carbon::setTestNow());
  */
 function fx_exact_ratio(int $amount, array $from, array $to, int $fromExponent, int $toExponent): array
 {
-    $scale = static fn (string $rate): array => [
-        str_replace('.', '', $rate),
-        bcpow('10', (string) (str_contains($rate, '.') ? strlen(explode('.', $rate)[1]) : 0), 0),
-    ];
+    // A bcmath saját decimális kezelésével, nem a `scaled()` sztring-darabolásának
+    // megismétlésével: ha ott egy elemzési hiba van, itt nem jelenhet meg
+    // ugyanúgy. A skála 40, a bemenetek legfeljebb 8 tizedesűek, tehát minden
+    // szorzat pontos; a végén mindkét oldal ugyanazzal a hatvánnyal egésszé
+    // szorozva marad az egzakt hányados.
+    $scale = 40;
+    $shift = bcpow('10', (string) $scale, 0);
 
-    [$fromDigits, $fromScale] = $scale($from['rate']);
-    [$toDigits, $toScale] = $scale($to['rate']);
+    $numerator = bcmul((string) $amount, $from['rate'], $scale);
+    $numerator = bcmul($numerator, (string) $to['unit'], $scale);
+    $numerator = bcmul($numerator, bcpow('10', (string) $toExponent, 0), $scale);
 
-    $numerator = bcmul((string) $amount, $fromDigits, 0);
-    $numerator = bcmul($numerator, $toScale, 0);
-    $numerator = bcmul($numerator, (string) $to['unit'], 0);
-    $numerator = bcmul($numerator, bcpow('10', (string) $toExponent, 0), 0);
+    $denominator = bcmul($to['rate'], (string) $from['unit'], $scale);
+    $denominator = bcmul($denominator, bcpow('10', (string) $fromExponent, 0), $scale);
 
-    $denominator = bcmul($toDigits, $fromScale, 0);
-    $denominator = bcmul($denominator, (string) $from['unit'], 0);
-    $denominator = bcmul($denominator, bcpow('10', (string) $fromExponent, 0), 0);
-
-    return [$numerator, $denominator];
+    return [bcmul($numerator, $shift, 0), bcmul($denominator, $shift, 0)];
 }
 
 function fx_store(string $currency, string $rate, int $unit, string $day = '2026-03-16'): string
@@ -104,10 +102,28 @@ it('a konverzió a pontos hányados legközelebbi egésze, ezer véletlen eseten
 
         foreach (['EUR', 'USD', 'JPY'] as $code) {
             $decimals = mt_rand(0, 8);
-            $whole = (string) mt_rand(1, 99_999);
+
+            // A CHECK 12 egész és 8 tizedes jegyet enged, és az EGÉSZ
+            // tartományt be kell járni. Az 1-nél kisebb árfolyam nem
+            // különlegesség: ott az osztó nagyobb a számlálónál, az összeg
+            // nullára kerekedhet, és a túlcsordulás profilja fordított. A
+            // 12 jegyű felső vég pedig az, ahol a szorzó elhagyja a 64 bitet.
+            $wholeDigits = [1, 1, 2, 3, 5, 9, 12][mt_rand(0, 6)];
+            $whole = (string) mt_rand(0, min(PHP_INT_MAX, 10 ** $wholeDigits - 1));
+
+            // Nulla egész csak tizedessel érvényes: a CHECK a csupa nullát
+            // kizárja, és egy nulla árfolyam a szorzó oldalán néma 0 Ft.
+            if ($whole === '0' && $decimals === 0) {
+                $decimals = mt_rand(1, 8);
+            }
+
             $rate = $decimals === 0
                 ? $whole
                 : $whole.'.'.str_pad((string) mt_rand(0, 10 ** $decimals - 1), $decimals, '0', STR_PAD_LEFT);
+
+            if (preg_match('/^0+(\.0+)?$/', $rate) === 1) {
+                $rate = substr($rate, 0, -1).'1';
+            }
 
             $quotes[$code] = ['rate' => $rate, 'unit' => [1, 10, 100, 1_000][mt_rand(0, 3)]];
             fx_store($code, $rate, $quotes[$code]['unit'], $day);
@@ -125,13 +141,21 @@ it('a konverzió a pontos hányados legközelebbi egésze, ezer véletlen eseten
 
         // Előjeles: a jóváírás ugyanezen az úton megy, és a kerekítés iránya
         // ott a nullától elfelé kell legyen, nem lefelé.
-        $amount = mt_rand(0, 1) === 0 ? mt_rand(-50_000_000, -1) : mt_rand(0, 50_000_000);
+        $amount = mt_rand(0, 1) === 0 ? mt_rand(-500_000, -1) : mt_rand(0, 500_000);
 
-        $conversion = app(Fx::class)->convert(
-            Money::of($amount, $currencies[$fromCode]),
-            $currencies[$toCode],
-            $day,
-        );
+        try {
+            $conversion = app(Fx::class)->convert(
+                Money::of($amount, $currencies[$fromCode]),
+                $currencies[$toCode],
+                $day,
+            );
+        } catch (AmountOutOfRange) {
+            // A tartomány két vége egymás mellé is kerülhet: egy 12 jegyű
+            // árfolyam osztva egy 0,00000001-essel olyan eredményt ad, ami
+            // nem fér 64 bitbe. Ez a HELYES válasz — külön, determinista
+            // teszt méri —, itt nincs mit a kerekítésről állítani.
+            continue;
+        }
 
         $result = (string) $conversion->amount->amountMinor;
 
@@ -154,13 +178,47 @@ it('a konverzió a pontos hányados legközelebbi egésze, ezer véletlen eseten
         // vagy elveszett pontosságból jöhet.
         expect(bccomp($distance, $denominator, 0))->toBeLessThanOrEqual(0, "túl messze: {$context}");
 
-        // Döntetlennél a nullától elfelé. A maradék előjele ilyenkor megegyezik
-        // a hányadoséval, ha lefelé kerekítettünk — ezt zárjuk ki.
+        // Döntetlennél a nullától ELFELÉ. Őr, nem fedezet: véletlen
+        // árfolyamoknál a döntetlen elhanyagolható valószínűségű, a fedezetet
+        // a szándékosan előállított eset adja alább. Az előző állítás ezt
+        // magától nem dönti el:
+        // döntetlennél a távolság definíció szerint pontosan D, akármelyik
+        // irányba kerekítettünk. Amiben a két irány különbözik, az a maradék
+        // ELŐJELE — a nullától elfelé kerekítve a maradék a számlálóval
+        // ellentétes irányba mutat.
         if (bccomp($distance, $denominator, 0) === 0) {
-            $awayFromZero = bccomp(ltrim($result, '-'), '0', 0) > 0;
-
-            expect($awayFromZero)->toBeTrue("döntetlen a nulla felé kerekítve: {$context}");
+            expect(bccomp($residual, '0', 0))
+                ->toBe(-bccomp($numerator, '0', 0), "döntetlen a nulla felé kerekítve: {$context}");
         }
+    }
+});
+
+it('a DÖNTETLEN a nullától elfelé kerekít — szándékosan előállítva', function () {
+    // A véletlen generátor döntetlent gyakorlatilag sosem ad: nyolc tizedesű
+    // árfolyamoknál a pontos hányados fél értékre esése elhanyagolható
+    // valószínűségű. A fenti ciklus döntetlen-ága ezért ŐR, nem fedezet — a
+    // fedezet ez a teszt.
+    //
+    // A konstrukció: EUR 1,00 és USD 2,00 mellett a szorzó 1 000 000, az osztó
+    // 2 000 000, tehát a hányados pontosan az összeg fele. Páratlan összegre ez
+    // mindig fél érték.
+    fx_store('EUR', '1.00', 1);
+    fx_store('USD', '2.00', 1);
+
+    $eur = new Currency('EUR', 2);
+    $usd = new Currency('USD', 2);
+    $fx = app(Fx::class);
+
+    foreach ([1, 3, 5, 7, 99, 12_345, 999_999] as $odd) {
+        $expected = intdiv($odd + 1, 2);
+
+        expect($fx->convert(Money::of($odd, $eur), $usd, '2026-03-16')->amount->amountMinor)
+            ->toBe($expected, "döntetlen {$odd} pozitív oldalon")
+            // A nullától elfelé, tehát a jóváírás a számla tükre. Fél lefelé
+            // kerekítve a két oldal egy centtel eltérne, és a különbség egy
+            // egyeztetésben bukkanna fel megmagyarázhatatlanul.
+            ->and($fx->convert(Money::of(-$odd, $eur), $usd, '2026-03-16')->amount->amountMinor)
+            ->toBe(-$expected, "döntetlen {$odd} negatív oldalon");
     }
 });
 

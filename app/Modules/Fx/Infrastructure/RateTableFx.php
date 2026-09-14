@@ -62,7 +62,7 @@ final readonly class RateTableFx implements Fx
             // Nothing is consulted and nothing is recorded. A rate id here
             // would name a quotation this conversion did not use, and a
             // "multiply by one" path would be a lie with a citation on it.
-            return new FxConversion($amount);
+            return new FxConversion($amount, $onDate);
         }
 
         $from = $this->rateFor($amount->currency, $onDate);
@@ -96,6 +96,7 @@ final readonly class RateTableFx implements Fx
 
         return new FxConversion(
             amount: Money::of($converted, $into),
+            askedFor: $onDate,
             // Both quotations, not one. The one that ends up in the divisor is
             // as much a part of the answer as the one in the multiplier, and a
             // citation naming only half of it is a citation that reads as
@@ -205,6 +206,14 @@ final readonly class RateTableFx implements Fx
     {
         if (preg_match('/^\d+(\.\d+)?$/', $rate) !== 1) {
             throw new InvalidArgumentException("'{$rate}' is not a decimal rate.");
+        }
+
+        if (preg_match('/^0+(\.0+)?$/', $rate) === 1) {
+            // The column's CHECK already refuses this, and that is not enough:
+            // the file's own principle is that the arithmetic must not depend
+            // on a constraint that lives in another file. On the divisor's side
+            // zero is at least loud; on the multiplier's it is a silent nil.
+            throw new InvalidArgumentException('A quotation of zero is not a rate.');
         }
 
         $decimals = str_contains($rate, '.') ? strlen(explode('.', $rate)[1]) : 0;

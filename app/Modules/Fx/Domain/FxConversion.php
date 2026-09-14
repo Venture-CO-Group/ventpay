@@ -34,6 +34,13 @@ final readonly class FxConversion
      */
     public function __construct(
         public Money $amount,
+        /**
+         * The day the conversion was asked for. Here rather than left to the
+         * caller because `stale` says a quotation is older than this day
+         * without saying by how much, and "how much" is the whole question
+         * when somebody asks a year later.
+         */
+        public string $askedFor,
         public array $rates = [],
         /**
          * True when any quotation used is older than the day asked for

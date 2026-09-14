@@ -27,6 +27,11 @@ use Illuminate\Support\Facades\Schema;
  * the rate ends up in a multiplier, and an unbounded scale there is a factor
  * that no longer fits anything.
  *
+ * A day and a currency may carry several rows: the table is append-only, there
+ * is no UPDATE grant, and a publisher correcting a day publishes a new
+ * observation rather than editing the old one. Which one stands is decided by
+ * the `sequence` counter — see the column for why not by `fetched_at`.
+ *
  * `unit` is on the row because the source quotes some currencies per hundred:
  * JPY is quoted as forint per 100 yen. Assuming one is the mistake that makes
  * an invoice a hundred times wrong and looks like nothing in the code.
@@ -62,22 +67,38 @@ return new class extends Migration
             $table->timestampTz('fetched_at');
             $table->timestampsTz();
 
-            // Idempotent by construction: the daily job run twice writes one
-            // row, because the second insert repeats every column in the key.
-            //
-            // The published *value* is in the key, and that is the deliberate
-            // part. Keyed on (source, currency, quote_date) alone, a publisher
-            // correcting a day would collide with its own earlier figure — and
-            // the loader swallows a unique violation as "already loaded", so
-            // ventPay would keep using the wrong rate for ever, silently, while
-            // the run reported success. There is no UPDATE grant on this table
-            // and there should not be: a correction is a new row, and
-            // applicableOn() takes the latest fetch of the newest day.
-            $table->unique(['source', 'currency', 'quote_date', 'rate', 'unit']);
-            // The read path in one index: currency and source filtered, then
-            // ordered by day and fetch.
-            $table->index(['currency', 'source', 'quote_date', 'fetched_at']);
         });
+
+        // Which observation is the latest, decided by a counter rather than by
+        // a clock.
+        //
+        // This table is append-only and a publisher may correct a day it has
+        // already published — so a day and a currency can carry several rows,
+        // and something has to say which one stands. `fetched_at` looked like
+        // that something and is not: the connection's date format drops the
+        // microseconds, so two observations in the same second tie, and the tie
+        // would then be broken by a random UUID. A correction and the figure it
+        // corrects would be chosen between by chance.
+        //
+        // The counter also makes a *withdrawn* correction work. Published A,
+        // corrected to B, then back to A: keyed on the published value, that
+        // third observation would collide with the first row and be swallowed
+        // as "already loaded", leaving the withdrawn B standing for ever —
+        // exactly the silent-wrong-rate failure this table exists to prevent.
+        // With a counter, re-publishing A is a new observation that wins.
+        DB::statement('create sequence fx_rates_sequence_seq as bigint');
+        DB::statement(
+            "alter table fx_rates add column sequence bigint not null
+             default nextval('fx_rates_sequence_seq')"
+        );
+        DB::statement('alter sequence fx_rates_sequence_seq owned by fx_rates.sequence');
+        DB::statement('alter table fx_rates add constraint fx_rates_sequence_unique unique (sequence)');
+        // The read path in one index: currency and source filtered, then
+        // ordered by day and observation. After the column, which the blueprint
+        // above cannot carry — it is added by a raw statement.
+        DB::statement(
+            'create index fx_rates_read_path_index on fx_rates (currency, source, quote_date desc, sequence desc)'
+        );
 
         DB::statement('alter table fx_rates add constraint fx_rates_unit_positive check (unit > 0)');
         // The shape, checked here rather than trusted from the adapter: a
@@ -96,10 +117,14 @@ return new class extends Migration
         // Read and insert. A quotation is a fact of a day: correcting one is
         // publishing a new row from a new fetch, not editing the old.
         DB::statement("grant select, insert on fx_rates to {$role}");
+        // Usage only: the application inserts, and the sequence is how the
+        // order of observations is established.
+        DB::statement("grant usage, select on sequence fx_rates_sequence_seq to {$role}");
     }
 
     public function down(): void
     {
         Schema::dropIfExists('fx_rates');
+        DB::statement('drop sequence if exists fx_rates_sequence_seq');
     }
 };

@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use App\Modules\Fx\Domain\Contracts\Fx;
+use App\Modules\Fx\Domain\Contracts\FxRates;
 use App\Modules\Fx\Domain\FxRateTooOld;
+use App\Modules\Fx\Domain\StoredRate;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -285,4 +287,25 @@ it('a nulla összeg is konvertálódik, és rate_id-t kap', function () {
 
     expect($conversion->amount->amountMinor)->toBe(0)
         ->and($conversion->rateIds())->toBe([$rateId]);
+});
+
+it('a NULLA árfolyamot a konverter is elutasítja, nem csak a CHECK', function () {
+    // A tábla kényszere ma kizárja, és ez nem elég: a fájl saját elve az, hogy
+    // az aritmetika ne függjön attól, hogy egy kényszer egy MÁSIK fájlban él.
+    // Az osztó oldalán a nulla legalább hangos; a szorzón néma 0 Ft.
+    app()->instance(FxRates::class, new class implements FxRates
+    {
+        public function load(string $quoteDate): int
+        {
+            return 0;
+        }
+
+        public function applicableOn(string $currency, string $onDate): ?StoredRate
+        {
+            return new StoredRate('sor-1', $currency, 1, '0.00', $onDate, 'mnb');
+        }
+    });
+
+    expect(fn () => app(Fx::class)->convert(Money::of(7_900, $this->eur), $this->huf, '2026-03-16'))
+        ->toThrow(InvalidArgumentException::class);
 });

@@ -6,16 +6,19 @@ namespace App\Modules\Fx\Infrastructure;
 
 use App\Modules\Fx\Domain\Contracts\FxProvider;
 use App\Modules\Fx\Domain\Contracts\FxRates;
+use App\Modules\Fx\Domain\FxQuote;
 use App\Modules\Fx\Domain\FxSourceUnreadable;
 use App\Modules\Fx\Domain\StoredRate;
 use App\Modules\Fx\Domain\UnknownFxCurrency;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
+use LogicException;
 
 /**
  * The stored quotations (specifikáció 7.3).
@@ -100,8 +103,34 @@ final readonly class DatabaseFxRates implements FxRates
                 continue;
             }
 
+            if ($quote->source !== $source) {
+                // The driver's registered name and what the adapter says it is
+                // have to agree, because the first is what lands in the column
+                // the reader filters on. An adapter registered under one name
+                // and answering as another would write quotations nothing ever
+                // reads — silently, which is the part that matters.
+                throw new LogicException(
+                    "The '{$source}' driver answered as '{$quote->source}'; the source a quotation "
+                    .'is stored under must be the source it came from.'
+                );
+            }
+
+            if ($this->alreadyObserved($source, $quote)) {
+                // The same figure we already hold for that day. The daily job
+                // run twice is the ordinary case, not an error.
+                //
+                // Compared against the *latest* observation rather than keyed
+                // in the database, because the comparison has to be one-sided:
+                // a publisher that corrects a day and then withdraws the
+                // correction re-publishes a figure this table already holds,
+                // and that third observation must go in and win. Keyed on the
+                // value it would have collided with its own first row and been
+                // swallowed, leaving the withdrawn correction standing.
+                continue;
+            }
+
             try {
-                // Through a transaction so the unique violation rolls back to
+                // Through a transaction so a constraint violation rolls back to
                 // a savepoint rather than poisoning the caller's.
                 $this->database->connection()->transaction(fn () => $this->table()->insert([
                     'id' => (string) Str::uuid(),
@@ -117,10 +146,19 @@ final readonly class DatabaseFxRates implements FxRates
 
                 $stored++;
             } catch (UniqueConstraintViolationException) {
-                // The same quotation again. The daily job run twice is the
-                // ordinary case, not an error — and the key covers the value
-                // and the unit too, so a *corrected* quotation is a different
-                // row and does get in. The migration says why that matters.
+                // Two loads racing on the same new figure. Both would write the
+                // same thing, so losing is the same as winning.
+            } catch (QueryException) {
+                // The schema refused it — a CHECK, most likely: the adapter's
+                // shape rules are looser than the column's, so a rate with
+                // twenty decimals passes one and not the other.
+                //
+                // Caught per currency for the same reason the unreadable
+                // quotations are: uncaught, this leaves the loop, and every
+                // currency *after* it in the registry goes unloaded too. The
+                // staleness threshold counts on all of them at once, so within
+                // a few days that is foreign currency billing stopped.
+                $unreadable[] = $currency->code;
             }
         }
 
@@ -150,12 +188,12 @@ final readonly class DatabaseFxRates implements FxRates
             // other direction.
             ->where('quote_date', '<=', $onDate)
             ->orderByDesc('quote_date')
-            // The publisher's correction wins over what it first published,
-            // and the ordering is deterministic all the way down: two rows
-            // that tied would otherwise be separated by whatever order the
-            // table happened to hand back.
-            ->orderByDesc('fetched_at')
-            ->orderByDesc('id')
+            // The latest observation of that day, by the counter rather than
+            // by the clock: `fetched_at` loses its microseconds on the way into
+            // the column, so two observations in one second would tie and be
+            // separated by a random UUID — a correction and the figure it
+            // corrects chosen between by chance.
+            ->orderByDesc('sequence')
             ->first();
 
         if ($row === null) {
@@ -172,6 +210,23 @@ final readonly class DatabaseFxRates implements FxRates
             quoteDate: Str::before((string) $row->quote_date, ' '),
             source: (string) $row->source,
         );
+    }
+
+    /**
+     * Whether the latest observation of that day already says exactly this.
+     */
+    private function alreadyObserved(string $source, FxQuote $quote): bool
+    {
+        $latest = $this->table()
+            ->where('source', $source)
+            ->where('currency', $quote->currency)
+            ->where('quote_date', $quote->quoteDate)
+            ->orderByDesc('sequence')
+            ->first();
+
+        return $latest !== null
+            && (string) $latest->rate === $quote->rate
+            && (int) $latest->unit === $quote->unit;
     }
 
     private function provider(): FxProvider
