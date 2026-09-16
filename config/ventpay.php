@@ -412,32 +412,26 @@ return [
                         ['account' => '2100', 'side' => 'credit', 'amount' => 'tax'],
                     ],
                 ],
-                // A credit note, and there are two of them because the
-                // money matters: what the counter-entry faces depends on
-                // whether the customer has paid.
+                // A credit note. One event, and the split between the two
+                // counter-accounts is an AMOUNT rather than a flag, because
+                // "has it been paid" is not a yes-or-no question: a document
+                // can be part paid, and then part of the credit writes off a
+                // claim while part of it becomes money to give back.
                 //
-                // Unpaid: nothing was received, so nothing is owed back. What
-                // goes is the claim — revenue and VAT off the books, and the
-                // receivable written out. Booking a refund liability here
-                // would inflate the balance sheet with two false statements at
-                // once: the customer owes us, and we owe the customer.
-                'credited_unpaid' => [
-                    'description' => 'Credit note issued on an unpaid document',
+                // Two events with fixed lines could not express that. Either
+                // one of them was wrong by the paid amount — the receivable
+                // ledger showing a debt that is settled, or a liability for
+                // money never received. With the split as amounts, the
+                // producer states both, the mapper's balance check catches a
+                // wrong split for free, and the clean cases still come out as
+                // two lines because a zero line is dropped.
+                'credited' => [
+                    'description' => 'Credit note issued',
                     'lines' => [
                         ['account' => '4100', 'side' => 'debit', 'amount' => 'net'],
                         ['account' => '2100', 'side' => 'debit', 'amount' => 'tax'],
-                        ['account' => '1200', 'side' => 'credit', 'amount' => 'total'],
-                    ],
-                ],
-                // Paid: the money is here and has to go back. The payout
-                // against the liability is a separate movement, because
-                // agreeing to refund and actually refunding are different days.
-                'credited_paid' => [
-                    'description' => 'Credit note issued on a paid document',
-                    'lines' => [
-                        ['account' => '4100', 'side' => 'debit', 'amount' => 'net'],
-                        ['account' => '2100', 'side' => 'debit', 'amount' => 'tax'],
-                        ['account' => '2400', 'side' => 'credit', 'amount' => 'total'],
+                        ['account' => '1200', 'side' => 'credit', 'amount' => 'receivable_relief'],
+                        ['account' => '2400', 'side' => 'credit', 'amount' => 'refund_due'],
                     ],
                 ],
                 // Written off. The VAT reverses — it was never collected — and

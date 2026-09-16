@@ -263,6 +263,19 @@ it('a SZÖVEGES összeget sem értelmezi', function () {
     ])))->toThrow(UnmappedLedgerEvent::class);
 });
 
+it('a használhatatlan IDŐPONT sem csúszik át „mostra”', function () {
+    // A `??` csak nullra esik át: egy int timestamp `occurred_at` az
+    // is_string-en bukna, és a metódus csendben a mai napra esne vissza —
+    // eldobva a relay saját időbélyegét is. Ugyanaz a hibaosztály, mint a
+    // nullaként olvasott összeg.
+    expect(fn () => mapper()->map(mapper_event('payment.succeeded', [
+        'payment_id' => 'p-ts',
+        'amount_minor' => 100,
+        'currency' => 'HUF',
+        'occurred_at' => 1_767_225_600,
+    ])))->toThrow(UnmappedLedgerEvent::class);
+});
+
 it('a teljesen NULLA összegű esemény nem tétel, hanem semmi', function () {
     // Száz százalékos kupon: a bizonylat valós, könyvelni rajta nincs mit. A
     // „legalább két sor" kivétel ilyenkor a relay holtleveléig jutna, egy
@@ -279,7 +292,9 @@ it('a KIFIZETETLEN bizonylat jóváírása a KÖVETELÉST vezeti ki', function (
     // Nem visszatérítési kötelezettséget keletkeztet: a vevő nem fizetett, nem
     // tartozunk neki semmivel. Ugyanazzal a leképzéssel a mérleg felfúvódik —
     // a vevő tartozik nekünk 12 700-zal ÉS mi tartozunk neki 12 700-zal.
-    $draft = mapper()->map(mapper_event('billing_document.credited_unpaid', [
+    $draft = mapper()->map(mapper_event('billing_document.credited', [
+        'receivable_relief_minor' => 12_700,
+        'refund_due_minor' => 0,
         'billing_document_id' => 'bd-u',
         'total_minor' => 12_700,
         'tax_minor' => 2_700,
@@ -298,14 +313,54 @@ it('a KIFIZETETLEN bizonylat jóváírása a KÖVETELÉST vezeti ki', function (
 });
 
 it('a KIFIZETETT bizonylat jóváírása viszont kötelezettséget keletkeztet', function () {
-    $draft = mapper()->map(mapper_event('billing_document.credited_paid', [
+    $draft = mapper()->map(mapper_event('billing_document.credited', [
         'billing_document_id' => 'bd-p',
         'total_minor' => 12_700,
         'tax_minor' => 2_700,
+        'receivable_relief_minor' => 0,
+        'refund_due_minor' => 12_700,
         'currency' => 'HUF',
     ]));
 
     expect(collect($draft->lines)->pluck('accountCode')->all())->toBe(['4100', '2100', '2400']);
+});
+
+it('a RÉSZBEN fizetett bizonylat mindkét ellensort megkapja', function () {
+    // A „fizetett-e" nem eldöntendő kérdés, hanem összeg. Fix sorpárral
+    // bármelyik irányba tévednénk: vagy megszűnt követelést mutatnánk, vagy
+    // soha be nem folyt pénzre vallanánk tartozást.
+    $draft = mapper()->map(mapper_event('billing_document.credited', [
+        'billing_document_id' => 'bd-part',
+        'total_minor' => 12_700,
+        'tax_minor' => 2_700,
+        'receivable_relief_minor' => 7_700,
+        'refund_due_minor' => 5_000,
+        'currency' => 'HUF',
+    ]));
+
+    $lines = collect($draft->lines)->map(fn ($line): array => [
+        $line->accountCode, $line->isDebit ? 'D' : 'C', $line->amount->amountMinor,
+    ])->all();
+
+    expect($lines)->toBe([
+        ['4100', 'D', 10_000],
+        ['2100', 'D', 2_700],
+        ['1200', 'C', 7_700],
+        ['2400', 'C', 5_000],
+    ]);
+});
+
+it('a ROSSZ bontást a kiegyenlítettség fogja meg', function () {
+    // Ez az, amit a kétágas változat nem tudott: ha a kibocsátó rosszul osztja
+    // meg a két ellensort, a tétel nem egyenlít ki, és a mapper megáll.
+    expect(fn () => mapper()->map(mapper_event('billing_document.credited', [
+        'billing_document_id' => 'bd-bad',
+        'total_minor' => 12_700,
+        'tax_minor' => 2_700,
+        'receivable_relief_minor' => 7_700,
+        'refund_due_minor' => 4_000,
+        'currency' => 'HUF',
+    ])))->toThrow(UnmappedLedgerEvent::class, 'balance');
 });
 
 it('a hiányos LEKÉPZÉS nem TypeError — megnevezett hiba', function () {

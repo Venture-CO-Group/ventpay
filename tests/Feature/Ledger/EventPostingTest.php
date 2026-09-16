@@ -15,10 +15,12 @@ use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Ramsey\Uuid\Uuid;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
@@ -280,4 +282,31 @@ it('a könyvelési nap a BÉRLŐ napja, nem az UTC-é', function () {
 
     expect((string) DB::table('journal_entries')->value('fx_quote_date'))->toContain('2027-01-01')
         ->and((int) DB::table('journal_lines')->value('huf_amount_minor'))->toBe(40_000);
+});
+
+it('MÁS egyedi kényszer sérülését NEM nyeli le „már elkönyvelve” címén', function () {
+    // A reviewer adta a tesztutat, DDL nélkül: a MÁSODIK könyvelés ugyanazt a
+    // tétel-azonosítót kapja, mint az első, de MÁS forráseseménnyel. Ilyenkor
+    // az elsődleges kulcs sérül, nem a forrásesemény-index — és ha az elkapás
+    // nem nézné meg, melyik, a relay publikáltnak jelölné az eseményt, miközben
+    // tétel nem keletkezett. Egy hiányzó bevételi sor, amiről semmi nem szól.
+    $draft = fn (): JournalEntryDraft => new JournalEntryDraft('Teszt', new Currency('HUF', 0), [
+        JournalLineDraft::debit('1200', Money::of(100, new Currency('HUF', 0)), Money::of(100, new Currency('HUF', 0))),
+        JournalLineDraft::credit('4100', Money::of(100, new Currency('HUF', 0)), Money::of(100, new Currency('HUF', 0))),
+    ]);
+
+    app(LedgerPoster::class)->postForEvent($draft(), (string) Str::uuid());
+
+    $existingEntryId = (string) DB::table('journal_entries')->value('id');
+
+    // Minden azonosító ugyanaz lesz: a tétel beszúrása így a saját
+    // elsődleges kulcsán akad el, még a sorok előtt.
+    Str::createUuidsUsing(fn () => Uuid::fromString($existingEntryId));
+
+    try {
+        expect(fn () => app(LedgerPoster::class)->postForEvent($draft(), (string) Str::uuid()))
+            ->toThrow(UniqueConstraintViolationException::class);
+    } finally {
+        Str::createUuidsNormally();
+    }
 });

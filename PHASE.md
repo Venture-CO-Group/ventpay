@@ -93,6 +93,32 @@ A könyvelési nap innentől a **bérlő** napja, nem az UTC-é: Budapesten janu
 00:30 UTC-ben még december 31., tehát előző évi árfolyamon konvertálódott volna,
 miközben a rekonciliáció — ami már a bérlő zónájában dolgozik — januárba teszi.
 
+### A második review-kör után
+
+Jóváhagyva, két javítással és egy szerkezeti döntéssel:
+
+- **a 11-es fixture lehetetlen bizonylatot írt le.** A kedvezmény pozitívan
+  szerepelt, holott a séma `discount_minor <= 0` és
+  `total = subtotal + discount + tax` — az adatbázis kétszeresen is elutasította
+  volna. Egy aranyminta nem mondhat ellent egy CHECK kényszernek ugyanabban a
+  repóban. A javítás mellékesen felfedte, hogy `total − tax ≡ subtotal + discount`
+  MINDEN elfogadható bizonylatra, tehát az a mutáns ekvivalens — a fixture
+  továbbra is megfogja a listaárat használót
+- **a helyesbítő egy esemény lett, két összegszereppel.** A kettéválasztás
+  (`credited_unpaid` / `credited_paid`) a tiszta eseteket eltalálta, a RÉSZBEN
+  fizetett bizonylatot viszont mindkét ág elrontotta: az egyik megszűnt
+  követelést mutatott, a másik soha be nem folyt pénzre vallott tartozást. A
+  „fizetett-e” nem eldöntendő kérdés, hanem **összeg** —
+  `receivable_relief + refund_due = total`, és a rossz bontást a tétel
+  kiegyenlítettsége ingyen elkapja. A kibocsátó még nem létezik, tehát ez most
+  volt ingyen megváltoztatható
+- **két új aranyminta** a kifizetetlen és a részben fizetett sztornóra, mindkettő
+  `net_zero` állítással
+
+És a fedetlennek hagyott ág mégis tesztelhető: a reviewer adott rá DDL-mentes
+utat (ugyanaz a tétel-azonosító, más forrásesemény — így az elsődleges kulcs
+sérül, nem a forrásesemény-index). Most teszt fedi.
+
 ### Amit a packet KÖZBEN talált
 
 - **a `billing_document.finalized` esemény nem vitte az ÁFA-bontást**, tehát

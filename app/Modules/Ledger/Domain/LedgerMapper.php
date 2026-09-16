@@ -127,6 +127,14 @@ final class LedgerMapper
         // that is a directly-constructed event rather than a published one.
         $stated = $event->payload['occurred_at'] ?? $event->occurredAt;
 
+        if ($stated !== null && ! is_string($stated)) {
+            // Present and unusable. Falling through to "now" here would throw
+            // away the relay's own timestamp as well, and date the conversion
+            // to the day of delivery — silently, which is the shape of mistake
+            // the amount checks above exist to stop.
+            throw UnmappedLedgerEvent::notAnAmount($event->name, 'occurred_at', get_debug_type($stated));
+        }
+
         if (is_string($stated)) {
             try {
                 return new DateTimeImmutable($stated);
@@ -152,7 +160,20 @@ final class LedgerMapper
     {
         $roles = [];
 
-        foreach (['total' => 'total_minor', 'amount' => 'amount_minor', 'tax' => 'tax_minor', 'fee' => 'fee_minor'] as $role => $field) {
+        $fields = [
+            'total' => 'total_minor',
+            'amount' => 'amount_minor',
+            'tax' => 'tax_minor',
+            'fee' => 'fee_minor',
+            // A credit note's two sides: what stops being owed to us, and what
+            // starts being owed to them. Their sum is the total, and the
+            // entry's balance check is what proves the producer got the split
+            // right.
+            'receivable_relief' => 'receivable_relief_minor',
+            'refund_due' => 'refund_due_minor',
+        ];
+
+        foreach ($fields as $role => $field) {
             if (! array_key_exists($field, $event->payload)) {
                 continue;
             }

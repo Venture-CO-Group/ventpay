@@ -214,5 +214,5 @@ it('van aranyminta, és minden kötelező forgatókönyv megvan', function () {
     // a tizenegyedik a kedvezményes eset: azt egy review-kör tette hozzá,
     // miután kiderült, hogy a „bevétel a végösszeg mínusz az ÁFA, nem a
     // listaár" állítást egyetlen forgatókönyv sem mérte.
-    expect(ledger_scenarios())->toHaveCount(11);
+    expect(ledger_scenarios())->toHaveCount(13);
 });

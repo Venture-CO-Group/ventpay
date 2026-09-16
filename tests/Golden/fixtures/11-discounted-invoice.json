@@ -1,19 +1,69 @@
 {
   "name": "Kedvezményes bizonylat — a bevétel nem a listaár",
-  "source": "Lista 12 000, kedvezmény 2 000, nettó 10 000, ÁFA 2 700, végösszeg 12 700. A `subtotal_minor` SZÁNDÉKOSAN eltér a `total_minor − tax_minor` értéktől: enélkül a leképzés a listaárat könyvelhetné bevételként, és egyetlen forgatókönyv sem szólna. Kedvezménnyel a bevétel az, amit tényleg kiszámláztunk.",
+  "source": "Lista 12 000, kedvezmény −2 000, ÁFA 2 700, végösszeg 12 700. A séma szerint a kedvezmény NEGATÍV és `total = subtotal + discount + tax` — egy aranyminta nem mondhat ellent egy CHECK kényszernek ugyanabban a repóban. A `subtotal_minor` így is eltér a `total_minor − tax_minor` értéktől, tehát a listaárat bevételként könyvelő leképzés megbukik rajta.",
   "events": [
-    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-11", "subtotal_minor": 12000, "discount_minor": 2000, "tax_minor": 2700, "total_minor": 12700, "currency": "HUF"}},
-    {"name": "payment.succeeded", "payload": {"payment_id": "p-11", "amount_minor": 12700, "currency": "HUF"}}
+    {
+      "name": "billing_document.finalized",
+      "payload": {
+        "billing_document_id": "bd-11",
+        "subtotal_minor": 12000,
+        "discount_minor": -2000,
+        "tax_minor": 2700,
+        "total_minor": 12700,
+        "currency": "HUF"
+      }
+    },
+    {
+      "name": "payment.succeeded",
+      "payload": {
+        "payment_id": "p-11",
+        "amount_minor": 12700,
+        "currency": "HUF"
+      }
+    }
   ],
   "expected_entries": [
-    {"description": "Billing document finalised", "currency": "HUF", "lines": [
-      ["1200", "D", 12700, 12700],
-      ["4100", "C", 10000, 10000],
-      ["2100", "C", 2700, 2700]
-    ]},
-    {"description": "Payment succeeded", "currency": "HUF", "lines": [
-      ["1100", "D", 12700, 12700],
-      ["1200", "C", 12700, 12700]
-    ]}
+    {
+      "description": "Billing document finalised",
+      "currency": "HUF",
+      "lines": [
+        [
+          "1200",
+          "D",
+          12700,
+          12700
+        ],
+        [
+          "4100",
+          "C",
+          10000,
+          10000
+        ],
+        [
+          "2100",
+          "C",
+          2700,
+          2700
+        ]
+      ]
+    },
+    {
+      "description": "Payment succeeded",
+      "currency": "HUF",
+      "lines": [
+        [
+          "1100",
+          "D",
+          12700,
+          12700
+        ],
+        [
+          "1200",
+          "C",
+          12700,
+          12700
+        ]
+      ]
+    }
   ]
 }

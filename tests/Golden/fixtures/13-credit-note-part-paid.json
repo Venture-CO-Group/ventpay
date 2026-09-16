@@ -1,0 +1,32 @@
+{
+  "name": "RÉSZBEN kifizetett bizonylat sztornója",
+  "net_zero": true,
+  "source": "A 12 700-as számlából 5 000 befolyt. A sztornó 7 700 követelést vezet ki, és 5 000-et tesz visszatérítési kötelezettséggé — a „fizetett-e” nem eldöntendő kérdés, hanem összeg. Egy fix sorpárral bármelyik irányba tévednénk: vagy megszűnt követelést mutatnánk, vagy soha be nem folyt pénzre vallanánk tartozást. A bontást a kibocsátó mondja meg, a helyességét a tétel kiegyenlítettsége bizonyítja.",
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-13", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-13", "amount_minor": 5000, "currency": "HUF"}},
+    {"name": "billing_document.credited", "payload": {"billing_document_id": "bd-13", "total_minor": 12700, "tax_minor": 2700, "receivable_relief_minor": 7700, "refund_due_minor": 5000, "currency": "HUF"}},
+    {"name": "payment.refunded", "payload": {"refund_id": "r-13", "amount_minor": 5000, "currency": "HUF", "state": "succeeded"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "HUF", "lines": [
+      ["1200", "D", 12700, 12700],
+      ["4100", "C", 10000, 10000],
+      ["2100", "C", 2700, 2700]
+    ]},
+    {"description": "Payment succeeded", "currency": "HUF", "lines": [
+      ["1100", "D", 5000, 5000],
+      ["1200", "C", 5000, 5000]
+    ]},
+    {"description": "Credit note issued", "currency": "HUF", "lines": [
+      ["4100", "D", 10000, 10000],
+      ["2100", "D", 2700, 2700],
+      ["1200", "C", 7700, 7700],
+      ["2400", "C", 5000, 5000]
+    ]},
+    {"description": "Refund paid out", "currency": "HUF", "lines": [
+      ["2400", "D", 5000, 5000],
+      ["1100", "C", 5000, 5000]
+    ]}
+  ]
+}

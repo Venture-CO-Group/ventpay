@@ -20,12 +20,14 @@
       }
     },
     {
-      "name": "billing_document.credited_paid",
+      "name": "billing_document.credited",
       "payload": {
         "billing_document_id": "bd-6",
         "total_minor": 12700,
         "tax_minor": 2700,
-        "currency": "HUF"
+        "currency": "HUF",
+        "receivable_relief_minor": 0,
+        "refund_due_minor": 12700
       }
     },
     {
@@ -82,7 +84,7 @@
       ]
     },
     {
-      "description": "Credit note issued on a paid document",
+      "description": "Credit note issued",
       "currency": "HUF",
       "lines": [
         [
