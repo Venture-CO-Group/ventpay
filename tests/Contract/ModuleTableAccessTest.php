@@ -40,6 +40,7 @@ $ownership = [
     'Webhooks' => ['gateway_events', 'gateway_event_processing'],
     'Fx' => ['fx_rates'],
     'Tax' => ['tax_rates', 'vies_checks', 'tax_determinations', 'tax_evidences'],
+    'Invoicing' => ['invoicer_accounts', 'fiscal_documents', 'fiscal_document_attempts'],
 ];
 
 /**
