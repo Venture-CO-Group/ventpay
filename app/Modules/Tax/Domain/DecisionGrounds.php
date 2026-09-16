@@ -28,6 +28,21 @@ enum DecisionGrounds: string
     case VerifiedVatNumber = 'verified_vat_number';
 
     /**
+     * The customer's own statement of where they are, and nothing else.
+     *
+     * Allowed only where the two-evidence rule does not bind — domestically and
+     * outside the Union (HUMAN-QUEUE #46, the owner's decision of 2026-09-15) —
+     * because there the answer does not turn on it: the home rate applies
+     * either way, or no EU VAT does.
+     *
+     * A separate ground rather than a missing one, and that is the point. A row
+     * saying "evidence" with no evidence behind it is a lie; a row saying "the
+     * customer told us" is the truth, and it is the truth an auditor would want
+     * to be able to find.
+     */
+    case CustomerDeclaration = 'customer_declaration';
+
+    /**
      * A VAT number of the home country, unverified.
      *
      * Not verified because nothing turns on it: the treatment is the home rate

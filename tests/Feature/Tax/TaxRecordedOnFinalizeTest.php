@@ -370,8 +370,48 @@ it('a döntés AUDITSORT hagy — a „ki" kérdésre is van válasz', function 
 
     expect($changes['treatment'])->toBe('oss')
         ->and($changes['place_of_supply'])->toBe('AT')
-        ->and($changes['grounds'])->toBe('evidence')
-        // Az adószám SOHA nem kerül auditsorba: egyéni vállalkozónál személyes
-        // azonosító (#47), és a döntés amúgy is hivatkozza az ellenőrzést.
-        ->and(json_encode($changes))->not->toContain('123456789');
+        ->and($changes['grounds'])->toBe('evidence');
+
+    // POZITÍV halmazállítás, nem „nincs benne ez a sztring". Az előző változat
+    // olyan döntést mért, aminek nem is volt ellenőrzése — tehát a keresett
+    // adószám sehol nem létezett abban a tesztben, és az állítás a kód BÁRMELY
+    // viselkedése mellett igaz volt. Egy új kulcs így nem csúszhat be.
+    expect(array_keys($changes))->toEqualCanonicalizing([
+        'billing_document_id', 'treatment', 'place_of_supply', 'rate_bps', 'grounds', 'review_reason',
+    ]);
+});
+
+it('az auditsor akkor sem hordoz adószámot, ha a döntés ELLENŐRZÉSRE hivatkozik', function () {
+    // Itt már létezik az adószám a rendszerben, tehát az állítás mérni is tud.
+    // Egyéni vállalkozónál a közösségi adószám személyes azonosító (#47), a
+    // nyers IP pedig a tizennégy tiltás egyike — egyik sem kerülhet abba a
+    // sorba, ami épp azért van, hogy sokáig megmaradjon.
+    $checkId = (string) Str::uuid();
+
+    DB::table('vies_checks')->insert([
+        'id' => $checkId, 'tenant_id' => $this->tenant->id, 'vat_number' => 'AT987654321',
+        'country' => 'AT', 'requested_at' => now(), 'valid' => true,
+        'consultation_number' => 'WAPI-TESZT', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    app(TaxDeterminations::class)->record($this->createBillingDocument($this->tenant->id), new TaxDecision(
+        treatment: TaxTreatment::ReverseCharge,
+        placeOfSupply: 'AT',
+        taxRateId: null,
+        rateBps: 0,
+        taxAmount: Money::of(0, new Currency('EUR', 2)),
+        evidence: [new Evidence(EvidenceKind::BillingAddress, 'AT')],
+        viesCheckId: $checkId,
+        grounds: DecisionGrounds::VerifiedVatNumber,
+    ));
+
+    $audited = (string) DB::table('audit_logs')->where('resource_type', 'tax_determination')->value('changes');
+
+    expect($audited)->not->toContain('987654321')
+        ->and($audited)->not->toContain('AT987')
+        ->and($audited)->not->toContain('203.0.113')
+        // És a kulcshalmaz itt is zárt.
+        ->and(array_keys((array) json_decode($audited, true)))->toEqualCanonicalizing([
+            'billing_document_id', 'treatment', 'place_of_supply', 'rate_bps', 'grounds', 'review_reason',
+        ]);
 });

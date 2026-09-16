@@ -56,16 +56,40 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
             return true;
         }
 
+        // Two arms below are defence in depth and cannot be reached from the
+        // engine: `null` grounds on a decided determination is refused by the
+        // TaxDecision constructor, and an undecided treatment with a place of
+        // supply by the review_undecided CHECK. Both survive mutation for that
+        // reason — said here so the next person measuring does not go looking
+        // for the test that should not exist.
         return match ($decision->grounds) {
             DecisionGrounds::Evidence => $decision->evidence !== [],
+            // The customer's own word, which stands only where the evidence
+            // rule does not bind: the home country, or outside the Union. A
+            // determination claiming it for another member state is claiming an
+            // exemption that does not exist there.
+            DecisionGrounds::CustomerDeclaration => $decision->placeOfSupply === $this->homeCountry()
+                || ! $this->inUnion($decision->placeOfSupply),
             null => false,
             DecisionGrounds::VerifiedVatNumber => $this->verificationSupports($decision),
             // The home country, checked against the same configuration the
             // engine read. A decision claiming this ground for anywhere else
             // is claiming a shortcut that does not exist.
-            DecisionGrounds::DomesticVatNumber => $decision->placeOfSupply
-                === CountryCode::parse((string) Config::get('ventpay.tax.home_country'))->value,
+            DecisionGrounds::DomesticVatNumber => $decision->placeOfSupply === $this->homeCountry(),
         };
+    }
+
+    private function homeCountry(): string
+    {
+        return CountryCode::parse((string) Config::get('ventpay.tax.home_country'))->value;
+    }
+
+    private function inUnion(?string $country): bool
+    {
+        /** @var list<string> $states */
+        $states = Config::get('ventpay.tax.eu_member_states', []);
+
+        return $country !== null && in_array($country, $states, true);
     }
 
     /**

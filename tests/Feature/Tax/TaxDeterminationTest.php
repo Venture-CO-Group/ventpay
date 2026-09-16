@@ -411,14 +411,47 @@ it('EU-n KÍVÜLI állítás sem áll, ha a bizonyíték az Unióba mutat', func
         ->and($decision->reviewReason)->toBe(ReviewReason::ContradictingEvidence);
 });
 
-it('EU-n KÍVÜLI ügylet sem áll bizonyíték nélkül', function () {
-    // A korábbi felmentés körkörös volt: „úgyis nulla ÁFA" azt feltételezi,
-    // hogy MÁR tudjuk, a vevő az Unión kívül van — pedig épp ezt hivatott a
-    // bizonyíték alátámasztani. Nulla bizonyítékkal az ország a vevő puszta
-    // szava, és a második jelzés dönti el, hogy 0% vagy a tagállama kulcsa.
+it('EU-n KÍVÜLI ügylet bizonyíték nélkül is áll — a vevő szavára', function () {
+    // Tulajdonosi döntés (#46, 2026-09-15): a két bizonyíték szabálya csak a
+    // határon átnyúló uniós ügyletre köt. EU-n kívül nem számolunk EU-ÁFÁ-t,
+    // tehát egy második jelzés egyetlen számot sem változtatna — a követelése
+    // egy eladást állítana meg semmiért.
+    //
+    // A sor viszont KIMONDJA, hogy mi az alap: nem „bizonyíték", hanem „a vevő
+    // állítása". Egy adóellenőrzés ezt akarja megtalálni.
     tax_rate('HU', 'standard', 2_700);
 
-    expect($this->engine->determine(tax_context('US', evidence: []))->treatment)
+    $decision = $this->engine->determine(tax_context('US', evidence: []));
+
+    expect($decision->treatment)->toBe(TaxTreatment::OutsideScope)
+        ->and($decision->grounds)->toBe(DecisionGrounds::CustomerDeclaration);
+});
+
+it('a BELFÖLDI fogyasztó is áll egy bizonyítékkal — vagy bizonyíték nélkül', function () {
+    // Ugyanaz a döntés a másik végén: egy magyar magánszemély, akiről csak a
+    // számlázási cím van meg (banki átutalásnál ez a tipikus eset), nem megy
+    // emberi elbírálásra. A teljesítés helye belföldön amúgy is ugyanaz.
+    $hu = tax_rate('HU', 'standard', 2_700);
+
+    expect($this->engine->determine(tax_context('HU', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'HU'),
+    ]))->taxRateId)->toBe($hu);
+
+    expect($this->engine->determine(tax_context('HU', evidence: []))->grounds)
+        ->toBe(DecisionGrounds::CustomerDeclaration);
+});
+
+it('a HATÁRON ÁTNYÚLÓ uniós ügyletre viszont továbbra is KÉT bizonyíték kell', function () {
+    // Ez az az eset, amiről a spec 11.2 szabálya szól: melyik tagállam kulcsa
+    // alkalmazandó. Itt a második jelzés valódi számot dönt el.
+    tax_rate('HU', 'standard', 2_700);
+    tax_rate('AT', 'standard', 2_000);
+
+    expect($this->engine->determine(tax_context('AT', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'AT'),
+    ]))->treatment)->toBe(TaxTreatment::ManualReview);
+
+    expect($this->engine->determine(tax_context('AT', evidence: []))->treatment)
         ->toBe(TaxTreatment::ManualReview);
 });
 
@@ -695,14 +728,15 @@ it('az ALAP megnevezése követi a valóságot, nem egy alapértelmezést', func
 
 it('IDEGEN országú adószám a belföldi rövidítést sem nyitja ki', function () {
     // Egy német adószámmal magyar országot állító cég: a rövidítés alapja az,
-    // hogy a SAJÁT országa adószámát hozza. Enélkül a bizonyíték nélküli német
-    // magánszemély magyar elbánást kapna, `domestic_vat_number` alappal.
+    // hogy a SAJÁT országa adószámát hozza. Enélkül nem az adószám alapozza meg
+    // a döntést, hanem a vevő állítása — és a sor ezt mondja is, ahelyett hogy
+    // megerősített számra hivatkozna.
     tax_rate('HU', 'standard', 2_700);
 
     $decision = $this->engine->determine(
         tax_context('HU', business: true, vatNumber: 'DE123456789', evidence: [])
     );
 
-    expect($decision->treatment)->toBe(TaxTreatment::ManualReview)
-        ->and($decision->reviewReason)->toBe(ReviewReason::InsufficientEvidence);
+    expect($decision->treatment)->toBe(TaxTreatment::Domestic)
+        ->and($decision->grounds)->toBe(DecisionGrounds::CustomerDeclaration);
 });

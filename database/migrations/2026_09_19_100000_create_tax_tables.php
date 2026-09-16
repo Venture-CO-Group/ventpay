@@ -31,10 +31,13 @@ use Illuminate\Support\Facades\Schema;
  * of evidence, and one of the sources is the checkout's IP address — which is
  * personal data, and which the fourteen prohibitions forbid storing raw. The
  * country is what the tax decision needs; the address is what a breach would
- * leak. Two things keep it that way: the column is char(2), which is what
- * actually refuses an IP address, and a CHECK requires two upper-case letters,
- * which refuses everything else that fits in two characters. Worth separating,
- * because the type was doing the work the CHECK was being credited with.
+ * leak. Two things keep it that way, and it is worth saying which does what,
+ * because the credit has been given wrongly in both directions here. The CHECK
+ * — two upper-case letters — is the whole guard: it refuses an IP address, a
+ * lowercase code and a two-digit string alike. The char(2) type refuses the
+ * IP address FIRST, which is why it looks like the guard, but it is the
+ * redundant one: remove it and the CHECK still holds; remove the CHECK and a
+ * two-character non-country goes straight in.
  */
 return new class extends Migration
 {
@@ -229,7 +232,7 @@ return new class extends Migration
         DB::statement(
             'alter table tax_determinations add constraint tax_determinations_grounds_allowed
              check (grounds is null or grounds in
-                 (\'evidence\', \'verified_vat_number\', \'domestic_vat_number\'))'
+                 (\'evidence\', \'customer_declaration\', \'verified_vat_number\', \'domestic_vat_number\'))'
         );
         // A decision naming a place of supply says what established it.
         DB::statement(

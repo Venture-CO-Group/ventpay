@@ -55,15 +55,39 @@ it('a nem átfedő magasabb kulcs viszont nem jogsértés', function () {
 });
 
 it('kulcsnemenként külön mér', function () {
-    // Egy kedvezményes külföldi kulcs nem mérhető a honos STANDARD kulcshoz.
-    $this->loadTaxRate('HU', 'standard', 2_700);
-    $this->loadTaxRate('HU', 'reduced', 500);
+    // A fixtúra megválasztása itt a teszt lényege. Az előző változat
+    // HU standard 2700 / HU reduced 500 / DE reduced 700 volt — kulcsnem-
+    // illesztés NÉLKÜL a DE reduced 700 a HU standard 2700-hoz is hozzámérődött
+    // volna, de 700 < 2700, tehát ugyanaz az EGY jogsértés jött ki. A hiba nem
+    // látszott.
+    //
+    // Megfordítva viszont látszik: a honos STANDARD a legalacsonyabb, a honos
+    // KEDVEZMÉNYES a legmagasabb. Kulcsnemet illesztve nincs jogsértés;
+    // nélküle a DE reduced 700 > HU standard 500 hamisan jogsértésnek látszik.
+    $this->loadTaxRate('HU', 'standard', 500);
+    $this->loadTaxRate('HU', 'reduced', 2_700);
     $this->loadTaxRate('DE', 'reduced', 700);
 
-    expect(HomeRateAssumption::violations($this->ownedTaxRates()->get(), 'HU'))
-        ->toHaveCount(1)
-        ->and(HomeRateAssumption::violations($this->ownedTaxRates()->get(), 'HU')[0])
-        ->toContain('DE reduced 700 > HU 500');
+    expect(HomeRateAssumption::violations($this->ownedTaxRates()->get(), 'HU'))->toBe([]);
+});
+
+it('a HONOS ország sorait nem méri önmagához', function () {
+    // A honos ország kihagyása nélkül a saját kulcsváltása jogsértésnek
+    // látszana: a 2700-as ablak és a 2500-as ablak nem fed át, de egy harmadik,
+    // honos sor igen — és „HU > HU" nem mond semmit.
+    $this->loadTaxRate('HU', 'standard', 500);
+    $this->loadTaxRate('HU', 'reduced', 2_700);
+
+    expect(HomeRateAssumption::violations($this->ownedTaxRates()->get(), 'HU'))->toBe([]);
+});
+
+it('a honos ország KULCSNEMENKÉNT hiányozhat — akkor nincs mihez mérni', function () {
+    // Ha a honos országnak nincs kedvezményes kulcsa, egy külföldi kedvezményes
+    // kulcs nem jogsértés: nincs olyan belföldi ügylet, amit alulszámláznánk.
+    $this->loadTaxRate('HU', 'standard', 2_700);
+    $this->loadTaxRate('DE', 'reduced', 700);
+
+    expect(HomeRateAssumption::violations($this->ownedTaxRates()->get(), 'HU'))->toBe([]);
 });
 
 it('a parancs ÜRES kulcstáblára NEM mond rendben', function () {
@@ -78,6 +102,22 @@ it('a parancs megszólal a valódi kulcsokra', function () {
 
     $this->artisan('ventpay:check-tax-rates')
         ->expectsOutputToContain('DE standard 2600 > HU 2500')
+        ->assertFailed();
+});
+
+it('a parancs a KONFIGURÁLT honos országot olvassa, nem egy beégetettet', function () {
+    // Az egész érvelés arra épül, hogy a honos ország környezeti változóból jön
+    // — és épp ezt a felét nem mérte semmi: minden teszt az alapértelmezett
+    // HU-val futott. `VENTPAY_HOME_COUNTRY=AT` mellett a parancs HU-hoz
+    // hasonlítana mindent, és sikerrel zárna egy olyan táblán, ahol az osztrák
+    // kulcs NEM vezet.
+    config()->set('ventpay.tax.home_country', 'AT');
+
+    $this->loadTaxRate('AT', 'standard', 2_000);
+    $this->loadTaxRate('HU', 'standard', 2_700);
+
+    $this->artisan('ventpay:check-tax-rates')
+        ->expectsOutputToContain('HU standard 2700 > AT 2000')
         ->assertFailed();
 });
 

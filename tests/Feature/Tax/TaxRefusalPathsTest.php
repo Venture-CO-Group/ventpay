@@ -32,10 +32,11 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\LoadsTaxRates;
 use Tests\Concerns\RefreshesSchema;
 
-uses(RefreshesSchema::class, LoadsTaxRates::class);
+uses(RefreshesSchema::class, LoadsTaxRates::class, CreatesBillingDocuments::class);
 
 /**
  * A visszautasítási utak.
@@ -435,9 +436,11 @@ it('a null driver UGYANÚGY kanonizál, mint az éles', function () {
 });
 
 it('a döntés nem hivatkozhat MÁS bérlő ellenőrzésére', function () {
-    // Minden MÁS szempontból érvényes sor: a `grounds` ki van töltve, a kulcs
-    // hivatkozva — így pontosan az idegen kulcs bukik, nem valami más, ami
-    // véletlenül előbb szólal meg.
+    // Minden MÁS szempontból érvényes sor — és a bizonylat is VALÓDI, mert egy
+    // találomra vett uuid a nyolcadik körben bevezetett bizonylat-idegenkulcsot
+    // is sértené, tehát a sor két kényszeren bukna, és a vies-horgony
+    // törölhetővé válna zöld CI mellett. Ez a hibaosztály harmadszor jött elő;
+    // az állítás ezért a kényszer NEVÉRE illeszkedik.
     // Ez a lánc egyetlen szeme volt horgonyzatlan — és épp az, ami a
     // konzultációs számot hordozza, vagyis amit egy adóellenőrzés bizonyítékként
     // elfogad.
@@ -446,7 +449,7 @@ it('a döntés nem hivatkozhat MÁS bérlő ellenőrzésére', function () {
     expect(fn () => DB::table('tax_determinations')->insert([
         'id' => (string) Str::uuid(),
         'tenant_id' => $this->tenant->id,
-        'billing_document_id' => (string) Str::uuid(),
+        'billing_document_id' => $this->createBillingDocument($this->tenant->id),
         'treatment' => 'oss',
         'place_of_supply' => 'AT',
         'tax_rate_id' => $rateId,
@@ -459,8 +462,62 @@ it('a döntés nem hivatkozhat MÁS bérlő ellenőrzésére', function () {
         'decided_at' => now(),
         'created_at' => now(),
         'updated_at' => now(),
-    ]))->toThrow(QueryException::class);
+    ]))->toThrow(QueryException::class, 'tax_determinations_vies_same_tenant');
 });
+
+it('a bizonyíték nem lóghat MÁS bérlő döntésén', function () {
+    // Ez a horgony egyáltalán nem volt mérve. Nélküle a `tax_determination_id`
+    // semmilyen idegen kulccsal nem rendelkezik: a bizonyíték nem létező vagy
+    // idegen döntésen lóghat, és a kaszkádos törlés is elvész.
+    expect(fn () => DB::table('tax_evidences')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'tax_determination_id' => (string) Str::uuid(),
+        'kind' => 'billing_address',
+        'country' => 'AT',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]))->toThrow(QueryException::class, 'tax_evidences_determination_same_tenant');
+});
+
+it('a döntés nem hivatkozhat NEM LÉTEZŐ kulcssorra', function () {
+    // Ez teszi a spec „a bizonylat a tax_rate_id-t tárolja, nem a százalékot"
+    // ígéretét rekonstruálhatóvá. Horgony nélkül a döntés soha nem létezett
+    // sorra mutathat.
+    expect(fn () => DB::table('tax_determinations')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'billing_document_id' => $this->createBillingDocument($this->tenant->id),
+        'treatment' => 'oss',
+        'place_of_supply' => 'AT',
+        'tax_rate_id' => (string) Str::uuid(),
+        'rate_bps' => 2_000,
+        'vies_check_id' => null,
+        'reference' => 'oss',
+        'review_reason' => null,
+        'grounds' => 'evidence',
+        'decided_at' => now(),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]))->toThrow(QueryException::class, 'tax_rate_id');
+});
+
+/*
+ * Ide tartozna egy teszt arra, hogy egy HIVATKOZOTT kulcssort nem lehet
+ * kihúzni a döntés alól (`restrictOnDelete`). Nem írható meg ebben a
+ * készletben, és az ok maga is tanulság:
+ *
+ * a kulcstáblát csak a tulajdonosi kapcsolat írhatja, az viszont a teszt
+ * tranzakcióján KÍVÜL van — a DELETE ezért egy másik kapcsolat még nyitott
+ * tranzakciójára várna, ami épp a rá mutató `tax_determinations` sort tartja.
+ * Egyik oldal sem tud lépni, és a készlet NEM elbukik, hanem beáll. Ez a
+ * legrosszabb mód, ahogy egy tesztsegéd hibás lehet, és egyszer már órákat vitt
+ * el belőle.
+ *
+ * A beszúrás oldali fele (nem létező kulcsra nem hivatkozhat döntés) mérve van
+ * fent; a törlés oldali a `ventpay:verify-deployment` hatókörébe tartozik, ami
+ * valódi adatbázison, tranzakció nélkül fut.
+ */
 
 it('a PDF-ből másolt nem törhető szóközt és a kötőjelet is kezeli', function () {
     // „Ahogy az emberek írják" — és a PDF-ből másolt szám U+00A0-t hordoz, a

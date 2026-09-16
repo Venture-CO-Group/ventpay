@@ -39,19 +39,21 @@ trait LoadsTaxRates
     }
 
     /**
-     * And afterwards, which matters more than it looks.
+     * Not in tearDown, and this is a trap worth naming.
      *
-     * The owner connection is outside the transaction the suite wraps each test
-     * in, so rows written here survive into whatever runs next — including
-     * tests that do not use this trait and therefore never clear. A contract
-     * test reading this table then measures the previous file's leftovers, and
-     * its result depends on the order Pest happened to pick.
+     * Clearing on the way out looks tidier and deadlocks: the owner connection
+     * is outside the transaction the suite wraps each test in, so a DELETE
+     * issued there waits on the still-open test transaction, which is holding
+     * uncommitted tax_determinations rows that reference these rates by foreign
+     * key. Neither side can move. The suite hangs rather than failing, which is
+     * the worst way for a test helper to be wrong.
+     *
+     * Clearing on the way IN is enough: by then the previous test's transaction
+     * has been rolled back and nothing references anything. What that does not
+     * give is a clean table for a test that does NOT use this trait — so a
+     * contract test must not read this table and call it production data. The
+     * one that used to is now driven by its own fixtures.
      */
-    protected function tearDownLoadsTaxRates(): void
-    {
-        $this->clearTaxRates();
-    }
-
     protected function clearTaxRates(): void
     {
         $this->ownedTaxRates()->delete();

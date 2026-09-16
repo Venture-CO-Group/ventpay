@@ -109,7 +109,7 @@ final readonly class RuleTaxEngine implements TaxEngine
 
         return match ($treatment) {
             TaxTreatment::ReverseCharge => $this->zeroRated($context, $treatment, $context->customerCountry, $check, $grounds),
-            TaxTreatment::OutsideScope => $this->zeroRated($context, $treatment, null, $check, null),
+            TaxTreatment::OutsideScope => $this->zeroRated($context, $treatment, null, $check, $grounds),
             TaxTreatment::Domestic => $this->charged($context, $treatment, $this->homeCountry(), $check, $grounds),
             TaxTreatment::Oss => $this->charged($context, $treatment, $context->customerCountry, $check, $grounds),
             TaxTreatment::ManualReview => $this->undecided($context, ReviewReason::NoRule),
@@ -247,12 +247,22 @@ final readonly class RuleTaxEngine implements TaxEngine
             return ReviewReason::ContradictingEvidence;
         }
 
-        // The count rule applies outside the Union too. The earlier exemption
-        // was circular: "nothing is charged either way" presumes we already
-        // know the customer is outside it, which is the very thing the evidence
-        // establishes. With none at all the country is the customer's own word,
-        // and the second indication is exactly what decides between zero per
-        // cent and their member state's rate.
+        // The count rule binds cross-border Union sales only — the owner's
+        // decision of 2026-09-15 (HUMAN-QUEUE #46), and it is the case the
+        // specification's two-evidence rule is actually about: which member
+        // state's rate applies. Domestically the answer is the home rate either
+        // way, and outside the Union no EU VAT is charged, so a second
+        // indication there would stop a sale without changing a figure.
+        //
+        // The CONSISTENCY check above still applies everywhere, and that is the
+        // half that matters here: evidence pointing into the Union while the
+        // customer claims to be outside it is exactly the case where accepting
+        // the claim would mean charging nothing on a Union sale, and it goes to
+        // a person regardless of how many indications there are.
+        if (! $this->crossBorderUnion($context)) {
+            return null;
+        }
+
         $required = Config::get('ventpay.tax.require_two_evidences') === true ? 2 : 1;
 
         if (count($context->evidence) < $required) {
@@ -277,7 +287,13 @@ final readonly class RuleTaxEngine implements TaxEngine
     private function grounds(TaxContext $context, ViesOutcome|string|null $check): DecisionGrounds
     {
         if (! $this->establishedByVatNumber($context, $check)) {
-            return DecisionGrounds::Evidence;
+            // With no indications at all, the country is the customer's own
+            // word — which the evidence rule permits domestically and outside
+            // the Union, and which the row should say rather than claiming
+            // evidence it does not have.
+            return $context->evidence === []
+                ? DecisionGrounds::CustomerDeclaration
+                : DecisionGrounds::Evidence;
         }
 
         return $this->confirmedFor($context, $check)
@@ -338,6 +354,16 @@ final readonly class RuleTaxEngine implements TaxEngine
 
         return $context->customerCountry === $this->homeCountry()
             || $this->confirmedFor($context, $check);
+    }
+
+    /**
+     * A Union sale to another member state — the only place the two-evidence
+     * rule binds (HUMAN-QUEUE #46).
+     */
+    private function crossBorderUnion(TaxContext $context): bool
+    {
+        return $this->inUnion($context->customerCountry)
+            && $context->customerCountry !== $this->homeCountry();
     }
 
     private function viesOutcome(TaxContext $context): ViesOutcome|string|null
@@ -448,6 +474,12 @@ final readonly class RuleTaxEngine implements TaxEngine
             placeOfSupply: $country,
             // No rate row, because nothing was charged from one. A citation
             // here would name a rate this decision did not apply.
+            //
+            // The grounds are carried even where there is no place of supply.
+            // "Outside the scope of EU VAT" is a conclusion about where the
+            // customer is, and charging nothing rests on it exactly as much as
+            // charging something rests on a rate — "why did you charge nothing
+            // here" is the question an audit opens with.
             taxRateId: null,
             rateBps: 0,
             taxAmount: Money::of(0, $context->amount->currency),
