@@ -73,6 +73,11 @@ return new class extends Migration
             // (the sixth prohibition); this is what it was told, not what it
             // concluded.
             $table->string('nav_status', 40)->default('not_reported');
+            // Whether a provider that reports to the tax authority issued this,
+            // or a placeholder driver handed out a number that only looks like
+            // one. Without the column every later reader — an admin screen, a
+            // report, a mail — sees `issued` and believes it.
+            $table->boolean('is_fiscal')->default(false);
             $table->string('idempotency_key', 120);
             $table->timestampTz('issued_at')->nullable();
             // Where the PDF ended up. Null while it has not been archived — an
@@ -80,8 +85,17 @@ return new class extends Migration
             // number exists the moment the provider says so and the file is a
             // separate download that can fail on its own.
             $table->string('pdf_reference', 300)->nullable();
+            // Why the last archiving attempt failed, if it did. A log line
+            // scrolls away; this makes "which documents have no file" a query
+            // rather than an investigation.
+            $table->string('last_archive_error', 200)->nullable();
             $table->string('last_error_code', 60)->nullable();
             $table->unsignedSmallInteger('attempts')->default(0);
+            // When the attempt in flight was taken. A lease rather than a
+            // lock: a worker that dies mid-call would otherwise hold the
+            // document for ever, and a row nobody may touch again is the same
+            // outcome as a lost invoice.
+            $table->timestampTz('claimed_at')->nullable();
             $table->timestampsTz();
 
             $table->index(['tenant_id', 'state']);
@@ -117,6 +131,13 @@ return new class extends Migration
         DB::statement(
             'alter table fiscal_documents add constraint fiscal_documents_failed_has_no_number
              check (state <> \'failed\' or (external_id is null and number is null and issued_at is null))'
+        );
+        // A document the tax authority has never seen cannot carry a claim
+        // about what the tax authority did with it. The null driver's numbers
+        // are the case this exists for: `issued`, numbered, and not an invoice.
+        DB::statement(
+            'alter table fiscal_documents add constraint fiscal_documents_only_fiscal_reports
+             check (is_fiscal or nav_status = \'not_reported\')'
         );
         // One of each kind per document. A second invoice for the same supply
         // is two invoices for one sale; a storno alongside it is the next stage

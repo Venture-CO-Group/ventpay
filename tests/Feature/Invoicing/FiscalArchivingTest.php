@@ -212,3 +212,62 @@ it('a bekötetlen ventVault HANGOSABB hiba — nem a szolgáltatóé', function 
         fn (string $message): bool => str_contains($message, 'PDF')
     );
 });
+
+it('a PDF-et a SZOLGÁLTATÓ azonosítójával kéri, nem a mi UUID-nkkel', function () {
+    // A belső azonosítót a szolgáltató nem ismeri: a letöltés vagy elutasítás,
+    // vagy — rosszabb — valaki más dokumentuma.
+    $invoicer = archiving_invoicer(
+        fn () => archiving_issued('2026-A-8'),
+        fn () => new PdfResult('%PDF-1.4'),
+    );
+
+    $id = app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id));
+
+    expect($invoicer->pdfRequestedFor)->toBe(['2026-A-8'])
+        ->and($invoicer->pdfRequestedFor)->not->toContain($id);
+});
+
+it('az archiválás hibája a SORON is látszik, nem csak a naplóban', function () {
+    // Egy naplósor elgörög. Ha minden számla PDF-je hiányzik, azt egy
+    // lekérdezésnek meg kell tudnia mutatni.
+    archiving_invoicer(
+        fn () => archiving_issued('2026-A-9'),
+        fn () => throw InvoicerUnavailable::because('a PDF-végpont nem válaszol'),
+    );
+
+    $id = app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id));
+
+    /** @var object{pdf_reference: ?string, last_archive_error: ?string} $row */
+    $row = DB::table('fiscal_documents')->where('id', $id)->first();
+
+    expect($row->pdf_reference)->toBeNull()
+        ->and($row->last_archive_error)->not->toBeNull();
+});
+
+it('a sikeres archiválás TÖRLI a korábbi hibát', function () {
+    $failing = true;
+
+    archiving_invoicer(
+        fn () => archiving_issued('2026-A-10'),
+        function () use (&$failing) {
+            if ($failing) {
+                throw InvoicerUnavailable::because('nem válaszol');
+            }
+
+            return new PdfResult('%PDF-1.4');
+        },
+    );
+
+    $documentId = $this->createBillingDocument($this->tenant->id);
+    $id = app(FiscalIssuance::class)->issueFor($documentId);
+
+    $failing = false;
+    app(FiscalIssuance::class)->issueFor($documentId);
+
+    /** @var object{pdf_reference: ?string, last_archive_error: ?string} $row */
+    $row = DB::table('fiscal_documents')->where('id', $id)->first();
+
+    expect($row->pdf_reference)->not->toBeNull()
+        // Különben egy rég megoldott hiba örökre ott marad a soron.
+        ->and($row->last_archive_error)->toBeNull();
+});

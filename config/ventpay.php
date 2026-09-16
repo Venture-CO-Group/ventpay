@@ -143,12 +143,23 @@ return [
         // pending row that is a week old looks exactly like one that is a
         // minute old.
         'max_attempts' => (int) env('INVOICING_MAX_ATTEMPTS', 8),
+        // How long one attempt may be considered in flight. Above the
+        // adapter's own timeout plus its connect timeout, so a slow provider
+        // is not mistaken for a dead worker — and short enough that a killed
+        // worker's document is picked up again within minutes.
+        'claim_lease_seconds' => (int) env('INVOICING_CLAIM_LEASE_SECONDS', 120),
         'retry_base_seconds' => (int) env('INVOICING_RETRY_BASE_SECONDS', 60),
         // The ceiling matters more than the base. Doubling without one reaches
         // days, and the customer is waiting for the invoice now.
         'retry_ceiling_seconds' => (int) env('INVOICING_RETRY_CEILING_SECONDS', 3600),
 
         'szamlazz' => [
+            // Where this adapter is allowed to send the agent key. The
+            // endpoint itself is configurable so a move does not need a
+            // deployment; this is the list that makes a typo in it a refusal
+            // rather than a credential leaving for an unknown host.
+            'allowed_hosts' => ['szamlazz.hu'],
+
             // The published Agent API endpoint. In configuration rather than in
             // the adapter so a move does not need a deployment — and checked
             // against the live service before INVOICING_LIVE is flipped

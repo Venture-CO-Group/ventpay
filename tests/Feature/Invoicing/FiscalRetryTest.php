@@ -2,18 +2,12 @@
 
 declare(strict_types=1);
 
+use App\Modules\Invoicing\Application\IssueFiscalDocument;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\InvoicerRejected;
 use App\Modules\Invoicing\Domain\InvoicerUnavailable;
-use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
-use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
-use App\Modules\Invoicing\Domain\Invoicing\InvoicerCapabilities;
-use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
-use App\Modules\Invoicing\Domain\Invoicing\ProformaRequest;
-use App\Modules\Invoicing\Domain\Invoicing\ReceiptRequest;
-use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Invoicing\Domain\RetrySchedule;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -23,6 +17,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RefreshesSchema;
+use Tests\Doubles\ScriptedInvoicer;
 
 uses(RefreshesSchema::class, CreatesBillingDocuments::class);
 
@@ -55,47 +50,29 @@ afterEach(fn () => Carbon::setTestNow());
  */
 function invoicer_always(callable $behaviour): void
 {
-    app()->instance(Invoicer::class, new class($behaviour) implements Invoicer
-    {
-        public function __construct(private $behaviour) {}
-
-        public function capabilities(): InvoicerCapabilities
-        {
-            return new InvoicerCapabilities([]);
-        }
-
-        public function issue(IssueInvoiceRequest $request): FiscalDocumentResult
-        {
-            return ($this->behaviour)($request);
-        }
-
-        public function storno(StornoRequest $request): FiscalDocumentResult
-        {
-            return ($this->behaviour)($request);
-        }
-
-        public function correct(CorrectionRequest $request): FiscalDocumentResult
-        {
-            return ($this->behaviour)($request);
-        }
-
-        public function proforma(ProformaRequest $request): FiscalDocumentResult
-        {
-            return ($this->behaviour)($request);
-        }
-
-        public function receipt(ReceiptRequest $request): FiscalDocumentResult
-        {
-            return ($this->behaviour)($request);
-        }
-
-        public function fetchPdf(string $externalId): PdfResult
-        {
-            return ($this->behaviour)($externalId);
-        }
-    });
+    app()->instance(Invoicer::class, new ScriptedInvoicer(
+        onIssue: fn ($request) => $behaviour($request),
+        onFetchPdf: fn (): PdfResult => new PdfResult('%PDF-1.4'),
+    ));
 
     app()->forgetInstance(FiscalIssuance::class);
+}
+
+/**
+ * A sor viselkedése, kézzel lejátszva: a job addig dobja vissza a munkát, amíg
+ * van mit próbálni, és akkor hallgat el, amikor a dokumentumot feladtuk.
+ */
+function retry_until_quiet(string $tenantId, string $documentId, int $rounds): void
+{
+    $job = new IssueFiscalDocument($tenantId, $documentId);
+
+    for ($i = 0; $i < $rounds; $i++) {
+        try {
+            app()->call([$job, 'handle']);
+        } catch (InvoicerUnavailable) {
+            // A queue ilyenkor a backoff szerint újrapróbálja.
+        }
+    }
 }
 
 function always_unavailable(): void
@@ -113,9 +90,10 @@ it('a kimaradás a KÜSZÖBIG próbálkozik, aztán FELADJA — hangosan', funct
 
     $max = (int) config('ventpay.invoicing.max_attempts');
 
-    for ($i = 0; $i < $max; $i++) {
-        app(FiscalIssuance::class)->issueFor($documentId);
-    }
+    // A JOB-on keresztül, mert élesben ez az egyetlen hívó. Egy kézi
+    // issueFor-ciklus olyan hívási mintát bizonyítana, ami a futó
+    // rendszerben nem fordul elő.
+    retry_until_quiet($this->tenant->id, $documentId, $max);
 
     /** @var object{state: string, attempts: int} $row */
     $row = DB::table('fiscal_documents')->first();
@@ -132,9 +110,7 @@ it('a feladott dokumentumot nem próbálja tovább', function () {
     $documentId = $this->createBillingDocument($this->tenant->id);
     $max = (int) config('ventpay.invoicing.max_attempts');
 
-    for ($i = 0; $i < $max + 3; $i++) {
-        app(FiscalIssuance::class)->issueFor($documentId);
-    }
+    retry_until_quiet($this->tenant->id, $documentId, $max + 3);
 
     // A küszöb fölött nincs több kísérlet-sor: a feladás megállította.
     expect(DB::table('fiscal_document_attempts')->count())->toBe($max);
@@ -145,8 +121,7 @@ it('minden kísérlet külön sor, növekvő sorszámmal', function () {
 
     $documentId = $this->createBillingDocument($this->tenant->id);
 
-    app(FiscalIssuance::class)->issueFor($documentId);
-    app(FiscalIssuance::class)->issueFor($documentId);
+    retry_until_quiet($this->tenant->id, $documentId, 2);
 
     expect(DB::table('fiscal_document_attempts')->orderBy('attempt')->pluck('attempt')->all())
         ->toBe([1, 2]);

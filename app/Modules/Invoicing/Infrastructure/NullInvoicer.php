@@ -75,6 +75,17 @@ final class NullInvoicer implements Invoicer
         return $this->document(FiscalDocumentKind::Receipt, $request->idempotencyKey);
     }
 
+    public function findByReference(string $documentReference): ?FiscalDocumentResult
+    {
+        // Nothing was ever issued, so there is nothing to find. Not a
+        // convenience: this driver derives its numbers from the idempotency
+        // key, so asking twice already returns the same document — and
+        // answering "yes, here it is" would let a caller believe a fiscal
+        // document exists somewhere, which is the one claim a fake must never
+        // make.
+        return null;
+    }
+
     public function fetchPdf(string $externalId): PdfResult
     {
         if (preg_match('/^null_doc_[0-9a-f]{16}$/', $externalId) !== 1) {

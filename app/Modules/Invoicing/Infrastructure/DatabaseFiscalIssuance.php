@@ -88,13 +88,28 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
 
         $document = $existing ?? $this->open($billingDocumentId);
         $id = (string) $document->id;
+        $attempt = (int) $document->attempts + 1;
+
+        if (! $this->claim($id, (int) $document->attempts, $attempt)) {
+            // Somebody else took this attempt. Two callers reaching here at
+            // once is the ordinary case — a duplicated event, a hand-started
+            // job racing a queued one — and both asking the provider is two
+            // real invoices for one supply. The unique index behind this only
+            // fires AFTER the second call, which makes it a report, not a
+            // guard.
+            return $id;
+        }
 
         $request = $this->request($billingDocumentId, (string) $document->idempotency_key);
         $digest = $this->digest($request);
-        $attempt = (int) $document->attempts + 1;
 
         try {
-            $result = $this->invoicer->issue($request);
+            // On a retry, ask before asking again. The previous attempt ended
+            // without an answer, and "no answer" covers both "it never
+            // arrived" and "the invoice exists" — see Invoicer::findByReference.
+            $result = $attempt > 1
+                ? $this->invoicer->findByReference($billingDocumentId) ?? $this->invoicer->issue($request)
+                : $this->invoicer->issue($request);
         } catch (InvoicerUnavailable $e) {
             $this->recordAttempt($id, $attempt, $digest, 'unknown', null, $e->getMessage());
 
@@ -109,6 +124,10 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                 // the worst of the available failures.
                 'state' => $exhausted ? 'abandoned' : 'pending',
                 'attempts' => $attempt,
+                // Released, so the next retry does not have to wait out the
+                // lease: this attempt is over, and the queue's own backoff is
+                // what spaces the next one.
+                'claimed_at' => null,
                 'updated_at' => Date::now(),
             ]);
 
@@ -118,9 +137,18 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                     'billing_document_id' => $billingDocumentId,
                     'attempts' => $attempt,
                 ]);
+
+                // Given up on, so nothing is left to retry: the caller —
+                // the queue — has to succeed, or an abandoned document turns
+                // into a failed job as well.
+                return $id;
             }
 
-            return $id;
+            // Back to the queue. Swallowing this was the whole bug: the job
+            // returned successfully, the queue considered the work done, and
+            // the row sat pending for ever while `tries`, `backoff()` and the
+            // whole RetrySchedule were code nobody ran.
+            throw $e;
         } catch (InvoicerRejected $e) {
             $this->recordAttempt($id, $attempt, $digest, 'failed', $e->errorCode, $e->getMessage());
             $this->documents()->where('id', $id)->update([
@@ -142,6 +170,41 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         $this->archivePdf($id, $result->externalId);
 
         return $id;
+    }
+
+    /**
+     * Take this attempt, or find that somebody else has.
+     *
+     * A conditional UPDATE, in the shape the outbox relay uses: the attempt
+     * counter is both the claim and the record of it. Postgres serialises the
+     * two writers on the row, so exactly one of them sees a changed row and
+     * exactly one of them calls the provider.
+     *
+     * The counter moves BEFORE the call rather than after, which is also the
+     * truer reading of it: it says how many times this document has been asked
+     * for, and a request that was sent and never answered was still asked.
+     */
+    private function claim(string $id, int $from, int $to): bool
+    {
+        $now = Date::now();
+        $lease = $now->copy()->subSeconds((int) Config::get('ventpay.invoicing.claim_lease_seconds', 120));
+
+        return $this->documents()
+            ->where('id', $id)
+            ->where('state', 'pending')
+            ->where('attempts', $from)
+            // The lease. Without it the counter alone only ORDERS two callers
+            // — the second one reads the incremented value and takes the next
+            // attempt while the first is still waiting on the provider, which
+            // is two requests in flight for one supply.
+            ->where(fn (Builder $query) => $query
+                ->whereNull('claimed_at')
+                ->orWhere('claimed_at', '<=', $lease))
+            ->update([
+                'attempts' => $to,
+                'claimed_at' => $now,
+                'updated_at' => $now,
+            ]) === 1;
     }
 
     private function open(string $billingDocumentId): object
@@ -225,6 +288,10 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                 'external_id' => $result->externalId,
                 'number' => $result->number,
                 'nav_status' => $result->navStatus,
+                // Carried through rather than assumed. A row that says issued
+                // without saying whose issuance it was is a row the next
+                // reader takes for a real invoice.
+                'is_fiscal' => $result->isFiscal,
                 'issued_at' => $now,
                 'attempts' => $attempt,
                 'last_error_code' => null,
@@ -270,6 +337,8 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                 'reason' => $e->getMessage(),
             ]);
 
+            $this->recordArchiveFailure($id, $e);
+
             return;
         } catch (Throwable $e) {
             // Neither the provider nor the content: a misconfiguration, most
@@ -280,11 +349,26 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                 'reason' => $e->getMessage(),
             ]);
 
+            $this->recordArchiveFailure($id, $e);
+
             return;
         }
 
         $this->documents()->where('id', $id)->update([
             'pdf_reference' => $reference,
+            // Cleared: the file is here now, and a solved failure left on the
+            // row is a permanent alarm for something that is over.
+            'last_archive_error' => null,
+            'updated_at' => Date::now(),
+        ]);
+    }
+
+    private function recordArchiveFailure(string $id, Throwable $e): void
+    {
+        $this->documents()->where('id', $id)->update([
+            // The class and a short reason. Not the provider's body and not
+            // the buyer's name: this column outlives the log.
+            'last_archive_error' => Str::limit($e::class.': '.$e->getMessage(), 190, ''),
             'updated_at' => Date::now(),
         ]);
     }

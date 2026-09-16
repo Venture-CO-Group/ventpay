@@ -26,14 +26,30 @@ final class ScriptedInvoicer implements Invoicer
 {
     public int $pdfFetches = 0;
 
+    public int $issueCalls = 0;
+
+    public int $lookups = 0;
+
+    /** @var list<string> Which identifier the PDF was asked for, in order. */
+    public array $pdfRequestedFor = [];
+
     /**
      * @param  Closure(object): FiscalDocumentResult  $onIssue
      * @param  Closure(string): PdfResult  $onFetchPdf
+     * @param  Closure(string): ?FiscalDocumentResult  $onLookup
      */
     public function __construct(
         private readonly Closure $onIssue,
         private readonly Closure $onFetchPdf,
+        private readonly ?Closure $onLookup = null,
     ) {}
+
+    public function findByReference(string $documentReference): ?FiscalDocumentResult
+    {
+        $this->lookups++;
+
+        return $this->onLookup === null ? null : ($this->onLookup)($documentReference);
+    }
 
     public function capabilities(): InvoicerCapabilities
     {
@@ -42,6 +58,8 @@ final class ScriptedInvoicer implements Invoicer
 
     public function issue(IssueInvoiceRequest $request): FiscalDocumentResult
     {
+        $this->issueCalls++;
+
         return ($this->onIssue)($request);
     }
 
@@ -68,6 +86,7 @@ final class ScriptedInvoicer implements Invoicer
     public function fetchPdf(string $externalId): PdfResult
     {
         $this->pdfFetches++;
+        $this->pdfRequestedFor[] = $externalId;
 
         return ($this->onFetchPdf)($externalId);
     }

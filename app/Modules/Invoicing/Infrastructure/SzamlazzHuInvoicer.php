@@ -16,6 +16,8 @@ use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Invoicing\Domain\Invoicing\ProformaRequest;
 use App\Modules\Invoicing\Domain\Invoicing\ReceiptRequest;
 use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
+use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as Http;
 use Illuminate\Support\Facades\Config;
@@ -57,7 +59,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
     /** An invoice with its PDF is a few hundred kilobytes. */
     private const MAX_BODY_BYTES = 8_388_608;
 
-    public function __construct(private Http $http) {}
+    public function __construct(private Http $http, private Currencies $currencies) {}
 
     public function capabilities(): InvoicerCapabilities
     {
@@ -101,6 +103,27 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             FiscalDocumentKind::Receipt,
             $this->referenceBody('xmlnyugtacreate', $request->documentReference),
         );
+    }
+
+    public function findByReference(string $documentReference): ?FiscalDocumentResult
+    {
+        try {
+            return $this->send(
+                FiscalDocumentKind::Invoice,
+                $this->referenceBody('xmlszamlaxml', $documentReference, 'rendelesSzam'),
+            );
+        } catch (InvoicerRejected) {
+            // The provider understood the question and has no such document.
+            // Deliberately not distinguished by error code: "no invoice for
+            // this order number" is the only refusal a lookup can earn, and
+            // treating an unrecognised code as "it might exist" would stop
+            // issuing altogether on a provider-side change.
+            //
+            // An outage propagates instead — being unable to ask is not the
+            // same as an answer, and issuing after it would be the guess this
+            // method exists to avoid.
+            return null;
+        }
     }
 
     public function fetchPdf(string $externalId): PdfResult
@@ -211,8 +234,15 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         $buyer = $this->escape($request->buyerName);
         $reference = $this->escape($request->documentReference);
         $date = $this->escape($request->fulfilmentDate);
-        $gross = $request->total->amountMinor;
+        $gross = $this->amount($request->total);
         $currency = $this->escape($request->total->currency->code);
+        // The key goes out with the request. Everything the outage path
+        // promises — that asking again is safe — rests on the provider seeing
+        // it; kept on this side it is a local unique index and nothing more.
+        // Whether this provider deduplicates on it is HUMAN-QUEUE #3, and
+        // until that is answered the query-back in DatabaseFiscalIssuance is
+        // what actually prevents a second invoice.
+        $idempotency = $this->escape($request->idempotencyKey);
 
         return <<<XML
             <?xml version="1.0" encoding="UTF-8"?>
@@ -226,6 +256,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
                 <teljesitesDatum>{$date}</teljesitesDatum>
                 <penznem>{$currency}</penznem>
                 <rendelesSzam>{$reference}</rendelesSzam>
+                <szamlaIdempotenciaKulcs>{$idempotency}</szamlaIdempotenciaKulcs>
               </fejlec>
               <elado></elado>
               <vevo><nev>{$buyer}</nev></vevo>
@@ -234,7 +265,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             XML;
     }
 
-    private function referenceBody(string $root, string $externalId): string
+    private function referenceBody(string $root, string $externalId, string $field = 'szamlaszam'): string
     {
         $key = $this->agentKey();
         $reference = $this->escape($externalId);
@@ -243,9 +274,53 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             <?xml version="1.0" encoding="UTF-8"?>
             <{$root}>
               <beallitasok><szamlaagentkulcs>{$key}</szamlaagentkulcs></beallitasok>
-              <fejlec><szamlaszam>{$reference}</szamlaszam></fejlec>
+              <fejlec><{$field}>{$reference}</{$field}></fejlec>
             </{$root}>
             XML;
+    }
+
+    /**
+     * Our minor units, in the provider's decimal form.
+     *
+     * This is the same class of mistake the Stripe adapter has its own mapper
+     * for, pointing the other way: the domain stores 127,00 EUR as 12700, and
+     * an invoice says 127.00. Sent raw, the provider issues a document for a
+     * hundred times the amount — accepted, numbered, and reported to the tax
+     * authority, with a refusal path that never retries to catch it.
+     *
+     * String arithmetic, never float: a decimal amount built with division is
+     * the first prohibition arriving through the back door.
+     *
+     * The exponent is checked against the registry rather than trusted from
+     * the Money, because the two disagreeing is precisely how a forint stored
+     * in fillér gets out — wrong twice, about reality and about the provider.
+     */
+    private function amount(Money $total): string
+    {
+        $registered = $this->currencies->get($total->currency->code);
+
+        if ($registered->exponent !== $total->currency->exponent) {
+            throw new InvalidArgumentException(sprintf(
+                'The amount says %s has %d decimals, the registry says %d — the invoice would be wrong by a factor of %d.',
+                $total->currency->code,
+                $total->currency->exponent,
+                $registered->exponent,
+                10 ** abs($registered->exponent - $total->currency->exponent),
+            ));
+        }
+
+        if ($total->currency->exponent === 0) {
+            return (string) $total->amountMinor;
+        }
+
+        $digits = ltrim((string) $total->amountMinor, '-');
+        $minorUnits = (string) $total->currency->minorUnits();
+
+        $units = bcdiv($digits, $minorUnits, 0);
+        $fraction = bcsub($digits, bcmul($units, $minorUnits, 0), 0);
+        $sign = $total->amountMinor < 0 ? '-' : '';
+
+        return $sign.$units.'.'.str_pad($fraction, $total->currency->exponent, '0', STR_PAD_LEFT);
     }
 
     /**
@@ -277,6 +352,23 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
     private function endpoint(): string
     {
         $endpoint = (string) Config::get('ventpay.invoicing.szamlazz.endpoint');
+
+        $host = (string) parse_url($endpoint, PHP_URL_HOST);
+        $allowed = (array) Config::get('ventpay.invoicing.szamlazz.allowed_hosts', []);
+
+        $permitted = array_filter(
+            $allowed,
+            fn (mixed $suffix): bool => is_string($suffix)
+                && ($host === $suffix || str_ends_with($host, '.'.$suffix))
+        );
+
+        if ($permitted === []) {
+            // A mistyped endpoint is not an attack, but the agent key travels
+            // in the body — and a typo sends it somewhere else entirely.
+            throw new InvalidArgumentException(
+                "The invoicing endpoint host '{$host}' is not one this adapter may talk to."
+            );
+        }
 
         if (! str_starts_with($endpoint, 'https://')) {
             // The agent key travels in this request and an invoice comes back.

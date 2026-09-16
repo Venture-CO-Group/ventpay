@@ -70,13 +70,46 @@
       egy worker túléli a jobot, és a bent felejtett bérlő a következő munka
       csendes adatszivárgása
 
+### Amit a biztonsági review megfogott (2026-09-16, PR #22)
+
+Négy blokkoló, és mind a négy olyan, amit a zöld tesztkészlet nem mutatott:
+
+- **a devizás számla összege százszoros lett volna.** A kimenő törzs a nyers
+  `amount_minor`-t vitte: 127,00 EUR helyett 12 700 EUR — elfogadva kiállítva
+  és a NAV felé bejelentve, és mivel az elutasítás soha nem kerül
+  újrapróbálásra, ez nem javult volna ki magától. Forintnál véletlenül helyes
+  volt, és minden teszt forinttal dolgozott. Most a kitevő a nyilvántartásból
+  jön, és eltérésnél megáll
+- **az idempotencia-kulcs nem hagyta el a rendszert.** Három helyen állítja a
+  kód, hogy „a kulcs az, ami miatt biztonságos újra kérdezni" — közben a kulcs
+  egy lokális unique index volt. Most kimegy; de mivel a szolgáltatói
+  deduplikáció nem igazolt (#49), a valódi védelem a **visszakérdezés**:
+  kimaradás után előbb megkérdezzük, létezik-e már a bizonylat
+- **két egyidejű belépés két valódi számlát kért.** A szolgáltatói hívás UTÁN
+  robbanó unique index nem védelem, hanem baleseti jelentés. Most egy
+  **bérlet** van a folyamatban lévő kísérleten: a második belépő nem hív
+- **a 13.2 szerinti retry élesben nem létezett.** Az `issueFor` lenyelte a
+  kimaradást és normálisan visszatért, tehát a job sikerrel zárt, a queue nem
+  próbált újra, és a `tries`, a `backoff()` meg az egész `RetrySchedule` halott
+  kód volt. A retry tesztje kézzel hívta azt, amit élesben senki. Most a
+  kimaradás a sorra száll vissza, és a tesztek a **jobot** hajtják
+
+Emellett tíz mutáció élte túl a tesztkészletet — köztük a NAV-státusz
+beégethetősége, a kulcsszármaztatás, a válasz törzsének kiszivárgása a
+hibaüzenetbe és az XXE-védelem teljes teszteletlensége. Mind kapott tesztet.
+
 ### Amit ez a packet NEM csinál
 
 - nem oszt sorszámot és nem hív NAV-ot — soha nem is fog
 - nem küldi ki a számlát e-mailben: az ventMail, és még nem él
 - `INVOICING_LIVE=false` mellett a `NullInvoicer` fut, `NULL-INV-` előtagú
   sorszámmal — a teljes készlet nulla hitelesítő adattal zöld
-- a Számlázz.hu mezőneveinek és hibakódjainak élő ellenőrzése nyitott (#3)
+- **a kimenő számlatörzs tartalmilag hiányos**: nincs benne ÁFA-kulcs, nettó,
+  tételnév, eladó, és a helyesbítő nem mondja meg, mire helyesbít. Ez meg nem
+  írt kód, nem dokumentáció-kérdés — külön packet, `INVOICING_LIVE` előtt (#51)
+- **az archivált PDF-eknek nincs megőrzési szabálya és törlési útja** (#50)
+- a Számlázz.hu mezőneveinek és hibakódjainak élő ellenőrzése nyitott (#3),
+  a szolgáltatói idempotenciáé pedig #49
 
 ## M3.2 packet állapota — Adómeghatározás (2026-09-19)
 

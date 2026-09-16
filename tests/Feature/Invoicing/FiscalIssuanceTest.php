@@ -6,21 +6,18 @@ use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\InvoicerRejected;
 use App\Modules\Invoicing\Domain\InvoicerUnavailable;
-use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
-use App\Modules\Invoicing\Domain\Invoicing\InvoicerCapabilities;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
-use App\Modules\Invoicing\Domain\Invoicing\ProformaRequest;
-use App\Modules\Invoicing\Domain\Invoicing\ReceiptRequest;
-use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RefreshesSchema;
+use Tests\Doubles\ScriptedInvoicer;
 
 uses(RefreshesSchema::class, CreatesBillingDocuments::class);
 
@@ -50,45 +47,10 @@ beforeEach(function () {
  */
 function invoicer_that(callable $behaviour): void
 {
-    app()->instance(Invoicer::class, new class($behaviour) implements Invoicer
-    {
-        public function __construct(private $behaviour) {}
-
-        public function capabilities(): InvoicerCapabilities
-        {
-            return new InvoicerCapabilities(['storno', 'correction']);
-        }
-
-        public function issue(IssueInvoiceRequest $request): FiscalDocumentResult
-        {
-            return ($this->behaviour)($request);
-        }
-
-        public function storno(StornoRequest $request): FiscalDocumentResult
-        {
-            return ($this->behaviour)($request);
-        }
-
-        public function correct(CorrectionRequest $request): FiscalDocumentResult
-        {
-            return ($this->behaviour)($request);
-        }
-
-        public function proforma(ProformaRequest $request): FiscalDocumentResult
-        {
-            return ($this->behaviour)($request);
-        }
-
-        public function receipt(ReceiptRequest $request): FiscalDocumentResult
-        {
-            return ($this->behaviour)($request);
-        }
-
-        public function fetchPdf(string $externalId): PdfResult
-        {
-            return new PdfResult('%PDF-1.4');
-        }
-    });
+    app()->instance(Invoicer::class, new ScriptedInvoicer(
+        onIssue: fn ($request) => $behaviour($request),
+        onFetchPdf: fn (): PdfResult => new PdfResult('%PDF-1.4'),
+    ));
 
     app()->forgetInstance(FiscalIssuance::class);
     test()->issuance = app(FiscalIssuance::class);
@@ -140,7 +102,17 @@ it('a KIMARADÁS pending állapotban hagyja, és újrapróbálható', function (
     invoicer_that(fn () => throw InvoicerUnavailable::because('teszt'));
 
     $documentId = $this->createBillingDocument($this->tenant->id);
-    $id = $this->issuance->issueFor($documentId);
+
+    // A kimaradás a HÍVÓRA száll vissza — élesben a sorra, ami újrapróbálja.
+    // Lenyelve a job sikerrel zárna, és a sor örökre pending maradna.
+    $id = null;
+    try {
+        $this->issuance->issueFor($documentId);
+    } catch (InvoicerUnavailable) {
+        $id = DB::table('fiscal_documents')->where('billing_document_id', $documentId)->value('id');
+    }
+
+    expect($id)->not->toBeNull();
 
     /** @var object{state: string, attempts: int, number: ?string} $row */
     $row = DB::table('fiscal_documents')->where('id', $id)->first();
@@ -204,12 +176,20 @@ it('az idempotencia-kulcs a BIZONYLATBÓL származik, nem véletlenből', functi
 
     $documentId = $this->createBillingDocument($this->tenant->id);
 
-    $this->issuance->issueFor($documentId);
-    $this->issuance->issueFor($documentId);
+    foreach ([1, 2] as $ignored) {
+        try {
+            $this->issuance->issueFor($documentId);
+        } catch (InvoicerUnavailable) {
+        }
+    }
 
-    expect($keys)->toHaveCount(2)
-        ->and($keys[0])->toBe($keys[1])
-        ->and($keys[0])->not->toBeEmpty();
+    // A VALÓDI állítás: a kulcs a bizonylatból számolódik. Az, hogy a két
+    // hívás ugyanazt látja, egy véletlen UUID mellett is igaz lenne — a
+    // második hívás ugyanabból a sorból olvassa vissza.
+    expect($keys)->toBe([
+        'fiscal:invoice:'.$documentId,
+        'fiscal:invoice:'.$documentId,
+    ]);
 });
 
 it('a kiállítás NEM blokkolja a fizetést — a bizonylat állapota változatlan', function () {
@@ -267,4 +247,105 @@ it('a TELJESÍTÉS dátuma a periódus vége, nem a mai nap', function () {
     $this->issuance->issueFor($documentId);
 
     expect($seen)->toBe(substr($periodEnd, 0, 10));
+});
+
+it('a NAV-státusz a szolgáltatóé — nem a mienk', function () {
+    // A hatodik tiltás pereme: a ventPay nem hív NAV-ot, tehát nem is tudhat
+    // róla semmit. Amit a sor tart, az a szolgáltató szava, szó szerint.
+    invoicer_that(fn () => new FiscalDocumentResult(
+        externalId: 'X-1',
+        number: 'X-1',
+        kind: FiscalDocumentKind::Invoice,
+        isFiscal: true,
+        pdf: null,
+        navStatus: 'pending',
+    ));
+
+    $id = $this->issuance->issueFor($this->createBillingDocument($this->tenant->id));
+
+    expect(DB::table('fiscal_documents')->where('id', $id)->value('nav_status'))->toBe('pending');
+});
+
+it('a NEM FISKÁLIS bizonylat nem állíthat NAV-státuszt', function () {
+    // A null driver számai nem bizonylatok. Ha a sor mégis „bejelentve"
+    // státuszt hordozna, minden későbbi olvasó — admin, riport — valódinak
+    // látná.
+    invoicer_that(fn () => new FiscalDocumentResult(
+        externalId: 'NULL-1',
+        number: 'NULL-INV-1',
+        kind: FiscalDocumentKind::Invoice,
+        isFiscal: false,
+        pdf: null,
+        navStatus: 'reported',
+    ));
+
+    expect(fn () => $this->issuance->issueFor($this->createBillingDocument($this->tenant->id)))
+        ->toThrow(QueryException::class);
+});
+
+it('a sor megmondja, hogy a bizonylat FISKÁLIS-E', function () {
+    invoicer_that(fn () => issued_result());
+
+    $id = $this->issuance->issueFor($this->createBillingDocument($this->tenant->id));
+
+    expect((bool) DB::table('fiscal_documents')->where('id', $id)->value('is_fiscal'))->toBeTrue();
+});
+
+it('a kiállítás AUDITBA kerül, a saját nevén', function () {
+    invoicer_that(fn () => issued_result('2026-A-77'));
+
+    $id = $this->issuance->issueFor($this->createBillingDocument($this->tenant->id));
+
+    expect(DB::table('audit_logs')->where('resource_id', $id)->value('action'))
+        ->toBe('fiscal_document.issued');
+});
+
+it('a KIMARADÁS kísérlete nem „elutasítva" — a kettő mást jelent', function () {
+    // „Nem tudjuk, kiállította-e" ≠ „nemet mondott". Pont ezért van a tábla.
+    invoicer_that(fn () => throw InvoicerUnavailable::because('teszt'));
+
+    $documentId = $this->createBillingDocument($this->tenant->id);
+
+    try {
+        $this->issuance->issueFor($documentId);
+    } catch (InvoicerUnavailable) {
+    }
+
+    expect(DB::table('fiscal_document_attempts')->value('outcome'))->toBe('unknown');
+});
+
+it('a DIGEST a kérés tartalmáról szól — nem egy konstans', function () {
+    // Vitában a kérdés az, hogy ugyanazt kérdeztük-e újra. Egy digest, ami
+    // minden kérésre ugyanaz, erre nem válasz.
+    invoicer_that(fn () => throw InvoicerUnavailable::because('teszt'));
+
+    foreach (['Első Kft.', 'Második Kft.'] as $name) {
+        $documentId = $this->createBillingDocument($this->tenant->id);
+        DB::table('customers')
+            ->where('id', DB::table('billing_documents')->where('id', $documentId)->value('customer_id'))
+            ->update(['name' => $name]);
+
+        try {
+            $this->issuance->issueFor($documentId);
+        } catch (InvoicerUnavailable) {
+        }
+    }
+
+    $digests = DB::table('fiscal_document_attempts')->pluck('payload_digest')->all();
+
+    expect($digests)->toHaveCount(2)
+        ->and($digests[0])->not->toBe($digests[1]);
+});
+
+it('a szolgáltató üzenete RÖVIDÍTVE kerül a kísérletsorba', function () {
+    // Az oszlop 200 karakter, és egy hosszú szolgáltatói szöveg különben az
+    // insertet buktatná — a kísérlet nyoma veszne el, pont amikor kell.
+    invoicer_that(fn () => throw new InvoicerRejected('54', str_repeat('hosszú indoklás ', 60)));
+
+    $this->issuance->issueFor($this->createBillingDocument($this->tenant->id));
+
+    // Karakterben mérve, mert az oszlop is abban van — és mert a rövidítés
+    // többbájtos szövegen a bájtszámot nem tartja.
+    expect(mb_strlen((string) DB::table('fiscal_document_attempts')->value('error_message')))
+        ->toBeLessThanOrEqual(200);
 });

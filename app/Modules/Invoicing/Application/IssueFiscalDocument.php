@@ -8,6 +8,7 @@ use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\RetrySchedule;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
@@ -30,7 +31,7 @@ use Throwable;
  * is the only thing allowed to be the record — and the amounts are frozen at
  * finalisation anyway, so re-reading them is both cheaper and truer.
  */
-final class IssueFiscalDocument implements ShouldQueue
+final class IssueFiscalDocument implements ShouldBeUnique, ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
@@ -53,6 +54,20 @@ final class IssueFiscalDocument implements ShouldQueue
         // different limits would mean the row says abandoned while the queue
         // is still trying, or the other way round.
         $this->tries = (int) Config::get('ventpay.invoicing.max_attempts', 8);
+    }
+
+    /**
+     * One job per document at a time.
+     *
+     * The tenant is part of it because two tenants' documents can share an
+     * id, and the two are unrelated work. Without this, a duplicated
+     * finalisation event and a hand-started retry can both be in flight — and
+     * while the issuance itself now claims its attempt in the database, that
+     * claim costs a provider round trip the second job has no reason to make.
+     */
+    public function uniqueId(): string
+    {
+        return $this->tenantId.':'.$this->billingDocumentId;
     }
 
     public function handle(FiscalIssuance $issuance, TenantContext $tenants): void
@@ -93,7 +108,10 @@ final class IssueFiscalDocument implements ShouldQueue
         Log::error('A fiscal document could not be issued and the queue gave up.', [
             'tenant_id' => $this->tenantId,
             'billing_document_id' => $this->billingDocumentId,
-            'reason' => $e->getMessage(),
+            // The class and nothing else. A QueryException's message is the
+            // whole statement with its bindings, and this line goes to a log
+            // that is not the place for a buyer's name.
+            'exception' => $e::class,
         ]);
     }
 }
