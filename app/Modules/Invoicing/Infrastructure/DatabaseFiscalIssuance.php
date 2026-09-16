@@ -6,6 +6,7 @@ namespace App\Modules\Invoicing\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\InvoicerRejected;
@@ -17,9 +18,13 @@ use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use RuntimeException;
+use Throwable;
 
 /**
  * Asking the provider, and writing down both the question and the answer
@@ -52,6 +57,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
     public function __construct(
         private DatabaseManager $database,
         private Invoicer $invoicer,
+        private DocumentArchive $archive,
         private BillingDocuments $documentsRead,
         private Customers $customers,
         private TenantContext $tenants,
@@ -70,6 +76,13 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // Issued, failed or abandoned: all three are answers, and none of
             // them is a reason to ask again. A failed one needs a person, not
             // another identical request.
+            if ((string) $existing->state === 'issued' && $existing->pdf_reference === null) {
+                // Except the file. An issued document whose PDF never arrived
+                // is the one case worth another try, and it costs a download
+                // rather than a second invoice.
+                $this->archivePdf((string) $existing->id, (string) $existing->external_id);
+            }
+
             return (string) $existing->id;
         }
 
@@ -84,12 +97,28 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             $result = $this->invoicer->issue($request);
         } catch (InvoicerUnavailable $e) {
             $this->recordAttempt($id, $attempt, $digest, 'unknown', null, $e->getMessage());
+
+            $exhausted = $attempt >= (int) Config::get('ventpay.invoicing.max_attempts', 8);
+
             $this->documents()->where('id', $id)->update([
-                // Still pending. The same key goes out next time, which is what
-                // makes asking again safe.
+                // Pending while there are attempts left — the same key goes out
+                // next time, which is what makes asking again safe. Past the
+                // threshold it is abandoned rather than left pending for ever:
+                // a week-old pending row looks exactly like a minute-old one,
+                // and a supply with no document that nobody is told about is
+                // the worst of the available failures.
+                'state' => $exhausted ? 'abandoned' : 'pending',
                 'attempts' => $attempt,
                 'updated_at' => Date::now(),
             ]);
+
+            if ($exhausted) {
+                Log::error('A fiscal document was abandoned after repeated failures.', [
+                    'fiscal_document_id' => $id,
+                    'billing_document_id' => $billingDocumentId,
+                    'attempts' => $attempt,
+                ]);
+            }
 
             return $id;
         } catch (InvoicerRejected $e) {
@@ -105,6 +134,12 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         }
 
         $this->recordIssued($id, $attempt, $digest, $result);
+
+        // After the document is recorded, and unable to unmake it. See
+        // archivePdf(): by this point the invoice exists at the provider and
+        // has a serial number, and nothing about a file download may put that
+        // in doubt.
+        $this->archivePdf($id, $result->externalId);
 
         return $id;
     }
@@ -208,6 +243,50 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                 ],
             );
         });
+    }
+
+    /**
+     * Fetching the PDF and putting it away (specifikáció 13.4).
+     *
+     * Nothing here may fail the issuance. The number exists at the provider
+     * and is reported to the tax authority; a document that fell back to
+     * `pending` because a download timed out would be asked for again, and the
+     * idempotency key is what stops that becoming a second invoice — not
+     * something to lean on when the answer is simply "the file can wait".
+     *
+     * So a failure leaves `pdf_reference` null and says so. The next call
+     * picks it up, and until then the row itself shows which documents are
+     * issued without a file.
+     */
+    private function archivePdf(string $id, string $externalId): void
+    {
+        try {
+            $reference = $this->archive->store($id, $this->invoicer->fetchPdf($externalId));
+        } catch (InvoicerUnavailable|InvoicerRejected|InvalidArgumentException $e) {
+            // The provider could not give us the file, or gave us something
+            // that is not one. Both are ordinary, and both are recoverable.
+            Log::warning('The invoice PDF could not be archived; the document is issued regardless.', [
+                'fiscal_document_id' => $id,
+                'reason' => $e->getMessage(),
+            ]);
+
+            return;
+        } catch (Throwable $e) {
+            // Neither the provider nor the content: a misconfiguration, most
+            // likely VENTVAULT_ENABLED with no vault behind it. Louder,
+            // because nobody's next retry fixes it.
+            Log::error('The invoice PDF could not be archived for a reason that is not the provider.', [
+                'fiscal_document_id' => $id,
+                'reason' => $e->getMessage(),
+            ]);
+
+            return;
+        }
+
+        $this->documents()->where('id', $id)->update([
+            'pdf_reference' => $reference,
+            'updated_at' => Date::now(),
+        ]);
     }
 
     private function recordAttempt(

@@ -228,6 +228,36 @@ return [
             'nice' => 0,
         ],
 
+        /*
+         * Fiscal issuance, on its own workers (specifikáció 13.2).
+         *
+         * Separate from the gateway events for the same reason those are
+         * separate from everything else, pointing the other way: a provider
+         * outage here may hold up invoices, and it must not hold up a settled
+         * payment or a finished 3DS challenge. Fewer processes than the
+         * gateway queue — an invoice that arrives a minute later is an
+         * inconvenience, a payment that does is money.
+         *
+         * `timeout` is above the adapter's own 30 seconds, so a slow provider
+         * is the adapter's refusal — with an attempt row written and the
+         * idempotency key kept — rather than a worker killed mid-call, which
+         * leaves a request whose answer nobody ever saw.
+         */
+        'ventpay-invoicing' => [
+            'connection' => 'redis',
+            'queue' => ['invoicing'],
+            'balance' => 'auto',
+            'autoScalingStrategy' => 'time',
+            'maxProcesses' => 2,
+            'maxTime' => 0,
+            'maxJobs' => 0,
+            'memory' => 128,
+            // The job asks for its own, from ventpay.invoicing.max_attempts.
+            'tries' => 8,
+            'timeout' => 45,
+            'nice' => 0,
+        ],
+
         'ventpay-default' => [
             'connection' => 'redis',
             'queue' => ['default'],
@@ -247,6 +277,12 @@ return [
         'production' => [
             'ventpay-gateway-events' => [
                 'maxProcesses' => 6,
+                'balanceMaxShift' => 1,
+                'balanceCooldown' => 3,
+            ],
+
+            'ventpay-invoicing' => [
+                'maxProcesses' => 4,
                 'balanceMaxShift' => 1,
                 'balanceCooldown' => 3,
             ],

@@ -137,6 +137,17 @@ return [
     'invoicing' => [
         'driver' => env('INVOICING_DRIVER') ?: 'null',
 
+        // How many times a fiscal issuance may be attempted before it is given
+        // up on. There has to be a number: an issuance that retries for ever is
+        // a supply with no document that nobody is ever told about, and a
+        // pending row that is a week old looks exactly like one that is a
+        // minute old.
+        'max_attempts' => (int) env('INVOICING_MAX_ATTEMPTS', 8),
+        'retry_base_seconds' => (int) env('INVOICING_RETRY_BASE_SECONDS', 60),
+        // The ceiling matters more than the base. Doubling without one reaches
+        // days, and the customer is waiting for the invoice now.
+        'retry_ceiling_seconds' => (int) env('INVOICING_RETRY_CEILING_SECONDS', 3600),
+
         'szamlazz' => [
             // The published Agent API endpoint. In configuration rather than in
             // the adapter so a move does not need a deployment — and checked

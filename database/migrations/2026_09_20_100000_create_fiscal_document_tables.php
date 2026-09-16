@@ -75,6 +75,11 @@ return new class extends Migration
             $table->string('nav_status', 40)->default('not_reported');
             $table->string('idempotency_key', 120);
             $table->timestampTz('issued_at')->nullable();
+            // Where the PDF ended up. Null while it has not been archived — an
+            // issued document with no PDF yet is an ordinary state, because the
+            // number exists the moment the provider says so and the file is a
+            // separate download that can fail on its own.
+            $table->string('pdf_reference', 300)->nullable();
             $table->string('last_error_code', 60)->nullable();
             $table->unsignedSmallInteger('attempts')->default(0);
             $table->timestampsTz();

@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
-**Aktuális fázis:** M0, M1, M2 **kész** (`m2` tag) → M3 indul (Track C)
-**Aktuális packet:** M3.2 — Adómeghatározás (`feat/m3-tax`)
+**Aktuális fázis:** M0, M1, M2 **kész** (`m2` tag) → M3 fut (Track C)
+**Aktuális packet:** M3.3 — Számlázz.hu invoicer (`feat/m3-invoicing`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,66 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M3.3 packet állapota — Fiskális kiállítás (2026-09-16)
+
+Ág: `feat/m3-invoicing`. Spec 13.
+
+> A hatodik tiltás ennek a packetnek a formáját adja: a ventPay **nem oszt
+> fiskális sorszámot és nem hív NAV-ot**. Amit itt tárolunk, az egy külső
+> szolgáltató válasza, nem a mi állításunk.
+
+- [x] **a séma mondja ki a hatodik tiltást.** `issued` állapot nem létezhet
+      sorszám és külső azonosító nélkül (`fiscal_documents_issued_has_number`),
+      `failed` pedig nem hordozhat sorszámot. Enélkül a tábla tarthatna egy
+      sort, ami azt állítja, hogy létezik egy számla, ami nem létezik
+- [x] **bérlőnként pontosan egy aktív invoicer**, részleges unique indexszel.
+      Kettőnél az dönti el, melyik szolgáltató állítja ki a számlát, hogy melyik
+      sort érte el előbb a lekérdezés — és a sorszámtartomány a szolgáltatónál
+      számlafiókonként él
+- [x] **a kiállítás soha nem blokkolja a fizetést.** Külön tábla, külön
+      állapotgép, külön sor. Egy szolgáltatói kimaradás a számlázást állítja
+      meg, semmi mást
+- [x] **a kimaradás és az elutasítás két különböző válasz.** Kimaradás →
+      `pending`, UGYANAZZAL a kulccsal, mert a szolgáltató lehet, hogy kiállította,
+      miközben a kapcsolat megszakadt. Elutasítás → `failed`, és SOHA nem
+      újrapróbálva: a szolgáltató megértette és nemet mondott, egy hurok körülötte
+      egy számlázatlan teljesítés, amiről senki nem tud
+- [x] **minden kísérlet sort hagy**, a kimenő üzenet DIGESZTJÉVEL. Egy adóvitában
+      a kérdés az, hogy ugyanazt kérdeztük-e újra — erre egy hash válaszol, és nem
+      őrzi meg a vevő nevét és címét arra a nyolc évre, amíg a bizonylat áll
+- [x] **sztornó vagy helyesbítő: egy helyen dől el.** Teljes visszatérítés →
+      sztornó, részleges vagy adatjavítás → helyesbítő (`StornoOrCorrection`).
+      Devizakeveredés, nem pozitív vagy a számlánál nagyobb visszatérítés:
+      megáll, nem választ
+- [x] **a szolgáltató XML-je, mezőnevei és hibakódjai kizárólag az adapterben.**
+      A `InvoicerRejected` a hibakódot viszi, a szolgáltató szövegét nem — az a
+      számlát idézi vissza
+- [x] **a PDF-archívum interfész, nem implementáció.** A gazda a ventVault; amíg
+      nem él, a fájl a `ventvault-pending/` könyvtárba megy, bérlőnként külön, és
+      MINDEN írás figyelmeztetést logol. `VENTVAULT_ENABLED=true` mellett viszont
+      **megáll**: a kapcsoló azt ígéri, hogy a fájl titkosítva a vaultban van, és
+      ezt csendben lokális diskre írva hazugság lenne egy nyolcéves archívum elején
+- [x] **üres vagy nem-PDF tartalom nem kerül be.** A szolgáltató 200-zal is
+      küldhet hibaoldalt; eltárolva nyolc évig egy HTML-t őriznénk számla néven
+- [x] **a PDF hibája nem vonja vissza a kiállítást.** A sorszám ekkor már létezik
+      a szolgáltatónál és bejelentve; egy `pending`-be visszaeső sor MÁSODIK
+      számlát kérne ugyanarra a teljesítésre. A hivatkozás marad null, a következő
+      kör felveszi, és a sor magán viseli, hogy melyik bizonylatnak nincs fájlja
+- [x] **a véglegesítés kiállítást INDÍT, de nem vár rá** — a
+      `billing_document.finalized` outbox eseményen keresztül, saját `invoicing`
+      soron. Billingnek nem kell tudnia, hogy létezik számlázó
+- [x] **a bérlőt a munka viszi magával** (`runFor`), és utána nem marad bekötve:
+      egy worker túléli a jobot, és a bent felejtett bérlő a következő munka
+      csendes adatszivárgása
+
+### Amit ez a packet NEM csinál
+
+- nem oszt sorszámot és nem hív NAV-ot — soha nem is fog
+- nem küldi ki a számlát e-mailben: az ventMail, és még nem él
+- `INVOICING_LIVE=false` mellett a `NullInvoicer` fut, `NULL-INV-` előtagú
+  sorszámmal — a teljes készlet nulla hitelesítő adattal zöld
+- a Számlázz.hu mezőneveinek és hibakódjainak élő ellenőrzése nyitott (#3)
 
 ## M3.2 packet állapota — Adómeghatározás (2026-09-19)
 
