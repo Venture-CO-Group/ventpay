@@ -57,11 +57,18 @@ it('az esemény és az állapotváltozás egy tranzakcióban él', function () {
         ->and(Tenant::query()->where('slug', 'gamma')->exists())->toBeFalse();
 });
 
+/*
+ * A relay MECHANIKÁJÁRÓL szóló tesztek szándékosan olyan eseményneveket
+ * használnak, amiket a ledger nem képez le. Egy `payment.succeeded` ma már
+ * könyvelési esemény: a hiányos payload — ami itt csak helykitöltő — a
+ * ledgeren áll meg, és a kézbesítés hibájáról szóló teszt a könyvelés hibáját
+ * mérné.
+ */
 it('a relay kiküldi a nem publikált eseményeket', function () {
     Event::fake();
 
-    $this->outbox->record(new OutboxEvent('payment.succeeded', ['id' => 'pay_1']));
-    $this->outbox->record(new OutboxEvent('payment.failed', ['id' => 'pay_2']));
+    $this->outbox->record(new OutboxEvent('payment.failed', ['id' => 'pay_1']));
+    $this->outbox->record(new OutboxEvent('payment.canceled', ['id' => 'pay_2']));
 
     app(RelayOutbox::class)->handle();
 
@@ -73,7 +80,7 @@ it('a relay kiküldi a nem publikált eseményeket', function () {
 it('kétszer futtatva egyszer küld', function () {
     Event::fake();
 
-    $this->outbox->record(new OutboxEvent('payment.succeeded', ['id' => 'pay_1']));
+    $this->outbox->record(new OutboxEvent('payment.failed', ['id' => 'pay_1']));
 
     app(RelayOutbox::class)->handle();
     app(RelayOutbox::class)->handle();
@@ -114,7 +121,7 @@ it('a kézbesítés hibája nem veszíti el az eseményt', function () {
     });
 
     app(RelayOutbox::class)->handle();
-    $this->outbox->record(new OutboxEvent('payment.succeeded', ['id' => 'pay_1']));
+    $this->outbox->record(new OutboxEvent('payment.failed', ['id' => 'pay_1']));
     app(RelayOutbox::class)->handle();
 
     /** @var object{published_at: ?string, attempts: int, last_error_type: ?string, available_at: ?string} $row */
@@ -134,7 +141,7 @@ it('a hibaüzenet nem kerül a tenant táblájába', function () {
         throw new RuntimeException('insert into customers (name) values (Kovács János, 12345678-1-42)');
     });
 
-    $this->outbox->record(new OutboxEvent('payment.succeeded', ['id' => 'pay_1']));
+    $this->outbox->record(new OutboxEvent('payment.failed', ['id' => 'pay_1']));
     app(RelayOutbox::class)->handle();
 
     $columns = array_map(
@@ -158,7 +165,7 @@ it('a kimerült ütemterv dead letterbe teszi az eseményt, nem próbálja örö
         throw new RuntimeException('a fogyasztó tartósan elhasal');
     });
 
-    $this->outbox->record(new OutboxEvent('payment.succeeded', ['id' => 'pay_1']));
+    $this->outbox->record(new OutboxEvent('payment.failed', ['id' => 'pay_1']));
 
     /** @var list<int> $schedule */
     $schedule = config('ventpay.outbox.retry_minutes');
@@ -223,7 +230,7 @@ it('két egyidejű relay ugyanazt az eseményt nem küldi kétszer', function ()
         }
     });
 
-    $this->outbox->record(new OutboxEvent('payment.succeeded', ['id' => 'pay_1']));
+    $this->outbox->record(new OutboxEvent('payment.failed', ['id' => 'pay_1']));
 
     app(RelayOutbox::class)->handle();
 

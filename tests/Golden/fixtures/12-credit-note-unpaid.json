@@ -1,0 +1,21 @@
+{
+  "name": "Kifizetetlen bizonylat sztornója",
+  "net_zero": true,
+  "source": "A vevő nem fizetett, tehát nem tartozunk neki semmivel: ami megszűnik, az a KÖVETELÉS. Visszatérítési kötelezettséget könyvelve a mérleg egyszerre állítaná, hogy a vevő tartozik nekünk 12 700-zal ÉS mi tartozunk neki 12 700-zal — a két hamis állítás nem oltja ki egymást. A végén minden számla nullán áll.",
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-12", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}},
+    {"name": "billing_document.credited", "payload": {"billing_document_id": "bd-12", "total_minor": 12700, "tax_minor": 2700, "receivable_relief_minor": 12700, "refund_due_minor": 0, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "HUF", "lines": [
+      ["1200", "D", 12700, 12700],
+      ["4100", "C", 10000, 10000],
+      ["2100", "C", 2700, 2700]
+    ]},
+    {"description": "Credit note issued", "currency": "HUF", "lines": [
+      ["4100", "D", 10000, 10000],
+      ["2100", "D", 2700, 2700],
+      ["1200", "C", 12700, 12700]
+    ]}
+  ]
+}

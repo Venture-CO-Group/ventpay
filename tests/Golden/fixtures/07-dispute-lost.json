@@ -1,0 +1,29 @@
+{
+  "name": "Elvesztett chargeback, díjjal",
+  "source": "A pénz kikerül a PSP-egyenlegből, és a vevő MEGINT tartozik: ez nem visszatérítés, nem egyeztünk bele semmibe. A díj külön számlán (5200), mert a chargeback díja nem a PSP tranzakciós díja.",
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-7", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-7", "amount_minor": 12700, "currency": "HUF"}},
+    {"name": "dispute.lost", "payload": {"dispute_id": "d-7", "amount_minor": 12700, "currency": "HUF"}},
+    {"name": "dispute.fee_charged", "payload": {"dispute_id": "d-7", "fee_minor": 6000, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "HUF", "lines": [
+      ["1200", "D", 12700, 12700],
+      ["4100", "C", 10000, 10000],
+      ["2100", "C", 2700, 2700]
+    ]},
+    {"description": "Payment succeeded", "currency": "HUF", "lines": [
+      ["1100", "D", 12700, 12700],
+      ["1200", "C", 12700, 12700]
+    ]},
+    {"description": "Dispute lost", "currency": "HUF", "lines": [
+      ["1200", "D", 12700, 12700],
+      ["1100", "C", 12700, 12700]
+    ]},
+    {"description": "Dispute fee", "currency": "HUF", "lines": [
+      ["5200", "D", 6000, 6000],
+      ["1100", "C", 6000, 6000]
+    ]}
+  ]
+}

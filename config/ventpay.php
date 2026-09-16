@@ -383,6 +383,159 @@ return [
         'reconciliation_explanation_days' => env('VENTPAY_RECONCILIATION_NOTE_RETENTION_DAYS', 2922),
     ],
 
+    /*
+     * Domain event to journal entry (specifikáció 14.3).
+     *
+     * Configuration rather than code because the chart of accounts is a human
+     * gate: HUMAN-QUEUE #1 has an accountant reviewing these mappings, and
+     * their answer should be a deployment rather than a release. What is NOT
+     * here is the arithmetic — a line names an account, a side, and one of the
+     * amount roles the mapper derives (`total`, `net`, `tax`, `amount`,
+     * `fee`). An accountant reviewing this file reads account codes and sides,
+     * not expressions.
+     *
+     * An event with no entry here is not a ledger event, which most domain
+     * events are not. An event WITH an entry here that cannot be mapped stops
+     * loudly instead: see UnmappedLedgerEvent.
+     */
+    'ledger' => [
+        'mappings' => [
+            'billing_document' => [
+                // The invoice is the claim on the customer: the whole of it is
+                // receivable, the net is revenue, and the VAT is owed to the
+                // tax authority rather than earned.
+                'finalized' => [
+                    'description' => 'Billing document finalised',
+                    'lines' => [
+                        ['account' => '1200', 'side' => 'debit', 'amount' => 'total'],
+                        ['account' => '4100', 'side' => 'credit', 'amount' => 'net'],
+                        ['account' => '2100', 'side' => 'credit', 'amount' => 'tax'],
+                    ],
+                ],
+                // A credit note. One event, and the split between the two
+                // counter-accounts is an AMOUNT rather than a flag, because
+                // "has it been paid" is not a yes-or-no question: a document
+                // can be part paid, and then part of the credit writes off a
+                // claim while part of it becomes money to give back.
+                //
+                // Two events with fixed lines could not express that. Either
+                // one of them was wrong by the paid amount — the receivable
+                // ledger showing a debt that is settled, or a liability for
+                // money never received. With the split as amounts, the
+                // producer states both, the mapper's balance check catches a
+                // wrong split for free, and the clean cases still come out as
+                // two lines because a zero line is dropped.
+                'credited' => [
+                    'description' => 'Credit note issued',
+                    'lines' => [
+                        ['account' => '4100', 'side' => 'debit', 'amount' => 'net'],
+                        ['account' => '2100', 'side' => 'debit', 'amount' => 'tax'],
+                        ['account' => '1200', 'side' => 'credit', 'amount' => 'receivable_relief'],
+                        ['account' => '2400', 'side' => 'credit', 'amount' => 'refund_due'],
+                    ],
+                ],
+                // Written off. The VAT reverses — it was never collected — and
+                // what is left is a loss, not a reduction of revenue: the
+                // supply happened and the invoice was real.
+                'uncollectible' => [
+                    'description' => 'Billing document written off as uncollectible',
+                    'lines' => [
+                        ['account' => '2100', 'side' => 'debit', 'amount' => 'tax'],
+                        ['account' => '5300', 'side' => 'debit', 'amount' => 'net'],
+                        ['account' => '1200', 'side' => 'credit', 'amount' => 'total'],
+                    ],
+                ],
+            ],
+            'payment' => [
+                // The customer's debt becomes the provider's. No fee here: at
+                // this moment nobody knows it — the provider deducts it on its
+                // own books, and that movement arrives separately.
+                'succeeded' => [
+                    'description' => 'Payment succeeded',
+                    'lines' => [
+                        ['account' => '1100', 'side' => 'debit', 'amount' => 'amount'],
+                        ['account' => '1200', 'side' => 'credit', 'amount' => 'amount'],
+                    ],
+                ],
+                // Against the refund liability, not against revenue. Revenue
+                // that was earned stays earned; what changes is that we owe
+                // the money back, and the provider pays it out of our balance.
+                'refunded' => [
+                    'description' => 'Refund paid out',
+                    'lines' => [
+                        ['account' => '2400', 'side' => 'debit', 'amount' => 'amount'],
+                        ['account' => '1100', 'side' => 'credit', 'amount' => 'amount'],
+                    ],
+                ],
+            ],
+            // The provider's cut, once it is known. Separate from the payment
+            // on purpose: booked together they would need a figure that does
+            // not exist yet, and an estimated fee is a made-up number in the
+            // ledger.
+            'psp_fee' => [
+                'observed' => [
+                    'description' => 'Provider fee',
+                    'lines' => [
+                        ['account' => '5100', 'side' => 'debit', 'amount' => 'fee'],
+                        ['account' => '1100', 'side' => 'credit', 'amount' => 'fee'],
+                    ],
+                ],
+            ],
+            'dispute' => [
+                // The money is taken back out of the balance, and the
+                // customer owes it again — this is not a refund, nothing was
+                // agreed. Whether the debt is then pursued or written off is a
+                // later decision with its own event, which is why the
+                // receivable comes back rather than turning straight into a
+                // loss.
+                'lost' => [
+                    'description' => 'Dispute lost',
+                    'lines' => [
+                        ['account' => '1200', 'side' => 'debit', 'amount' => 'amount'],
+                        ['account' => '1100', 'side' => 'credit', 'amount' => 'amount'],
+                    ],
+                ],
+                'fee_charged' => [
+                    'description' => 'Dispute fee',
+                    'lines' => [
+                        ['account' => '5200', 'side' => 'debit', 'amount' => 'fee'],
+                        ['account' => '1100', 'side' => 'credit', 'amount' => 'fee'],
+                    ],
+                ],
+            ],
+            // Tokens are the customer's money until they are used. Booked as
+            // revenue on purchase, the balance sheet would overstate earnings
+            // by every token ever sold and not spent.
+            'token_package' => [
+                'purchased' => [
+                    'description' => 'Token package purchased',
+                    'lines' => [
+                        ['account' => '1200', 'side' => 'debit', 'amount' => 'amount'],
+                        ['account' => '2300', 'side' => 'credit', 'amount' => 'amount'],
+                    ],
+                ],
+            ],
+            'tokens' => [
+                'consumed' => [
+                    'description' => 'Tokens consumed',
+                    'lines' => [
+                        ['account' => '2300', 'side' => 'debit', 'amount' => 'amount'],
+                        ['account' => '4200', 'side' => 'credit', 'amount' => 'amount'],
+                    ],
+                ],
+                // Expiry earns the same way consumption does: the obligation
+                // to deliver has ended, and what was held against it is ours.
+                'expired' => [
+                    'description' => 'Tokens expired',
+                    'lines' => [
+                        ['account' => '2300', 'side' => 'debit', 'amount' => 'amount'],
+                        ['account' => '4200', 'side' => 'credit', 'amount' => 'amount'],
+                    ],
+                ],
+            ],
+        ],
+    ],
+
     'outbox' => [
         // Specifikáció 19.2: 1 m, 5 m, 30 m, 2 h, 6 h, 24 h, then dead letter.
         'retry_minutes' => [1, 5, 30, 120, 360, 1440],

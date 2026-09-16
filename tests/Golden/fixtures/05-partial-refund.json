@@ -1,0 +1,129 @@
+{
+  "name": "Részleges visszatérítés + helyesbítő",
+  "source": "Két külön mozgás: a helyesbítő bizonylat a bevételt és az ÁFÁ-t fordítja vissza, a kifizetés a pénzt. Beleegyezni és kifizetni két különböző nap.",
+  "events": [
+    {
+      "name": "billing_document.finalized",
+      "payload": {
+        "billing_document_id": "bd-5",
+        "total_minor": 12700,
+        "tax_minor": 2700,
+        "currency": "HUF"
+      }
+    },
+    {
+      "name": "payment.succeeded",
+      "payload": {
+        "payment_id": "p-5",
+        "amount_minor": 12700,
+        "currency": "HUF"
+      }
+    },
+    {
+      "name": "billing_document.credited",
+      "payload": {
+        "billing_document_id": "bd-5",
+        "total_minor": 5000,
+        "tax_minor": 1063,
+        "currency": "HUF",
+        "receivable_relief_minor": 0,
+        "refund_due_minor": 5000
+      }
+    },
+    {
+      "name": "payment.refunded",
+      "payload": {
+        "refund_id": "r-5",
+        "amount_minor": 5000,
+        "currency": "HUF",
+        "state": "succeeded"
+      }
+    }
+  ],
+  "expected_entries": [
+    {
+      "description": "Billing document finalised",
+      "currency": "HUF",
+      "lines": [
+        [
+          "1200",
+          "D",
+          12700,
+          12700
+        ],
+        [
+          "4100",
+          "C",
+          10000,
+          10000
+        ],
+        [
+          "2100",
+          "C",
+          2700,
+          2700
+        ]
+      ]
+    },
+    {
+      "description": "Payment succeeded",
+      "currency": "HUF",
+      "lines": [
+        [
+          "1100",
+          "D",
+          12700,
+          12700
+        ],
+        [
+          "1200",
+          "C",
+          12700,
+          12700
+        ]
+      ]
+    },
+    {
+      "description": "Credit note issued",
+      "currency": "HUF",
+      "lines": [
+        [
+          "4100",
+          "D",
+          3937,
+          3937
+        ],
+        [
+          "2100",
+          "D",
+          1063,
+          1063
+        ],
+        [
+          "2400",
+          "C",
+          5000,
+          5000
+        ]
+      ]
+    },
+    {
+      "description": "Refund paid out",
+      "currency": "HUF",
+      "lines": [
+        [
+          "2400",
+          "D",
+          5000,
+          5000
+        ],
+        [
+          "1100",
+          "C",
+          5000,
+          5000
+        ]
+      ]
+    }
+  ]
+}

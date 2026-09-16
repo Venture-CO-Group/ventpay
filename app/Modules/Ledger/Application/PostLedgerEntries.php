@@ -1,0 +1,104 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Ledger\Application;
+
+use App\Modules\Fx\Domain\Contracts\Fx;
+use App\Modules\Ledger\Domain\HufNormalisation;
+use App\Modules\Ledger\Domain\LedgerMapper;
+use App\Modules\Ledger\Domain\PostedEntry;
+use App\Modules\Ledger\Infrastructure\LedgerPoster;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Tenants;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
+use RuntimeException;
+
+/**
+ * The outbox event, booked (specifikáció 14.3).
+ *
+ * Three steps, and each of them is somewhere else on purpose: the mapping
+ * table says which accounts, the normaliser fills the forint column, and the
+ * poster writes. What is here is the order they happen in and the one thing
+ * neither of them can decide — whether this event has already been booked.
+ *
+ * Idempotent by the event's own id rather than by anything derived. The relay
+ * delivers at least once, and the fifth prohibition means a doubled entry
+ * cannot be deleted afterwards: it has to be unwritable, which is a unique
+ * index and not a check in this method. What this method does is turn that
+ * index into a quiet no-op instead of an exception, because a redelivery is
+ * normal and should not look like a failure.
+ */
+final readonly class PostLedgerEntries
+{
+    public function __construct(
+        private LedgerMapper $mapper,
+        private LedgerPoster $poster,
+        private Fx $fx,
+        private TenantContext $tenants,
+        private Tenants $tenantRecords,
+    ) {}
+
+    public function handle(OutboxEvent $event): ?PostedEntry
+    {
+        if ($event->tenantId === null || $event->id === null) {
+            // Not bookable, and not an error worth stopping the relay for: an
+            // event with no tenant has nowhere to be written, and "the tenant
+            // that happens to be bound" is the worst available answer.
+            Log::warning('A domain event reached the ledger without a tenant or an id; it was not booked.', [
+                'event' => $event->name,
+            ]);
+
+            return null;
+        }
+
+        if ($this->tenants->has() && $this->tenants->id() !== $event->tenantId) {
+            // The relay binds each event's own tenant before dispatching, so
+            // reaching here with a different one bound means the event was
+            // constructed somewhere that is not the relay. Switching tenants
+            // mid-flight is exactly what row level security cannot see —
+            // runFor() sets the session variable, so the write would be
+            // accepted into the other tenant's books.
+            throw new RuntimeException(sprintf(
+                'A ledger event for tenant %s arrived while tenant %s was bound; it was not booked.',
+                $event->tenantId,
+                $this->tenants->id(),
+            ));
+        }
+
+        return $this->tenants->runFor($event->tenantId, function () use ($event): ?PostedEntry {
+            $draft = $this->mapper->map($event);
+
+            if ($draft === null) {
+                // Most domain events are not ledger events.
+                return null;
+            }
+
+            // The day the entry is for, which decides the quotation. Two
+            // corrections in one line:
+            //
+            // The event's own moment rather than today, so a run catching up
+            // after a weekend does not book Friday's revenue at Monday's rate.
+            //
+            // And the TENANT's day rather than UTC's. A document finalised at
+            // 00:30 in Budapest is still the previous day in UTC — it would be
+            // converted at yesterday's quotation and fall into the previous
+            // business year, while the reconciliation, which already works in
+            // the tenant's zone, puts it in this one.
+            $moment = Carbon::instance($draft->occurredAt ?? Date::now()->toDateTimeImmutable());
+            $onDate = $moment->setTimezone($this->tenantRecords->timezone())->format('Y-m-d');
+
+            $normalised = HufNormalisation::apply($draft, $this->fx, $onDate);
+
+            return $this->poster->postForEvent(
+                $normalised->entry,
+                $event->id,
+                $normalised->rateIds,
+                $normalised->quoteDate,
+            );
+        });
+    }
+}

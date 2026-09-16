@@ -1,0 +1,20 @@
+{
+  "name": "Dunning kimerül, behajthatatlan leírás",
+  "source": "A bevétel MARAD: a teljesítés megtörtént, a számla valós volt. Ami elveszett, az a követelés — az ráfordítás, nem negatív árbevétel. Az ÁFA visszafordítása adójogi kérdés, könyvelői jóváhagyásra vár (#1).",
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-10", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}},
+    {"name": "billing_document.uncollectible", "payload": {"billing_document_id": "bd-10", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "HUF", "lines": [
+      ["1200", "D", 12700, 12700],
+      ["4100", "C", 10000, 10000],
+      ["2100", "C", 2700, 2700]
+    ]},
+    {"description": "Billing document written off as uncollectible", "currency": "HUF", "lines": [
+      ["2100", "D", 2700, 2700],
+      ["5300", "D", 10000, 10000],
+      ["1200", "C", 12700, 12700]
+    ]}
+  ]
+}

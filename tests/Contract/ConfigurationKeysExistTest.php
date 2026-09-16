@@ -43,6 +43,19 @@ it('minden olvasott ventpay konfigurációs kulcs létezik', function () {
         );
 
         foreach ($matches[1] as $key) {
+            if (str_ends_with($key, '.')) {
+                // Futásidőben kiegészülő előtag
+                // (`'ventpay.ledger.mappings.'.$event->name`). Az őr nem esik
+                // ki: MAGÁNAK AZ ELŐTAGNAK léteznie kell — különben egy
+                // elgépelt `ventpay.ledger.mapping.` ugyanúgy átcsúszna, mint
+                // az a hiba, amiért ez a teszt megszületett.
+                if (! Config::has(rtrim($key, '.'))) {
+                    $missing[] = str_replace(base_path().'/', '', $path).': '.$key;
+                }
+
+                continue;
+            }
+
             if (! Config::has($key)) {
                 $missing[] = str_replace(base_path().'/', '', $path).': '.$key;
             }

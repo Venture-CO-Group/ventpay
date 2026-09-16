@@ -1,0 +1,24 @@
+{
+  "name": "Előfizetés indul, fizet, számla kiállítva (HUF)",
+  "source": "spec 14.3 első és második táblája, forintban. A számok kézzel, a tükörből.",
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-1", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-1", "amount_minor": 12700, "currency": "HUF"}},
+    {"name": "psp_fee.observed", "payload": {"payment_id": "p-1", "fee_minor": 320, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "HUF", "lines": [
+      ["1200", "D", 12700, 12700],
+      ["4100", "C", 10000, 10000],
+      ["2100", "C", 2700, 2700]
+    ]},
+    {"description": "Payment succeeded", "currency": "HUF", "lines": [
+      ["1100", "D", 12700, 12700],
+      ["1200", "C", 12700, 12700]
+    ]},
+    {"description": "Provider fee", "currency": "HUF", "lines": [
+      ["5100", "D", 320, 320],
+      ["1100", "C", 320, 320]
+    ]}
+  ]
+}

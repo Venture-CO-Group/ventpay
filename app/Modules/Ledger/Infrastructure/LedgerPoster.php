@@ -18,6 +18,7 @@ use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
@@ -46,6 +47,78 @@ final class LedgerPoster implements Ledger
     public function post(JournalEntryDraft $draft): PostedEntry
     {
         return $this->write($draft, createdBy: 'system', approvedBy: null, manual: false);
+    }
+
+    /**
+     * Post an entry caused by a domain event, once.
+     *
+     * Returns null when this event already has an entry. Not an exception,
+     * because a redelivery is the normal working of an at-least-once relay —
+     * and the alternative, letting the unique violation surface, would make
+     * the relay retry an event that is already booked, for ever.
+     *
+     * @param  list<string>  $fxRateIds
+     */
+    public function postForEvent(
+        JournalEntryDraft $draft,
+        string $sourceEventId,
+        array $fxRateIds = [],
+        ?string $fxQuoteDate = null,
+    ): ?PostedEntry {
+        if (count($fxRateIds) > 1) {
+            // The book currency is the forint, and every quotation is against
+            // it, so one conversion consults one rate. Two means a pivot this
+            // schema cannot cite — and citing only the first would look like a
+            // complete record of something else.
+            throw new RuntimeException(
+                'A journal entry cannot cite more than one quotation; this conversion used '
+                .count($fxRateIds).'.'
+            );
+        }
+
+        if ($this->alreadyPostedFor($sourceEventId)) {
+            return null;
+        }
+
+        try {
+            return $this->write(
+                $draft,
+                createdBy: 'system',
+                approvedBy: null,
+                manual: false,
+                sourceEventId: $sourceEventId,
+                fxRateId: $fxRateIds[0] ?? null,
+                fxQuoteDate: $fxQuoteDate,
+            );
+        } catch (UniqueConstraintViolationException $e) {
+            // Two relays reached the same event at once — IF the index that
+            // fired was the one on the source event. Any other unique
+            // violation swallowed here would leave the relay marking the event
+            // published with no entry written: a missing revenue line that
+            // nothing ever reports. So the claim is checked rather than
+            // assumed.
+            if (! $this->alreadyPostedFor($sourceEventId)) {
+                throw $e;
+            }
+
+            return null;
+        }
+    }
+
+    /**
+     * Whether this event already has an entry.
+     *
+     * Impure by declaration, and the declaration matters: the answer changes
+     * between the check before the write and the check after a unique
+     * violation — that is the whole point of asking twice. Without the tag the
+     * analyser remembers the first answer and reads the second check as dead
+     * code, which is exactly backwards.
+     *
+     * @phpstan-impure
+     */
+    private function alreadyPostedFor(string $sourceEventId): bool
+    {
+        return $this->entries()->where('source_event_id', $sourceEventId)->exists();
     }
 
     public function postManual(JournalEntryDraft $draft, string $createdBy, string $approvedBy): PostedEntry
@@ -94,7 +167,19 @@ final class LedgerPoster implements Ledger
             lines: $lines,
         );
 
-        return $this->write($draft, createdBy: 'system', approvedBy: null, manual: false, reverses: $entryId);
+        return $this->write(
+            $draft,
+            createdBy: 'system',
+            approvedBy: null,
+            manual: false,
+            reverses: $entryId,
+            // The original's citation, carried over. A counter-entry converts
+            // nothing — it mirrors amounts that were already converted — and a
+            // reversal that cited a different day's quotation would not cancel
+            // the forint figures it is undoing.
+            fxRateId: $entry->fx_rate_id === null ? null : (string) $entry->fx_rate_id,
+            fxQuoteDate: $entry->fx_quote_date === null ? null : (string) $entry->fx_quote_date,
+        );
     }
 
     public function balance(string $accountCode, ?string $currency = null): Money
@@ -152,6 +237,9 @@ final class LedgerPoster implements Ledger
         ?string $approvedBy,
         bool $manual,
         ?string $reverses = null,
+        ?string $sourceEventId = null,
+        ?string $fxRateId = null,
+        ?string $fxQuoteDate = null,
     ): PostedEntry {
         if (! $draft->isBalanced()) {
             throw UnbalancedEntry::between($draft->debitTotal(), $draft->creditTotal());
@@ -162,7 +250,8 @@ final class LedgerPoster implements Ledger
         $now = Date::now();
 
         $sequence = $this->database->connection()->transaction(function () use (
-            $draft, $entryId, $tenantId, $createdBy, $approvedBy, $manual, $reverses, $now
+            $draft, $entryId, $tenantId, $createdBy, $approvedBy, $manual, $reverses, $now,
+            $sourceEventId, $fxRateId, $fxQuoteDate
         ): int {
             $this->entries()->insert([
                 'id' => $entryId,
@@ -175,6 +264,9 @@ final class LedgerPoster implements Ledger
                 'line_count' => count($draft->lines),
                 'total_minor' => $draft->debitTotal()->amountMinor,
                 'reverses_entry_id' => $reverses,
+                'source_event_id' => $sourceEventId,
+                'fx_rate_id' => $fxRateId,
+                'fx_quote_date' => $fxQuoteDate,
                 'manual' => $manual,
                 'created_by' => $createdBy,
                 'approved_by' => $approvedBy,

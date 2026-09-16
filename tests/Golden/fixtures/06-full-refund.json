@@ -1,0 +1,130 @@
+{
+  "name": "Teljes visszatérítés + sztornó",
+  "source": "A sztornó a teljes bizonylatot fordítja vissza. A végén minden érintett számla nettó hatása nulla — ezt a forgatókönyv-teszt külön is méri. A `net_zero` azt is állítja, hogy a végén MINDEN érintett számla egyenlege nulla: ha marad valahol maradék, az egy ellentételezés, ami nem tételezett ellen.",
+  "events": [
+    {
+      "name": "billing_document.finalized",
+      "payload": {
+        "billing_document_id": "bd-6",
+        "total_minor": 12700,
+        "tax_minor": 2700,
+        "currency": "HUF"
+      }
+    },
+    {
+      "name": "payment.succeeded",
+      "payload": {
+        "payment_id": "p-6",
+        "amount_minor": 12700,
+        "currency": "HUF"
+      }
+    },
+    {
+      "name": "billing_document.credited",
+      "payload": {
+        "billing_document_id": "bd-6",
+        "total_minor": 12700,
+        "tax_minor": 2700,
+        "currency": "HUF",
+        "receivable_relief_minor": 0,
+        "refund_due_minor": 12700
+      }
+    },
+    {
+      "name": "payment.refunded",
+      "payload": {
+        "refund_id": "r-6",
+        "amount_minor": 12700,
+        "currency": "HUF",
+        "state": "succeeded"
+      }
+    }
+  ],
+  "expected_entries": [
+    {
+      "description": "Billing document finalised",
+      "currency": "HUF",
+      "lines": [
+        [
+          "1200",
+          "D",
+          12700,
+          12700
+        ],
+        [
+          "4100",
+          "C",
+          10000,
+          10000
+        ],
+        [
+          "2100",
+          "C",
+          2700,
+          2700
+        ]
+      ]
+    },
+    {
+      "description": "Payment succeeded",
+      "currency": "HUF",
+      "lines": [
+        [
+          "1100",
+          "D",
+          12700,
+          12700
+        ],
+        [
+          "1200",
+          "C",
+          12700,
+          12700
+        ]
+      ]
+    },
+    {
+      "description": "Credit note issued",
+      "currency": "HUF",
+      "lines": [
+        [
+          "4100",
+          "D",
+          10000,
+          10000
+        ],
+        [
+          "2100",
+          "D",
+          2700,
+          2700
+        ],
+        [
+          "2400",
+          "C",
+          12700,
+          12700
+        ]
+      ]
+    },
+    {
+      "description": "Refund paid out",
+      "currency": "HUF",
+      "lines": [
+        [
+          "2400",
+          "D",
+          12700,
+          12700
+        ],
+        [
+          "1100",
+          "C",
+          12700,
+          12700
+        ]
+      ]
+    }
+  ],
+  "net_zero": true
+}
