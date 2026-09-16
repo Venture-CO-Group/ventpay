@@ -147,7 +147,7 @@ return [
         // adapter's own timeout plus its connect timeout, so a slow provider
         // is not mistaken for a dead worker — and short enough that a killed
         // worker's document is picked up again within minutes.
-        'claim_lease_seconds' => (int) env('INVOICING_CLAIM_LEASE_SECONDS', 120),
+        'claim_lease_seconds' => (int) env('INVOICING_CLAIM_LEASE_SECONDS', 50),
         'retry_base_seconds' => (int) env('INVOICING_RETRY_BASE_SECONDS', 60),
         // The ceiling matters more than the base. Doubling without one reaches
         // days, and the customer is waiting for the invoice now.
@@ -159,6 +159,15 @@ return [
             // deployment; this is the list that makes a typo in it a refusal
             // rather than a credential leaving for an unknown host.
             'allowed_hosts' => ['szamlazz.hu'],
+
+            // Which refusal to a lookup means "there is no such document".
+            // Empty on purpose, and it is not a placeholder: this list comes
+            // from the provider's published error codes and has to be filled
+            // in from HUMAN-QUEUE #3 before INVOICING_LIVE. Until then every
+            // refusal reads as "we could not find out", which stops issuing
+            // after an outage rather than risking a second invoice — the safe
+            // side of a trade that is not symmetric.
+            'not_found_codes' => array_filter(explode(',', (string) env('SZAMLAZZ_NOT_FOUND_CODES', ''))),
 
             // The published Agent API endpoint. In configuration rather than in
             // the adapter so a move does not need a deployment — and checked

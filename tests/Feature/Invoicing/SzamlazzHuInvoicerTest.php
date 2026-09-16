@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\InvoicerRejected;
 use App\Modules\Invoicing\Domain\InvoicerUnavailable;
+use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\Invoicing\ProformaRequest;
@@ -274,22 +275,18 @@ it('a dokumentum nélküli válasz KIMARADÁS, nem üres PDF', function () {
         ->toThrow(InvoicerUnavailable::class);
 });
 
-it('a nyugta a szolgáltató nyugta-kérésével megy', function () {
-    Http::fake(['szamlazz.example/*' => Http::response(
-        '<?xml version="1.0" encoding="UTF-8"?><xmlnyugtavalasz><sikeres>true</sikeres>'
-        .'<szamlaszam>NYG-2026-1</szamlaszam></xmlnyugtavalasz>'
-    )]);
+it('a NYUGTA sem megy ki összeg nélkül', function () {
+    // A ReceiptRequest visz egy összeget, a kérés törzsének nincs hová tennie.
+    // Egy összeg nélküli nyugta nem nyugta.
+    Http::fake();
 
-    $result = app(Invoicer::class)->receipt(new ReceiptRequest(
+    expect(fn () => app(Invoicer::class)->receipt(new ReceiptRequest(
         documentReference: 'BD-7',
         total: Money::of(12_700, new Currency('HUF', 0)),
         idempotencyKey: 'rec-1',
-    ));
+    )))->toThrow(LogicException::class);
 
-    expect($result->number)->toBe('NYG-2026-1')
-        ->and($result->kind)->toBe(FiscalDocumentKind::Receipt);
-
-    Http::assertSent(fn (Request $request): bool => str_contains((string) $request->body(), 'xmlnyugtacreate'));
+    Http::assertNothingSent();
 });
 
 it('a devizás összeg a szolgáltató ábrázolásában megy ki — NEM minor unitban', function () {
@@ -427,4 +424,79 @@ it('a végpont csak a szolgáltató HOSZTJA lehet', function () {
         ->toThrow(InvalidArgumentException::class);
 
     Http::assertNothingSent();
+});
+
+it('a visszakérdezés csak a MEGNEVEZETT hibakódra mond „nincs ilyen"-t', function () {
+    // Egy jogosultsági hiba, egy rate limit vagy egy szolgáltatóoldali
+    // kódváltozás NEM azt jelenti, hogy a számla nem létezik. „Nincs ilyen"-nek
+    // olvasva a következő lépés egy MÁSODIK valódi, NAV-hoz bejelentett számla.
+    config()->set('ventpay.invoicing.szamlazz.not_found_codes', ['57']);
+
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0"?><xmlszamlavalasz><sikeres>false</sikeres><hibakod>3</hibakod></xmlszamlavalasz>'
+    )]);
+
+    expect(fn () => app(Invoicer::class)->findByReference('BD-1'))
+        ->toThrow(InvoicerUnavailable::class);
+});
+
+it('a megnevezett hibakódra viszont nincs bizonylat', function () {
+    config()->set('ventpay.invoicing.szamlazz.not_found_codes', ['57']);
+
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0"?><xmlszamlavalasz><sikeres>false</sikeres><hibakod>57</hibakod></xmlszamlavalasz>'
+    )]);
+
+    expect(app(Invoicer::class)->findByReference('BD-1'))->toBeNull();
+});
+
+it('a visszakérdezés KIMARADÁSA nem „nincs ilyen"', function () {
+    config()->set('ventpay.invoicing.szamlazz.not_found_codes', ['57']);
+
+    Http::fake(['szamlazz.example/*' => Http::response('', 503)]);
+
+    expect(fn () => app(Invoicer::class)->findByReference('BD-1'))
+        ->toThrow(InvoicerUnavailable::class);
+});
+
+it('a váltópénz NEM csúszik el — 0,05 EUR nem 0,50', function () {
+    // A tizedesrész balra töltése. Jobbra töltve minden 1..9 váltópénzes
+    // összeg tízszerese menne ki.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok())]);
+
+    app(Invoicer::class)->issue(szamlazz_request(['total' => Money::of(5, new Currency('EUR', 2))]));
+
+    Http::assertSent(fn (Request $request): bool => str_contains((string) $request->body(), '<brutto>0.05</brutto>'));
+});
+
+it('a TÚL NAGY, de érvényes XML-választ sem dolgozza fel', function () {
+    // Az előző méret-teszt érvénytelen XML-t küldött: a parser bukott el rajta,
+    // nem a méretkorlát. Ez valódi válasz, csak nyolc megabájtnál nagyobb
+    // PDF-fel.
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0"?><xmlszamlavalasz><sikeres>true</sikeres><szamlaszam>2026-A-1</szamlaszam>'
+        .'<pdf>'.str_repeat('QQ', 4_500_000).'</pdf></xmlszamlavalasz>'
+    )]);
+
+    expect(fn () => app(Invoicer::class)->issue(szamlazz_request()))
+        ->toThrow(InvoicerUnavailable::class, 'larger');
+});
+
+it('a HELYESBÍTŐ nem megy ki hiányosan — inkább nem megy ki', function () {
+    // A kérés ma nem tudja kifejezni, MIRE helyesbít: a correctedTotal és az
+    // indok eldobódna. Egy hiányos helyesbítő rosszabb, mint a hiánya.
+    Http::fake();
+
+    expect(fn () => app(Invoicer::class)->correct(new CorrectionRequest(
+        number: '2026-A-1',
+        reason: 'elírt összeg',
+        correctedTotal: Money::of(10_000, new Currency('HUF', 0)),
+        idempotencyKey: 'corr-1',
+    )))->toThrow(LogicException::class);
+
+    Http::assertNothingSent();
+});
+
+it('és a képességlista sem ígéri, amit nem tud', function () {
+    expect(app(Invoicer::class)->capabilities()->supports('correction'))->toBeFalse();
 });

@@ -13,11 +13,16 @@ declare(strict_types=1);
 function invoicing_sources(): array
 {
     $files = [];
-    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(base_path('app')));
+    // Nem csak az `app/`. Egy `create sequence fiscal_numbers` vagy egy
+    // sorszámot előállító trigger a migrációk közt születne meg a
+    // legkényelmesebben — pont ott, ahol egy app-only keresés nem látja.
+    foreach (['app', 'database', 'routes'] as $directory) {
+        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(base_path($directory)));
 
-    foreach ($iterator as $file) {
-        if ($file->isFile() && $file->getExtension() === 'php') {
-            $files[$file->getPathname()] = (string) file_get_contents($file->getPathname());
+        foreach ($iterator as $file) {
+            if ($file->isFile() && $file->getExtension() === 'php') {
+                $files[$file->getPathname()] = (string) file_get_contents($file->getPathname());
+            }
         }
     }
 
@@ -44,7 +49,13 @@ it('a fiskális sorszámot egyetlen hely írja, és a szolgáltató válaszábó
     $writers = [];
 
     foreach (invoicing_sources() as $path => $source) {
-        if (str_contains($source, "'number' =>")) {
+        if (! str_contains($path, '/Modules/Invoicing/')) {
+            // Más modul sorszámozott tételsora nem ennek a tesztnek a dolga;
+            // a fiskális szám az Invoicingban él.
+            continue;
+        }
+
+        if (preg_match("/'number'\s*=>/", $source) === 1) {
             $writers[] = str_replace(base_path().'/', '', $path);
         }
     }
@@ -67,7 +78,16 @@ it('az Invoicing modul nem tart sorszámlálót', function () {
 
         // Egy MAX(number)+1 minta pontosan az a „csak amíg nincs
         // szolgáltató" megoldás, amit a tiltás tilt.
-        if (preg_match('/max\(\s*[\'"]number|increment\(\s*[\'"]number/i', $source) === 1) {
+        // Tágabban, mint a kézenfekvő alak: a `DB::raw('max(number)')`, a
+        // `selectRaw` és a `orderByDesc('number')->first()` + 1 mind ugyanaz a
+        // számláló, más ruhában.
+        $counterShapes = '/max\s*\(\s*[\'"]?number'
+            .'|increment\(\s*[\'"]number'
+            .'|orderByDesc\(\s*[\'"]number'
+            .'|orderBy\(\s*[\'"]number[\'"]\s*,\s*[\'"]desc'
+            .'|selectRaw\([^)]*number/i';
+
+        if (preg_match($counterShapes, $source) === 1) {
             $offenders[] = str_replace(base_path().'/', '', $path);
         }
     }

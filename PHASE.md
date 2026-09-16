@@ -94,6 +94,36 @@ Négy blokkoló, és mind a négy olyan, amit a zöld tesztkészlet nem mutatott
   kód volt. A retry tesztje kézzel hívta azt, amit élesben senki. Most a
   kimaradás a sorra száll vissza, és a tesztek a **jobot** hajtják
 
+A **második review-kör** három új blokkolót talált, és mind a három a
+javításokból keletkezett — ez a kör tanulsága:
+
+- **a bérlet és a néma visszatérés együtt örökre elakasztott egy bizonylatot.**
+  Az igénylés a kérés összeállítása ELŐTT futott, tehát egy név nélküli vevő
+  vagy egy ismeretlen deviza a bérletet bent hagyta; a vesztes igénylő pedig
+  normálisan tért vissza, amit a queue sikernek könyvel. Nulla kísérletsor,
+  üres hibakód, egyetlen logsor nélkül — pontosan az a csendes kudarc, amit
+  B4 megszüntetett, egy másik ajtón visszahozva. A kérés most az igénylés előtt
+  épül, a bérlet minden váratlan hibán felszabadul, és az elvesztett igénylés
+  **dob**, nem hallgat
+- **a `ShouldBeUnique` lejárat nélküli zárat vett.** Egy kilőtt worker után
+  minden további dispatch csendben eldobódott volna ugyanarra a bizonylatra
+- **a visszakérdezés fail-open volt.** Minden elutasítást úgy olvasott, hogy
+  nincs ilyen bizonylat — beleértve a jogosultsági hibát és a rate limitet —,
+  tehát a következő lépés egy MÁSODIK valódi számla lett volna. Most csak a
+  megnevezett hibakódok jelentik azt, hogy nincs ilyen; minden más azt, hogy
+  nem tudjuk. A csere tudatosan aszimmetrikus: a megállt kiállítás emberre vár
+  és visszafordítható, a dupla fiskális számla sztornó és adóesemény
+
+Két művelet inkább megtagadja magát, mint hogy hiányosat küldjön: a helyesbítő
+(nem tudja kifejezni, mire helyesbít) és a nyugta (nincs hová tennie az
+összeget). A képességlista sem ígéri őket. A tartalmilag teljes számlatörzs
+külön packet (#51).
+
+És egy régi hiba, amit ez a kör hozott felszínre: a Számlázz.hu adapter
+`capabilities()`-e `nav_report`-ot sorolt fel a `nav_reporting` helyett, vagyis
+**minden hívása kivételt dobott** — csak sosem hívta senki. Most szerződéses
+teszt őrzi, hogy minden adapter képességlistája felépíthető.
+
 Emellett tíz mutáció élte túl a tesztkészletet — köztük a NAV-státusz
 beégethetősége, a kulcsszármaztatás, a válasz törzsének kiszivárgása a
 hibaüzenetbe és az XXE-védelem teljes teszteletlensége. Mind kapott tesztet.

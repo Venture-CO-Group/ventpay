@@ -314,24 +314,29 @@ it('a KIMARADÁS kísérlete nem „elutasítva" — a kettő mást jelent', fun
     expect(DB::table('fiscal_document_attempts')->value('outcome'))->toBe('unknown');
 });
 
-it('a DIGEST a kérés tartalmáról szól — nem egy konstans', function () {
-    // Vitában a kérdés az, hogy ugyanazt kérdeztük-e újra. Egy digest, ami
-    // minden kérésre ugyanaz, erre nem válasz.
+it('a DIGEST a kérés TARTALMÁRÓL szól — nem a bizonylat azonosítójáról', function () {
+    // Két KÜLÖNBÖZŐ bizonylattal mérve ez tautológia: a hivatkozás és a kulcs
+    // is a bizonylat azonosítójából jön, tehát a két digest akkor is eltér, ha
+    // a vevő neve és az összeg egyáltalán nincs benne. Ugyanaz a bizonylat
+    // kell, két kísérlet között megváltozott tartalommal.
     invoicer_that(fn () => throw InvoicerUnavailable::because('teszt'));
 
-    foreach (['Első Kft.', 'Második Kft.'] as $name) {
-        $documentId = $this->createBillingDocument($this->tenant->id);
-        DB::table('customers')
-            ->where('id', DB::table('billing_documents')->where('id', $documentId)->value('customer_id'))
-            ->update(['name' => $name]);
+    $documentId = $this->createBillingDocument($this->tenant->id);
+    $customerId = DB::table('billing_documents')->where('id', $documentId)->value('customer_id');
 
-        try {
-            $this->issuance->issueFor($documentId);
-        } catch (InvoicerUnavailable) {
-        }
+    try {
+        $this->issuance->issueFor($documentId);
+    } catch (InvoicerUnavailable) {
     }
 
-    $digests = DB::table('fiscal_document_attempts')->pluck('payload_digest')->all();
+    DB::table('customers')->where('id', $customerId)->update(['name' => 'Másik Név Kft.']);
+
+    try {
+        $this->issuance->issueFor($documentId);
+    } catch (InvoicerUnavailable) {
+    }
+
+    $digests = DB::table('fiscal_document_attempts')->orderBy('attempt')->pluck('payload_digest')->all();
 
     expect($digests)->toHaveCount(2)
         ->and($digests[0])->not->toBe($digests[1]);

@@ -23,6 +23,7 @@ use Illuminate\Http\Client\Factory as Http;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
+use LogicException;
 use SimpleXMLElement;
 use Throwable;
 
@@ -63,7 +64,10 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
 
     public function capabilities(): InvoicerCapabilities
     {
-        return new InvoicerCapabilities(['storno', 'correction', 'proforma', 'receipt', 'pdf_download', 'nav_report']);
+        // What it can actually do today. Advertising a capability that
+        // refuses when called makes the list a promise broken at the worst
+        // moment — on a refund.
+        return new InvoicerCapabilities(['storno', 'proforma', 'pdf_download', 'nav_reporting']);
     }
 
     public function issue(IssueInvoiceRequest $request): FiscalDocumentResult
@@ -78,7 +82,16 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
 
     public function correct(CorrectionRequest $request): FiscalDocumentResult
     {
-        return $this->send(FiscalDocumentKind::Correction, $this->referenceBody('xmlszamla', $request->number));
+        // Refused rather than sent incomplete. A correction has to say what it
+        // corrects to, and this body cannot express it: the corrected total
+        // and the reason are both dropped, so what would arrive at the
+        // provider is a document claiming a change it does not describe.
+        // HUMAN-QUEUE #51 — meaning work that is not written, not a
+        // documentation check that is not done.
+        throw new LogicException(
+            'This adapter cannot yet build a correction carrying the corrected total and the reason; '
+            .'see HUMAN-QUEUE #51. An incomplete correction is a false document, so this refuses instead.'
+        );
     }
 
     public function proforma(ProformaRequest $request): FiscalDocumentResult
@@ -99,9 +112,11 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
 
     public function receipt(ReceiptRequest $request): FiscalDocumentResult
     {
-        return $this->send(
-            FiscalDocumentKind::Receipt,
-            $this->referenceBody('xmlnyugtacreate', $request->documentReference),
+        // Same refusal, same reason: the request carries a total and this body
+        // has nowhere to put it. A receipt for an unstated amount is not a
+        // receipt. HUMAN-QUEUE #51.
+        throw new LogicException(
+            'This adapter cannot yet build a receipt carrying an amount; see HUMAN-QUEUE #51.'
         );
     }
 
@@ -112,17 +127,28 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
                 FiscalDocumentKind::Invoice,
                 $this->referenceBody('xmlszamlaxml', $documentReference, 'rendelesSzam'),
             );
-        } catch (InvoicerRejected) {
-            // The provider understood the question and has no such document.
-            // Deliberately not distinguished by error code: "no invoice for
-            // this order number" is the only refusal a lookup can earn, and
-            // treating an unrecognised code as "it might exist" would stop
-            // issuing altogether on a provider-side change.
+        } catch (InvoicerRejected $e) {
+            $notFound = array_map(
+                'strval',
+                (array) Config::get('ventpay.invoicing.szamlazz.not_found_codes', [])
+            );
+
+            if (in_array($e->errorCode, $notFound, true)) {
+                return null;
+            }
+
+            // Every other refusal is an unclear answer, not a "no". An agent
+            // key that may issue but not query, a rate limit, a code the
+            // provider changed: read as "no such document", each of them turns
+            // the next step into a SECOND real invoice.
             //
-            // An outage propagates instead — being unable to ask is not the
-            // same as an answer, and issuing after it would be the guess this
-            // method exists to avoid.
-            return null;
+            // The trade is deliberately asymmetric. Issuing that stops needs a
+            // person and is reversible; a duplicate fiscal document means a
+            // storno and a tax event. So an answer this adapter does not
+            // understand is treated as no answer at all.
+            throw InvoicerUnavailable::because(
+                'the lookup was refused with a code that does not mean "no such document" ('.$e->errorCode.')'
+            );
         }
     }
 

@@ -13,6 +13,7 @@ use App\Modules\Invoicing\Domain\InvoicerRejected;
 use App\Modules\Invoicing\Domain\InvoicerUnavailable;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
+use App\Modules\Invoicing\Domain\IssuanceInFlight;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -90,6 +91,13 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         $id = (string) $document->id;
         $attempt = (int) $document->attempts + 1;
 
+        // Built BEFORE the claim, because building it can refuse — a customer
+        // with no name is the standing example — and a refusal thrown while
+        // holding the lease would leave the document claimed by an attempt
+        // that never happened. Nothing here talks to the provider.
+        $request = $this->request($billingDocumentId, (string) $document->idempotency_key);
+        $digest = $this->digest($request);
+
         if (! $this->claim($id, (int) $document->attempts, $attempt)) {
             // Somebody else took this attempt. Two callers reaching here at
             // once is the ordinary case — a duplicated event, a hand-started
@@ -97,11 +105,14 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // real invoices for one supply. The unique index behind this only
             // fires AFTER the second call, which makes it a report, not a
             // guard.
-            return $id;
+            //
+            // Raised rather than returned: a silent return reads as success to
+            // the queue, and the work would be marked done while the other
+            // attempt may have died holding its lease. Raised, this is one
+            // more retry, and by then either the document is issued or the
+            // lease has expired.
+            throw IssuanceInFlight::forDocument($id);
         }
-
-        $request = $this->request($billingDocumentId, (string) $document->idempotency_key);
-        $digest = $this->digest($request);
 
         try {
             // On a retry, ask before asking again. The previous attempt ended
@@ -159,6 +170,15 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             ]);
 
             return $id;
+        } catch (Throwable $e) {
+            // Neither an outage nor a refusal: a bug, a misconfiguration, a
+            // currency the registry does not know. The document has to come
+            // out of this reachable — a lease left behind on a `pending` row
+            // is a document nobody can pick up again, and that is the silent
+            // stall the retry exists to prevent.
+            $this->release($id);
+
+            throw $e;
         }
 
         $this->recordIssued($id, $attempt, $digest, $result);
@@ -205,6 +225,21 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                 'claimed_at' => $now,
                 'updated_at' => $now,
             ]) === 1;
+    }
+
+    /**
+     * Give the attempt back without counting it as finished.
+     *
+     * The counter stays where it is: the request was never sent, so this is
+     * not an attempt at the provider — and moving it would spend one of the
+     * document's chances on a bug of ours.
+     */
+    private function release(string $id): void
+    {
+        $this->documents()
+            ->where('id', $id)
+            ->whereNotNull('claimed_at')
+            ->update(['claimed_at' => null, 'updated_at' => Date::now()]);
     }
 
     private function open(string $billingDocumentId): object
@@ -283,20 +318,41 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         $this->database->connection()->transaction(function () use ($id, $attempt, $digest, $result, $now): void {
             $this->recordAttempt($id, $attempt, $digest, 'issued', null, null);
 
-            $this->documents()->where('id', $id)->update([
-                'state' => 'issued',
-                'external_id' => $result->externalId,
-                'number' => $result->number,
-                'nav_status' => $result->navStatus,
-                // Carried through rather than assumed. A row that says issued
-                // without saying whose issuance it was is a row the next
-                // reader takes for a real invoice.
-                'is_fiscal' => $result->isFiscal,
-                'issued_at' => $now,
-                'attempts' => $attempt,
-                'last_error_code' => null,
-                'updated_at' => $now,
-            ]);
+            $recorded = $this->documents()
+                ->where('id', $id)
+                // Still the row we claimed. If something else issued this
+                // document while we were at the provider, then two real
+                // numbers exist for one supply — and overwriting the first
+                // with the second would hide exactly the fact somebody has to
+                // act on. The attempt row above keeps the second number.
+                ->where('state', 'pending')
+                ->update([
+                    'state' => 'issued',
+                    'external_id' => $result->externalId,
+                    'number' => $result->number,
+                    'nav_status' => $result->navStatus,
+                    // Carried through rather than assumed. A row that says issued
+                    // without saying whose issuance it was is a row the next
+                    // reader takes for a real invoice.
+                    'is_fiscal' => $result->isFiscal,
+                    'issued_at' => $now,
+                    'attempts' => $attempt,
+                    'last_error_code' => null,
+                    'updated_at' => $now,
+                ]);
+
+            if ($recorded === 0) {
+                Log::error(
+                    'A fiscal document came back for a row that was already issued; two numbers exist for one supply.',
+                    [
+                        'fiscal_document_id' => $id,
+                        'number_received' => $result->number,
+                        'attempt' => $attempt,
+                    ]
+                );
+
+                return;
+            }
 
             $this->audit->record(
                 action: 'fiscal_document.issued',

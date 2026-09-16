@@ -9,6 +9,7 @@ use App\Modules\Invoicing\Domain\InvoicerUnavailable;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
+use App\Modules\Invoicing\Domain\IssuanceInFlight;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
@@ -154,8 +155,13 @@ it('két EGYIDEJŰ belépés ugyanarra a bizonylatra EGY számlát kér', functi
         function () use (&$reentered, $documentId) {
             if (! $reentered) {
                 $reentered = true;
-                // Amíg az első hívás a szolgáltatónál jár, belép a második.
-                app(FiscalIssuance::class)->issueFor($documentId);
+
+                // Amíg az első hívás a szolgáltatónál jár, belép a második —
+                // és megáll, ahelyett hogy egy második számlát kérne.
+                try {
+                    app(FiscalIssuance::class)->issueFor($documentId);
+                } catch (IssuanceInFlight) {
+                }
             }
 
             return reissue_result('2026-A-'.random_int(1000, 9999));
@@ -224,4 +230,145 @@ it('ugyanarra a bizonylatra egyszerre egy job áll sorban', function () {
         ->and($job->uniqueId())->toContain('bd-1')
         // A bérlő is benne: két bérlő azonos azonosítójú bizonylata két munka.
         ->and($job->uniqueId())->toContain('t-1');
+});
+
+it('a bérlet nem ragadhat be egy váratlan hibán', function () {
+    // A javítás visszahozhatja azt, amit megszüntetett: ha a bérlet bent marad
+    // egy nem várt kivétel után, a következő kör nem tudja megszerezni, és a
+    // bizonylat ÖRÖKRE pending lesz — nulla kísérletsorral, üres hibakóddal,
+    // egyetlen logsor nélkül. Ez a legrosszabb elérhető kudarc.
+    $failing = true;
+
+    reissue_invoicer(new ScriptedInvoicer(
+        function () use (&$failing) {
+            if ($failing) {
+                throw new InvalidArgumentException('a deviza kitevője nem egyezik');
+            }
+
+            return reissue_result('2026-A-200');
+        },
+        fn () => new PdfResult('%PDF-1.4'),
+        fn (): ?FiscalDocumentResult => null,
+    ));
+
+    $documentId = $this->createBillingDocument($this->tenant->id);
+
+    try {
+        app(FiscalIssuance::class)->issueFor($documentId);
+    } catch (InvalidArgumentException) {
+        // A hiba a hívóra száll — a bérletnek viszont fel kell szabadulnia.
+    }
+
+    expect(DB::table('fiscal_documents')->where('billing_document_id', $documentId)->value('claimed_at'))
+        ->toBeNull();
+
+    // És a következő kör tényleg tud dolgozni.
+    $failing = false;
+    app(FiscalIssuance::class)->issueFor($documentId);
+
+    expect(DB::table('fiscal_documents')->where('billing_document_id', $documentId)->value('state'))
+        ->toBe('issued');
+});
+
+it('az elvesztett igénylés NEM csendes siker', function () {
+    // Ha a vesztes belépő normálisan tér vissza, a queue elvégzettnek könyveli
+    // a munkát. A bizonylat ilyenkor senki dolga: az egyik hívó feladta, a
+    // másik meghalt.
+    $documentId = $this->createBillingDocument($this->tenant->id);
+    $inner = null;
+
+    reissue_invoicer(new ScriptedInvoicer(
+        function () use (&$inner, $documentId) {
+            if ($inner === null) {
+                $inner = false;
+                try {
+                    app(FiscalIssuance::class)->issueFor($documentId);
+                    $inner = 'visszatért';
+                } catch (IssuanceInFlight) {
+                    $inner = 'dobott';
+                }
+            }
+
+            return reissue_result('2026-A-201');
+        },
+        fn () => new PdfResult('%PDF-1.4'),
+        fn (): ?FiscalDocumentResult => null,
+    ));
+
+    app(FiscalIssuance::class)->issueFor($documentId);
+
+    expect($inner)->toBe('dobott');
+});
+
+it('a bérlet rövidebb, mint az újrapróbálás alapideje', function () {
+    // Két független env-változó, semmi nem köti őket. Ha a bérlet hosszabb, az
+    // első újrapróbálás rendszerszerűen a bérleten belülre esik, és minden
+    // kimaradás egy körrel többe kerül.
+    $lease = (int) config('ventpay.invoicing.claim_lease_seconds');
+    $base = (int) config('ventpay.invoicing.retry_base_seconds');
+
+    // Egy kísérlet legfeljebb ennyi ideig tarthat: az adapter időkorlátja plus
+    // a kapcsolódásé. A bérletnek ezt túl kell élnie, különben két hívó
+    // dolgozhat egyszerre.
+    expect($lease)->toBeGreaterThan(40)
+        ->and($lease)->toBeLessThanOrEqual($base);
+});
+
+it('a MÁR KIÁLLÍTOTT soron nem szerez bérletet senki', function () {
+    // A sor olvasása és az igénylés között a másik hívó kiállíthatta a
+    // számlát. Az igénylésnek ezt észre kell vennie, különben a második hívó
+    // egy már kiállított bizonylatra kér másodikat.
+    $documentId = $this->createBillingDocument($this->tenant->id);
+    $issuedInside = false;
+
+    reissue_invoicer(new ScriptedInvoicer(
+        function () use (&$issuedInside, $documentId) {
+            if (! $issuedInside) {
+                $issuedInside = true;
+
+                // A „másik hívó" végigviszi a kiállítást, mielőtt ez a hívás
+                // befejeződne.
+                DB::table('fiscal_documents')
+                    ->where('billing_document_id', $documentId)
+                    ->update([
+                        'state' => 'issued',
+                        'external_id' => 'MÁSIK-1',
+                        'number' => 'MÁSIK-1',
+                        'is_fiscal' => true,
+                        'issued_at' => now(),
+                        'claimed_at' => null,
+                    ]);
+            }
+
+            return reissue_result('2026-A-202');
+        },
+        fn () => new PdfResult('%PDF-1.4'),
+        fn (): ?FiscalDocumentResult => null,
+    ));
+
+    $invoicer = app(Invoicer::class);
+
+    try {
+        app(FiscalIssuance::class)->issueFor($documentId);
+    } catch (IssuanceInFlight) {
+    }
+
+    // A második hívás egy kiállított sort talál: nem kér semmit.
+    try {
+        app(FiscalIssuance::class)->issueFor($documentId);
+    } catch (IssuanceInFlight) {
+    }
+
+    expect($invoicer->issueCalls)->toBe(1)
+        ->and(DB::table('fiscal_documents')->where('billing_document_id', $documentId)->value('number'))
+        ->toBe('MÁSIK-1');
+});
+
+it('a sorban álló munka zárja LEJÁR — egy kilőtt worker nem zárja ki a bizonylatot örökre', function () {
+    // ShouldBeUnique lejárat nélkül: a Laravel nulla élettartamú zárat vesz,
+    // amit csak a job vége old fel. Egy SIGKILL után minden további dispatch
+    // csendben eldobódik ugyanarra a bizonylatra.
+    $job = new IssueFiscalDocument('t-1', 'bd-1');
+
+    expect($job->uniqueFor)->toBeGreaterThan(0);
 });

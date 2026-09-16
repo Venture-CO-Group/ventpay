@@ -44,6 +44,18 @@ final class IssueFiscalDocument implements ShouldBeUnique, ShouldQueue
 
     public int $tries;
 
+    /**
+     * How long the "one job per document" lock lives.
+     *
+     * Without it Laravel takes a lock with no expiry, which only the job's own
+     * completion or failure releases — so a worker killed by the supervisor
+     * leaves the document locked, and every later dispatch for it is dropped
+     * in silence. The same window the database lease uses, for the same
+     * reason: one attempt in flight, and an attempt that stops being in flight
+     * has to stop holding things.
+     */
+    public int $uniqueFor;
+
     public function __construct(
         public readonly string $tenantId,
         public readonly string $billingDocumentId,
@@ -54,6 +66,7 @@ final class IssueFiscalDocument implements ShouldBeUnique, ShouldQueue
         // different limits would mean the row says abandoned while the queue
         // is still trying, or the other way round.
         $this->tries = (int) Config::get('ventpay.invoicing.max_attempts', 8);
+        $this->uniqueFor = (int) Config::get('ventpay.invoicing.claim_lease_seconds', 50);
     }
 
     /**
