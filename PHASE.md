@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
-**Aktuális fázis:** M0, M1, M2 **kész** (`m2` tag) → M3 fut (Track C)
-**Aktuális packet:** M3.3 — Számlázz.hu invoicer (`feat/m3-invoicing`)
+**Aktuális fázis:** M0, M1, M2, M3 **kész** (`m3` tag) → M4 indul
+**Aktuális packet:** M4.1 — Ledger-leképzés és aranyminta-fixture (`feat/m4-ledger`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -13,8 +13,8 @@
 | M0 — Alap | ✅ kész | `m0` |
 | M1 — Katalógus + előfizetés (Track A) | ✅ kész | `m1` |
 | M2 — Stripe (Track B) | ✅ kész | `m2` |
-| M3 — Adó + FX + Számlázz.hu (Track C) | 🟡 folyamatban | — |
-| M4 — Ledger, dunning, entitlement, token | ⬜ | — |
+| M3 — Adó + FX + Számlázz.hu (Track C) | ✅ kész | `m3` |
+| M4 — Ledger, dunning, entitlement, token | 🟡 folyamatban | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
 
