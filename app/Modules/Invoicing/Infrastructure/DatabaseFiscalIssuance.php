@@ -1,0 +1,532 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Invoicing\Infrastructure;
+
+use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
+use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
+use App\Modules\Invoicing\Domain\Contracts\Invoicer;
+use App\Modules\Invoicing\Domain\InvoicerRejected;
+use App\Modules\Invoicing\Domain\InvoicerUnavailable;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
+use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
+use App\Modules\Invoicing\Domain\IssuanceInFlight;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+use RuntimeException;
+use Throwable;
+
+/**
+ * Asking the provider, and writing down both the question and the answer
+ * (specifikáció 13.2).
+ *
+ * The shape follows from the rule that fiscal issuance must never block
+ * payment. Nothing here touches the billing document: a refusal leaves a failed
+ * fiscal row and an invoice that is still perfectly payable, and an outage
+ * leaves a pending one that the retry picks up. The two lifecycles meet only
+ * through the foreign key.
+ *
+ * Three outcomes, three different next moves, and keeping them apart is most of
+ * this class:
+ *
+ * Issued — the number and the external id are written, and they cannot be
+ * absent: the schema refuses an `issued` row without them, because such a row
+ * would assert an invoice exists when none does.
+ *
+ * Unavailable — the document stays `pending` with the SAME idempotency key, so
+ * the retry asks the same question. The provider may well have issued it while
+ * the connection died; the key is what stops that becoming a second invoice.
+ *
+ * Rejected — `failed`, and never retried. The provider understood and refused;
+ * the same request gets the same answer, and a loop around it is a document
+ * that stays unissued while nobody is told. It needs a person, and the error
+ * code is what they start from.
+ */
+final readonly class DatabaseFiscalIssuance implements FiscalIssuance
+{
+    public function __construct(
+        private DatabaseManager $database,
+        private Invoicer $invoicer,
+        private DocumentArchive $archive,
+        private BillingDocuments $documentsRead,
+        private Customers $customers,
+        private TenantContext $tenants,
+        private AuditLog $audit,
+        private CurrentActor $actors,
+    ) {}
+
+    public function issueFor(string $billingDocumentId): string
+    {
+        $existing = $this->documents()
+            ->where('billing_document_id', $billingDocumentId)
+            ->where('kind', 'invoice')
+            ->first();
+
+        if ($existing !== null && (string) $existing->state !== 'pending') {
+            // Issued, failed or abandoned: all three are answers, and none of
+            // them is a reason to ask again. A failed one needs a person, not
+            // another identical request.
+            if ((string) $existing->state === 'issued' && $existing->pdf_reference === null) {
+                // Except the file. An issued document whose PDF never arrived
+                // is the one case worth another try, and it costs a download
+                // rather than a second invoice.
+                $this->archivePdf((string) $existing->id, (string) $existing->external_id);
+            }
+
+            return (string) $existing->id;
+        }
+
+        $document = $existing ?? $this->open($billingDocumentId);
+        $id = (string) $document->id;
+        $attempt = (int) $document->attempts + 1;
+
+        // Built BEFORE the claim, because building it can refuse — a customer
+        // with no name is the standing example — and a refusal thrown while
+        // holding the lease would leave the document claimed by an attempt
+        // that never happened. Nothing here talks to the provider.
+        $request = $this->request($billingDocumentId, (string) $document->idempotency_key);
+        $digest = $this->digest($request);
+
+        if (! $this->claim($id, (int) $document->attempts, $attempt)) {
+            // Somebody else took this attempt. Two callers reaching here at
+            // once is the ordinary case — a duplicated event, a hand-started
+            // job racing a queued one — and both asking the provider is two
+            // real invoices for one supply. The unique index behind this only
+            // fires AFTER the second call, which makes it a report, not a
+            // guard.
+            //
+            // Raised rather than returned: a silent return reads as success to
+            // the queue, and the work would be marked done while the other
+            // attempt may have died holding its lease. Raised, this is one
+            // more retry, and by then either the document is issued or the
+            // lease has expired.
+            throw IssuanceInFlight::forDocument($id);
+        }
+
+        try {
+            // On a retry, ask before asking again. The previous attempt ended
+            // without an answer, and "no answer" covers both "it never
+            // arrived" and "the invoice exists" — see Invoicer::findByReference.
+            $result = $attempt > 1
+                ? $this->invoicer->findByReference($billingDocumentId) ?? $this->invoicer->issue($request)
+                : $this->invoicer->issue($request);
+        } catch (InvoicerUnavailable $e) {
+            $this->recordAttempt($id, $attempt, $digest, 'unknown', null, $e->getMessage());
+
+            $exhausted = $attempt >= (int) Config::get('ventpay.invoicing.max_attempts', 8);
+
+            $this->documents()->where('id', $id)->update([
+                // Pending while there are attempts left — the same key goes out
+                // next time, which is what makes asking again safe. Past the
+                // threshold it is abandoned rather than left pending for ever:
+                // a week-old pending row looks exactly like a minute-old one,
+                // and a supply with no document that nobody is told about is
+                // the worst of the available failures.
+                'state' => $exhausted ? 'abandoned' : 'pending',
+                'attempts' => $attempt,
+                // Released, so the next retry does not have to wait out the
+                // lease: this attempt is over, and the queue's own backoff is
+                // what spaces the next one.
+                'claimed_at' => null,
+                'updated_at' => Date::now(),
+            ]);
+
+            if ($exhausted) {
+                Log::error('A fiscal document was abandoned after repeated failures.', [
+                    'fiscal_document_id' => $id,
+                    'billing_document_id' => $billingDocumentId,
+                    'attempts' => $attempt,
+                ]);
+
+                // Given up on, so nothing is left to retry: the caller —
+                // the queue — has to succeed, or an abandoned document turns
+                // into a failed job as well.
+                return $id;
+            }
+
+            // Back to the queue. Swallowing this was the whole bug: the job
+            // returned successfully, the queue considered the work done, and
+            // the row sat pending for ever while `tries`, `backoff()` and the
+            // whole RetrySchedule were code nobody ran.
+            throw $e;
+        } catch (InvoicerRejected $e) {
+            $this->recordAttempt($id, $attempt, $digest, 'failed', $e->errorCode, $e->getMessage());
+            $this->documents()->where('id', $id)->update([
+                'state' => 'failed',
+                'last_error_code' => $e->errorCode,
+                'attempts' => $attempt,
+                'updated_at' => Date::now(),
+            ]);
+
+            return $id;
+        } catch (Throwable $e) {
+            // Neither an outage nor a refusal: a bug, a misconfiguration, a
+            // currency the registry does not know. The document has to come
+            // out of this reachable — a lease left behind on a `pending` row
+            // is a document nobody can pick up again, and that is the silent
+            // stall the retry exists to prevent.
+            $this->release($id);
+
+            throw $e;
+        }
+
+        $this->recordIssued($id, $attempt, $digest, $result);
+
+        // After the document is recorded, and unable to unmake it. See
+        // archivePdf(): by this point the invoice exists at the provider and
+        // has a serial number, and nothing about a file download may put that
+        // in doubt.
+        $this->archivePdf($id, $result->externalId);
+
+        return $id;
+    }
+
+    /**
+     * Take this attempt, or find that somebody else has.
+     *
+     * A conditional UPDATE, in the shape the outbox relay uses: the attempt
+     * counter is both the claim and the record of it. Postgres serialises the
+     * two writers on the row, so exactly one of them sees a changed row and
+     * exactly one of them calls the provider.
+     *
+     * The counter moves BEFORE the call rather than after, which is also the
+     * truer reading of it: it says how many times this document has been asked
+     * for, and a request that was sent and never answered was still asked.
+     */
+    private function claim(string $id, int $from, int $to): bool
+    {
+        $now = Date::now();
+        $lease = $now->copy()->subSeconds((int) Config::get('ventpay.invoicing.claim_lease_seconds', 120));
+
+        return $this->documents()
+            ->where('id', $id)
+            ->where('state', 'pending')
+            ->where('attempts', $from)
+            // The lease. Without it the counter alone only ORDERS two callers
+            // — the second one reads the incremented value and takes the next
+            // attempt while the first is still waiting on the provider, which
+            // is two requests in flight for one supply.
+            ->where(fn (Builder $query) => $query
+                ->whereNull('claimed_at')
+                ->orWhere('claimed_at', '<=', $lease))
+            ->update([
+                'attempts' => $to,
+                'claimed_at' => $now,
+                'updated_at' => $now,
+            ]) === 1;
+    }
+
+    /**
+     * Give the attempt back without counting it as finished.
+     *
+     * The counter stays where it is: the request was never sent, so this is
+     * not an attempt at the provider — and moving it would spend one of the
+     * document's chances on a bug of ours.
+     */
+    private function release(string $id): void
+    {
+        $this->documents()
+            ->where('id', $id)
+            ->whereNotNull('claimed_at')
+            ->update(['claimed_at' => null, 'updated_at' => Date::now()]);
+    }
+
+    private function open(string $billingDocumentId): object
+    {
+        $account = $this->database->connection()
+            ->table('invoicer_accounts')
+            ->where('active', true)
+            ->first();
+
+        if ($account === null) {
+            // Not a silent skip. Without an account there is no provider and no
+            // serial number range, and a supply that quietly goes uninvoiced is
+            // worse than one that stops and says so.
+            throw new RuntimeException(
+                'No active invoicer account is configured for this tenant; nothing can be issued.'
+            );
+        }
+
+        $id = (string) Str::uuid();
+        $now = Date::now();
+
+        $this->documents()->insert([
+            'id' => $id,
+            'tenant_id' => $this->tenants->id(),
+            'billing_document_id' => $billingDocumentId,
+            'invoicer_account_id' => (string) $account->id,
+            'kind' => 'invoice',
+            'state' => 'pending',
+            // Derived from the document, never random: a repeated job has to
+            // send the same key, or the provider issues a second real invoice.
+            'idempotency_key' => 'fiscal:invoice:'.$billingDocumentId,
+            'attempts' => 0,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        return (object) $this->documents()->where('id', $id)->first();
+    }
+
+    private function request(string $billingDocumentId, string $idempotencyKey): IssueInvoiceRequest
+    {
+        // Through the other modules' contracts, not their tables. The contract
+        // test caught this reading `billing_documents` and `customers`
+        // directly — which works, and is exactly the boundary crossing the
+        // third rule of CLAUDE.md forbids: the day Billing changes a column,
+        // Invoicing breaks with no import anybody could have grepped for.
+        $document = $this->documentsRead->find($billingDocumentId);
+        $customer = $this->customers->find($document->customerId);
+
+        if (trim($customer->name) === '') {
+            // Refused here rather than sent empty. An invoice with no buyer is
+            // rejected by the provider, and a rejection is never retried — so
+            // the document would sit failed with an error code pointing at
+            // them instead of at us.
+            throw new RuntimeException(
+                "The customer on billing document {$billingDocumentId} has no name; an invoice needs a buyer."
+            );
+        }
+
+        return new IssueInvoiceRequest(
+            documentReference: $billingDocumentId,
+            buyerName: $customer->name,
+            total: $document->total,
+            // The period's end is the supply, not today: a document finalised
+            // in August for a July period was supplied in July, and the
+            // fulfilment date is a tax statement.
+            fulfilmentDate: $document->periodEnd->toDateString(),
+            idempotencyKey: $idempotencyKey,
+        );
+    }
+
+    private function recordIssued(string $id, int $attempt, string $digest, FiscalDocumentResult $result): void
+    {
+        $now = Date::now();
+
+        $this->database->connection()->transaction(function () use ($id, $attempt, $digest, $result, $now): void {
+            $recorded = $this->documents()
+                ->where('id', $id)
+                // Still the row we claimed. If something else issued this
+                // document while we were at the provider, then two real
+                // numbers exist for one supply — and overwriting the first
+                // with the second would hide exactly the fact somebody has to
+                // act on. The attempt row above keeps the second number.
+                ->where('state', 'pending')
+                ->update([
+                    'state' => 'issued',
+                    'external_id' => $result->externalId,
+                    'number' => $result->number,
+                    'nav_status' => $result->navStatus,
+                    // Carried through rather than assumed. A row that says issued
+                    // without saying whose issuance it was is a row the next
+                    // reader takes for a real invoice.
+                    'is_fiscal' => $result->isFiscal,
+                    'issued_at' => $now,
+                    'attempts' => $attempt,
+                    'last_error_code' => null,
+                    'updated_at' => $now,
+                ]);
+
+            if ($recorded === 0) {
+                $this->recordOrphanedNumber($id, $attempt, $digest, $result);
+
+                return;
+            }
+
+            $this->recordAttempt($id, $attempt, $digest, 'issued', null, null);
+
+            $this->audit->record(
+                action: 'fiscal_document.issued',
+                resourceType: 'fiscal_document',
+                resourceId: $id,
+                actor: $this->actors->actor(),
+                changes: [
+                    'number' => $result->number,
+                    'nav_status' => $result->navStatus,
+                    'attempts' => $attempt,
+                ],
+            );
+        });
+    }
+
+    /**
+     * Fetching the PDF and putting it away (specifikáció 13.4).
+     *
+     * Nothing here may fail the issuance. The number exists at the provider
+     * and is reported to the tax authority; a document that fell back to
+     * `pending` because a download timed out would be asked for again, and the
+     * idempotency key is what stops that becoming a second invoice — not
+     * something to lean on when the answer is simply "the file can wait".
+     *
+     * So a failure leaves `pdf_reference` null and says so. The next call
+     * picks it up, and until then the row itself shows which documents are
+     * issued without a file.
+     */
+    private function archivePdf(string $id, string $externalId): void
+    {
+        try {
+            $reference = $this->archive->store($id, $this->invoicer->fetchPdf($externalId));
+        } catch (InvoicerUnavailable|InvoicerRejected|InvalidArgumentException $e) {
+            // The provider could not give us the file, or gave us something
+            // that is not one. Both are ordinary, and both are recoverable.
+            Log::warning('The invoice PDF could not be archived; the document is issued regardless.', [
+                'fiscal_document_id' => $id,
+                'reason' => $e->getMessage(),
+            ]);
+
+            $this->recordArchiveFailure($id, $e);
+
+            return;
+        } catch (Throwable $e) {
+            // Neither the provider nor the content: a misconfiguration, most
+            // likely VENTVAULT_ENABLED with no vault behind it. Louder,
+            // because nobody's next retry fixes it.
+            Log::error('The invoice PDF could not be archived for a reason that is not the provider.', [
+                'fiscal_document_id' => $id,
+                'reason' => $e->getMessage(),
+            ]);
+
+            $this->recordArchiveFailure($id, $e);
+
+            return;
+        }
+
+        $this->documents()->where('id', $id)->update([
+            'pdf_reference' => $reference,
+            // Cleared: the file is here now, and a solved failure left on the
+            // row is a permanent alarm for something that is over.
+            'last_archive_error' => null,
+            'updated_at' => Date::now(),
+        ]);
+    }
+
+    private function recordArchiveFailure(string $id, Throwable $e): void
+    {
+        $this->documents()->where('id', $id)->update([
+            // The class and a short reason. Not the provider's body and not
+            // the buyer's name: this column outlives the log.
+            'last_archive_error' => Str::limit($e::class.': '.$e->getMessage(), 190, ''),
+            'updated_at' => Date::now(),
+        ]);
+    }
+
+    /**
+     * A real number came back for a row that had already moved on.
+     *
+     * Two shapes, and they are different accidents rather than one:
+     *
+     * The row is `issued` — two real numbers exist for one supply, and the
+     * second one has to be stornoed by a person. Overwriting the first with it
+     * would hide the very fact somebody must act on.
+     *
+     * The row is `failed` or `abandoned` — worse, and quieter. Our own request
+     * succeeded: an invoice exists at the provider, numbered and reported,
+     * while the row says there is none. Nobody will ever storno it or send it
+     * to the customer, because nothing in the system knows it exists. That is
+     * the sixth prohibition inverted — not a number we invented, a real one we
+     * lost.
+     *
+     * Either way the number goes into the attempts table and not only into a
+     * log. The migration says that table is what a tax dispute is answered
+     * with; a log line is gone in ninety days.
+     */
+    private function recordOrphanedNumber(string $id, int $attempt, string $digest, FiscalDocumentResult $result): void
+    {
+        $state = (string) $this->documents()->where('id', $id)->value('state');
+
+        $this->recordAttempt(
+            $id,
+            $attempt,
+            $digest,
+            'issued',
+            'duplicate_number',
+            "number={$result->number} external_id={$result->externalId} row_state={$state}",
+        );
+
+        if ($state === 'issued') {
+            Log::error(
+                'A second fiscal number came back for an already-issued document; two numbers exist for one supply.',
+                [
+                    'fiscal_document_id' => $id,
+                    'number_received' => $result->number,
+                    'attempt' => $attempt,
+                ]
+            );
+
+            return;
+        }
+
+        Log::error(
+            'A real fiscal number came back for a closed document; an invoice exists that this system does not know.',
+            [
+                'fiscal_document_id' => $id,
+                'number_received' => $result->number,
+                'row_state' => $state,
+                'attempt' => $attempt,
+            ]
+        );
+    }
+
+    private function recordAttempt(
+        string $id,
+        int $attempt,
+        string $digest,
+        string $outcome,
+        ?string $errorCode,
+        ?string $message,
+    ): void {
+        $now = Date::now();
+
+        $this->database->connection()->table('fiscal_document_attempts')->insert([
+            'id' => (string) Str::uuid(),
+            'tenant_id' => $this->tenants->id(),
+            'fiscal_document_id' => $id,
+            'attempt' => $attempt,
+            'payload_digest' => $digest,
+            'outcome' => $outcome,
+            'error_code' => $errorCode,
+            // Truncated, and it is the adapter's already-redacted message —
+            // never the provider's response body, which quotes the invoice back.
+            'error_message' => $message === null ? null : Str::limit($message, 190, ''),
+            'attempted_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+    }
+
+    /**
+     * What was sent, as a hash.
+     *
+     * The dispute question is whether the same thing was asked again, which a
+     * digest answers — and it does not keep a buyer's name and address for the
+     * eight years the document is kept.
+     */
+    private function digest(IssueInvoiceRequest $request): string
+    {
+        return hash('sha256', implode('|', [
+            $request->documentReference,
+            $request->buyerName,
+            (string) $request->total->amountMinor,
+            $request->total->currency->code,
+            $request->fulfilmentDate,
+            $request->idempotencyKey,
+        ]));
+    }
+
+    private function documents(): Builder
+    {
+        return $this->database->connection()->table('fiscal_documents');
+    }
+}

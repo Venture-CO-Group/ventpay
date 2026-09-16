@@ -69,6 +69,9 @@ return [
             'vies_checks',
             'tax_determinations',
             'tax_evidences',
+            'invoicer_accounts',
+            'fiscal_documents',
+            'fiscal_document_attempts',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -133,6 +136,55 @@ return [
 
     'invoicing' => [
         'driver' => env('INVOICING_DRIVER') ?: 'null',
+
+        // How many times a fiscal issuance may be attempted before it is given
+        // up on. There has to be a number: an issuance that retries for ever is
+        // a supply with no document that nobody is ever told about, and a
+        // pending row that is a week old looks exactly like one that is a
+        // minute old.
+        'max_attempts' => (int) env('INVOICING_MAX_ATTEMPTS', 8),
+        // How long one attempt may be considered in flight. Above the
+        // adapter's own timeout plus its connect timeout, so a slow provider
+        // is not mistaken for a dead worker — and short enough that a killed
+        // worker's document is picked up again within minutes.
+        'claim_lease_seconds' => (int) env('INVOICING_CLAIM_LEASE_SECONDS', 50),
+        'retry_base_seconds' => (int) env('INVOICING_RETRY_BASE_SECONDS', 60),
+        // The ceiling matters more than the base. Doubling without one reaches
+        // days, and the customer is waiting for the invoice now.
+        'retry_ceiling_seconds' => (int) env('INVOICING_RETRY_CEILING_SECONDS', 3600),
+
+        'szamlazz' => [
+            // Where this adapter is allowed to send the agent key. The
+            // endpoint itself is configurable so a move does not need a
+            // deployment; this is the list that makes a typo in it a refusal
+            // rather than a credential leaving for an unknown host.
+            'allowed_hosts' => ['szamlazz.hu'],
+
+            // Which refusal to a lookup means "there is no such document".
+            // Empty on purpose, and it is not a placeholder: this list comes
+            // from the provider's published error codes and has to be filled
+            // in from HUMAN-QUEUE #3 before INVOICING_LIVE. Until then every
+            // refusal reads as "we could not find out", which stops issuing
+            // after an outage rather than risking a second invoice — the safe
+            // side of a trade that is not symmetric.
+            // Trimmed, because "13, 54" from an .env file would otherwise
+            // carry a space into the comparison and the second code would
+            // never match — a protection quietly weaker than the environment
+            // says it is.
+            'not_found_codes' => array_values(array_filter(array_map(
+                'trim',
+                explode(',', (string) env('SZAMLAZZ_NOT_FOUND_CODES', ''))
+            ))),
+
+            // The published Agent API endpoint. In configuration rather than in
+            // the adapter so a move does not need a deployment — and checked
+            // against the live service before INVOICING_LIVE is flipped
+            // (HUMAN-QUEUE #3).
+            'endpoint' => env('SZAMLAZZ_ENDPOINT', 'https://www.szamlazz.hu/szamla/'),
+            // The agent key is a credential and lives only here, read from the
+            // environment. It never reaches a column, a log or an exception.
+            'agent_key' => env('SZAMLAZZ_AGENT_KEY', ''),
+        ],
     ],
 
     'mail' => [

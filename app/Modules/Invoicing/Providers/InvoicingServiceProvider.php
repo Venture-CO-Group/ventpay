@@ -4,15 +4,33 @@ declare(strict_types=1);
 
 namespace App\Modules\Invoicing\Providers;
 
+use App\Modules\Invoicing\Application\IssueFiscalDocument;
+use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
+use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
+use App\Modules\Invoicing\Infrastructure\DatabaseFiscalIssuance;
 use App\Modules\Invoicing\Infrastructure\InvoicerFactory;
+use App\Modules\Invoicing\Infrastructure\PendingVaultArchive;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Providers\ModuleServiceProvider;
+use Illuminate\Support\Facades\Event;
 
 /**
  * Invoicing module — Fiscal documents through an external invoicer, PDF archiving.
  */
 final class InvoicingServiceProvider extends ModuleServiceProvider
 {
+    /**
+     * @return array<class-string, class-string>
+     */
+    public function contractBindings(): array
+    {
+        return [
+            FiscalIssuance::class => DatabaseFiscalIssuance::class,
+            DocumentArchive::class => PendingVaultArchive::class,
+        ];
+    }
+
     public function register(): void
     {
         parent::register();
@@ -21,5 +39,47 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
             Invoicer::class,
             fn ($app): Invoicer => $app->make(InvoicerFactory::class)->make()
         );
+    }
+
+    public function boot(): void
+    {
+        parent::boot();
+
+        $this->issueOnFinalisation();
+    }
+
+    /**
+     * Specifikáció 13.2: finalising a billing document starts fiscal issuance.
+     *
+     * Through the outbox event, not by calling Invoicing from Billing. The
+     * tenth prohibition is the reason — Billing has no business knowing an
+     * invoicer exists, and the day issuance is switched off or moved, nothing
+     * in Billing changes. What crosses the boundary is a fact that already
+     * happened, and this module decides what it means.
+     *
+     * Dispatching a job rather than doing the work: the relay is publishing to
+     * every listener there is, and a third party's timeout must not become the
+     * outbox's.
+     */
+    private function issueOnFinalisation(): void
+    {
+        Event::listen(function (OutboxEvent $event): void {
+            if ($event->name !== 'billing_document.finalized') {
+                return;
+            }
+
+            $documentId = $event->payload['billing_document_id'] ?? null;
+            $tenantId = $event->tenantId;
+
+            if (! is_string($documentId) || ! is_string($tenantId)) {
+                // Not this listener's business to guess. An event without a
+                // document or without a tenant cannot be acted on, and a
+                // fabricated id would be a request to the provider for
+                // something that does not exist.
+                return;
+            }
+
+            IssueFiscalDocument::dispatch($tenantId, $documentId);
+        });
     }
 }

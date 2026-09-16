@@ -1,0 +1,70 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Doubles;
+
+use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Customers\Domain\CustomerRef;
+use Closure;
+
+/**
+ * The real Customers, with something happening in the middle of a read.
+ *
+ * The issuance builds its request between reading the document row and
+ * claiming it, and that gap is where a concurrent caller lives. Hooking a
+ * contract call inside the gap is how a single-threaded test reproduces an
+ * interleaving that otherwise needs two connections — and the guards in
+ * claim() exist exactly for that interleaving, so without this they can only
+ * be reasoned about, never proved.
+ */
+final class CustomersWithHook implements Customers
+{
+    public function __construct(
+        private readonly Customers $inner,
+        private readonly Closure $onFind,
+    ) {}
+
+    public function find(string $customerId): CustomerRef
+    {
+        ($this->onFind)();
+
+        return $this->inner->find($customerId);
+    }
+
+    public function create(string $name, ?string $email = null, ?string $externalRef = null): CustomerRef
+    {
+        return $this->inner->create($name, $email, $externalRef);
+    }
+
+    public function setBillingAddress(
+        string $customerId,
+        string $country,
+        ?string $postalCode = null,
+        ?string $city = null,
+        ?string $line1 = null,
+        ?string $line2 = null,
+    ): string {
+        return $this->inner->setBillingAddress($customerId, $country, $postalCode, $city, $line1, $line2);
+    }
+
+    public function setTaxIdentity(string $customerId, string $kind, string $value, string $country): string
+    {
+        return $this->inner->setTaxIdentity($customerId, $kind, $value, $country);
+    }
+
+    public function setBillingProfile(
+        string $customerId,
+        string $currency,
+        ?string $billingAddressId = null,
+        ?string $taxIdentityId = null,
+        ?string $invoiceEmail = null,
+    ): string {
+        return $this->inner->setBillingProfile($customerId, $currency, $billingAddressId, $taxIdentityId, $invoiceEmail);
+    }
+
+    public function billingCountry(string $customerId): ?string
+    {
+        return $this->inner->billingCountry($customerId);
+    }
+}

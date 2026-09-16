@@ -1,0 +1,409 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Invoicing\Infrastructure;
+
+use App\Modules\Invoicing\Domain\Contracts\Invoicer;
+use App\Modules\Invoicing\Domain\InvoicerRejected;
+use App\Modules\Invoicing\Domain\InvoicerUnavailable;
+use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
+use App\Modules\Invoicing\Domain\Invoicing\InvoicerCapabilities;
+use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
+use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
+use App\Modules\Invoicing\Domain\Invoicing\ProformaRequest;
+use App\Modules\Invoicing\Domain\Invoicing\ReceiptRequest;
+use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
+use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Money\Money;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Factory as Http;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
+use InvalidArgumentException;
+use LogicException;
+use SimpleXMLElement;
+use Throwable;
+
+/**
+ * The Számlázz.hu Agent API (specifikáció 13.3).
+ *
+ * Everything the provider's dictionary contains stops at this class: the XML,
+ * the Hungarian element names, the numeric error codes, the encoding. What
+ * leaves is a FiscalDocumentResult, and no other module knows this provider
+ * exists — the seventh prohibition, applied to an invoicer rather than a
+ * gateway.
+ *
+ * ventPay does not report to the tax authority and never will (the sixth
+ * prohibition): Számlázz.hu does that, and what comes back about it is stored
+ * verbatim in `navStatus` rather than interpreted.
+ *
+ * The one distinction this class exists to make, and the reason it has two
+ * exception types rather than one: a provider that is DOWN and a provider that
+ * REFUSED are different events. The first is retried behind the same
+ * idempotency key; the second never is, because the same request gets the same
+ * answer and a loop around it is a document that stays unissued while nobody
+ * is told. Conflating them either spins forever or gives up on an outage.
+ *
+ * The fixtures under tests are NOT recordings. The element names and the error
+ * codes follow the published Agent API description and have to be checked
+ * against the live service before INVOICING_LIVE is flipped — HUMAN-QUEUE #3.
+ */
+final readonly class SzamlazzHuInvoicer implements Invoicer
+{
+    private const TIMEOUT_SECONDS = 30;
+
+    private const CONNECT_TIMEOUT_SECONDS = 10;
+
+    /** An invoice with its PDF is a few hundred kilobytes. */
+    private const MAX_BODY_BYTES = 8_388_608;
+
+    public function __construct(private Http $http, private Currencies $currencies) {}
+
+    public function capabilities(): InvoicerCapabilities
+    {
+        // What it can actually do today. Advertising a capability that
+        // refuses when called makes the list a promise broken at the worst
+        // moment — on a refund.
+        return new InvoicerCapabilities(['storno', 'proforma', 'pdf_download', 'nav_reporting']);
+    }
+
+    public function issue(IssueInvoiceRequest $request): FiscalDocumentResult
+    {
+        return $this->send(FiscalDocumentKind::Invoice, $this->invoiceBody($request));
+    }
+
+    public function storno(StornoRequest $request): FiscalDocumentResult
+    {
+        return $this->send(FiscalDocumentKind::Storno, $this->referenceBody('xmlszamlast', $request->number));
+    }
+
+    public function correct(CorrectionRequest $request): FiscalDocumentResult
+    {
+        // Refused rather than sent incomplete. A correction has to say what it
+        // corrects to, and this body cannot express it: the corrected total
+        // and the reason are both dropped, so what would arrive at the
+        // provider is a document claiming a change it does not describe.
+        // HUMAN-QUEUE #51 — meaning work that is not written, not a
+        // documentation check that is not done.
+        throw new LogicException(
+            'This adapter cannot yet build a correction carrying the corrected total and the reason; '
+            .'see HUMAN-QUEUE #51. An incomplete correction is a false document, so this refuses instead.'
+        );
+    }
+
+    public function proforma(ProformaRequest $request): FiscalDocumentResult
+    {
+        // A proforma carries the same fields as an invoice; only the provider's
+        // root element differs, and that difference stops here.
+        return $this->send(FiscalDocumentKind::Proforma, $this->invoiceBody(new IssueInvoiceRequest(
+            documentReference: $request->documentReference,
+            buyerName: $request->buyerName,
+            total: $request->total,
+            // A proforma has no fulfilment date of its own — it is a request
+            // for payment, not a record of a supply. The provider's field is
+            // required, so the day it is asked for is what goes in.
+            fulfilmentDate: Date::now()->toDateString(),
+            idempotencyKey: $request->idempotencyKey,
+        )));
+    }
+
+    public function receipt(ReceiptRequest $request): FiscalDocumentResult
+    {
+        // Same refusal, same reason: the request carries a total and this body
+        // has nowhere to put it. A receipt for an unstated amount is not a
+        // receipt. HUMAN-QUEUE #51.
+        throw new LogicException(
+            'This adapter cannot yet build a receipt carrying an amount; see HUMAN-QUEUE #51.'
+        );
+    }
+
+    public function findByReference(string $documentReference): ?FiscalDocumentResult
+    {
+        try {
+            return $this->send(
+                FiscalDocumentKind::Invoice,
+                $this->referenceBody('xmlszamlaxml', $documentReference, 'rendelesSzam'),
+            );
+        } catch (InvoicerRejected $e) {
+            $notFound = array_map(
+                'strval',
+                (array) Config::get('ventpay.invoicing.szamlazz.not_found_codes', [])
+            );
+
+            if (in_array($e->errorCode, $notFound, true)) {
+                return null;
+            }
+
+            // Every other refusal is an unclear answer, not a "no". An agent
+            // key that may issue but not query, a rate limit, a code the
+            // provider changed: read as "no such document", each of them turns
+            // the next step into a SECOND real invoice.
+            //
+            // The trade is deliberately asymmetric. Issuing that stops needs a
+            // person and is reversible; a duplicate fiscal document means a
+            // storno and a tax event. So an answer this adapter does not
+            // understand is treated as no answer at all.
+            throw InvoicerUnavailable::because(
+                'the lookup was refused with a code that does not mean "no such document" ('.$e->errorCode.')'
+            );
+        }
+    }
+
+    public function fetchPdf(string $externalId): PdfResult
+    {
+        $result = $this->send(FiscalDocumentKind::Invoice, $this->referenceBody('xmlszamlapdf', $externalId));
+
+        return $result->pdf ?? throw InvoicerUnavailable::because('the answer carried no document');
+    }
+
+    private function send(FiscalDocumentKind $kind, string $body): FiscalDocumentResult
+    {
+        try {
+            $response = $this->http
+                ->attach('action-xmlagentxmlfile', $body, 'request.xml')
+                ->timeout(self::TIMEOUT_SECONDS)
+                ->connectTimeout(self::CONNECT_TIMEOUT_SECONDS)
+                ->post($this->endpoint());
+        } catch (ConnectionException $e) {
+            throw InvoicerUnavailable::because('the service did not answer', $e);
+        }
+
+        if ($response->failed()) {
+            // The status only, never the body: a provider's error page can
+            // carry the request back, and this message reaches a log.
+            throw InvoicerUnavailable::because('the service answered '.$response->status());
+        }
+
+        if (strlen($response->body()) > self::MAX_BODY_BYTES) {
+            throw InvoicerUnavailable::because('the answer was larger than an invoice can be');
+        }
+
+        return $this->read($kind, $response->body());
+    }
+
+    private function read(FiscalDocumentKind $kind, string $body): FiscalDocumentResult
+    {
+        $parsed = $this->parse($body);
+
+        if (trim((string) ($parsed->sikeres ?? '')) !== 'true') {
+            $code = trim((string) ($parsed->hibakod ?? ''));
+
+            // The provider's own message is deliberately dropped. It is written
+            // for somebody looking at their own account and quotes the request
+            // back — the buyer's name, their tax number — and this becomes a
+            // log line and an error_code column.
+            throw InvoicerRejected::withCode($code === '' ? 'unknown' : $code);
+        }
+
+        $number = trim((string) ($parsed->szamlaszam ?? ''));
+
+        if ($number === '') {
+            // Success with no serial number is not success. ventPay does not
+            // generate one (the sixth prohibition), so there is nothing to
+            // store and nothing to invent — and a retry is the right answer,
+            // because the provider may well have issued it.
+            throw InvoicerUnavailable::because('the answer reported success without a serial number');
+        }
+
+        return new FiscalDocumentResult(
+            externalId: $number,
+            number: $number,
+            kind: $kind,
+            // Issued by a provider that reports to the tax authority, so this
+            // one is real — unlike everything the null driver hands out.
+            isFiscal: true,
+            pdf: $this->pdf($parsed),
+            navStatus: trim((string) ($parsed->navStatus ?? 'not_reported')) ?: 'not_reported',
+        );
+    }
+
+    private function pdf(SimpleXMLElement $parsed): ?PdfResult
+    {
+        $encoded = trim((string) ($parsed->pdf ?? ''));
+
+        if ($encoded === '') {
+            return null;
+        }
+
+        $bytes = base64_decode($encoded, true);
+
+        return $bytes === false ? null : new PdfResult($bytes);
+    }
+
+    private function parse(string $body): SimpleXMLElement
+    {
+        $previous = libxml_use_internal_errors(true);
+
+        try {
+            // LIBXML_NONET and no LIBXML_NOENT: entities are not substituted,
+            // so neither an external entity nor an expansion has anything to
+            // act on. The provider is trusted; the bytes on the wire are not.
+            $parsed = simplexml_load_string($body, options: LIBXML_NONET | LIBXML_NOCDATA);
+        } catch (Throwable) {
+            $parsed = false;
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
+
+        return $parsed instanceof SimpleXMLElement
+            ? $parsed
+            : throw InvoicerUnavailable::because('the answer is not XML this adapter can read');
+    }
+
+    private function invoiceBody(IssueInvoiceRequest $request): string
+    {
+        $key = $this->agentKey();
+        $buyer = $this->escape($request->buyerName);
+        $reference = $this->escape($request->documentReference);
+        $date = $this->escape($request->fulfilmentDate);
+        $gross = $this->amount($request->total);
+        $currency = $this->escape($request->total->currency->code);
+        // The key goes out with the request. Everything the outage path
+        // promises — that asking again is safe — rests on the provider seeing
+        // it; kept on this side it is a local unique index and nothing more.
+        // Whether this provider deduplicates on it is HUMAN-QUEUE #3, and
+        // until that is answered the query-back in DatabaseFiscalIssuance is
+        // what actually prevents a second invoice.
+        $idempotency = $this->escape($request->idempotencyKey);
+
+        return <<<XML
+            <?xml version="1.0" encoding="UTF-8"?>
+            <xmlszamla>
+              <beallitasok>
+                <szamlaagentkulcs>{$key}</szamlaagentkulcs>
+                <eszamla>true</eszamla>
+                <szamlaLetoltes>true</szamlaLetoltes>
+              </beallitasok>
+              <fejlec>
+                <teljesitesDatum>{$date}</teljesitesDatum>
+                <penznem>{$currency}</penznem>
+                <rendelesSzam>{$reference}</rendelesSzam>
+                <szamlaIdempotenciaKulcs>{$idempotency}</szamlaIdempotenciaKulcs>
+              </fejlec>
+              <elado></elado>
+              <vevo><nev>{$buyer}</nev></vevo>
+              <tetelek><tetel><brutto>{$gross}</brutto></tetel></tetelek>
+            </xmlszamla>
+            XML;
+    }
+
+    private function referenceBody(string $root, string $externalId, string $field = 'szamlaszam'): string
+    {
+        $key = $this->agentKey();
+        $reference = $this->escape($externalId);
+
+        return <<<XML
+            <?xml version="1.0" encoding="UTF-8"?>
+            <{$root}>
+              <beallitasok><szamlaagentkulcs>{$key}</szamlaagentkulcs></beallitasok>
+              <fejlec><{$field}>{$reference}</{$field}></fejlec>
+            </{$root}>
+            XML;
+    }
+
+    /**
+     * Our minor units, in the provider's decimal form.
+     *
+     * This is the same class of mistake the Stripe adapter has its own mapper
+     * for, pointing the other way: the domain stores 127,00 EUR as 12700, and
+     * an invoice says 127.00. Sent raw, the provider issues a document for a
+     * hundred times the amount — accepted, numbered, and reported to the tax
+     * authority, with a refusal path that never retries to catch it.
+     *
+     * String arithmetic, never float: a decimal amount built with division is
+     * the first prohibition arriving through the back door.
+     *
+     * The exponent is checked against the registry rather than trusted from
+     * the Money, because the two disagreeing is precisely how a forint stored
+     * in fillér gets out — wrong twice, about reality and about the provider.
+     */
+    private function amount(Money $total): string
+    {
+        $registered = $this->currencies->get($total->currency->code);
+
+        if ($registered->exponent !== $total->currency->exponent) {
+            throw new InvalidArgumentException(sprintf(
+                'The amount says %s has %d decimals, the registry says %d — the invoice would be wrong by a factor of %d.',
+                $total->currency->code,
+                $total->currency->exponent,
+                $registered->exponent,
+                10 ** abs($registered->exponent - $total->currency->exponent),
+            ));
+        }
+
+        if ($total->currency->exponent === 0) {
+            return (string) $total->amountMinor;
+        }
+
+        $digits = ltrim((string) $total->amountMinor, '-');
+        $minorUnits = (string) $total->currency->minorUnits();
+
+        $units = bcdiv($digits, $minorUnits, 0);
+        $fraction = bcsub($digits, bcmul($units, $minorUnits, 0), 0);
+        $sign = $total->amountMinor < 0 ? '-' : '';
+
+        return $sign.$units.'.'.str_pad($fraction, $total->currency->exponent, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * Everything interpolated into the body goes through here.
+     *
+     * A buyer's name is free text somebody typed, and an ampersand in it would
+     * otherwise make the document unparseable at the provider — reported back
+     * as a refusal that looks like our fault and is.
+     */
+    private function escape(string $value): string
+    {
+        return htmlspecialchars($value, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+    }
+
+    private function agentKey(): string
+    {
+        $key = (string) Config::get('ventpay.invoicing.szamlazz.agent_key');
+
+        if (trim($key) === '') {
+            // Refused here rather than sent empty: the provider would answer
+            // with a refusal, which is never retried, and a missing credential
+            // is an outage of ours rather than a bad request.
+            throw InvoicerUnavailable::because('no agent key is configured');
+        }
+
+        return $this->escape($key);
+    }
+
+    private function endpoint(): string
+    {
+        $endpoint = (string) Config::get('ventpay.invoicing.szamlazz.endpoint');
+
+        $host = (string) parse_url($endpoint, PHP_URL_HOST);
+        $allowed = (array) Config::get('ventpay.invoicing.szamlazz.allowed_hosts', []);
+
+        $permitted = array_filter(
+            $allowed,
+            fn (mixed $suffix): bool => is_string($suffix)
+                && ($host === $suffix || str_ends_with($host, '.'.$suffix))
+        );
+
+        if ($permitted === []) {
+            // A mistyped endpoint is not an attack, but the agent key travels
+            // in the body — and a typo sends it somewhere else entirely.
+            throw new InvalidArgumentException(
+                "The invoicing endpoint host '{$host}' is not one this adapter may talk to."
+            );
+        }
+
+        if (! str_starts_with($endpoint, 'https://')) {
+            // The agent key travels in this request and an invoice comes back.
+            // Over plain HTTP anybody on the path has both.
+            throw new InvalidArgumentException(
+                'The invoicing endpoint must be https: the agent key travels in the request body.'
+            );
+        }
+
+        return $endpoint;
+    }
+}

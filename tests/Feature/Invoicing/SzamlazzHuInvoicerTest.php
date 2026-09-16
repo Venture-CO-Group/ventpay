@@ -1,0 +1,502 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Invoicing\Domain\Contracts\Invoicer;
+use App\Modules\Invoicing\Domain\InvoicerRejected;
+use App\Modules\Invoicing\Domain\InvoicerUnavailable;
+use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
+use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
+use App\Modules\Invoicing\Domain\Invoicing\ProformaRequest;
+use App\Modules\Invoicing\Domain\Invoicing\ReceiptRequest;
+use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Support\Drivers\LiveDriverDisabled;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use InvalidArgumentException;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+/**
+ * Specifikáció 13.3. Az adapter felelőssége, ami NEM szivároghat ki: az XML,
+ * a karakterkódolás, a szolgáltató szótára és a hibakódok. A rendszer többi
+ * része egy `FiscalDocumentResult`-ot lát.
+ *
+ * A fixtúrák NEM felvételek — a mezőneveket és a hibakódokat élesítés előtt a
+ * hatályos Agent API dokumentáció ellen kell ellenőrizni (HUMAN-QUEUE #3).
+ */
+beforeEach(function () {
+    config()->set('ventpay.invoicing.driver', 'szamlazz');
+    config()->set('ventpay.live.invoicing', true);
+    config()->set('ventpay.invoicing.szamlazz.endpoint', 'https://szamlazz.example/szamla/');
+    // A szállított lista csak a valódi hosztot engedi; a teszt sajátja külön
+    // engedély, nem a kapu kikapcsolása.
+    config()->set('ventpay.invoicing.szamlazz.allowed_hosts', ['szamlazz.example']);
+    config()->set('ventpay.invoicing.szamlazz.agent_key', 'teszt-agent-kulcs');
+
+    $this->context = app(TenantContext::class);
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id);
+});
+
+function szamlazz_request(array $overrides = []): IssueInvoiceRequest
+{
+    return new IssueInvoiceRequest(
+        documentReference: $overrides['documentReference'] ?? 'BD-1',
+        buyerName: $overrides['buyerName'] ?? 'Teszt Kft.',
+        total: $overrides['total'] ?? Money::of(31_000, new Currency('HUF', 0)),
+        fulfilmentDate: $overrides['fulfilmentDate'] ?? '2026-04-10',
+        idempotencyKey: $overrides['idempotencyKey'] ?? 'inv-abc123',
+    );
+}
+
+function szamlazz_ok(string $number = '2026-A-1', string $pdf = 'JVBERi0xLjQK'): string
+{
+    return '<?xml version="1.0" encoding="UTF-8"?>'
+        .'<xmlszamlavalasz><sikeres>true</sikeres>'
+        ."<szamlaszam>{$number}</szamlaszam>"
+        .'<szamlanetto>31000</szamlanetto><szamlabrutto>31000</szamlabrutto>'
+        ."<pdf>{$pdf}</pdf>"
+        .'</xmlszamlavalasz>';
+}
+
+it('a sikeres kiállítás sorszámot és PDF-et ad vissza', function () {
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok())]);
+
+    $result = app(Invoicer::class)->issue(szamlazz_request());
+
+    expect($result->number)->toBe('2026-A-1')
+        ->and($result->kind)->toBe(FiscalDocumentKind::Invoice)
+        // A szolgáltató állította ki, tehát FISKÁLIS — ellentétben a null
+        // driver számaival, amik sosem azok.
+        ->and($result->isFiscal)->toBeTrue()
+        ->and($result->pdf?->bytes)->not->toBeEmpty();
+});
+
+it('az AGENT KULCS a kérésbe megy, a válaszba és a naplóba SOHA', function () {
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok())]);
+
+    app(Invoicer::class)->issue(szamlazz_request());
+
+    Http::assertSent(function (Request $request): bool {
+        // A kulcs benne van a törzsben — különben a hívás értelmetlen.
+        expect($request->body())->toContain('teszt-agent-kulcs');
+
+        return true;
+    });
+});
+
+it('a HIBAKÓDOT elkülöníti a kimaradástól — a kettő mást jelent', function () {
+    // A szolgáltató azt mondja, hogy a KÉRÉS rossz: újrapróbálni ugyanazzal
+    // értelmetlen, és a dokumentum emberi beavatkozásra vár. Ez nem ugyanaz,
+    // mint amikor a szolgáltatás nem válaszol.
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0" encoding="UTF-8"?><xmlszamlavalasz>'
+        .'<sikeres>false</sikeres><hibakod>3</hibakod>'
+        .'<hibauzenet>Hibás agentkulcs</hibauzenet></xmlszamlavalasz>'
+    )]);
+
+    expect(fn () => app(Invoicer::class)->issue(szamlazz_request()))
+        ->toThrow(InvoicerRejected::class);
+});
+
+it('a nem válaszoló szolgáltató KIMARADÁS, nem elutasítás', function () {
+    Http::fake(['szamlazz.example/*' => Http::response('', 503)]);
+
+    expect(fn () => app(Invoicer::class)->issue(szamlazz_request()))
+        ->toThrow(InvoicerUnavailable::class);
+});
+
+it('az olvashatatlan választ sem értelmezi sikernek', function () {
+    Http::fake(['szamlazz.example/*' => Http::response('nem xml')]);
+
+    expect(fn () => app(Invoicer::class)->issue(szamlazz_request()))
+        ->toThrow(InvoicerUnavailable::class);
+});
+
+it('a SORSZÁM NÉLKÜLI „siker" sem siker', function () {
+    // A hatodik tiltás: ventPay nem generál sorszámot. Ha a szolgáltató sikert
+    // mond, de számot nem ad, nincs mit tárolni — és kitalálni nem szabad.
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0" encoding="UTF-8"?><xmlszamlavalasz><sikeres>true</sikeres></xmlszamlavalasz>'
+    )]);
+
+    expect(fn () => app(Invoicer::class)->issue(szamlazz_request()))
+        ->toThrow(InvoicerUnavailable::class);
+});
+
+it('a hibaüzenetbe NEM kerül a vevő neve és a válasz törzse', function () {
+    // A hibaüzenet logba megy. A vevő neve személyes adat, a válasz törzse
+    // pedig a teljes számlát tartalmazhatja.
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0" encoding="UTF-8"?><xmlszamlavalasz>'
+        .'<sikeres>false</sikeres><hibakod>54</hibakod>'
+        .'<hibauzenet>A vevő Teszt Kft. adószáma érvénytelen</hibauzenet></xmlszamlavalasz>'
+    )]);
+
+    try {
+        app(Invoicer::class)->issue(szamlazz_request(['buyerName' => 'Teszt Kft.']));
+        $message = '';
+    } catch (InvoicerRejected $e) {
+        $message = $e->getMessage();
+    }
+
+    expect($message)->toContain('54')
+        ->and($message)->not->toContain('Teszt Kft.');
+});
+
+it('a kulcs NEM kerül a hibaüzenetbe sem', function () {
+    Http::fake(['szamlazz.example/*' => Http::response('', 500)]);
+
+    try {
+        app(Invoicer::class)->issue(szamlazz_request());
+        $message = '';
+    } catch (InvoicerUnavailable $e) {
+        $message = $e->getMessage();
+    }
+
+    expect($message)->not->toContain('teszt-agent-kulcs');
+});
+
+it('a kapcsoló nélkül el sem indul', function () {
+    config()->set('ventpay.live.invoicing', false);
+    app()->forgetInstance(Invoicer::class);
+
+    Http::preventStrayRequests();
+
+    expect(fn () => app(Invoicer::class)->issue(szamlazz_request()))
+        ->toThrow(LiveDriverDisabled::class);
+});
+
+it('agent kulcs nélkül nem hív', function () {
+    config()->set('ventpay.invoicing.szamlazz.agent_key', '');
+    app()->forgetInstance(Invoicer::class);
+
+    Http::preventStrayRequests();
+
+    expect(fn () => app(Invoicer::class)->issue(szamlazz_request()))
+        ->toThrow(InvoicerUnavailable::class);
+});
+
+it('a végpont csak https lehet', function () {
+    config()->set('ventpay.invoicing.szamlazz.endpoint', 'http://szamlazz.example/szamla/');
+    app()->forgetInstance(Invoicer::class);
+
+    Http::preventStrayRequests();
+
+    expect(fn () => app(Invoicer::class)->issue(szamlazz_request()))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a sztornó és a helyesbítő a SZÁMLASZÁMRA hivatkozik', function () {
+    // Nem egy belső azonosítóra: a szolgáltató a saját sorszámát ismeri, és a
+    // kettő összekeverése olyan kérés, amit elutasít — ami sosem kerül újra
+    // próbálásra, tehát a bizonylat véglegesen kiállítatlan marad.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok('2026-A-2'))]);
+
+    $result = app(Invoicer::class)->storno(new StornoRequest(
+        number: '2026-A-1',
+        reason: 'teljes visszatérítés',
+        idempotencyKey: 'st-1',
+    ));
+
+    expect($result->kind)->toBe(FiscalDocumentKind::Storno);
+
+    Http::assertSent(fn (Request $request): bool => str_contains($request->body(), '2026-A-1'));
+});
+
+it('a PROFORMA nem hordoz teljesítési dátumot — nem is teljesítés', function () {
+    // Díjbekérő: fizetési felhívás, nem a teljesítés rögzítése. A szolgáltató
+    // mezője kötelező, tehát a kérés napja megy bele — de nem egy kitalált
+    // teljesítési dátum, ami egy adóügyi állítás lenne.
+    Carbon\Carbon::setTestNow(Carbon\Carbon::parse('2026-05-20T10:00:00Z'));
+
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok('2026-D-1'))]);
+
+    app(Invoicer::class)->proforma(new ProformaRequest(
+        documentReference: 'BD-9',
+        buyerName: 'Teszt Kft.',
+        total: Money::of(10_000, new Currency('HUF', 0)),
+        idempotencyKey: 'pf-1',
+    ));
+
+    Http::assertSent(fn (Request $request): bool => str_contains($request->body(), '2026-05-20'));
+
+    Carbon\Carbon::setTestNow();
+});
+
+it('a vevő nevében lévő & nem teszi olvashatatlanná a kérést', function () {
+    // Szabad szöveg, amit valaki begépelt. Escape nélkül a dokumentum a
+    // szolgáltatónál válik értelmezhetetlenné, és elutasításként jön vissza —
+    // ami sosem kerül újra próbálásra, tehát a számla végleg kiállítatlan.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok())]);
+
+    app(Invoicer::class)->issue(szamlazz_request(['buyerName' => 'Kiss & Társa <Kft.>']));
+
+    Http::assertSent(function (Request $request): bool {
+        expect($request->body())->toContain('Kiss &amp; T')
+            ->and($request->body())->not->toContain('<Kft.>');
+
+        return true;
+    });
+});
+
+it('a PDF-letöltés a szolgáltató saját kérésformájával megy, és bájtokat ad vissza', function () {
+    // A számla PDF-je nyolc évig őrzött bizonylat. Ami itt visszajön, azt az
+    // archívum base64 nélkül, bájtra pontosan teszi el.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok('2026-A-9', base64_encode('%PDF-1.4 valódi')))]);
+
+    $pdf = app(Invoicer::class)->fetchPdf('2026-A-9');
+
+    expect($pdf->bytes)->toBe('%PDF-1.4 valódi');
+
+    Http::assertSent(function (Request $request): bool {
+        $body = (string) $request->body();
+
+        // A szolgáltató külön gyökérelemet vár a letöltésre, és a sorszámot,
+        // amit ő adott — nem egy belső azonosítót.
+        return str_contains($body, 'xmlszamlapdf') && str_contains($body, '2026-A-9');
+    });
+});
+
+it('a dokumentum nélküli válasz KIMARADÁS, nem üres PDF', function () {
+    // Üres bájtsorral visszatérni annyi lenne, mint azt állítani, hogy a
+    // számla megvan — az archívum ezt (helyesen) eldobná, de a hívó addigra
+    // már sikernek látta.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok('2026-A-10', ''))]);
+
+    expect(fn () => app(Invoicer::class)->fetchPdf('2026-A-10'))
+        ->toThrow(InvoicerUnavailable::class);
+});
+
+it('a NYUGTA sem megy ki összeg nélkül', function () {
+    // A ReceiptRequest visz egy összeget, a kérés törzsének nincs hová tennie.
+    // Egy összeg nélküli nyugta nem nyugta.
+    Http::fake();
+
+    expect(fn () => app(Invoicer::class)->receipt(new ReceiptRequest(
+        documentReference: 'BD-7',
+        total: Money::of(12_700, new Currency('HUF', 0)),
+        idempotencyKey: 'rec-1',
+    )))->toThrow(LogicException::class);
+
+    Http::assertNothingSent();
+});
+
+it('a devizás összeg a szolgáltató ábrázolásában megy ki — NEM minor unitban', function () {
+    // 127,00 EUR. Nyers `amount_minor`-ral 12 700 EUR menne ki: százszoros
+    // összeg, elfogadva kiállítva és a NAV felé bejelentve — és az elutasítás
+    // soha nem kerül újrapróbálásra, tehát ez nem javul ki magától.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok())]);
+
+    app(Invoicer::class)->issue(szamlazz_request([
+        'total' => Money::of(12_700, new Currency('EUR', 2)),
+    ]));
+
+    Http::assertSent(function (Request $request): bool {
+        $body = (string) $request->body();
+
+        return str_contains($body, '<brutto>127.00</brutto>')
+            && ! str_contains($body, '<brutto>12700</brutto>');
+    });
+});
+
+it('a forint viszont egészben megy — a kitevője nulla', function () {
+    // Aki forintot fillérben küld, kétszer téved. A kitevő nem feltételezés:
+    // a Money hordozza, és a nyilvántartás mondja meg, mennyi lehet.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok())]);
+
+    app(Invoicer::class)->issue(szamlazz_request(['total' => Money::of(31_000, new Currency('HUF', 0))]));
+
+    Http::assertSent(fn (Request $request): bool => str_contains((string) $request->body(), '<brutto>31000</brutto>'));
+});
+
+it('a nyilvántartástól eltérő kitevőre NEM állít ki', function () {
+    // Egy fillérben tárolt forint: a kimenő összeg századrésze lenne a
+    // valódinak. Megáll, mielőtt kimegy.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok())]);
+
+    expect(fn () => app(Invoicer::class)->issue(szamlazz_request([
+        'total' => Money::of(31_000, new Currency('HUF', 2)),
+    ])))->toThrow(InvalidArgumentException::class);
+
+    Http::assertNothingSent();
+});
+
+it('az IDEMPOTENCIA-KULCS kimegy a szolgáltatóhoz', function () {
+    // A kimaradás-kezelés egésze arra épül, hogy ugyanazzal a kulccsal
+    // kérdezünk újra. Ha a kulcs nem hagyja el a rendszert, akkor egy lokális
+    // unique index, és semmi több.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok())]);
+
+    app(Invoicer::class)->issue(szamlazz_request(['idempotencyKey' => 'EGYEDI-KULCS-XYZ']));
+
+    Http::assertSent(fn (Request $request): bool => str_contains((string) $request->body(), 'EGYEDI-KULCS-XYZ'));
+});
+
+it('a HIBÁS VÁLASZ TÖRZSE nem kerül a kivétel üzenetébe', function () {
+    // A szolgáltató hibaoldala visszaidézi a kérést: a vevő nevét, az
+    // adószámát, és akár az agent kulcsot. Az üzenet innen a
+    // fiscal_document_attempts sorba és a naplóba megy.
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<html>Hiba: Teszt Kft. (agent kulcs: teszt-agent-kulcs) kérése elutasítva</html>',
+        500
+    )]);
+
+    try {
+        app(Invoicer::class)->issue(szamlazz_request());
+        expect(false)->toBeTrue('kivételt vártunk');
+    } catch (InvoicerUnavailable $e) {
+        expect($e->getMessage())->not->toContain('Teszt Kft.')
+            ->and($e->getMessage())->not->toContain('teszt-agent-kulcs')
+            ->and($e->getMessage())->toContain('500');
+    }
+});
+
+it('a KÜLSŐ ENTITÁST nem oldja fel', function () {
+    // XXE. A szolgáltató megbízható, a dróton érkező bájtok nem — és egy
+    // „javítás", ami LIBXML_NOENT-et tesz a parserbe (a neve épp az
+    // ellenkezőjét sugallja), némán átvinné a fájlt a válaszba.
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0"?><!DOCTYPE valasz [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
+        .'<xmlszamlavalasz><sikeres>true</sikeres><szamlaszam>&xxe;</szamlaszam></xmlszamlavalasz>'
+    )]);
+
+    try {
+        $result = app(Invoicer::class)->issue(szamlazz_request());
+        expect($result->number)->not->toContain('root:');
+    } catch (InvoicerUnavailable) {
+        // Az entitás feloldatlanul üres sorszámot ad, amit a kód sikertelen
+        // válaszként utasít el. Ez is helyes kimenet.
+        expect(true)->toBeTrue();
+    }
+});
+
+it('az ENTITÁS-ROBBANÁST sem játssza le', function () {
+    // Billion laughs: feloldás nélkül ez néhány száz bájt marad.
+    $entities = '<!ENTITY a0 "AAAAAAAAAA">';
+    for ($i = 1; $i <= 6; $i++) {
+        $previous = $i - 1;
+        $entities .= "<!ENTITY a{$i} \"&a{$previous};&a{$previous};&a{$previous};&a{$previous};&a{$previous};"
+            ."&a{$previous};&a{$previous};&a{$previous};&a{$previous};&a{$previous};\">";
+    }
+
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0"?><!DOCTYPE valasz ['.$entities.']>'
+        .'<xmlszamlavalasz><sikeres>true</sikeres><szamlaszam>&a6;</szamlaszam></xmlszamlavalasz>'
+    )]);
+
+    $before = memory_get_usage();
+
+    try {
+        app(Invoicer::class)->issue(szamlazz_request());
+    } catch (InvoicerUnavailable|InvoicerRejected) {
+        // Elutasítás is jó válasz; a lényeg, hogy nem eszi meg a memóriát.
+    }
+
+    expect(memory_get_usage() - $before)->toBeLessThan(10 * 1024 * 1024);
+});
+
+it('a TÚL NAGY válasz nem kerül feldolgozásra', function () {
+    // Egy számla válasza nem nyolc megabájt. Ami az, az nem számla — és a
+    // parser addigra már elfogyasztotta volna.
+    Http::fake(['szamlazz.example/*' => Http::response(str_repeat('x', 9 * 1024 * 1024))]);
+
+    expect(fn () => app(Invoicer::class)->issue(szamlazz_request()))
+        ->toThrow(InvoicerUnavailable::class);
+});
+
+it('a végpont csak a szolgáltató HOSZTJA lehet', function () {
+    // Az agent kulcs a kérés törzsében utazik. Egy elgépelt env-érték nem
+    // támadás, de a kulcsot idegen hosztra küldi — és ezt egy https-ellenőrzés
+    // nem fogja meg.
+    config()->set('ventpay.invoicing.szamlazz.endpoint', 'https://valaki-mas.example/szamla/');
+
+    Http::fake();
+
+    expect(fn () => app(Invoicer::class)->issue(szamlazz_request()))
+        ->toThrow(InvalidArgumentException::class);
+
+    Http::assertNothingSent();
+});
+
+it('a visszakérdezés csak a MEGNEVEZETT hibakódra mond „nincs ilyen"-t', function () {
+    // Egy jogosultsági hiba, egy rate limit vagy egy szolgáltatóoldali
+    // kódváltozás NEM azt jelenti, hogy a számla nem létezik. „Nincs ilyen"-nek
+    // olvasva a következő lépés egy MÁSODIK valódi, NAV-hoz bejelentett számla.
+    config()->set('ventpay.invoicing.szamlazz.not_found_codes', ['57']);
+
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0"?><xmlszamlavalasz><sikeres>false</sikeres><hibakod>3</hibakod></xmlszamlavalasz>'
+    )]);
+
+    expect(fn () => app(Invoicer::class)->findByReference('BD-1'))
+        ->toThrow(InvoicerUnavailable::class);
+});
+
+it('a megnevezett hibakódra viszont nincs bizonylat', function () {
+    config()->set('ventpay.invoicing.szamlazz.not_found_codes', ['57']);
+
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0"?><xmlszamlavalasz><sikeres>false</sikeres><hibakod>57</hibakod></xmlszamlavalasz>'
+    )]);
+
+    expect(app(Invoicer::class)->findByReference('BD-1'))->toBeNull();
+});
+
+it('a visszakérdezés KIMARADÁSA nem „nincs ilyen"', function () {
+    config()->set('ventpay.invoicing.szamlazz.not_found_codes', ['57']);
+
+    Http::fake(['szamlazz.example/*' => Http::response('', 503)]);
+
+    expect(fn () => app(Invoicer::class)->findByReference('BD-1'))
+        ->toThrow(InvoicerUnavailable::class);
+});
+
+it('a váltópénz NEM csúszik el — 0,05 EUR nem 0,50', function () {
+    // A tizedesrész balra töltése. Jobbra töltve minden 1..9 váltópénzes
+    // összeg tízszerese menne ki.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok())]);
+
+    app(Invoicer::class)->issue(szamlazz_request(['total' => Money::of(5, new Currency('EUR', 2))]));
+
+    Http::assertSent(fn (Request $request): bool => str_contains((string) $request->body(), '<brutto>0.05</brutto>'));
+});
+
+it('a TÚL NAGY, de érvényes XML-választ sem dolgozza fel', function () {
+    // Az előző méret-teszt érvénytelen XML-t küldött: a parser bukott el rajta,
+    // nem a méretkorlát. Ez valódi válasz, csak nyolc megabájtnál nagyobb
+    // PDF-fel.
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0"?><xmlszamlavalasz><sikeres>true</sikeres><szamlaszam>2026-A-1</szamlaszam>'
+        .'<pdf>'.str_repeat('QQ', 4_500_000).'</pdf></xmlszamlavalasz>'
+    )]);
+
+    expect(fn () => app(Invoicer::class)->issue(szamlazz_request()))
+        ->toThrow(InvoicerUnavailable::class, 'larger');
+});
+
+it('a HELYESBÍTŐ nem megy ki hiányosan — inkább nem megy ki', function () {
+    // A kérés ma nem tudja kifejezni, MIRE helyesbít: a correctedTotal és az
+    // indok eldobódna. Egy hiányos helyesbítő rosszabb, mint a hiánya.
+    Http::fake();
+
+    expect(fn () => app(Invoicer::class)->correct(new CorrectionRequest(
+        number: '2026-A-1',
+        reason: 'elírt összeg',
+        correctedTotal: Money::of(10_000, new Currency('HUF', 0)),
+        idempotencyKey: 'corr-1',
+    )))->toThrow(LogicException::class);
+
+    Http::assertNothingSent();
+});
+
+it('és a képességlista sem ígéri, amit nem tud', function () {
+    expect(app(Invoicer::class)->capabilities()->supports('correction'))->toBeFalse();
+});

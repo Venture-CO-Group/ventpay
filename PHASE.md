@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
-**Aktuális fázis:** M0, M1, M2 **kész** (`m2` tag) → M3 indul (Track C)
-**Aktuális packet:** M3.2 — Adómeghatározás (`feat/m3-tax`)
+**Aktuális fázis:** M0, M1, M2 **kész** (`m2` tag) → M3 fut (Track C)
+**Aktuális packet:** M3.3 — Számlázz.hu invoicer (`feat/m3-invoicing`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,151 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M3.3 packet állapota — Fiskális kiállítás (2026-09-16)
+
+Ág: `feat/m3-invoicing`. Spec 13.
+
+> A hatodik tiltás ennek a packetnek a formáját adja: a ventPay **nem oszt
+> fiskális sorszámot és nem hív NAV-ot**. Amit itt tárolunk, az egy külső
+> szolgáltató válasza, nem a mi állításunk.
+
+- [x] **a séma mondja ki a hatodik tiltást.** `issued` állapot nem létezhet
+      sorszám és külső azonosító nélkül (`fiscal_documents_issued_has_number`),
+      `failed` pedig nem hordozhat sorszámot. Enélkül a tábla tarthatna egy
+      sort, ami azt állítja, hogy létezik egy számla, ami nem létezik
+- [x] **bérlőnként pontosan egy aktív invoicer**, részleges unique indexszel.
+      Kettőnél az dönti el, melyik szolgáltató állítja ki a számlát, hogy melyik
+      sort érte el előbb a lekérdezés — és a sorszámtartomány a szolgáltatónál
+      számlafiókonként él
+- [x] **a kiállítás soha nem blokkolja a fizetést.** Külön tábla, külön
+      állapotgép, külön sor. Egy szolgáltatói kimaradás a számlázást állítja
+      meg, semmi mást
+- [x] **a kimaradás és az elutasítás két különböző válasz.** Kimaradás →
+      `pending`, UGYANAZZAL a kulccsal, mert a szolgáltató lehet, hogy kiállította,
+      miközben a kapcsolat megszakadt. Elutasítás → `failed`, és SOHA nem
+      újrapróbálva: a szolgáltató megértette és nemet mondott, egy hurok körülötte
+      egy számlázatlan teljesítés, amiről senki nem tud
+- [x] **minden kísérlet sort hagy**, a kimenő üzenet DIGESZTJÉVEL. Egy adóvitában
+      a kérdés az, hogy ugyanazt kérdeztük-e újra — erre egy hash válaszol, és nem
+      őrzi meg a vevő nevét és címét arra a nyolc évre, amíg a bizonylat áll
+- [x] **sztornó vagy helyesbítő: egy helyen dől el.** Teljes visszatérítés →
+      sztornó, részleges vagy adatjavítás → helyesbítő (`StornoOrCorrection`).
+      Devizakeveredés, nem pozitív vagy a számlánál nagyobb visszatérítés:
+      megáll, nem választ
+- [x] **a szolgáltató XML-je, mezőnevei és hibakódjai kizárólag az adapterben.**
+      A `InvoicerRejected` a hibakódot viszi, a szolgáltató szövegét nem — az a
+      számlát idézi vissza
+- [x] **a PDF-archívum interfész, nem implementáció.** A gazda a ventVault; amíg
+      nem él, a fájl a `ventvault-pending/` könyvtárba megy, bérlőnként külön, és
+      MINDEN írás figyelmeztetést logol. `VENTVAULT_ENABLED=true` mellett viszont
+      **megáll**: a kapcsoló azt ígéri, hogy a fájl titkosítva a vaultban van, és
+      ezt csendben lokális diskre írva hazugság lenne egy nyolcéves archívum elején
+- [x] **üres vagy nem-PDF tartalom nem kerül be.** A szolgáltató 200-zal is
+      küldhet hibaoldalt; eltárolva nyolc évig egy HTML-t őriznénk számla néven
+- [x] **a PDF hibája nem vonja vissza a kiállítást.** A sorszám ekkor már létezik
+      a szolgáltatónál és bejelentve; egy `pending`-be visszaeső sor MÁSODIK
+      számlát kérne ugyanarra a teljesítésre. A hivatkozás marad null, a következő
+      kör felveszi, és a sor magán viseli, hogy melyik bizonylatnak nincs fájlja
+- [x] **a véglegesítés kiállítást INDÍT, de nem vár rá** — a
+      `billing_document.finalized` outbox eseményen keresztül, saját `invoicing`
+      soron. Billingnek nem kell tudnia, hogy létezik számlázó
+- [x] **a bérlőt a munka viszi magával** (`runFor`), és utána nem marad bekötve:
+      egy worker túléli a jobot, és a bent felejtett bérlő a következő munka
+      csendes adatszivárgása
+
+### Amit a biztonsági review megfogott (2026-09-16, PR #22)
+
+Négy blokkoló, és mind a négy olyan, amit a zöld tesztkészlet nem mutatott:
+
+- **a devizás számla összege százszoros lett volna.** A kimenő törzs a nyers
+  `amount_minor`-t vitte: 127,00 EUR helyett 12 700 EUR — elfogadva kiállítva
+  és a NAV felé bejelentve, és mivel az elutasítás soha nem kerül
+  újrapróbálásra, ez nem javult volna ki magától. Forintnál véletlenül helyes
+  volt, és minden teszt forinttal dolgozott. Most a kitevő a nyilvántartásból
+  jön, és eltérésnél megáll
+- **az idempotencia-kulcs nem hagyta el a rendszert.** Három helyen állítja a
+  kód, hogy „a kulcs az, ami miatt biztonságos újra kérdezni" — közben a kulcs
+  egy lokális unique index volt. Most kimegy; de mivel a szolgáltatói
+  deduplikáció nem igazolt (#49), a valódi védelem a **visszakérdezés**:
+  kimaradás után előbb megkérdezzük, létezik-e már a bizonylat
+- **két egyidejű belépés két valódi számlát kért.** A szolgáltatói hívás UTÁN
+  robbanó unique index nem védelem, hanem baleseti jelentés. Most egy
+  **bérlet** van a folyamatban lévő kísérleten: a második belépő nem hív
+- **a 13.2 szerinti retry élesben nem létezett.** Az `issueFor` lenyelte a
+  kimaradást és normálisan visszatért, tehát a job sikerrel zárt, a queue nem
+  próbált újra, és a `tries`, a `backoff()` meg az egész `RetrySchedule` halott
+  kód volt. A retry tesztje kézzel hívta azt, amit élesben senki. Most a
+  kimaradás a sorra száll vissza, és a tesztek a **jobot** hajtják
+
+A **második review-kör** három új blokkolót talált, és mind a három a
+javításokból keletkezett — ez a kör tanulsága:
+
+- **a bérlet és a néma visszatérés együtt örökre elakasztott egy bizonylatot.**
+  Az igénylés a kérés összeállítása ELŐTT futott, tehát egy név nélküli vevő
+  vagy egy ismeretlen deviza a bérletet bent hagyta; a vesztes igénylő pedig
+  normálisan tért vissza, amit a queue sikernek könyvel. Nulla kísérletsor,
+  üres hibakód, egyetlen logsor nélkül — pontosan az a csendes kudarc, amit
+  B4 megszüntetett, egy másik ajtón visszahozva. A kérés most az igénylés előtt
+  épül, a bérlet minden váratlan hibán felszabadul, és az elvesztett igénylés
+  **dob**, nem hallgat
+- **a `ShouldBeUnique` lejárat nélküli zárat vett.** Egy kilőtt worker után
+  minden további dispatch csendben eldobódott volna ugyanarra a bizonylatra
+- **a visszakérdezés fail-open volt.** Minden elutasítást úgy olvasott, hogy
+  nincs ilyen bizonylat — beleértve a jogosultsági hibát és a rate limitet —,
+  tehát a következő lépés egy MÁSODIK valódi számla lett volna. Most csak a
+  megnevezett hibakódok jelentik azt, hogy nincs ilyen; minden más azt, hogy
+  nem tudjuk. A csere tudatosan aszimmetrikus: a megállt kiállítás emberre vár
+  és visszafordítható, a dupla fiskális számla sztornó és adóesemény
+
+Két művelet inkább megtagadja magát, mint hogy hiányosat küldjön: a helyesbítő
+(nem tudja kifejezni, mire helyesbít) és a nyugta (nincs hová tennie az
+összeget). A képességlista sem ígéri őket. A tartalmilag teljes számlatörzs
+külön packet (#51).
+
+És egy régi hiba, amit ez a kör hozott felszínre: a Számlázz.hu adapter
+`capabilities()`-e `nav_report`-ot sorolt fel a `nav_reporting` helyett, vagyis
+**minden hívása kivételt dobott** — csak sosem hívta senki. Most szerződéses
+teszt őrzi, hogy minden adapter képességlistája felépíthető.
+
+A **harmadik kör** elfogadta a packetet, két feltétellel — és mindkettő
+adatvesztés volt a dupla számla ÉSZLELÉSEKOR, nem újabb dupla számla:
+
+- **a második sorszám sehol nem volt eltárolva.** A komment azt állította, hogy
+  a kísérletsor megőrzi; nem őrizte meg. Pont abban a helyzetben, amiért az őr
+  készült — két valódi, NAV-hoz bejelentett szám egy teljesítésre —, a
+  sztornózandó szám egyetlen logsorban élt, ami kilencven nap múlva nincs meg.
+  A migráció szerint viszont a kísérlettábla az, amivel egy adóvitában
+  védekezni lehet
+- **elutasított vagy feladott soron a SAJÁT sikeres kiállításunk veszett el.**
+  Az őr három helyzetet mosott össze. Ha a párhuzamos hívó elutasítást kapott,
+  a sor `failed`, sorszám nélkül — miközben a szolgáltatónál létezik egy
+  valódi, bejelentett számla, amiről a rendszer nem tud, és amit így soha senki
+  nem sztornóz és nem küld ki. Ez a hatodik tiltás inverze: nem kitalált szám,
+  hanem elveszített. A két baleset most külön üzenetet kap, és a szám mindkét
+  esetben sorba kerül
+
+A helyesség egy hármas reláción áll — Horizon worker-időkorlát (45) < bérlet
+(50) ≤ újrapróbálási alapidő (60) —, és ezt most szerződéses teszt őrzi. Aki a
+worker időkorlátját 90-re emeli, mert „lassú a szolgáltató", az egy lépéssel
+visszahozná a két párhuzamos szolgáltatói hívást.
+
+Emellett tíz mutáció élte túl a tesztkészletet — köztük a NAV-státusz
+beégethetősége, a kulcsszármaztatás, a válasz törzsének kiszivárgása a
+hibaüzenetbe és az XXE-védelem teljes teszteletlensége. Mind kapott tesztet.
+
+### Amit ez a packet NEM csinál
+
+- nem oszt sorszámot és nem hív NAV-ot — soha nem is fog
+- nem küldi ki a számlát e-mailben: az ventMail, és még nem él
+- `INVOICING_LIVE=false` mellett a `NullInvoicer` fut, `NULL-INV-` előtagú
+  sorszámmal — a teljes készlet nulla hitelesítő adattal zöld
+- **a kimenő számlatörzs tartalmilag hiányos**: nincs benne ÁFA-kulcs, nettó,
+  tételnév, eladó, és a helyesbítő nem mondja meg, mire helyesbít. Ez meg nem
+  írt kód, nem dokumentáció-kérdés — külön packet, `INVOICING_LIVE` előtt (#51)
+- **az archivált PDF-eknek nincs megőrzési szabálya és törlési útja** (#50)
+- a Számlázz.hu mezőneveinek és hibakódjainak élő ellenőrzése nyitott (#3),
+  a szolgáltatói idempotenciáé pedig #49
 
 ## M3.2 packet állapota — Adómeghatározás (2026-09-19)
 
