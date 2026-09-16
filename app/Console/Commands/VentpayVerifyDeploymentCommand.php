@@ -99,19 +99,31 @@ final class VentpayVerifyDeploymentCommand extends Command
         // marks btree_gist as trusted, which means CREATE on the database is
         // enough and superuser is not — but that CREATE has to actually be
         // there, and in a managed service it often is not.
+        // Available BEFORE allowed, and that order is the point. A managed
+        // Postgres without the contrib package answers "yes, you may create
+        // extensions" and then fails the create, which is exactly the
+        // stops-halfway deployment this command exists to prevent.
+        /** @var object{present: bool}|null $available */
+        $available = $connection->selectOne(
+            "select true as present from pg_available_extensions where name = 'btree_gist'"
+        );
+
+        if ($available === null) {
+            return 'btree_gist is not available on this server at all. The tax rate table forbids '
+                .'overlapping validity periods with an exclusion constraint, which needs it — ask the '
+                .'database provider to install the contrib package.';
+        }
+
         /** @var object{allowed: bool}|null $allowed */
         $allowed = $connection->selectOne(
             'select has_database_privilege(current_user, current_database(), ?) as allowed',
             ['CREATE']
         );
 
-        if ($allowed?->allowed === true) {
-            return null;
-        }
-
-        return 'The tax rate table forbids overlapping validity periods with an exclusion constraint, '
-            .'which needs btree_gist. This role cannot create it and it is not installed — ask the '
-            .'database provider to install it, or the migration will stop.';
+        return $allowed?->allowed === true
+            ? null
+            : 'btree_gist is available but this role cannot create it. Either grant CREATE on the '
+                .'database, or have the provider install the extension.';
     }
 
     private function applicationRoleIsBounded(): ?string
@@ -142,16 +154,30 @@ final class VentpayVerifyDeploymentCommand extends Command
     {
         $role = (string) Config::get('ventpay.tenancy.app_role');
 
-        /** @var object{granted: bool}|null $row */
-        $row = $this->database()->selectOne(
-            'select has_table_privilege(?, ?, ?) as granted',
-            [$role, 'tax_rates', 'insert']
-        );
+        // Every write privilege, not just insert. UPDATE is the one that
+        // matters most and was the one missing: "a rate change is a new row,
+        // never an UPDATE" is what makes a document's tax_rate_id
+        // reconstructible, and an UPDATE grant undoes it in place without
+        // adding a single row anybody would notice.
+        $granted = [];
 
-        return $row?->granted === true
-            ? "The application role '{$role}' can write tax rates. The table is global: one tenant's bug "
-                .'would change every tenant\'s VAT.'
-            : null;
+        foreach (['insert', 'update', 'delete', 'truncate'] as $privilege) {
+            /** @var object{granted: bool}|null $row */
+            $row = $this->database()->selectOne(
+                'select has_table_privilege(?, ?, ?) as granted',
+                [$role, 'tax_rates', $privilege]
+            );
+
+            if ($row?->granted === true) {
+                $granted[] = $privilege;
+            }
+        }
+
+        return $granted === []
+            ? null
+            : "The application role '{$role}' can ".implode(', ', $granted).' tax rates. The table is '
+                ."global — one tenant's bug would change every tenant's VAT — and a rate change is a new "
+                .'row, never an edit of the one a document already cites.';
     }
 
     private function database(): ConnectionInterface

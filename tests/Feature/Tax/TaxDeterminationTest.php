@@ -740,3 +740,34 @@ it('IDEGEN országú adószám a belföldi rövidítést sem nyitja ki', functio
     expect($decision->treatment)->toBe(TaxTreatment::Domestic)
         ->and($decision->grounds)->toBe(DecisionGrounds::CustomerDeclaration);
 });
+
+it('a kimaradás NEM téríti el az EU-n kívüli üzleti vevőt', function () {
+    // A kimaradási ág megkerüli a döntési fát. A #46 szűkítése előtt a
+    // darabszám-szabály minden EU-n kívüli, bizonyíték nélküli vevőt elbírálásra
+    // küldött, mielőtt idáig ért volna — utána viszont egy svájci cég az OSS
+    // ágra futott: EU-ÁFA egy hatályon kívüli ügyleten, vagy (svájci kulcs
+    // híján) egy elutasítás, ami azt tanácsolja, töltsünk be svájci ÁFA-kulcsot.
+    tax_rate('HU', 'standard', 2_700);
+
+    config()->set('ventpay.tax.vies_unavailable_treatment', 'oss');
+    vies_is_down();
+
+    $decision = $this->engine->determine(
+        tax_context('CH', business: true, vatNumber: 'CH123456789', evidence: [])
+    );
+
+    expect($decision->treatment)->toBe(TaxTreatment::OutsideScope)
+        ->and($decision->taxAmount->amountMinor)->toBe(0)
+        ->and($decision->grounds)->toBe(DecisionGrounds::CustomerDeclaration);
+});
+
+it('a kimaradás a BELFÖLDI üzleti vevőt sem téríti el', function () {
+    $hu = tax_rate('HU', 'standard', 2_700);
+
+    config()->set('ventpay.tax.vies_unavailable_treatment', 'oss');
+    vies_is_down();
+
+    expect($this->engine->determine(
+        tax_context('HU', business: true, vatNumber: 'HU12345678', evidence: [])
+    )->taxRateId)->toBe($hu);
+});

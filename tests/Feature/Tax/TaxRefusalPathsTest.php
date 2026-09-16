@@ -502,23 +502,6 @@ it('a döntés nem hivatkozhat NEM LÉTEZŐ kulcssorra', function () {
     ]))->toThrow(QueryException::class, 'tax_rate_id');
 });
 
-/*
- * Ide tartozna egy teszt arra, hogy egy HIVATKOZOTT kulcssort nem lehet
- * kihúzni a döntés alól (`restrictOnDelete`). Nem írható meg ebben a
- * készletben, és az ok maga is tanulság:
- *
- * a kulcstáblát csak a tulajdonosi kapcsolat írhatja, az viszont a teszt
- * tranzakcióján KÍVÜL van — a DELETE ezért egy másik kapcsolat még nyitott
- * tranzakciójára várna, ami épp a rá mutató `tax_determinations` sort tartja.
- * Egyik oldal sem tud lépni, és a készlet NEM elbukik, hanem beáll. Ez a
- * legrosszabb mód, ahogy egy tesztsegéd hibás lehet, és egyszer már órákat vitt
- * el belőle.
- *
- * A beszúrás oldali fele (nem létező kulcsra nem hivatkozhat döntés) mérve van
- * fent; a törlés oldali a `ventpay:verify-deployment` hatókörébe tartozik, ami
- * valódi adatbázison, tranzakció nélkül fut.
- */
-
 it('a PDF-ből másolt nem törhető szóközt és a kötőjelet is kezeli', function () {
     // „Ahogy az emberek írják" — és a PDF-ből másolt szám U+00A0-t hordoz, a
     // kézzel írt pedig kötőjelet. A sima `\s+` egyiket sem vágta, tehát a

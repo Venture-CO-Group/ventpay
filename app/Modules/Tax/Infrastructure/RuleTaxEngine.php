@@ -95,12 +95,20 @@ final readonly class RuleTaxEngine implements TaxEngine
             return $this->undecided($context, $problem, $check instanceof ViesOutcome ? $check->checkId : null);
         }
 
-        if ($check === self::UNAVAILABLE) {
+        if ($check === self::UNAVAILABLE && $this->crossBorderUnion($context)) {
             // The service is down and nothing usable is cached, for a customer
             // whose treatment turns on the answer. What to do here is the
             // owner's call (HUMAN-QUEUE #44), because both readings of the
             // specification cost something real: charging OSS VAT to a business
             // that was reverse-charge-eligible, or the reverse.
+            //
+            // Cross-border Union only, and that condition arrived late. The
+            // fallback bypasses the decision tree, so without it a Swiss
+            // business under an outage took the OSS branch: EU VAT on a supply
+            // outside the scope of EU VAT, or — with no Swiss rate on file, and
+            // there should not be one — a refusal telling the operator to load
+            // one. Nowhere else does the answer turn on a verification, so
+            // nowhere else should the fallback reach.
             return $this->unavailableTreatment($context);
         }
 

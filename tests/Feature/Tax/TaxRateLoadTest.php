@@ -83,3 +83,52 @@ it('a kulcsok mind értelmes tartományban vannak', function () {
 
     expect(DB::connection('pgsql_owner')->table('tax_rates')->distinct()->count('country'))->toBe(27);
 });
+
+it('a kulcsok az ÉRVÉNYESSÉGI ABLAKUKKAL együtt kerülnek be', function () {
+    // A bizonylat a kulcssort hivatkozza, és az ablak az, ami ezt jelentéssé
+    // teszi: „melyik kulcs állt aznap". Nyitott végű, 2020-tól érvényes sor egy
+    // 2024-es számlára egy 2026-os kulcsot adna vissza.
+    $this->artisan('ventpay:load-tax-rates', ['--force' => true])->assertSuccessful();
+
+    foreach ($this->ownedTaxRates()->get() as $rate) {
+        expect(substr((string) $rate->valid_from, 0, 10))->toBe('2026-01-01')
+            ->and($rate->valid_to)->toBeNull();
+    }
+});
+
+it('az észt kulcs 24% — 2025 júliusa óta', function () {
+    // Konkrét szám, konkrét teszt. Az előző változat 22%-ot töltött be, ami
+    // 2024-01-01 és 2025-06-30 között volt helyes; minden észt fogyasztónak
+    // kiállított OSS-számla két százalékponttal kevesebbet vallott volna be.
+    $this->artisan('ventpay:load-tax-rates', ['--force' => true])->assertSuccessful();
+
+    expect($this->ownedTaxRates()->where('country', 'EE')->value('rate_bps'))->toBe(2_400);
+});
+
+it('a betöltés MINDEN VAGY SEMMI — félig telt tábla nincs', function () {
+    // A feltevés-sértés korábban FAILURE-rel zárt, de a 27 sor már bent volt:
+    // az üzemeltető azt látta, hogy a betöltés nem állt, közben minden bérlő
+    // ÁFA-táblája megtelt.
+    $this->loadTaxRate('AT', 'standard', 2_900);
+
+    $this->artisan('ventpay:load-tax-rates', ['--force' => true])->assertFailed();
+
+    expect($this->ownedTaxRates()->count())->toBe(1);
+});
+
+it('egy LEZÁRT ablakú meglévő kulcsot is meglévőnek lát', function () {
+    // Egy helyesbítő sor (DE 17%, 2026 végéig) teljesen szokványos. Az előző
+    // változat csak a NYITOTT végű sorokat nézte, tehát ezt nem látta,
+    // megpróbálta betölteni a sajátját, és nyers Postgres-kivétellel állt meg —
+    // hat ország betöltése UTÁN, fél táblát hagyva.
+    $this->loadTaxRate('DE', 'standard', 1_700, '2026-01-01', '2026-12-31');
+
+    $this->artisan('ventpay:load-tax-rates', ['--force' => true])
+        ->expectsOutputToContain('1 already on file')
+        ->assertSuccessful();
+
+    // A meglévő sor érintetlen, a többi huszonhat betöltve.
+    expect($this->ownedTaxRates()->count())->toBe(27)
+        ->and($this->ownedTaxRates()->where('country', 'DE')->count())->toBe(1)
+        ->and($this->ownedTaxRates()->where('country', 'DE')->value('rate_bps'))->toBe(1_700);
+});

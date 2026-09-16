@@ -7,9 +7,11 @@ namespace App\Console\Commands;
 use App\Modules\Tax\Domain\HomeRateAssumption;
 use Illuminate\Console\Command;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use RuntimeException;
 
 /**
  * Loads the standard VAT rates the engine needs (specifikáció 11.4).
@@ -56,13 +58,23 @@ final class VentpayLoadTaxRatesCommand extends Command
      */
     private const STANDARD = [
         'AT' => 2000, 'BE' => 2100, 'BG' => 2000, 'CY' => 1900, 'CZ' => 2100,
-        'DE' => 1900, 'DK' => 2500, 'EE' => 2200, 'ES' => 2100, 'FI' => 2550,
+        'DE' => 1900, 'DK' => 2500, 'EE' => 2400, 'ES' => 2100, 'FI' => 2550,
         'FR' => 2000, 'GR' => 2400, 'HR' => 2500, 'HU' => 2700, 'IE' => 2300,
         'IT' => 2200, 'LT' => 2100, 'LU' => 1700, 'LV' => 2100, 'MT' => 1800,
         'NL' => 2100, 'PL' => 2300, 'PT' => 2300, 'RO' => 2100, 'SE' => 2500,
         'SI' => 2200, 'SK' => 2300,
     ];
 
+    /**
+     * The window these figures are loaded for.
+     *
+     * Not "today" and not open-ended from the beginning of time: the rate a
+     * document charged is reconstructed from the row that was in force on its
+     * day of supply, so the window is what makes the citation mean anything.
+     * Estonia is why this is worth saying — it moved from 22% to 24% on
+     * 2025-07-01, and a row claiming to be valid from 2020 would answer a 2024
+     * invoice with a 2026 rate.
+     */
     private const VALID_FROM = '2026-01-01';
 
     private const SOURCE = 'Európai Bizottság közzététele; tulajdonosi döntés 2026-09-15 — ADÓTANÁCSADÓI MEGERŐSÍTÉSRE VÁR (#45)';
@@ -75,6 +87,8 @@ final class VentpayLoadTaxRatesCommand extends Command
         // changing every tenant's VAT.
         $database = $this->database();
 
+        $home = (string) Config::get('ventpay.tax.home_country');
+
         $this->warn('These rates have NOT been confirmed by a tax adviser (HUMAN-QUEUE #45).');
         $this->line('An invoice carries whatever is in this table to a tax authority.');
 
@@ -85,58 +99,75 @@ final class VentpayLoadTaxRatesCommand extends Command
         $loaded = 0;
         $skipped = 0;
 
-        foreach (self::STANDARD as $country => $bps) {
-            $exists = $database->table('tax_rates')
-                ->where('country', $country)
-                ->where('kind', 'standard')
-                ->whereNull('valid_to')
-                ->exists();
+        try {
+            // All or nothing. Loading row by row left the operator reading
+            // "the load did not run" while every tenant's VAT table had filled
+            // up behind the message — and a single overlapping row stopped it
+            // partway with a raw Postgres error, six countries in.
+            $database->transaction(function () use ($database, $home, &$loaded, &$skipped): void {
+                foreach (self::STANDARD as $country => $bps) {
+                    // ANY row for that country and kind, not just an open-ended
+                    // one. A closed window is an ordinary correction, and it
+                    // overlaps ours just as surely — looking only for open rows
+                    // meant walking into the exclusion constraint.
+                    if ($database->table('tax_rates')->where('country', $country)->where('kind', 'standard')->exists()) {
+                        // Never overwritten. A rate already on file was put
+                        // there by somebody, possibly after advice, and this
+                        // command is not entitled to replace it — a correction
+                        // closes the old window and opens a new one, which is a
+                        // separate and deliberate act.
+                        $skipped++;
 
-            if ($exists) {
-                // Never overwritten. A rate already on file was put there by
-                // somebody, possibly after advice, and this command is not
-                // entitled to replace it — a correction closes the old row and
-                // opens a new one, which is a separate, deliberate act.
-                $skipped++;
+                        continue;
+                    }
 
-                continue;
-            }
+                    $database->table('tax_rates')->insert([
+                        'id' => (string) Str::uuid(),
+                        'country' => $country,
+                        'kind' => 'standard',
+                        'rate_bps' => $bps,
+                        'valid_from' => self::VALID_FROM,
+                        'valid_to' => null,
+                        'source' => self::SOURCE,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
 
-            $database->table('tax_rates')->insert([
-                'id' => (string) Str::uuid(),
-                'country' => $country,
-                'kind' => 'standard',
-                'rate_bps' => $bps,
-                'valid_from' => self::VALID_FROM,
-                'valid_to' => null,
-                'source' => self::SOURCE,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
+                    $loaded++;
+                }
 
-            $loaded++;
-        }
+                $violations = HomeRateAssumption::violations($database->table('tax_rates')->get(), $home);
 
-        $this->info("{$loaded} rate(s) loaded, {$skipped} already on file.");
+                if ($violations !== []) {
+                    // Thrown rather than returned, so the rows go back with it.
+                    // The assumption breaking is the moment the domestic
+                    // shortcut stops being safe, and a half-loaded table is not
+                    // the state to leave anybody in while they think about it.
+                    throw new RuntimeException(implode('; ', $violations));
+                }
+            });
+        } catch (QueryException $e) {
+            // First, because QueryException extends RuntimeException: the other
+            // order swallows it silently and reports a schema refusal as a
+            // broken assumption.
+            //
+            // The schema refused a row. Nothing is loaded, and the operator
+            // gets the constraint rather than a stack trace.
+            $this->error('The database refused a rate: '.$e->getCode().'. Nothing was loaded.');
 
-        $home = (string) Config::get('ventpay.tax.home_country');
-        $violations = HomeRateAssumption::violations($database->table('tax_rates')->get(), $home);
-
-        if ($violations !== []) {
-            // Said here rather than left for the separate check command,
-            // because this is the moment the assumption can break, and the
-            // person who broke it is standing right here.
+            return self::FAILURE;
+        } catch (RuntimeException $e) {
             $this->error(
                 "The domestic shortcut's assumption no longer holds — the engine accepts a {$home} VAT "
                 .'number without verification because inventing one costs MORE tax, and it now costs less:'
             );
-
-            foreach ($violations as $violation) {
-                $this->line('  '.$violation);
-            }
+            $this->line('  '.$e->getMessage());
+            $this->line('Nothing was loaded.');
 
             return self::FAILURE;
         }
+
+        $this->info("{$loaded} rate(s) loaded, {$skipped} already on file.");
 
         return self::SUCCESS;
     }

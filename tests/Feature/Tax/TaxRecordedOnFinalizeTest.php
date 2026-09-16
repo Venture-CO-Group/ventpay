@@ -7,10 +7,12 @@ use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
+use App\Modules\Tax\Domain\Contracts\TaxEngine;
 use App\Modules\Tax\Domain\DecisionGrounds;
 use App\Modules\Tax\Domain\Evidence;
 use App\Modules\Tax\Domain\EvidenceKind;
 use App\Modules\Tax\Domain\ReviewReason;
+use App\Modules\Tax\Domain\TaxContext;
 use App\Modules\Tax\Domain\TaxDecision;
 use App\Modules\Tax\Domain\TaxTreatment;
 use Illuminate\Database\QueryException;
@@ -414,4 +416,83 @@ it('az auditsor akkor sem hordoz adószámot, ha a döntés ELLENŐRZÉSRE hivat
         ->and(array_keys((array) json_decode($audited, true)))->toEqualCanonicalizing([
             'billing_document_id', 'treatment', 'place_of_supply', 'rate_bps', 'grounds', 'review_reason',
         ]);
+});
+
+it('a vevő szavára alapozott döntés TÉNYLEG rögzíthető — motortól a sorig', function () {
+    // A `customer_declaration` egész írási útja mérés nélkül volt: minden
+    // állítás az in-memory döntésobjektumon állt, sort soha nem írt. Ha a
+    // séma CHECK-listájából kimaradna ez az érték, MINDEN bizonyíték nélküli
+    // belföldi számla — épp az az eset, amiért a #46 megszületett — a
+    // beszúrásnál halna el, és a CI nem venné észre.
+    $decision = app(TaxEngine::class)->determine(new TaxContext(
+        customerCountry: 'HU',
+        isBusiness: false,
+        vatNumber: null,
+        evidence: [],
+        amount: Money::of(10_000, new Currency('HUF', 0)),
+        suppliedOn: '2026-04-10',
+    ));
+
+    expect($decision->grounds)->toBe(DecisionGrounds::CustomerDeclaration);
+
+    $id = $this->determinations->record($this->createBillingDocument($this->tenant->id, 'HUF'), $decision);
+
+    expect(DB::table('tax_determinations')->where('id', $id)->value('grounds'))
+        ->toBe('customer_declaration');
+});
+
+it('de MÁS tagállamra hivatkozva nem — ott a bizonyíték-szabály köt', function () {
+    // A rögzítő `inUnion()` ága eddig nulla százalékos fedettségű volt.
+    expect(fn () => $this->determinations->record(null, new TaxDecision(
+        treatment: TaxTreatment::Oss,
+        placeOfSupply: 'AT',
+        taxRateId: $this->atRate,
+        rateBps: 2_000,
+        taxAmount: Money::of(2_000, new Currency('EUR', 2)),
+        evidence: [],
+        grounds: DecisionGrounds::CustomerDeclaration,
+    )))->toThrow(LogicException::class);
+});
+
+it('EU-n kívülre viszont igen — ott nincs EU-ÁFA', function () {
+    $id = $this->determinations->record(null, new TaxDecision(
+        treatment: TaxTreatment::OutsideScope,
+        placeOfSupply: 'US',
+        taxRateId: null,
+        rateBps: 0,
+        taxAmount: Money::of(0, new Currency('EUR', 2)),
+        evidence: [],
+        grounds: DecisionGrounds::CustomerDeclaration,
+    ));
+
+    expect(DB::table('tax_determinations')->where('id', $id)->value('place_of_supply'))->toBe('US');
+});
+
+it('a rögzítő a KONFIGURÁLT honos országot olvassa, nem egy beégetettet', function () {
+    // Egyetlen teszt sem futtatta nem-HU honos országgal.
+    config()->set('ventpay.tax.home_country', 'AT');
+
+    $id = $this->determinations->record(null, new TaxDecision(
+        treatment: TaxTreatment::Domestic,
+        placeOfSupply: 'AT',
+        taxRateId: $this->atRate,
+        rateBps: 2_000,
+        taxAmount: Money::of(2_000, new Currency('EUR', 2)),
+        evidence: [],
+        grounds: DecisionGrounds::CustomerDeclaration,
+    ));
+
+    expect(DB::table('tax_determinations')->where('id', $id)->value('grounds'))
+        ->toBe('customer_declaration');
+
+    // És a régi honos ország mostantól elutasítva.
+    expect(fn () => $this->determinations->record(null, new TaxDecision(
+        treatment: TaxTreatment::Domestic,
+        placeOfSupply: 'HU',
+        taxRateId: $this->huRate,
+        rateBps: 2_700,
+        taxAmount: Money::of(2_700, new Currency('HUF', 0)),
+        evidence: [],
+        grounds: DecisionGrounds::CustomerDeclaration,
+    )))->toThrow(LogicException::class);
 });
