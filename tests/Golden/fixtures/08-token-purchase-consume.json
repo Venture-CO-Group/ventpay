@@ -1,0 +1,23 @@
+{
+  "name": "Token-csomag vásárlás, majd fogyasztás",
+  "source": "Spec 14.3 harmadik bekezdése. A fel nem használt token KÖTELEZETTSÉG: bevételként elszámolva a mérleg minden eladott, de fel nem használt tokennel hazudik.",
+  "events": [
+    {"name": "token_package.purchased", "payload": {"package_id": "tp-8", "amount_minor": 50000, "currency": "HUF"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-8", "amount_minor": 50000, "currency": "HUF"}},
+    {"name": "tokens.consumed", "payload": {"wallet_id": "w-8", "amount_minor": 1000, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Token package purchased", "currency": "HUF", "lines": [
+      ["1200", "D", 50000, 50000],
+      ["2300", "C", 50000, 50000]
+    ]},
+    {"description": "Payment succeeded", "currency": "HUF", "lines": [
+      ["1100", "D", 50000, 50000],
+      ["1200", "C", 50000, 50000]
+    ]},
+    {"description": "Tokens consumed", "currency": "HUF", "lines": [
+      ["2300", "D", 1000, 1000],
+      ["4200", "C", 1000, 1000]
+    ]}
+  ]
+}

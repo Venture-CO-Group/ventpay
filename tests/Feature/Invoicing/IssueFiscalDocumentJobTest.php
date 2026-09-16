@@ -52,7 +52,14 @@ it('a véglegesített bizonylat kiállítást INDÍT, de nem vár rá', function
 
     Event::dispatch(new OutboxEvent(
         name: 'billing_document.finalized',
-        payload: ['billing_document_id' => $documentId],
+        // Ugyanaz az alak, amit a Billing valóban küld: a ledger listener is
+        // erre az eseményre ül, és egy hiányos payload ott áll meg.
+        payload: [
+            'billing_document_id' => $documentId,
+            'total_minor' => 12_700,
+            'tax_minor' => 2_700,
+            'currency' => 'HUF',
+        ],
         id: (string) Str::uuid(),
         tenantId: $this->tenant->id,
     ));

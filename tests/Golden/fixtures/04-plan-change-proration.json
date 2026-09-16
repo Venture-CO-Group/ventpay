@@ -1,0 +1,19 @@
+{
+  "name": "Plan-váltás arányosítással",
+  "source": "Az arányosítás a bizonylaton dől el, nem a ledgerben: a könyvelés azt látja, amit a bizonylat mond. Nettó 3 937 + 27% = 1 063 ÁFA = 5 000 Ft különbözet.",
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-4", "total_minor": 5000, "tax_minor": 1063, "currency": "HUF"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-4", "amount_minor": 5000, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "HUF", "lines": [
+      ["1200", "D", 5000, 5000],
+      ["4100", "C", 3937, 3937],
+      ["2100", "C", 1063, 1063]
+    ]},
+    {"description": "Payment succeeded", "currency": "HUF", "lines": [
+      ["1100", "D", 5000, 5000],
+      ["1200", "C", 5000, 5000]
+    ]}
+  ]
+}

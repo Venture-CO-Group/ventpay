@@ -43,6 +43,14 @@ it('minden olvasott ventpay konfigurációs kulcs létezik', function () {
         );
 
         foreach ($matches[1] as $key) {
+            if (str_ends_with($key, '.')) {
+                // A kulcs előtagja, amit futásidőben egy változó egészít ki
+                // (`'ventpay.ledger.mappings.'.$event->name`). Az előtag
+                // létezését nem a `Config::has` dönti el — a mögötte lévő
+                // tömb igen, és azt a leképzés saját tesztjei mérik.
+                continue;
+            }
+
             if (! Config::has($key)) {
                 $missing[] = str_replace(base_path().'/', '', $path).': '.$key;
             }

@@ -124,7 +124,18 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 'subscription_id' => (string) $frozen->subscription_id,
                 'customer_id' => (string) $frozen->customer_id,
                 'total_minor' => (int) $frozen->total_minor,
+                // The split, because the ledger needs it and reading it back
+                // would be a second source of truth for a frozen document. The
+                // revenue line is the total less the tax; sending only the
+                // total would leave the mapping to derive VAT with a rate it
+                // must not know (the eleventh prohibition).
+                'subtotal_minor' => (int) $frozen->subtotal_minor,
+                'tax_minor' => (int) $frozen->tax_minor,
+                'discount_minor' => (int) $frozen->discount_minor,
                 'currency' => (string) $frozen->currency,
+                // The moment the entry belongs to. A relay catching up after
+                // an outage must not book Friday's revenue at Monday's rate.
+                'occurred_at' => $now->toIso8601String(),
             ]));
         });
 

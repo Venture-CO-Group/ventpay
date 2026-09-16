@@ -1,0 +1,71 @@
+{
+  "name": "B2B fordított adózás — nincs ÁFA-sor",
+  "source": "Spec 11: határon átnyúló uniós B2B. A nulla ÁFA nem nulla forintos sor, hanem HIÁNYZÓ sor: nem volt ÁFA, nem csak éppen semennyi.",
+  "fx": [
+    {
+      "currency": "EUR",
+      "rate": "390.5",
+      "quote_date": "2026-05-01",
+      "unit": 1
+    }
+  ],
+  "events": [
+    {
+      "name": "billing_document.finalized",
+      "payload": {
+        "billing_document_id": "bd-3",
+        "total_minor": 10000,
+        "tax_minor": 0,
+        "currency": "EUR",
+        "occurred_at": "2026-05-01T10:00:00+00:00"
+      }
+    },
+    {
+      "name": "payment.succeeded",
+      "payload": {
+        "payment_id": "p-3",
+        "amount_minor": 10000,
+        "currency": "EUR",
+        "occurred_at": "2026-05-01T10:00:00+00:00"
+      }
+    }
+  ],
+  "expected_entries": [
+    {
+      "description": "Billing document finalised",
+      "currency": "EUR",
+      "lines": [
+        [
+          "1200",
+          "D",
+          10000,
+          39050
+        ],
+        [
+          "4100",
+          "C",
+          10000,
+          39050
+        ]
+      ]
+    },
+    {
+      "description": "Payment succeeded",
+      "currency": "EUR",
+      "lines": [
+        [
+          "1100",
+          "D",
+          10000,
+          39050
+        ],
+        [
+          "1200",
+          "C",
+          10000,
+          39050
+        ]
+      ]
+    }
+  ]
+}

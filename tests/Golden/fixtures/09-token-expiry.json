@@ -1,0 +1,23 @@
+{
+  "name": "Token lejárat",
+  "source": "A lejárat ugyanúgy bevétel, mint a fogyasztás: a szolgáltatási kötelezettség megszűnt, és ami mögötte állt, az a miénk. A különbség nem a könyvelésben van, hanem abban, hogy a vevő nem kapott érte semmit — ezért kell a lejárat előtti értesítés (spec 16).",
+  "events": [
+    {"name": "token_package.purchased", "payload": {"package_id": "tp-9", "amount_minor": 50000, "currency": "HUF"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-9", "amount_minor": 50000, "currency": "HUF"}},
+    {"name": "tokens.expired", "payload": {"wallet_id": "w-9", "amount_minor": 2000, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Token package purchased", "currency": "HUF", "lines": [
+      ["1200", "D", 50000, 50000],
+      ["2300", "C", 50000, 50000]
+    ]},
+    {"description": "Payment succeeded", "currency": "HUF", "lines": [
+      ["1100", "D", 50000, 50000],
+      ["1200", "C", 50000, 50000]
+    ]},
+    {"description": "Tokens expired", "currency": "HUF", "lines": [
+      ["2300", "D", 2000, 2000],
+      ["4200", "C", 2000, 2000]
+    ]}
+  ]
+}

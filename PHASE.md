@@ -18,6 +18,69 @@
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
 
+## M4.1 packet állapota — Ledger-leképzés (2026-09-17)
+
+Ág: `feat/m4-ledger`. Spec 14.3.
+
+> Ez az a packet, ahol a legkönnyebb csendben elrontani a pénzügyet: egy rossz
+> leképzés kiegyenlített tételt ír, a mérleg stimmel, és az állítás hamis.
+
+- [x] **a leképzés KONFIGURÁCIÓ** (`ventpay.ledger.mappings`). Ugyanaz az érv,
+      mint az adódöntési fánál: a számlatükör könyvelői jóváhagyásra vár (#1),
+      és a jóváhagyott változás legyen telepítés, ne kiadás. A motor annyit tud,
+      hogy egy eseményből összegszerepeket számol (`total`, `net`, `tax`,
+      `amount`, `fee`), és a szerepeket a táblázat szerint teszi számlákra —
+      kifejezés a konfigurációban nincs, mert egy kifejezéseket kiértékelő
+      konfiguráció bármit meg tud csinálni
+- [x] **a mapper TISZTA**: esemény be, tétel ki, olvasás nélkül. Ettől jelent
+      valamit az aranyminta: a forgatókönyv egy eseménylista és egy elvárt
+      sorhalmaz, és nincs köztük semmi, ami egy eltérést megmagyarázna
+- [x] **egy tételen belül EGY konverzió van.** Soronként konvertálva és
+      soronként kerekítve a forintos tartozik- és követel-oldal eltérhet, míg a
+      deviza bitre egyezik — a trigger ezt nem fogja meg, mert az a tétel
+      devizáját nézi. A tétel összege konvertálódik egyszer, és a largest
+      remainder osztja szét. **Ezt a hibát a saját tesztem nem fogta meg**
+      (minden esetemben az első sor összege megegyezett a tételével); a
+      hibaültetés mutatta meg, és lett belőle teszt
+- [x] **a nulla ÁFA nem nulla forintos sor, hanem HIÁNYZÓ sor.** A fordított
+      adózásnál nem volt ÁFA — nem csak éppen semennyi
+- [x] **a hiányzó mezőt nem olvassa nullának.** Egy hiányzó összeg nullaként
+      kiegyenlített, értelmetlen tételt ad; a hiányzó deviza forintként pótolva
+      két-háromszázszoros összeget tenne a mérlegbe
+- [x] **idempotens az esemény azonosítójára**, részleges unique indexszel. A
+      relay legalább egyszer kézbesít, az ötödik tiltás szerint pedig ledger
+      sort törölni nem lehet: a duplikátumnak megírhatatlannak kell lennie, és
+      ez csak az adatbázisban lehet igaz
+- [x] **tíz aranyminta-fixture**, kézzel a spec 14.2 tükréből és 14.3
+      tételeiből — nem a kód kimenetéből. Egy futtatásból generált elvárás csak
+      azt állítja, hogy a kód ugyanaz maradt, nem azt, hogy helyes
+- [x] a teljes visszatérítés forgatókönyve után **minden érintett számla
+      egyenlege nulla**, és ezt a futtató külön méri
+- [x] **az esemény a saját idejében könyvelődik.** Egy kimaradás után futó relay
+      különben pénteki bevételt könyvelne hétfői árfolyamon
+
+### Amit a packet KÖZBEN talált
+
+- **a `billing_document.finalized` esemény nem vitte az ÁFA-bontást**, tehát
+  élesben minden véglegesítés elakadt volna a ledgeren. Az esemény most viszi a
+  nettót, az ÁFÁ-t és a kedvezményt — a leképzés nem származtathat ÁFÁ-t
+  kulccsal, amit nem is ismerhet (tizenegyedik tiltás)
+- a `dispute.lost` eredeti leképzése visszatérítési kötelezettséget oldott, ami
+  nem igaz: a chargebacknél nem egyeztünk bele semmibe. A **követelés áll
+  vissza**, és hogy behajtjuk-e vagy leírjuk, az külön döntés, külön eseménnyel
+  — így a 07-es és a 10-es forgatókönyv egymásra épül
+
+### Amit ez a packet NEM csinál
+
+- nem billenti a `LEDGER_AUTHORITATIVE` kapcsolót — a számlatükör és a
+  leképzések könyvelői jóváhagyása a #1
+- a `psp_fee.observed`, `dispute.fee_charged`, `billing_document.credited`,
+  `billing_document.uncollectible` és a token-események **leképzése kész, a
+  kibocsátójuk még nincs** — az M4.2 és az M4.4 hozza őket. A leképzés előbb
+  van bizonyítva, mint a kibocsátó, és ez szándékos
+- az ÁFA visszafordítása behajthatatlan követelésnél adójogi kérdés, a
+  könyvelői jóváhagyás része (#1)
+
 ## M3.3 packet állapota — Fiskális kiállítás (2026-09-16)
 
 Ág: `feat/m3-invoicing`. Spec 13.

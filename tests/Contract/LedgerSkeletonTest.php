@@ -5,24 +5,32 @@ declare(strict_types=1);
 use App\Modules\Ledger\Domain\Contracts\Ledger;
 use Symfony\Component\Finder\Finder;
 
-it('a leképzés még nincs implementálva — az M4 dolga', function () {
-    // A packet szándékosan csontváz: esemény → tétel leképzés aranyminta-
-    // fixture nélkül csendben rossz könyvelést ír, és az M4 hozza a fixture-öket.
+it('a leképzés EGY helyen él — modulokba szórva nem', function () {
+    // Az M0-ban ez a teszt azt őrizte, hogy a leképzés még nincs megírva; az
+    // M4.1-gyel megvan, és a szabály a helyére lép: eseménynév a leképzési
+    // táblán kívül máshol nem dönt könyvelésről. Szétszórva a „miért ennyi a
+    // bevétel" kérdésre annyi válasz van, ahány modul.
     $offenders = [];
-    $finder = (new Finder)->files()->in(base_path('app/Modules/Ledger'))->name('*.php');
+    $finder = (new Finder)->files()->in(base_path('app/Modules'))->name('*.php');
 
     foreach ($finder as $file) {
+        $relative = $file->getRelativePathname();
+
+        // A leképzés gazdája, és a kiállító, ami a nevet eseményszűrőként
+        // használja — egyik sem dönt számlakódról.
+        if (str_contains($relative, 'Ledger/Domain/LedgerMapper.php')
+            || str_contains($relative, 'Invoicing/Providers/InvoicingServiceProvider.php')
+            || str_contains($relative, 'Billing/Infrastructure/DatabaseBillingDocuments.php')) {
+            continue;
+        }
+
         $contents = $file->getContents();
 
-        foreach ([
-            'LedgerMapper',
-            'subscription.created',
-            'payment.succeeded',
-            'billing_document.finalized',
-        ] as $needle) {
-            if (str_contains($contents, $needle)) {
-                $offenders[] = $file->getRelativePathname().' → '.$needle;
-            }
+        // Egy számlakód (négy számjegy, 1-9 kezdettel) idézőjelben, a Ledger
+        // modulon kívül: valaki könyvelési döntést hozott a maga szakállára.
+        if (! str_starts_with($relative, 'Ledger/')
+            && preg_match('/[\'"][1-9][0-9]{3}[\'"]/', $contents) === 1) {
+            $offenders[] = $relative.' → számlakód a leképzési táblán kívül';
         }
     }
 
