@@ -148,3 +148,67 @@ it('a már archivált PDF-et nem tölti le újra', function () {
 
     expect($invoicer->pdfFetches)->toBe(1);
 });
+
+it('a hiányzó PDF-et a következő kör felveszi', function () {
+    // A számla kiállítva, a fájl nem jött meg. Egy újabb kérés a
+    // SZOLGÁLTATÓTÓL nem lenne szabad, hogy második számlát csináljon — de a
+    // fájlt le kell tölteni, mert az archívum enélkül hiányos.
+    $failing = true;
+
+    $invoicer = archiving_invoicer(
+        fn () => archiving_issued('2026-A-6'),
+        function () use (&$failing) {
+            if ($failing) {
+                throw InvoicerUnavailable::because('a PDF-végpont nem válaszol');
+            }
+
+            return new PdfResult('%PDF-1.4 megjött');
+        },
+    );
+
+    $documentId = $this->createBillingDocument($this->tenant->id);
+    $id = app(FiscalIssuance::class)->issueFor($documentId);
+
+    expect(DB::table('fiscal_documents')->where('id', $id)->value('pdf_reference'))->toBeNull();
+
+    $failing = false;
+    app(FiscalIssuance::class)->issueFor($documentId);
+
+    /** @var object{state: string, number: string, pdf_reference: ?string} $row */
+    $row = DB::table('fiscal_documents')->where('id', $id)->first();
+
+    expect($row->pdf_reference)->not->toBeNull()
+        // És a szolgáltatót számláért nem kérdeztük újra: a sor már kiállított.
+        ->and($row->number)->toBe('2026-A-6')
+        ->and($invoicer->pdfFetches)->toBe(2);
+
+    expect(Storage::disk('local')->get((string) $row->pdf_reference))->toBe('%PDF-1.4 megjött');
+});
+
+it('a bekötetlen ventVault HANGOSABB hiba — nem a szolgáltatóé', function () {
+    // VENTVAULT_ENABLED=true, de nincs mögötte vault. Ezt nem oldja meg a
+    // következő próbálkozás: telepítési hiba, nem kimaradás.
+    Log::spy();
+
+    archiving_invoicer(
+        fn () => archiving_issued('2026-A-7'),
+        fn () => new PdfResult('%PDF-1.4'),
+    );
+
+    config()->set('ventpay.family.ventvault_enabled', true);
+
+    $id = app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id));
+
+    /** @var object{state: string, pdf_reference: ?string} $row */
+    $row = DB::table('fiscal_documents')->where('id', $id)->first();
+
+    // A számla ettől még kiállt: a sorszám létezik, és egy fájl hiánya nem
+    // teheti kétségessé.
+    expect($row->state)->toBe('issued')
+        ->and($row->pdf_reference)->toBeNull()
+        ->and(Storage::disk('local')->allFiles())->toBe([]);
+
+    Log::shouldHaveReceived('error')->withArgs(
+        fn (string $message): bool => str_contains($message, 'PDF')
+    );
+});

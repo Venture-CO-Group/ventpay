@@ -8,6 +8,7 @@ use App\Modules\Invoicing\Domain\InvoicerUnavailable;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\Invoicing\ProformaRequest;
+use App\Modules\Invoicing\Domain\Invoicing\ReceiptRequest;
 use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -239,4 +240,50 @@ it('a vevő nevében lévő & nem teszi olvashatatlanná a kérést', function (
 
         return true;
     });
+});
+
+it('a PDF-letöltés a szolgáltató saját kérésformájával megy, és bájtokat ad vissza', function () {
+    // A számla PDF-je nyolc évig őrzött bizonylat. Ami itt visszajön, azt az
+    // archívum base64 nélkül, bájtra pontosan teszi el.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok('2026-A-9', base64_encode('%PDF-1.4 valódi')))]);
+
+    $pdf = app(Invoicer::class)->fetchPdf('2026-A-9');
+
+    expect($pdf->bytes)->toBe('%PDF-1.4 valódi');
+
+    Http::assertSent(function (Request $request): bool {
+        $body = (string) $request->body();
+
+        // A szolgáltató külön gyökérelemet vár a letöltésre, és a sorszámot,
+        // amit ő adott — nem egy belső azonosítót.
+        return str_contains($body, 'xmlszamlapdf') && str_contains($body, '2026-A-9');
+    });
+});
+
+it('a dokumentum nélküli válasz KIMARADÁS, nem üres PDF', function () {
+    // Üres bájtsorral visszatérni annyi lenne, mint azt állítani, hogy a
+    // számla megvan — az archívum ezt (helyesen) eldobná, de a hívó addigra
+    // már sikernek látta.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok('2026-A-10', ''))]);
+
+    expect(fn () => app(Invoicer::class)->fetchPdf('2026-A-10'))
+        ->toThrow(InvoicerUnavailable::class);
+});
+
+it('a nyugta a szolgáltató nyugta-kérésével megy', function () {
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0" encoding="UTF-8"?><xmlnyugtavalasz><sikeres>true</sikeres>'
+        .'<szamlaszam>NYG-2026-1</szamlaszam></xmlnyugtavalasz>'
+    )]);
+
+    $result = app(Invoicer::class)->receipt(new ReceiptRequest(
+        documentReference: 'BD-7',
+        total: Money::of(12_700, new Currency('HUF', 0)),
+        idempotencyKey: 'rec-1',
+    ));
+
+    expect($result->number)->toBe('NYG-2026-1')
+        ->and($result->kind)->toBe(FiscalDocumentKind::Receipt);
+
+    Http::assertSent(fn (Request $request): bool => str_contains((string) $request->body(), 'xmlnyugtacreate'));
 });
