@@ -76,7 +76,7 @@ final class LedgerPoster implements Ledger
             );
         }
 
-        if ($this->entries()->where('source_event_id', $sourceEventId)->exists()) {
+        if ($this->alreadyPostedFor($sourceEventId)) {
             return null;
         }
 
@@ -90,11 +90,35 @@ final class LedgerPoster implements Ledger
                 fxRateId: $fxRateIds[0] ?? null,
                 fxQuoteDate: $fxQuoteDate,
             );
-        } catch (UniqueConstraintViolationException) {
-            // Two relays reached the same event at once. The index decided;
-            // this is the one that lost, and losing means the work is done.
+        } catch (UniqueConstraintViolationException $e) {
+            // Two relays reached the same event at once — IF the index that
+            // fired was the one on the source event. Any other unique
+            // violation swallowed here would leave the relay marking the event
+            // published with no entry written: a missing revenue line that
+            // nothing ever reports. So the claim is checked rather than
+            // assumed.
+            if (! $this->alreadyPostedFor($sourceEventId)) {
+                throw $e;
+            }
+
             return null;
         }
+    }
+
+    /**
+     * Whether this event already has an entry.
+     *
+     * Impure by declaration, and the declaration matters: the answer changes
+     * between the check before the write and the check after a unique
+     * violation — that is the whole point of asking twice. Without the tag the
+     * analyser remembers the first answer and reads the second check as dead
+     * code, which is exactly backwards.
+     *
+     * @phpstan-impure
+     */
+    private function alreadyPostedFor(string $sourceEventId): bool
+    {
+        return $this->entries()->where('source_event_id', $sourceEventId)->exists();
     }
 
     public function postManual(JournalEntryDraft $draft, string $createdBy, string $approvedBy): PostedEntry

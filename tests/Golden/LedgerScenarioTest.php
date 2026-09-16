@@ -208,8 +208,11 @@ it('az ellentételezés után a nettó hatás NULLA', function (string $file) {
     }
 })->with(ledger_scenarios());
 
-it('van aranyminta, és mind a tíz kötelező forgatókönyv megvan', function () {
-    // Enélkül a fenti két teszt üres adathalmazon zöld — a legrosszabb fajta
-    // zöld, mert bizonyítéknak látszik.
-    expect(ledger_scenarios())->toHaveCount(10);
+it('van aranyminta, és minden kötelező forgatókönyv megvan', function () {
+    // Enélkül a fenti tesztek üres adathalmazon zöldek — a legrosszabb fajta
+    // zöld, mert bizonyítéknak látszik. Tíz a terv szerinti kötelező készlet,
+    // a tizenegyedik a kedvezményes eset: azt egy review-kör tette hozzá,
+    // miután kiderült, hogy a „bevétel a végösszeg mínusz az ÁFA, nem a
+    // listaár" állítást egyetlen forgatókönyv sem mérte.
+    expect(ledger_scenarios())->toHaveCount(11);
 });

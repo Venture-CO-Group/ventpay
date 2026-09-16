@@ -20,3 +20,14 @@ hibás. Ha valóban a fixture téves, az **külön commit, külön review, indok
 8. `08-token-purchase-consume.json` — token-csomag vásárlás, majd fogyasztás
 9. `09-token-expiry.json` — token lejárat
 10. `10-uncollectible.json` — dunning kimerül, leírás
+
+## Amit a review-kör tett hozzá
+
+11. `11-discounted-invoice.json` — kedvezményes bizonylat, ahol a `subtotal_minor`
+    eltér a `total_minor − tax_minor` értéktől. Enélkül a leképzés a listaárat
+    könyvelhette volna bevételként, és a tíz kötelező forgatókönyv közül egy sem
+    szólt volna: egyik sem visz kedvezményt.
+
+A 02-es fixture árfolyama (`387.505`) szintén szándékos: kerek árfolyammal a
+soronkénti és a tételszintű konverzió UGYANAZT adja, tehát az aranyminta nem
+bizonyítja azt, amit a saját leírása állít.

@@ -108,6 +108,11 @@ final class RelayOutbox
                     payload: $payload,
                     id: $id,
                     tenantId: (string) $row->tenant_id,
+                    // The row's own moment, not this one. A relay catching up
+                    // after an outage publishes Friday's events on Monday, and
+                    // a consumer that dates anything by "now" would use the
+                    // wrong day — for the ledger, the wrong exchange rate.
+                    occurredAt: (string) $row->created_at,
                 ));
 
                 $published++;

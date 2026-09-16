@@ -6,7 +6,10 @@ use App\Modules\Fx\Domain\AppliedRate;
 use App\Modules\Fx\Domain\Contracts\Fx;
 use App\Modules\Fx\Domain\FxConversion;
 use App\Modules\Ledger\Application\PostLedgerEntries;
+use App\Modules\Ledger\Domain\JournalEntryDraft;
+use App\Modules\Ledger\Domain\JournalLineDraft;
 use App\Modules\Ledger\Domain\UnmappedLedgerEvent;
+use App\Modules\Ledger\Infrastructure\LedgerPoster;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -183,4 +186,98 @@ it('a szolgáltatás közvetlenül is hívható, és ugyanazt teszi', function (
 
     expect($posted)->not->toBeNull()
         ->and((int) DB::table('journal_lines')->where('account_code', '5100')->value('debit_minor'))->toBe(320);
+});
+
+it('a relay által közzétett esemény a SAJÁT idejében könyvelődik', function () {
+    // Egy kimaradás után a relay pénteki eseményeket publikál hétfőn. Ha a
+    // könyvelés napja a „most" lenne, a pénteki devizás fizetés hétfői
+    // árfolyamon könyvelődne — és az fx_quote_date hétfőt idézne.
+    $event = new OutboxEvent(
+        name: 'payment.succeeded',
+        payload: ['payment_id' => 'p-late', 'amount_minor' => 12_700, 'currency' => 'EUR'],
+        id: (string) Str::uuid(),
+        tenantId: $this->tenant->id,
+        occurredAt: '2026-05-01T10:00:00+00:00',
+    );
+
+    app(PostLedgerEntries::class)->handle($event);
+
+    expect((string) DB::table('journal_entries')->value('occurred_at'))->toContain('2026-05-01');
+});
+
+it('MÁS bérlő eseményét nem könyveli a bekötött bérlő könyvébe', function () {
+    // A runFor átállítja a session-változót, tehát az RLS ezt átengedné: a
+    // sor a másik bérlő könyvébe kerülne, és semmi nem szólna.
+    $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
+
+    expect(fn () => app(PostLedgerEntries::class)->handle(new OutboxEvent(
+        name: 'payment.succeeded',
+        payload: ['payment_id' => 'p-x', 'amount_minor' => 100, 'currency' => 'HUF'],
+        id: (string) Str::uuid(),
+        tenantId: $beta->id,
+    )))->toThrow(RuntimeException::class);
+
+    expect(DB::table('journal_entries')->count())->toBe(0);
+});
+
+it('egy tétel EGY jegyzést idézhet — kettőt nem', function () {
+    // A könyvelési deviza a forint, és minden jegyzés ellene szól, tehát egy
+    // konverzió egy jegyzést használ. Kettő pivotot jelentene, amit ez a séma
+    // nem tud idézni — és az elsőt egyedül rögzítve teljes hivatkozásnak
+    // látszana valami másra.
+    $draft = new JournalEntryDraft('Teszt', new Currency('EUR', 2), [
+        JournalLineDraft::debit('1200', Money::of(100, new Currency('EUR', 2)), Money::of(39_000, new Currency('HUF', 0))),
+        JournalLineDraft::credit('4100', Money::of(100, new Currency('EUR', 2)), Money::of(39_000, new Currency('HUF', 0))),
+    ]);
+
+    expect(fn () => app(LedgerPoster::class)->postForEvent($draft, (string) Str::uuid(), ['rate-1', 'rate-2']))
+        ->toThrow(RuntimeException::class);
+});
+
+/*
+ * Amit ez a fájl NEM fed le, és miért.
+ *
+ * A `postForEvent` elkapja a `UniqueConstraintViolationException`-t, majd
+ * visszaolvassa, hogy tényleg a forrásesemény indexe sértett-e — ha nem, tovább
+ * dob. A „nem az" ág teszteléséhez egy MÁSIK egyedi kényszert kellene
+ * megsérteni a `journal_entries`-en, amihez a teszten belül kellene indexet
+ * létrehozni az owner-kapcsolaton. Az a DDL a teszt tranzakcióján kívül
+ * commitálódna, tehát egy megszakadt futás után ott maradna, és a többi
+ * ledger-teszt ismétlődő leírásain elhasalna. Egy törékeny teszt, ami képes
+ * megmérgezni a sémát, rosszabb, mint egy kimondottan fedetlen ág.
+ */
+it('a könyvelési nap a BÉRLŐ napja, nem az UTC-é', function () {
+    // Budapesten 2027. január 1. 00:30 — UTC-ben még december 31. Ha a
+    // konverzió napja az UTC-s dátum lenne, egy előző évi árfolyamot keresne:
+    // itt olyat, ami nem is létezik.
+    config()->set('ventpay.fx.provider', 'mnb');
+    config()->set('ventpay.live.fx', true);
+    app()->forgetInstance(Fx::class);
+
+    DB::table('fx_rates')->insert([
+        'id' => (string) Str::uuid(),
+        'currency' => 'EUR',
+        'unit' => 1,
+        'rate' => '400',
+        // CSAK az újévi jegyzés létezik.
+        'quote_date' => '2027-01-01',
+        'source' => 'mnb',
+        'fetched_at' => now(),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    app(PostLedgerEntries::class)->handle(new OutboxEvent(
+        name: 'payment.succeeded',
+        payload: ['payment_id' => 'p-tz', 'amount_minor' => 10_000, 'currency' => 'EUR'],
+        id: (string) Str::uuid(),
+        tenantId: $this->tenant->id,
+        // UTC-ben megadva, ahogy a relay is adja (a sor `created_at`-je). Ha
+        // a pillanat már a bérlő zónájában érkezne, a hiba nem látszana: a
+        // formázás abban a zónában amúgy is a helyes napot adná.
+        occurredAt: '2026-12-31T23:30:00+00:00',
+    ));
+
+    expect((string) DB::table('journal_entries')->value('fx_quote_date'))->toContain('2027-01-01')
+        ->and((int) DB::table('journal_lines')->value('huf_amount_minor'))->toBe(40_000);
 });

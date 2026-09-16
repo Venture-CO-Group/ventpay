@@ -39,6 +39,21 @@ final class UnmappedLedgerEvent extends RuntimeException
         );
     }
 
+    public static function notAnAmount(string $event, string $field, string $type): self
+    {
+        return new self(
+            "Event '{$event}' carries '{$field}' as {$type}, and a ledger amount is an integer of minor units. "
+            .'Cast, a null would read as zero and a fraction would be truncated — both of them balanced, and both untrue.'
+        );
+    }
+
+    public static function malformedMapping(string $event): self
+    {
+        return new self(
+            "The ledger mapping for '{$event}' is not a mapping: it needs a description and a list of lines."
+        );
+    }
+
     public static function unknownRole(string $event, string $role): self
     {
         return new self("The ledger mapping for '{$event}' asks for amount role '{$role}', which no event provides.");

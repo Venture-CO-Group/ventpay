@@ -140,27 +140,6 @@ it('az elvesztett chargeback a KÖVETELÉST állítja vissza', function () {
     ]);
 });
 
-it('a jóváíró bizonylat a bevételt és az ÁFÁ-t fordítja vissza', function () {
-    $draft = mapper()->map(mapper_event('billing_document.credited', [
-        'billing_document_id' => 'bd-6',
-        'total_minor' => 5_000,
-        'tax_minor' => 1_063,
-        'currency' => 'HUF',
-    ]));
-
-    $lines = collect($draft->lines)->map(fn ($line): array => [
-        $line->accountCode, $line->isDebit ? 'D' : 'C', $line->amount->amountMinor,
-    ])->all();
-
-    // A kifizetés külön mozgás: a visszatérítésbe beleegyezni és kifizetni
-    // két különböző nap.
-    expect($lines)->toBe([
-        ['4100', 'D', 3_937],
-        ['2100', 'D', 1_063],
-        ['2400', 'C', 5_000],
-    ]);
-});
-
 it('a token-vásárlás KÖTELEZETTSÉG, nem bevétel', function () {
     // A fel nem használt token a vevő pénze, nem a miénk. Bevételként
     // elszámolva a mérleg minden eladott, de fel nem használt tokennel
@@ -248,6 +227,97 @@ it('a hiányos payload MEGÁLL — nem könyvel nullát', function () {
     expect(fn () => mapper()->map(mapper_event('billing_document.finalized', [
         'billing_document_id' => 'bd-3',
         'currency' => 'EUR',
+    ])))->toThrow(UnmappedLedgerEvent::class);
+});
+
+it('a NULL összeg nem nulla — megáll', function () {
+    // A `array_key_exists` igaz nullra is, a `(int) null` nulla, a nulla sort
+    // pedig a mapper eldobja. Az eredmény egy KIEGYENLÍTETT tétel, ami azt
+    // állítja, hogy fordított adózású ügylet volt: a bevétel 2 700-zal túl,
+    // a fizetendő ÁFA sehol. Semmi nem áll meg, semmi nem naplózódik.
+    expect(fn () => mapper()->map(mapper_event('billing_document.finalized', [
+        'billing_document_id' => 'bd-null',
+        'total_minor' => 12_700,
+        'tax_minor' => null,
+        'currency' => 'HUF',
+    ])))->toThrow(UnmappedLedgerEvent::class);
+});
+
+it('a TÖRT összeg sem csúszik át csonkolva', function () {
+    // A payload JSON-on megy át: egy upstream float törtként jön vissza, és
+    // egészre mosva a ledger fillérekkel téved — hangtalanul. Az első tiltás
+    // nem csak a tárolásra vonatkozik.
+    expect(fn () => mapper()->map(mapper_event('payment.succeeded', [
+        'payment_id' => 'p-float',
+        'amount_minor' => 12_700.99,
+        'currency' => 'HUF',
+    ])))->toThrow(UnmappedLedgerEvent::class);
+});
+
+it('a SZÖVEGES összeget sem értelmezi', function () {
+    // (int) "12 700" === 12.
+    expect(fn () => mapper()->map(mapper_event('payment.succeeded', [
+        'payment_id' => 'p-string',
+        'amount_minor' => '12 700',
+        'currency' => 'HUF',
+    ])))->toThrow(UnmappedLedgerEvent::class);
+});
+
+it('a teljesen NULLA összegű esemény nem tétel, hanem semmi', function () {
+    // Száz százalékos kupon: a bizonylat valós, könyvelni rajta nincs mit. A
+    // „legalább két sor" kivétel ilyenkor a relay holtleveléig jutna, egy
+    // üzenettel, ami nem arról szól, ami történt.
+    expect(mapper()->map(mapper_event('billing_document.finalized', [
+        'billing_document_id' => 'bd-zero',
+        'total_minor' => 0,
+        'tax_minor' => 0,
+        'currency' => 'HUF',
+    ])))->toBeNull();
+});
+
+it('a KIFIZETETLEN bizonylat jóváírása a KÖVETELÉST vezeti ki', function () {
+    // Nem visszatérítési kötelezettséget keletkeztet: a vevő nem fizetett, nem
+    // tartozunk neki semmivel. Ugyanazzal a leképzéssel a mérleg felfúvódik —
+    // a vevő tartozik nekünk 12 700-zal ÉS mi tartozunk neki 12 700-zal.
+    $draft = mapper()->map(mapper_event('billing_document.credited_unpaid', [
+        'billing_document_id' => 'bd-u',
+        'total_minor' => 12_700,
+        'tax_minor' => 2_700,
+        'currency' => 'HUF',
+    ]));
+
+    $lines = collect($draft->lines)->map(fn ($line): array => [
+        $line->accountCode, $line->isDebit ? 'D' : 'C', $line->amount->amountMinor,
+    ])->all();
+
+    expect($lines)->toBe([
+        ['4100', 'D', 10_000],
+        ['2100', 'D', 2_700],
+        ['1200', 'C', 12_700],
+    ]);
+});
+
+it('a KIFIZETETT bizonylat jóváírása viszont kötelezettséget keletkeztet', function () {
+    $draft = mapper()->map(mapper_event('billing_document.credited_paid', [
+        'billing_document_id' => 'bd-p',
+        'total_minor' => 12_700,
+        'tax_minor' => 2_700,
+        'currency' => 'HUF',
+    ]));
+
+    expect(collect($draft->lines)->pluck('accountCode')->all())->toBe(['4100', '2100', '2400']);
+});
+
+it('a hiányos LEKÉPZÉS nem TypeError — megnevezett hiba', function () {
+    // Az eseménynév a konfiguráció pont-útjába megy: egy `tokens` nevű esemény
+    // részleges ágat kapna vissza, és a hiányzó `lines` kulcs típushibát adna
+    // ott, ahol egy megnevezett elutasítás kell.
+    config()->set('ventpay.ledger.mappings.payment.succeeded', ['description' => 'Csonka']);
+
+    expect(fn () => mapper()->map(mapper_event('payment.succeeded', [
+        'payment_id' => 'p-broken',
+        'amount_minor' => 100,
+        'currency' => 'HUF',
     ])))->toThrow(UnmappedLedgerEvent::class);
 });
 

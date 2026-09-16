@@ -59,6 +59,40 @@
 - [x] **az esemény a saját idejében könyvelődik.** Egy kimaradás után futó relay
       különben pénteki bevételt könyvelne hétfői árfolyamon
 
+### Amit a biztonsági review megfogott (PR #24)
+
+Négy blokkoló, és kettő közülük **csendben hamis tételt írt**:
+
+- **`tax_minor: null` kiegyenlített, hamis tételt adott.** Az `array_key_exists`
+  igaz nullra is, a `(int) null` nulla, a nulla sort pedig a mapper eldobja —
+  az eredmény egy tétel, ami azt állítja, hogy fordított adózású ügylet volt,
+  a bevétel az ÁFÁ-val túlkönyvelve, a 2100-on semmi. Semmi nem állt meg. A
+  hiányzó KULCS megállt; a null ÉRTÉK nem, és a PHASE.md ezt már kipipálva
+  állította. Most `is_int` a feltétel, tehát a tört és a szöveges összeg sem
+  csúszik át csonkolva — a payload JSON-on érkezik, és az első tiltás nem csak
+  a tárolásra vonatkozik
+- **a jóváíró bizonylat kifizetetlen számlára is visszatérítési kötelezettséget
+  írt.** Így a vevő tartozott nekünk ÉS mi tartoztunk neki, ugyanazzal az
+  összeggel: a mérleg felfúvódott, a vevőanalitika behajtandót mutatott egy
+  sztornózott számlára. Két esemény lett belőle — a kifizetetlen a KÖVETELÉST
+  vezeti ki, a kifizetett keletkeztet kötelezettséget
+- **semmi nem bizonyította, hogy a bevétel a végösszeg mínusz az ÁFA.** A
+  reviewer beültette a listaárat (`subtotal_minor`) használó mutánst, és mind a
+  2005 teszt zöld maradt: egyetlen forgatókönyv sem vitt kedvezményt. A
+  tizenegyedik fixture ezt méri
+- **a 02-es aranyminta nem bizonyította, amit a saját leírása állított.** Kerek
+  árfolyammal a soronkénti és a tételszintű konverzió ugyanazt adja; az
+  árfolyam most `387.505`, ahol a kettő egy forinttal eltér
+
+És egy sor, ami a csendes hibák másik fajtája volt: a `UniqueConstraintViolationException`
+elkapása **bármely** egyedi kényszer sérülését „ez már el van könyvelve"-ként
+nyelte le — a relay publikáltnak jelölte az eseményt, és soha nem keletkezett
+tétel. Most visszaolvas, és ha nem a forrásesemény indexe sértett, tovább dob.
+
+A könyvelési nap innentől a **bérlő** napja, nem az UTC-é: Budapesten január 1.
+00:30 UTC-ben még december 31., tehát előző évi árfolyamon konvertálódott volna,
+miközben a rekonciliáció — ami már a bérlő zónájában dolgozik — januárba teszi.
+
 ### Amit a packet KÖZBEN talált
 
 - **a `billing_document.finalized` esemény nem vitte az ÁFA-bontást**, tehát

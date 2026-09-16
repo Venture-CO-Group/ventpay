@@ -10,9 +10,12 @@ use App\Modules\Ledger\Domain\LedgerMapper;
 use App\Modules\Ledger\Domain\PostedEntry;
 use App\Modules\Ledger\Infrastructure\LedgerPoster;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 
 /**
  * The outbox event, booked (specifikáció 14.3).
@@ -36,6 +39,7 @@ final readonly class PostLedgerEntries
         private LedgerPoster $poster,
         private Fx $fx,
         private TenantContext $tenants,
+        private Tenants $tenantRecords,
     ) {}
 
     public function handle(OutboxEvent $event): ?PostedEntry
@@ -51,6 +55,20 @@ final readonly class PostLedgerEntries
             return null;
         }
 
+        if ($this->tenants->has() && $this->tenants->id() !== $event->tenantId) {
+            // The relay binds each event's own tenant before dispatching, so
+            // reaching here with a different one bound means the event was
+            // constructed somewhere that is not the relay. Switching tenants
+            // mid-flight is exactly what row level security cannot see —
+            // runFor() sets the session variable, so the write would be
+            // accepted into the other tenant's books.
+            throw new RuntimeException(sprintf(
+                'A ledger event for tenant %s arrived while tenant %s was bound; it was not booked.',
+                $event->tenantId,
+                $this->tenants->id(),
+            ));
+        }
+
         return $this->tenants->runFor($event->tenantId, function () use ($event): ?PostedEntry {
             $draft = $this->mapper->map($event);
 
@@ -59,10 +77,19 @@ final readonly class PostLedgerEntries
                 return null;
             }
 
-            // The day the entry is for, which decides the quotation. The
-            // event's own moment rather than today: a run that catches up
-            // after a weekend must not book Friday's revenue at Monday's rate.
-            $onDate = ($draft->occurredAt ?? Date::now()->toDateTimeImmutable())->format('Y-m-d');
+            // The day the entry is for, which decides the quotation. Two
+            // corrections in one line:
+            //
+            // The event's own moment rather than today, so a run catching up
+            // after a weekend does not book Friday's revenue at Monday's rate.
+            //
+            // And the TENANT's day rather than UTC's. A document finalised at
+            // 00:30 in Budapest is still the previous day in UTC — it would be
+            // converted at yesterday's quotation and fall into the previous
+            // business year, while the reconciliation, which already works in
+            // the tenant's zone, puts it in this one.
+            $moment = Carbon::instance($draft->occurredAt ?? Date::now()->toDateTimeImmutable());
+            $onDate = $moment->setTimezone($this->tenantRecords->timezone())->format('Y-m-d');
 
             $normalised = HufNormalisation::apply($draft, $this->fx, $onDate);
 

@@ -8,6 +8,8 @@ use App\Modules\Fx\Domain\Contracts\Fx;
 use App\Modules\Platform\Domain\Money\Allocator;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use Illuminate\Support\Facades\Config;
+use RuntimeException;
 
 /**
  * The forint column of a foreign-currency entry (specifikáció 14.2).
@@ -32,7 +34,7 @@ final class HufNormalisation
 {
     public static function apply(JournalEntryDraft $draft, Fx $fx, string $onDate): NormalisedEntry
     {
-        $huf = new Currency('HUF', 0);
+        $huf = self::bookCurrency();
 
         if ($draft->currency->code === 'HUF') {
             // Nothing to convert, and nothing to cite. The forint column is
@@ -76,6 +78,29 @@ final class HufNormalisation
             $conversion->rateIds(),
             $conversion->quoteDate(),
         );
+    }
+
+    /**
+     * The book currency, from configuration rather than from this file.
+     *
+     * Two sources of truth for the same fact is how they drift. The refusal is
+     * loud on purpose: the journal's forint column and the line draft both
+     * require HUF, so a configuration that says otherwise is a half-finished
+     * change, and a silent fallback would leave every foreign entry converted
+     * into a currency the schema does not believe in.
+     */
+    private static function bookCurrency(): Currency
+    {
+        $code = (string) Config::get('ventpay.money.ledger_currency', 'HUF');
+
+        if ($code !== 'HUF') {
+            throw new RuntimeException(
+                "The ledger is configured in {$code}, and the journal's forint column is not ready for it. "
+                .'HUMAN-QUEUE #41 is where that change belongs.'
+            );
+        }
+
+        return new Currency($code, 0);
     }
 
     private static function withHuf(JournalLineDraft $line, Money $hufAmount): JournalLineDraft

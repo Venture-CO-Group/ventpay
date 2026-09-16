@@ -412,13 +412,28 @@ return [
                         ['account' => '2100', 'side' => 'credit', 'amount' => 'tax'],
                     ],
                 ],
-                // A credit note: the correction or storno that legally
-                // undoes part of an invoice. Revenue and VAT come back off the
-                // books, and what is left is a debt to the customer — the
-                // payout against it is a separate movement, because agreeing
-                // to refund and actually refunding are different days.
-                'credited' => [
-                    'description' => 'Credit note issued',
+                // A credit note, and there are two of them because the
+                // money matters: what the counter-entry faces depends on
+                // whether the customer has paid.
+                //
+                // Unpaid: nothing was received, so nothing is owed back. What
+                // goes is the claim — revenue and VAT off the books, and the
+                // receivable written out. Booking a refund liability here
+                // would inflate the balance sheet with two false statements at
+                // once: the customer owes us, and we owe the customer.
+                'credited_unpaid' => [
+                    'description' => 'Credit note issued on an unpaid document',
+                    'lines' => [
+                        ['account' => '4100', 'side' => 'debit', 'amount' => 'net'],
+                        ['account' => '2100', 'side' => 'debit', 'amount' => 'tax'],
+                        ['account' => '1200', 'side' => 'credit', 'amount' => 'total'],
+                    ],
+                ],
+                // Paid: the money is here and has to go back. The payout
+                // against the liability is a separate movement, because
+                // agreeing to refund and actually refunding are different days.
+                'credited_paid' => [
+                    'description' => 'Credit note issued on a paid document',
                     'lines' => [
                         ['account' => '4100', 'side' => 'debit', 'amount' => 'net'],
                         ['account' => '2100', 'side' => 'debit', 'amount' => 'tax'],

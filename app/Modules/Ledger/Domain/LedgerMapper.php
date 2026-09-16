@@ -39,15 +39,38 @@ final class LedgerMapper
      */
     public function map(OutboxEvent $event): ?JournalEntryDraft
     {
-        /** @var array{description: string, lines: list<array{account: string, side: string, amount: string}>}|null $mapping */
+        // Loosely typed on purpose: what comes back is whatever the
+        // configuration holds at that dot path, and the point of the check
+        // below is that it may not be a mapping at all.
+        /** @var mixed $mapping */
         $mapping = Config::get('ventpay.ledger.mappings.'.$event->name);
 
         if ($mapping === null) {
             return null;
         }
 
+        if (! is_array($mapping)
+            || ! isset($mapping['description'], $mapping['lines'])
+            || ! is_array($mapping['lines'])
+            || ! is_string($mapping['description'])) {
+            // The event name travels down the configuration's dot path, so an
+            // event called `tokens` would come back as the branch holding
+            // `consumed` and `expired` — a shape that is not a mapping. Named
+            // here rather than left to become a TypeError three lines down.
+            throw UnmappedLedgerEvent::malformedMapping($event->name);
+        }
+
         $currency = $this->currency($event);
         $roles = $this->roles($event, $currency);
+
+        if ($this->isEntirelyZero($roles)) {
+            // Nothing to book. A hundred per cent coupon leaves a real
+            // document with no amounts, and every line would be dropped as
+            // zero — which arrives at the entry as "needs at least two lines",
+            // a message about the wrong thing, six retries later, in a dead
+            // letter.
+            return null;
+        }
 
         $lines = [];
 
@@ -99,7 +122,10 @@ final class LedgerMapper
      */
     private function occurredAt(OutboxEvent $event): DateTimeImmutable
     {
-        $stated = $event->payload['occurred_at'] ?? null;
+        // The producer's own statement first, then the moment the relay
+        // recorded. Only when neither exists is "now" the honest answer, and
+        // that is a directly-constructed event rather than a published one.
+        $stated = $event->payload['occurred_at'] ?? $event->occurredAt;
 
         if (is_string($stated)) {
             try {
@@ -127,9 +153,24 @@ final class LedgerMapper
         $roles = [];
 
         foreach (['total' => 'total_minor', 'amount' => 'amount_minor', 'tax' => 'tax_minor', 'fee' => 'fee_minor'] as $role => $field) {
-            if (array_key_exists($field, $event->payload)) {
-                $roles[$role] = Money::of((int) $event->payload[$field], $currency);
+            if (! array_key_exists($field, $event->payload)) {
+                continue;
             }
+
+            $value = $event->payload[$field];
+
+            // An integer, and nothing that can be turned into one. `null`
+            // casts to zero, and a zero line is dropped — so a missing tax
+            // figure would produce a BALANCED entry claiming the supply was
+            // reverse-charged, with the revenue overstated by the VAT and
+            // nothing owed to the tax authority. A float casts by truncation,
+            // which is the first prohibition arriving through a JSON payload,
+            // and "12 700" casts to 12.
+            if (! is_int($value)) {
+                throw UnmappedLedgerEvent::notAnAmount($event->name, $field, get_debug_type($value));
+            }
+
+            $roles[$role] = Money::of($value, $currency);
         }
 
         // The net of an amount and its tax, which is the one derivation the
@@ -141,6 +182,20 @@ final class LedgerMapper
         }
 
         return $roles;
+    }
+
+    /**
+     * @param  array<string, Money>  $roles
+     */
+    private function isEntirelyZero(array $roles): bool
+    {
+        foreach ($roles as $amount) {
+            if (! $amount->isZero()) {
+                return false;
+            }
+        }
+
+        return $roles !== [];
     }
 
     private function currency(OutboxEvent $event): Currency
