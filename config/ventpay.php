@@ -167,7 +167,14 @@ return [
             // refusal reads as "we could not find out", which stops issuing
             // after an outage rather than risking a second invoice — the safe
             // side of a trade that is not symmetric.
-            'not_found_codes' => array_filter(explode(',', (string) env('SZAMLAZZ_NOT_FOUND_CODES', ''))),
+            // Trimmed, because "13, 54" from an .env file would otherwise
+            // carry a space into the comparison and the second code would
+            // never match — a protection quietly weaker than the environment
+            // says it is.
+            'not_found_codes' => array_values(array_filter(array_map(
+                'trim',
+                explode(',', (string) env('SZAMLAZZ_NOT_FOUND_CODES', ''))
+            ))),
 
             // The published Agent API endpoint. In configuration rather than in
             // the adapter so a move does not need a deployment — and checked

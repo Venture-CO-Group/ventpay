@@ -316,8 +316,6 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         $now = Date::now();
 
         $this->database->connection()->transaction(function () use ($id, $attempt, $digest, $result, $now): void {
-            $this->recordAttempt($id, $attempt, $digest, 'issued', null, null);
-
             $recorded = $this->documents()
                 ->where('id', $id)
                 // Still the row we claimed. If something else issued this
@@ -342,17 +340,12 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                 ]);
 
             if ($recorded === 0) {
-                Log::error(
-                    'A fiscal document came back for a row that was already issued; two numbers exist for one supply.',
-                    [
-                        'fiscal_document_id' => $id,
-                        'number_received' => $result->number,
-                        'attempt' => $attempt,
-                    ]
-                );
+                $this->recordOrphanedNumber($id, $attempt, $digest, $result);
 
                 return;
             }
+
+            $this->recordAttempt($id, $attempt, $digest, 'issued', null, null);
 
             $this->audit->record(
                 action: 'fiscal_document.issued',
@@ -427,6 +420,63 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             'last_archive_error' => Str::limit($e::class.': '.$e->getMessage(), 190, ''),
             'updated_at' => Date::now(),
         ]);
+    }
+
+    /**
+     * A real number came back for a row that had already moved on.
+     *
+     * Two shapes, and they are different accidents rather than one:
+     *
+     * The row is `issued` — two real numbers exist for one supply, and the
+     * second one has to be stornoed by a person. Overwriting the first with it
+     * would hide the very fact somebody must act on.
+     *
+     * The row is `failed` or `abandoned` — worse, and quieter. Our own request
+     * succeeded: an invoice exists at the provider, numbered and reported,
+     * while the row says there is none. Nobody will ever storno it or send it
+     * to the customer, because nothing in the system knows it exists. That is
+     * the sixth prohibition inverted — not a number we invented, a real one we
+     * lost.
+     *
+     * Either way the number goes into the attempts table and not only into a
+     * log. The migration says that table is what a tax dispute is answered
+     * with; a log line is gone in ninety days.
+     */
+    private function recordOrphanedNumber(string $id, int $attempt, string $digest, FiscalDocumentResult $result): void
+    {
+        $state = (string) $this->documents()->where('id', $id)->value('state');
+
+        $this->recordAttempt(
+            $id,
+            $attempt,
+            $digest,
+            'issued',
+            'duplicate_number',
+            "number={$result->number} external_id={$result->externalId} row_state={$state}",
+        );
+
+        if ($state === 'issued') {
+            Log::error(
+                'A second fiscal number came back for an already-issued document; two numbers exist for one supply.',
+                [
+                    'fiscal_document_id' => $id,
+                    'number_received' => $result->number,
+                    'attempt' => $attempt,
+                ]
+            );
+
+            return;
+        }
+
+        Log::error(
+            'A real fiscal number came back for a closed document; an invoice exists that this system does not know.',
+            [
+                'fiscal_document_id' => $id,
+                'number_received' => $result->number,
+                'row_state' => $state,
+                'attempt' => $attempt,
+            ]
+        );
     }
 
     private function recordAttempt(

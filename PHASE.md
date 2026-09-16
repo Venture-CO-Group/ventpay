@@ -124,6 +124,28 @@ külön packet (#51).
 **minden hívása kivételt dobott** — csak sosem hívta senki. Most szerződéses
 teszt őrzi, hogy minden adapter képességlistája felépíthető.
 
+A **harmadik kör** elfogadta a packetet, két feltétellel — és mindkettő
+adatvesztés volt a dupla számla ÉSZLELÉSEKOR, nem újabb dupla számla:
+
+- **a második sorszám sehol nem volt eltárolva.** A komment azt állította, hogy
+  a kísérletsor megőrzi; nem őrizte meg. Pont abban a helyzetben, amiért az őr
+  készült — két valódi, NAV-hoz bejelentett szám egy teljesítésre —, a
+  sztornózandó szám egyetlen logsorban élt, ami kilencven nap múlva nincs meg.
+  A migráció szerint viszont a kísérlettábla az, amivel egy adóvitában
+  védekezni lehet
+- **elutasított vagy feladott soron a SAJÁT sikeres kiállításunk veszett el.**
+  Az őr három helyzetet mosott össze. Ha a párhuzamos hívó elutasítást kapott,
+  a sor `failed`, sorszám nélkül — miközben a szolgáltatónál létezik egy
+  valódi, bejelentett számla, amiről a rendszer nem tud, és amit így soha senki
+  nem sztornóz és nem küld ki. Ez a hatodik tiltás inverze: nem kitalált szám,
+  hanem elveszített. A két baleset most külön üzenetet kap, és a szám mindkét
+  esetben sorba kerül
+
+A helyesség egy hármas reláción áll — Horizon worker-időkorlát (45) < bérlet
+(50) ≤ újrapróbálási alapidő (60) —, és ezt most szerződéses teszt őrzi. Aki a
+worker időkorlátját 90-re emeli, mert „lassú a szolgáltató", az egy lépéssel
+visszahozná a két párhuzamos szolgáltatói hívást.
+
 Emellett tíz mutáció élte túl a tesztkészletet — köztük a NAV-státusz
 beégethetősége, a kulcsszármaztatás, a válasz törzsének kiszivárgása a
 hibaüzenetbe és az XXE-védelem teljes teszteletlensége. Mind kapott tesztet.

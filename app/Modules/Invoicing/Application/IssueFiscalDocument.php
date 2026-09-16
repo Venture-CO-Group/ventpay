@@ -70,13 +70,20 @@ final class IssueFiscalDocument implements ShouldBeUnique, ShouldQueue
     }
 
     /**
-     * One job per document at a time.
+     * One job per document, for the length of the lock.
      *
      * The tenant is part of it because two tenants' documents can share an
      * id, and the two are unrelated work. Without this, a duplicated
      * finalisation event and a hand-started retry can both be in flight — and
      * while the issuance itself now claims its attempt in the database, that
      * claim costs a provider round trip the second job has no reason to make.
+     *
+     * "For the length of the lock" is meant literally, and the length is
+     * shorter than the first backoff on purpose: a lock that outlived a killed
+     * worker would drop every later dispatch for this document in silence,
+     * which is worse than the duplicate it prevents. So a duplicate job in the
+     * retry window is expected rather than impossible — it meets the database
+     * lease, stands down, and comes back.
      */
     public function uniqueId(): string
     {
