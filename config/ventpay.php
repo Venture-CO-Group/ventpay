@@ -69,6 +69,9 @@ return [
             'vies_checks',
             'tax_determinations',
             'tax_evidences',
+            'invoicer_accounts',
+            'fiscal_documents',
+            'fiscal_document_attempts',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -133,6 +136,17 @@ return [
 
     'invoicing' => [
         'driver' => env('INVOICING_DRIVER') ?: 'null',
+
+        'szamlazz' => [
+            // The published Agent API endpoint. In configuration rather than in
+            // the adapter so a move does not need a deployment — and checked
+            // against the live service before INVOICING_LIVE is flipped
+            // (HUMAN-QUEUE #3).
+            'endpoint' => env('SZAMLAZZ_ENDPOINT', 'https://www.szamlazz.hu/szamla/'),
+            // The agent key is a credential and lives only here, read from the
+            // environment. It never reaches a column, a log or an exception.
+            'agent_key' => env('SZAMLAZZ_AGENT_KEY', ''),
+        ],
     ],
 
     'mail' => [

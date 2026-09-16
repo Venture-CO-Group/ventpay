@@ -26,7 +26,9 @@ final class InvoicerFactory
 
         return match ($driver) {
             'null' => $this->container->make(NullInvoicer::class),
-            // The Számlázz.hu Agent API adapter arrives in M3.
+            'szamlazz' => $this->container->make(SzamlazzHuInvoicer::class),
+            // The error says which of the two is missing: a switch that is off
+            // and an adapter that does not exist are different problems.
             default => throw new RuntimeException("No invoicer adapter named '{$driver}' exists yet."),
         };
     }
