@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2 **kész** (`m2` tag) → M3 indul (Track C)
-**Aktuális packet:** M3.1 — MNB FX (`feat/m3-fx`)
+**Aktuális packet:** M3.2 — Adómeghatározás (`feat/m3-tax`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,101 @@
 | M4 — Ledger, dunning, entitlement, token | ⬜ | — |
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M3.2 packet állapota — Adómeghatározás (2026-09-19)
+
+Ág: `feat/m3-tax`. Spec 11.
+
+> A fejezet maga mondja ki: **mérnöki keret, nem adótanács.** Ez a packet ezt
+> nem enyhíti, hanem szerkezetbe teszi.
+
+- [x] **a döntési fa KONFIGURÁCIÓ, nem kód** (`ventpay.tax.decision_tree`).
+      Rendezett szabálylista, az első illeszkedő dönt; a motor négy tényt tud
+      megállapítani (`in_eu`, `domestic`, `business`, `vies_valid`) és egy
+      listát végigjárni. Azt nem tudja, hogy Magyarország 27%-ot számít, hogy
+      Ausztria uniós tagállam, vagy hogy a rossz adószámú cég fogyasztó —
+      mindhárom konfigurációban vagy a kulcstáblában él, és mindhárom volt már
+      valakinél rossz. Ha egy adótanácsadói megerősítés mást mond, az telepítés,
+      nem kiadás
+- [x] **adókulcs sehol nincs kódba égetve.** Kulcs hiányában `UndeterminableTax`
+      — nem „a szokásos 27%". Egy számla adóhatóság felé tett állítás, és egy
+      kitalált kulcsú számla hamis állítás. A `tax_rates` tábla ezért
+      **szándékosan üres**: a feltöltése emberi döntés, forrásmegjelöléssel (#45)
+- [x] **ellentmondó bizonyítéknál emberi elbírálás.** Nem „a legvalószínűbb"
+      ország: ez az az eset, ahol a gép a leghasznosabb és a legveszélyesebb
+      lenne egyszerre, mert AT és DE között a különbség két adóhatóság. A DB
+      kényszere is zárja: `manual_review` sor nem hordozhat teljesítési helyet
+      vagy kulcsot, különben előbb-utóbb válaszként olvassák
+- [x] **bizonyítékban csak ORSZÁGKÓD.** Az `Evidence` konstruktora és a
+      `char(2)` + CHECK is zárja. A checkout IP-címe a határon lép be és
+      országként lép ki: a tizennégy tiltás nem a hívó fegyelmén áll
+- [x] **a VIES KIMARADÁSA ≠ érvénytelen.** A kettő összemosása egy kimaradás
+      hosszáig minden fordított adózású vevőnek ÁFÁ-t számláz, és mindegyik
+      számlát utólag helyesbíteni kell. A gyorsítótárat CSAK bukás után nézi —
+      élő szolgáltatás mellett használva minden hitelesítés csendben öregedne —,
+      és csak SIKERES ellenőrzés helyettesít
+- [x] belföldi B2B-nél meg sem kérdezi a VIES-t: a válasz nem változtat a
+      elbánáson, tehát egy kimaradás semmiért állítana meg egy belföldi számlát
+- [x] **a döntés és minden bizonyítéka egy tranzakcióban rögzül**, append-only
+      táblán. Egy döntés, aminek a bizonyítékai nem íródtak meg, rosszabb a
+      semminél: teljesítési helyet állít, mögötte semmivel
+- [x] a null VIES driver **soha nem mond érvényeset**. A kézenfekvő fake —
+      „érvényes, hogy a tesztek átmenjenek" — nulla százalékos fordított adózású
+      számlákat gyártana hitelesítő adat nélkül
+- [x] devizás bizonylaton az adó a bizonylat devizájában dől el, és UTÁNA
+      forintosodik az Fx modulon át — fordítva két kerekítés lenne ugyanazon az
+      összegen
+- [x] tizenhárom ültetett hiba, mind elbukott (hármat csak a második körben: a
+      VIES-kimaradás útja fedetlen volt)
+
+### A hat review-kör után
+
+Tizenhárom blokkoló összesen — 3 + 3 + 2 + 2 + 2 + 1 —, és mind ugyanarra a néhány mintára megy
+vissza. Érdemes sorrendben látni őket, mert minden kör eggyel FELJEBB csúszott:
+
+1. **A szabály nincs betartatva.** Kitalált árfolyam, nem záró kényszer.
+2. **A szabály több helyen van leírva, és elcsúszik.** Négy alakszabály az
+   adószámra; a legszigorúbb az alapértelmezett driveré, tehát egy `HU 12345678`
+   — ahogy az emberek írják — három helyen átment és a negyediken robbant.
+3. **A javítás a kimentésbe kerül, nem a TÉNYRE**, amit a döntési fa olvas. Egy
+   német adószám osztrák vevővel megkapta a fordított adózást.
+4. **A javítás az ESETRE kerül, nem a HALMAZRA.** Az `EL` elutasítása egyelemű
+   tiltólista volt; `SP`, `UK`, `XI` átment és némán nullázódott.
+5. **A javítás a RITKA ágra kerül, nem a gyakorira.** A rögzítő őre csak üres
+   bizonyítéknál futott — vagyis a hétköznapi bizonylaton soha.
+
+Mellette a másik visszatérő alak, és ez a saját fegyelmem hibája volt, nem a
+kódé: **hat teszt, ami rossz okból zöld.** Egy bizonyítékkal futó teszt, ami a
+darabszám-szabályon akadt meg, nem azon, amit a címe állít; egy őr tesztje, ami
+egyetlen sorban sértett két feltételt, tehát bármelyik felét ki lehetett venni a
+kódból; egy nyers insert, ami két kényszert sértett egyszerre; egy szerződéses
+teszt, ami nem a produkciós táblát olvasta, hanem az előző tesztfájl maradékát.
+
+Ezeket nem az fogta meg, hogy a teszt zöld volt. Az ültetett hiba fogta meg —
+és a hatodik körtől a review MUTÁCIÓVAL mérte a javításaimat, ami az egyetlen
+módszer, ami megkülönbözteti a „van teszt" állapotot a „a teszt bizonyít
+valamit" állapottól. A hetedik kör így találta meg, hogy **huszonkét
+DB-kényszerből tizenhat törölhető volt zöld CI mellett**, és hogy a honos kulcs
+őre SOHA nem futott le: a kulcstábla szándékosan üres, tehát a hurok nulla soron
+iterált, egy másik teszt pedig ugyanazt a hurkot ÚJRA leírta ahelyett, hogy
+meghívta volna. Két docblock mutatott rá mint az ellenőrzés helyére.
+
+A feltevés ezért `HomeRateAssumption`-ként hívható kód lett, és a
+`ventpay:check-tax-rates` parancs méri a VALÓDI kulcsokon — mert azokat ember
+tölti egy éles adatbázisba (#45), és amit a CI lát, az per definíció üres.
+
+A legérdemibb szerkezeti tanulság a `DecisionGrounds`: a rögzítő korábban
+TALÁLGATTA, mi alapozta meg a döntést, és a három alapból csak kettőt ismert fel
+— a harmadikra (belföldi adószám) elvből nincs nyom. A találgatás volt a hiba,
+nem a szabály. A döntés most kimondja, mire állt.
+
+## Amit az M3.2 NEM csinál
+
+- Nem állít ki bizonylatot — az az M3.3.
+- Nem tölti be a kulcsokat. A tábla üres, és ez nem hiányosság: a feltöltés
+  emberi döntés (#45).
+- Nem hívja meg magát a `Billing` véglegesítésekor. A `TaxDeterminations::record`
+  megvan és tesztelt, a bekötés az M3.3 dolga, amikor van mit kiállítani.
 
 ## M3.1 packet állapota — MNB FX (2026-09-18)
 

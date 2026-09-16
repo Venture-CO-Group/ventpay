@@ -66,6 +66,9 @@ return [
             'reconciliation_runs',
             'reconciliation_items',
             'accounting_periods',
+            'vies_checks',
+            'tax_determinations',
+            'tax_evidences',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -170,8 +173,85 @@ return [
     ],
 
     'tax' => [
-        'vies_cache_days' => env('VIES_CACHE_DAYS', 30),
+        'vies_cache_days' => (int) env('VIES_CACHE_DAYS', 30),
+        // Specifikáció 11.2: a consumer's location needs two pieces of
+        // evidence that do not contradict each other. Configurable because the
+        // whole chapter is an engineering frame awaiting a tax adviser's
+        // confirmation (HUMAN-QUEUE #4) — not because one piece is ever enough.
         'require_two_evidences' => true,
+
+        // Where the supplier is established. Everything the decision tree calls
+        // "domestic" is this country, and it is configuration because a second
+        // establishment is a business decision, not a code change.
+        'home_country' => env('VENTPAY_HOME_COUNTRY') ?: 'HU',
+
+        // The member states, as a list rather than as a condition in code. A
+        // state joining or leaving is then a deployment, not a release — and
+        // the list is auditable at a glance, which a chain of ifs is not.
+        'eu_member_states' => [
+            'AT', 'BE', 'BG', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES', 'FI', 'FR', 'GR', 'HR',
+            'HU', 'IE', 'IT', 'LT', 'LU', 'LV', 'MT', 'NL', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK',
+        ],
+
+        /*
+         * Specifikáció 11.1, the decision tree — as data.
+         *
+         * The chapter opens by saying it is an engineering frame and not tax
+         * advice, and that the rules need a tax adviser's confirmation before
+         * anything goes live. That is only honourable if changing a rule is a
+         * configuration change: a tree expressed as nested ifs makes every
+         * correction a release, and the first correction under time pressure
+         * gets a special case bolted onto the side instead.
+         *
+         * Ordered; the first rule whose conditions all hold decides. A fact the
+         * rule does not mention is not consulted. Nothing matches → the answer
+         * is a refusal, never a default: a rate chosen because nothing else fit
+         * is exactly the invented number this module exists to prevent.
+         *
+         * The facts are deliberately few — in_eu, domestic, business,
+         * vies_valid — because every fact is something the engine has to be
+         * able to establish honestly for every customer.
+         */
+        'decision_tree' => [
+            // Outside the Union: no EU VAT at all.
+            ['when' => ['in_eu' => false], 'then' => 'outside_scope'],
+            // Domestic, business or not: the home country's rate. Reverse
+            // charge is a cross-border mechanism; inside one state it does not
+            // apply even to a customer with a valid VAT number.
+            ['when' => ['domestic' => true], 'then' => 'domestic'],
+            // Cross-border business with a VAT number the service confirmed.
+            ['when' => ['business' => true, 'vies_valid' => true], 'then' => 'reverse_charge'],
+            // Everything else in the Union: the customer's own state, declared
+            // through OSS. A business whose number did not check out arrives
+            // here, which is the specification's "treated as B2C".
+            ['when' => [], 'then' => 'oss'],
+        ],
+
+        // What to do when the service is unreachable and there is no usable
+        // cached check for a cross-border business customer. Charging OSS VAT
+        // to a business that is in fact reverse-charge-eligible is a real
+        // error, and so is the reverse — the specification allows both
+        // readings, so the choice is the owner's (HUMAN-QUEUE #44).
+        'vies_unavailable_treatment' => env('VENTPAY_VIES_UNAVAILABLE') ?: 'manual_review',
+
+        /*
+         * Where a VAT number's prefix is not the country's ISO code.
+         *
+         * Greece is the live case: ISO 3166 says GR, a VAT number says EL. Read
+         * as a country code, EL is not a member state — which puts an
+         * intra-Union sale on the outside-scope branch at zero per cent.
+         * Compared against GR directly, no Greek business can ever be
+         * confirmed. Both directions are wrong and both are silent.
+         *
+         * XI (Northern Ireland) belongs here too the day that trade is in
+         * scope; it is deliberately absent while it is not.
+         */
+        'vat_prefix_countries' => [
+            'EL' => 'GR',
+        ],
+
+        'vies_driver' => env('VIES_DRIVER') ?: 'null',
+        'vies_endpoint' => env('VIES_ENDPOINT', 'https://ec.europa.eu/taxation_customs/vies/services/checkVatService'),
     ],
 
     'subscriptions' => [
