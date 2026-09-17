@@ -87,9 +87,18 @@ it('a képességeit kimondja, és a nem deklaráltat elutasítja', function () {
         ->and($capabilities->supports('three_ds'))->toBeTrue()
         ->and($capabilities->supports('partial_refund'))->toBeTrue();
 
-    // Amit a Stripe tud, de mi nem kötöttünk be: a kimondott nem jobb, mint a
-    // hallgatólagos igen.
-    expect(fn () => $capabilities->require('payout_reporting'))
+    // A kiegyenlítési riport BE VAN kötve — a `balanceTransactions()` lapoz,
+    // kibontja a forrásobjektumot, és az egész rekonciliáció ezen fut. A lista
+    // korábban tagadta, és a teszt korábbi alakja ezt a tagadást rögzítette:
+    // egy képesség, amit az adapter tud, de a deklarációja letagad. Azért
+    // tudott ennyire elcsúszni, mert a listát ÉLES KÓDBAN soha senki nem
+    // olvasta — a `capabilities()`-t minden adapter deklarálta és senki nem
+    // kérdezte meg.
+    expect($capabilities->supports('payout_reporting'))->toBeTrue();
+
+    // Amit a Stripe tud, de mi tényleg nem kötöttünk be: a kimondott nem jobb,
+    // mint a hallgatólagos igen.
+    expect(fn () => $capabilities->require('delayed_capture'))
         ->toThrow(UnsupportedCapability::class);
 });
 

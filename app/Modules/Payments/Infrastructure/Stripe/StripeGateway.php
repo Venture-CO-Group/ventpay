@@ -58,11 +58,20 @@ final class StripeGateway implements PaymentGateway
     public function capabilities(): GatewayCapabilities
     {
         // What this adapter actually implements, not what Stripe can do.
-        // `payout_reporting` and `delayed_capture` are Stripe features with no
-        // code here, and a capability claimed without an implementation is a
-        // caller finding out at the worst moment.
+        // `delayed_capture` is a Stripe feature with no code here, and a
+        // capability claimed without an implementation is a caller finding out
+        // at the worst moment.
+        //
+        // `payout_reporting` used to be on that list of absences, and it was
+        // wrong: `balanceTransactions()` below is fully implemented — it pages,
+        // it expands sources, and the whole reconciliation runs on it. The list
+        // denied a capability the adapter has. It could drift that far because
+        // nothing in the application ever READ it: `capabilities()` was
+        // declared by every adapter and required by nobody, so the declaration
+        // was documentation, and documentation rots.
         return new GatewayCapabilities([
             'recurring', 'mit', 'three_ds', 'partial_refund', 'multi_currency',
+            'payout_reporting',
         ]);
     }
 

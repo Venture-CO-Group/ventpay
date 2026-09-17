@@ -7,6 +7,7 @@ use App\Modules\Platform\Infrastructure\Outbox\RelayOutbox;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions as SubscriptionsContract;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schedule;
@@ -78,7 +79,17 @@ Schedule::command('ventpay:reconcile')
     ->name('ventpay:reconcile')
     // A run that overlaps its predecessor would ask the provider for the same
     // window twice and race itself over the same findings rows.
-    ->withoutOverlapping(30);
+    ->withoutOverlapping(30)
+    // Not while there is no live provider. `PAYMENTS_LIVE` is false by
+    // default, and with the Null driver this command now stops with an honest
+    // error — which is the right answer to somebody who ASKED, and nightly
+    // white noise when nobody did. A job that is red every night teaches the
+    // operator not to look at it, and this is the job whose red matters most
+    // the day the switch goes up.
+    //
+    // A LIVE provider that cannot report stays a hard failure: that is a real
+    // configuration problem, and it should wake somebody.
+    ->skip(fn (): bool => ! Config::get('ventpay.live.payments'));
 
 // The raw provider events have a retention period too, and the application
 // role cannot enforce it — no DELETE grant, deliberately.

@@ -371,3 +371,51 @@ zárt. Ami maradt, azt itt sorolom, hogy ne szóbeli tudás legyen.
   titokkal kulcsolt HMAC — pszeudonim, nem nyers PII, és az idempotencia miatt
   szándékos —, de egy sor kell róla az adatkezelési nyilvántartásba. A
   HUMAN-QUEUE #59 érinti, de nem a tábla megőrzési szabályaként.
+
+## M6.0 — a képességlistából egy teherhordó, hat még nem
+
+A `payout_reporting` mostantól éles kódból kérdezett, tehát nem tud csendben
+elcsúszni. A maradék hatnak **továbbra is nulla olvasója van** — mérve: a Null
+driver listájába beírva egy hazug `delayed_capture`-t, kétszázharminc teszt zöld
+maradt. Ugyanaz az elcsúszás, amit ez a packet a `payout_reporting`-on
+megtalált, a többi néven változatlanul megtörténhet; az új `toEqualCanonicalizing`
+halmazállítás a mai két adaptert rögzíti, de egy HARMADIK adapter hazug
+deklarációját nem fogja meg, amíg nincs, aki megkérdezze.
+
+A hívási helyek, ahol a `require()` értelmet nyerne — a második adapter packetje
+előtt érdemes bekötni, mert ott fognak először különbözni:
+
+- `DatabasePayments::attempt()` off-session ága → `mit`
+- `DatabasePayments::refund()` részleges összeggel → `partial_refund`
+- a devizaváltó út → `multi_currency`
+
+És egy **halott név a zárt listában**: a `delayed_capture`-höz a `PaymentGateway`
+kontraktusban nincs művelet, tehát ezt a képességet ma egyetlen adapter sem
+tudná behívhatóan állítani. Vagy kerüljön be a capture művelet, vagy a név
+kerüljön ki a `GatewayCapabilities::NAMES`-ből.
+
+**Üzemeltetési kérdés, amit a repó nem dönt el:** a napi `ventpay:reconcile`
+mostantól `->skip()`-el, ha nincs éles fizetés — de hogy egy *éles* szolgáltató
+melletti nem nulla exitkódból lesz-e riasztás, az a scheduler környezetén múlik.
+A `docker-compose.yml`-ben nincs scheduler szolgáltatás, és sehol nincs
+`onFailure` vagy `ScheduledTaskFailed` figyelő.
+
+### M6.0 — amit a második review-kör hagyott nyitva
+
+- **A ciklusbeli „öv" fedetlen.** A `VentpayReconcileCommand` `catch (UnsupportedCapability)` ága — ami egy bérlőnként ELTÉRŐ képességű adapterre szól — teljes
+  egészében törölhető úgy, hogy a TELJES készlet zöld marad (ma 2461 teszt, bitre azonos állításszámmal). Ma csak kommentben létezik, és pont az a kód, ami éles előtt egyszer sem futott le. A második adapter
+  packetjében lesz mit mérni rajta: egy bérlőnként más `capabilities()`-t adó dupla három sor.
+- **A `catch (Throwable) { return null; }` egy globális tényt bérlőnkénti zajjá enged vissza.** Mérve: `driver=stripe` + `PAYMENTS_LIVE=false` mellett a parancs
+  exit 1-gyel és „3 reconciliation run(s) failed; see the log."-gal áll meg, DB-sor nélkül — tehát nem nyel el semmit csendben, de a `LiveDriverDisabled` és a
+  „nincs ilyen adapter" ugyanolyan szolgáltató-globális tény, mint a `payout_reporting` hiánya, és pont azt a kimenetet adja, amit ez a packet megszüntetni jött.
+- **Az `->skip()` a háznak van egy jobb, meglévő mintája.** A `ventpay:load-fx-rates` ugyanezt a problémát oldja meg — lefut, megmondja, miért nem csinált semmit,
+  és nullával tér vissza. Annak marad nyoma a scheduler naplójában, a `->skip()`-nek nincs; és a kézi meg az ütemezett hívás így két külön viselkedés, amit
+  semmi nem tesztel. Az ütemezett bejegyzésekre a készletben **egyetlen teszt sincs**, tehát a predikátumból egy eltűnő `!`-ot semmi nem venne észre.
+- **Scope-olt táblán, kötetlen kontextusban futó `count() === 0` állítás tautológia.** Ez a kör egy ilyenen bukott meg (`reconciliation_runs`). Egy szerződéses
+  őr, ami a `tests/` alatt megkeresi a scope-olt táblanevekre futó `count()`-okat és megköveteli a bekötést, több ilyet is elkapna.
+- **Nem jelentő szolgáltatónál a hónap ma egyáltalán nem zárható, és ez sehol nincs feljegyezve.** A `DatabaseReconciliation::assertCovered()` `completed` állapotú
+  futásokból kér hézagmentes lefedettséget; egy `payout_reporting` nélküli adapternél **nulla** ilyen futás lesz. Nem regresszió — korábban a nyitott
+  `unknown_transaction` tételek miatt sem zárult —, de a második adapter packetjének kell rá út: vagy más bizonyíték (payout-fájl import), vagy egy kimondott
+  „nincs szolgáltatói főkönyv" zárási út emberi aláírással.
+- **Húsz tesztfájl hív `forget()`-et, és egyik sincs átnézve további kötetlen `count() === 0` tautológiákra.** A fenti szerződéses őr pont ezt mérné meg; a minta
+  mérete alapján érdemes előre venni.

@@ -117,10 +117,15 @@ final class NullGateway implements PaymentGateway
         ?string $currency = null,
         ?string $cursor = null,
     ): BalanceTransactionPage {
-        // Nothing is stored, so there is nothing to report. An empty page and
-        // not a fabricated one: a reconciliation that ran against invented
-        // movements would report a clean month, which is the one answer a fake
-        // must never give.
+        // An empty page would be the worse of the two lies. A fabricated one
+        // reports a clean month, which is the answer a fake must never give —
+        // but an empty one says "the provider reports that nothing happened",
+        // and the reconciliation then calls every real payment of ours an
+        // `unknown_transaction`. The truth is the third thing: this adapter
+        // cannot answer the question, which is exactly what its own capability
+        // list has always said.
+        $this->capabilities()->require('payout_reporting');
+
         return new BalanceTransactionPage([]);
     }
 

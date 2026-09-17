@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Modules\Ledger\Domain\Contracts\Reconciliation;
+use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
+use App\Modules\Payments\Domain\UnsupportedCapability;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
@@ -54,6 +56,22 @@ final class VentpayReconcileCommand extends Command
             return self::FAILURE;
         }
 
+        // ONCE, before any tenant work. Whether the configured provider can
+        // report its own ledger is a property of the PROVIDER — identical for
+        // every tenant, and knowable without touching one. Asked inside the
+        // loop instead, the first tenant in an arbitrary order collects a
+        // `failed` reconciliation run row for a condition that is not its
+        // doing and not its problem, every night, for ever: the same false
+        // finger-pointing the per-tenant tolerance was written to avoid, moved
+        // from the log into the database.
+        $unreportable = $this->providerCannotReport();
+
+        if ($unreportable !== null) {
+            $this->error($unreportable);
+
+            return self::FAILURE;
+        }
+
         $only = $this->option('tenant');
         $failed = 0;
         /** @var array<string, true> $unattributed */
@@ -76,6 +94,15 @@ final class VentpayReconcileCommand extends Command
                         $tenant->id,
                         fn () => app(Reconciliation::class)->run($from, $until, $currency)
                     );
+                } catch (UnsupportedCapability $e) {
+                    // The belt to the check above's braces, for the case the
+                    // check above cannot see: a per-tenant adapter whose
+                    // capabilities depend on the tenant's own provider account.
+                    // Still not carried on — one identical failure per tenant
+                    // per currency buries the one fact that matters.
+                    $this->error($this->cannotReport($e));
+
+                    return self::FAILURE;
                 } catch (Throwable $e) {
                     // Logged and carried on. One tenant's provider outage must
                     // not leave every other tenant unreconciled — and an
@@ -152,6 +179,35 @@ final class VentpayReconcileCommand extends Command
         $this->info('Reconciliation finished for '.$from->toIso8601String().'/'.$until->toIso8601String().'.');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The reason this run cannot happen at all, or null.
+     *
+     * Resolved outside any tenant: `capabilities()` is a statement about the
+     * adapter, not about whoever is asking. A provider that cannot be resolved
+     * at all is NOT this check's business — that is a configuration error the
+     * per-tenant path reports with its own words.
+     */
+    private function providerCannotReport(): ?string
+    {
+        try {
+            $gateway = app(PaymentGateway::class);
+            $gateway->capabilities()->require('payout_reporting');
+        } catch (UnsupportedCapability $e) {
+            return $this->cannotReport($e);
+        } catch (Throwable) {
+            return null;
+        }
+
+        return null;
+    }
+
+    private function cannotReport(UnsupportedCapability $e): string
+    {
+        return 'The configured payment provider cannot report its own ledger, so there is '
+            .'nothing to reconcile against. This is not an outage and not a tenant '
+            .'problem: the adapter says so itself. ('.$e->getMessage().')';
     }
 
     /**
