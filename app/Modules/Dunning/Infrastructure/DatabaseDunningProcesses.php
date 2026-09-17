@@ -25,7 +25,9 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * The dunning process, written down (specifikáció 15).
@@ -147,6 +149,17 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         $this->end((string) $process->id, 'recovered', 'paid', (string) ($process->last_failure_code ?? '') ?: null);
     }
 
+    public function recordNoLongerOwed(string $billingDocumentId, string $reason): void
+    {
+        $process = $this->processes()->where('billing_document_id', $billingDocumentId)->first();
+
+        if ($process === null || ! in_array((string) $process->state, ['active', 'awaiting_customer'], true)) {
+            return;
+        }
+
+        $this->end((string) $process->id, 'stopped', 'document_'.$reason, null);
+    }
+
     /**
      * @return list<DunningProcess>
      */
@@ -183,19 +196,28 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         $now = Date::now();
 
         try {
-            $this->attempts()->insert([
-                'id' => (string) Str::uuid(),
-                'tenant_id' => $this->tenants->id(),
-                'dunning_process_id' => $processId,
-                'attempt' => $attempt,
-                'scheduled_for' => $process->next_attempt_at,
-                'attempted_at' => $now,
-                'outcome' => $outcome,
-                'failure_code' => $outcome === 'failed' ? $failureCode : null,
-                'payment_id' => $paymentId,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
+            // Inside a nested transaction, which PostgreSQL implements as a
+            // SAVEPOINT. A failed statement aborts its whole transaction, so
+            // catching the unique violation without one leaves the connection
+            // poisoned and every later statement failing — the outage this
+            // catch exists to prevent, arriving one step later.
+            $this->database->connection()->transaction(function () use (
+                $processId, $attempt, $process, $now, $outcome, $failureCode, $paymentId
+            ): void {
+                $this->attempts()->insert([
+                    'id' => (string) Str::uuid(),
+                    'tenant_id' => $this->tenants->id(),
+                    'dunning_process_id' => $processId,
+                    'attempt' => $attempt,
+                    'scheduled_for' => $process->next_attempt_at,
+                    'attempted_at' => $now,
+                    'outcome' => $outcome,
+                    'failure_code' => $outcome === 'failed' ? $failureCode : null,
+                    'payment_id' => $paymentId,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+            });
         } catch (UniqueConstraintViolationException) {
             // Two passes overlapped and both counted the same attempt number.
             // The index decided; this one stands down rather than taking the
@@ -215,6 +237,33 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             // spent — the same attempt comes round again shortly. Recorded
             // rather than silent, because a chase that quietly pauses is
             // indistinguishable from one that is working.
+            //
+            // But not for ever. A misconfigured gateway account would
+            // otherwise defer hourly with the schedule position frozen at
+            // zero: the process stays `active`, never exhausts, never raises,
+            // and writes a row an hour into a table nothing can delete. A
+            // tenant that is completely broken would look like one that is
+            // working.
+            $deferrals = $this->attempts()
+                ->where('dunning_process_id', $processId)
+                ->where('outcome', 'deferred')
+                ->count();
+
+            if ($deferrals >= (int) Config::get('ventpay.dunning.max_deferrals', 12)) {
+                // Stopped with OUR reason, not the customer's. The distinction
+                // is what makes it findable: a report of stopped processes
+                // asks who to chase, and this one answers "nobody — fix the
+                // deployment".
+                $this->end($processId, 'stopped', 'deferred_exhausted', null);
+
+                Log::error('A dunning process was stopped because our own side kept failing.', [
+                    'dunning_process_id' => $processId,
+                    'deferrals' => $deferrals,
+                ]);
+
+                return;
+            }
+
             $this->update($processId, [
                 'next_attempt_at' => $now->copy()->addSeconds(
                     (int) Config::get('ventpay.dunning.deferred_retry_seconds', 3_600)
@@ -408,7 +457,21 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             return;
         }
 
-        $methodId = $this->payments->find($paymentId)->paymentMethodId;
+        try {
+            $methodId = $this->payments->find($paymentId)->paymentMethodId;
+        } catch (Throwable $e) {
+            // The payment cannot be read — a replayed event naming a row that
+            // was pruned, a reference from another system. The card stays on
+            // file, which is bad, but stopping the chase here would be worse:
+            // the process would not even be recorded, and nobody would know a
+            // stolen card had been reported.
+            Log::error('A payment method could not be detached after a stolen-card failure.', [
+                'payment_id' => $paymentId,
+                'exception' => $e::class,
+            ]);
+
+            return;
+        }
 
         if ($methodId === null) {
             return;

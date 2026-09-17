@@ -128,6 +128,38 @@ implementáció viszont csak a leválasztást nézte. Most tényleg azt adja, am
 kimond — és a mandátum nélküli kártya kihagyott kísérlet lesz, nem a
 szolgáltató elutasítása.
 
+### A második review-kör után
+
+A blokkolók feloldva; egy dolgot élesítés előtt kért, és igaza volt:
+
+- **a halasztás korlátlan hurkot nyitott.** A kör 1-ben egy időtúllépés
+  VÉGLEGESEN megállította a behajtást; a javítás az ellenkező irányba billent.
+  Egy félrekonfigurált gateway-fiók óránként halasztott volna, az ütemterv
+  pozíciója befagyva a nullán: a folyamat örökre `active`, sosem merül ki, sosem
+  riaszt — és óránként ír egy sort egy olyan táblába, amiből az alkalmazás nem
+  tud törölni. **Egy teljesen törött bérlő pontosan úgy nézett volna ki, mint
+  egy működő.** Mostantól korlátos, és a MI hibánk a mi nevünkön zárul
+  (`deferred_exhausted`)
+- **a lépcső átugorta a fokokat egy hosszabb kimaradás után.** Az `active →
+  canceled` LEGÁLIS átmenet, tehát a `stepTowards` csak a 14–29. napos ablakra
+  érvényesült: egy 45 napos kimaradás után az ügyfél egyetlen passzban
+  kizáródott, `past_due` és `unpaid` nélkül. Pont az azonnali kizárás, amit a
+  spec 15.2 tilt — csak most a mi kimaradásunkon keresztül
+- **a sztornózott bizonylat „recovered"-ként zárta a folyamatot.** Senki nem
+  fizetett, a számla szűnt meg — és egy leírt követelés is így záródott volna.
+  Minden behajtási ráta, ami a `dunning.recovered`-re épül, felfelé torzított
+  volna, az audit nyom pedig tényszerűen hamisat állított
+
+És két teszt, ami **rossz okból volt zöld**: a leválasztott kártya tesztje a
+mandátum-szűrő miatt ment át (a leválasztás a mandátumot is visszavonja, tehát
+két ok esett egybe), a kártyák sorrendjéé pedig fagyasztott óra alatt, azonos
+időbélyegekkel — holtversenyben, szerencséből. Mindkettő kapott olyan bemenetet,
+ahol tényleg a mérni kívánt dolog dönt.
+
+A `dunning_processes` és `dunning_attempts` mostantól megőrzési szabály alatt
+áll (`ventpay.retention.dunning_months`), és a prune az owner-kapcsolaton törli
+őket — az append-only grant az alkalmazásra vonatkozik, nem a megőrzésre.
+
 ### Amit ez a packet NEM csinál
 
 - nem küld e-mailt: az ventMail. A döntést rögzíti és a `Mailer` szerződésen

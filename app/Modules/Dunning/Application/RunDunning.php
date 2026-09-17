@@ -71,12 +71,22 @@ final readonly class RunDunning
 
     private function attempt(DunningProcess $process): bool
     {
-        if ($this->isSettled($process->billingDocumentId)) {
+        $status = $this->documents->find($process->billingDocumentId)->status;
+
+        if ($status !== DocumentStatus::Open) {
             // Paid by hand, voided, or already written off between the failure
             // and this pass. Asking the provider would be a charge nobody is
             // owed — refused downstream, but recorded here as a failure that
             // never happened.
-            $this->processes->recordPayment($process->billingDocumentId);
+            //
+            // And the three are told apart. A voided invoice did not recover:
+            // nobody paid it, it stopped being owed — and a recovery rate
+            // built on `dunning.recovered` would count it as money we won
+            // back. A written-off one is worse: that is a loss reported as a
+            // success.
+            $status === DocumentStatus::Paid
+                ? $this->processes->recordPayment($process->billingDocumentId)
+                : $this->processes->recordNoLongerOwed($process->billingDocumentId, $status->value);
 
             return false;
         }
@@ -232,18 +242,19 @@ final readonly class RunDunning
             return false;
         }
 
-        if (! $this->machine->allows($current, $target)) {
-            // A step the machine does not have. The commonest is `active` to
-            // `unpaid` after a missed run: the intermediate step is taken now,
-            // and the next pass carries on — one hour later, not never.
-            $intermediate = $this->stepTowards($current, $target);
+        // Always through the step, never straight to the target — even when
+        // the machine would allow the jump. `active → canceled` IS a legal
+        // transition, so a run that has been down for forty-five days used to
+        // cancel a customer in one pass without ever showing them `past_due`
+        // or `unpaid`. That is the immediate exclusion the specification warns
+        // about, arriving through an outage of ours rather than a decision.
+        $step = $this->stepTowards($current, $target);
 
-            if ($intermediate === null) {
-                return false;
-            }
-
-            $target = $intermediate;
+        if ($step === null) {
+            return false;
         }
+
+        $target = $step;
 
         $this->subscriptions->transition($subscriptionId, $target, 'dunning:'.$target->value);
 
@@ -261,12 +272,15 @@ final readonly class RunDunning
     private function stepTowards(SubscriptionState $current, SubscriptionState $target): ?SubscriptionState
     {
         foreach ([SubscriptionState::PastDue, SubscriptionState::Unpaid, SubscriptionState::Canceled] as $step) {
-            if ($step === $target) {
-                break;
-            }
-
             if ($this->machine->allows($current, $step)) {
                 return $step;
+            }
+
+            if ($step === $target) {
+                // The target itself is not reachable from here — a trial that
+                // never converted, a paused subscription. Not this module's
+                // business to force a path around the machine.
+                return null;
             }
         }
 

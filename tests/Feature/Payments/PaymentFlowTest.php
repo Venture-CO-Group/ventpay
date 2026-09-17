@@ -631,3 +631,40 @@ it('másik ügyfél kártyája nem használható erre az ügyfélre', function (
 
     expect($this->payments->usablePaymentMethodFor($other))->toBeNull();
 });
+
+it('a kártyák sorrendje a BESZÚRÁSI sorrend, nem az időbélyeg', function () {
+    // Ez az a teszt, amiért a `sequence` oszlop létezik. A tesztkészlet órája
+    // fagyasztott, tehát a két kártya `created_at`-je bitre azonos — és
+    // időbélyeg szerint rendezve a válasz az, amelyiket a tervező előbb
+    // elérte. A korábbi tesztem emiatt holtversenyben, szerencséből volt zöld.
+    $customer = app(Customers::class)->create('Sorszám Ügyfél')->id;
+
+    $first = $this->payments->storePaymentMethod($customer, 'pm_seq_1', 'visa', '4242');
+    $this->payments->acceptMandate($first->id, 'v1', 'Hozzájárulok.', 'HU');
+
+    $second = $this->payments->storePaymentMethod($customer, 'pm_seq_2', 'visa', '1111');
+    $this->payments->acceptMandate($second->id, 'v1', 'Hozzájárulok.', 'HU');
+
+    $timestamps = DB::table('payment_methods')
+        ->where('customer_id', $customer)
+        ->pluck('created_at')
+        ->unique();
+
+    // A teszt csak akkor bizonyít, ha a két időbélyeg tényleg azonos.
+    expect($timestamps)->toHaveCount(1)
+        ->and($this->payments->usablePaymentMethodFor($customer))->toBe($second->id);
+});
+
+it('a LEVÁLASZTÁS önmagában is kizárja a kártyát', function () {
+    // A korábbi leválasztás-tesztem a mandátum-szűrő miatt volt zöld: a
+    // `detachPaymentMethod` a mandátumot is visszavonja, tehát két ok esett
+    // egybe. Itt a mandátum ÉLŐ marad, és csak a leválasztás dönt.
+    $customer = app(Customers::class)->create('Csak Leválasztva')->id;
+    $method = $this->payments->storePaymentMethod($customer, 'pm_detach_only', 'visa', '4242');
+    $mandate = $this->payments->acceptMandate($method->id, 'v1', 'Hozzájárulok.', 'HU');
+
+    DB::table('payment_methods')->where('id', $method->id)->update(['detached_at' => now()]);
+
+    expect(DB::table('mandates')->where('id', $mandate->id)->value('revoked_at'))->toBeNull()
+        ->and($this->payments->usablePaymentMethodFor($customer))->toBeNull();
+});

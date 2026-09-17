@@ -37,6 +37,18 @@ interface DunningProcesses
     public function recordPayment(string $billingDocumentId): void;
 
     /**
+     * The document stopped being owed without being paid: voided, or written
+     * off.
+     *
+     * Kept apart from recordPayment() because the difference is the whole
+     * point of having separate closing states. A voided invoice is not a
+     * recovery — nobody paid it — and a written-off one is a loss. Reported as
+     * recoveries they would flatter every collection figure the business
+     * looks at.
+     */
+    public function recordNoLongerOwed(string $billingDocumentId, string $reason): void;
+
+    /**
      * @return list<DunningProcess> processes whose next attempt is due
      */
     public function due(Carbon $moment): array;

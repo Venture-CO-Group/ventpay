@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
@@ -19,6 +20,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Ramsey\Uuid\Uuid;
 use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RefreshesSchema;
 
@@ -213,3 +215,70 @@ it('a kísérlet-sorok append-only-k', function () {
     expect(fn () => DB::table('dunning_attempts')->update(['outcome' => 'succeeded']))
         ->toThrow(QueryException::class);
 });
+
+it('a leírás MÁSODSZORRA nem ír második tételt', function () {
+    // A kontraktus idempotenciát ígér, és a behajtási passz megismételhető.
+    // Ha a második hívás dobna, egy hétköznapi újrafuttatás bukna el rajta;
+    // ha új eseményt írna, a ledger kétszer írná le ugyanazt a követelést.
+    DB::table('billing_documents')->where('id', $this->documentId)->update([
+        'status' => 'open',
+        'finalized_at' => now(),
+    ]);
+
+    $documents = app(BillingDocuments::class);
+
+    $documents->writeOff($this->documentId, 'teszt');
+    $documents->writeOff($this->documentId, 'teszt');
+
+    expect(DB::table('outbox_events')->where('name', 'billing_document.uncollectible')->count())->toBe(1)
+        ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))
+        ->toBe('uncollectible');
+});
+
+it('az ÜTKÖZŐ kísérlet-sor nem viszi magával a futást', function () {
+    // Két átfedő passz ugyanazt a sort próbálja megírni. Az egyedi index dönt;
+    // a vesztes nem dobhat tovább, különben a tenant egész passza elhasal egy
+    // ütközésen, ami helyesen zárult le. Valódi párhuzamosságot a tesztkészlet
+    // tranzakciója nem enged, ezért az azonosítót ütköztetjük — ugyanaz a
+    // kivétel, ugyanaz az ág.
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+
+    $processId = (string) DB::table('dunning_processes')->value('id');
+    $rowId = (string) Str::uuid();
+
+    DB::table('dunning_attempts')->insert([
+        'id' => $rowId,
+        'tenant_id' => $this->tenant->id,
+        'dunning_process_id' => $processId,
+        'attempt' => 1,
+        'scheduled_for' => now(),
+        'attempted_at' => now(),
+        'outcome' => 'failed',
+        'failure_code' => 'insufficient_funds',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    Str::createUuidsUsing(fn () => Uuid::fromString($rowId));
+
+    try {
+        app(DunningProcesses::class)->recordAttempt($processId, 'failed', 'insufficient_funds');
+    } finally {
+        Str::createUuidsNormally();
+    }
+
+    expect(DB::table('dunning_attempts')->count())->toBe(1)
+        // És a folyamat nem lépett: a vesztes nem számol el semmit.
+        ->and((int) DB::table('dunning_processes')->value('attempts'))->toBe(0);
+});
+
+/*
+ * A megőrzés (`ventpay.retention.dunning_months`) és a hozzá tartozó törlés a
+ * `ventpay:prune-kernel` parancsban él, és szándékosan az OWNER kapcsolaton fut:
+ * a `dunning_attempts` az alkalmazás számára append-only, tehát a törlésnek a
+ * tulajdonos az egyetlen útja. Emiatt ez a fájl nem tudja megmérni — a prune
+ * saját session-je nem látja a teszt tranzakciójában írt sorokat. A parancs
+ * fixture-ei a `tests/Feature/Platform/PruneKernelTest.php`-ban élnek, az
+ * owner-kapcsolaton, saját takarítással; a konfigurációs kulcs meglétét pedig a
+ * `ConfigurationKeysExistTest` őrzi, mert a parancs olvassa.
+ */

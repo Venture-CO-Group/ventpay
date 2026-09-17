@@ -531,6 +531,78 @@ it('az ÉRVÉNYTELENÍTETT bizonylatra nem indít terhelést', function () {
     $this->artisan('ventpay:run-dunning')->assertSuccessful();
 
     expect($charges)->toBe(0)
-        // A folyamat lezárul: nincs mit behajtani.
-        ->and(DB::table('dunning_processes')->value('state'))->toBe('recovered');
+        // A folyamat lezárul, de NEM „recovered": senki nem fizetett, a számla
+        // szűnt meg. Behajtási rátát erre építve minden ilyen eset felfelé
+        // torzítana.
+        ->and(DB::table('dunning_processes')->value('state'))->toBe('stopped')
+        ->and(DB::table('dunning_processes')->value('ended_reason'))->toBe('document_void');
+});
+
+it('a HALASZTÁS nem tart örökké — a mi hibánk is véget ér valahol', function () {
+    // Egy félrekonfigurált gateway-fiók óránként halasztana, az ütemterv
+    // pozíciója befagyva a nullán: a folyamat örökre `active`, sosem merül ki,
+    // sosem riaszt, és óránként ír egy sort egy olyan táblába, amiből az
+    // alkalmazás nem tud törölni. Egy teljesen törött bérlő pontosan úgy
+    // nézne ki, mint egy működő.
+    config()->set('ventpay.dunning.max_deferrals', 3);
+    config()->set('ventpay.dunning.deferred_retry_seconds', 60);
+
+    fake_payments(fn (): PaymentRef => throw new RuntimeException('a gateway-fiók hibás'));
+
+    dunning_start($this->documentId, $this->customerId);
+
+    $moment = Carbon::parse('2026-05-05T11:00:00+02:00');
+
+    foreach (range(1, 5) as $pass) {
+        Carbon::setTestNow($moment->copy()->addMinutes($pass * 5));
+        $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    }
+
+    /** @var object{state: string, ended_reason: string} $process */
+    $process = DB::table('dunning_processes')->first();
+
+    expect($process->state)->toBe('stopped')
+        // A MI hibánk a mi nevünkön: egy „megállt folyamatok" riport erre azt
+        // válaszolja, hogy nincs kit behajtani, a telepítést kell javítani.
+        ->and($process->ended_reason)->toBe('deferred_exhausted')
+        ->and(DB::table('dunning_attempts')->where('outcome', 'deferred')->count())->toBe(3);
+});
+
+it('a halasztás a KONFIGURÁLT idő múlva jön, nem azonnal', function () {
+    // Enélkül a „halasztás" egy szoros hurok: a passz percenként futva
+    // ugyanazt a törött utat próbálná, és a korlátot percek alatt elégetné.
+    config()->set('ventpay.dunning.deferred_retry_seconds', 7_200);
+
+    fake_payments(fn (): PaymentRef => throw new RuntimeException('időtúllépés'));
+
+    dunning_start($this->documentId, $this->customerId);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    $next = Carbon::parse((string) DB::table('dunning_processes')->value('next_attempt_at'));
+
+    // Pillanatként összevetve, nem sztringként: a tárolt érték UTC-ben jön
+    // vissza, és ugyanaz a pillanat két zónában két különböző szöveg.
+    expect($next->equalTo(Carbon::parse('2026-05-05T13:00:00+02:00')))->toBeTrue();
+});
+
+it('a LÉPCSŐ napja a bérlő napja, nem az UTC-é', function () {
+    // Budapesten 00:30-kor indult folyamat: a 14. tenant-nap még a 13. UTC-nap.
+    // UTC-vel mérve az ügyfél egy NAPPAL korábban veszítené el az írásjogot.
+    config()->set('ventpay.dunning.readonly_after_days', 14);
+
+    fake_payments(fn (): PaymentRef => charged('failed'));
+
+    Carbon::setTestNow(Carbon::parse('2026-05-04T00:30:00+02:00'));
+    dunning_start($this->documentId, $this->customerId);
+
+    // A 14. nap a bérlő naptárában: 2026-05-18. UTC szerint az indulás még
+    // 2026-05-03, tehát UTC-vel már a 15. nap lenne — és a lépcső korábban
+    // lépne.
+    Carbon::setTestNow(Carbon::parse('2026-05-17T23:30:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    // A bérlő szerint ez még a 13. nap: past_due, nem unpaid.
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))->toBe('past_due');
 });
