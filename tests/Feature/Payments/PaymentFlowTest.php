@@ -570,3 +570,40 @@ it('más devizájú visszatérítést nem fogad el', function () {
 
     expect(DB::table('refunds')->count())->toBe(0);
 });
+
+it('a használható fizetési mód a LEGUTÓBB hozzáadott, nem leválasztott', function () {
+    // Az M4.2 dunningja ezt kérdezi minden ütemezett kísérlet előtt. A
+    // „használható" ennek a modulnak a szava: egy leválasztott sor megmarad az
+    // auditnak, de soha többé nem terhelhető — és ha ezt a hívó döntené el a
+    // táblából, egyszer elfelejtené.
+    // Saját ügyfél: a beforeEach már tárolt egy kártyát, és ez a teszt a
+    // SORRENDRŐL szól, nem arról, hány kártya van a rendszerben.
+    $customer = app(Customers::class)->create('Sorrend Ügyfél')->id;
+
+    $first = $this->payments->storePaymentMethod($customer, 'pm_first', 'visa', '4242');
+
+    expect($this->payments->usablePaymentMethodFor($customer))->toBe($first->id);
+
+    $second = $this->payments->storePaymentMethod($customer, 'pm_second', 'visa', '1111');
+
+    expect($this->payments->usablePaymentMethodFor($customer))->toBe($second->id);
+});
+
+it('a LEVÁLASZTOTT fizetési mód nem használható — akkor sem, ha ő a legújabb', function () {
+    $customer = app(Customers::class)->create('Leválasztott Ügyfél')->id;
+    $method = $this->payments->storePaymentMethod($customer, 'pm_only', 'visa', '4242');
+
+    $this->payments->detachPaymentMethod($method->id, 'card_stolen');
+
+    // Nem üres string, nem a régi: NINCS mivel fizetni. A dunning ezt
+    // kihagyott kísérletként kezeli, nem elutasításként.
+    expect($this->payments->usablePaymentMethodFor($customer))->toBeNull();
+});
+
+it('másik ügyfél kártyája nem használható erre az ügyfélre', function () {
+    $this->payments->storePaymentMethod($this->customer, 'pm_mine', 'visa', '4242');
+
+    $other = app(Customers::class)->create('Másik Ügyfél')->id;
+
+    expect($this->payments->usablePaymentMethodFor($other))->toBeNull();
+});

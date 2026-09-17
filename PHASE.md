@@ -74,6 +74,18 @@
   10:00 UTC 10:00-ként íródott be: minden kísérlet két órát csúszott. A
   `timestamptz` oszlop pillanatot tárol, nem falióra-időt
 
+- **a tárolt kártyák sorrendje nem volt eldönthető.** A `usablePaymentMethodFor`
+  a `created_at` szerint kereste a legutóbbit — az oszlop viszont másodperc
+  pontosságú (`timestampsTz()` = precision 0), tehát két egy másodpercen belül
+  rögzített kártya döntetlen, és fagyasztott órán mindig az. Az azonosító sem
+  segít: a `Str::uuid()` véletlen. Élesben ez azt jelenti, hogy az újrapróbálás
+  a vevő RÉGI kártyájára mehet, miközben az imént hozzáadott új ott ül
+  használatlanul — és a vevő egy olyan fizetést lát elbukni, amit szerinte már
+  megjavított. A megoldás monoton `sequence`, ugyanaz, amit az `fx_rates` már
+  használ ugyanerre a hibaosztályra. **Ez a harmadik alkalom, hogy a precision-0
+  időbélyeg rendezésre használva megbukik** (M3.1: FX-jegyzések, M4.2: ütemezett
+  időpont zónája, most a kártyák)
+
 ### Amit ez a packet NEM csinál
 
 - nem küld e-mailt: az ventMail. A döntést rögzíti és a `Mailer` szerződésen

@@ -883,7 +883,13 @@ final class DatabasePayments implements Payments
         $id = $this->table('payment_methods')
             ->where('customer_id', $customerId)
             ->whereNull('detached_at')
-            ->orderByDesc('created_at')
+            // By the order they were written in, not by their timestamps.
+            // Two cards stored in the same second — or in one request, or
+            // under a frozen clock — carry the same created_at, and "the
+            // newest" would then be whichever row the planner reached first.
+            // Dunning asks this before every attempt: an answer that changes
+            // between calls charges a different card each time.
+            ->orderByDesc('sequence')
             ->value('id');
 
         return $id === null ? null : (string) $id;
