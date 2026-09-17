@@ -673,3 +673,55 @@ it('NEM KANONIKUS bérlő-azonosítóval hangosan megáll', function () {
         reference: 'nem-kanonikus',
     ))->toThrow(RuntimeException::class, 'canonical lowercase form');
 });
+
+it('a digest-migráció VISSZAGÖRGETÉSE sem hisz egy szűrt nullának', function () {
+    // Ugyanaz a hiba, ugyanazon a helyen, egy metódussal odébb: az `up()` őrét
+    // a FORCE levételével írtam meg, a `down()`-ét sima `count(*)`-gal. Egy nem
+    // superuser tulajdonos mellett az utóbbi NULLÁT lát tele táblán is, tehát
+    // átengedi a visszagörgetést — eldobja az összes identitást, és visszateszi
+    // az egyediséget a kitakarható referenciára. Pont az az állapot, aminek a
+    // megszüntetéséért a migráció létezik. A dev és a CI tulajdonosa superuser,
+    // tehát itt sosem derülne ki.
+    //
+    // Ez a teszt — mint az `up()`-é — a NEM TULAJDONOSI ágat méri: a
+    // teszt-kapcsolat az alkalmazás-szerep, ami a FORCE-ot nem tudja levenni,
+    // és így hangosan megáll ahelyett, hogy egy hamis nullára hallgatna.
+    report_usage(10, 'egy-identitas-eleg');
+
+    $migration = require database_path(
+        'migrations/2026_09_28_100000_usage_reference_digest_carries_uniqueness.php'
+    );
+
+    expect(fn () => $migration->down())
+        ->toThrow(RuntimeException::class, 'row level security hides part of the table');
+});
+
+it('az AKTUÁLIS kulcs nyeri az elnevezést akkor is, ha nem ő az első', function () {
+    // A B15 javításának új fele. Ha két rés ugyanazt a titkot tartja, egy
+    // helyesírás van és egy sor — de a NEVE számít: a nyugdíjazás-diagnosztika
+    // a névre jár, és egy élő identitást nem szabad réginek jelentenie.
+    //
+    // Az „ugyanaz a titok két résben" teszt ezt nem méri, mert ott a `v1`
+    // egyszerre első ÉS aktuális, tehát a szabály elhagyása is `v1`-et adna.
+    config()->set('ventpay.metering.reference_key_id', 'v2');
+    config()->set('ventpay.metering.reference_keys', [
+        'v1' => 'ventpay-testing-usage-digest-key-000',
+        'v2' => 'ventpay-testing-usage-digest-key-000',
+    ]);
+
+    expect(identity_keys(report_usage(100, 'batch-1')->id))->toBe(['v2']);
+});
+
+it('egy NEM AKTUÁLIS rés rossz neve sem jut el az oszlopig', function () {
+    // A `varchar(16)`-ba ütközve a hívó nyers `QueryException`-t kapna, ami a
+    // kapcsolat nevét, hostját, portját és adatbázisát is magával viszi — a
+    // kérés-útvonalon és a hibalogban. A telepítés-ellenőrző ugyanerre „ok"-ot
+    // írt, mert csak az aktuális rés nevét nézte.
+    config()->set('ventpay.metering.reference_keys', [
+        'v1' => 'ventpay-testing-usage-digest-key-000',
+        'ez-a-resnev-huszonket-karakter' => 'ventpay-testing-usage-digest-key-002',
+    ]);
+
+    expect(fn () => report_usage(10, 'hosszu-resnev'))
+        ->toThrow(RuntimeException::class, 'not a label');
+});

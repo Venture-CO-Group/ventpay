@@ -211,6 +211,8 @@ final readonly class DatabaseUsageRecords implements UsageRecords
                 // the statement collide with ITSELF on the unique index — an
                 // operator pasting a secret into the next slot, which is the
                 // first half of every rotation, took the endpoint down.
+                $spellings = $this->oneRowPerSpelling($digests);
+
                 $this->digestRows()->insert(array_map(
                     fn (string $digest, string $keyId): array => [
                         'tenant_id' => $tenantId,
@@ -220,7 +222,7 @@ final readonly class DatabaseUsageRecords implements UsageRecords
                         'usage_record_id' => $id,
                         'created_at' => $now,
                     ],
-                    array_keys($spellings = $this->oneRowPerSpelling($digests)),
+                    array_keys($spellings),
                     array_values($spellings),
                 ));
             });
@@ -510,6 +512,18 @@ final readonly class DatabaseUsageRecords implements UsageRecords
             if ($digest !== null && ! array_key_exists($digest, $spellings)) {
                 $spellings[$digest] = $keyId;
             }
+        }
+
+        if ($spellings === []) {
+            // `insert([])` returns true in silence, so an empty set would
+            // commit a usage record with NO identity — a batch that can be
+            // billed a second time, written by the very method that exists to
+            // stop that. Unreachable today, because `underEveryKey()` asks for
+            // the current key first and raises without one. Every other refusal
+            // in this file is loud; this one has no reason to be the exception.
+            throw new RuntimeException(
+                'A usage report has no identity to write; no usage reference key is configured.'
+            );
         }
 
         return $spellings;

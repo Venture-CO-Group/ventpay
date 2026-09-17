@@ -34,8 +34,13 @@ function files_touching(string $table): array
     $files = [];
 
     foreach (Finder::create()->files()->in(base_path('app'))->name('*.php') as $file) {
-        if (str_contains((string) $file->getContents(), "table('{$table}')")) {
-            $files[] = $file->getFilename();
+        // A NÉV, nem a `table('…')` alak. Mérve: egy második írót, ami a
+        // táblanevet konstansban tartja és `DB::table(self::IDENTITIES)`-t hív,
+        // a szűkebb keresés nem látott — a teszt zöld maradt, pedig pont ez
+        // ellen szól. Relatív útvonal, nem fájlnév: két modul azonos nevű
+        // fájljai egybeesnének.
+        if (str_contains((string) $file->getContents(), $table)) {
+            $files[] = 'app/'.$file->getRelativePathname();
         }
     }
 
@@ -44,17 +49,29 @@ function files_touching(string $table): array
     return $files;
 }
 
+it('az ŐR maga is megszólal — szintetikus párra is', function () {
+    // Enélkül ez a teszt a repó mai állapotát méri, nem az őrt: ha a keresés
+    // semmit nem találna, mindkét lista üres lenne, és az `toBe` egy üres
+    // elvárás mellett csendben átmenne.
+    expect(files_touching('usage_reference_digests'))->not->toBeEmpty()
+        ->and(files_touching('nincs_ilyen_tabla_sehol'))->toBe([]);
+});
+
 it('a FOGYASZTÁST egyetlen osztály írja', function () {
     // A prune a tulajdonosi kapcsolaton a referenciát ÜRÍTI, nem ír sort; ő a
     // megőrzés, nem egy második beszúrási út.
-    expect(files_touching('usage_records'))
-        ->toBe(['DatabaseUsageRecords.php', 'VentpayPruneKernelCommand.php']);
+    expect(files_touching('usage_records'))->toBe([
+        'app/Console/Commands/VentpayPruneKernelCommand.php',
+        'app/Modules/Metering/Infrastructure/DatabaseUsageRecords.php',
+    ]);
 });
 
 it('az IDENTITÁST is egyetlen osztály írja', function () {
-    // Egyetlen. A `verify-deployment` nyers SQL-lel OLVAS — megszámolja, hány
-    // identitás áll már nem konfigurált kulcson, mert a kulcs nyugdíjazása az
-    // egyetlen romboló lépés a forgatásban —, tehát a query builder-en át
-    // senki más nem nyúl hozzá.
-    expect(files_touching('usage_reference_digests'))->toBe(['DatabaseUsageRecords.php']);
+    // A `verify-deployment` csak OLVAS — megszámolja, hány identitás áll már
+    // nem konfigurált kulcson, mert a kulcs nyugdíjazása az egyetlen romboló
+    // lépés a forgatásban.
+    expect(files_touching('usage_reference_digests'))->toBe([
+        'app/Console/Commands/VentpayVerifyDeploymentCommand.php',
+        'app/Modules/Metering/Infrastructure/DatabaseUsageRecords.php',
+    ]);
 });

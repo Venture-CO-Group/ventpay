@@ -67,7 +67,7 @@ return new class extends Migration
         // behind would invite a second, narrower answer to "is this the same
         // report" — and the packet has now been wrong twice in exactly that
         // way, once on the message and once on the lookup.
-        DB::statement('alter table usage_records drop constraint usage_records_one_per_reference');
+        DB::statement('alter table usage_records drop constraint if exists usage_records_one_per_reference');
 
         Schema::create('usage_reference_digests', function (Blueprint $table): void {
             $table->uuid('tenant_id');
@@ -179,6 +179,13 @@ return new class extends Migration
      * bad deploy would find both directions closed. Measured.
      *
      * Empty, it is an ordinary reversal and `migrate:refresh` stays green.
+     *
+     * Two of the tolerances here are NOT measured by the suite: that a missing
+     * table is survivable, and that the constraint is re-added with `if
+     * exists` first. Both matter only after a half-applied `up()`, and the
+     * suite never rolls back — `RefreshesSchema` uses `migrate:fresh`, which
+     * calls no `down()` at all. They were measured by hand against a stale
+     * development database, which is exactly the state they exist for.
      */
     public function down(): void
     {
@@ -186,14 +193,13 @@ return new class extends Migration
         // `up()` refused, or a database that never got this far. Nothing to
         // protect then, and a guard that crashes on the empty case would make
         // `migrate:refresh` impossible.
-        /** @var object{total: int}|null $identities */
         $identities = Schema::hasTable('usage_reference_digests')
-            ? DB::selectOne('select count(*) as total from usage_reference_digests')
-            : null;
+            ? $this->countIgnoringRowSecurity('usage_reference_digests')
+            : 0;
 
-        if ($identities !== null && (int) $identities->total > 0) {
+        if ($identities > 0) {
             throw new RuntimeException(
-                'usage_reference_digests holds '.$identities->total.' identities, and rolling back '
+                'usage_reference_digests holds '.$identities.' identities, and rolling back '
                 .'would delete them and hand uniqueness back to the redactable reference — the '
                 .'double-billing state this migration removed. There is no way forward from there '
                 .'either, because up() refuses a non-empty usage_records. Decide deliberately, and '
@@ -238,29 +244,9 @@ return new class extends Migration
      */
     private function refuseExistingRows(): void
     {
-        try {
-            DB::statement('alter table usage_records no force row level security');
-        } catch (QueryException $exception) {
-            // Not the owner, so the count would be a filtered one — and a
-            // filtered count answering zero is exactly the false all-clear
-            // this guard exists to prevent.
+        if ($this->countIgnoringRowSecurity('usage_records') > 0) {
             throw new RuntimeException(
-                'Cannot tell whether usage_records is empty: row level security hides part of the '
-                .'table from this role, so a count is not an answer. Run this migration as the '
-                .'table owner. ('.$exception->getMessage().')'
-            );
-        }
-
-        try {
-            /** @var object{total: int}|null $count */
-            $count = DB::selectOne('select count(*) as total from usage_records');
-        } finally {
-            DB::statement('alter table usage_records force row level security');
-        }
-
-        if ($count !== null && (int) $count->total > 0) {
-            throw new RuntimeException(
-                'usage_records already holds '.$count->total.' rows, and their reference digests '
+                'usage_records already holds rows, and their reference digests '
                 .'cannot be computed by a migration: the digest is keyed, and the key is not the '
                 ."migration's to know. Every row needs an identity written with the "
                 .'application\'s own key — reading each reference, computing its digest and '
@@ -268,6 +254,48 @@ return new class extends Migration
                 .'No such command exists yet; writing it is part of the work of having data here.'
             );
         }
+    }
+
+    /**
+     * An HONEST count on a table under `force row level security`.
+     *
+     * Both guards need one, and the second was written without it: a plain
+     * `count(*)` answers zero however full the table is, because FORCE applies
+     * to the owner too and a migration binds no tenant. That made the `down()`
+     * guard blind on any deployment whose owner is not a superuser — it would
+     * have waved the rollback through and dropped every identity, which is the
+     * exact case it exists to stop. Dev and CI never show it, because their
+     * owner is a superuser with BYPASSRLS.
+     *
+     * Lifting FORCE for the length of the count is what the owner can always
+     * do, whoever it is. `set row_security to off` is the tempting one-liner
+     * and is worse: Postgres then REFUSES the query for any role the policies
+     * still apply to, so a non-superuser owner could never run the migration
+     * at all.
+     */
+    private function countIgnoringRowSecurity(string $table): int
+    {
+        try {
+            DB::statement('alter table '.$table.' no force row level security');
+        } catch (QueryException $exception) {
+            // Not the owner, so the count would be a filtered one — and a
+            // filtered count answering zero is exactly the false all-clear
+            // these guards exist to prevent.
+            throw new RuntimeException(
+                "Cannot tell whether {$table} is empty: row level security hides part of the "
+                .'table from this role, so a count is not an answer. Run this migration as the '
+                .'table owner. ('.$exception->getMessage().')'
+            );
+        }
+
+        try {
+            /** @var object{total: int}|null $count */
+            $count = DB::selectOne('select count(*) as total from '.$table);
+        } finally {
+            DB::statement('alter table '.$table.' force row level security');
+        }
+
+        return (int) ($count->total ?? 0);
     }
 
     private function role(): string

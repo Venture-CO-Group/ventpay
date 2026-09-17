@@ -456,6 +456,53 @@ tulajdonosa superuser, tehát nála a FORCE-levétel no-op. A teszt neve és
 kommentje most ezt mondja; a tulajdonosi ág megméréséhez egy nem superuser,
 de tulajdonos szerep kellene a teszt-adatbázisban.
 
+### A hetedik kör — a szimmetria hiánya
+
+Egy blokkoló, és a legkínosabb fajta: **ugyanaz a hiba, ugyanabban a fájlban,
+húsz sorral lejjebb.**
+
+- **A `down()` őre vak volt.** Az `up()` őrét a hatodik körben azzal javítottam,
+  hogy a FORCE-ot leveszem a számolás idejére — húsz sor kommenttel arról, hogy
+  egy sima `count(*)` egy FORCE-olt táblán akármilyen tele táblára nullát mond.
+  Aztán a `down()` őrét sima `count(*)`-gal írtam meg. Nem superuser tulajdonos
+  mellett tehát átengedte volna a visszagörgetést: eldobja az összes identitást,
+  és visszateszi az egyediséget a kitakarható referenciára — pont az az állapot,
+  aminek a megszüntetéséért a migráció létezik. A dev és a CI tulajdonosa
+  superuser + BYPASSRLS, tehát **itt sosem derült volna ki.** Most egy közös
+  `countIgnoringRowSecurity()` szolgálja mindkettőt
+
+A kör második nagy leletét magam sem láttam: **az árva-kulcs ellenőrzés éles
+forgalom mellett vagy megállítja a végpontot, vagy nem tud választ adni.** A
+`lock_timeout` csak a lock MEGSZERZÉSÉT korlátozza; ha megvan az ACCESS
+EXCLUSIVE, a számolás alatt minden más blokkol — mérve, egy `POST /v1/usage` a
+saját időkorlátjáig állt. A másik irányban bármely nyitott olvasó mellett maga
+az ellenőrzés mond „nem tudom"-ot. Egy ellenőrzés, ami éles alatt nem tud
+átmenni, olyan, amit megtanulnak figyelmen kívül hagyni. A DDL teljesen kikerült
+belőle: most **bérlőnként, a policy alatt** olvas — nulla lock, nulla
+sémaváltás.
+
+A mutációs mérés négy javításról mutatta ki, hogy **egyiket sem méri semmi**:
+a `down()` őrét, a hiányzó tábla tűrését, a `drop constraint if exists`-et és a
+`lock_timeout`-ot. Az ok szerkezeti: a készlet soha nem hív `down()`-t, mert a
+`RefreshesSchema` `migrate:fresh`-t használ. Az őrre most van teszt; a két
+részleges-állapot tűrésről a migráció docblockja **kimondja, hogy nem méri őket
+a készlet**, és hogy kézzel, egy elavult fejlesztői adatbázison lettek mérve —
+ami pontosan az az állapot, amiért léteznek.
+
+És egy teszt, amiről kiderült, hogy gyengébb, mint amit a fejléce állít: a
+`UsageHasOneWriterTest` a `table('…')` literális alakot kereste, tehát egy
+konstansban tartott táblanevű második író **zölden átment rajta**. Most a NÉVRE
+keres, idézőjeltől függetlenül, relatív útvonalat listáz, és van önmérése is.
+Mérve: a szintetikus második írót mindkét állítás elkapja.
+
+A többi: a kulcsazonosító mintáját most **minden rés** megkapja (egy nem
+aktuális rés rossz neve „ok"-ot kapott a telepítés-ellenőrzőtől, és utána minden
+`record()` egy nyers driver-kivétellel halt meg, benne a kapcsolat hostjával és
+portjával); a helyesírás-dedupálás elnevezési szabályát külön teszt méri (az
+eddigi nem tudta, mert ott az aktuális kulcs egyúttal az első is volt); egy üres
+helyesírás-halmaz most hangosan megáll, mert az `insert([])` csendben `true`-t
+ad, és az identitás nélküli fogyasztás-sor megint kétszer kiszámlázható batch.
+
 - **nem definiál mérőt a katalógusból.** Egy ár a KULCSRA hivatkozik; a mérő
   egysége és aggregációja olyan tudás, amit a katalógus nem hordoz. Egy
   elgépelt kulcs egy áron ma addig csendes, amíg valaki fogyasztást nem jelent

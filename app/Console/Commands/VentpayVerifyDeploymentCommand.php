@@ -217,13 +217,16 @@ final class VentpayVerifyDeploymentCommand extends Command
             }
         }
 
-        if (preg_match('/^[a-z0-9][a-z0-9_-]{0,15}$/', $keyId) !== 1) {
-            // The same rule `ReferenceDigest` enforces, and the same width the
-            // column has. A seventeen-character or uppercase slot name passes
-            // an emptiness-and-length check and then fails every single
-            // `record()` — either on the pattern or on `varchar(16)`.
-            return "The usage reference key id '{$keyId}' is not a label of up to sixteen "
-                .'lowercase characters; every usage report would fail on it.';
+        // EVERY slot again, for the same reason the length is checked on every
+        // slot: a lookup asks them all, so a bad name anywhere kills every
+        // report. Measured on a non-current slot: this command printed "ok" and
+        // exited zero while `record()` died on `varchar(16)` and handed the
+        // caller a driver exception carrying the connection's host and port.
+        foreach (array_merge([$keyId], array_keys($keys)) as $slot) {
+            if (preg_match('/^[a-z0-9][a-z0-9_-]{0,15}$/', (string) $slot) !== 1) {
+                return "The usage reference key id '{$slot}' is not a label of up to sixteen "
+                    .'lowercase characters; every usage report would fail on it.';
+            }
         }
 
         return null;
@@ -262,67 +265,81 @@ final class VentpayVerifyDeploymentCommand extends Command
     /**
      * Retiring a key frees exactly the references only that key spelled — the
      * one destructive act in an otherwise additive rotation. Nothing else says
-     * how many those are, so an operator emptying a slot would find out from
-     * an invoice.
+     * how many those are, so an operator emptying a slot would find out from an
+     * invoice.
      *
-     * The identity table carries `force row level security`, which applies to
-     * the owner too, so a plain read answers zero for every tenant. Lifting
-     * FORCE inside a transaction that is then rolled back makes the count whole
-     * without leaving the table changed; a role that cannot lift it gets told
-     * so rather than a false all-clear.
+     * READ UNDER THE POLICY, tenant by tenant. The obvious version lifted
+     * `force row level security` for the length of a single global count, and
+     * that took an ACCESS EXCLUSIVE lock on the identity table — in a command
+     * whose own docblock says to run it against production. Measured: an
+     * ordinary `POST /v1/usage` blocked behind it until its own statement
+     * timeout, and any open reader made the check itself answer "cannot tell".
+     * A check that cannot pass under live traffic is a check people learn to
+     * ignore. Binding each tenant in turn asks exactly what the policies allow,
+     * takes no lock and changes no schema.
      */
     private function everyUsedDigestKeyIsConfigured(): ?string
     {
-        /** @var array<string, string> $keys */
+        /** @var array<array-key, string> $keys */
         $keys = Config::get('ventpay.metering.reference_keys', []);
 
-        $configured = array_keys(array_filter($keys, static fn (string $secret): bool => $secret !== ''));
+        $configured = [];
+
+        foreach ($keys as $slot => $secret) {
+            if ($secret !== '') {
+                $configured[] = (string) $slot;
+            }
+        }
 
         $database = $this->database();
-        $database->beginTransaction();
+        $variable = (string) Config::get('ventpay.tenancy.session_variable');
+        $orphans = [];
 
         try {
-            // BOUNDED. Lifting FORCE takes an ACCESS EXCLUSIVE lock, held for
-            // the length of the count — and this command's own docblock says to
-            // run it against production before deploying. Without a timeout it
-            // waits for ever behind any open reader, and Postgres queues every
-            // later reader and writer behind it too: `POST /v1/usage` stops
-            // until the lock is granted. Measured. The worst case has to be a
-            // FAILED CHECK, never a stopped endpoint.
-            $database->statement('set local lock_timeout to 2000');
-            $database->statement('set local statement_timeout to 30000');
-            $database->statement('alter table usage_reference_digests no force row level security');
+            /** @var list<object{id: string}> $tenants */
+            $tenants = $database->select('select id from tenants');
 
-            /** @var list<object{digest_key_id: string, total: int}> $rows */
-            $rows = $database->select(
-                'select digest_key_id, count(*) as total from usage_reference_digests group by digest_key_id'
-            );
+            foreach ($tenants as $tenant) {
+                $database->statement('select set_config(?, ?, false)', [$variable, $tenant->id]);
+
+                /** @var list<object{digest_key_id: string, total: int}> $rows */
+                $rows = $database->select(
+                    'select digest_key_id, count(*) as total from usage_reference_digests group by digest_key_id'
+                );
+
+                foreach ($rows as $row) {
+                    if (! in_array($row->digest_key_id, $configured, true)) {
+                        $orphans[$row->digest_key_id] = ($orphans[$row->digest_key_id] ?? 0) + (int) $row->total;
+                    }
+                }
+            }
         } catch (Throwable $e) {
             // The class, not the driver's message: a QueryException carries the
             // connection name, host, port and database, and this line goes into
             // a deployment report.
-            return 'Cannot tell which usage reference keys are still in use ('
-                .class_basename($e).'). Run this as the table owner, and not while '
-                .'a long transaction is holding the identity table.';
+            return 'Cannot tell which usage reference keys are still in use ('.class_basename($e).').';
         } finally {
-            // Rolls back the lifted FORCE as well — DDL is transactional here,
-            // which is the whole reason this is safe to do from a check.
-            $database->rollBack();
+            $database->statement('select set_config(?, ?, false)', [$variable, '']);
         }
 
-        $orphans = [];
-
-        foreach ($rows as $row) {
-            if (! in_array($row->digest_key_id, $configured, true)) {
-                $orphans[] = $row->digest_key_id.' ('.$row->total.' identities)';
-            }
+        if ($orphans === []) {
+            return null;
         }
 
-        return $orphans === []
-            ? null
-            : 'Usage identities were written under keys that are no longer configured: '
-                .implode(', ', $orphans).'. Those batches can be reported and billed a second '
-                .'time. Put the secrets back, or accept it deliberately.';
+        $described = [];
+
+        foreach ($orphans as $slot => $total) {
+            $described[] = $slot.' ('.$total.' identities)';
+        }
+
+        // Carefully worded: the diagnostic runs on the NAME, not the secret. A
+        // slot that was merely renamed still has its secret live somewhere, and
+        // then nothing was freed — the count is the same either way, and only
+        // the operator knows which happened.
+        return 'Usage identities were written under key ids that are no longer configured: '
+            .implode(', ', $described).'. If those secrets are gone, the batches behind them can '
+            .'be reported and billed a second time; if the slot was only renamed and its secret '
+            .'lives on under another name, nothing was freed. Check which of the two it is.';
     }
 
     private function database(): ConnectionInterface

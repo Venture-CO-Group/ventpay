@@ -67,11 +67,7 @@ final readonly class ReferenceDigest
     {
         $keyId = (string) Config::get('ventpay.metering.reference_key_id');
 
-        if (preg_match(self::KEY_ID_PATTERN, $keyId) !== 1) {
-            throw new RuntimeException(
-                "The usage reference key id '{$keyId}' is not a label of up to sixteen lowercase characters."
-            );
-        }
+        $this->refuseUnusableLabel($keyId);
 
         if (! array_key_exists($keyId, $this->keys())) {
             throw new RuntimeException(
@@ -108,10 +104,26 @@ final readonly class ReferenceDigest
         $digests = [];
 
         foreach (array_keys($this->keys()) as $keyId) {
+            // EVERY slot, not just the current one — the same reasoning the
+            // deployment check applies to the secrets. A slot name goes into a
+            // `varchar(16)` column, so a long or uppercase one does not fail
+            // here, it fails at the INSERT, with a driver exception carrying
+            // the connection's host, port and database into the request path.
+            $this->refuseUnusableLabel($keyId);
+
             $digests[$keyId] = $this->under($keyId, $tenantId, $meterKey, $reference);
         }
 
         return $digests;
+    }
+
+    private function refuseUnusableLabel(string $keyId): void
+    {
+        if (preg_match(self::KEY_ID_PATTERN, $keyId) !== 1) {
+            throw new RuntimeException(
+                "The usage reference key id '{$keyId}' is not a label of up to sixteen lowercase characters."
+            );
+        }
     }
 
     private function under(string $keyId, string $tenantId, string $meterKey, string $reference): string
@@ -161,9 +173,20 @@ final readonly class ReferenceDigest
      */
     private function keys(): array
     {
-        /** @var array<string, string> $configured */
+        /** @var array<array-key, string> $configured */
         $configured = Config::get('ventpay.metering.reference_keys', []);
 
-        return array_filter($configured, static fn (string $secret): bool => $secret !== '');
+        $keys = [];
+
+        foreach ($configured as $keyId => $secret) {
+            // `(string)` because PHP turns a numeric array key into an int, and
+            // a slot named `2026` would then reach a `string` parameter under
+            // strict types as a TypeError — at the INSERT, not here.
+            if ($secret !== '') {
+                $keys[(string) $keyId] = $secret;
+            }
+        }
+
+        return $keys;
     }
 }

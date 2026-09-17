@@ -192,12 +192,17 @@ it('megszólal, ha a kulcsazonosító nem CÍMKE', function () {
 });
 
 it('a parancs után is ÁLL a FORCE mindkét fogyasztási táblán', function () {
-    // Az árva-kulcs ellenőrzés levesz egy ACCESS EXCLUSIVE-ot és leveszi a
-    // FORCE-t, majd VISSZAGÖRGETI. Ha véletlenül commitolna, egy telepítés
-    // előtti ELLENŐRZŐ parancs mellékhatásaként kapcsolná ki tartósan a
-    // bérlő-izolációt az identitás-táblán — nem superuser tulajdonos mellett
-    // élesben is. Mérve: a `rollBack()`-et `commit()`-ra cserélve semmi nem
-    // szólt.
+    // Az árva-kulcs ellenőrzés korábbi alakja levett egy ACCESS EXCLUSIVE-ot és
+    // levette a FORCE-t egy globális számoláshoz. Mérve: egy hétköznapi
+    // `POST /v1/usage` mögötte blokkolt a saját időkorlátjáig, és bármely
+    // nyitott olvasó mellett maga az ellenőrzés mondott „nem tudom"-ot — egy
+    // ellenőrzés, ami éles alatt nem tud átmenni, olyan, amit megtanulnak
+    // figyelmen kívül hagyni. Most bérlőnként, a policy alatt olvas: nulla
+    // lock, nulla sémaváltás.
+    //
+    // A teszt marad, mert a bérlő-izoláció kikapcsolása mellékhatásként pont az
+    // a fajta hiba, amit senki nem venne észre — mérve, a `rollBack()`-et
+    // `commit()`-ra cserélve semmi nem szólt.
     $force = fn (string $table): bool => (bool) DB::connection('pgsql_owner')
         ->scalar('select relforcerowsecurity from pg_class where relname = ?', [$table]);
 
@@ -207,4 +212,20 @@ it('a parancs után is ÁLL a FORCE mindkét fogyasztási táblán', function ()
 
     expect($force('usage_reference_digests'))->toBeTrue()
         ->and($force('usage_records'))->toBeTrue();
+});
+
+it('megszólal, ha egy NEM AKTUÁLIS rés neve nem címke', function () {
+    // A hosszellenőrzés kimondottan MINDEN nem üres rést néz; a mintaellenőrzés
+    // korábban csak az aktuálisat. Mérve: egy huszonkét karakteres nem
+    // aktuális résnév mellett a parancs „ok"-ot írt és nullával tért vissza,
+    // miközben MINDEN `record()` meghalt a `varchar(16)`-on — és a hívó egy
+    // nyers driver-kivételt kapott, benne a kapcsolat hostjával és portjával.
+    config()->set('ventpay.metering.reference_keys', [
+        'v1' => 'ventpay-testing-usage-digest-key-000',
+        'ez-a-resnev-huszonket-karakter' => 'ventpay-testing-usage-digest-key-002',
+    ]);
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('not a label')
+        ->assertFailed();
 });
