@@ -242,3 +242,37 @@ it('IRREÁLIS mennyiséget elutasít, nem akasztja meg a számlázást', functio
     post_usage(usage_payload(['quantity' => 9_000_000_000_000_000_000]), $this->tenant->id)
         ->assertStatus(422);
 });
+
+it('PRÓBAIDŐ alatt is rögzül a fogyasztás', function () {
+    // A vevő használja a terméket, a fogyasztás valódi, és a jelentőnek nincs
+    // hová tennie: elutasítva egyszerűen elvész. Hogy egy próbaidős fogyasztás
+    // számlázódik-e, az a futás kérdése — próbaidős periódusra nem állít ki
+    // bizonylatot —, és átváltáskor a mennyiség ott lesz az első valódi
+    // számlán.
+    $this->context->bind($this->tenant->id);
+    DB::table('subscriptions')->update(['state' => 'trialing']);
+    $this->context->forget();
+
+    post_usage(usage_payload(), $this->tenant->id)->assertStatus(201);
+
+    $this->context->bind($this->tenant->id);
+
+    expect(DB::table('usage_records')->count())->toBe(1);
+});
+
+it('FELADOTT előfizetésre nem rögzül', function () {
+    // Ezekre soha nem készül számla, tehát a jelentés elfogadása olyan ígéret
+    // lenne, amit nem tudunk betartani.
+    // A séma a szünetelést konzisztensen követeli meg — a `paused_at` és a
+    // `paused_from` nélkül a sor maga sem áll meg —, ezért a valódi átmenetet
+    // használjuk, nem nyers írást.
+    $this->context->bind($this->tenant->id);
+    $id = (string) DB::table('subscriptions')->value('id');
+    // A valódi út: aktív → fizetéssel késő → feladott.
+    app(Subscriptions::class)->transition($id, SubscriptionState::PastDue, 'sikertelen fizetés');
+    app(Subscriptions::class)->transition($id, SubscriptionState::Unpaid, 'feladtuk');
+    $this->context->forget();
+
+    post_usage(usage_payload(['reference' => 'ref-unpaid']), $this->tenant->id)
+        ->assertStatus(404);
+});

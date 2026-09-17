@@ -332,3 +332,84 @@ it('a KISZÁMLÁZOTT sor bizonylat-hivatkozása nem írható át', function () {
     expect(fn () => DB::table('usage_records')->update(['billed_on_document_id' => null]))
         ->toThrow(QueryException::class);
 });
+
+it('a KÉSVE érkezett CSÚCS nem lesz a következő hónap csúcsa', function () {
+    // A „ami kiszámlázatlan, azt visszük" szabály ÖSSZEADÓ mérőre helyes: a
+    // késés csak eltolja a mennyiséget, az összeg a végén stimmel. Egy
+    // mérőórára viszont nem: a késve érkező MÁJUSI csúcs a JÚNIUSI számlán
+    // jelenne meg júniusi csúcsként — egy fiskális bizonylaton egy érték, ami
+    // abban a hónapban nem fordult elő. Mérve a review-ban: 320 forint ott,
+    // ahol 250 a helyes.
+    $usage = app(UsageRecords::class);
+    $usage->defineMeter('tarhely', unit: 'GB', aggregation: 'max');
+
+    $plan = $this->catalogue->createPlan('ventstudio', 'storage', 'Storage');
+    $version = $this->catalogue->draftVersion($plan->id);
+    $this->catalogue->addPrice(
+        $version->id,
+        $this->huf,
+        'month',
+        PricingModel::Metered,
+        definition: PriceDefinition::metered(Money::of(1, $this->huf), 'tarhely'),
+    );
+    $this->catalogue->publish($version->id);
+
+    $subscription = $this->subscriptions->create(
+        customerId: $this->customer,
+        planVersionId: $version->id,
+        currency: 'HUF',
+    );
+
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    // Májusban 120-at látunk; a valódi 200-as csúcs jelentése késik.
+    $usage->record(
+        subscriptionId: $subscription->id,
+        meterKey: 'tarhely',
+        quantity: 120,
+        occurredAt: Carbon::parse('2026-05-10T12:00:00+02:00'),
+        reference: 'majus-lattuk',
+    );
+
+    Carbon::setTestNow(Carbon::parse('2026-06-04T12:00:00+02:00'));
+    app(BillingRun::class)->execute(Carbon::now());
+
+    expect((int) DB::table('billing_document_lines')->where('kind', 'usage')->value('quantity'))->toBe(120);
+
+    // A májusi 200 KÉSVE érkezik, és a júniusi 50 is megvan.
+    $usage->record(
+        subscriptionId: $subscription->id,
+        meterKey: 'tarhely',
+        quantity: 200,
+        occurredAt: Carbon::parse('2026-05-20T12:00:00+02:00'),
+        reference: 'majus-keson',
+    );
+
+    $usage->record(
+        subscriptionId: $subscription->id,
+        meterKey: 'tarhely',
+        quantity: 50,
+        occurredAt: Carbon::parse('2026-06-20T12:00:00+02:00'),
+        reference: 'junius',
+    );
+
+    Carbon::setTestNow(Carbon::parse('2026-07-04T12:00:00+02:00'));
+    app(BillingRun::class)->execute(Carbon::now());
+
+    $june = DB::table('billing_document_lines')->where('kind', 'usage')
+        ->orderByDesc('created_at')->first();
+
+    // A júniusi csúcs ötven, nem kétszáz.
+    expect((int) $june->quantity)->toBe(50);
+
+    // A májusi kétszáz pedig nem tűnt el: jelezve van, hogy egy LEZÁRT
+    // periódushoz tartozik, és valakinek el kell döntenie, kell-e helyesbítő.
+    expect(DB::table('outbox_events')->where('name', 'usage.late_for_closed_period')->count())->toBe(1);
+
+    $alarm = json_decode(
+        (string) DB::table('outbox_events')->where('name', 'usage.late_for_closed_period')->value('payload'),
+        true,
+    );
+
+    expect($alarm['quantity'])->toBe(200);
+});

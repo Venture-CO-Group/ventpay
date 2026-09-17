@@ -87,7 +87,7 @@ final class VentpayPruneKernelCommand extends Command
         $deletedDunning = 0;
         $deletedSnapshots = 0;
         $deletedDeliveries = 0;
-        $deletedUsage = 0;
+        $clearedUsage = 0;
         $clearedNotes = 0;
         $clearedExplanations = 0;
         $wouldDelete = 0;
@@ -123,14 +123,18 @@ final class VentpayPruneKernelCommand extends Command
                 ->where('status', 'delivered')
                 ->where('delivered_at', '<', $deliveriesBefore);
 
-            // Billed usage, long after the invoice it is behind. The rows
-            // carry a reporter's own batch names — somebody else's strings, in
-            // our tables — and they exist to answer questions about an invoice
-            // line. Only billed ones: unbilled is money not yet taken, and a
-            // voided row is a mistake somebody may still be explaining.
-            $usage = $connection->table('usage_records')
+            // Billed usage, long after the invoice it is behind — CLEARED,
+            // not deleted. The personal data is the reporter's own batch name,
+            // not the row: reporters put usernames and addresses in such
+            // fields. The row itself is the evidence behind a line on a fiscal
+            // document that keeps its own years, and deleting it would mean
+            // nobody could say afterwards what a charge was made of. The same
+            // rule the change notes already follow: the record stays, the part
+            // with an end date goes.
+            $usageReferences = $connection->table('usage_records')
                 ->whereNotNull('billed_on_document_id')
-                ->where('recorded_at', '<', $usageBefore);
+                ->where('recorded_at', '<', $usageBefore)
+                ->where('reference', 'not like', self::REDACTED.'%');
 
             // Finished chases and their attempts. The cascade carries the
             // attempts, which the application role deliberately cannot delete
@@ -183,7 +187,8 @@ final class VentpayPruneKernelCommand extends Command
 
             if ($dryRun) {
                 $wouldDelete += $keys->count() + $events->count() + $runs->count()
-                    + $dunning->count() + $snapshots->count() + $deliveries->count() + $usage->count();
+                    + $dunning->count() + $snapshots->count() + $deliveries->count();
+                $wouldClear += $usageReferences->count();
                 $wouldClear += $notes->count() + $explanations->count();
 
                 continue;
@@ -195,7 +200,11 @@ final class VentpayPruneKernelCommand extends Command
             $deletedEvents += $events->delete();
             $deletedRuns += $runs->delete();
             $deletedDeliveries += $deliveries->delete();
-            $deletedUsage += $usage->delete();
+            // The reference becomes its own id, so the row stays unique and
+            // stops carrying somebody else's string.
+            $clearedUsage += $usageReferences->update([
+                'reference' => $connection->raw("'".self::REDACTED."-' || id::text"),
+            ]);
             // Cleared, not deleted: the event is the record, the note is the
             // part with an end date.
             $clearedNotes += $notes->update(['note' => null]);
@@ -222,10 +231,10 @@ final class VentpayPruneKernelCommand extends Command
 
         $this->components->info(
             "Deleted {$deletedKeys} idempotency key(s), {$deletedEvents} delivered outbox event(s), "
-            ."{$deletedDeliveries} delivered webhook(s), {$deletedUsage} billed usage record(s), "
+            ."{$deletedDeliveries} delivered webhook(s), "
             ."{$deletedRuns} finished billing run(s), {$deletedDunning} finished dunning process(es) "
             ."and {$deletedSnapshots} superseded entitlement snapshot(s); "
-            ."cleared {$clearedNotes} change note(s). "
+            ."cleared {$clearedNotes} change note(s) and {$clearedUsage} usage reference(s). "
             ."Redacted {$clearedExplanations} reconciliation explanation(s). "
             .'Across '.count($tenants).' tenant(s).'
         );

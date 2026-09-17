@@ -46,8 +46,11 @@ return new class extends Migration
         );
 
         // A quantity nobody can price is a quantity nobody should accept. The
-        // ceiling is far above any real meter and far below where a unit price
-        // times it leaves the 64-bit range.
+        // ceiling is far above any real meter, and low enough that any unit
+        // price below about nine million minor units can still multiply by it
+        // — which is every price anybody has. Above that the multiplication
+        // raises rather than wrapping, which is the right failure and is
+        // covered elsewhere.
         DB::statement(
             'alter table usage_records add constraint usage_records_quantity_is_sane
              check (quantity <= 1000000000000)'

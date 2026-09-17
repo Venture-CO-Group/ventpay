@@ -50,9 +50,34 @@ interface UsageRecords
      * between the read and the mark — rows stamped with a document whose lines
      * do not include them, which is money that can never be billed again.
      *
+     * That rolling-forward rule is right for an ADDITIVE meter and wrong for
+     * the others. A `sum` that arrives late is only delayed — the total comes
+     * out right in the end. A `max` or a `last` is not a total: a late reading
+     * for May becomes June's peak, and the customer is billed for a high-water
+     * mark that June never had, on a fiscal document. Measured: 120 then a
+     * late 200 then 50 billed 320 where the right answer was 250.
+     *
+     * So a non-additive meter is bound at BOTH ends: only readings inside the
+     * window count. A late one stays unbilled and is reported by
+     * `lateForClosedPeriod()`, because the period it belongs to has been
+     * invoiced and a fiscal document is corrected with a credit note, never by
+     * moving the charge to a month it did not happen in.
+     *
      * @return array<string, array{quantity: int, record_ids: list<string>}>
      */
-    public function unbilledFor(string $subscriptionId, ?Carbon $upTo = null): array;
+    public function unbilledFor(string $subscriptionId, ?Carbon $from = null, ?Carbon $upTo = null): array;
+
+    /**
+     * Non-additive readings that belong to a period already invoiced.
+     *
+     * They are not billed and not discarded: the charge for a closed period is
+     * settled, and putting a May peak on a June invoice would say something
+     * false about June. Somebody has to decide whether the earlier document
+     * needs correcting, and this is what tells them.
+     *
+     * @return list<UsageRecord>
+     */
+    public function lateForClosedPeriod(string $subscriptionId, Carbon $windowStart): array;
 
     /**
      * Mark exactly these records as billed by this document.

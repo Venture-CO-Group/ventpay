@@ -105,6 +105,42 @@ enum SubscriptionState: string
         };
     }
 
+    /**
+     * Whether usage reported against this subscription can be recorded.
+     *
+     * Its own question, deliberately not `hasDocumentForPeriod()`. That one
+     * answers "was a document raised for a period spent in this state", it
+     * says of itself that it is a provisional answer pending M1.4, and it was
+     * being used here to decide whether a POST that records money is allowed
+     * — so the day it is swapped, `/v1/usage` would change behaviour with it,
+     * silently.
+     *
+     * A TRIAL accrues. The customer is using the product, the usage is real,
+     * and the reporter has nowhere else to put it — refused, the consumption
+     * is simply lost. Whether a trial's accrued usage is ever charged is the
+     * billing run's question, and the run does not raise documents for a
+     * trialing period; when the trial converts, the usage is there and is
+     * billed on the first real invoice.
+     *
+     * What cannot accrue is a subscription that has ended or was never
+     * started: there is no price to charge the usage at, so a record would sit
+     * in the table for ever and never reach an invoice.
+     */
+    public function accruesUsage(): bool
+    {
+        return match ($this) {
+            self::Trialing, self::Active, self::PastDue => true,
+            // Dunning gave up, the customer paused, or it is over. Nothing
+            // here will ever be invoiced, so accepting a report would be a
+            // promise we cannot keep.
+            self::Unpaid, self::Paused, self::Canceled => false,
+            // Never started: the first payment has not happened, and a
+            // subscription that expires incomplete is one that never existed
+            // as far as money is concerned.
+            self::Incomplete, self::IncompleteExpired => false,
+        };
+    }
+
     public function isTerminal(): bool
     {
         return $this === self::Canceled || $this === self::IncompleteExpired;

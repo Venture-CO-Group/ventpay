@@ -209,7 +209,7 @@ it('a VISSZAVONT legfrissebb pillanatképet sem tartja meg örökre', function (
     expect($this->owner->table('entitlement_snapshots')->where('customer_id', $customer)->count())->toBe(0);
 });
 
-it('a KISZÁMLÁZOTT fogyasztást törli, a kiszámlázatlant és a visszavontat nem', function () {
+it('a KISZÁMLÁZOTT fogyasztás REFERENCIÁJÁT üríti, a sort meghagyja', function () {
     // A sorok egy harmadik fél saját batch-neveit viszik — a jelentők
     // felhasználónevet és címet is tesznek ilyen mezőbe —, és egy számlasor
     // mögötti bizonyítékok: akkor érnek véget, amikor az arról szóló vita.
@@ -247,6 +247,17 @@ it('a KISZÁMLÁZOTT fogyasztást törli, a kiszámlázatlant és a visszavontat
 
     $this->artisan('ventpay:prune-kernel', ['--connection' => 'pgsql_owner'])->assertSuccessful();
 
-    expect($this->owner->table('usage_records')->pluck('reference')->sort()->values()->all())
-        ->toBe(['regi-szamlazatlan', 'regi-visszavont']);
+    // A sorok MEGMARADNAK — a bizonyíték egy fiskális bizonylat mögött áll, és
+    // évekig kell. Ami elmegy, az a jelentő saját batch-neve: a személyes adat
+    // a MEZŐBEN van, nem a sorban.
+    $references = $this->owner->table('usage_records')->pluck('reference', 'reference')->keys()->all();
+
+    expect($this->owner->table('usage_records')->count())->toBe(3)
+        ->and($references)->toContain('regi-szamlazatlan')
+        ->and($references)->toContain('regi-visszavont')
+        ->and($references)->not->toContain('regi-szamlazott');
+
+    // A kiszámlázotté kiürítve, de egyedi maradt.
+    expect($this->owner->table('usage_records')->where('reference', 'like', '[retention]%')->count())
+        ->toBe(1);
 });

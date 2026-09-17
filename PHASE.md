@@ -204,6 +204,48 @@ A reviewer tizenkét mutációt futtatott a három tesztfájlon. Négyet megölt
 **nyolc túlélt** — köztük az egyedi index törlése, amit a commit üzenete a
 valódi versenyvédelemnek nevezett. Ezek most mind mérve vannak.
 
+### A második kör — és a felismerés, ami a legtöbbet ér
+
+Egy ÚJ blokkoló: **a `max` és a `last` mérő késve érkező jelentésnél
+túlszámláz.** A „ami kiszámlázatlan, azt visszük" szabály ÖSSZEADÓ mérőre
+helyes — a késés csak eltolja a mennyiséget, a végösszeg stimmel. Egy
+mérőórára nem: a késve érkező MÁJUSI csúcs a JÚNIUSI számlán jelenik meg
+júniusi csúcsként, egy fiskális bizonylaton, olyan értékkel, ami abban a
+hónapban nem fordult elő. Mérve: 320 forint ott, ahol 250 a helyes — a csomag
+két saját képessége feszült egymásnak. A nem additív mérő most MINDKÉT végén
+kötött, a lezárt periódusra érkező pedig `usage.late_for_closed_period`
+riadót ad: nem számlázzuk és nem dobjuk el, valakinek el kell döntenie, kell-e
+helyesbítő bizonylat.
+
+**A felismerés viszont a mutációs mérésből jött.** A reviewer huszonnégy
+mutációt futtatott; tizenkettőt megöltek, és a **túlélők MIND
+adatbázis-szintű garanciák** voltak:
+
+| Kivéve | A készlet |
+|---|---|
+| az egyedi index `(bérlő, mérő, referencia)` | 120/120 zöld |
+| az idegen kulcs a bizonylatra | 120/120 zöld |
+| a mennyiség két CHECK-je | 120/120 zöld |
+| a trigger három oszlop-védelme | 120/120 zöld |
+| a `meters` UPDATE-visszavonása | 120/120 zöld |
+
+Az alkalmazás-szintű javítások kivétel nélkül rögzítve voltak; a séma-szintűek
+közül egyet sem rögzített semmi. Ez nem véletlen, hanem egy hiányzó
+teszt**fajta**. Egy versenyhelyzet ellen szóló egyedi indexet nem lehet
+viselkedéssel megfogni — szekvenciálisan a megelőző ellenőrzés kapja el a
+duplikátumot, az index sosem tüzel. Amit meg lehet fogni, az hogy a kényszer
+LÉTEZIK: `tests/Contract/UsageSchemaGuaranteesTest.php`, ugyanaz a gondolat,
+mint a `RowLevelSecurityTest`-ben. Egy fájl, kilenc mutáció.
+
+Mellette: a kiszámlázott sort DB-szinten is tilos visszavonni (eddig csak egy
+PHP-beli `if` őrizte); a megőrzés a REFERENCIÁT üríti, nem a sort törli — a
+személyes adat a mezőben van, a sor meg egy fiskális bizonylat mögötti
+bizonyíték; a felső korlát a domainbe is bekerült, ahol a padló van; és a
+próbaidős előfizetés MOST MÁR rögzíthet fogyasztást — eddig minden jelentése
+404-et kapott és a fogyasztás elveszett, mert egy prorációs kérdésre adott,
+saját docblockja szerint IDEIGLENES választ használtunk pénzt rögzítő végpont
+irányítására. Saját predikátumot kapott.
+
 ### Amit ez a packet NEM csinál
 
 - **nem definiál mérőt a katalógusból.** Egy ár a KULCSRA hivatkozik; a mérő

@@ -34,6 +34,13 @@ use RuntimeException;
  */
 final readonly class DatabaseUsageRecords implements UsageRecords
 {
+    /**
+     * The same ceiling the schema carries. Far above any real meter, and far
+     * enough below the 64-bit range that a unit price under about nine million
+     * minor units can still multiply by it — which is every price anybody has.
+     */
+    private const MAX_QUANTITY = 1_000_000_000_000;
+
     public function __construct(
         private DatabaseManager $database,
         private TenantContext $tenants,
@@ -100,6 +107,16 @@ final readonly class DatabaseUsageRecords implements UsageRecords
         $meterKey = trim($meterKey);
         $reference = trim($reference);
 
+        if ($quantity > self::MAX_QUANTITY) {
+            // The ceiling where the floor is. The HTTP validator catches this
+            // on the request path; a future importer or batch loader coming in
+            // through the contract would otherwise meet a raw QueryException
+            // from the CHECK, which says nothing a caller can act on.
+            throw new InvalidArgumentException(
+                'A usage report of more than '.self::MAX_QUANTITY.' units cannot be priced.'
+            );
+        }
+
         if ($quantity <= 0) {
             // Zero is not a report, it is the absence of one, and a negative
             // would be a correction — which this table cannot express, because
@@ -164,7 +181,7 @@ final readonly class DatabaseUsageRecords implements UsageRecords
         return new UsageRecord($id, $subscriptionId, $meterKey, $quantity, $occurredAt, $reference);
     }
 
-    public function unbilledFor(string $subscriptionId, ?Carbon $upTo = null): array
+    public function unbilledFor(string $subscriptionId, ?Carbon $from = null, ?Carbon $upTo = null): array
     {
         $aggregations = $this->meters()->pluck('aggregation', 'key');
 
@@ -193,6 +210,20 @@ final readonly class DatabaseUsageRecords implements UsageRecords
 
         foreach ($rows as $row) {
             $key = (string) $row->meter_key;
+            $aggregation = (string) ($aggregations[$key] ?? 'sum');
+
+            if ($aggregation !== 'sum'
+                && $from !== null
+                && Carbon::parse((string) $row->occurred_at)->lessThan($from)) {
+                // A gauge reading from a period that has already been
+                // invoiced. Rolled into this window it would become this
+                // month's peak — a high-water mark this month never had, on a
+                // fiscal document. Measured: 120, then a late 200, then 50
+                // billed 320 where the right answer was 250. It stays
+                // unbilled, and `lateForClosedPeriod()` is what says so.
+                continue;
+            }
+
             $byMeter[$key]['quantity'][] = (int) $row->quantity;
             $byMeter[$key]['record_ids'][] = (string) $row->id;
         }
@@ -222,6 +253,29 @@ final readonly class DatabaseUsageRecords implements UsageRecords
         }
 
         return $totals;
+    }
+
+    public function lateForClosedPeriod(string $subscriptionId, Carbon $windowStart): array
+    {
+        $additive = $this->meters()->where('aggregation', 'sum')->pluck('key')->all();
+
+        $rows = $this->records()
+            ->where('subscription_id', $subscriptionId)
+            ->whereNull('billed_on_document_id')
+            ->whereNull('voided_at')
+            ->where('occurred_at', '<', $windowStart)
+            ->when($additive !== [], fn (Builder $q) => $q->whereNotIn('meter_key', $additive))
+            ->orderBy('sequence')
+            ->get();
+
+        return $rows->map(fn (object $row): UsageRecord => new UsageRecord(
+            id: (string) $row->id,
+            subscriptionId: (string) $row->subscription_id,
+            meterKey: (string) $row->meter_key,
+            quantity: (int) $row->quantity,
+            occurredAt: Carbon::parse((string) $row->occurred_at),
+            reference: (string) $row->reference,
+        ))->all();
     }
 
     public function markBilled(array $recordIds, string $documentId): int

@@ -67,14 +67,20 @@ final class UsageController extends Controller
             );
         }
 
-        // Only the ones that can carry a charge. `forCustomer()` returns every
+        // Only the ones that can accrue. `forCustomer()` returns every
         // subscription the customer ever had, oldest first and unfiltered by
         // state — so taking the first meant usage landed on the CANCELLED one,
         // was accepted with a 201, and was never billed. Ten thousand forints
         // of it, and the reporter believing we were charging.
+        //
+        // `accruesUsage()`, not `hasDocumentForPeriod()`: the second says of
+        // itself that it is a provisional answer to a proration question, and
+        // using it here would make this endpoint change behaviour the day
+        // somebody swaps it. It also excluded TRIALS, so a trialing customer's
+        // reports were refused and their consumption simply lost.
         $billable = array_values(array_filter(
             $this->subscriptions->forCustomer($customer->id),
-            fn ($subscription): bool => $subscription->state->hasDocumentForPeriod(),
+            fn ($subscription): bool => $subscription->state->accruesUsage(),
         ));
 
         if ($billable === []) {

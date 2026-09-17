@@ -14,10 +14,12 @@ use App\Modules\Metering\Domain\Contracts\UsageRecords;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
@@ -70,6 +72,7 @@ final class DatabaseBillingRun implements BillingRun
         private readonly AuditLog $audit,
         private readonly CurrentActor $actors,
         private readonly UsageRecords $usage,
+        private readonly Outbox $outbox,
     ) {}
 
     public function execute(Carbon $scheduledFor): int
@@ -301,25 +304,6 @@ final class DatabaseBillingRun implements BillingRun
                 return false;
             }
 
-            if ($this->nothingMeteredToBill($subscription, $closing)) {
-                // A metered subscription that used nothing. There is no
-                // document to raise — a zero line is refused by the schema and
-                // would say something false anyway — but the period is over
-                // and has to close.
-                //
-                // Without this the run threw "nothing to bill", marked the
-                // item failed, and never settled: the frontier stayed put, the
-                // subscription was selected again every hour, and it failed
-                // again, for ever. The customer got the period free and the
-                // next invoice would have been for a window a month behind.
-                // Measured, before the fix: two runs, two failed items, no
-                // document, `billed_through` null.
-                $this->settle($subscriptionId, $subscription, $servedEnd);
-                $this->markItem($runId, $subscriptionId, 'skipped', skipReason: 'no usage to bill');
-
-                return false;
-            }
-
             if ($this->documentExists($subscription->id, $closing)) {
                 // Already raised — by an earlier run, or by one that died
                 // after writing it. Read with the subscription's row locked,
@@ -335,6 +319,30 @@ final class DatabaseBillingRun implements BillingRun
                 // where the ten-minute budget goes.
                 $this->settle($subscriptionId, $subscription, $servedEnd);
                 $this->markItem($runId, $subscriptionId, 'skipped', skipReason: 'document already raised');
+
+                return false;
+            }
+
+            if ($this->nothingMeteredToBill($subscription, $closing)) {
+                // A metered subscription that used nothing. There is no
+                // document to raise — a zero line is refused by the schema and
+                // would say something false anyway — but the period is over
+                // and has to close.
+                //
+                // Checked AFTER "document already raised", so a resumed run
+                // still reports the more precise reason — and so a period that
+                // linesFor() would refuse outright keeps going down that path
+                // rather than this one.
+                //
+                // Without this the run threw "nothing to bill", marked the
+                // item failed, and never settled: the frontier stayed put, the
+                // subscription was selected again every hour, and it failed
+                // again, for ever. The customer got the period free and the
+                // next invoice would have been for a window a month behind.
+                // Measured, before the fix: two runs, two failed items, no
+                // document, `billed_through` null.
+                $this->settle($subscriptionId, $subscription, $servedEnd);
+                $this->markItem($runId, $subscriptionId, 'skipped', skipReason: 'no usage to bill');
 
                 return false;
             }
@@ -581,6 +589,20 @@ final class DatabaseBillingRun implements BillingRun
         // unbilled, and the next run would charge for it a second time.
         $this->usage->markBilled($this->billedUsageIdsOf($lines), $id);
 
+        // Gauge readings for a period that is already invoiced. Not billed —
+        // a May peak on a June document would say something false about June —
+        // and not discarded either: somebody has to decide whether the earlier
+        // document needs a credit note, and nothing else would tell them.
+        foreach ($this->usage->lateForClosedPeriod($subscription->id, $closing->start) as $late) {
+            $this->outbox->record(new OutboxEvent('usage.late_for_closed_period', [
+                'subscription_id' => $subscription->id,
+                'usage_record_id' => $late->id,
+                'meter_key' => $late->meterKey,
+                'quantity' => $late->quantity,
+                'occurred_at' => $late->occurredAt->toIso8601String(),
+            ]));
+        }
+
         // Every domain write goes into the audit (venture-platform rules).
         // A billing document coming into existence is the most domain-ish
         // write in this packet, and `billing_run_items` is an operational log
@@ -693,9 +715,17 @@ final class DatabaseBillingRun implements BillingRun
         // with this period's dates and a tax point earlier than the usage it
         // charges for. What arrived late for an already-invoiced period still
         // comes through: the lower end is not a date, it is "not yet billed".
-        $unbilled = $this->usage->unbilledFor($subscription->id, $closing->end)[$meterKey] ?? null;
+        // Both ends of the window. The lower one binds only the non-additive
+        // meters — a `sum` that arrives late is merely delayed and its total
+        // still comes out right, while a late `max` rolled forward becomes
+        // this month's peak, which this month never had.
+        $unbilled = $this->usage->unbilledFor($subscription->id, $closing->start, $closing->end)[$meterKey] ?? null;
 
         if ($unbilled === null || $unbilled['quantity'] <= 0) {
+            // The zero arm is unreachable: every record carries a positive
+            // quantity by CHECK, so a meter with any rows has a positive sum,
+            // max or last. It is a guard rail, not a case — and saying so
+            // stops the next reader looking for the test that covers it.
             return [];
         }
 

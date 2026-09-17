@@ -22,9 +22,10 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Ramsey\Uuid\Uuid;
 use Ramsey\Uuid\UuidInterface;
+use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RefreshesSchema;
 
-uses(RefreshesSchema::class);
+uses(RefreshesSchema::class, CreatesBillingDocuments::class);
 
 /**
  * A mérés maga: mérők, aggregáció, és ami a fogyasztást bizonyítékká teszi.
@@ -77,6 +78,19 @@ function report_usage(int $quantity, string $reference, ?string $meter = null, ?
         occurredAt: $at ?? Carbon::now(),
         reference: $reference,
     );
+}
+
+/**
+ * Egy bukó utasítás Postgresben az EGÉSZ tranzakciót abortálja (SQLSTATE
+ * 25P02) — a tesztét is, amit a `RefreshDatabase` nyitott. A kényszer-bukást
+ * tehát BEÁGYAZOTT tranzakcióban kell kiváltani, ami savepoint: onnan csak a
+ * savepoint görög vissza, és a teszt utáni minden más állítás értelmes marad.
+ * Enélkül a következő tesztfájl a saját bérlőjének beszúrásán hasal el, és a
+ * hiba oda mutat, ahol semmi baj nincs.
+ */
+function refuses_at_the_database(callable $write): void
+{
+    expect(fn () => DB::transaction($write))->toThrow(QueryException::class);
 }
 
 it('a mérő definiálása IDEMPOTENS', function () {
@@ -181,11 +195,8 @@ it('a jelentés BIZONYÍTÉK: a tényeit nem lehet átírni', function () {
 
     // Csak a számlázási hivatkozás mozdulhat; minden más az adatbázis szerint
     // sem.
-    expect(fn () => DB::table('usage_records')->where('id', $record->id)->update(['quantity' => 99]))
-        ->toThrow(QueryException::class);
-
-    expect(fn () => DB::table('usage_records')->where('id', $record->id)->delete())
-        ->toThrow(QueryException::class);
+    refuses_at_the_database(fn () => DB::table('usage_records')->where('id', $record->id)->update(['quantity' => 99]));
+    refuses_at_the_database(fn () => DB::table('usage_records')->where('id', $record->id)->delete());
 });
 
 it('MÁSIK bérlő jelentése nem látszik', function () {
@@ -265,9 +276,8 @@ it('a VISSZAVONT jelentés nem jön vissza', function () {
     $record = report_usage(10, 'valami');
     $this->usage->void($record->id, 'téves');
 
-    expect(fn () => DB::table('usage_records')->where('id', $record->id)
-        ->update(['voided_at' => null, 'void_reason' => null]))
-        ->toThrow(QueryException::class);
+    refuses_at_the_database(fn () => DB::table('usage_records')->where('id', $record->id)
+        ->update(['voided_at' => null, 'void_reason' => null]));
 });
 
 it('a MÁSKÉNT definiált mérő nem nyelődik el csendben', function () {
@@ -286,4 +296,48 @@ it('a MÁSKÉNT definiált mérő nem nyelődik el csendben', function () {
     $this->usage->defineMeter('tarhely', unit: 'GB', aggregation: 'sum');
 
     expect(DB::table('meters')->where('key', 'tarhely')->count())->toBe(1);
+});
+
+it('a KORLÁT fölötti mennyiséget a DOMAIN is elutasítja, nem csak a végpont', function () {
+    // A HTTP-úton a validáció fogja. Egy jövőbeli importőr vagy batch-betöltő
+    // viszont a kontraktuson jön be, és ott nyers adatbázis-hibát kapna —
+    // olyat, amivel a hívó nem tud mit kezdeni.
+    expect(fn () => report_usage(10_000_000_000_000, 'tul-sok'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a MÁR MEGJELÖLT sort nem jelöli meg másodszor', function () {
+    // Az őr, ami a kettős jelölést kizárja: a második hívás nullát ad vissza,
+    // és a hivatkozás nem mozdul.
+    $record = report_usage(10, 'egyszer');
+
+    $documentId = (string) DB::table('billing_documents')->value('id');
+
+    if ($documentId === '') {
+        $documentId = $this->createBillingDocument($this->tenant->id, 'HUF');
+    }
+
+    expect($this->usage->markBilled([$record->id], $documentId))->toBe(1);
+
+    $second = $this->createBillingDocument($this->tenant->id, 'HUF');
+
+    expect($this->usage->markBilled([$record->id], $second))->toBe(0)
+        ->and((string) DB::table('usage_records')->where('id', $record->id)->value('billed_on_document_id'))
+        ->toBe($documentId);
+});
+
+it('a futás KÖZBEN visszavont sor HANGOSAN bukik, nem csendben duplázódik', function () {
+    // Ha egy sor a futás olvasása és a megjelölése közé esően visszavonódik, a
+    // trigger dob, és az EGÉSZ `billOne` tranzakció visszagördül: a bizonylat
+    // sem marad. Ez a jó irány — a csendes alternatíva egy bizonylat lenne,
+    // ami olyan mennyiséget állít, amit a bizonyíték már nem támaszt alá — és
+    // öngyógyuló: a következő futás már kiszűri a visszavont sort.
+    //
+    // Ma véletlen tulajdonság, nem kimondott szabály; ez a teszt mondja ki.
+    $record = report_usage(10, 'verseny');
+    $documentId = $this->createBillingDocument($this->tenant->id, 'HUF');
+
+    $this->usage->void($record->id, 'a jelentő visszavonta');
+
+    refuses_at_the_database(fn () => $this->usage->markBilled([$record->id], $documentId));
 });

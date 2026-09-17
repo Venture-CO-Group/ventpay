@@ -714,6 +714,12 @@ return [
             'payment.money_after_close',
             // Differences between the provider's books and ours.
             'reconciliation.items_open',
+            // A gauge reading arrived for a period that is already invoiced.
+            // It is not billed — a May peak on a June document would say
+            // something false about June — and not thrown away either.
+            // Somebody has to decide whether the earlier document needs a
+            // credit note.
+            'usage.late_for_closed_period',
             // A conversion ran on a quotation older than the day asked for.
             // Inside the threshold it is allowed; it is never silent.
             'fx.rate_stale',
