@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -65,7 +66,14 @@ final readonly class DatabaseTokenWallets implements TokenWallets
         $now = Date::now();
 
         try {
-            $this->wallets()->insert([
+            // On a savepoint, for the same reason as the consumption insert: a
+            // failed statement aborts the whole PostgreSQL transaction, so
+            // without it the read-back below dies with SQLSTATE 25P02 and this
+            // recovery path is dead code in exactly the race it is written for.
+            // `open()` runs inside a caller's transaction often enough — a
+            // billing run, a provisioning step — for that to be the normal
+            // case, not the exotic one.
+            $this->database->connection()->transaction(fn () => $this->wallets()->insert([
                 'id' => $id,
                 'tenant_id' => $this->tenants->id(),
                 'customer_id' => $customerId,
@@ -75,16 +83,25 @@ final readonly class DatabaseTokenWallets implements TokenWallets
                 'low_balance_threshold' => Config::get('ventpay.tokens.low_balance_threshold'),
                 'created_at' => $now,
                 'updated_at' => $now,
-            ]);
+            ]));
         } catch (UniqueConstraintViolationException) {
             // Two first uses at once. The index decided which one opened it.
-            return $this->hydrate((object) $this->wallets()
+            $winner = $this->wallets()
                 ->where('customer_id', $customerId)
                 ->where('product_key', $productKey)
-                ->first());
+                ->first();
+
+            if ($winner === null) {
+                // The index said the row exists and the read says it does not.
+                // Casting `null` to an object here would have produced a wallet
+                // with an empty id, and the next write would have gone nowhere.
+                throw new RuntimeException("The token wallet for {$customerId}/{$productKey} lost the race to a row that is not there.");
+            }
+
+            return $this->hydrate($winner);
         }
 
-        return $this->hydrate((object) $this->wallets()->where('id', $id)->first());
+        return $this->find($id);
     }
 
     public function walletFor(string $customerId, string $productKey): ?TokenWallet
@@ -123,6 +140,14 @@ final readonly class DatabaseTokenWallets implements TokenWallets
             throw new InvalidArgumentException('A token purchase adds tokens; the quantity must be positive.');
         }
 
+        // A lot that is already past its day is bought and lost the same night:
+        // the expiry run writes the whole thing off and the event says it
+        // expired, which is true and useless. Refused here and not only at the
+        // endpoint, because the billing flow will buy lots too.
+        if ($expiresAt !== null && $expiresAt->lessThanOrEqualTo(Date::now())) {
+            throw new InvalidArgumentException('A token lot cannot expire before it is bought.');
+        }
+
         return $this->database->connection()->transaction(function () use ($walletId, $tokens, $reference, $expiresAt): TokenMovement {
             $wallet = $this->lock($walletId);
 
@@ -141,7 +166,15 @@ final readonly class DatabaseTokenWallets implements TokenWallets
                 resourceType: 'token_wallet',
                 resourceId: $walletId,
                 actor: $this->actors->actor(),
-                changes: ['tokens' => $tokens, 'reference' => $reference],
+                // `quantity`, not `tokens`. The audit redaction matches field
+                // names by SUBSTRING — `token` is on its forbidden list, for
+                // good reasons that have nothing to do with this module — so a
+                // field called `tokens` is written as `[redacted]`. The trail
+                // would then say that a wallet was credited for an unknown
+                // amount: the one number the row exists to carry, gone. And
+                // `audit_logs` is append-only with no DELETE grant, so it is
+                // not something a later fix can repair.
+                changes: ['quantity' => $tokens, 'reference' => $reference],
             );
 
             // A WALLET event, not the ledger's `token_package.purchased`.
@@ -227,12 +260,16 @@ final readonly class DatabaseTokenWallets implements TokenWallets
                 // The same report arrived twice at once. The index decided;
                 // this one reads back what the winner wrote rather than
                 // charging a second time.
-                return $this->sameWalletOrRefuse(
-                    (object) $this->transactions()->where('consumption_key', $consumptionKey)->first(),
-                    $walletId,
-                    $consumptionKey,
-                    $tokens,
-                );
+                $winner = $this->transactions()->where('consumption_key', $consumptionKey)->first();
+
+                if ($winner === null) {
+                    // Cast to an object, a missing row would have become an
+                    // empty one, and the comparison below would have reported
+                    // "another wallet" — a wrong answer dressed as a decision.
+                    throw new RuntimeException("The consumption key {$consumptionKey} collided with a row that is not there.");
+                }
+
+                return $this->sameWalletOrRefuse($winner, $walletId, $consumptionKey, $tokens);
             }
 
             $this->allocate($movement->id, $walletId, $tokens);
@@ -252,10 +289,11 @@ final readonly class DatabaseTokenWallets implements TokenWallets
                 resourceType: 'token_wallet',
                 resourceId: $walletId,
                 actor: $this->actors->actor(),
-                // The key names an object in the caller's system, which is
-                // what a dispute is argued from: "you charged me for envelope
-                // 9f3a twice".
-                changes: ['tokens' => $tokens, 'consumption_key' => $consumptionKey],
+                // `quantity` for the same reason as the credit above: a field
+                // named `tokens` is redacted by substring match. The key names
+                // an object in the caller's system, which is what a dispute is
+                // argued from: "you charged me for envelope 9f3a twice".
+                changes: ['quantity' => $tokens, 'consumption_key' => $consumptionKey],
             );
 
             $this->announceLowBalance($walletId, $wallet, $balance);
@@ -305,7 +343,8 @@ final readonly class DatabaseTokenWallets implements TokenWallets
                             'updated_at' => Date::now(),
                         ]);
 
-                        $this->moveBalance((string) $lot->wallet_id, (int) $wallet->balance - $left);
+                        $balance = (int) $wallet->balance - $left;
+                        $this->moveBalance((string) $lot->wallet_id, $balance);
 
                         $this->outbox->record(new OutboxEvent('token_wallet.expired', [
                             'wallet_id' => (string) $lot->wallet_id,
@@ -313,6 +352,26 @@ final readonly class DatabaseTokenWallets implements TokenWallets
                             'tokens' => $left,
                             'lot_id' => (string) $lot->id,
                         ]));
+
+                        // This is the only write that takes tokens from a
+                        // customer who got nothing in return, which makes it
+                        // the most likely thing anyone will ever argue about:
+                        // "who wrote off my five hundred tokens, and when".
+                        $this->audit->record(
+                            action: 'token_wallet.expired',
+                            resourceType: 'token_wallet',
+                            resourceId: (string) $lot->wallet_id,
+                            actor: $this->actors->actor(),
+                            changes: ['quantity' => $left, 'lot_id' => (string) $lot->id],
+                        );
+
+                        // An expiry crosses the line as surely as a
+                        // consumption does — and it crosses it precisely when
+                        // the customer has stopped using the product, which is
+                        // when they are least likely to find out on their own.
+                        // Announced only here, the next consumption would carry
+                        // the warning, and there may not be a next consumption.
+                        $this->announceLowBalance((string) $lot->wallet_id, $wallet, $balance);
 
                         return $left;
                     }
@@ -404,16 +463,36 @@ final readonly class DatabaseTokenWallets implements TokenWallets
         return $this->movementFrom($existing);
     }
 
+    /**
+     * How deep this wallet may go into debt.
+     *
+     * The most consequential switch in the module: past it a service runs for
+     * free until somebody notices. So it leaves a trail, and it refuses an
+     * unknown wallet rather than reporting success — an `update()` on a
+     * mistyped id touches zero rows, and a `void` return would have called
+     * that a win.
+     */
     public function allowOverdraft(string $walletId, int $limit): void
     {
         if ($limit < 0) {
             throw new InvalidArgumentException('An overdraft limit is a depth, not a direction.');
         }
 
+        $wallet = $this->find($walletId);
+
         $this->wallets()->where('id', $walletId)->update([
             'overdraft_limit' => $limit,
             'updated_at' => Date::now(),
         ]);
+
+        $this->audit->recordChange(
+            action: 'token_wallet.overdraft_changed',
+            resourceType: 'token_wallet',
+            resourceId: $walletId,
+            actor: $this->actors->actor(),
+            before: ['overdraft_limit' => $wallet->overdraftLimit],
+            after: ['overdraft_limit' => $limit],
+        );
     }
 
     /**
@@ -557,7 +636,10 @@ final readonly class DatabaseTokenWallets implements TokenWallets
             return;
         }
 
-        $this->wallets()->where('id', $walletId)->update(['low_balance_announced' => true]);
+        $this->wallets()->where('id', $walletId)->update([
+            'low_balance_announced' => true,
+            'updated_at' => Date::now(),
+        ]);
 
         $this->outbox->record(new OutboxEvent('token.balance_low', [
             'wallet_id' => $walletId,

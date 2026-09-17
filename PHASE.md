@@ -68,6 +68,68 @@
   ahogy az `fx_rates`-nél és a `payment_methods`-nál. **Az időbélyeg arra
   válaszol, MIKOR — arra soha, hogy MILYEN SORRENDBEN**
 
+### Amit a review megfogott
+
+- **a duplikátumkulcs-kezelő ág HALOTT KÓD volt** — pont abban a versenyben,
+  amire íródott. Postgresben a hibára futó INSERT az egész tranzakciót
+  abortálja (SQLSTATE 25P02), így a `catch`, ami a meglévő mozgást adná
+  vissza, maga is hibára futott: a hívó 500-at kapott, és újrapróbálkozáskor
+  másodszor is levont. A teszt zöld volt, mert szekvenciálisan hívta a
+  végpontot — ott az előzetes ellenőrzés elkapta a duplikátumot, és a
+  `catch`-ig el sem jutott a vezérlés. Beágyazott tranzakció (savepoint) lett
+  belőle. **Harmadszor ugyanez a hiba a projektben**
+- **a fogyasztási kulcs unique indexe tenantra szól, nem tárcára.** Ugyanannak
+  a tenantnak két tárcája ugyanazzal a kulccsal egymás mozgását kapta volna
+  vissza — a „duplikátum" válasz egy másik tárca terheléséről szólt volna.
+  `sameWalletOrRefuse()` összeveti a tárcát és a mennyiséget is, és eltérésnél
+  `ConsumptionKeyReused` (409): egy kulcs, ami mást jelent, hívói hiba, nem
+  ismétlés
+- **a token→ledger ág NEM LÉTEZIK, és az első javítás ezt tévesen jelentette
+  megoldottnak.** Az első kör azt találta, hogy a modul `token.*` néven ad ki
+  eseményt, a leképzés meg máshogy kulcsol; átneveztem `token_wallet.*`-ra, és
+  „megjavítva" címszóval küldtem tovább. A második kör kimérte: a leképzés
+  kulcsai `tokens.consumed` / `tokens.expired` / `token_package.purchased`, és
+  **ilyen nevű eseményt a kódbázisban senki nem bocsát ki** — sem az átnevezés
+  előtt, sem utána. Az átnevezés jó döntés volt (a `token.*` név azt sugallta
+  volna, hogy könyvelhető), de a lánc nyitott, és a #52 alatt áll: a
+  kötelezettség feloldásához tokenenkénti érték kell, amit senki nem árazott be.
+  Kitalált értéken könyvelni rosszabb volna
+- **és ez a hibaosztály nem a tokeneké.** A leképzés tizenegy kulcsából
+  **hatnak** nincs kibocsátója (`billing_document.credited`, `psp_fee.observed`,
+  `dispute.fee_charged` és a három token-esemény). A hiba jele a NULLA: egy nem
+  érkező esemény nem dob kivételt, a mérleg egyensúlyban marad, a kötelezettség
+  meg ott ül a számlán. Az aranyminták nem fogják meg, mert **kézzel gyártott
+  eseményeket etetnek a mapperbe** — pontosan olyan bemenetet, amit a valódi út
+  soha nem állít elő. Új szerződéses teszt
+  (`tests/Contract/LedgerMappingsHaveProducersTest.php`) követeli meg, hogy
+  minden leképzéshez legyen kibocsátó, vagy egy emberi kapura hivatkozó,
+  kimondott halasztás
+- **az audit a mennyiséget `[redacted]`-ként írta le.** A redakció
+  SUBSTRINGGEL illeszt, a tiltólistán rajta van a `token`, tehát a `tokens`
+  nevű mező kiredaktálódott: a nyom szerint történt egy terhelés egy adott
+  aláírásra, ismeretlen mennyiséggel. Pont az az egy szám hiányzott, amiért a
+  sor megszületett — és az `audit_logs` append-only, nyolc évig áll, tehát
+  visszamenőleg javíthatatlan lett volna. `quantity` lett belőle, és most van
+  teszt, ami a sor TARTALMÁT nézi
+- **az overdraften elköltött tokent egyetlen tétel sem fedezte**, és egy
+  későbbi vásárlás után is fedezetlen maradt: az egyenleg visszaállt, de a
+  FIFO lejáratás nem látta, mit költöttek el belőle. `settleOverdraft()` a
+  vásárláskor először a korábbi fedezetlen fogyasztásokat allokálja az új
+  tételre
+- **és a meglévő „egyenleg = mozgások összege" teszt ezt SOHA nem fogta volna
+  meg**: az egyenleg a mozgásokból jön, az allokációktól függetlenül — zöld
+  maradna akkor is, ha az `allocate()`-et teljesen kivennénk. A hiányzó
+  állítás három invariáns, és a harmadik az, ami a `settleOverdraft()`
+  helyességét egyáltalán kimondja: **nyitott tétel és fedezetlen fogyasztás
+  soha nem létezik egyszerre**. Rögzített maggal fut, hogy a talált hiba
+  reprodukálható legyen; magvetés nélkül háromból egyszer a hibás kódra is zöld
+  volt — mérve
+- **az `open()` ugyanazt a halott ágat hordozta, mint a `consume()`.** A B1
+  javítása csak a fogyasztást tette savepointra; a tárcanyitás duplikátum-ága
+  ugyanúgy 25P02-vel halt volna. Egy tranzakcióban futó hívóból — egy
+  számlázási futásból, egy provisioning lépésből — ez a normál eset, nem az
+  egzotikus
+
 ### Amit ez a packet NEM csinál
 
 - **nincs auto-feltöltés.** A spec opcionálisnak jelöli (16.3), és a MIT-ként
@@ -78,6 +140,11 @@
   ventMailé
 - a token-csomag ÁRA a katalógusban él; ez a modul a darabszámot kezeli, és a
   kettő összekötése a #52 alatt nyitott kérdés (a token-lánc ÁFA-kezelése)
+- **nem könyvel.** A `token_wallet.*` események fogyasztóknak szólnak; a
+  főkönyvi ág a #52 mögött áll, és a szerződéses teszt ezt ki is mondja
+- a lejáratás egy bérlő ÖSSZES lejárt tételét memóriába húzza, `limit` nélkül.
+  Egy hosszabb kiesés utáni első futáson ez sok sor. Teljesítmény, nem
+  helyesség — a szakaszolás akkor kerül be, amikor van mérés, ami indokolja
 
 ## M4.3 packet állapota — Entitlement (2026-09-17)
 

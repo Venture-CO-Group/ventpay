@@ -45,12 +45,7 @@ final class TokenController
         $wallet = $this->wallets->walletFor($customer->id, $validated['product']);
 
         if ($wallet === null) {
-            return Problem::response(
-                status: 404,
-                type: 'token-wallet-not-found',
-                title: 'No token wallet for that customer and product.',
-                detail: 'Nothing has been purchased or consumed for this product yet.',
-            );
+            return $this->noWallet();
         }
 
         return response()->json([
@@ -68,7 +63,12 @@ final class TokenController
             'product' => ['required', 'string', 'max:120'],
             'tokens' => ['required', 'integer', 'min:1'],
             'reference' => ['required', 'string', 'max:190'],
-            'expires_at' => ['sometimes', 'date'],
+            // `after:now`, because a lot that is already expired when it is
+            // written is bought and lost in the same day: the 04:30 run writes
+            // the whole thing off, the customer's balance is zero, and the
+            // event says it expired. One mistyped year is the whole distance
+            // between a year's package and nothing.
+            'expires_at' => ['sometimes', 'date', 'after:now'],
         ]);
 
         $customer = $this->customers->findByExternalRef($validated['customer_ref']);
@@ -110,7 +110,16 @@ final class TokenController
             return $this->unknownCustomer();
         }
 
-        $wallet = $this->wallets->open($customer->id, $validated['product']);
+        // A consumption does not open a wallet either. It cannot succeed on a
+        // fresh one — an empty wallet has no overdraft — so `open()` here only
+        // ever left a row behind for a request that then failed: a
+        // `tokens.write` client sending five hundred mistyped product names
+        // would get five hundred 409s and five hundred rows.
+        $wallet = $this->wallets->walletFor($customer->id, $validated['product']);
+
+        if ($wallet === null) {
+            return $this->noWallet();
+        }
 
         $movement = $this->wallets->consume(
             $wallet->id,
@@ -127,6 +136,16 @@ final class TokenController
             // cannot tell from the current one.
             'balance_after' => $this->wallets->balance($wallet->id),
         ]);
+    }
+
+    private function noWallet(): JsonResponse
+    {
+        return Problem::response(
+            status: 404,
+            type: 'token-wallet-not-found',
+            title: 'No token wallet for that customer and product.',
+            detail: 'Nothing has been purchased for this product yet.',
+        );
     }
 
     private function unknownCustomer(): JsonResponse

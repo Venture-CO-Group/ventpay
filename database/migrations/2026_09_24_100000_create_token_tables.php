@@ -22,7 +22,8 @@ use Illuminate\Support\Facades\Schema;
  *
  * `token_transactions` is the truth and is append-only by grant. The balance on
  * the wallet is a materialised sum of it, kept in the same transaction, and a
- * property test proves the two agree over a thousand random movements. Storing
+ * randomised test proves the two agree over two hundred movements, and a
+ * second one proves the allocations agree with them. Storing
  * only the sum would make "why is my balance 47" unanswerable; storing only the
  * rows would make every balance check a full scan.
  *
@@ -52,7 +53,7 @@ return new class extends Migration
             // spend signatures on storage.
             $table->string('product_key', 120);
             // The materialised balance. Derived from the transactions, kept
-            // with them, and checked against them by a property test.
+            // with them, and checked against them by a randomised test.
             $table->bigInteger('balance')->default(0);
             // Zero means no overdraft, which is the default: a consumption at
             // zero balance is refused and the calling app decides what to do.

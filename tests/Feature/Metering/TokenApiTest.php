@@ -220,3 +220,71 @@ it('a TERMÉK megadása kötelező — nincs alapértelmezett tárca', function 
         ->getJson('/v1/tokens/balance?customer_ref=ventsign:tenant_7')
         ->assertStatus(422);
 });
+
+it('az ELGÉPELT TERMÉK 404, nem üres tárca', function () {
+    // A GET nem hoz létre. Egy `open()` itt azt jelentené, hogy egy
+    // `tokens.read` jogú hívó korlátlanul növelheti a táblát — termékenként
+    // egy sor minden elgépeléshez —, és a válasz `balance: 0` lenne: a hívó app
+    // ezt úgy olvassa, hogy a vevőnek nincs egyenlege, és kizárja.
+    $this->withHeaders(['Authorization' => 'Bearer '.token_token($this->tenant->id)])
+        ->getJson('/v1/tokens/balance?customer_ref=ventsign:tenant_7&product=ventsing')
+        ->assertStatus(404)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/token-wallet-not-found');
+
+    $this->context->bind($this->tenant->id);
+
+    expect(DB::table('token_wallets')->count())->toBe(1);
+});
+
+it('az ÚJRAHASZNÁLT kulcs 409-cel jön vissza, nem csendben', function () {
+    post_tokens('/v1/tokens/consume', [
+        'customer_ref' => 'ventsign:tenant_7',
+        'product' => 'ventsign',
+        'tokens' => 1,
+        'consumption_key' => 'ventsign:envelope_9f3a',
+    ], $this->tenant->id)->assertOk();
+
+    // Ugyanaz a kulcs, MÁS mennyiségre. Ez nem ismétlés, hanem hívói hiba —
+    // idempotenciának álcázva örökre elrejtőzne, és a termék, ami minden
+    // használatra ugyanazt a kulcsot küldi, pontosan egyszer lenne kiszámlázva.
+    post_tokens('/v1/tokens/consume', [
+        'customer_ref' => 'ventsign:tenant_7',
+        'product' => 'ventsign',
+        'tokens' => 5,
+        'consumption_key' => 'ventsign:envelope_9f3a',
+    ], $this->tenant->id)
+        ->assertStatus(409)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/consumption-key-reused');
+
+    $this->context->bind($this->tenant->id);
+
+    expect((int) DB::table('token_wallets')->value('balance'))->toBe(99);
+});
+
+it('a FOGYASZTÁS sem nyit tárcát', function () {
+    // Egy `tokens.write` jogú kliens ötszáz elgépelt termékkel ötszáz sort
+    // hagyott volna maga után: mindegyik hívás 409-cel bukik, de az `open()`
+    // a bukó tranzakción KÍVÜL futott, tehát a sorok megmaradtak.
+    post_tokens('/v1/tokens/consume', [
+        'customer_ref' => 'ventsign:tenant_7',
+        'product' => 'ventsing',
+        'tokens' => 1,
+        'consumption_key' => 'ventsign:envelope_x',
+    ], $this->tenant->id)
+        ->assertStatus(404)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/token-wallet-not-found');
+
+    $this->context->bind($this->tenant->id);
+
+    expect(DB::table('token_wallets')->count())->toBe(1);
+});
+
+it('a MÚLTBELI lejárat 422, nem néma veszteség', function () {
+    post_tokens('/v1/tokens/purchase', [
+        'customer_ref' => 'ventsign:tenant_7',
+        'product' => 'ventsign',
+        'tokens' => 10,
+        'reference' => 'pkg:halott',
+        'expires_at' => '2020-01-01',
+    ], $this->tenant->id)->assertStatus(422);
+});

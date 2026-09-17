@@ -190,6 +190,16 @@ paths:
                       Az egyenleg a mozgás UTÁN. Idempotens visszajátszásnál a
                       tárolt válasz jön vissza, tehát ez a mozgás pillanatára
                       vonatkozik — nem a mostani egyenleg.
+        '404':
+          description: >
+            Nincs ilyen vevő (`customer-not-found`), vagy nincs tárca erre a
+            termékre (`token-wallet-not-found`). A fogyasztás NEM nyit tárcát:
+            egy üres tárcán úgysem tudna sikerülni, egy elgépelt terméknévre
+            pedig sorok maradnának utána.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
           description: >
             Nincs elég token (`insufficient-tokens`), vagy a kulcsot már más
@@ -228,7 +238,11 @@ paths:
                 expires_at:
                   type: string
                   format: date-time
-                  description: A tétel lejárata. A megadott pillanat INKLUZÍV.
+                  description: >
+                    A tétel lejárata. A megadott pillanat INKLUZÍV, és a
+                    JÖVŐBEN kell lennie: egy múltbeli dátum azt jelentené, hogy
+                    a vevő kifizeti a csomagot, és a következő éjszakai futás
+                    teljesen leírja.
       responses:
         '201':
           description: Created

@@ -132,12 +132,49 @@ it('a parancs bérlőnként szűrhető', function () {
 it('EGY bérlő hibája nem állítja meg a többit', function () {
     // A lejáratás a platform egészén fut: egy bérlő váratlan állapota nem
     // hagyhatja a többinél a mérlegben azt a kötelezettséget, ami már véget ért.
+    //
+    // A teszt korábbi alakja EGY bérlővel dolgozott és a teljes `TokenWallets`
+    // mockolva volt: csak annyit bizonyított, hogy a parancs nem-nulla kóddal
+    // lép ki. Azt, hogy a TÖBBI bérlő lefut — vagyis a nevében álló
+    // állítást — nem ellenőrizte.
+    $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
+
+    $this->wallets->purchase($this->wallet, 10, 'pkg:alpha', Carbon::parse('2026-05-10T00:00:00Z'));
+
+    $betaWallet = app(TenantContext::class)->runFor($beta->id, function (): string {
+        $customer = app(Customers::class)->create('Beta Kft.')->id;
+        $wallet = $this->wallets->open($customer, 'ventsign')->id;
+        $this->wallets->purchase($wallet, 20, 'pkg:beta', Carbon::parse('2026-05-10T00:00:00Z'));
+
+        return $wallet;
+    });
+
+    Carbon::setTestNow(Carbon::parse('2026-05-11T10:00:00+02:00'));
+
+    // Az ALPHA bérlő lejáratása elszáll. A bérlők sorrendje nem garantált,
+    // ezért a hiba a bérlőhöz kötött, nem a hívás sorszámához.
+    $real = $this->wallets;
     $wallets = Mockery::mock(TokenWallets::class);
-    $wallets->shouldReceive('expire')->andThrow(new RuntimeException('váratlan hiba'));
+    $wallets->shouldReceive('expire')->andReturnUsing(
+        function (Carbon $asOf) use ($real): int {
+            if (app(TenantContext::class)->id() === $this->tenant->id) {
+                throw new RuntimeException('váratlan hiba');
+            }
+
+            return $real->expire($asOf);
+        }
+    );
 
     app()->instance(TokenWallets::class, $wallets);
 
     $this->artisan('ventpay:expire-tokens')->assertFailed();
+
+    // A hiba jelezve — és a MÁSIK bérlő tokenjei mégis lejártak.
+    app(TenantContext::class)->runFor($beta->id, function () use ($betaWallet, $real): void {
+        expect($real->balance($betaWallet))->toBe(0);
+    });
+
+    expect($real->balance($this->wallet))->toBe(10);
 });
 
 it('a lejárat napja INKLUZÍV — az aznapi tétel lejár', function () {
@@ -169,8 +206,12 @@ it('a KIÜRÜLT tételre nem ír nulla allokációt', function () {
 it('AZONOS lejáratú tételek sorrendje a beszúrásé', function () {
     // Fagyasztott órán két tétel `expires_at`-je és `created_at`-je is azonos:
     // a sorrendet a monoton sorszám dönti, nem a véletlen azonosító.
+    // Három tétel, nem kettő: kettővel a sorrend nélküli rendezés is 50%-ban
+    // zöld lenne — a Postgres sorrendje határozatlan —, tehát a teszt minden
+    // második futáson igazolna egy hibás kódot. Hárommal ez 1/6.
     $first = $this->wallets->purchase($this->wallet, 3, 'pkg:elso', Carbon::parse('2026-05-10T00:00:00Z'));
     $second = $this->wallets->purchase($this->wallet, 3, 'pkg:masodik', Carbon::parse('2026-05-10T00:00:00Z'));
+    $third = $this->wallets->purchase($this->wallet, 3, 'pkg:harmadik', Carbon::parse('2026-05-10T00:00:00Z'));
 
     Carbon::setTestNow(Carbon::parse('2026-05-11T10:00:00+02:00'));
     $this->artisan('ventpay:expire-tokens')->assertSuccessful();
@@ -182,5 +223,37 @@ it('AZONOS lejáratú tételek sorrendje a beszúrásé', function () {
         ->pluck('token_allocations.lot_id')
         ->all();
 
-    expect($order)->toBe([$first->id, $second->id]);
+    expect($order)->toBe([$first->id, $second->id, $third->id]);
+});
+
+it('a LEJÁRAT is átlépés — a küszöb alá csúszva szól', function () {
+    // A lejárat pont akkor viszi a küszöb alá a vevőt, amikor az már nem
+    // használja a terméket: nincs következő fogyasztás, ami a figyelmeztetést
+    // kiváltaná. Aki csak a fogyasztásnál jelez, annak ez a vevő némán fogy el.
+    Queue::fake();
+
+    DB::table('token_wallets')->where('id', $this->wallet)->update(['low_balance_threshold' => 50]);
+
+    $this->wallets->purchase($this->wallet, 100, 'pkg:elso', Carbon::parse('2026-05-10T00:00:00Z'));
+    $this->wallets->purchase($this->wallet, 10, 'pkg:orok');
+
+    Carbon::setTestNow(Carbon::parse('2026-05-11T10:00:00+02:00'));
+    $this->artisan('ventpay:expire-tokens')->assertSuccessful();
+
+    expect($this->wallets->balance($this->wallet))->toBe(10)
+        ->and(DB::table('outbox_events')->where('name', 'token.balance_low')->count())->toBe(1);
+});
+
+it('a lejárat AUDITBA kerül — ez az egyetlen írás, ami ellenszolgáltatás nélkül vesz el', function () {
+    $this->wallets->purchase($this->wallet, 10, 'pkg:elso', Carbon::parse('2026-05-10T00:00:00Z'));
+
+    Carbon::setTestNow(Carbon::parse('2026-05-11T10:00:00+02:00'));
+    $this->artisan('ventpay:expire-tokens')->assertSuccessful();
+
+    $row = DB::table('audit_logs')->where('action', 'token_wallet.expired')->first();
+
+    expect($row)->not->toBeNull()
+        ->and((array) json_decode((string) $row->changes, true))
+        ->toHaveKey('quantity')
+        ->and(json_decode((string) $row->changes, true)['quantity'])->toBe(10);
 });

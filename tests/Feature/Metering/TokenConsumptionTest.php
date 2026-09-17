@@ -13,7 +13,6 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
-use InvalidArgumentException;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
@@ -285,4 +284,192 @@ it('és a lejárat csak a TÉNYLEG megmaradtat írja le', function () {
     // Öt maradt, öt járt le — nem tíz.
     expect($this->wallets->balance($this->wallet))->toBe(0)
         ->and((int) DB::table('token_transactions')->where('kind', 'expiry')->value('amount'))->toBe(-5);
+});
+
+it('a FEDEZETLEN fogyasztásokat sorban fedezi, ameddig a vásárlás ér', function () {
+    // Három overdraft-fogyasztás, és egy vásárlás, ami csak másfelet fedez.
+    // A maradék fedezetlen marad — a következő vásárlás dolga. Kitalálni rá
+    // fedezetet azt jelentené, hogy egy tétel többet ad ki, mint amennyi rajta
+    // van, és a lejáratás negatív maradékot látna.
+    $this->wallets->allowOverdraft($this->wallet, 100);
+    $this->wallets->consume($this->wallet, 30, 'ventsign:a');
+    $this->wallets->consume($this->wallet, 30, 'ventsign:b');
+    $this->wallets->consume($this->wallet, 30, 'ventsign:c');
+
+    $lot = $this->wallets->purchase($this->wallet, 40, 'pkg:small');
+
+    $allocated = DB::table('token_allocations')->where('lot_id', $lot->id)->sum('amount');
+
+    expect((int) $allocated)->toBe(40);
+    expect($this->wallets->balance($this->wallet))->toBe(-50);
+
+    // Egy tételből soha nem allokálunk többet, mint amennyi rajta van.
+    $onLot = DB::table('token_allocations')
+        ->selectRaw('lot_id, sum(amount) as taken')
+        ->groupBy('lot_id')
+        ->get();
+
+    foreach ($onLot as $row) {
+        $amount = (int) DB::table('token_transactions')->where('id', $row->lot_id)->value('amount');
+        expect((int) $row->taken)->toBeLessThanOrEqual($amount);
+    }
+});
+
+it('NEM LÉTEZŐ tárcát nem lehet feltölteni sem megterhelni', function () {
+    $ghost = (string) Str::uuid();
+
+    expect(fn () => $this->wallets->purchase($ghost, 10, 'pkg:starter'))
+        ->toThrow(InvalidArgumentException::class);
+
+    expect(fn () => $this->wallets->consume($ghost, 1, 'ventsign:envelope_9f3a'))
+        ->toThrow(InvalidArgumentException::class);
+
+    // És nem hagyott maga után mozgást.
+    expect(DB::table('token_transactions')->where('wallet_id', $ghost)->count())->toBe(0);
+});
+
+it('az ALLOKÁCIÓK is egyensúlyban maradnak, nem csak az egyenleg', function () {
+    // A „materializált egyenleg megegyezik a mozgások összegével" teszt akkor
+    // is zöld maradna, ha az `allocate()`-et és a `settleOverdraft()`-ot
+    // teljesen kivennénk: az egyenleg a mozgásokból jön, az allokációktól
+    // függetlenül. Pontosan ez volt a B4 hibaosztálya — az egyenleg jó volt,
+    // az allokációk rosszak, és a lejáratás számolt belőlük.
+    //
+    // Három invariáns, amit egyik korábbi teszt sem mond ki:
+    //   (a) egy tételből soha nem allokálunk többet, mint amennyi rajta van;
+    //   (b) egy fogyasztásra soha nem allokálunk többet, mint a nagysága;
+    //   (c) nyitott tétel és fedezetlen fogyasztás SOHA nem létezik egyszerre —
+    //       ez az, ami a `settleOverdraft()` helyességét egyáltalán kimondja.
+    $this->wallets->allowOverdraft($this->wallet, 200);
+    $this->wallets->purchase($this->wallet, 300, 'pkg:base', Carbon::parse('2026-06-01T00:00:00Z'));
+
+    // Először a nevezetes alak, kézzel: a tétel kiürül, a fogyasztás
+    // overdraftra megy, és jön egy vásárlás, aminek ki kell fizetnie. Ha ez
+    // csak a véletlen sorozatra maradna, a teszt háromból egyszer akkor is
+    // zöld lenne, ha a `settleOverdraft()` egyáltalán nem létezne — mérve.
+    $this->wallets->consume($this->wallet, 300, 'ventsign:drain');
+    $this->wallets->consume($this->wallet, 150, 'ventsign:overdraft');
+    $this->wallets->purchase($this->wallet, 200, 'pkg:rescue', Carbon::parse('2026-06-01T00:00:00Z'));
+
+    // A véletlen sorozat rögzített maggal fut: a hiba, amit talál,
+    // reprodukálható, nem minden századik CI-futáson bukkan elő.
+    mt_srand(20260917);
+
+    foreach (range(1, 120) as $i) {
+        $roll = mt_rand(1, 10);
+
+        if ($roll <= 6) {
+            try {
+                $this->wallets->consume($this->wallet, mt_rand(1, 40), 'ventsign:envelope_'.$i);
+            } catch (InsufficientTokens) {
+                // Elutasítva, nyom nélkül — ez is ellenőrzött állapot.
+            }
+
+            continue;
+        }
+
+        if ($roll <= 9) {
+            $this->wallets->purchase(
+                $this->wallet,
+                mt_rand(1, 120),
+                'pkg:topup_'.$i,
+                Carbon::now()->addDays(mt_rand(1, 30)),
+            );
+
+            continue;
+        }
+
+        Carbon::setTestNow(Carbon::now()->addDays(mt_rand(1, 12)));
+        $this->wallets->expire(Carbon::now());
+    }
+
+    $lots = DB::table('token_transactions as t')
+        ->where('t.wallet_id', $this->wallet)
+        ->where('t.kind', 'purchase')
+        ->selectRaw('t.id, t.amount, coalesce((select sum(a.amount) from token_allocations a where a.lot_id = t.id), 0) as taken')
+        ->get();
+
+    foreach ($lots as $lot) {
+        // (a)
+        expect((int) $lot->taken)->toBeLessThanOrEqual((int) $lot->amount);
+        expect((int) $lot->taken)->toBeGreaterThanOrEqual(0);
+    }
+
+    $spends = DB::table('token_transactions as t')
+        ->where('t.wallet_id', $this->wallet)
+        ->whereIn('t.kind', ['consumption', 'expiry'])
+        ->selectRaw('t.id, t.amount, coalesce((select sum(a.amount) from token_allocations a where a.transaction_id = t.id), 0) as backed')
+        ->get();
+
+    $unbacked = 0;
+
+    foreach ($spends as $spend) {
+        // (b)
+        expect((int) $spend->backed)->toBeLessThanOrEqual(-(int) $spend->amount);
+        $unbacked += -(int) $spend->amount - (int) $spend->backed;
+    }
+
+    $open = $lots->sum(fn (object $lot): int => (int) $lot->amount - (int) $lot->taken);
+
+    // (c): fedezetlen fogyasztás csak akkor maradhat, ha egyetlen tételen
+    // sincs már szabad token. A kettő együtt azt jelentené, hogy egy vásárlás
+    // nem fizette ki az adósságot, amit fedeznie kellett volna — és a lejáratás
+    // olyan tokent írna le, amit a vevő már elköltött.
+    expect($unbacked > 0 && $open > 0)->toBeFalse();
+
+    // És az egyenleg is stimmel, ugyanabban a futásban.
+    $derived = (int) DB::table('token_transactions')->where('wallet_id', $this->wallet)->sum('amount');
+    expect($this->wallets->balance($this->wallet))->toBe($derived);
+});
+
+it('az audit nyom MEGMONDJA, hány tokenről volt szó', function () {
+    // A mezőnév `quantity`, nem `tokens` — és ez nem stílus. Az audit
+    // redakciója SUBSTRINGGEL illeszt, a tiltólistán rajta van a `token`, tehát
+    // egy `tokens` nevű mező `[redacted]`-ként íródna ki. A nyom akkor azt
+    // mondaná, hogy történt egy terhelés a `ventsign:envelope_9f3a` kulcsra,
+    // ISMERETLEN mennyiséggel: pontosan az az egy szám hiányozna, amiért a sor
+    // egyáltalán megszületett. Az `audit_logs` append-only, DELETE grant nincs
+    // rá, és nyolc évig áll — visszamenőleg javíthatatlan.
+    $this->wallets->purchase($this->wallet, 100, 'pkg:starter');
+    $this->wallets->consume($this->wallet, 7, 'ventsign:envelope_9f3a');
+
+    $credited = DB::table('audit_logs')->where('action', 'token_wallet.credited')->value('changes');
+    $debited = DB::table('audit_logs')->where('action', 'token_wallet.debited')->value('changes');
+
+    expect(json_decode((string) $credited, true))
+        ->toBe(['quantity' => 100, 'reference' => 'pkg:starter'])
+        ->and(json_decode((string) $debited, true))
+        ->toBe(['quantity' => 7, 'consumption_key' => 'ventsign:envelope_9f3a']);
+});
+
+it('az OVERDRAFT-kapcsoló nyomot hagy, és ismeretlen tárcán megáll', function () {
+    // A modul legsúlyosabb pénzügyi kapcsolója: mögötte a szolgáltatás ingyen
+    // fut, amíg valaki észre nem veszi. Nyom nélkül billentve nem lehetne
+    // megmondani, ki engedte meg és mikor.
+    $this->wallets->allowOverdraft($this->wallet, 250);
+
+    $row = DB::table('audit_logs')->where('action', 'token_wallet.overdraft_changed')->first();
+
+    expect($row)->not->toBeNull()
+        ->and(json_decode((string) $row->changes, true))
+        ->toBe(['overdraft_limit' => [0, 250]]);
+
+    // Egy elgépelt azonosítóra az `update()` nulla sort érint, a `void` visszatérés
+    // pedig ezt sikernek mutatná.
+    expect(fn () => $this->wallets->allowOverdraft((string) Str::uuid(), 100))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('SZÜLETÉSÉTŐL lejárt tételt nem lehet venni', function () {
+    // Egy elgépelt év — 2026 a 2027 helyett — azt jelentené, hogy a vevő
+    // kifizeti a csomagot, a hajnali futás teljesen leírja, és az esemény
+    // szerint „lejárt". A végpont validációja mellett a domain is megáll,
+    // mert a számlázási folyamat is fog tételt venni.
+    expect(fn () => $this->wallets->purchase($this->wallet, 10, 'pkg:halott', Carbon::now()->subDay()))
+        ->toThrow(InvalidArgumentException::class);
+
+    expect(fn () => $this->wallets->purchase($this->wallet, 10, 'pkg:most', Carbon::now()))
+        ->toThrow(InvalidArgumentException::class);
+
+    expect(DB::table('token_transactions')->count())->toBe(0);
 });
