@@ -210,6 +210,32 @@ return [
          * notification overtaking our own commit, and that resolves by
          * waiting.
          */
+        /*
+         * Outbound webhooks, on their own workers.
+         *
+         * Separate because a consumer's slow server is somebody else's
+         * problem until it sits in front of a payment notification, and then
+         * it is ours. Specifikáció 22 names this queue and puts it below the
+         * money path, which is what the process count says.
+         */
+        'ventpay-webhooks-out' => [
+            'connection' => 'redis',
+            'queue' => ['webhooks-out'],
+            'balance' => 'auto',
+            'autoScalingStrategy' => 'time',
+            'maxProcesses' => 2,
+            'maxTime' => 0,
+            'maxJobs' => 0,
+            'memory' => 128,
+            // One. The ladder lives in the delivery row, where it survives a
+            // restart and a person can read it; a queue-level retry would be a
+            // second, invisible ladder with different timings.
+            'tries' => 1,
+            // A batch of deliveries, each bounded by the HTTP timeout.
+            'timeout' => 120,
+            'nice' => 0,
+        ],
+
         'ventpay-gateway-events' => [
             'connection' => 'redis',
             'queue' => ['gateway-events'],

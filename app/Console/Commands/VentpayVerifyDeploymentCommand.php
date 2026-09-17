@@ -48,6 +48,11 @@ final class VentpayVerifyDeploymentCommand extends Command
             fn (): ?string => $this->taxRatesAreReadOnly(),
         );
 
+        $failed += $this->check(
+            'the outbound webhook signing secret is set and long enough',
+            fn (): ?string => $this->webhookSecretIsUsable(),
+        );
+
         if ($failed > 0) {
             $this->error("{$failed} check(s) failed. Deploying now would stop partway.");
 
@@ -148,6 +153,28 @@ final class VentpayVerifyDeploymentCommand extends Command
         return $row->rolbypassrls
             ? "The application role '{$role}' has BYPASSRLS. Every tenant can read every other tenant."
             : null;
+    }
+
+    /**
+     * Without this, outbound webhooks fail on every attempt — and until the
+     * connection-error fix they failed SILENTLY, retrying for ever with
+     * nothing dead-lettered and nothing raised. It is the default state of a
+     * fresh deployment, which is exactly what this command is for.
+     */
+    private function webhookSecretIsUsable(): ?string
+    {
+        $secret = (string) Config::get('ventpay.webhooks.signing_secret');
+
+        if ($secret === '') {
+            return 'VENTPAY_WEBHOOK_SIGNING_SECRET is empty; no outbound webhook can be signed.';
+        }
+
+        if (strlen($secret) < 32) {
+            return 'VENTPAY_WEBHOOK_SIGNING_SECRET is shorter than 32 characters; '
+                .'every endpoint key derived from it would be guessable offline.';
+        }
+
+        return null;
     }
 
     private function taxRatesAreReadOnly(): ?string

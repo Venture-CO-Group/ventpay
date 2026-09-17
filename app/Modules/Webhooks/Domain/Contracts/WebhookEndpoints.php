@@ -1,0 +1,45 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Webhooks\Domain\Contracts;
+
+use App\Modules\Webhooks\Domain\WebhookEndpoint;
+
+/**
+ * The endpoints a tenant's applications listen on (specifikáció 19).
+ */
+interface WebhookEndpoints
+{
+    /**
+     * @param  list<string>  $eventNames
+     */
+    public function register(string $url, array $eventNames, ?string $description = null): WebhookEndpoint;
+
+    /**
+     * Endpoints that want this event, and are switched on.
+     *
+     * @return list<WebhookEndpoint>
+     */
+    public function listeningFor(string $eventName): array;
+
+    public function find(string $endpointId): WebhookEndpoint;
+
+    public function deactivate(string $endpointId): void;
+
+    /**
+     * Move to the next signing key.
+     *
+     * Per endpoint, so one consumer rotating does not break the others — and
+     * so a leaked key is a single consumer's incident rather than everyone's.
+     *
+     * `$overlap` is the difference between a planned change and an incident.
+     * Planned, the previous key stays acceptable for a window, so the consumer
+     * can deploy without losing what is in flight. After a LEAK that window is
+     * the attacker's: the signature is the only thing telling a consumer an
+     * event came from us, so a leaked key is the ability to forge events, and
+     * extending it by a day is extending the incident. Pass false to cut
+     * immediately.
+     */
+    public function rotateSecret(string $endpointId, bool $overlap = true): int;
+}
