@@ -69,9 +69,6 @@ final class SimplePayGateway implements PaymentGateway
     use ReadsPayloadDepth;
 
     /**
-     * The provider's own statuses, in its spelling.
-     */
-    /**
      * Money that has ARRIVED. `AUTHORIZED` is deliberately not here.
      *
      * An authorisation is a hold, not a settlement, and this adapter has no
@@ -174,6 +171,14 @@ final class SimplePayGateway implements PaymentGateway
             'type' => 'MIT',
         ]);
 
+        // WHAT IS NOT SENT, said out loud. `OffSessionRequest` makes the
+        // mandate reference required, and its docblock says why: a recurring
+        // charge with no record of what the customer agreed to is the
+        // disputable kind. This provider has no field for it — the agreement
+        // rides on the token, which was created by the `recurring` block of
+        // the first payment — so the reference stays on our side only. If the
+        // provider does take one, this is where it goes; HUMAN-QUEUE #61.
+
         return new PaymentIntentResult(
             reference: $this->reference($response),
             // No hosted page this time: the answer is the outcome.
@@ -239,7 +244,10 @@ final class SimplePayGateway implements PaymentGateway
 
     public function findRefund(string $paymentReference, string $ourReference, Money $expected): ?RefundResult
     {
-        $transaction = $this->query($ourReference);
+        // OUR reference, so the field that means ours. The refund was created
+        // with `orderRef: $ourReference` (specifikáció 12.4), which is the
+        // only name the provider has for it.
+        $transaction = $this->query($ourReference, 'orderRefs');
 
         if ($transaction === null) {
             return null;
@@ -265,7 +273,9 @@ final class SimplePayGateway implements PaymentGateway
 
     public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult
     {
-        $transaction = $this->query($reference);
+        // THE PROVIDER'S reference: `reference()` returns the `transactionId`,
+        // the core stores that, and it comes back here.
+        $transaction = $this->query($reference, 'transactionIds');
 
         if ($transaction === null) {
             return null;
@@ -310,7 +320,15 @@ final class SimplePayGateway implements PaymentGateway
         // Stops the stored token being chargeable again. The rule this serves
         // is `stolen_card` / `fraudulent`: zero retries AND the method off,
         // because a token left behind tries again at the next renewal.
-        $this->client->post('cardcancel', ['cardId' => $token]);
+        // With a key derived from the token, per `payments.md`: every outgoing
+        // call carries one, derived from the internal operation and never
+        // random. Detaching twice is very likely a no-op at the provider —
+        // but "very likely" is not something to leave unwritten on a call that
+        // runs when a card has been reported stolen.
+        $this->client->post('cardcancel', [
+            'cardId' => $token,
+            'orderRef' => 'detach-'.substr(hash('sha256', $token), 0, 24),
+        ]);
     }
 
     /**
@@ -358,20 +376,38 @@ final class SimplePayGateway implements PaymentGateway
             // notification unresolvable: five retries, then a dead letter, on
             // the only notification this provider sends.
             objectReference: (string) $transactionId,
-            occurredAt: $this->timestamp($decoded)?->toIso8601String() ?? Carbon::now()->toIso8601String(),
+            // OUR clock is the one answer this must never give. The value
+            // becomes `provider_created_at`, which orders "is there a newer
+            // one already processed" — so a notification we could not date
+            // would look NEWER than everything before it, and swallow the
+            // real ones. The Stripe adapter says the same thing about the
+            // same field and falls back to the epoch; so does this.
+            occurredAt: ($this->timestamp($decoded) ?? Carbon::createFromTimestamp(0))->toIso8601String(),
         );
     }
 
     /**
      * One transaction, as the provider sees it right now.
      *
+     * THE FIELD IS A PARAMETER, and that is the whole point. This adapter
+     * creates payments under OUR reference (`orderRef`) and reads back the
+     * provider's (`transactionId`) — two namespaces, both of its own making —
+     * and then asked about the second one in the field that means the first.
+     * Measured: `/start` sent `orderRef: vp-1`, the answer named
+     * `transactionId: 9912345`, the core stored `9912345`, and the query went
+     * out as `orderRefs: ["9912345"]`. The provider knows no such order, so
+     * the answer was empty, so the payment could never be confirmed — the
+     * webhook reached the processor and died three lines further down, with
+     * the same invoice left unsettled.
+     *
+     * @param  'orderRefs'|'transactionIds'  $field
      * @return array<string, mixed>|null
      */
-    private function query(string $reference): ?array
+    private function query(string $reference, string $field): ?array
     {
         $this->assertUsable();
 
-        $response = $this->client->post('query', ['orderRefs' => [$reference]]);
+        $response = $this->client->post('query', [$field => [$reference]]);
 
         $transactions = $response['transactions'] ?? null;
 
@@ -521,7 +557,16 @@ final class SimplePayGateway implements PaymentGateway
             // `provider_created_at` — which orders the "is there a newer one"
             // check. One notification dated into the future would swallow
             // every later one as stale.
-            foreach ([Carbon::ISO8601, 'Y-m-d\TH:i:sP', 'Y-m-d H:i:s'] as $format) {
+            foreach ([
+                Carbon::ISO8601,
+                'Y-m-d\TH:i:sP',
+                // `Z`, which is the spelling half the world uses for UTC.
+                'Y-m-d\TH:i:s\Z',
+                // Fractional seconds, which a provider adds without warning.
+                'Y-m-d\TH:i:s.vP',
+                'Y-m-d\TH:i:s.v\Z',
+                'Y-m-d H:i:s',
+            ] as $format) {
                 $parsed = Carbon::canBeCreatedFromFormat($value, $format)
                     ? Carbon::createFromFormat($format, $value)
                     : null;

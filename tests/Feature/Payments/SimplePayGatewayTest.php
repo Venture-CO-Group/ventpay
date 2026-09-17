@@ -379,16 +379,115 @@ it('ISMERETLEN végpont-hoszton meg sem szólal', function () {
         ->toThrow(RuntimeException::class, 'neither the live nor the sandbox');
 });
 
-it('RELATÍV dátumkifejezést nem fogad el a szolgáltatótól', function () {
-    // A `Carbon::parse` a `tomorrow`-t is elfogadja, az eredmény pedig a
-    // `provider_created_at` — ami a „van-e újabb" ellenőrzés sorrendje. Egy
-    // jövőbe tett értesítés minden későbbit elavultként elnyelne.
-    $event = $this->gateway->parseEvent((string) json_encode([
-        'transactionId' => '9912345', 'orderRef' => 'vp-1', 'status' => 'FINISHED',
-        'finishDate' => '+10 years',
-    ]));
+it('OLVASHATATLAN dátum a LEGRÉGEBBI, nem a mi óránk', function () {
+    // Két hiba egy helyen. A `Carbon::parse` a `tomorrow`-t is elfogadja — az
+    // eredmény pedig a `provider_created_at`, ami a „van-e már újabb
+    // feldolgozva" ellenőrzés sorrendje —, és ha nem tudjuk elolvasni, a
+    // kézenfekvő `now()` ugyanoda vezet: az értesítés MINDENNÉL újabbnak
+    // látszik, és elnyeli a valódiakat. Az epoch a biztonságos irány, és a
+    // Stripe adapter ugyanezt mondja ugyanerről a mezőről.
+    foreach (['+10 years', 'tomorrow', 'akarmi', ''] as $unreadable) {
+        $event = $this->gateway->parseEvent((string) json_encode([
+            'transactionId' => '9912345', 'orderRef' => 'vp-1', 'status' => 'FINISHED',
+            'finishDate' => $unreadable,
+        ]));
 
-    expect(Carbon::parse($event->occurredAt)->year)->toBe(now()->year);
+        expect(Carbon::parse($event->occurredAt)->getTimestamp())->toBe(0, $unreadable);
+    }
+});
+
+it('a szolgáltató TÖBBFÉLE dátumalakját olvassa', function () {
+    // `Z`, tört másodperc, eltolás — a szolgáltató bármelyiket küldheti, és a
+    // szigorú lista a `now()`-ra esne mindegyiknél, ami az előző teszt hibája.
+    foreach ([
+        '2026-04-01T10:00:00+02:00' => '2026-04-01T08:00:00+00:00',
+        '2026-04-01T08:00:00Z' => '2026-04-01T08:00:00+00:00',
+        '2026-04-01T08:00:00.123Z' => '2026-04-01T08:00:00+00:00',
+        '2026-04-01 08:00:00' => '2026-04-01T08:00:00+00:00',
+    ] as $sent => $expected) {
+        $event = $this->gateway->parseEvent((string) json_encode([
+            'transactionId' => '9912345', 'orderRef' => 'vp-1', 'status' => 'FINISHED',
+            'finishDate' => $sent,
+        ]));
+
+        expect(Carbon::parse($event->occurredAt)->utc()->toIso8601String())->toBe($expected, $sent);
+    }
+});
+
+it('az esemény AZONOSÍTÓJA az IDŐT is beleszámolja', function () {
+    // Két azonos állapotú, más idejű értesítés két esemény. Enélkül a
+    // másodikat az egyediségi index csendben eldobná.
+    $at = fn (string $time): string => $this->gateway->parseEvent((string) json_encode([
+        'transactionId' => '9912345', 'orderRef' => 'vp-1', 'status' => 'FINISHED',
+        'finishDate' => $time,
+    ]))->id;
+
+    expect($at('2026-04-01T10:00:00+02:00'))->not->toBe($at('2026-04-01T10:05:00+02:00'));
+});
+
+it('a QUERY a HELYES névtérbe teszi az azonosítót', function () {
+    // Az adapter két névteret gyárt — mi `orderRef`-fel hozunk létre, ő
+    // `transactionId`-t ad vissza —, és aztán összekeverte őket: a fizetés
+    // olvasása a szolgáltatói azonosítót a MI mezőnkbe tette. A szolgáltató
+    // ilyen megrendelést nem ismer, tehát a válasz üres, tehát a fizetést soha
+    // nem lehetett megerősíteni. A webhook eljutott a feldolgozóig, és három
+    // sorral lejjebb halt meg — ugyanaz a kiegyenlítetlen számla.
+    Http::fake([SIMPLEPAY_HOST.'/query' => simplepay_reply([
+        'transactions' => [[
+            'transactionId' => '9912345', 'currency' => 'HUF', 'total' => '31000', 'status' => 'FINISHED',
+        ]],
+    ])]);
+
+    $this->gateway->findPaymentIntent('9912345', Money::of(31_000, $this->huf));
+
+    Http::assertSent(fn ($request): bool => str_contains($request->body(), '"transactionIds":["9912345"]'));
+
+    // A visszatérítés viszont a MI hivatkozásunkkal jött létre, tehát azt a
+    // mezőt kell kérdezni.
+    Http::fake([SIMPLEPAY_HOST.'/query' => simplepay_reply([
+        'transactions' => [[
+            'transactionId' => 're_1', 'currency' => 'HUF', 'refundTotal' => '10000', 'status' => 'FINISHED',
+        ]],
+    ])]);
+
+    $this->gateway->findRefund('vp-1', 'ref-1', Money::of(10_000, $this->huf));
+
+    Http::assertSent(fn ($request): bool => str_contains($request->body(), '"orderRefs":["ref-1"]'));
+});
+
+it('DEVIZA nélküli összeg nem bizonyíték', function () {
+    // Az echo nem egyezés — és a meg sem nevezett deviza nem egyetértés. A
+    // várt devizában értelmezve egy euró-összeg forintként kerülne a
+    // bizonylat mellé.
+    Http::fake([SIMPLEPAY_HOST.'/query' => simplepay_reply([
+        'transactions' => [['transactionId' => '9912345', 'total' => '31000', 'status' => 'FINISHED']],
+    ])]);
+
+    expect($this->gateway->findPaymentIntent('9912345', Money::of(31_000, $this->huf)))->toBeNull();
+});
+
+it('OLVASHATATLAN összegből nem szökik ki idegen kivétel', function () {
+    // A `findPaymentIntent` hívója `null`-t vagy `GatewayCallFailed`-et vár.
+    // Egy `InvalidArgumentException` — vagy a túlcsordulás `TypeError`-ja —
+    // olyan alak, amivel nem tud mit kezdeni.
+    Http::fake([SIMPLEPAY_HOST.'/query' => simplepay_reply([
+        'transactions' => [[
+            'transactionId' => '9912345', 'currency' => 'HUF',
+            'total' => '99999999999999999999', 'status' => 'FINISHED',
+        ]],
+    ])]);
+
+    expect($this->gateway->findPaymentIntent('9912345', Money::of(31_000, $this->huf)))->toBeNull();
+});
+
+it('a LEVÁLASZTÁS is visz idempotencia-hivatkozást', function () {
+    // Minden kimenő hívás visz egyet, a belső műveletből származtatva — és ez
+    // az a hívás, ami akkor fut, amikor egy kártyát loptnak jelentettek.
+    Http::fake([SIMPLEPAY_HOST.'/cardcancel' => simplepay_reply(['status' => 'FINISHED'])]);
+
+    $this->gateway->detachPaymentMethod('card_token_1');
+
+    Http::assertSent(fn ($request): bool => str_contains($request->body(), '"orderRef":"detach-'));
 });
 
 it('a MIT terhelés a tárolt tokent viszi, és nem irányít sehova', function () {

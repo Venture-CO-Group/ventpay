@@ -60,6 +60,7 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         'simplepay.fraud' => GatewayObjectKind::PaymentIntent,
         'simplepay.cancelled' => GatewayObjectKind::PaymentIntent,
         'simplepay.timeout' => GatewayObjectKind::PaymentIntent,
+        'simplepay.init' => GatewayObjectKind::PaymentIntent,
         'simplepay.inprogress' => GatewayObjectKind::PaymentIntent,
         'simplepay.refund' => GatewayObjectKind::Refund,
         'simplepay.reversed' => GatewayObjectKind::Refund,

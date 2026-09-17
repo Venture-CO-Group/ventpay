@@ -53,6 +53,13 @@ final class PayloadRedaction
         'exp_month', 'exp_year', 'exp_date', 'expiry', 'expiration',
         'number', 'card_number', 'pan', 'cvc', 'cvv', 'cvv2', 'iin',
         'fingerprint', 'dynamic_last4',
+        // The same names as the second provider spells them. The value rules
+        // below catch a PAN or an e-mail by SHAPE whatever the field is
+        // called, but an expiry month arrives as the integer 12 — which
+        // matches no shape and, under a name this list did not know, went
+        // into `gateway_events.payload` untouched. That table has no DELETE
+        // grant and no tenant column.
+        'expmonth', 'expyear', 'cardnumber', 'clientip', 'ipaddress',
         // The twelfth prohibition: country code yes, address no.
         'ip_address', 'ip', 'client_ip',
         // Not card data, but a live capability: a client secret in a table is

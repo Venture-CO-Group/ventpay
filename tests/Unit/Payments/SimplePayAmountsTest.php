@@ -92,3 +92,24 @@ it('EGÉSZKÉNT érkező összeget is elfogad, a deviza kitevője szerint', func
     expect($this->amounts->fromProvider(31_000, $this->huf)->amountMinor)->toBe(31_000)
         ->and($this->amounts->fromProvider(310, $this->eur)->amountMinor)->toBe(31_000);
 });
+
+it('a TÚLCSORDULÓ összeget elutasítja, mielőtt float lenne belőle', function () {
+    // A `(int) $whole * 10 ** $exponent` túlcsorduláskor CSENDBEN double-lá
+    // válik — és egy double, ami kisegységet tart, az első tiltás. A
+    // `Money::of()` int típusjelölése fogja meg, nem ez az osztály: a hívó egy
+    // `TypeError`-t kap ott, ahol `InvalidArgumentException`-t vár, és az
+    // `amountFrom()` `catch`-e nem az az alak.
+    //
+    // Forinttal ez nem látszik: kitevő nélkül nincs szorzás, a `(int)` cast
+    // pedig `PHP_INT_MAX`-ra telít. A tesztem korábban forinttal mért, és a
+    // hiányzó őr mutációja ezért túlélt.
+    expect(fn () => $this->amounts->fromProvider('99999999999999999999.99', $this->eur))
+        ->toThrow(InvalidArgumentException::class, 'larger than any money');
+
+    expect(fn () => $this->amounts->fromProvider('9223372036854775807.99', $this->eur))
+        ->toThrow(InvalidArgumentException::class, 'larger than any money');
+
+    // A határ alatt viszont átmegy, és pontos marad.
+    expect($this->amounts->fromProvider('92233720368547758.07', $this->eur)->amountMinor)
+        ->toBe(9223372036854775807);
+});

@@ -119,6 +119,38 @@ it('az ÉRTESÍTÉS eljut a feldolgozásig — nem esik a „nem érdekel" kateg
         ->not->toBe('ignored', 'A simplepay értesítés a „nem érdekel" ágra esett');
 });
 
+it('MINDEN útra tett állapot elér a feldolgozásig, nem csak a FINISHED', function () {
+    // A típuslista kilenc nevet tart, és egy tesztje volt: a `finished`. Mérve:
+    // mind a kilencet törölve UGYANAZ az egy teszt bukott — vagyis a másik
+    // nyolc bejegyzés semmit nem őrzött.
+    Http::fake([SP_HOST.'/query' => function () {
+        $raw = (string) json_encode(['transactions' => []]);
+
+        return Http::response($raw, 200, [
+            'Signature' => base64_encode(hash_hmac('sha384', $raw, SP_SECRET, true)),
+        ]);
+    }]);
+
+    foreach (['AUTHORIZED', 'NOTAUTHORIZED', 'FRAUD', 'CANCELLED', 'TIMEOUT', 'INIT', 'INPROGRESS'] as $status) {
+        $stored = post_simplepay_ipn([
+            'transactionId' => '99123'.crc32($status),
+            'orderRef' => 'vp-'.strtolower($status),
+            'status' => $status,
+            'finishDate' => '2026-04-01T10:00:00+02:00',
+        ]);
+
+        try {
+            app(GatewayEventProcessor::class)->process($stored);
+        } catch (Throwable) {
+            // A feloldatlan objektum itt a helyes viselkedés; a csendes
+            // „ignored" lenne a hiba.
+        }
+
+        expect(DB::table('gateway_event_processing')->where('gateway_event_id', $stored)->value('state'))
+            ->not->toBe('ignored', $status);
+    }
+});
+
 it('az ALÁÍRATLAN értesítést a végpont visszautasítja', function () {
     $payload = (string) json_encode(['transactionId' => '9912345', 'status' => 'FINISHED']);
 

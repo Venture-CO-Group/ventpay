@@ -48,10 +48,6 @@ final class SimplePayClient
     {
         $merchant = $this->merchant();
 
-        // The provider requires both on every call, and `salt` has to differ
-        // per request: it is what makes two otherwise identical bodies produce
-        // two different signatures, so a captured request cannot be replayed
-        // as a new one.
         // 32 alphanumeric characters from a CSPRNG. Per request, because it is
         // what makes two otherwise identical bodies produce two different
         // signatures — so a captured request cannot be replayed as a new one —
@@ -98,17 +94,29 @@ final class SimplePayClient
         // The salt is what separates them: it is ours, per request, and the
         // provider answers with its own. A reply carrying our salt is either a
         // reflection or a provider echoing us, and neither is evidence.
-        if (hash_equals($body, $raw) || str_contains($raw, $salt)) {
-            throw GatewayCallFailed::unanswered(
-                "whether the {$path} answer was its own — it carried our own request back"
-            );
-        }
-
-        // The signature FIRST, before anything in the body is believed — and
-        // over the raw bytes, not over a re-encoding of the decoded value.
+        // The signature FIRST, before anything about the body is said — and
+        // over the raw bytes, not over a re-encoding of the decoded value. The
+        // reflection check below runs after it so a genuinely unsigned reply
+        // is reported as unsigned, rather than as "our own request back".
         if (! $this->responseIsSigned($raw, $response->header('Signature'))) {
             throw GatewayCallFailed::unanswered(
                 "whether the {$path} answer was its own — the response signature did not match"
+            );
+        }
+
+        if (hash_equals($body, $raw) || hash_equals($this->sign($body), (string) $response->header('Signature'))) {
+            // EXACT, not a substring hunt. The first form catches the whole
+            // request played back; the second catches it played back with the
+            // signature that came with it, which is the precise shape of the
+            // attack — our own (body, signature) pair returned as an answer.
+            //
+            // Searching the raw reply for our salt was the tempting third
+            // check and is the wrong one: providers echo the request's fields
+            // routinely, and one that echoes the salt would make EVERY call
+            // fail. A guard that takes the endpoint down when the provider
+            // behaves normally is worse than the attack it prevents.
+            throw GatewayCallFailed::unanswered(
+                "whether the {$path} answer was its own — it carried our own request back"
             );
         }
 

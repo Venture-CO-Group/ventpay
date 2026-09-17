@@ -107,6 +107,18 @@ final class SimplePayAmounts
 
         $fraction = str_pad($fraction, $currency->exponent, '0');
 
+        // BEFORE the multiplication, because that is where the float appears.
+        // `(int) $whole * 10 ** $exponent` silently becomes a double on
+        // overflow, and a double holding a minor unit is the first prohibition
+        // — measured: `fromProvider('99999999999999999999.99', EUR)` reached
+        // `Money::of()` as a float and raised a TypeError, which is the one
+        // exception shape `amountFrom()` promises never escapes.
+        if (strlen($whole) > 18 || bccomp($whole.$fraction, (string) PHP_INT_MAX) > 0) {
+            throw new InvalidArgumentException(
+                "SimplePay sent an amount larger than any money this system counts: '{$text}'."
+            );
+        }
+
         $minor = (int) $whole * (10 ** $currency->exponent) + (int) ($fraction === '' ? '0' : $fraction);
 
         return Money::of($negative ? -$minor : $minor, $currency);

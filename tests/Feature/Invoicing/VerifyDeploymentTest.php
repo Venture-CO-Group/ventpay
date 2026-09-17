@@ -302,3 +302,24 @@ it('a digest-migráció TULAJDONOSKÉNT a nem üres usage_records-ra megáll', f
         $cleanUp();
     }
 });
+
+it('megszólal, ha a gateway végpontja NEM MONDJA MEG, melyik világban van', function () {
+    // A második gateway az élességet a végpont HOSZTJÁBÓL vezeti le, tehát egy
+    // be nem állított vagy ismeretlen endpoint nem részletkérdés: az dönti el,
+    // hogy a beállított kulcs valódi pénzt mozgat-e. Az alapértelmezés a
+    // sandbox — a biztonságos irány, és ezért az, amit elfelejtenek átállítani.
+    config()->set('ventpay.payments.driver', 'simplepay');
+    config()->set('ventpay.payments.simplepay.endpoint', 'https://valami.mas.example/payment/v2');
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('neither the live nor the sandbox')
+        ->assertFailed();
+});
+
+it('az ALAPÉRTELMEZETT gateway-végpont a SANDBOX', function () {
+    // Mérve: az alapértelmezést élesre állítva semmi nem szólt. Egy be nem
+    // állított konfiguráció nem mutathat az éles világra.
+    $default = parse_url((string) config('ventpay.payments.simplepay.endpoint'), PHP_URL_HOST);
+
+    expect($default)->toBe('sandbox.simplepay.hu');
+});
