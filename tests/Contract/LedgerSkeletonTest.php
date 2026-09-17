@@ -37,22 +37,65 @@ it('a leképzés EGY helyen él — modulokba szórva nem', function () {
     expect($offenders)->toBe([]);
 });
 
+/**
+ * Ami hozzáérhet a journal táblákhoz, és hogy írhat-e.
+ *
+ * @var array<string, bool>
+ */
+const JOURNAL_ACCESS = [
+    // Az egyetlen író: a kiegyenlítettség ellenőrzése, az auditsor és az
+    // egy-devizás szabály mind itt van.
+    'Ledger/Infrastructure/LedgerPoster.php' => true,
+    // Olvasó. A riport-oldal lapoz a tételeken, és semmit nem ír — amit ez a
+    // teszt ki is kényszerít, nem elhisz.
+    'Ledger/Infrastructure/Query/DatabaseJournal.php' => false,
+];
+
 it('a ledgerbe egyetlen belépési pont vezet', function () {
     // Aki közvetlenül a journal táblákba ír, kikerüli a kiegyenlítettség
     // ellenőrzését, az auditsort és az egy-devizás szabályt.
+    //
+    // Az olvasás nem ugyanaz, és nem is engedélylistával van elintézve: egy
+    // puszta kivétel azt jelentené, hogy a fájlba HOLNAP beírt `insert()`-et
+    // már semmi nem fogja meg. Ezért az olvasónak meg is van tiltva az írás.
     $offenders = [];
     $finder = (new Finder)->files()->in(base_path('app/Modules'))->name('*.php');
 
     foreach ($finder as $file) {
-        if (str_contains($file->getPathname(), 'Ledger/Infrastructure/LedgerPoster.php')) {
-            continue;
-        }
-
+        $relative = str_replace('\\', '/', $file->getRelativePathname());
         $contents = $file->getContents();
+
+        $touches = false;
 
         foreach (["table('journal_entries')", "table('journal_lines')"] as $needle) {
             if (str_contains($contents, $needle)) {
-                $offenders[] = $file->getRelativePathname().' → '.$needle;
+                $touches = true;
+            }
+        }
+
+        if (! $touches) {
+            continue;
+        }
+
+        if (! array_key_exists($relative, JOURNAL_ACCESS)) {
+            $offenders[] = $relative.' → a journal tábláihoz nyúl, és nincs rá engedélye';
+
+            continue;
+        }
+
+        if (JOURNAL_ACCESS[$relative]) {
+            continue;
+        }
+
+        $writes = [
+            '->insert(', '->insertGetId(', '->insertUsing(', '->insertOrIgnore(',
+            '->update(', '->updateOrInsert(', '->upsert(', '->delete(', '->truncate(',
+            '->increment(', '->decrement(', '->statement(', '->unprepared(',
+        ];
+
+        foreach ($writes as $write) {
+            if (str_contains($contents, $write)) {
+                $offenders[] = $relative.' → olvasónak van jelölve, mégis ír: '.$write;
             }
         }
     }

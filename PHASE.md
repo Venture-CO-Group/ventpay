@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1 — Reporting API (következő)
+**Aktuális packet:** M5.2 — ventOS reporting API (`feat/m5-reporting`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,85 @@
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | 🟡 folyamatban | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M5.2 packet állapota — Reporting API (2026-09-17)
+
+Ág: `feat/m5-reporting`. Spec 18.1, 20.1.
+
+- [x] **három csak olvasható végpont** `reporting.read` scope mögött: futási
+      ütem, előfizetői bázis, főkönyvi tételek. Csak `GET` van bejegyezve, tehát
+      írásra a router 405-öt ad — nem 404-et, ami azt üzenné a hívónak, hogy
+      elgépelt
+- [x] **minden válasz megmondja, hogy ELŐZETES-e.** Amíg a `LEDGER_AUTHORITATIVE`
+      hamis, a számok az üzemi táblákból jönnek, nem a könyvekből. Egy mező
+      olcsóbb, mint utólag elmagyarázni annak, aki döntést hozott egyre
+- [x] **az MRR normalizálása VÉGIG PONTOS, egyetlen kerekítéssel a végén.**
+      Előfizetésenként kerekítve ezer éves csomag ezer forintot veszít havonta,
+      és a hiba nem zaj, hanem egy irányba dőlő torzítás, ami a vevőszámmal nő.
+      A tételek pontos törtként gyűlnek — egész számláló egész nevező felett,
+      nevező szerint kosarazva, a kosarak a legkisebb közös többszörösükön
+      összevonva. Float sehol
+- [x] **az ARR a PONTOS összegből jön, nem a kerekített haviból.** 100 000 évente
+      100 000 évente; a kerekített 8333 tizenkétszerese 99 996 lenne
+- [x] **property-based teszt**, a `.claude/rules/money.md` szerint. Nem második
+      implementációval — az ugyanazt a hibát követné el —, hanem magának a
+      „fél felfelé" kerekítésnek a definíciójával, pontos egész aritmetikával:
+      |N − r·D| · 2 ≤ D, és döntetlennél a nullától elfelé. Ez egyszerre zárja
+      ki a köztes kerekítést és a rossz irányt
+- [x] **ami nem bevétel, az meg van SZÁMOLVA, nem elhallgatva.** A próbaidő és a
+      használatalapú ár darabszámmal szerepel: egy ütem, ami csendben kihagy
+      előfizetéseket, nem egyeztethető a vevőlistával. A használatalapú ár havi
+      összege a hónap végéig nem ismert — nullaként beszámítva az ütem alábecsül,
+      kitalált számmal még rosszabb
+- [x] **a devizás ütem megmondja, MILYEN ÁRFOLYAMON lett forint** (jegyzés-azonosítók,
+      a legrégebbi jegyzés napja, elavultság). Enélkül egy szám, ami azért mozdult,
+      mert az árfolyam mozdult, nem különböztethető meg a növekedéstől. Amit nem
+      lehetett átváltani, az meg van NEVEZVE — kihagyva a forintos összeg
+      csendben kisebb lenne a valóságnál
+- [x] **kurzoros lapozás, soha nem offset.** Egy offsetes lap elmozdul az olvasó
+      alatt: közben új tétel születik, és az olvasó tételeket hagy ki — egy
+      főkönyvi exportban ez hiányzó pénz. A kurzor a monoton `sequence`, nem az
+      időbélyeg: az `occurred_at` precizitása nulla, tehát két azonos
+      másodpercben könyvelt tétel megkülönböztethetetlen
+- [x] **a modulhatárok Query-objektumokon keresztül.** A Reporting egyetlen
+      másik modul tábláját sem olvassa: az előfizetések mondják meg, mely
+      terhelés hordoz pénzt, a katalógus, hogy mennyibe kerül, az Fx, hogy az
+      mennyi forint, a ledger pedig, hogy bármi hivatalos-e. Négy határ, és az
+      alternatíva — négy join egy lekérdezésben — gyorsabb lenne, és ez a fájl
+      lenne a hely, ahol a „mi számít bevételnek" másodszor is eldől
+- [x] **a riport-olvasás SEMMIT nem ír**, és ezt nem a modulhatár-teszt méri,
+      hanem magának a kérésnek a lekérdezései
+
+### Amit a packet KÖZBEN talált
+
+- **a séma-paritás csak a `/v1/subscriptions/` útra vonatkozott.** Hat
+  katalógus-végpont dokumentálatlan volt — és mivel a `@venture/sdk` ebből a
+  fájlból generálódik, azok a végpontok egyszerűen **nem léteztek volna a
+  kliensben**, hangtalanul. A séma most teljes, a paritás mindkét irányban
+  őrzött (bejegyzett-de-nem-dokumentált ÉS dokumentált-de-nem-létező)
+- **két művelet nem nevezte meg a scope-ját** a sémában (`/subscriptions/{id}/preview`
+  és `/change`), pedig a router mindkettőre követel. Az új teszt azonnal
+  kifogta. A `security` blokk hiánya nem „nyilvános végpont", hanem elfelejtett sor
+- **a ledger „egyetlen belépési pont" őre minden érintésre illeszkedett, nem csak
+  az írásra.** A riport olvasó lekérdezése elbukott rajta. Nem engedélylistával
+  oldottam meg — egy puszta kivétel azt jelentené, hogy a fájlba HOLNAP beírt
+  `insert()`-et már semmi nem fogja meg —, hanem az őr most megkülönbözteti az
+  olvasót az írótól, és az olvasónak meg is tiltja az írást
+
+### Amit ez a packet NEM csinál
+
+- **nincs admin SPA (M5.1).** A tizenegy képernyő `@venture/design` és
+  `@venture/ui` csomagokon áll, amik nincsenek meg, és a szabály tiltja a
+  lokális pótlásukat. HUMAN-QUEUE #56
+- **nincs SDK-generálás.** A `@venture/sdk` nem ebben a repóban él; ami innen
+  megtehető — a teljes séma és a kétirányú paritás-őr —, az kész. #56
+- nem számol churn-ARÁNYT, csak a két részét. Egy arány elrejti, melyik szám
+  mozdult: a nevező esésétől megduplázódó churn más üzleti esemény, mint a
+  távozóktól megduplázódó
+- nem ad exportot (CSV/XLSX) — a spec 20. említi, de a lapozott JSON-ból
+  előállítható, és a formátum az admin UI kérdése
+
+---
 
 ## M4 lezárva (2026-09-17)
 

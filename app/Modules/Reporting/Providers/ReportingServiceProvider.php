@@ -4,6 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Reporting\Providers;
 
+use App\Modules\Reporting\Domain\Contracts\LedgerReport;
+use App\Modules\Reporting\Domain\Contracts\RevenueReport;
+use App\Modules\Reporting\Domain\Contracts\SubscriptionsReport;
+use App\Modules\Reporting\Infrastructure\CompositeLedgerReport;
+use App\Modules\Reporting\Infrastructure\CompositeRevenueReport;
+use App\Modules\Reporting\Infrastructure\CompositeSubscriptionsReport;
 use App\Providers\ModuleServiceProvider;
 
 /**
@@ -16,6 +22,10 @@ final class ReportingServiceProvider extends ModuleServiceProvider
      */
     public function contractBindings(): array
     {
-        return [];
+        return [
+            RevenueReport::class => CompositeRevenueReport::class,
+            SubscriptionsReport::class => CompositeSubscriptionsReport::class,
+            LedgerReport::class => CompositeLedgerReport::class,
+        ];
     }
 }

@@ -621,6 +621,12 @@ return [
         // have looked like an outage on launch day.
         'unauthenticated_rate_limit_per_minute' => (int) env('VENTPAY_API_ANON_RATE_LIMIT', 600),
 
+        // Reporting reads whole tables to answer one question, and it shares
+        // a database with the payment path — which specifikáció 22 says it
+        // must not compete with. A dashboard refreshing every few seconds
+        // fits comfortably; three hundred full scans a minute do not.
+        'reporting_rate_limit_per_minute' => (int) env('VENTPAY_REPORTING_RATE_LIMIT', 30),
+
         // The inbound webhook ceiling. Higher still, because the caller is a
         // payment provider replaying a backlog after an outage, and throttling
         // that is how a webhook endpoint gets disabled and a day of

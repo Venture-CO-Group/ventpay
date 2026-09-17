@@ -429,13 +429,80 @@ final class DatabaseCatalogue implements Catalogue
         };
     }
 
-    private function toPriceRef(object $row): PriceRef
+    public function pricesByIds(array $priceIds): array
+    {
+        if ($priceIds === []) {
+            return [];
+        }
+
+        $rows = $this->table('prices')->whereIn('id', array_values(array_unique($priceIds)))->get();
+
+        // The tiers of every tiered price in ONE query. Per price it is a
+        // query each, and the caller that motivated this method holds every
+        // subscription item a tenant has: five thousand tiered prices meant
+        // five thousand extra round trips in a single request, on the same
+        // database the payment path uses.
+        $tiers = $this->tiersFor(
+            $rows->filter(fn (object $row): bool => PricingModel::from((string) $row->model)->isTiered())
+                ->pluck('id')
+                ->map(fn (mixed $id): string => (string) $id)
+                ->all()
+        );
+
+        $refs = [];
+
+        foreach ($rows as $row) {
+            $refs[(string) $row->id] = $this->toPriceRef($row, $tiers[(string) $row->id] ?? []);
+        }
+
+        return $refs;
+    }
+
+    /**
+     * Tiers for several prices at once, keyed by price.
+     *
+     * @param  list<string>  $priceIds
+     * @return array<string, list<Tier>>
+     */
+    private function tiersFor(array $priceIds): array
+    {
+        if ($priceIds === []) {
+            return [];
+        }
+
+        $tiers = [];
+
+        $rows = $this->table('price_tiers')
+            ->whereIn('price_id', $priceIds)
+            ->orderBy('price_id')
+            ->orderBy('tier_order')
+            ->get();
+
+        foreach ($rows as $row) {
+            $tiers[(string) $row->price_id][] = new Tier(
+                upTo: $row->up_to === null ? null : (int) $row->up_to,
+                unitAmountMinor: (int) $row->unit_amount_minor,
+                flatAmountMinor: (int) $row->flat_amount_minor,
+            );
+        }
+
+        return $tiers;
+    }
+
+    /**
+     * @param  list<Tier>|null  $tiers  already loaded, when the caller batched them
+     */
+    private function toPriceRef(object $row, ?array $tiers = null): PriceRef
     {
         $currency = $this->currencies->get((string) $row->currency);
         $model = PricingModel::from((string) $row->model);
 
         $definition = match (true) {
-            $model->isTiered() => PriceDefinition::tiered($model, $currency, $this->tiersOf((string) $row->id)),
+            $model->isTiered() => PriceDefinition::tiered(
+                $model,
+                $currency,
+                $tiers ?? $this->tiersOf((string) $row->id),
+            ),
             $model === PricingModel::Package => PriceDefinition::package(
                 Money::of((int) $row->amount_minor, $currency),
                 (int) $row->package_size

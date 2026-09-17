@@ -45,23 +45,66 @@ it('minden válasz-hivatkozás létező sémára mutat', function () {
     expect($schemas)->toContain('ProrationResult');
 });
 
+/**
+ * A bejegyzett `/v1` útvonalak, a séma alakjában.
+ *
+ * @return list<string>
+ */
+function registered_v1_paths(): array
+{
+    return collect(Route::getRoutes()->getRoutes())
+        ->map(fn ($route): string => '/'.$route->uri())
+        ->filter(fn (string $uri): bool => str_starts_with($uri, '/v1/'))
+        ->map(fn (string $uri): string => str_replace('/v1', '', $uri))
+        ->unique()
+        ->sort()
+        ->values()
+        ->all();
+}
+
 it('a dokumentált útvonalak megegyeznek a bejegyzett route-okkal', function () {
     // A path paraméter neve `{id}` volt, a route-é `{subscription}`. A
     // generált SDK-nak mindegy, a kézi olvasónak nem — és a kettő
     // szétcsúszása az első jele annak, hogy a séma már nem a valóságot írja.
+    //
+    // MINDEN `/v1` útra, nem csak az előfizetésekre. A szűkebb alak hat
+    // katalógus-végpontot engedett dokumentálatlanul, és mivel a `@venture/sdk`
+    // EBBŐL a fájlból generálódik, azok a végpontok egyszerűen nem
+    // léteztek volna a kliensben — hangtalanul.
     $documented = array_keys(openapi()['paths']);
+    $undocumented = array_values(array_diff(registered_v1_paths(), $documented));
 
-    $registered = collect(Route::getRoutes()->getRoutes())
-        ->map(fn ($route): string => '/'.$route->uri())
-        ->filter(fn (string $uri): bool => str_starts_with($uri, '/v1/subscriptions/'))
-        ->map(fn (string $uri): string => str_replace('/v1', '', $uri))
-        ->unique()
-        ->values()
-        ->all();
+    expect($undocumented)->toBe([], 'Bejegyzett, de nem dokumentált: '.implode(', ', $undocumented));
+});
 
-    foreach ($registered as $uri) {
-        expect($documented)->toContain($uri);
+it('nincs dokumentált útvonal bejegyzett route nélkül', function () {
+    // A másik irány: egy séma, ami olyan végpontot ígér, ami nincs, kliensbe
+    // generálódik, és a fogyasztó app 404-et kap arra, amit a szerződés
+    // garantált.
+    $phantom = array_values(array_diff(array_keys(openapi()['paths']), registered_v1_paths()));
+
+    expect($phantom)->toBe([], 'Dokumentált, de nem létező: '.implode(', ', $phantom));
+});
+
+it('minden dokumentált művelet megnevezi a scope-ját', function () {
+    // A `security` blokk nem díszítés: ebből tudja a hívó, milyen tokent
+    // kell kérnie. Hiánya nem „nyilvános végpont", hanem elfelejtett sor —
+    // a router mindegyikre követel scope-ot.
+    $missing = [];
+
+    foreach (openapi()['paths'] as $path => $operations) {
+        foreach ($operations as $method => $operation) {
+            if (! is_array($operation) || ! array_key_exists('operationId', $operation)) {
+                continue;
+            }
+
+            if (($operation['security'] ?? []) === []) {
+                $missing[] = strtoupper($method).' '.$path;
+            }
+        }
     }
+
+    expect($missing)->toBe([]);
 });
 
 it('a /change válasza nem a preview sémáját ígéri', function () {

@@ -271,6 +271,13 @@ final class LedgerPoster implements Ledger
                 'created_by' => $createdBy,
                 'approved_by' => $approvedBy,
                 'trace_id' => $this->trace->id(),
+                // The writing transaction, so a paged export can tell a row
+                // that is settled from one whose transaction may still be in
+                // flight. `sequence` is taken at INSERT and visibility follows
+                // COMMIT; those orders differ, and a reader paging by sequence
+                // alone can step past an entry that has not appeared yet and
+                // never come back for it.
+                'xact_id' => $this->database->connection()->raw('pg_current_xact_id()::text::bigint'),
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
