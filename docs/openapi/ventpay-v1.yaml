@@ -784,6 +784,14 @@ paths:
         egy irányba dőlő torzítás, ami a vevőszámmal nő.
 
 
+        **A szám egy MOZGÓ bázisról készül.** A terhelések folyamként
+        olvasódnak, nem egyetlen pillanatképből: egy hosszú olvasás alatti
+        plan-váltás ugyanazt az előfizetést kétszer is beszámíthatja — a régi
+        és az új árral —, vagy egyszer sem. Egy nyitva tartott pillanatkép ezt
+        megoldaná, és cserébe egy hosszú tranzakciót tartana azon az
+        adatbázison, amin a fizetés fut. A `provisional` jelzés ezt is fedi.
+
+
         **Az árfolyam.** Az `fx` blokk megmondja, mely jegyzések csinálták a
         forintot, melyik napiak, és hogy elavultak-e. Enélkül egy szám, ami
         azért mozdult, mert az árfolyam mozdult, nem különböztethető meg a
@@ -972,7 +980,9 @@ paths:
                       le" — egy beragadt tranzakció mellett az export némán
                       hiányos lenne. Ilyenkor a lekérést később meg kell
                       ismételni; a visszatartott tételek a helyükön jelennek
-                      meg.
+                      meg. Az ABLAKRA felel, nem a lapra: egy ötven lapos
+                      export mind az ötven válaszában igaz marad, amíg
+                      egyetlen tétel is vissza van tartva.
                   provisional: { $ref: '#/components/schemas/Provisional' }
         '400':
           description: A kurzor nem innen jött (`invalid-request`).

@@ -27,6 +27,17 @@ interface SubscriptionReportQuery
      * exception a caller can handle: it kills the worker, on the machine and
      * the database the payment path uses. A generator holds one chunk.
      *
+     * The stream is NOT a snapshot, and that is a decision. Each chunk is its
+     * own statement and so its own view of the table: a plan change during a
+     * long read deletes one item row and writes another with a fresh id, and
+     * depending on where those ids fall relative to the cursor the same
+     * subscription can be counted twice — old price and new — or not at all.
+     * Holding a repeatable-read snapshot open would fix it and would keep a
+     * long transaction open on the database the payment path shares, blocking
+     * vacuum for the length of an export. The figures here are explicitly
+     * provisional and are refreshed continuously; a stalled payment path is
+     * not recoverable by refreshing.
+     *
      * @return iterable<RecurringCharge>
      */
     public function recurringCharges(): iterable;

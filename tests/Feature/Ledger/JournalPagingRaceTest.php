@@ -237,6 +237,14 @@ it('IDEGEN klaszterből visszaállított tétel nem tűnik el', function () {
         'xact_id' => 9_000_000_000_000,
     ]);
 
+    // Enélkül a teszt ÜRESEN igaz: nincs repülésben lévő író, tehát a sor a
+    // „kisebb, mint a horizont" ágon is átmenne, és akkor is zöld lenne, ha az
+    // update némán elmarad — vagy ha valaki UPDATE-tiltó triggert tesz a
+    // táblára. Ez a két állítás köti a mérést ahhoz az ághoz, amiért íródott.
+    expect((int) $this->owner->table('journal_entries')->where('id', $id)->value('xact_id'))
+        ->toBe(9_000_000_000_000);
+    expect($this->journal->settledBelow())->toBeLessThan(9_000_000_000_000);
+
     $export = app(LedgerReport::class)->page(null, 10);
 
     expect($export->page->entries)->toHaveCount(1)

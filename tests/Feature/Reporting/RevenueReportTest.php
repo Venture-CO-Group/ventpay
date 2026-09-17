@@ -327,11 +327,7 @@ it('EZER terhelésen is végigmegy, pufferenként', function () {
     // tételt — ötszázas pufferből ezer terhelés kettőnél többet érint.
     $version = reporting_plan('pro', Money::of(100, $this->huf));
 
-    $id = reporting_subscribe($version, SubscriptionState::Active);
-    $item = DB::table('subscription_items')->where('subscription_id', $id)->first();
-    $priceId = (string) $item->price_id;
-
-    $rows = [];
+    reporting_subscribe($version, SubscriptionState::Active);
 
     foreach (range(1, 1_099) as $i) {
         $extra = $this->subscriptions->create(

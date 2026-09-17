@@ -8,6 +8,7 @@ use App\Modules\Ledger\Domain\Contracts\Journal;
 use App\Modules\Ledger\Domain\Query\JournalEntryRow;
 use App\Modules\Ledger\Domain\Query\JournalLineRow;
 use App\Modules\Ledger\Domain\Query\JournalPage;
+use App\Modules\Platform\Domain\Money\Rounding;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
@@ -20,8 +21,10 @@ use InvalidArgumentException;
  * timestamp cannot answer "what comes next" — `timestampsTz()` has precision
  * zero, so two entries posted in the same second are indistinguishable by it,
  * and a page boundary that lands between them either repeats one or drops one.
- * The sequence is monotonic and gapless per tenant, which is exactly what a
- * cursor needs.
+ * The sequence is monotonic, which is all a cursor needs. It is NOT gapless
+ * and not per tenant: one global counter serves every tenant, and a rolled
+ * back transaction leaves a hole. Nothing here relies on either, and the
+ * number is not published — the gaps would count what other tenants booked.
  */
 final readonly class DatabaseJournal implements Journal
 {
@@ -35,7 +38,10 @@ final readonly class DatabaseJournal implements Journal
         $row = $this->database->connection()
             ->selectOne('select pg_snapshot_xmin(pg_current_snapshot())::text::bigint as xmin');
 
-        return (int) $row->xmin;
+        // The same range check as everywhere else. Unreachable in practice —
+        // it needs about two billion wraparounds — but a saturating `(int)`
+        // is exactly the shape that hid a wrong number once already.
+        return Rounding::toIntExact((string) $row->xmin);
     }
 
     public function page(
@@ -188,16 +194,28 @@ final readonly class DatabaseJournal implements Journal
     {
         $query->whereNull($table.'.xact_id')
             ->orWhere($table.'.xact_id', '<', $settledBelow)
-            // Above this snapshot's xmax and yet VISIBLE: impossible for a row
-            // written here, because a transaction that starts after a snapshot
-            // cannot have its rows inside it. So the row came from another
-            // cluster — a restore from a dump, a logical migration — where the
-            // counter started again from zero and every restored row looks
-            // like the far future. Without this arm a restored ledger reports
-            // no entries and an empty trial balance, and `balances` answers
-            // true because nothing does equal nothing: the response would say
-            // the books are empty and in order.
+            // Above this snapshot's xmax and yet VISIBLE. For a row written
+            // by somebody ELSE that is impossible: a visible row's writer has
+            // finished, so its id is below `latestCompletedXid`, and xmax is
+            // one above that. So such a row came from another cluster — a
+            // restore from a dump, a logical migration — where the counter
+            // started again from zero and every restored row looks like the
+            // far future. Without this arm a restored ledger reports no
+            // entries and an empty trial balance, and `balances` answers true
+            // because nothing does equal nothing: the response would say the
+            // books are empty and in order.
+            //
+            // ONE local case reaches it too: this transaction's OWN rows. Its
+            // id is above xmax precisely because it has not finished. That
+            // changes nothing — the next arm admits them anyway — but anybody
+            // "tightening" this one to exclude own rows would silently break
+            // reading inside a transaction, which is how the entire test suite
+            // runs.
             ->orWhereRaw($table.'.xact_id >= pg_snapshot_xmax(pg_current_snapshot())::text::bigint')
+            // Own rows, again: redundant against the arm above, and kept as
+            // a net — the arm above rests on a Postgres invariant, this one
+            // states the intention directly.
+            //
             // `coalesce`, because `pg_current_xact_id_if_assigned()` is NULL
             // in a read-only transaction, and `x = NULL` is NULL rather than
             // false. Negated for the withheld check the NULL survives, the
