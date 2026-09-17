@@ -130,6 +130,16 @@
   számlázási futásból, egy provisioning lépésből — ez a normál eset, nem az
   egzotikus
 
+### Kontraktus-változás (2026-09-17)
+
+- **`POST /v1/tokens/consume` ismeretlen termékre 404 `token-wallet-not-found`,
+  nem 409 `insufficient-tokens`.** A végpont többé nem nyit tárcát. Korábban
+  sikeres kérés nem lett hibás — egy frissen nyitott tárca egyenlege és
+  overdraft-limitje is nulla, tehát a régi úton a fogyasztás MINDIG elbukott —,
+  de a HIBAKÓD változott: aki a `type` mezőre ágazott el, most az általános
+  404-es ágán kapja meg. Amíg integrált fogyasztó nincs, ez elfogadható; egy
+  élő fogyasztó előtt már törés lenne, és a `/v1` szabálya szerint nem mehetne
+
 ### Amit ez a packet NEM csinál
 
 - **nincs auto-feltöltés.** A spec opcionálisnak jelöli (16.3), és a MIT-ként

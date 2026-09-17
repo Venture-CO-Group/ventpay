@@ -296,11 +296,22 @@ it('a FEDEZETLEN fogyasztásokat sorban fedezi, ameddig a vásárlás ér', func
     $this->wallets->consume($this->wallet, 30, 'ventsign:b');
     $this->wallets->consume($this->wallet, 30, 'ventsign:c');
 
+    $a = DB::table('token_transactions')->where('consumption_key', 'ventsign:a')->value('id');
+    $b = DB::table('token_transactions')->where('consumption_key', 'ventsign:b')->value('id');
+
     $lot = $this->wallets->purchase($this->wallet, 40, 'pkg:small');
 
-    $allocated = DB::table('token_allocations')->where('lot_id', $lot->id)->sum('amount');
+    // Tételenként, nem összegben. A puszta összeg (40) a FORDÍTOTT sorrendre is
+    // teljesülne — `c => 30, b => 10` ugyanúgy negyven —, tehát az
+    // `unbackedConsumptions()` rendezését nem mérné semmi. A régebbi adósságot
+    // kell fedeznie a friss tokennek, mint mindenhol máshol ebben a modulban.
+    $allocated = DB::table('token_allocations')
+        ->where('lot_id', $lot->id)
+        ->pluck('amount', 'transaction_id')
+        ->map(fn ($amount): int => (int) $amount)
+        ->all();
 
-    expect((int) $allocated)->toBe(40);
+    expect($allocated)->toBe([(string) $a => 30, (string) $b => 10]);
     expect($this->wallets->balance($this->wallet))->toBe(-50);
 
     // Egy tételből soha nem allokálunk többet, mint amennyi rajta van.
@@ -355,6 +366,48 @@ it('az ALLOKÁCIÓK is egyensúlyban maradnak, nem csak az egyenleg', function (
     // reprodukálható, nem minden századik CI-futáson bukkan elő.
     mt_srand(20260917);
 
+    // Lépésenként, nem csak a végén. A végállapotban `unbacked` nulla — ott a
+    // (c) invariáns ÜRESEN igaz, a bal oldala eleve hamis. Pont azok a köztes
+    // állapotok maradnának ki, ahol az állítás megkülönböztetne: mérve tíz ilyen
+    // van a százhúszból.
+    $check = function () {
+        $lots = DB::table('token_transactions as t')
+            ->where('t.wallet_id', $this->wallet)
+            ->where('t.kind', 'purchase')
+            ->selectRaw('t.id, t.amount, coalesce((select sum(a.amount) from token_allocations a where a.lot_id = t.id), 0) as taken')
+            ->get();
+
+        foreach ($lots as $lot) {
+            // (a)
+            expect((int) $lot->taken)->toBeLessThanOrEqual((int) $lot->amount);
+            expect((int) $lot->taken)->toBeGreaterThanOrEqual(0);
+        }
+
+        $spends = DB::table('token_transactions as t')
+            ->where('t.wallet_id', $this->wallet)
+            ->whereIn('t.kind', ['consumption', 'expiry'])
+            ->selectRaw('t.id, t.amount, coalesce((select sum(a.amount) from token_allocations a where a.transaction_id = t.id), 0) as backed')
+            ->get();
+
+        $unbacked = 0;
+
+        foreach ($spends as $spend) {
+            // (b)
+            expect((int) $spend->backed)->toBeLessThanOrEqual(-(int) $spend->amount);
+            $unbacked += -(int) $spend->amount - (int) $spend->backed;
+        }
+
+        $open = $lots->sum(fn (object $lot): int => (int) $lot->amount - (int) $lot->taken);
+
+        // (c): fedezetlen fogyasztás csak akkor maradhat, ha egyetlen tételen
+        // sincs már szabad token. A kettő együtt azt jelentené, hogy egy
+        // vásárlás nem fizette ki az adósságot, amit fedeznie kellett volna —
+        // és a lejáratás olyan tokent írna le, amit a vevő már elköltött.
+        expect($unbacked > 0 && $open > 0)->toBeFalse();
+    };
+
+    $check();
+
     foreach (range(1, 120) as $i) {
         $roll = mt_rand(1, 10);
 
@@ -364,6 +417,8 @@ it('az ALLOKÁCIÓK is egyensúlyban maradnak, nem csak az egyenleg', function (
             } catch (InsufficientTokens) {
                 // Elutasítva, nyom nélkül — ez is ellenőrzött állapot.
             }
+
+            $check();
 
             continue;
         }
@@ -376,46 +431,15 @@ it('az ALLOKÁCIÓK is egyensúlyban maradnak, nem csak az egyenleg', function (
                 Carbon::now()->addDays(mt_rand(1, 30)),
             );
 
+            $check();
+
             continue;
         }
 
         Carbon::setTestNow(Carbon::now()->addDays(mt_rand(1, 12)));
         $this->wallets->expire(Carbon::now());
+        $check();
     }
-
-    $lots = DB::table('token_transactions as t')
-        ->where('t.wallet_id', $this->wallet)
-        ->where('t.kind', 'purchase')
-        ->selectRaw('t.id, t.amount, coalesce((select sum(a.amount) from token_allocations a where a.lot_id = t.id), 0) as taken')
-        ->get();
-
-    foreach ($lots as $lot) {
-        // (a)
-        expect((int) $lot->taken)->toBeLessThanOrEqual((int) $lot->amount);
-        expect((int) $lot->taken)->toBeGreaterThanOrEqual(0);
-    }
-
-    $spends = DB::table('token_transactions as t')
-        ->where('t.wallet_id', $this->wallet)
-        ->whereIn('t.kind', ['consumption', 'expiry'])
-        ->selectRaw('t.id, t.amount, coalesce((select sum(a.amount) from token_allocations a where a.transaction_id = t.id), 0) as backed')
-        ->get();
-
-    $unbacked = 0;
-
-    foreach ($spends as $spend) {
-        // (b)
-        expect((int) $spend->backed)->toBeLessThanOrEqual(-(int) $spend->amount);
-        $unbacked += -(int) $spend->amount - (int) $spend->backed;
-    }
-
-    $open = $lots->sum(fn (object $lot): int => (int) $lot->amount - (int) $lot->taken);
-
-    // (c): fedezetlen fogyasztás csak akkor maradhat, ha egyetlen tételen
-    // sincs már szabad token. A kettő együtt azt jelentené, hogy egy vásárlás
-    // nem fizette ki az adósságot, amit fedeznie kellett volna — és a lejáratás
-    // olyan tokent írna le, amit a vevő már elköltött.
-    expect($unbacked > 0 && $open > 0)->toBeFalse();
 
     // És az egyenleg is stimmel, ugyanabban a futásban.
     $derived = (int) DB::table('token_transactions')->where('wallet_id', $this->wallet)->sum('amount');

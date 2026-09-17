@@ -35,10 +35,13 @@ const AWAITING_PRODUCER = [
     'tokens.consumed' => 'HUMAN-QUEUE #52 — a token-lánc ÁFA-kezelése és a tokenenkénti érték',
     'tokens.expired' => 'HUMAN-QUEUE #52 — a token-lánc ÁFA-kezelése és a tokenenkénti érték',
 
-    // A helyesbítő bizonylat kiállítása megvan (M3.3), de a LEDGER felé nem ad
-    // eseményt: az M4.1 a leképzést írta meg, a kibocsátót nem. Amíg nincs, a
-    // helyesbítés a főkönyvben nem jelenik meg.
-    'billing_document.credited' => 'M5 — a helyesbítő bizonylat ledger-eseménye még nincs bekötve',
+    // A hatból ez a legsúlyosabb, és nem fázis-kérdés. A `finalized`, `.paid`,
+    // `.uncollectible` és `.voided` MIND kibocsátásra kerül — a `credited` az
+    // egyetlen, ami nem. A bevétel tehát bemegy, és soha nem jön ki: a 4100 és
+    // a 2100 minden kiállított helyesbítő összegével túl van. Nem adathiány,
+    // hanem be nem kötött kibocsátó — és a bekötés előtt a könyvelő szava kell,
+    // mert az ÁFA visszafordítása nem automatikus (Áfa tv. 77. § (7)).
+    'billing_document.credited' => 'HUMAN-QUEUE #55 — a helyesbítő ledger-ága, a #1 számlatükör-jóváhagyása után',
 
     // A PSP díja a Stripe balance transaction sorain érkezik, amit ma nem
     // olvasunk be. A díj nélkül a 1200-as bankszámla a BRUTTÓT mutatja, a
@@ -50,7 +53,10 @@ const AWAITING_PRODUCER = [
 /**
  * Az `app/` alatt kibocsátott esemény-nevek.
  *
- * Csak a szó szerinti neveket látja. A két dinamikus kibocsátó
+ * Csak a szó szerinti `new OutboxEvent('név')` alakot látja: nevesített
+ * argumentum vagy konstans esetén a kibocsátó láthatatlan marad. A hibairány
+ * viszont biztonságos — a leképzés árvának látszik, és a teszt HANGOSAN bukik,
+ * nem csendben átenged. A két dinamikus kibocsátó
  * (`DatabaseSubscriptions::eventNameFor()`, `DatabaseDunningProcesses`)
  * `subscription.*` és `dunning.*` neveket ad, amikre ma egyetlen leképzés sem
  * kulcsol — ha valaha fog, a nevét ide vagy a halasztási listára kell írni.

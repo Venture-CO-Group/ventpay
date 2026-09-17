@@ -56,6 +56,14 @@ afterEach(function () {
  * már a savepointon belül szólalna meg, a visszagörgetés a versenytárs sorát is
  * elvinné, és a teszt azt bizonyítaná, hogy nincs verseny.
  *
+ * Amit ezek a tesztek bizonyítanak: a SAVEPOINT-helyreállítást. A beavatkozás
+ * ugyanazon a kapcsolaton, ugyanabban a tranzakcióban ír, tehát a „győztes"
+ * sora nem azért látszik, mert commitolt, hanem mert a saját írásunk. Hogy egy
+ * MÁSIK munkamenet commitolt sora látszik-e a mi már megnyitott tranzakciónkból
+ * — vagyis az izolációs szint kérdése —, azt ez a fájl nem méri; azt külön
+ * processzekkel kell ellenőrizni, és a review meg is tette (READ COMMITTED
+ * alatt látszik).
+ *
  * A listenerről nem lehet leiratkozni, ezért a beavatkozás egy tesztenként
  * nullázott jelzőn is múlik. A jelző az `$interference` HÍVÁSA ELŐTT áll át,
  * különben a beavatkozás saját írása újra elsütné magát.

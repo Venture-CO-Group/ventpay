@@ -234,14 +234,25 @@ it('a LEJÁRAT is átlépés — a küszöb alá csúszva szól', function () {
 
     DB::table('token_wallets')->where('id', $this->wallet)->update(['low_balance_threshold' => 50]);
 
-    $this->wallets->purchase($this->wallet, 100, 'pkg:elso', Carbon::parse('2026-05-10T00:00:00Z'));
+    // NÉGY lejáró tétel, nem egy: a lejáratás tételenként külön tranzakcióban
+    // fut, tehát az „egyszer szól" állítást csak több tétel méri. Egy tétellel
+    // a teszt akkor is zöld lenne, ha a jelzés minden tételnél kimenne.
+    $this->wallets->purchase($this->wallet, 40, 'pkg:elso', Carbon::parse('2026-05-10T00:00:00Z'));
+    $this->wallets->purchase($this->wallet, 40, 'pkg:masodik', Carbon::parse('2026-05-10T00:00:00Z'));
+    $this->wallets->purchase($this->wallet, 40, 'pkg:harmadik', Carbon::parse('2026-05-10T00:00:00Z'));
+    $this->wallets->purchase($this->wallet, 40, 'pkg:negyedik', Carbon::parse('2026-05-10T00:00:00Z'));
     $this->wallets->purchase($this->wallet, 10, 'pkg:orok');
 
     Carbon::setTestNow(Carbon::parse('2026-05-11T10:00:00+02:00'));
     $this->artisan('ventpay:expire-tokens')->assertSuccessful();
 
+    $announced = DB::table('outbox_events')->where('name', 'token.balance_low')->get();
+
     expect($this->wallets->balance($this->wallet))->toBe(10)
-        ->and(DB::table('outbox_events')->where('name', 'token.balance_low')->count())->toBe(1);
+        ->and($announced)->toHaveCount(1)
+        // Az ELSŐ átlépésnél, nem a végállapotnál: a vevő akkor tudja meg,
+        // amikor a küszöb alá esik, nem akkor, amikor már mindene elfogyott.
+        ->and(json_decode((string) $announced->first()->payload, true)['balance'])->toBe(50);
 });
 
 it('a lejárat AUDITBA kerül — ez az egyetlen írás, ami ellenszolgáltatás nélkül vesz el', function () {

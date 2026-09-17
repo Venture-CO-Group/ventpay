@@ -478,21 +478,27 @@ final readonly class DatabaseTokenWallets implements TokenWallets
             throw new InvalidArgumentException('An overdraft limit is a depth, not a direction.');
         }
 
-        $wallet = $this->find($walletId);
+        // Zár alatt, egy tranzakcióban az írással. Az előző érték zár nélküli
+        // olvasása két egyidejű hívásnál elavult `before`-t adna, és a nyom
+        // olyan átmenetet rögzítene, ami soha nem történt meg — egy audit sor,
+        // ami hazudik, rosszabb annál, mintha nem is lenne.
+        $this->database->connection()->transaction(function () use ($walletId, $limit): void {
+            $wallet = $this->lock($walletId);
 
-        $this->wallets()->where('id', $walletId)->update([
-            'overdraft_limit' => $limit,
-            'updated_at' => Date::now(),
-        ]);
+            $this->wallets()->where('id', $walletId)->update([
+                'overdraft_limit' => $limit,
+                'updated_at' => Date::now(),
+            ]);
 
-        $this->audit->recordChange(
-            action: 'token_wallet.overdraft_changed',
-            resourceType: 'token_wallet',
-            resourceId: $walletId,
-            actor: $this->actors->actor(),
-            before: ['overdraft_limit' => $wallet->overdraftLimit],
-            after: ['overdraft_limit' => $limit],
-        );
+            $this->audit->recordChange(
+                action: 'token_wallet.overdraft_changed',
+                resourceType: 'token_wallet',
+                resourceId: $walletId,
+                actor: $this->actors->actor(),
+                before: ['overdraft_limit' => (int) $wallet->overdraft_limit],
+                after: ['overdraft_limit' => $limit],
+            );
+        });
     }
 
     /**
