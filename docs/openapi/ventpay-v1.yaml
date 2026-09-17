@@ -275,6 +275,8 @@ paths:
         arányosítási hatása; a második váltástól kezdve nem azonos azzal, amit
         „most levonunk" néven szokás kiírni.
       operationId: previewSubscriptionChange
+      security:
+        - serviceToken: [subscriptions.read]
       parameters:
         - $ref: '#/components/parameters/SubscriptionId'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -348,6 +350,8 @@ paths:
         venne észre. Az arányosítás a `data.proration` alatt van, az előfizetés
         új állapota mellett.
       operationId: changeSubscriptionPlan
+      security:
+        - serviceToken: [subscriptions.write]
       parameters:
         - $ref: '#/components/parameters/SubscriptionId'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -424,6 +428,526 @@ paths:
             új plan ára nem periodikus díj (`not-proratable-by-day`). A válasz
             garantáltan azt jelenti, hogy a váltás NEM történt meg: minden
             elutasítás az írás előtt keletkezik.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /catalog/plans:
+    get:
+      summary: Csomagok listája
+      description: >
+        Kurzoros lapozás, kulcs szerint. Soha nem offset: egy közben létrehozott
+        csomag különben elcsúsztatná a lapot az olvasó alatt.
+      operationId: listPlans
+      security:
+        - serviceToken: [catalog.read]
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, default: 50 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, product_id, key, name, active]
+                      properties:
+                        id: { type: string, format: uuid }
+                        product_id: { type: string, format: uuid }
+                        key: { type: string }
+                        name: { type: string }
+                        active: { type: boolean }
+                  meta:
+                    type: object
+                    required: [next_cursor, limit]
+                    properties:
+                      next_cursor: { type: string, nullable: true }
+                      limit: { type: integer }
+    post:
+      summary: Csomag létrehozása
+      operationId: createPlan
+      security:
+        - serviceToken: [catalog.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [product_key, plan_key, name]
+              properties:
+                product_key: { type: string, maxLength: 64, pattern: '^[a-z0-9_-]+$' }
+                plan_key: { type: string, maxLength: 64, pattern: '^[a-z0-9_-]+$' }
+                name: { type: string, maxLength: 200 }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [id, product_id, key, name]
+                    properties:
+                      id: { type: string, format: uuid }
+                      product_id: { type: string, format: uuid }
+                      key: { type: string }
+                      name: { type: string }
+
+  /catalog/plans/{plan}/versions:
+    post:
+      summary: Új csomagverzió (piszkozat)
+      description: >
+        Piszkozatként születik. Egy publikálatlan verzió nincs eladásra: árazni
+        rá hibát ad, hogy egy félkész verzió ne juthasson bizonylatra.
+      operationId: draftPlanVersion
+      security:
+        - serviceToken: [catalog.write]
+      parameters:
+        - name: plan
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanVersion' }
+        '404':
+          description: Nincs ilyen csomag EBBEN a bérlőben. Nem 403 — az megerősítené, hogy létezik.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /catalog/plan-versions/{version}:
+    get:
+      summary: Csomagverzió áraival és képességeivel
+      operationId: showPlanVersion
+      security:
+        - serviceToken: [catalog.read]
+      parameters:
+        - $ref: '#/components/parameters/PlanVersionId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    allOf:
+                      - $ref: '#/components/schemas/PlanVersionBody'
+                      - type: object
+                        required: [prices, features]
+                        properties:
+                          prices:
+                            type: array
+                            items: { $ref: '#/components/schemas/Price' }
+                          features:
+                            type: object
+                            description: Képességkulcs → limit. A `null` KORLÁTLAN, nem nulla.
+                            additionalProperties: { type: integer, nullable: true }
+        '404':
+          description: Nincs ilyen verzió ebben a bérlőben.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /catalog/plan-versions/{version}/prices:
+    post:
+      summary: Ár hozzáadása a verzióhoz
+      description: >
+        Az `amount_minor` EGÉSZ, a legkisebb pénzegységben. A HUF kitevője 0 —
+        aki forintot fillérben küld, százszoros árat ad meg.
+      operationId: addPrice
+      security:
+        - serviceToken: [catalog.write]
+      parameters:
+        - $ref: '#/components/parameters/PlanVersionId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currency, interval, model]
+              properties:
+                currency: { type: string, minLength: 3, maxLength: 3 }
+                interval: { type: string, enum: [day, week, month, year] }
+                interval_count: { type: integer, minimum: 1, maximum: 365, default: 1 }
+                model: { type: string, enum: [flat, per_unit, tiered_graduated, tiered_volume, package, metered] }
+                amount_minor:
+                  type: integer
+                  format: int64
+                  description: Kötelező `flat`, `per_unit`, `package` és `metered` modellnél. Sávosnál az összegek a sávokon vannak.
+                package_size: { type: integer, minimum: 1 }
+                meter_key: { type: string, maxLength: 64 }
+                tiers:
+                  type: array
+                  items:
+                    type: object
+                    required: [up_to, unit_amount_minor]
+                    properties:
+                      up_to:
+                        type: integer
+                        nullable: true
+                        minimum: 1
+                        description: A null a végtelen felső sáv. Pontosan egy ilyen van, és az az utolsó.
+                      unit_amount_minor: { type: integer, format: int64 }
+                      flat_amount_minor: { type: integer, format: int64 }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/Price' }
+        '422':
+          description: A modellhez nem illő mezők (például `package_size` nem csomagos árnál).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /catalog/plan-versions/{version}/features:
+    post:
+      summary: Képesség limitjének beállítása
+      description: >
+        A `limit` KÖTELEZŐEN jelen van, és lehet `null`. A hiányzó mező nem
+        ugyanaz, mint a null: az egyik azt jelenti, „nem mondtam semmit", a
+        másik azt, hogy „korlátlan".
+      operationId: setPlanVersionFeature
+      security:
+        - serviceToken: [catalog.write]
+      parameters:
+        - $ref: '#/components/parameters/PlanVersionId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [feature_key, limit]
+              properties:
+                feature_key: { type: string, maxLength: 64, pattern: '^[a-z0-9_]+$' }
+                limit: { type: integer, nullable: true, minimum: 0 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [plan_version_id, features]
+                    properties:
+                      plan_version_id: { type: string, format: uuid }
+                      features:
+                        type: object
+                        additionalProperties: { type: integer, nullable: true }
+
+  /catalog/plan-versions/{version}/publish:
+    post:
+      summary: Csomagverzió publikálása
+      description: A publikált verzió többé nem változik — új ár új verziót kíván.
+      operationId: publishPlanVersion
+      security:
+        - serviceToken: [catalog.write]
+      parameters:
+        - $ref: '#/components/parameters/PlanVersionId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    allOf:
+                      - $ref: '#/components/schemas/PlanVersionBody'
+                      - type: object
+                        properties:
+                          published_at: { type: string, format: date-time }
+
+  /catalog/coupons:
+    post:
+      summary: Kupon létrehozása
+      description: >
+        Vagy százalék (`percent_bp`, bázispontban), vagy összeg
+        (`amount_minor` + `currency`) — a kettő együtt nem értelmezhető.
+      operationId: createCoupon
+      security:
+        - serviceToken: [catalog.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, duration]
+              properties:
+                code: { type: string, maxLength: 64, pattern: '^[A-Z0-9_-]+$' }
+                duration: { type: string, enum: [once, repeating, forever] }
+                duration_in_periods:
+                  type: integer
+                  minimum: 1
+                  nullable: true
+                  description: Kötelező `repeating` időtartamnál.
+                percent_bp:
+                  type: integer
+                  minimum: 1
+                  maximum: 10000
+                  nullable: true
+                  description: Bázispont — 10000 a száz százalék. Egész, hogy ne kelljen lebegőpontos kedvezmény.
+                amount_minor: { type: integer, format: int64, minimum: 1, nullable: true }
+                currency: { type: string, minLength: 3, maxLength: 3, nullable: true }
+                redeem_by: { type: string, format: date-time, nullable: true }
+                max_redemptions: { type: integer, minimum: 1, nullable: true }
+                stackable: { type: boolean }
+                plan_id: { type: string, format: uuid, nullable: true }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [id, code]
+                    properties:
+                      id: { type: string, format: uuid }
+                      code: { type: string }
+
+  /reporting/revenue:
+    get:
+      summary: Futási ütem — MRR és ARR
+      description: >
+        A havi és éves futási ütem devizánként, és forintra hozva. Csak
+        olvasható: POST-ra 405 jön, nem 404 — az erőforrás létezik, nem
+        írható.
+
+
+        **Mi számít bele.** Az az előfizetés, amelyiknek a periódusára
+        bizonylat készül (`active`, `past_due`) — ugyanaz a szabály, ami a
+        számlázási futást vezérli, nem egy második döntés. A PRÓBAIDŐ nem
+        bevétel, és a használatalapú ár sem: annak a havi összege a hónap
+        végéig nem ismert. Mindkettő darabszámmal szerepel az `excluded` alatt,
+        hogy a szám ne csendben legyen kisebb.
+
+
+        **Hogyan lesz havi.** Éves ÷ 12, negyedéves ÷ 3, heti × 52/12, napi ×
+        365/12. A heti és a napi szorzó KONVENCIÓ: más eszköz 4,345 hetet
+        számol hónapra, és utólag nem lehet megmondani, melyikből jött egy
+        szám. A normalizálás végig pontos, egyetlen kerekítés van a végén,
+        devizánként — előfizetésenként kerekítve az eltérés nem zaj, hanem
+        egy irányba dőlő torzítás, ami a vevőszámmal nő.
+
+
+        **Az árfolyam.** Az `fx` blokk megmondja, mely jegyzések csinálták a
+        forintot, melyik napiak, és hogy elavultak-e. Enélkül egy szám, ami
+        azért mozdult, mert az árfolyam mozdult, nem különböztethető meg a
+        növekedéstől. Amit nem lehetett átváltani, az `fx.unconvertible`
+        alatt meg van nevezve — nem hagyjuk ki csendben a forintos összegből.
+      operationId: revenueReport
+      security:
+        - serviceToken: [reporting.read]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [as_of, monthly, annual, monthly_huf, annual_huf, fx, excluded, provisional]
+                properties:
+                  as_of: { type: string, format: date-time }
+                  monthly:
+                    type: object
+                    description: Devizakód → havi ütem.
+                    additionalProperties: { $ref: '#/components/schemas/Money' }
+                  annual:
+                    type: object
+                    additionalProperties: { $ref: '#/components/schemas/Money' }
+                  at_risk:
+                    type: object
+                    description: A havi ütem azon része, ami behajtás alatt áll (`past_due`).
+                    additionalProperties: { $ref: '#/components/schemas/Money' }
+                  ending:
+                    type: object
+                    description: A havi ütem azon része, ami az időszak végén lemond.
+                    additionalProperties: { $ref: '#/components/schemas/Money' }
+                  monthly_huf: { $ref: '#/components/schemas/Money' }
+                  annual_huf: { $ref: '#/components/schemas/Money' }
+                  fx: { $ref: '#/components/schemas/FxEvidence' }
+                  excluded: { $ref: '#/components/schemas/ExcludedFromRunRate' }
+                  provisional: { $ref: '#/components/schemas/Provisional' }
+
+  /reporting/subscriptions:
+    get:
+      summary: Előfizetői bázis és mozgás
+      description: >
+        Állapotonkénti darabszám most, és a mozgás egy ablakban. A churn a KÉT
+        részével szerepel, nem arányként: egy arány elrejti, melyik szám
+        mozdult — a nevező esésétől megduplázódó churn más üzleti esemény, mint
+        a távozóktól megduplázódó —, és az olvasó el tud osztani.
+
+
+        Alapértelmezett ablak: az utolsó hónap. Hogy melyiket kaptad, a válasz
+        `window` mezője mondja meg, nem kell kitalálni.
+      operationId: subscriptionsReport
+      security:
+        - serviceToken: [reporting.read]
+      parameters:
+        - name: from
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [as_of, window, counts_by_state, started, ended, active_at_window_start, provisional]
+                properties:
+                  as_of: { type: string, format: date-time }
+                  window:
+                    type: object
+                    required: [from, to]
+                    properties:
+                      from: { type: string, format: date-time }
+                      to: { type: string, format: date-time }
+                  counts_by_state:
+                    type: object
+                    description: >
+                      Minden állapot szerepel, a nullák is. Egy elhagyott mező
+                      azt is jelenthetné, hogy az állapot nem létezik.
+                    additionalProperties: { type: integer }
+                  started: { type: integer }
+                  ended: { type: integer }
+                  active_at_window_start:
+                    type: integer
+                    description: A churn nevezője — az ablak ELEJI bázis, nem a mai.
+                  provisional: { $ref: '#/components/schemas/Provisional' }
+        '422':
+          description: A `to` nem későbbi a `from`-nál.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /reporting/ledger:
+    get:
+      summary: Főkönyvi tételek, lapozva
+      description: >
+        A naplótételek soraikkal, könyvelési sorrendben, KURZORRAL lapozva —
+        soha nem offsettel. Egy offsetes lapozás elmozdul az olvasó alatt:
+        közben új tétel születik, és az `offset 100` már másik százat jelent,
+        mint egy másodperce. Az olvasó ilyenkor tételeket HAGY KI, ami egy
+        főkönyvi exportban hiányzó pénz.
+
+
+        A `trial_balance` az ABLAKRA vonatkozik, nem a lapra, és minden lapon
+        ott van: aki a harmadik lapnál kapcsolódott be, az is tudja
+        ellenőrizni a saját letöltését. A `balances` azt mondja meg, egyezik-e
+        a tartozik és a követel — ha nem, az nem megjelenítési részlet, hanem
+        egy tétel, aminek a könyvelés szerint nem lenne szabad léteznie.
+      operationId: ledgerReport
+      security:
+        - serviceToken: [reporting.read]
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          description: Amit az előző lap adott. Átlátszatlan — ne számold ki.
+          schema: { type: string, maxLength: 200 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: from
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, next_cursor, trial_balance, balances, provisional]
+                properties:
+                  entries:
+                    type: array
+                    items: { $ref: '#/components/schemas/JournalEntry' }
+                  next_cursor:
+                    type: string
+                    nullable: true
+                    description: Null, ha nincs több lap.
+                  trial_balance:
+                    type: object
+                    description: Számlaszám → forintos tartozik és követel összeg az ABLAKRA.
+                    additionalProperties:
+                      type: object
+                      required: [debit, credit]
+                      properties:
+                        debit: { type: integer, format: int64 }
+                        credit: { type: integer, format: int64 }
+                  balances: { type: boolean }
+                  provisional: { $ref: '#/components/schemas/Provisional' }
+        '400':
+          description: A kurzor nem innen jött (`invalid-request`).
           content:
             application/problem+json:
               schema:
@@ -535,6 +1059,132 @@ components:
           type: string
           format: uuid
           nullable: true
+    PlanVersionBody:
+      type: object
+      required: [id, plan_id, version, published]
+      properties:
+        id: { type: string, format: uuid }
+        plan_id: { type: string, format: uuid }
+        version: { type: integer }
+        published: { type: boolean }
+
+    PlanVersion:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: '#/components/schemas/PlanVersionBody' }
+
+    Price:
+      type: object
+      required: [id, plan_version_id, currency, interval, interval_count, model]
+      properties:
+        id: { type: string, format: uuid }
+        plan_version_id: { type: string, format: uuid }
+        currency: { type: string, minLength: 3, maxLength: 3 }
+        interval: { type: string, enum: [day, week, month, year] }
+        interval_count: { type: integer, minimum: 1 }
+        model: { type: string, enum: [flat, per_unit, tiered_graduated, tiered_volume, package, metered] }
+        amount_minor:
+          type: integer
+          format: int64
+          nullable: true
+          description: Null a sávos modelleknél — ott az összegek a sávokon vannak.
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/Money'
+          nullable: true
+        tiers:
+          type: array
+          items:
+            type: object
+            required: [up_to, unit_amount_minor, flat_amount_minor]
+            properties:
+              up_to: { type: integer, nullable: true }
+              unit_amount_minor: { type: integer, format: int64 }
+              flat_amount_minor: { type: integer, format: int64 }
+
+    Provisional:
+      type: boolean
+      description: >
+        Igaz, amíg a `LEDGER_AUTHORITATIVE` kapcsoló hamis. A számok ilyenkor
+        az üzemi táblákból jönnek, nem a könyvekből: használhatók, de nem
+        véglegesek. Minden reporting válaszon ott van, mert olcsóbb kimondani,
+        mint utólag elmagyarázni annak, aki döntést hozott egyre.
+
+    FxEvidence:
+      type: object
+      description: Ami a forintos összegeket csinálta.
+      required: [rate_ids, quote_date, stale, unconvertible]
+      properties:
+        rate_ids:
+          type: array
+          items: { type: string, format: uuid }
+        quote_date:
+          type: string
+          format: date
+          nullable: true
+          description: A LEGRÉGEBBI felhasznált jegyzés napja — a leggyengébb láncszem.
+        stale:
+          type: boolean
+          description: Igaz, ha bármelyik jegyzés régebbi a kért napnál (hétvége, ünnep, elmaradt betöltés).
+        unconvertible:
+          type: array
+          description: Devizák, amikre nem volt használható jegyzés. NEM maradnak ki csendben a forintos összegből.
+          items: { type: string, minLength: 3, maxLength: 3 }
+
+    ExcludedFromRunRate:
+      type: object
+      description: Ami nem számít bele az ütembe, darabszámmal — hogy a szám ne csendben legyen kisebb.
+      required: [trialing, usage_based]
+      properties:
+        trialing:
+          type: object
+          required: [subscriptions]
+          properties:
+            subscriptions: { type: integer }
+        usage_based:
+          type: object
+          required: [subscriptions]
+          properties:
+            subscriptions: { type: integer }
+
+    JournalEntry:
+      type: object
+      required: [id, sequence, occurred_at, description, currency, total_minor, manual, lines]
+      properties:
+        id: { type: string, format: uuid }
+        sequence:
+          type: integer
+          format: int64
+          description: Monoton, hézagmentes könyvelési sorszám. A lapozás kurzora ebből jön.
+        occurred_at: { type: string, format: date-time }
+        description: { type: string }
+        currency: { type: string, minLength: 3, maxLength: 3 }
+        total_minor: { type: integer, format: int64 }
+        manual: { type: boolean }
+        reverses_entry_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: A tétel, amit ez ellentételez. A ledger sort SOHA nem módosítunk — javítás csak ellentételezéssel.
+        lines:
+          type: array
+          items:
+            type: object
+            required: [account, debit_minor, credit_minor, currency, huf_amount_minor]
+            properties:
+              account: { type: string }
+              debit_minor: { type: integer, format: int64 }
+              credit_minor: { type: integer, format: int64 }
+              currency: { type: string, minLength: 3, maxLength: 3 }
+              huf_amount_minor:
+                type: integer
+                format: int64
+                description: >
+                  A könyvelés napján érvényes árfolyamon rögzítve. A riport nem
+                  váltja át újra: egy múltbeli hónap nem mozoghat attól, hogy
+                  ma más az árfolyam.
+
     Money:
       type: object
       required: [amount_minor, currency]
@@ -547,6 +1197,13 @@ components:
           minLength: 3
           maxLength: 3
   parameters:
+    PlanVersionId:
+      name: version
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     SubscriptionId:
       name: subscription
       in: path

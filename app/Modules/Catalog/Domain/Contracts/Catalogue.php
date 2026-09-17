@@ -75,6 +75,20 @@ interface Catalogue
     public function priceFor(string $planVersionId, string $currency, string $interval, int $intervalCount = 1): PriceRef;
 
     /**
+     * Several prices at once, keyed by id.
+     *
+     * For readers that already hold the ids — a report over every subscription
+     * item holds thousands — and would otherwise ask one at a time. Missing
+     * ids are simply absent from the result rather than throwing: a caller
+     * looking up a list wants to know which ones resolved, and one deleted row
+     * should not take the whole report down.
+     *
+     * @param  list<string>  $priceIds
+     * @return array<string, PriceRef>
+     */
+    public function pricesByIds(array $priceIds): array;
+
+    /**
      * @return array<string, int|null> feature key => limit, null meaning unlimited
      */
     public function featuresFor(string $planVersionId): array;

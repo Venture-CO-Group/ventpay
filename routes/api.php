@@ -9,6 +9,7 @@ use App\Modules\Catalog\Http\Controllers\PlanVersionController;
 use App\Modules\Catalog\Http\Controllers\PriceController;
 use App\Modules\Entitlements\Http\Controllers\EntitlementController;
 use App\Modules\Metering\Http\Controllers\TokenController;
+use App\Modules\Reporting\Http\Controllers\ReportingController;
 use App\Modules\Webhooks\Http\Controllers\GatewayWebhookController;
 use Illuminate\Support\Facades\Route;
 
@@ -64,6 +65,16 @@ Route::prefix('v1')
                 Route::post('purchase', [TokenController::class, 'purchase']);
             });
         });
+
+        // Read-only by construction: only GET is registered, so a write gets
+        // a 405 from the router rather than a 404 that would read as a typo.
+        Route::prefix('reporting')
+            ->middleware('scope:reporting.read')
+            ->group(function (): void {
+                Route::get('revenue', [ReportingController::class, 'revenue']);
+                Route::get('subscriptions', [ReportingController::class, 'subscriptions']);
+                Route::get('ledger', [ReportingController::class, 'ledger']);
+            });
 
         Route::prefix('catalog')->group(function (): void {
             Route::middleware('scope:catalog.read')->group(function (): void {

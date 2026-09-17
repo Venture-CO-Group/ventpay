@@ -429,6 +429,21 @@ final class DatabaseCatalogue implements Catalogue
         };
     }
 
+    public function pricesByIds(array $priceIds): array
+    {
+        if ($priceIds === []) {
+            return [];
+        }
+
+        $refs = [];
+
+        foreach ($this->table('prices')->whereIn('id', array_values(array_unique($priceIds)))->get() as $row) {
+            $refs[(string) $row->id] = $this->toPriceRef($row);
+        }
+
+        return $refs;
+    }
+
     private function toPriceRef(object $row): PriceRef
     {
         $currency = $this->currencies->get((string) $row->currency);
