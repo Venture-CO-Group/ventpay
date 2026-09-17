@@ -332,6 +332,10 @@ return [
         'readonly_after_days' => 14,
         'cancel_after_days' => 30,
         'business_hours_only' => true,
+        // How long to wait after OUR side fails — a timeout, a database
+        // hiccup. Not one of the customer's scheduled attempts: nothing was
+        // asked of their card, so nothing is spent.
+        'deferred_retry_seconds' => (int) env('DUNNING_DEFERRED_RETRY_SECONDS', 3600),
     ],
 
     'tokens' => [

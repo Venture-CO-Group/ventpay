@@ -37,6 +37,10 @@ return new class extends Migration
             $table->uuid('subscription_id')->nullable();
             $table->uuid('customer_id');
             $table->string('state', 20);
+            // How many times the PROVIDER has answered. Not the number of
+            // attempt rows: a skipped attempt (no card on file) and a deferred
+            // one (our side broke) both leave a record and neither of them is
+            // one of the customer's chances.
             $table->unsignedSmallInteger('attempts')->default(0);
             $table->timestampTz('started_at');
             // When the next attempt is due. Null means nobody is waiting for
@@ -119,7 +123,7 @@ return new class extends Migration
         );
         DB::statement(
             "alter table dunning_attempts add constraint dunning_attempts_outcome_allowed
-             check (outcome in ('succeeded', 'failed', 'skipped'))"
+             check (outcome in ('succeeded', 'failed', 'skipped', 'deferred'))"
         );
         DB::statement(
             "alter table dunning_attempts add constraint dunning_attempts_failure_belongs_to_failure

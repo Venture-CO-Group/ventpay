@@ -86,6 +86,48 @@
   időbélyeg rendezésre használva megbukik** (M3.1: FX-jegyzések, M4.2: ütemezett
   időpont zónája, most a kártyák)
 
+### Amit a biztonsági review megfogott (PR #25)
+
+Két blokkoló, és egyik sem a pénz mozgatásánál volt — hanem ott, ahol a futás
+elhasal, és ahol egy tranziens hiba véglegesnek minősül:
+
+- **egyetlen ügyfél megállította a tenant összes többi ügyfelét.** A lépcső
+  ráparancsolta a célállapotot az előfizetésre, az állapotgép viszont nem
+  minden ugrást enged: `active → unpaid` nincs, `trialing → past_due` nincs,
+  szünetelőből sehova. Az első ütköző sor kivétele **kidobta az egész ciklust** —
+  óránként, örökre. Akinek vissza kellett volna venni a hozzáférését,
+  megtartotta; akit jelezni kellett volna, azt senki nem jelezte. És a
+  leggyakoribb kiváltó ok teljesen hétköznapi: aki nem fizet, annak a következő
+  ciklusban is kimegy a számla. Mostantól a lépcső **kérdez** (`allows()`) és
+  egy fokot lép, soronként külön hibahatárral
+- **egy időtúllépés véglegesen leállította a behajtást.** A `chargeOffSession`
+  bármely kivétele `unknown` hibakódként landolt, az pedig végleges — a
+  folyamat lezárult, a maradék három kísérlet sosem futott, értesítés nem ment,
+  és a lépcső a harmincadik napon leírta azt a tartozást, amit **egyszer sem
+  próbáltunk beszedni**. A mi hibánk nem a szolgáltató elutasítása: az új
+  `deferred` kimenetel feljegyzi a történteket, nem fogyaszt ütemtervet, és egy
+  órán belül újra próbál
+
+Négy további javítás ugyanebből a körből:
+
+- **a leírás után a bizonylat `open` maradt**: a ledger szerint leírva, a
+  Billing szerint nyitva és behajtható — egy már leírt követelésre később
+  érvényesen indítható lett volna terhelés. A `writeOff()` most a Billing
+  modulban él, a státusz és a ledger-esemény egy tranzakcióban
+- **a leírás a BIZONYLAT korából következik**, nem abból, hogy az előfizetés
+  lépett-e: két fizetetlen bizonylatnál az első lemondta az előfizetést, a
+  második pedig soha nem lett volna leírva
+- **az ismeretlen hibakód menet közben újrapróbált**, nyitáskor viszont
+  megállított — egy szolgáltatóoldali kódváltozás így a tiltott retry útja lett
+  volna
+- **a kihagyott kísérlet elégetett egy fokot** az ütemtervből: a vevő négy
+  helyett hármat kapott, pont akkor, amikor épp nem volt mivel fizetnie
+
+És a `usablePaymentMethodFor` szerződése **mandátumot is ígért**, az
+implementáció viszont csak a leválasztást nézte. Most tényleg azt adja, amit
+kimond — és a mandátum nélküli kártya kihagyott kísérlet lesz, nem a
+szolgáltató elutasítása.
+
 ### Amit ez a packet NEM csinál
 
 - nem küld e-mailt: az ventMail. A döntést rögzíti és a `Mailer` szerződésen

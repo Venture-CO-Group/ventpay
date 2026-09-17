@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
@@ -11,6 +12,9 @@ use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use App\Modules\Subscriptions\Domain\SubscriptionRef;
+use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -107,13 +111,24 @@ function fake_payments(callable $onCharge): void
 
 function charged(string $state): PaymentRef
 {
+    // A „failed_*" alakok ugyanaz a bukott fizetés, más hibakóddal — a
+    // kísérlet kimenetelét a KÓD dönti el, nem az állapot.
+    $failureCode = match ($state) {
+        'failed' => 'insufficient_funds',
+        'failed_stolen' => 'card_stolen',
+        'failed_unmapped' => 'card_velocity_exceeded',
+        default => null,
+    };
+
+    $state = str_starts_with($state, 'failed') ? 'failed' : $state;
+
     return new PaymentRef(
         id: (string) Str::uuid(),
         billingDocumentId: 'bd',
         customerId: 'c',
         state: PaymentState::from($state),
         amount: Money::of(12_700, new Currency('HUF', 0)),
-        failureCode: $state === 'failed' ? 'insufficient_funds' : null,
+        failureCode: $failureCode,
     );
 }
 
@@ -260,4 +275,262 @@ it('fizetési mód nélkül a kísérlet KIHAGYVA, nem sikertelen', function () 
 
     expect(DB::table('dunning_attempts')->value('outcome'))->toBe('skipped')
         ->and(DB::table('dunning_processes')->value('state'))->toBe('awaiting_customer');
+});
+
+it('a KIMARADT futás nem hasal el — lépcsőzik, nem ugrik', function () {
+    // Az `active → unpaid` átmenet nem létezik az állapotgépben. A lépcső
+    // eddig ráparancsolta a célállapotot, és az első ütköző sor kivétele
+    // kidobta az EGÉSZ tenant futását: akinek vissza kellett volna venni a
+    // hozzáférését, megtartotta, és senki nem szólt.
+    fake_payments(fn (): PaymentRef => charged('failed'));
+
+    dunning_start($this->documentId, $this->customerId);
+
+    // Két hétig nem futott semmi. Az előfizetés még aktív.
+    DB::table('subscriptions')->where('id', $this->subscriptionId)->update(['state' => 'active']);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-18T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    // Egy lépés, nem ugrás: a fokozatosság az, ahogy a vevőnek elmondjuk, mi
+    // történik. A következő futás viszi tovább.
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))->toBe('past_due');
+
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))->toBe('unpaid');
+});
+
+it('a PRÓBAIDŐS előfizetés nem állítja meg a futást', function () {
+    fake_payments(fn (): PaymentRef => charged('failed'));
+
+    dunning_start($this->documentId, $this->customerId);
+    DB::table('subscriptions')->where('id', $this->subscriptionId)->update(['state' => 'trialing']);
+
+    // A `trialing → past_due` sem létezik. Egy próbaidős, aki nem fizetett,
+    // nem adós — de a futásnak ettől még végig kell mennie.
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))->toBe('trialing');
+});
+
+it('EGY beragadt ügyfél nem állítja meg a többit', function () {
+    // Ez a sugárzási kör: egyetlen ütköző állapot minden más ügyfél lépcsőjét
+    // megállította, óránként, örökre.
+    fake_payments(fn (): PaymentRef => charged('failed'));
+
+    $secondDocument = $this->createBillingDocument($this->tenant->id, 'HUF');
+    DB::table('billing_documents')->where('id', $secondDocument)->update([
+        'status' => 'open',
+        'finalized_at' => now(),
+    ]);
+    $secondCustomer = (string) DB::table('billing_documents')->where('id', $secondDocument)->value('customer_id');
+    $secondSubscription = (string) DB::table('billing_documents')->where('id', $secondDocument)->value('subscription_id');
+
+    dunning_start($this->documentId, $this->customerId);
+    dunning_start($secondDocument, $secondCustomer);
+
+    // Az első ügyfél a modul SAJÁT útján kerül szünetre. Nyers UPDATE-tel
+    // előállítható lenne a sor, de nem az állapot: egy halasztott kényszer
+    // eseménysort követel minden állapotváltáshoz, és az commitkor robban —
+    // megmérgezve az egész tranzakciót, vagyis pont azt a hibaképet gyártva,
+    // amit ez a teszt mérni akar.
+    app(Subscriptions::class)->transition($this->subscriptionId, SubscriptionState::Paused, 'teszt: szünet');
+
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))->toBe('paused')
+        // A második ügyfél viszont lépett.
+        ->and(DB::table('subscriptions')->where('id', $secondSubscription)->value('state'))->toBe('past_due');
+});
+
+it('a mi hibánk NEM a szolgáltató elutasítása — a kísérlet halasztódik', function () {
+    // Egy időtúllépés eddig `unknown` hibakódként landolt, az pedig végleges:
+    // a folyamat lezárult, a maradék három kísérlet sosem futott, értesítés
+    // nem ment, és a lépcső a harmincadik napon leírta azt a tartozást, amit
+    // egyszer sem próbáltunk beszedni.
+    $calls = 0;
+    fake_payments(function () use (&$calls): PaymentRef {
+        $calls++;
+
+        if ($calls === 1) {
+            throw new RuntimeException('cURL error 28: timeout');
+        }
+
+        return charged('succeeded');
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    /** @var object{state: string, attempts: int} $process */
+    $process = DB::table('dunning_processes')->first();
+
+    expect($process->state)->toBe('active')
+        // A kártyától nem kérdeztünk semmit, tehát a vevő kísérlete megvan.
+        ->and((int) $process->attempts)->toBe(0)
+        ->and(DB::table('dunning_attempts')->value('outcome'))->toBe('deferred');
+
+    // És a halasztás után tényleg újra próbálkozik.
+    Carbon::setTestNow(Carbon::parse('2026-05-05T13:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('dunning_processes')->value('state'))->toBe('recovered');
+});
+
+it('a KIHAGYOTT kísérlet nem éget el egy fokot az ütemtervből', function () {
+    fake_payments(fn (): PaymentRef => charged('succeeded'));
+
+    dunning_start($this->documentId, $this->customerId);
+    DB::table('payment_methods')->where('id', $this->methodId)->update(['detached_at' => now()]);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    // A vevő négy helyett nem hármat kap: a kártya hiánya nem az ő kísérlete.
+    expect((int) DB::table('dunning_processes')->value('attempts'))->toBe(0);
+});
+
+it('a bizonylat a leíráskor UNCOLLECTIBLE lesz — nem marad nyitva', function () {
+    // Enélkül a ledger szerint a tartozás leírva, a Billing szerint nyitva és
+    // behajtható — és egy már leírt követelésre később érvényesen indítható
+    // terhelés.
+    fake_payments(fn (): PaymentRef => charged('failed'));
+
+    dunning_start($this->documentId, $this->customerId);
+
+    foreach (['2026-05-18T11:00:00+02:00', '2026-06-03T11:00:00+02:00'] as $moment) {
+        Carbon::setTestNow(Carbon::parse($moment));
+        $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    }
+
+    expect(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))
+        ->toBe('uncollectible');
+});
+
+it('a leírás pontosan EGYSZER történik, hányszor is fut a passz', function () {
+    fake_payments(fn (): PaymentRef => charged('failed'));
+
+    dunning_start($this->documentId, $this->customerId);
+
+    foreach (['2026-05-18T11:00:00+02:00', '2026-06-03T11:00:00+02:00', '2026-06-04T11:00:00+02:00'] as $moment) {
+        Carbon::setTestNow(Carbon::parse($moment));
+        $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    }
+
+    expect(DB::table('outbox_events')->where('name', 'billing_document.uncollectible')->count())->toBe(1);
+});
+
+it('a menet közben LOPOTTNAK jelzett kártya megállítja az ütemtervet', function () {
+    // A hibakód megváltozhat két kísérlet között: tegnap nem volt fedezet, ma
+    // a kibocsátó lopottnak jelzi. Az ütemterv nem futhat tovább a tegnapi
+    // besorolás alapján.
+    $detached = [];
+
+    $payments = Mockery::mock(Payments::class);
+    $payments->shouldReceive('chargeOffSession')->andReturn(charged('failed_stolen'));
+    $payments->shouldReceive('usablePaymentMethodFor')->andReturn($this->methodId);
+    $payments->shouldReceive('find')->andReturn(new PaymentRef(
+        id: (string) Str::uuid(),
+        billingDocumentId: $this->documentId,
+        customerId: $this->customerId,
+        state: PaymentState::Failed,
+        amount: Money::of(12_700, new Currency('HUF', 0)),
+        paymentMethodId: $this->methodId,
+    ));
+    $payments->shouldReceive('detachPaymentMethod')->andReturnUsing(
+        function (string $id, string $reason) use (&$detached): void {
+            $detached[] = $reason;
+        }
+    );
+    app()->instance(Payments::class, $payments);
+    app()->forgetInstance(DunningProcesses::class);
+
+    dunning_start($this->documentId, $this->customerId);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    /** @var object{state: string, next_attempt_at: ?string} $process */
+    $process = DB::table('dunning_processes')->first();
+
+    expect($process->state)->toBe('stopped')
+        ->and($process->next_attempt_at)->toBeNull()
+        ->and($detached)->toBe(['card_stolen']);
+});
+
+it('a menet közbeni ISMERETLEN hibakód is megállít — nem próbál tovább', function () {
+    // Nyitáskor az ismeretlen kód véglegesnek számít. Ha a futó ütemtervben
+    // nem, akkor egy szolgáltatóoldali kódváltozás a tiltott retry útja.
+    fake_payments(fn (): PaymentRef => charged('failed_unmapped'));
+
+    dunning_start($this->documentId, $this->customerId);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('dunning_processes')->value('state'))->toBe('stopped');
+});
+
+it('BÁRMI menjen félre egy folyamatnál, a többi akkor is lefut', function () {
+    // A szünetelő előfizetés esete nem elég: ott a lépcső szabályosan nem lép,
+    // kivétel nélkül. Ez az a teszt, ami a valódi hibát méri — egy váratlan
+    // kivétel egyetlen soron nem viheti magával a tenant összes ügyfelét.
+    fake_payments(fn (): PaymentRef => charged('failed'));
+
+    $secondDocument = $this->createBillingDocument($this->tenant->id, 'HUF');
+    DB::table('billing_documents')->where('id', $secondDocument)->update([
+        'status' => 'open',
+        'finalized_at' => now(),
+    ]);
+    $secondCustomer = (string) DB::table('billing_documents')->where('id', $secondDocument)->value('customer_id');
+    $secondSubscription = (string) DB::table('billing_documents')->where('id', $secondDocument)->value('subscription_id');
+
+    dunning_start($this->documentId, $this->customerId);
+    dunning_start($secondDocument, $secondCustomer);
+
+    // Az első előfizetés lekérdezése robban — mintha közben törölték volna, vagy
+    // egy jövőbeli állapot olvasása hibázna.
+    $real = app(Subscriptions::class);
+    $broken = $this->subscriptionId;
+
+    $subscriptions = Mockery::mock(Subscriptions::class);
+    $subscriptions->shouldReceive('find')->andReturnUsing(
+        fn (string $id): SubscriptionRef => $id === $broken
+            ? throw new RuntimeException('váratlan hiba ezen az előfizetésen')
+            : $real->find($id)
+    );
+    $subscriptions->shouldReceive('transition')->andReturnUsing(
+        fn (string $id, SubscriptionState $to, string $reason): SubscriptionRef => $real->transition($id, $to, $reason)
+    );
+    app()->instance(Subscriptions::class, $subscriptions);
+
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('subscriptions')->where('id', $secondSubscription)->value('state'))->toBe('past_due');
+});
+
+it('az ÉRVÉNYTELENÍTETT bizonylatra nem indít terhelést', function () {
+    // A bizonylatot a kísérlet és a futás között sztornózták. A terhelést a
+    // Payments amúgy is elutasítaná — de a kivétel innen a mi hibánkként
+    // kerülne be, félrevezető nyommal.
+    $charges = 0;
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        return charged('succeeded');
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+
+    app(BillingDocuments::class)->void($this->documentId, 'teszt: sztornó');
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect($charges)->toBe(0)
+        // A folyamat lezárul: nincs mit behajtani.
+        ->and(DB::table('dunning_processes')->value('state'))->toBe('recovered');
 });

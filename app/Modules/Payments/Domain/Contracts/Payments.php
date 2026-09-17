@@ -113,9 +113,10 @@ interface Payments
      * A stored method this customer can still be charged with, if there is one.
      *
      * Here rather than a query in the caller because "usable" is this module's
-     * word: a method that has been detached, or one whose mandate was revoked,
-     * is a row that still exists and must never be charged. A caller reading
-     * the table would have to know that, and would eventually forget.
+     * word: a detached method is a row that still exists and must never be
+     * charged, and a method with no live mandate cannot be charged off-session
+     * at all. A caller reading the table would have to know both, and would
+     * eventually forget one.
      *
      * @return string|null null when there is nothing to charge — which is not
      *                     a failure, and must not be treated as a decline

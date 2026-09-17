@@ -23,6 +23,7 @@ use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 
@@ -175,24 +176,53 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             return;
         }
 
-        $attempt = (int) $process->attempts + 1;
+        // The row's own number, which is not the schedule position: a skipped
+        // or deferred attempt is written down — it happened — but it is not
+        // one of the four chances the schedule gives the customer.
+        $attempt = (int) $this->attempts()->where('dunning_process_id', $processId)->count() + 1;
         $now = Date::now();
 
-        $this->database->connection()->table('dunning_attempts')->insert([
-            'id' => (string) Str::uuid(),
-            'tenant_id' => $this->tenants->id(),
-            'dunning_process_id' => $processId,
-            'attempt' => $attempt,
-            'scheduled_for' => $process->next_attempt_at,
-            'attempted_at' => $now,
-            'outcome' => $outcome,
-            'failure_code' => $outcome === 'failed' ? $failureCode : null,
-            'payment_id' => $paymentId,
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
+        try {
+            $this->attempts()->insert([
+                'id' => (string) Str::uuid(),
+                'tenant_id' => $this->tenants->id(),
+                'dunning_process_id' => $processId,
+                'attempt' => $attempt,
+                'scheduled_for' => $process->next_attempt_at,
+                'attempted_at' => $now,
+                'outcome' => $outcome,
+                'failure_code' => $outcome === 'failed' ? $failureCode : null,
+                'payment_id' => $paymentId,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            // Two passes overlapped and both counted the same attempt number.
+            // The index decided; this one stands down rather than taking the
+            // whole tenant's pass down with it.
+            return;
+        }
 
-        $this->update($processId, ['attempts' => $attempt]);
+        $asked = in_array($outcome, ['succeeded', 'failed'], true);
+        $position = (int) $process->attempts + ($asked ? 1 : 0);
+
+        if ($asked) {
+            $this->update($processId, ['attempts' => $position]);
+        }
+
+        if ($outcome === 'deferred') {
+            // Our side broke. Nothing was asked of the card, so nothing is
+            // spent — the same attempt comes round again shortly. Recorded
+            // rather than silent, because a chase that quietly pauses is
+            // indistinguishable from one that is working.
+            $this->update($processId, [
+                'next_attempt_at' => $now->copy()->addSeconds(
+                    (int) Config::get('ventpay.dunning.deferred_retry_seconds', 3_600)
+                ),
+            ]);
+
+            return;
+        }
 
         if ($outcome === 'succeeded') {
             $this->end($processId, 'recovered', 'paid', null);
@@ -223,6 +253,22 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
 
         $failure = $failureCode === null ? null : GatewayFailure::tryFrom($failureCode);
 
+        // A code this system has no mapping for is final here, exactly as it
+        // is when the process opens. The two used to disagree: an unmapped
+        // code stopped a new process and quietly kept an existing one
+        // retrying — which is the forbidden retry, reached through a provider
+        // that started sending a code we had not been taught.
+        if ($failureCode !== null && $failure === null) {
+            $this->recordFailure(
+                (string) $process->billing_document_id,
+                (string) $process->customer_id,
+                $failureCode,
+                $paymentId,
+            );
+
+            return;
+        }
+
         if ($failure !== null && ! DunningDecision::forFailure($failure)->schedulesAnotherAttempt()) {
             // The reason changed between attempts: a card that had no funds
             // yesterday is reported stolen today. The schedule does not
@@ -238,7 +284,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         }
 
         $next = $this->schedule->attemptAt(
-            $attempt + 1,
+            $position + 1,
             Carbon::parse((string) $process->started_at),
             $this->tenantRecords->timezone(),
         );
@@ -409,6 +455,11 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             nextAttemptAt: $row->next_attempt_at === null ? null : Carbon::parse((string) $row->next_attempt_at),
             lastFailureCode: $row->last_failure_code === null ? null : (string) $row->last_failure_code,
         );
+    }
+
+    private function attempts(): Builder
+    {
+        return $this->database->connection()->table('dunning_attempts');
     }
 
     private function processes(): Builder

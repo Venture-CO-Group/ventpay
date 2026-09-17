@@ -50,7 +50,14 @@ final class DunningSchedule
         }
 
         $local = $startedAt->copy()->setTimezone($timezone);
-        $businessOnly = Config::get('ventpay.dunning.business_hours_only') === true;
+        // filter_var, not `=== true`: the value arrives as "1" from an .env
+        // file and as a boolean from a cached config, and a weekend rule that
+        // silently switches itself off for one of those is the kind of
+        // difference nobody notices until the recovery numbers drop.
+        $businessOnly = filter_var(
+            Config::get('ventpay.dunning.business_hours_only', true),
+            FILTER_VALIDATE_BOOLEAN
+        );
 
         $previous = null;
 

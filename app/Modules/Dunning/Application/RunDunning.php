@@ -10,11 +10,10 @@ use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Dunning\Domain\DunningProcess;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Payment\PaymentState;
-use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\Tenants;
-use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
+use App\Modules\Subscriptions\Domain\SubscriptionStateMachine;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
@@ -39,8 +38,8 @@ final readonly class RunDunning
         private BillingDocuments $documents,
         private Subscriptions $subscriptions,
         private Tenants $tenants,
-        private Outbox $outbox,
         private DatabaseManager $database,
+        private SubscriptionStateMachine $machine,
     ) {}
 
     /**
@@ -72,6 +71,16 @@ final readonly class RunDunning
 
     private function attempt(DunningProcess $process): bool
     {
+        if ($this->isSettled($process->billingDocumentId)) {
+            // Paid by hand, voided, or already written off between the failure
+            // and this pass. Asking the provider would be a charge nobody is
+            // owed — refused downstream, but recorded here as a failure that
+            // never happened.
+            $this->processes->recordPayment($process->billingDocumentId);
+
+            return false;
+        }
+
         $method = $this->payments->usablePaymentMethodFor($process->customerId);
 
         if ($method === null) {
@@ -86,9 +95,13 @@ final readonly class RunDunning
         try {
             $payment = $this->payments->chargeOffSession($process->billingDocumentId, $method);
         } catch (Throwable $e) {
-            // The attempt happened as far as the customer is concerned —
-            // something was sent — so it is recorded as failed rather than
-            // skipped, and the schedule moves on.
+            // Our side broke, not the customer's card. A timeout, a database
+            // hiccup, a revoked mandate: none of them is the issuer saying no,
+            // and recording them as a gateway failure used to end the whole
+            // process — `unknown` classifies as final, so ONE timeout on the
+            // first of four attempts stopped the chase for good, told nobody,
+            // and the ladder still wrote the debt off on day thirty as
+            // uncollectible without ever having asked for it.
             Log::warning('A dunning attempt could not be completed.', [
                 'dunning_process_id' => $process->id,
                 // The class, never the message: a QueryException carries the
@@ -96,7 +109,7 @@ final readonly class RunDunning
                 'exception' => $e::class,
             ]);
 
-            $this->processes->recordAttempt($process->id, 'failed', 'unknown');
+            $this->processes->recordAttempt($process->id, 'deferred');
 
             return false;
         }
@@ -131,34 +144,87 @@ final readonly class RunDunning
         $open = $this->database->connection()
             ->table('dunning_processes')
             ->whereIn('state', ['active', 'awaiting_customer', 'exhausted', 'stopped'])
+            // Ordered, so a pass that stops early stops at a predictable
+            // place — and so two passes see the same sequence.
+            ->orderBy('started_at')
+            ->orderBy('id')
             ->get();
 
         foreach ($open as $row) {
-            $subscriptionId = $row->subscription_id === null ? null : (string) $row->subscription_id;
+            $documentId = (string) $row->billing_document_id;
 
-            if ($subscriptionId === null || $this->isPaid((string) $row->billing_document_id)) {
-                continue;
-            }
+            try {
+                $days = Carbon::parse((string) $row->started_at)->setTimezone($timezone)
+                    ->startOfDay()
+                    ->diffInDays($now->copy()->setTimezone($timezone)->startOfDay());
 
-            $days = Carbon::parse((string) $row->started_at)->setTimezone($timezone)
-                ->startOfDay()
-                ->diffInDays($now->copy()->setTimezone($timezone)->startOfDay());
+                // The write-off is decided by the DOCUMENT's age, not by
+                // whether the subscription moved. Two unpaid documents on one
+                // subscription would otherwise leave the second one unwritten
+                // for ever: the first cancels the subscription, and the second
+                // finds nothing left to transition.
+                // Asked ONCE, before anything moves. Writing the document
+                // off makes it settled, and re-reading afterwards would skip
+                // the access step that belongs to the same day — the customer
+                // would keep the subscription while the debt was written off.
+                if ($this->isSettled($documentId)) {
+                    continue;
+                }
 
-            $target = match (true) {
-                $days >= $cancelAfter => SubscriptionState::Canceled,
-                $days >= $readonlyAfter => SubscriptionState::Unpaid,
-                default => SubscriptionState::PastDue,
-            };
+                $subscriptionId = $row->subscription_id === null ? null : (string) $row->subscription_id;
 
-            if ($this->moveTo($subscriptionId, $target, (string) $row->billing_document_id)) {
-                $moved++;
+                if ($subscriptionId !== null) {
+                    $target = match (true) {
+                        $days >= $cancelAfter => SubscriptionState::Canceled,
+                        $days >= $readonlyAfter => SubscriptionState::Unpaid,
+                        default => SubscriptionState::PastDue,
+                    };
+
+                    if ($this->moveTo($subscriptionId, $target)) {
+                        $moved++;
+                    }
+                }
+
+                // The write-off is decided by the DOCUMENT's age, not by
+                // whether the subscription moved. Two unpaid documents on one
+                // subscription would otherwise leave the second unwritten for
+                // ever: the first cancels the subscription, and the second
+                // finds nothing left to transition.
+                if ($days >= $cancelAfter) {
+                    $this->writeOff($documentId);
+                    $moved++;
+                }
+            } catch (Throwable $e) {
+                // One customer's trouble is not every customer's. Without this
+                // the first subscription whose state cannot take the step —
+                // a trial, a paused one, one already further down the ladder —
+                // throws out of the loop, and every customer after it keeps an
+                // access they should have lost, silently, every hour.
+                Log::error('A dunning ladder step failed for one process.', [
+                    'dunning_process_id' => (string) $row->id,
+                    'exception' => $e::class,
+                ]);
             }
         }
 
         return $moved;
     }
 
-    private function moveTo(string $subscriptionId, SubscriptionState $target, string $billingDocumentId): bool
+    /**
+     * Take one step down the ladder, if the subscription can take it.
+     *
+     * Asked rather than commanded. The ladder computes where a customer OUGHT
+     * to be from the calendar, and the subscription's own machine decides
+     * which moves exist: `active` cannot jump straight to `unpaid`, a trial
+     * cannot go past due, a paused subscription goes nowhere. Commanding the
+     * target throws — and one throw used to end the pass for every other
+     * customer in the tenant.
+     *
+     * Skipping is the right answer rather than forcing a path: a trial that
+     * has not converted is not a debtor, and a paused subscription was paused
+     * for a reason that is not this module's to overrule.
+     */
+    private function moveTo(string $subscriptionId, SubscriptionState $target): bool
     {
         $current = $this->subscriptions->find($subscriptionId)->state;
 
@@ -166,37 +232,71 @@ final readonly class RunDunning
             return false;
         }
 
-        $this->subscriptions->transition($subscriptionId, $target, 'dunning:'.$target->value);
+        if (! $this->machine->allows($current, $target)) {
+            // A step the machine does not have. The commonest is `active` to
+            // `unpaid` after a missed run: the intermediate step is taken now,
+            // and the next pass carries on — one hour later, not never.
+            $intermediate = $this->stepTowards($current, $target);
 
-        if ($target === SubscriptionState::Canceled) {
-            // The write-off, and only here. Exhausting the retry schedule on
-            // day seven is not the moment to call a debt uncollectible — we
-            // are still carrying the customer. Cancelling is.
-            $this->announceUncollectible($billingDocumentId);
+            if ($intermediate === null) {
+                return false;
+            }
+
+            $target = $intermediate;
         }
+
+        $this->subscriptions->transition($subscriptionId, $target, 'dunning:'.$target->value);
 
         return true;
     }
 
-    private function announceUncollectible(string $billingDocumentId): void
+    /**
+     * The next legal step in the direction of where the calendar says to be.
+     *
+     * One step per pass, deliberately: the ladder's stages are how a customer
+     * is told what is happening, and skipping from full access to cancelled
+     * because a run was missed is exactly the "immediate exclusion" the
+     * specification warns about.
+     */
+    private function stepTowards(SubscriptionState $current, SubscriptionState $target): ?SubscriptionState
     {
-        $document = $this->documents->find($billingDocumentId);
+        foreach ([SubscriptionState::PastDue, SubscriptionState::Unpaid, SubscriptionState::Canceled] as $step) {
+            if ($step === $target) {
+                break;
+            }
 
-        $this->outbox->record(new OutboxEvent('billing_document.uncollectible', [
-            'billing_document_id' => $billingDocumentId,
-            // The split the ledger mapping needs. Without it the entry cannot
-            // be built and the event would retry for ever at the relay.
-            'total_minor' => $document->total->amountMinor,
-            'tax_minor' => $document->tax->amountMinor,
-            'currency' => $document->total->currency->code,
-        ]));
+            if ($this->machine->allows($current, $step)) {
+                return $step;
+            }
+        }
+
+        return null;
     }
 
-    private function isPaid(string $billingDocumentId): bool
+    private function writeOff(string $billingDocumentId): void
+    {
+        // Idempotent in Billing: a document already written off comes back
+        // unchanged. The status and the ledger event move together there, in
+        // one transaction, so "written off" and "booked" cannot disagree.
+        $this->documents->writeOff($billingDocumentId, 'dunning:uncollectible');
+    }
+
+    /**
+     * Whether this document is out of the chase for good.
+     *
+     * Paid, voided, or already written off. A voided document was never owed
+     * and a written-off one has been given up on — chasing either is chasing
+     * money nobody expects.
+     */
+    private function isSettled(string $billingDocumentId): bool
     {
         $status = $this->documents->find($billingDocumentId)->status;
 
-        return in_array($status, [DocumentStatus::Paid, DocumentStatus::Void], true);
+        return in_array(
+            $status,
+            [DocumentStatus::Paid, DocumentStatus::Void, DocumentStatus::Uncollectible],
+            true
+        );
     }
 
     private function countExhaustedAt(Carbon $now): int

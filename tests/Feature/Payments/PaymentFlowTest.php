@@ -581,10 +581,12 @@ it('a használható fizetési mód a LEGUTÓBB hozzáadott, nem leválasztott', 
     $customer = app(Customers::class)->create('Sorrend Ügyfél')->id;
 
     $first = $this->payments->storePaymentMethod($customer, 'pm_first', 'visa', '4242');
+    $this->payments->acceptMandate($first->id, 'v1', 'Hozzájárulok.', 'HU');
 
     expect($this->payments->usablePaymentMethodFor($customer))->toBe($first->id);
 
     $second = $this->payments->storePaymentMethod($customer, 'pm_second', 'visa', '1111');
+    $this->payments->acceptMandate($second->id, 'v1', 'Hozzájárulok.', 'HU');
 
     expect($this->payments->usablePaymentMethodFor($customer))->toBe($second->id);
 });
@@ -592,11 +594,33 @@ it('a használható fizetési mód a LEGUTÓBB hozzáadott, nem leválasztott', 
 it('a LEVÁLASZTOTT fizetési mód nem használható — akkor sem, ha ő a legújabb', function () {
     $customer = app(Customers::class)->create('Leválasztott Ügyfél')->id;
     $method = $this->payments->storePaymentMethod($customer, 'pm_only', 'visa', '4242');
+    $this->payments->acceptMandate($method->id, 'v1', 'Hozzájárulok.', 'HU');
 
     $this->payments->detachPaymentMethod($method->id, 'card_stolen');
 
     // Nem üres string, nem a régi: NINCS mivel fizetni. A dunning ezt
     // kihagyott kísérletként kezeli, nem elutasításként.
+    expect($this->payments->usablePaymentMethodFor($customer))->toBeNull();
+});
+
+it('MANDÁTUM nélkül a kártya nem használható háttérterhelésre', function () {
+    // Off-session terhelés mandátum nélkül nem indítható. A dunning ezt így
+    // kihagyott kísérletnek látja és az ügyfélre vár — ahelyett, hogy a
+    // szolgáltató elutasításaként számolná el, ami a mi hibánk lenne az ő
+    // rovására.
+    $customer = app(Customers::class)->create('Mandátum Nélküli')->id;
+    $this->payments->storePaymentMethod($customer, 'pm_nomandate', 'visa', '4242');
+
+    expect($this->payments->usablePaymentMethodFor($customer))->toBeNull();
+});
+
+it('a VISSZAVONT mandátumú kártya sem használható', function () {
+    $customer = app(Customers::class)->create('Visszavont Mandátum')->id;
+    $method = $this->payments->storePaymentMethod($customer, 'pm_revoked', 'visa', '4242');
+    $mandate = $this->payments->acceptMandate($method->id, 'v1', 'Hozzájárulok.', 'HU');
+
+    DB::table('mandates')->where('id', $mandate->id)->update(['revoked_at' => now()]);
+
     expect($this->payments->usablePaymentMethodFor($customer))->toBeNull();
 });
 
