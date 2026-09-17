@@ -69,7 +69,7 @@ Route::prefix('v1')
         // Read-only by construction: only GET is registered, so a write gets
         // a 405 from the router rather than a 404 that would read as a typo.
         Route::prefix('reporting')
-            ->middleware('scope:reporting.read')
+            ->middleware(['scope:reporting.read', 'throttle.tenant:ventpay-reporting'])
             ->group(function (): void {
                 Route::get('revenue', [ReportingController::class, 'revenue']);
                 Route::get('subscriptions', [ReportingController::class, 'subscriptions']);

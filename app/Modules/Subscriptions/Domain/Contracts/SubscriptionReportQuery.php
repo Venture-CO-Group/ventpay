@@ -33,12 +33,28 @@ interface SubscriptionReportQuery
     public function countsByState(): array;
 
     /**
-     * Subscriptions that entered a billable state in the window.
+     * How many subscriptions were carrying revenue at a given moment.
+     *
+     * Read from the event log, not reconstructed by arithmetic. The first
+     * version subtracted this window's arrivals from today's count, which
+     * mixed two populations — arrivals counted every state, the base counted
+     * only the paying ones — and made the churn denominator smallest exactly
+     * in the months with the most trials. For a window in the past it was
+     * worse than approximate: it described no moment at all.
+     */
+    public function payingAt(Carbon $moment): int;
+
+    /**
+     * Subscriptions that entered a revenue-carrying state during the window.
+     *
+     * Movement, not population: a subscription that churned and came back
+     * counts in both directions, which is what the word means.
      */
     public function startedBetween(Carbon $from, Carbon $to): int;
 
     /**
-     * Subscriptions that ended in the window — churn's numerator.
+     * Subscriptions that left a revenue-carrying state during the window —
+     * churn's numerator.
      */
     public function endedBetween(Carbon $from, Carbon $to): int;
 }

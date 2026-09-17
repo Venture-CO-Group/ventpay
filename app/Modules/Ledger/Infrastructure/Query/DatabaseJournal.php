@@ -36,6 +36,7 @@ final readonly class DatabaseJournal implements Journal
         $query = $this->entries()
             ->when($from !== null, fn ($q) => $q->where('occurred_at', '>=', $from))
             ->when($to !== null, fn ($q) => $q->where('occurred_at', '<', $to))
+            ->where($this->settled(...))
             ->orderBy('sequence');
 
         if ($cursor !== null) {
@@ -79,6 +80,10 @@ final readonly class DatabaseJournal implements Journal
             ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
             ->when($from !== null, fn ($q) => $q->where('journal_entries.occurred_at', '>=', $from))
             ->when($to !== null, fn ($q) => $q->where('journal_entries.occurred_at', '<', $to))
+            // The same horizon as the pages. Otherwise the balance would
+            // describe a set the pages do not cover, and `balances` would be
+            // answering about entries the reader never receives.
+            ->where(fn (Builder $q) => $this->settled($q))
             ->selectRaw('journal_lines.account_code,
                 sum(case when journal_lines.debit_minor > 0 then journal_lines.huf_amount_minor else 0 end) as debit,
                 sum(case when journal_lines.credit_minor > 0 then journal_lines.huf_amount_minor else 0 end) as credit')
@@ -128,6 +133,34 @@ final readonly class DatabaseJournal implements Journal
         }
 
         return $lines;
+    }
+
+    /**
+     * Rows whose writing transaction is no longer in flight.
+     *
+     * `sequence` is assigned by `nextval` at INSERT; a row becomes visible at
+     * COMMIT. A slower transaction takes a LOWER sequence and appears LATER,
+     * so a reader paging by sequence can pass the place where it belongs and
+     * never come back — measured with two connections, an entry that no page
+     * ever returned. In a ledger export that is missing money, and nothing in
+     * the response says so.
+     *
+     * Below `pg_snapshot_xmin` means: no transaction still running is old
+     * enough to have written this row. Such a set cannot grow behind the
+     * reader.
+     *
+     * Two exceptions, both deliberate. A null `xact_id` predates the column,
+     * and those entries committed long ago. And a row written by the READER'S
+     * OWN transaction is visible to it and settled from its point of view —
+     * without that, a caller that posts and then exports in one transaction
+     * would not see what it just wrote, and every test in this suite runs
+     * inside one.
+     */
+    private function settled(Builder $query, string $table = 'journal_entries'): void
+    {
+        $query->whereNull($table.'.xact_id')
+            ->orWhereRaw($table.'.xact_id < pg_snapshot_xmin(pg_current_snapshot())::text::bigint')
+            ->orWhereRaw($table.'.xact_id = pg_current_xact_id_if_assigned()::text::bigint');
     }
 
     private function entries(): Builder

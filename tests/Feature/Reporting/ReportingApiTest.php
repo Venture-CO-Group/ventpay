@@ -209,4 +209,47 @@ it('a riport-olvasás SEMMIT nem ír', function () {
     }
 
     expect($writes)->toBe([]);
+
+    // A `DB::listen` csak a SZINKRON SQL-t látja. Egy job, ami ír — audit,
+    // outbox, mérés —, `Queue::fake()` mellett zölden átmenne, élesben pedig
+    // írna. A sorba tett munka is írás, csak később.
+    Queue::assertNothingPushed();
+});
+
+it('a MEGFORDULT ablak 422, nem 200 nullákkal', function () {
+    // Az `after:from` szabály csak a MEGADOTT `to`-t védi. Egy magányos,
+    // jövőbeli `from` mellett az ablak megfordul, és minden szám szerkezetileg
+    // nulla lesz — a 200 azt üzenné, hogy nem történt semmi.
+    get_report('/v1/reporting/subscriptions?from=2099-01-01T00:00:00Z', $this->tenant->id)
+        ->assertStatus(422)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/invalid-window');
+
+    // A megadott, fordított pár a validáción bukik el — az is 422.
+    get_report('/v1/reporting/subscriptions?from=2026-05-01T00:00:00Z&to=2026-04-01T00:00:00Z', $this->tenant->id)
+        ->assertStatus(422);
+});
+
+it('a naplótétel NEM adja ki a globális sorszámot', function () {
+    // A sorszám egyetlen globális számlálóból jön: két saját tétel közti rés
+    // megmondja, hány tételt könyvelt közben az ÖSSZES többi bérlő. Napi
+    // lekérdezéssel felrajzolható a platform teljes forgalma.
+    $this->context->bind($this->tenant->id);
+
+    $money = Money::of(1_000, new Currency('HUF', 0));
+
+    app(Ledger::class)->post(new JournalEntryDraft(
+        description: 'tetel',
+        currency: new Currency('HUF', 0),
+        lines: [
+            JournalLineDraft::debit('1100', $money, $money),
+            JournalLineDraft::credit('4100', $money, $money),
+        ],
+    ));
+
+    $this->context->forget();
+
+    $entry = get_report('/v1/reporting/ledger', $this->tenant->id)->assertOk()->json('entries.0');
+
+    expect($entry)->not->toHaveKey('sequence')
+        ->and($entry)->toHaveKeys(['id', 'occurred_at', 'description', 'lines']);
 });

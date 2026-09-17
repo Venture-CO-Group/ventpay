@@ -41,6 +41,12 @@ final readonly class RevenueSnapshot
         public int $trialing,
         public int $usageBased,
         /**
+         * Charges whose price could not be resolved, or carried no amount.
+         * Not usage-based — incomplete, which is a different problem and a
+         * different fix.
+         */
+        public int $unpriced,
+        /**
          * True while the ledger is not the authority (specifikáció 14.5). The
          * figures are then computed from the operational tables, which is
          * useful and is not the books; saying so on every response is cheaper

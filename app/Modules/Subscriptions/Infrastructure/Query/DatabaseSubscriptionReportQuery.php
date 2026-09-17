@@ -23,6 +23,11 @@ use Illuminate\Support\Carbon;
  * A trial is therefore not revenue. It is the most common way a run rate
  * lies, and the rule that excludes it is the same rule that stops a trial
  * being invoiced.
+ *
+ * Movement and history come from `subscription_events`, which is complete from
+ * birth — creation writes an event with a null `from_state` — so the state at
+ * any past moment is the `to_state` of the last event at or before it. That is
+ * a fact in the table rather than a figure derived from today's counts.
  */
 final readonly class DatabaseSubscriptionReportQuery implements SubscriptionReportQuery
 {
@@ -30,18 +35,10 @@ final readonly class DatabaseSubscriptionReportQuery implements SubscriptionRepo
 
     public function recurringCharges(): array
     {
-        $states = array_values(array_map(
-            fn (SubscriptionState $state): string => $state->value,
-            array_filter(
-                SubscriptionState::cases(),
-                fn (SubscriptionState $state): bool => $state->hasDocumentForPeriod(),
-            ),
-        ));
-
         $rows = $this->database->connection()
             ->table('subscription_items')
             ->join('subscriptions', 'subscriptions.id', '=', 'subscription_items.subscription_id')
-            ->whereIn('subscriptions.state', $states)
+            ->whereIn('subscriptions.state', self::payingStates())
             ->select([
                 'subscription_items.subscription_id',
                 'subscription_items.price_id',
@@ -92,26 +89,80 @@ final readonly class DatabaseSubscriptionReportQuery implements SubscriptionRepo
         return $counts;
     }
 
+    public function payingAt(Carbon $moment): int
+    {
+        // The last event at or before the moment, per subscription, and
+        // whether the state it left behind carries revenue. `distinct on` does
+        // this in one pass; the alternative — a correlated max() — reads the
+        // table twice and answers the same question.
+        $latest = $this->database->connection()
+            ->table('subscription_events')
+            ->selectRaw('distinct on (subscription_id) subscription_id, to_state')
+            ->where('occurred_at', '<=', $moment)
+            ->orderBy('subscription_id')
+            ->orderByDesc('occurred_at')
+            // Same second, different events: the sequence decides. The
+            // timestamp cannot — its precision is zero, and a creation and its
+            // activation in one request share it.
+            ->orderByDesc('sequence');
+
+        return $this->database->connection()
+            ->query()
+            ->fromSub($latest, 'latest')
+            ->whereIn('latest.to_state', self::payingStates())
+            ->count();
+    }
+
     public function startedBetween(Carbon $from, Carbon $to): int
     {
-        return $this->database->connection()
-            ->table('subscriptions')
-            ->where('created_at', '>=', $from)
-            ->where('created_at', '<', $to)
-            ->count();
+        return $this->crossings($from, $to, into: true);
     }
 
     public function endedBetween(Carbon $from, Carbon $to): int
     {
-        // `ended_at`, not `canceled_at`: a cancellation scheduled for the end
-        // of the period is not churn on the day it was requested — the customer
-        // is still paying, and counting it early makes churn spike in the month
-        // somebody ran a retention campaign.
-        return $this->database->connection()
-            ->table('subscriptions')
-            ->whereNotNull('ended_at')
-            ->where('ended_at', '>=', $from)
-            ->where('ended_at', '<', $to)
-            ->count();
+        return $this->crossings($from, $to, into: false);
+    }
+
+    /**
+     * Subscriptions that crossed the revenue line in the window.
+     *
+     * Counted as distinct subscriptions rather than as events: a subscription
+     * that failed, recovered and failed again inside one month churned once
+     * as far as a churn figure is concerned, and three times as far as the
+     * event log is concerned. The first is the question anybody is asking.
+     */
+    private function crossings(Carbon $from, Carbon $to, bool $into): int
+    {
+        $paying = self::payingStates();
+
+        $query = $this->database->connection()
+            ->table('subscription_events')
+            ->where('occurred_at', '>=', $from)
+            ->where('occurred_at', '<', $to);
+
+        if ($into) {
+            // A null `from_state` is the creation event: a subscription born
+            // straight into a paying state has entered it.
+            $query->whereIn('to_state', $paying)
+                ->where(fn ($q) => $q->whereNull('from_state')->orWhereNotIn('from_state', $paying));
+        } else {
+            $query->whereIn('from_state', $paying)->whereNotIn('to_state', $paying);
+        }
+
+        return $query->distinct()->count('subscription_id');
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function payingStates(): array
+    {
+        return array_values(array_map(
+            fn (SubscriptionState $state): string => $state->value,
+            array_filter(
+                SubscriptionState::cases(),
+                fn (SubscriptionState $state): bool => $state->hasDocumentForPeriod(),
+            ),
+        ));
     }
 }

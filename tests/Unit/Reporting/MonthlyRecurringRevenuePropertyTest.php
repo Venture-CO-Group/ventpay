@@ -81,12 +81,20 @@ it('a végösszeg a PONTOS összeg fél-felfelé kerekítése, köztes kerekít�
             "eset {$case}: a kerekített {$rounded} messzebb van a pontos {$numerator}/{$denominator} összegtől, mint fél egység",
         );
 
-        // Döntetlennél a nullától elfelé. Enélkül a fenti állítás a lefelé
-        // kerekítést is átengedné a pontos felezőponton.
+        // Döntetlennél a nullától ELFELÉ. Enélkül a fenti állítás a nulla felé
+        // kerekítést is átengedné a pontos felezőponton — és a korábbi alak
+        // pontosan ezt tette: a `bcdiv(…, 0)` a nulla felé CSONKOL, tehát a
+        // rossz jelöltet állította elő, az összehasonlítás pedig `>=` volt,
+        // amin a rossz jelölt is átment. Mutációval mérve: a „döntetlen a
+        // nulla felé" változat kétszáz esetből nullán bukott el.
         if (bccomp(bcmul($magnitude, '2'), $denominator) === 0) {
+            // A csonkolás nem `floor` negatívra, ezért a nulla felé eső
+            // szomszédot explicit képezzük, és SZIGORÚ relációval zárjuk ki.
+            $towardZero = bcdiv($numerator, $denominator, 0);
+
             $awayFromZero = bccomp($numerator, '0') >= 0
-                ? bccomp($rounded, bcdiv($numerator, $denominator, 0)) >= 0
-                : bccomp($rounded, bcdiv($numerator, $denominator, 0)) <= 0;
+                ? bccomp($rounded, $towardZero) > 0
+                : bccomp($rounded, $towardZero) < 0;
 
             expect($awayFromZero)->toBeTrue("eset {$case}: a döntetlen a nulla FELÉ kerekült");
         }
@@ -157,4 +165,29 @@ it('a SORREND a véletlen eseteken sem számít', function () {
         expect($shuffled->total(new Currency('HUF', 0))->amountMinor)
             ->toBe($forward->total(new Currency('HUF', 0))->amountMinor, "eset {$case}");
     }
+});
+
+it('a DÖNTETLEN irányát determinisztikus esetek is rögzítik', function () {
+    // A véletlen sorozat háromszor talál döntetlent kétszáz esetből; ha egy
+    // mag eltolódik, akár nullaszor. Az irány nem függhet a szerencsén —
+    // különösen, mert a `Rounding::MODE` az EGÉSZ rendszerre `half_up`-ot ír
+    // elő, és a sztornó szimmetriája ezen áll.
+    foreach ([[1, 1], [3, 2], [-1, -1], [-3, -2]] as [$amount, $expected]) {
+        $mrr = new MonthlyRecurringRevenue;
+        $mrr->add(Money::of($amount, new Currency('HUF', 0)), 'month', 2);
+
+        expect($mrr->total(new Currency('HUF', 0))->amountMinor)->toBe($expected);
+    }
+});
+
+it('a tétel és a SZTORNÓJA kiüti egymást', function () {
+    // Ez az, amiért a döntetlen a nullától elfelé megy: a nulla felé kerekítve
+    // egy 0,5-ös tétel 0 lenne, a −0,5-ös is 0, és a kettő összege stimmelne —
+    // de a fél felfelé mellett +1 és −1, ami szintén nulla. A szimmetria a
+    // lényeg, nem az érték.
+    $mrr = new MonthlyRecurringRevenue;
+    $mrr->add(Money::of(1, new Currency('HUF', 0)), 'month', 2);
+    $mrr->add(Money::of(-1, new Currency('HUF', 0)), 'month', 2);
+
+    expect($mrr->total(new Currency('HUF', 0))->amountMinor)->toBe(0);
 });

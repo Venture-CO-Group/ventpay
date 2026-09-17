@@ -6,6 +6,7 @@ namespace App\Modules\Reporting\Domain;
 
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\Rounding;
 use InvalidArgumentException;
 
 /**
@@ -114,6 +115,14 @@ final class MonthlyRecurringRevenue
 
     /**
      * Sum the buckets over their least common multiple, then divide once.
+     *
+     * The division is the money kernel's, not a local one. `Rounding` already
+     * owns half-up for the whole system — away from zero on a tie, so a charge
+     * and its reversal cancel — and it refuses to leave the 64-bit range
+     * instead of saturating. A local `(int)` cast did saturate: a thousand
+     * subscriptions at the maximum validated price reported PHP_INT_MAX as the
+     * annual run rate, silently, and a wrong number that does not raise is
+     * worse than an error.
      */
     private function rounded(Currency $currency, int $times): int
     {
@@ -123,52 +132,36 @@ final class MonthlyRecurringRevenue
             return 0;
         }
 
-        $common = 1;
+        // In bcmath, not PHP integers. The denominators are 12 × interval
+        // count, the count runs to 365, and their least common multiple leaves
+        // the 64-bit range after about forty distinct values — where the
+        // multiplication would turn into a float and `: int` would throw. A
+        // tenant with a varied enough price list would then get a 500 on every
+        // revenue report, for as long as the data stood.
+        $common = '1';
 
         foreach (array_keys($buckets) as $denominator) {
-            $common = self::lcm($common, $denominator);
+            $common = self::lcm($common, (string) $denominator);
         }
 
         $numerator = '0';
 
         foreach ($buckets as $denominator => $sum) {
-            $numerator = bcadd($numerator, bcmul($sum, (string) intdiv($common, $denominator)));
+            $numerator = bcadd($numerator, bcmul($sum, bcdiv($common, (string) $denominator, 0)));
         }
 
-        $numerator = bcmul($numerator, (string) $times);
-
-        return (int) self::divideHalfUp($numerator, (string) $common);
+        return Rounding::halfUpExact($numerator, (string) $times, $common);
     }
 
-    /**
-     * Half-up on the magnitude, so a negative rounds away from zero the same
-     * way a positive does — otherwise a refundable charge and its reversal
-     * would not cancel.
-     */
-    private static function divideHalfUp(string $numerator, string $denominator): string
+    private static function lcm(string $a, string $b): string
     {
-        $negative = bccomp($numerator, '0') < 0;
-        $magnitude = $negative ? bcmul($numerator, '-1') : $numerator;
-
-        // (2n + d) / 2d, integer division: the textbook half-up without a float.
-        $rounded = bcdiv(
-            bcadd(bcmul($magnitude, '2'), $denominator),
-            bcmul($denominator, '2'),
-            0,
-        );
-
-        return $negative ? bcmul($rounded, '-1') : $rounded;
+        return bcmul(bcdiv($a, self::gcd($a, $b), 0), $b);
     }
 
-    private static function lcm(int $a, int $b): int
+    private static function gcd(string $a, string $b): string
     {
-        return intdiv($a, self::gcd($a, $b)) * $b;
-    }
-
-    private static function gcd(int $a, int $b): int
-    {
-        while ($b !== 0) {
-            [$a, $b] = [$b, $a % $b];
+        while (bccomp($b, '0') !== 0) {
+            [$a, $b] = [$b, bcmod($a, $b)];
         }
 
         return $a;

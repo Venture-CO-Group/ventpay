@@ -7,6 +7,7 @@ namespace App\Modules\Reporting\Http\Controllers;
 use App\Modules\Ledger\Domain\Query\JournalEntryRow;
 use App\Modules\Ledger\Domain\Query\JournalLineRow;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Http\Problem\Problem;
 use App\Modules\Reporting\Domain\Contracts\LedgerReport;
 use App\Modules\Reporting\Domain\Contracts\RevenueReport;
 use App\Modules\Reporting\Domain\Contracts\SubscriptionsReport;
@@ -75,6 +76,18 @@ final class ReportingController extends Controller
         $to = isset($validated['to']) ? Carbon::parse($validated['to']) : Carbon::now();
         $from = isset($validated['from']) ? Carbon::parse($validated['from']) : $to->copy()->subMonth();
 
+        if (! $from->lessThan($to)) {
+            // `after:from` only guards a `to` that was sent. A lone `from` in
+            // the future gave an inverted window, and a 200 on a report whose
+            // every figure is zero by construction reads as "nothing happened".
+            return Problem::response(
+                status: 422,
+                type: 'invalid-window',
+                title: 'The window ends before it begins.',
+                detail: 'The `from` moment must be earlier than `to`, which defaults to now.',
+            );
+        }
+
         $snapshot = $this->subscriptions->between($from, $to);
 
         return response()->json([
@@ -130,6 +143,7 @@ final class ReportingController extends Controller
             // list.
             'trialing' => ['subscriptions' => $snapshot->trialing],
             'usage_based' => ['subscriptions' => $snapshot->usageBased],
+            'unpriced' => ['subscriptions' => $snapshot->unpriced],
         ];
     }
 
@@ -149,7 +163,11 @@ final class ReportingController extends Controller
     {
         return [
             'id' => $entry->id,
-            'sequence' => $entry->sequence,
+            // The sequence is NOT published. It comes from one global
+            // counter, so the gap between two of a tenant's own entries
+            // counts what every other tenant booked in between: a daily poll
+            // draws the platform's whole transaction volume and its growth.
+            // The cursor is opaque and carries it; nobody needs the number.
             'occurred_at' => $entry->occurredAt->toIso8601String(),
             'description' => $entry->description,
             'currency' => $entry->currency,

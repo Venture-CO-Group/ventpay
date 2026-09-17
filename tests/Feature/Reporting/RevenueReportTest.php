@@ -6,11 +6,17 @@ use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Fx\Domain\Contracts\Fx;
+use App\Modules\Ledger\Domain\Contracts\Ledger;
+use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Reporting\Domain\Contracts\RevenueReport;
+use App\Modules\Reporting\Domain\UnreportableCharge;
+use App\Modules\Reporting\Infrastructure\CompositeRevenueReport;
+use App\Modules\Subscriptions\Domain\Contracts\SubscriptionReportQuery;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Support\Carbon;
@@ -260,4 +266,45 @@ it('a riportban nem szereplő deviza NULLA, a saját kitevőjével', function ()
         ->and($snapshot->monthlyIn('EUR')->currency->exponent)->toBe(2)
         ->and($snapshot->annualIn('EUR')->isZero())->toBeTrue()
         ->and($snapshot->atRiskIn('HUF')->currency->exponent)->toBe(0);
+});
+
+it('a FEL NEM OLDHATÓ ár nem tűnik el csendben az ütemből', function () {
+    // Ugyanaz a szabály, mint a válthatatlan devizánál: ami kimarad, azt
+    // MEGNEVEZZÜK. Egy elejtett terhelés az ütemet csendben kisebbé teszi, és
+    // a kisebb szám az, amire valaki tervez.
+    //
+    // A séma ezt ma nem engedi előállni — idegen kulcs köti a tételt az árhoz,
+    // és publikált verzió ára nem írható át. Az ág ezért VÉDEKEZŐ, és varraton
+    // át mérjük: az adat elrontása helyett a katalógus ad vissza üreset.
+    $version = reporting_plan('pro', Money::of(10_000, $this->huf));
+    reporting_subscribe($version, SubscriptionState::Active);
+
+    $catalogue = Mockery::mock(Catalogue::class);
+    $catalogue->shouldReceive('pricesByIds')->andReturn([]);
+
+    $report = new CompositeRevenueReport(
+        app(SubscriptionReportQuery::class),
+        $catalogue,
+        app(Currencies::class),
+        app(Fx::class),
+        app(Ledger::class),
+    );
+
+    $snapshot = $report->asOf(Carbon::now());
+
+    expect($snapshot->monthlyIn('HUF')->isZero())->toBeTrue()
+        ->and($snapshot->unpriced)->toBe(1)
+        ->and($snapshot->usageBased)->toBe(0);
+});
+
+it('a saját TÁBLÁNKBÓL jövő hibás periódus nem a hívó hibája', function () {
+    // Egy ismeretlen `billing_interval` a mi adatunk, nem a kérésé. 400
+    // „invalid-request"-ként a hívó a saját paramétereit keresné, amikkel
+    // semmi baj.
+    $version = reporting_plan('pro', Money::of(10_000, $this->huf));
+    $id = reporting_subscribe($version, SubscriptionState::Active);
+
+    DB::table('subscriptions')->where('id', $id)->update(['billing_interval' => 'biweek']);
+
+    expect(fn () => $this->report->asOf(Carbon::now()))->toThrow(UnreportableCharge::class);
 });

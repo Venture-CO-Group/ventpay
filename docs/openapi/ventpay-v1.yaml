@@ -876,7 +876,10 @@ paths:
                     description: A churn nevezője — az ablak ELEJI bázis, nem a mai.
                   provisional: { $ref: '#/components/schemas/Provisional' }
         '422':
-          description: A `to` nem későbbi a `from`-nál.
+          description: >
+            Az ablak vége nem későbbi a kezdeténél (`invalid-window`). Egy
+            megfordult ablak minden száma szerkezetileg nulla, és a 200 azt
+            üzenné, hogy nem történt semmi.
           content:
             application/problem+json:
               schema:
@@ -898,6 +901,15 @@ paths:
         ellenőrizni a saját letöltését. A `balances` azt mondja meg, egyezik-e
         a tartozik és a követel — ha nem, az nem megjelenítési részlet, hanem
         egy tétel, aminek a könyvelés szerint nem lenne szabad léteznie.
+
+
+        **Az export a még REPÜLÉSBEN lévő tételeket nem adja ki.** A könyvelési
+        sorszámot a beszúrás adja, a láthatóságot a commit — és a két sorrend
+        nem ugyanaz: egy lassabb tranzakció alacsonyabb sorszámot kap és később
+        jelenik meg. Ezért a lapozás csak olyan tételeket ad vissza, amiknek az
+        író tranzakciója már lezárult; egy éppen születő tétel a KÖVETKEZŐ
+        lekérésben jelenik meg, a maga helyén. Enélkül a kurzor túllépne rajta,
+        és a tétel soha nem kerülne egyetlen lapra sem.
       operationId: ledgerReport
       security:
         - serviceToken: [reporting.read]
@@ -1135,7 +1147,7 @@ components:
     ExcludedFromRunRate:
       type: object
       description: Ami nem számít bele az ütembe, darabszámmal — hogy a szám ne csendben legyen kisebb.
-      required: [trialing, usage_based]
+      required: [trialing, usage_based, unpriced]
       properties:
         trialing:
           type: object
@@ -1147,16 +1159,20 @@ components:
           required: [subscriptions]
           properties:
             subscriptions: { type: integer }
+        unpriced:
+          type: object
+          description: >
+            Terhelés, aminek az ára nem oldható fel, vagy nem hordoz összeget.
+            Nem használatalapú — hiányos, ami más probléma és más javítás.
+          required: [subscriptions]
+          properties:
+            subscriptions: { type: integer }
 
     JournalEntry:
       type: object
-      required: [id, sequence, occurred_at, description, currency, total_minor, manual, lines]
+      required: [id, occurred_at, description, currency, total_minor, manual, lines]
       properties:
         id: { type: string, format: uuid }
-        sequence:
-          type: integer
-          format: int64
-          description: Monoton, hézagmentes könyvelési sorszám. A lapozás kurzora ebből jön.
         occurred_at: { type: string, format: date-time }
         description: { type: string }
         currency: { type: string, minLength: 3, maxLength: 3 }

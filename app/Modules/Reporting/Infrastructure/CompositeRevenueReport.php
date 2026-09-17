@@ -16,10 +16,12 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Reporting\Domain\Contracts\RevenueReport;
 use App\Modules\Reporting\Domain\MonthlyRecurringRevenue;
 use App\Modules\Reporting\Domain\RevenueSnapshot;
+use App\Modules\Reporting\Domain\UnreportableCharge;
 use App\Modules\Subscriptions\Domain\Contracts\SubscriptionReportQuery;
 use App\Modules\Subscriptions\Domain\Query\RecurringCharge;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Support\Carbon;
+use InvalidArgumentException;
 
 /**
  * The run rate, composed from the modules that own the facts.
@@ -55,11 +57,18 @@ final readonly class CompositeRevenueReport implements RevenueReport
         $atRisk = new MonthlyRecurringRevenue;
         $ending = new MonthlyRecurringRevenue;
         $usageBased = 0;
+        $unpriced = 0;
 
         foreach ($charges as $charge) {
             $price = $prices[$charge->priceId] ?? null;
 
             if ($price === null) {
+                // The same rule as the unconvertible currencies two screens
+                // down: what is left out is NAMED. Dropping it would make the
+                // run rate quietly smaller than the business, and quietly
+                // smaller is the number somebody plans against.
+                $unpriced++;
+
                 continue;
             }
 
@@ -77,14 +86,25 @@ final readonly class CompositeRevenueReport implements RevenueReport
             $amount = $price->amount;
 
             if ($amount === null) {
-                $usageBased++;
+                // A fixed price with no amount is not usage-based, it is
+                // incomplete. Counting it under the other heading would say
+                // something false about the catalogue.
+                $unpriced++;
 
                 continue;
             }
 
             $line = $amount->times($charge->quantity);
 
-            $monthly->add($line, $charge->interval, $charge->intervalCount);
+            try {
+                $monthly->add($line, $charge->interval, $charge->intervalCount);
+            } catch (InvalidArgumentException $e) {
+                // The interval came out of our own table, not out of the
+                // request. Left as an InvalidArgumentException it renders as a
+                // 400 "invalid-request", and the caller goes looking through
+                // their own parameters for a fault that is on this side.
+                throw UnreportableCharge::interval($charge->subscriptionId, $charge->interval);
+            }
 
             if ($charge->state === SubscriptionState::PastDue->value) {
                 $atRisk->add($line, $charge->interval, $charge->intervalCount);
@@ -138,11 +158,17 @@ final readonly class CompositeRevenueReport implements RevenueReport
             $monthlyHuf = $monthlyHuf->plus($month->amount);
             $annualHuf = $annualHuf->plus($year->amount);
 
-            $rateIds = array_merge($rateIds, $month->rateIds());
-            $stale = $stale || $month->stale;
+            // Both conversions, not just the monthly one. They ask the same
+            // day and today get the same quotation — but "today they agree" is
+            // how an incomplete citation survives review, and a citation that
+            // looks complete is worse than none.
+            foreach ([$month, $year] as $conversion) {
+                $rateIds = array_merge($rateIds, $conversion->rateIds());
+                $stale = $stale || $conversion->stale;
 
-            if ($month->quoteDate() !== null) {
-                $quoteDates[] = $month->quoteDate();
+                if ($conversion->quoteDate() !== null) {
+                    $quoteDates[] = $conversion->quoteDate();
+                }
             }
         }
 
@@ -164,6 +190,7 @@ final readonly class CompositeRevenueReport implements RevenueReport
             fxStale: $stale,
             trialing: $counts[SubscriptionState::Trialing->value] ?? 0,
             usageBased: $usageBased,
+            unpriced: $unpriced,
             provisional: ! $this->ledger->isAuthoritative(),
         );
     }

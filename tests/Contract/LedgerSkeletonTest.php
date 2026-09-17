@@ -87,7 +87,13 @@ it('a ledgerbe egyetlen belépési pont vezet', function () {
             continue;
         }
 
-        foreach (['->insert(', '->update(', '->delete(', '->upsert(', '->truncate(', '->increment(', '->decrement('] as $write) {
+        $writes = [
+            '->insert(', '->insertGetId(', '->insertUsing(', '->insertOrIgnore(',
+            '->update(', '->updateOrInsert(', '->upsert(', '->delete(', '->truncate(',
+            '->increment(', '->decrement(', '->statement(', '->unprepared(',
+        ];
+
+        foreach ($writes as $write) {
             if (str_contains($contents, $write)) {
                 $offenders[] = $relative.' → olvasónak van jelölve, mégis ír: '.$write;
             }

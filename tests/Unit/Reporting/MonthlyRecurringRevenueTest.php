@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Platform\Domain\Money\AmountOutOfRange;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Reporting\Domain\MonthlyRecurringRevenue;
@@ -130,4 +131,49 @@ it('az ÉVES ütem a havi tizenkétszerese, kerekítés nélkül', function () {
 
     // 100 000 / 12 × 12 = 100 000 pontosan, nem 8333 × 12 = 99 996.
     expect($mrr->annual(new Currency('HUF', 0))->amountMinor)->toBe(100_000);
+});
+
+it('a TÚLCSORDULÁS hangos hiba, nem telített szám', function () {
+    // A `(int)` cast PHP-ban TELÍTŐDIK `PHP_INT_MAX`-ra, nem dob. Ezer
+    // előfizetés a validáció által engedett maximális áron 9 223 372 036 854 775 807-et
+    // adott vissza ARR-ként a helyes 12 000 000 000 000 000 000 helyett — némán.
+    // Egy szám, ami nem az ARR, és nem szól érte, rosszabb egy hibánál.
+    $mrr = new MonthlyRecurringRevenue;
+
+    foreach (range(1, 1_000) as $i) {
+        $mrr->add(Money::of(1_000_000_000_000_000, new Currency('HUF', 0)), 'month', 1);
+    }
+
+    expect($mrr->total(new Currency('HUF', 0))->amountMinor)->toBe(1_000_000_000_000_000_000);
+
+    expect(fn () => $mrr->annual(new Currency('HUF', 0)))->toThrow(AmountOutOfRange::class);
+});
+
+it('SOKFÉLE periódus mellett sem csordul túl a közös nevező', function () {
+    // A nevezők 12 × periódus-szorzó, a szorzó 365-ig mehet, és a legkisebb
+    // közös többszörösük negyven körüli különböző érték után elhagyja a 64
+    // bites tartományt. PHP-egészként a szorzás floattá válna, a `: int`
+    // visszatérés pedig `TypeError`-t dobna — 500 minden bevételi riportra,
+    // ameddig az adat úgy áll.
+    $mrr = new MonthlyRecurringRevenue;
+
+    foreach (range(1, 60) as $count) {
+        $mrr->add(Money::of(1_200, new Currency('HUF', 0)), 'month', $count);
+    }
+
+    expect($mrr->total(new Currency('HUF', 0))->amountMinor)->toBeGreaterThan(0);
+});
+
+it('a DÖNTETLEN a nullától elfelé kerekül, mindkét előjelre', function () {
+    // 1 / 2 = 0,5 — pontos felezőpont. Fél felfelé: 1, nem 0. A negatívnak
+    // szimmetrikusan −1, különben egy tétel és a sztornója nem üti ki egymást.
+    $positive = new MonthlyRecurringRevenue;
+    $positive->add(Money::of(1, new Currency('HUF', 0)), 'month', 2);
+
+    expect($positive->total(new Currency('HUF', 0))->amountMinor)->toBe(1);
+
+    $negative = new MonthlyRecurringRevenue;
+    $negative->add(Money::of(-1, new Currency('HUF', 0)), 'month', 2);
+
+    expect($negative->total(new Currency('HUF', 0))->amountMinor)->toBe(-1);
 });

@@ -155,6 +155,22 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             return Limit::perMinute((int) Config::get('ventpay.api.rate_limit_per_minute'))->by($key);
         });
 
+        // A fourth bucket, for reporting. Those endpoints read whole tables to
+        // answer one question, and they run on the same database as the
+        // payment path — which specifikáció 22 says must never share
+        // resources with them. At the shared ceiling one tenant could hold
+        // three hundred full scans a minute open; this is the number that
+        // keeps a dashboard usable and an export from becoming an outage.
+        RateLimiter::for('ventpay-reporting', function (Request $request): Limit {
+            $tenants = $this->app->make(TenantContext::class);
+            $actor = $this->app->make(CurrentActor::class)->actor();
+            $client = $actor->id === null ? '' : ':'.$actor->id;
+
+            $key = $tenants->has() ? 'reporting:'.$tenants->id().$client : self::addressKey($request);
+
+            return Limit::perMinute((int) Config::get('ventpay.api.reporting_rate_limit_per_minute'))->by($key);
+        });
+
         RateLimiter::for('ventpay-unauthenticated', fn (Request $request): Limit => Limit::perMinute(
             (int) Config::get('ventpay.api.unauthenticated_rate_limit_per_minute')
         )->by(self::addressKey($request)));
