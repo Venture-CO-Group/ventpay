@@ -180,14 +180,24 @@ it('a DÖNTETLEN irányát determinisztikus esetek is rögzítik', function () {
     }
 });
 
-it('a tétel és a SZTORNÓJA kiüti egymást', function () {
-    // Ez az, amiért a döntetlen a nullától elfelé megy: a nulla felé kerekítve
-    // egy 0,5-ös tétel 0 lenne, a −0,5-ös is 0, és a kettő összege stimmelne —
-    // de a fél felfelé mellett +1 és −1, ami szintén nulla. A szimmetria a
-    // lényeg, nem az érték.
-    $mrr = new MonthlyRecurringRevenue;
-    $mrr->add(Money::of(1, new Currency('HUF', 0)), 'month', 2);
-    $mrr->add(Money::of(-1, new Currency('HUF', 0)), 'month', 2);
+it('a tétel és a SZTORNÓJA kiüti egymást — KÜLÖN kerekítve is', function () {
+    // Egy akkumulátorban a +1 és a −1 ugyanabba a nevező-kosárba kerül, és már
+    // a kerekítés ELŐTT kioltja egymást: az a teszt minden kerekítési mód
+    // mellett zöld lenne, és semmit nem mondana az irányról. Külön kerekítve
+    // viszont a szimmetria valódi állítás: +1 és −1, összegük nulla. Csonkolás
+    // mellett 0 és 0 — szintén nulla, de a DETERMINISZTIKUS döntetlen-tesztek
+    // ott már elbuktak volna; itt az a kérdés, hogy a két irány TÜKÖRKÉPE
+    // egymásnak.
+    $credit = new MonthlyRecurringRevenue;
+    $credit->add(Money::of(1, new Currency('HUF', 0)), 'month', 2);
 
-    expect($mrr->total(new Currency('HUF', 0))->amountMinor)->toBe(0);
+    $reversal = new MonthlyRecurringRevenue;
+    $reversal->add(Money::of(-1, new Currency('HUF', 0)), 'month', 2);
+
+    $left = $credit->total(new Currency('HUF', 0))->amountMinor;
+    $right = $reversal->total(new Currency('HUF', 0))->amountMinor;
+
+    expect($left)->toBe(1)
+        ->and($right)->toBe(-1)
+        ->and($left + $right)->toBe(0);
 });

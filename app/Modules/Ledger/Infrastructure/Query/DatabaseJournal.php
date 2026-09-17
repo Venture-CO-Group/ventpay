@@ -29,14 +29,29 @@ final readonly class DatabaseJournal implements Journal
 
     public function __construct(private DatabaseManager $database) {}
 
-    public function page(?string $cursor, int $limit, ?Carbon $from = null, ?Carbon $to = null): JournalPage
+    public function settledBelow(): int
     {
+        /** @var object{xmin: int|string} $row */
+        $row = $this->database->connection()
+            ->selectOne('select pg_snapshot_xmin(pg_current_snapshot())::text::bigint as xmin');
+
+        return (int) $row->xmin;
+    }
+
+    public function page(
+        ?string $cursor,
+        int $limit,
+        ?Carbon $from = null,
+        ?Carbon $to = null,
+        ?int $settledBelow = null,
+    ): JournalPage {
         $limit = max(1, min($limit, self::MAX_LIMIT));
+        $settledBelow ??= $this->settledBelow();
 
         $query = $this->entries()
             ->when($from !== null, fn ($q) => $q->where('occurred_at', '>=', $from))
             ->when($to !== null, fn ($q) => $q->where('occurred_at', '<', $to))
-            ->where($this->settled(...))
+            ->where(fn (Builder $q) => $this->settled($q, $settledBelow))
             ->orderBy('sequence');
 
         if ($cursor !== null) {
@@ -73,8 +88,21 @@ final readonly class DatabaseJournal implements Journal
         );
     }
 
-    public function trialBalance(?Carbon $from = null, ?Carbon $to = null): array
+    public function withheld(?Carbon $from = null, ?Carbon $to = null, ?int $settledBelow = null): bool
     {
+        $settledBelow ??= $this->settledBelow();
+
+        return $this->entries()
+            ->when($from !== null, fn ($q) => $q->where('occurred_at', '>=', $from))
+            ->when($to !== null, fn ($q) => $q->where('occurred_at', '<', $to))
+            ->whereNot(fn (Builder $q) => $this->settled($q, $settledBelow))
+            ->exists();
+    }
+
+    public function trialBalance(?Carbon $from = null, ?Carbon $to = null, ?int $settledBelow = null): array
+    {
+        $settledBelow ??= $this->settledBelow();
+
         $rows = $this->database->connection()
             ->table('journal_lines')
             ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
@@ -83,7 +111,7 @@ final readonly class DatabaseJournal implements Journal
             // The same horizon as the pages. Otherwise the balance would
             // describe a set the pages do not cover, and `balances` would be
             // answering about entries the reader never receives.
-            ->where(fn (Builder $q) => $this->settled($q))
+            ->where(fn (Builder $q) => $this->settled($q, $settledBelow, 'journal_entries'))
             ->selectRaw('journal_lines.account_code,
                 sum(case when journal_lines.debit_minor > 0 then journal_lines.huf_amount_minor else 0 end) as debit,
                 sum(case when journal_lines.credit_minor > 0 then journal_lines.huf_amount_minor else 0 end) as credit')
@@ -156,11 +184,26 @@ final readonly class DatabaseJournal implements Journal
      * would not see what it just wrote, and every test in this suite runs
      * inside one.
      */
-    private function settled(Builder $query, string $table = 'journal_entries'): void
+    private function settled(Builder $query, int $settledBelow, string $table = 'journal_entries'): void
     {
         $query->whereNull($table.'.xact_id')
-            ->orWhereRaw($table.'.xact_id < pg_snapshot_xmin(pg_current_snapshot())::text::bigint')
-            ->orWhereRaw($table.'.xact_id = pg_current_xact_id_if_assigned()::text::bigint');
+            ->orWhere($table.'.xact_id', '<', $settledBelow)
+            // Above this snapshot's xmax and yet VISIBLE: impossible for a row
+            // written here, because a transaction that starts after a snapshot
+            // cannot have its rows inside it. So the row came from another
+            // cluster — a restore from a dump, a logical migration — where the
+            // counter started again from zero and every restored row looks
+            // like the far future. Without this arm a restored ledger reports
+            // no entries and an empty trial balance, and `balances` answers
+            // true because nothing does equal nothing: the response would say
+            // the books are empty and in order.
+            ->orWhereRaw($table.'.xact_id >= pg_snapshot_xmax(pg_current_snapshot())::text::bigint')
+            // `coalesce`, because `pg_current_xact_id_if_assigned()` is NULL
+            // in a read-only transaction, and `x = NULL` is NULL rather than
+            // false. Negated for the withheld check the NULL survives, the
+            // whole predicate answers neither yes nor no, and a stuck export
+            // would have reported itself complete.
+            ->orWhereRaw($table.'.xact_id = coalesce(pg_current_xact_id_if_assigned()::text::bigint, -1)');
     }
 
     private function entries(): Builder

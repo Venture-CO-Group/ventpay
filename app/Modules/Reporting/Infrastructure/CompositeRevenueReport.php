@@ -37,6 +37,11 @@ final readonly class CompositeRevenueReport implements RevenueReport
 {
     private const BOOK_CURRENCY = 'HUF';
 
+    /**
+     * Charges resolved against the catalogue in one go.
+     */
+    private const BUFFER = 500;
+
     public function __construct(
         private SubscriptionReportQuery $subscriptions,
         private Catalogue $catalogue,
@@ -47,73 +52,28 @@ final readonly class CompositeRevenueReport implements RevenueReport
 
     public function asOf(Carbon $moment): RevenueSnapshot
     {
-        $charges = $this->subscriptions->recurringCharges();
-        $prices = $this->catalogue->pricesByIds(array_map(
-            fn (RecurringCharge $charge): string => $charge->priceId,
-            $charges,
-        ));
-
         $monthly = new MonthlyRecurringRevenue;
         $atRisk = new MonthlyRecurringRevenue;
         $ending = new MonthlyRecurringRevenue;
         $usageBased = 0;
         $unpriced = 0;
 
-        foreach ($charges as $charge) {
-            $price = $prices[$charge->priceId] ?? null;
+        // A buffer, not the whole list. The charges arrive as a stream so a
+        // large tenant cannot exhaust memory in one request, and the prices
+        // are resolved a bufferful at a time — one query per buffer rather
+        // than one per charge.
+        $buffer = [];
 
-            if ($price === null) {
-                // The same rule as the unconvertible currencies two screens
-                // down: what is left out is NAMED. Dropping it would make the
-                // run rate quietly smaller than the business, and quietly
-                // smaller is the number somebody plans against.
-                $unpriced++;
+        foreach ($this->subscriptions->recurringCharges() as $charge) {
+            $buffer[] = $charge;
 
-                continue;
-            }
-
-            if (! $this->isFixed($price->definition->model)) {
-                // A metered or tiered charge has no monthly amount until the
-                // month is over. Counting it as zero understates the run rate
-                // silently; inventing a figure is worse. It is counted as a
-                // subscription instead, so the reader knows the rate does not
-                // describe all of them.
-                $usageBased++;
-
-                continue;
-            }
-
-            $amount = $price->amount;
-
-            if ($amount === null) {
-                // A fixed price with no amount is not usage-based, it is
-                // incomplete. Counting it under the other heading would say
-                // something false about the catalogue.
-                $unpriced++;
-
-                continue;
-            }
-
-            $line = $amount->times($charge->quantity);
-
-            try {
-                $monthly->add($line, $charge->interval, $charge->intervalCount);
-            } catch (InvalidArgumentException $e) {
-                // The interval came out of our own table, not out of the
-                // request. Left as an InvalidArgumentException it renders as a
-                // 400 "invalid-request", and the caller goes looking through
-                // their own parameters for a fault that is on this side.
-                throw UnreportableCharge::interval($charge->subscriptionId, $charge->interval);
-            }
-
-            if ($charge->state === SubscriptionState::PastDue->value) {
-                $atRisk->add($line, $charge->interval, $charge->intervalCount);
-            }
-
-            if ($charge->cancelAtPeriodEnd) {
-                $ending->add($line, $charge->interval, $charge->intervalCount);
+            if (count($buffer) >= self::BUFFER) {
+                $this->accumulate($buffer, $monthly, $atRisk, $ending, $usageBased, $unpriced);
+                $buffer = [];
             }
         }
+
+        $this->accumulate($buffer, $monthly, $atRisk, $ending, $usageBased, $unpriced);
 
         $huf = $this->currencies->get(self::BOOK_CURRENCY);
 
@@ -193,6 +153,90 @@ final readonly class CompositeRevenueReport implements RevenueReport
             unpriced: $unpriced,
             provisional: ! $this->ledger->isAuthoritative(),
         );
+    }
+
+    /**
+     * Fold one buffer of charges into the accumulators.
+     *
+     * @param  list<RecurringCharge>  $charges
+     */
+    private function accumulate(
+        array $charges,
+        MonthlyRecurringRevenue $monthly,
+        MonthlyRecurringRevenue $atRisk,
+        MonthlyRecurringRevenue $ending,
+        int &$usageBased,
+        int &$unpriced,
+    ): void {
+        if ($charges === []) {
+            return;
+        }
+
+        $prices = $this->catalogue->pricesByIds(array_map(
+            fn (RecurringCharge $charge): string => $charge->priceId,
+            $charges,
+        ));
+
+        foreach ($charges as $charge) {
+            $price = $prices[$charge->priceId] ?? null;
+
+            if ($price === null) {
+                // The same rule as the unconvertible currencies: what is left
+                // out is NAMED. Dropping it would make the run rate quietly
+                // smaller than the business, and quietly smaller is the number
+                // somebody plans against.
+                $unpriced++;
+
+                continue;
+            }
+
+            if (! $this->isFixed($price->definition->model)) {
+                // A metered or tiered charge has no monthly amount until the
+                // month is over. Counting it as zero understates the run rate
+                // silently; inventing a figure is worse. It is counted as a
+                // subscription instead, so the reader knows the rate does not
+                // describe all of them.
+                $usageBased++;
+
+                continue;
+            }
+
+            $amount = $price->amount;
+
+            if ($amount === null) {
+                // A fixed price with no amount is not usage-based, it is
+                // incomplete. Counting it under the other heading would say
+                // something false about the catalogue.
+                $unpriced++;
+
+                continue;
+            }
+
+            $line = $amount->times($charge->quantity);
+
+            try {
+                $monthly->add($line, $charge->interval, $charge->intervalCount);
+            } catch (InvalidArgumentException) {
+                // The interval came out of our own table, not out of the
+                // request. Left as an InvalidArgumentException it renders as a
+                // 400 "invalid-request", and the caller goes looking through
+                // their own parameters for a fault that is on this side.
+                //
+                // Which of the two columns is wrong is stated, because the
+                // reader goes and looks at the one the message names.
+                throw $charge->intervalCount < 1
+                    ? UnreportableCharge::intervalCount($charge->subscriptionId, $charge->intervalCount)
+                    : UnreportableCharge::interval($charge->subscriptionId, $charge->interval);
+            }
+
+            if ($charge->state === SubscriptionState::PastDue->value) {
+                $atRisk->add($line, $charge->interval, $charge->intervalCount);
+            }
+
+            if ($charge->cancelAtPeriodEnd) {
+                $ending->add($line, $charge->interval, $charge->intervalCount);
+            }
+        }
     }
 
     /**

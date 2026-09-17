@@ -21,9 +21,15 @@ interface SubscriptionReportQuery
     /**
      * The charge lines of every subscription in a state that carries money.
      *
-     * @return list<RecurringCharge>
+     * Streamed, not returned as one array. A large tenant has hundreds of
+     * thousands of items, and materialising them all — plus a price object
+     * each — reaches the memory limit inside one request. That is not an
+     * exception a caller can handle: it kills the worker, on the machine and
+     * the database the payment path uses. A generator holds one chunk.
+     *
+     * @return iterable<RecurringCharge>
      */
-    public function recurringCharges(): array;
+    public function recurringCharges(): iterable;
 
     /**
      * How many subscriptions sit in each state right now.
@@ -33,7 +39,7 @@ interface SubscriptionReportQuery
     public function countsByState(): array;
 
     /**
-     * How many subscriptions were carrying revenue at a given moment.
+     * How many subscriptions were carrying revenue JUST BEFORE a moment.
      *
      * Read from the event log, not reconstructed by arithmetic. The first
      * version subtracted this window's arrivals from today's count, which

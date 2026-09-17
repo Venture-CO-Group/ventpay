@@ -23,4 +23,18 @@ final class UnreportableCharge extends RuntimeException
             "Subscription {$subscriptionId} carries the billing interval '{$interval}', which the run rate cannot normalise."
         );
     }
+
+    /**
+     * A separate cause with a separate message.
+     *
+     * Reported as a bad interval, this sent the reader to a column that says
+     * `month` and is perfectly fine, while the broken value sat in the next
+     * one along.
+     */
+    public static function intervalCount(string $subscriptionId, int $count): self
+    {
+        return new self(
+            "Subscription {$subscriptionId} repeats its billing interval {$count} times, which is not a period."
+        );
+    }
 }

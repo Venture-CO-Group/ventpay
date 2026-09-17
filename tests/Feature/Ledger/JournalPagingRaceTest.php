@@ -10,6 +10,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Reporting\Domain\Contracts\LedgerReport;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -196,4 +197,49 @@ it('a SAJÁT tranzakció írásai láthatók maradnak', function () {
 
         expect(page_everything())->toBe(['sajat']);
     });
+});
+
+it('a KÉSLEKEDŐ tétel megkülönböztethető a lap végétől', function () {
+    // Egy null kurzor egyedül nem tudja megmondani, hogy „ennyi van" vagy
+    // „ennyi ülepedett le". Egy beragadt tranzakció mellett az export
+    // tetszőleges ideig némán hiányos lenne, és az exportáló nem tudná meg.
+    post_entry('lathato');
+    begin_slow_entry('lassu');
+    // Ez a tétel LÁTHATÓ — commitált —, de a horizonton túl van, mert egy
+    // nála régebbi író még repül. Pont ezt tartja vissza a lapozás, és pont
+    // erről kell szólnia a jelzésnek.
+    post_entry('visszatartott');
+
+    $export = app(LedgerReport::class)->page(null, 10);
+
+    expect($export->page->entries)->toHaveCount(1)
+        ->and($export->page->nextCursor)->toBeNull()
+        ->and($export->withheld)->toBeTrue();
+
+    $this->owner->commit();
+
+    $after = app(LedgerReport::class)->page(null, 10);
+
+    expect($after->withheld)->toBeFalse()
+        ->and($after->page->entries)->toHaveCount(3);
+});
+
+it('IDEGEN klaszterből visszaállított tétel nem tűnik el', function () {
+    // A `xact_id` egy klaszter-lokális számláló értéke közönséges bigint
+    // oszlopban: túléli a dumpot. Az ÚJ klaszterben a számláló nulláról indul,
+    // a visszaállított sorok meg a régi, magas értékeket hordozzák — a puszta
+    // „kisebb, mint xmin" szabály mindet kizárná. A válasz ilyenkor üres
+    // főkönyvet és `balances: true`-t adna: a könyvek üresek és rendben vannak.
+    $id = post_entry('visszaallitott');
+
+    $this->owner->table('journal_entries')->where('id', $id)->update([
+        // Egy idegen epoch számlálója, jóval a mostani fölött.
+        'xact_id' => 9_000_000_000_000,
+    ]);
+
+    $export = app(LedgerReport::class)->page(null, 10);
+
+    expect($export->page->entries)->toHaveCount(1)
+        ->and($export->page->entries[0]->description)->toBe('visszaallitott')
+        ->and($export->trialBalance['1200']['debit'])->toBe(1_000);
 });

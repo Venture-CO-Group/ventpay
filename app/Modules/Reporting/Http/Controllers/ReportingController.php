@@ -128,6 +128,8 @@ final class ReportingController extends Controller
             // their own download.
             'trial_balance' => $export->trialBalance,
             'balances' => $export->balances(),
+            // A null cursor alone cannot say whether the export is finished.
+            'withheld' => $export->withheld,
             'provisional' => $export->provisional,
         ]);
     }

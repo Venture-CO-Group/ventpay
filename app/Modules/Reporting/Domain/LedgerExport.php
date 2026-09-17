@@ -23,6 +23,15 @@ final readonly class LedgerExport
     public function __construct(
         public JournalPage $page,
         public array $trialBalance,
+        /**
+         * Whether the window holds entries the horizon is still withholding.
+         *
+         * A null cursor with this true means "that is everything that has
+         * settled", not "that is everything" — and a reader cannot otherwise
+         * tell the two apart. One stuck transaction is enough to make an
+         * export quietly short for as long as it stays stuck.
+         */
+        public bool $withheld,
         public bool $provisional,
     ) {}
 

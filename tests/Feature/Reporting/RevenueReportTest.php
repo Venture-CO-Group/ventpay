@@ -308,3 +308,40 @@ it('a saját TÁBLÁNKBÓL jövő hibás periódus nem a hívó hibája', functi
 
     expect(fn () => $this->report->asOf(Carbon::now()))->toThrow(UnreportableCharge::class);
 });
+
+it('a NULLA periódus-szorzó a MÁSIK oszlopot nevezi meg', function () {
+    // Hibás `interval_count`-ot „rossz periódus"-ként jelenteni azt jelentené,
+    // hogy az olvasó a `month` értékű oszlopot bámulja, amivel semmi baj.
+    $version = reporting_plan('pro', Money::of(10_000, $this->huf));
+    $id = reporting_subscribe($version, SubscriptionState::Active);
+
+    DB::table('subscriptions')->where('id', $id)->update(['interval_count' => 0]);
+
+    expect(fn () => $this->report->asOf(Carbon::now()))
+        ->toThrow(UnreportableCharge::class, 'repeats its billing interval 0 times');
+});
+
+it('EZER terhelésen is végigmegy, pufferenként', function () {
+    // A terhelések folyamként érkeznek, és pufferenként oldódnak fel árra. Ez
+    // a teszt azt méri, hogy a puffer határa nem veszít el és nem duplikál
+    // tételt — ötszázas pufferből ezer terhelés kettőnél többet érint.
+    $version = reporting_plan('pro', Money::of(100, $this->huf));
+
+    $id = reporting_subscribe($version, SubscriptionState::Active);
+    $item = DB::table('subscription_items')->where('subscription_id', $id)->first();
+    $priceId = (string) $item->price_id;
+
+    $rows = [];
+
+    foreach (range(1, 1_099) as $i) {
+        $extra = $this->subscriptions->create(
+            customerId: $this->customer,
+            planVersionId: $version,
+            currency: 'HUF',
+        );
+
+        $this->subscriptions->transition($extra->id, SubscriptionState::Active, 'teszt');
+    }
+
+    expect($this->report->asOf(Carbon::now())->monthlyIn('HUF')->amountMinor)->toBe(110_000);
+})->group('slow');

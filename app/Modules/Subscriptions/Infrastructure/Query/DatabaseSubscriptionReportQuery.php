@@ -33,36 +33,58 @@ final readonly class DatabaseSubscriptionReportQuery implements SubscriptionRepo
 {
     public function __construct(private DatabaseManager $database) {}
 
-    public function recurringCharges(): array
+    public function recurringCharges(): iterable
     {
-        $rows = $this->database->connection()
-            ->table('subscription_items')
-            ->join('subscriptions', 'subscriptions.id', '=', 'subscription_items.subscription_id')
-            ->whereIn('subscriptions.state', self::payingStates())
-            ->select([
-                'subscription_items.subscription_id',
-                'subscription_items.price_id',
-                'subscription_items.quantity',
-                'subscriptions.state',
-                'subscriptions.currency',
-                'subscriptions.billing_interval',
-                'subscriptions.interval_count',
-                'subscriptions.cancel_at_period_end',
-            ])
-            ->orderBy('subscription_items.subscription_id')
-            ->orderBy('subscription_items.price_id')
-            ->get();
+        $chunk = 500;
+        $after = null;
 
-        return $rows->map(fn (object $row): RecurringCharge => new RecurringCharge(
-            subscriptionId: (string) $row->subscription_id,
-            priceId: (string) $row->price_id,
-            quantity: (int) $row->quantity,
-            state: (string) $row->state,
-            currency: (string) $row->currency,
-            interval: (string) $row->billing_interval,
-            intervalCount: (int) $row->interval_count,
-            cancelAtPeriodEnd: (bool) $row->cancel_at_period_end,
-        ))->all();
+        while (true) {
+            $rows = $this->database->connection()
+                ->table('subscription_items')
+                ->join('subscriptions', 'subscriptions.id', '=', 'subscription_items.subscription_id')
+                ->whereIn('subscriptions.state', self::payingStates())
+                // Keyset, not offset: rows are inserted while a long report
+                // reads, and an offset page would shift under it — silently
+                // dropping charges out of a total that nothing would flag.
+                ->when($after !== null, fn ($q) => $q->where('subscription_items.id', '>', $after))
+                ->select([
+                    'subscription_items.id',
+                    'subscription_items.subscription_id',
+                    'subscription_items.price_id',
+                    'subscription_items.quantity',
+                    'subscriptions.state',
+                    'subscriptions.currency',
+                    'subscriptions.billing_interval',
+                    'subscriptions.interval_count',
+                    'subscriptions.cancel_at_period_end',
+                ])
+                ->orderBy('subscription_items.id')
+                ->limit($chunk)
+                ->get();
+
+            if ($rows->isEmpty()) {
+                return;
+            }
+
+            foreach ($rows as $row) {
+                yield new RecurringCharge(
+                    subscriptionId: (string) $row->subscription_id,
+                    priceId: (string) $row->price_id,
+                    quantity: (int) $row->quantity,
+                    state: (string) $row->state,
+                    currency: (string) $row->currency,
+                    interval: (string) $row->billing_interval,
+                    intervalCount: (int) $row->interval_count,
+                    cancelAtPeriodEnd: (bool) $row->cancel_at_period_end,
+                );
+            }
+
+            $after = (string) $rows->last()->id;
+
+            if ($rows->count() < $chunk) {
+                return;
+            }
+        }
     }
 
     public function countsByState(): array
@@ -98,7 +120,12 @@ final readonly class DatabaseSubscriptionReportQuery implements SubscriptionRepo
         $latest = $this->database->connection()
             ->table('subscription_events')
             ->selectRaw('distinct on (subscription_id) subscription_id, to_state')
-            ->where('occurred_at', '<=', $moment)
+            // Strictly before. The window is [from, to), so an activation
+            // landing exactly on `from` belongs to the arrivals — counted in
+            // the base as well it would be counted twice, and period
+            // boundaries are anchored to midnight, which is also where a
+            // window is usually asked to start.
+            ->where('occurred_at', '<', $moment)
             ->orderBy('subscription_id')
             ->orderByDesc('occurred_at')
             // Same second, different events: the sequence decides. The

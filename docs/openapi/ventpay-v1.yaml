@@ -868,6 +868,12 @@ paths:
                     description: >
                       Minden állapot szerepel, a nullák is. Egy elhagyott mező
                       azt is jelenthetné, hogy az állapot nem létezik.
+
+
+                      **A MAI állapot**, nem az ablaké: a `started`, az `ended`
+                      és az `active_at_window_start` az ablakról szól, ez a
+                      blokk a mostról. Múltbeli ablaknál a kettő szándékosan
+                      két különböző időpontról beszél.
                     additionalProperties: { type: integer }
                   started: { type: integer }
                   ended: { type: integer }
@@ -938,7 +944,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [entries, next_cursor, trial_balance, balances, provisional]
+                required: [entries, next_cursor, trial_balance, balances, withheld, provisional]
                 properties:
                   entries:
                     type: array
@@ -957,6 +963,16 @@ paths:
                         debit: { type: integer, format: int64 }
                         credit: { type: integer, format: int64 }
                   balances: { type: boolean }
+                  withheld:
+                    type: boolean
+                    description: >
+                      Igaz, ha az ablakban van olyan tétel, amit a horizont
+                      még visszatart. Egy `next_cursor: null` ÖNMAGÁBAN nem
+                      tudja megmondani, hogy „ennyi van" vagy „ennyi ülepedett
+                      le" — egy beragadt tranzakció mellett az export némán
+                      hiányos lenne. Ilyenkor a lekérést később meg kell
+                      ismételni; a visszatartott tételek a helyükön jelennek
+                      meg.
                   provisional: { $ref: '#/components/schemas/Provisional' }
         '400':
           description: A kurzor nem innen jött (`invalid-request`).
