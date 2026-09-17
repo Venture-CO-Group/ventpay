@@ -181,3 +181,42 @@ it('MÁSIK bérlő nem látja ezt a tárcát', function () {
         ->getJson('/v1/tokens/balance?customer_ref=ventsign:tenant_7&product=ventsign')
         ->assertStatus(404);
 });
+
+it('a lejárati dátum végigmegy a vásárláson', function () {
+    post_tokens('/v1/tokens/purchase', [
+        'customer_ref' => 'ventsign:tenant_7',
+        'product' => 'ventsign',
+        'tokens' => 20,
+        'reference' => 'pkg:lejaro',
+        'expires_at' => '2026-12-31T23:59:59+01:00',
+    ], $this->tenant->id)->assertStatus(201);
+
+    $this->context->bind($this->tenant->id);
+
+    $lot = DB::table('token_transactions')->where('reference', 'pkg:lejaro')->first();
+
+    expect($lot->expires_at)->not->toBeNull();
+});
+
+it('az egyenleg-lekérdezés ISMERETLEN ügyfélre 404', function () {
+    $this->withHeaders(['Authorization' => 'Bearer '.token_token($this->tenant->id)])
+        ->getJson('/v1/tokens/balance?customer_ref=ventsign:nincs&product=ventsign')
+        ->assertStatus(404);
+});
+
+it('a vásárlás ISMERETLEN ügyfélre 404', function () {
+    post_tokens('/v1/tokens/purchase', [
+        'customer_ref' => 'ventsign:nincs',
+        'product' => 'ventsign',
+        'tokens' => 10,
+        'reference' => 'pkg:x',
+    ], $this->tenant->id)->assertStatus(404);
+});
+
+it('a TERMÉK megadása kötelező — nincs alapértelmezett tárca', function () {
+    // Egy alapértelmezett termék azt jelentené, hogy egy elgépelt kérés
+    // csendben egy másik tárcából von le.
+    $this->withHeaders(['Authorization' => 'Bearer '.token_token($this->tenant->id)])
+        ->getJson('/v1/tokens/balance?customer_ref=ventsign:tenant_7')
+        ->assertStatus(422);
+});

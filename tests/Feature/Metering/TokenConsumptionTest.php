@@ -11,6 +11,8 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
@@ -165,4 +167,60 @@ it('a FOGYASZTÁS a legrégebbi tételből von le — FIFO', function () {
 
     expect($allocations[$first->id])->toBe(10)
         ->and($allocations[$second->id])->toBe(2);
+});
+
+it('NEM LÉTEZŐ tárcára nem talál ki egyenleget', function () {
+    expect(fn () => $this->wallets->find((string) Str::uuid()))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('nulla vagy negatív mennyiséget nem lehet vásárolni', function () {
+    // Egy „nulla token vásárlás" sor a kimutatásban vásárlásnak látszik, és
+    // semmit nem jelent; egy negatív pedig fogyasztás vásárlásnak álcázva.
+    expect(fn () => $this->wallets->purchase($this->wallet, 0, 'pkg:semmi'))
+        ->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $this->wallets->purchase($this->wallet, -5, 'pkg:negativ'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('nulla vagy negatív mennyiséget nem lehet fogyasztani', function () {
+    // Egy negatív fogyasztás jóváírás lenne, kulcs-ellenőrzés nélkül.
+    expect(fn () => $this->wallets->consume($this->wallet, 0, 'ventsign:envelope_a'))
+        ->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $this->wallets->consume($this->wallet, -5, 'ventsign:envelope_b'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('kulcs NÉLKÜL nincs fogyasztás — üres sztringgel sem', function () {
+    // Kulcs nélkül nincs idempotencia, és a spec ezt nevezi a modul
+    // legfontosabb szabályának. Aki nem tudja megnevezni, miért von le, az még
+    // nem döntötte el, mit számláz.
+    $this->wallets->purchase($this->wallet, 10, 'pkg:starter');
+
+    expect(fn () => $this->wallets->consume($this->wallet, 1, '   '))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('az overdraft-limit nem lehet negatív', function () {
+    expect(fn () => $this->wallets->allowOverdraft($this->wallet, -10))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a tárca nyitása IDEMPOTENS', function () {
+    $again = $this->wallets->open($this->customer, 'ventsign');
+
+    expect($again->id)->toBe($this->wallet)
+        ->and(DB::table('token_wallets')->count())->toBe(1);
+});
+
+it('termékenként KÜLÖN tárca', function () {
+    // Egy ventSign-token nem ventStudio-token: egy közös egyenlegből a vevő
+    // aláírásokra költené a tárhelyét.
+    $other = $this->wallets->open($this->customer, 'ventstudio');
+
+    expect($other->id)->not->toBe($this->wallet);
+
+    $this->wallets->purchase($this->wallet, 10, 'pkg:sign');
+
+    expect($this->wallets->balance($other->id))->toBe(0);
 });

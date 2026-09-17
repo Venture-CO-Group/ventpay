@@ -111,3 +111,31 @@ it('KÉTSZER futtatva nem ír le kétszer', function () {
     expect($this->wallets->balance($this->wallet))->toBe(0)
         ->and(DB::table('token_transactions')->where('kind', 'expiry')->count())->toBe(1);
 });
+
+it('a parancs bérlőnként szűrhető', function () {
+    $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
+
+    $this->wallets->purchase($this->wallet, 10, 'pkg:elso', Carbon::parse('2026-05-10T00:00:00Z'));
+
+    Carbon::setTestNow(Carbon::parse('2026-05-11T10:00:00+02:00'));
+
+    // Csak a MÁSIK bérlőre futtatva ez a tárca érintetlen marad.
+    $this->artisan('ventpay:expire-tokens', ['--tenant' => $beta->id])->assertSuccessful();
+
+    expect($this->wallets->balance($this->wallet))->toBe(10);
+
+    $this->artisan('ventpay:expire-tokens', ['--tenant' => $this->tenant->id])->assertSuccessful();
+
+    expect($this->wallets->balance($this->wallet))->toBe(0);
+});
+
+it('EGY bérlő hibája nem állítja meg a többit', function () {
+    // A lejáratás a platform egészén fut: egy bérlő váratlan állapota nem
+    // hagyhatja a többinél a mérlegben azt a kötelezettséget, ami már véget ért.
+    $wallets = Mockery::mock(TokenWallets::class);
+    $wallets->shouldReceive('expire')->andThrow(new RuntimeException('váratlan hiba'));
+
+    app()->instance(TokenWallets::class, $wallets);
+
+    $this->artisan('ventpay:expire-tokens')->assertFailed();
+});
