@@ -28,6 +28,8 @@ return [
         // one is missing, because a table outside this list has no policy.
         'scoped_tables' => [
             'workspace_members',
+            'webhook_endpoints',
+            'webhook_deliveries',
             'service_clients',
             'idempotency_keys',
             'audit_logs',
@@ -138,6 +140,104 @@ return [
          * A contract test holds the three to this number.
          */
         'max_payload_depth' => 16,
+
+        /*
+         * The one platform secret every outbound signing key is derived from.
+         *
+         * Per endpoint the key is `hmac(endpoint_id:version, this)`, so the
+         * database stores a version number and nothing worth stealing. Empty
+         * by default and refused at signing time rather than silently
+         * producing a signature anybody could compute.
+         */
+        'signing_secret' => env('VENTPAY_WEBHOOK_SIGNING_SECRET', ''),
+
+        // How long we wait for a consumer. Short, because a delivery that
+        // hangs holds a queue worker, and the retry ladder is the right answer
+        // to a slow consumer — not patience.
+        'timeout_seconds' => (int) env('VENTPAY_WEBHOOK_TIMEOUT', 10),
+
+        // Specifikáció 19.2: 1 m, 5 m, 30 m, 2 h, 6 h, 24 h, then dead letter.
+        // Its own key rather than the outbox's: the two ladders happen to
+        // carry the same numbers today, and sharing the key would mean tuning
+        // the internal relay silently retunes what consumers experience.
+        'retry_minutes' => [1, 5, 30, 120, 360, 1440],
+
+        // How long a claimed delivery stays claimed, past its own timeout.
+        //
+        // The lease has to outlast the HTTP call, or a second sweep picks the
+        // row up mid-flight and sends a second copy. Long enough to cover a
+        // slow call and the write after it; short enough that a worker killed
+        // mid-call does not hold the delivery for a noticeable time.
+        'lease_margin_seconds' => (int) env('VENTPAY_WEBHOOK_LEASE_MARGIN', 20),
+
+        // How long the previous key stays acceptable after a rotation.
+        //
+        // With no overlap a rotation is a hard cut: the consumer has to swap
+        // in the same instant we do, and everything in flight fails to the
+        // dead letter. With an unbounded one the old key is not rotated, it is
+        // duplicated. A day is long enough for a deploy and short enough that
+        // a leaked key stops mattering quickly.
+        'rotation_overlap_hours' => (int) env('VENTPAY_WEBHOOK_ROTATION_OVERLAP_HOURS', 24),
+
+        // Deliveries attempted per sweep. Bounded together with the worker
+        // timeout: batch × timeout_seconds must stay under the queue's own
+        // limit, or a worker is killed mid-batch and the attempt it was in the
+        // middle of is sent again.
+        'batch' => (int) env('VENTPAY_WEBHOOK_BATCH', 10),
+
+        /*
+         * What may leave the building (specifikáció 19.1).
+         *
+         * An allow-list rather than "whatever the outbox carries". The outbox
+         * is also the system's own nervous system: it carries alarms nobody
+         * outside should see, and bookkeeping triggers that mean nothing to a
+         * consumer app. Publishing everything would make every internal event
+         * name part of the public contract by accident, and the first rename
+         * would break somebody's integration.
+         *
+         * A name here is a PROMISE. Removing one is a breaking change for the
+         * consumer that subscribed to it.
+         */
+        'deliverable' => [
+            // Subscription lifecycle: what a consumer app gates its features
+            // on, alongside the entitlement snapshot.
+            'subscription.created',
+            'subscription.changed',
+            'subscription.canceled',
+            // The one that actually decides what a customer may do.
+            'entitlement.changed',
+            // Billing documents a customer can see.
+            'billing_document.finalized',
+            'billing_document.paid',
+            'billing_document.voided',
+            // Money. `payment.failed` is here because a consumer app usually
+            // wants to say something to the customer before dunning does.
+            'payment.succeeded',
+            'payment.failed',
+            'payment.refunded',
+            // Chargebacks, which a consumer app may need to act on.
+            'dispute.opened',
+            'dispute.lost',
+            'dispute.won',
+            // Tokens.
+            'token.balance_low',
+            'token_wallet.credited',
+            'token_wallet.debited',
+            // A vevő egyenlege CSÖKKEN, és a `balance_low` ezt nem pótolja: egy
+            // lejárt tétel akkor is elvesz, ha a küszöb fölött maradunk.
+            'token_wallet.expired',
+            // SCA: enélkül a fogyasztó app nem tud mit mondani a vásárlónak,
+            // aki épp a bankja megerősítésére vár.
+            'payment.requires_action',
+            // Behajtás. Ezek KI VANNAK bocsátva az M4.2 óta, és a PHASE.md
+            // szerint a fogyasztójuk „az M5" — ez az. Nélkülük a fogyasztó app
+            // nem tudja megmondani a vásárlónak, hogy a fizetése elakadt, és a
+            // vevő a szolgáltatás megszűnésekor értesül róla először.
+            'dunning.started',
+            'dunning.recovered',
+            'dunning.exhausted',
+            'dunning.customer_action_required',
+        ],
     ],
 
     'invoicing' => [

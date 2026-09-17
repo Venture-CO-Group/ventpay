@@ -78,12 +78,14 @@ final class VentpayPruneKernelCommand extends Command
         $notesBefore = Date::now()->subDays((int) Config::get('ventpay.retention.change_note_days'));
         $explanationsBefore = Date::now()
             ->subDays((int) Config::get('ventpay.retention.reconciliation_explanation_days'));
+        $deliveriesBefore = Date::now()->subDays((int) Config::get('ventpay.retention.webhook_log_days'));
 
         $deletedKeys = 0;
         $deletedEvents = 0;
         $deletedRuns = 0;
         $deletedDunning = 0;
         $deletedSnapshots = 0;
+        $deletedDeliveries = 0;
         $clearedNotes = 0;
         $clearedExplanations = 0;
         $wouldDelete = 0;
@@ -108,6 +110,16 @@ final class VentpayPruneKernelCommand extends Command
             $runs = $connection->table('billing_runs')
                 ->whereNotNull('finished_at')
                 ->where('finished_at', '<', $runsBefore);
+
+            // Finished deliveries. The row carries the event's payload — a
+            // customer id, amounts, document ids — and, on failure, a snippet
+            // of somebody else's response, so it has the same reason to end
+            // that the outbox events do. Only finished ones: a delivery still
+            // climbing the ladder is unfinished business, and a dead-lettered
+            // one is a question nobody has answered yet.
+            $deliveries = $connection->table('webhook_deliveries')
+                ->where('status', 'delivered')
+                ->where('delivered_at', '<', $deliveriesBefore);
 
             // Finished chases and their attempts. The cascade carries the
             // attempts, which the application role deliberately cannot delete
@@ -160,7 +172,7 @@ final class VentpayPruneKernelCommand extends Command
 
             if ($dryRun) {
                 $wouldDelete += $keys->count() + $events->count() + $runs->count()
-                    + $dunning->count() + $snapshots->count();
+                    + $dunning->count() + $snapshots->count() + $deliveries->count();
                 $wouldClear += $notes->count() + $explanations->count();
 
                 continue;
@@ -171,6 +183,7 @@ final class VentpayPruneKernelCommand extends Command
             $deletedKeys += $keys->delete();
             $deletedEvents += $events->delete();
             $deletedRuns += $runs->delete();
+            $deletedDeliveries += $deliveries->delete();
             // Cleared, not deleted: the event is the record, the note is the
             // part with an end date.
             $clearedNotes += $notes->update(['note' => null]);
@@ -196,7 +209,8 @@ final class VentpayPruneKernelCommand extends Command
         }
 
         $this->components->info(
-            "Deleted {$deletedKeys} idempotency key(s), {$deletedEvents} delivered outbox event(s) "
+            "Deleted {$deletedKeys} idempotency key(s), {$deletedEvents} delivered outbox event(s), "
+            ."{$deletedDeliveries} delivered webhook(s), "
             ."{$deletedRuns} finished billing run(s), {$deletedDunning} finished dunning process(es) "
             ."and {$deletedSnapshots} superseded entitlement snapshot(s); "
             ."cleared {$clearedNotes} change note(s). "

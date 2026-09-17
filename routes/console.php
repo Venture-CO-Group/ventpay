@@ -134,3 +134,11 @@ Schedule::call(function (): void {
     ->hourly()
     ->name('ventpay:subscription-lifecycle')
     ->withoutOverlapping(30);
+
+// Specifikáció 19.2: the deliveries that are due, every minute. Its own name
+// and its own lock, because a sweep that overlaps itself would attempt the
+// same delivery twice and count two attempts for one outage.
+Schedule::command('ventpay:deliver-webhooks')
+    ->everyMinute()
+    ->name('ventpay:deliver-webhooks')
+    ->withoutOverlapping(5);

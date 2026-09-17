@@ -1,0 +1,751 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Webhooks\Application\DeliverWebhook;
+use App\Modules\Webhooks\Domain\Contracts\OutboundAddresses;
+use App\Modules\Webhooks\Domain\Contracts\WebhookDeadLetter;
+use App\Modules\Webhooks\Domain\Contracts\WebhookEndpoints;
+use App\Modules\Webhooks\Domain\Contracts\WebhookSender;
+use App\Modules\Webhooks\Domain\EndpointSecret;
+use App\Modules\Webhooks\Domain\PublishedPayload;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Tests\Concerns\RefreshesSchema;
+use Tests\Doubles\AllowsAnyOutboundAddress;
+use Tests\Doubles\RefusesEveryOutboundAddress;
+
+uses(RefreshesSchema::class);
+
+/**
+ * Specifikáció 19: a család-appok innen tudják meg, mi történt.
+ *
+ * A kézbesítés két dolgot ígér, és egyiket sem az, hogy „megérkezik". Azt
+ * ígéri, hogy ami megérkezik, az TŐLÜNK jött (HMAC), és hogy amit egyszer
+ * elküldtünk, az egyszer kerül pénzbe a fogyasztónál — vagyis a fogadó
+ * idempotens lehet, mert minden kézbesítés ugyanazt az esemény-azonosítót
+ * viszi.
+ */
+beforeEach(function () {
+    // A sor hamisítva: a `fanOut` az ELSŐ kísérletet azonnal kiadja egy jobra,
+    // és szinkron sor mellett az futna le a teszt saját `deliverDue()` hívása
+    // helyett — vagyis minden teszt a job útját mérné, a söprésé helyett. A
+    // job kiadását külön teszt állítja.
+    Queue::fake();
+    Http::preventStrayRequests();
+    Carbon::setTestNow(Carbon::parse('2026-05-04T10:00:00+02:00'));
+
+    config()->set('ventpay.webhooks.signing_secret', 'ventpay-test-platform-signing-secret-0001');
+
+    $this->context = app(TenantContext::class);
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id);
+
+    // A címőr készenlétbe helyezve: ezek a tesztek a létráról, az aláírásról
+    // és az idempotenciáról szólnak, és egyik sem függhet egy DNS-lekérdezéstől.
+    // Magát az őrt a `OutboundAddressTest` méri, literál címeken.
+    app()->instance(OutboundAddresses::class, new AllowsAnyOutboundAddress);
+
+    $this->endpoints = app(WebhookEndpoints::class);
+    $this->sender = app(WebhookSender::class);
+});
+
+afterEach(function () {
+    Carbon::setTestNow();
+
+    // A `beforeExecuting` hookról nem lehet leiratkozni; elsütve hagyva többé
+    // nem avatkozik be.
+    if (isset($this->raceArmed)) {
+        $this->raceArmed->fired = true;
+    }
+});
+
+/**
+ * Az outbox uuid-t ad, tehát a teszt is azt adjon — egy „evt-1" alakú
+ * azonosító olyan bemenet, amit a valódi út soha nem állít elő.
+ */
+function outbox_event_id(string $seed): string
+{
+    // Stabil, hogy a duplikátum-teszt kétszer UGYANAZT az azonosítót adja.
+    return sprintf('%08x-0000-4000-8000-%012x', crc32($seed), crc32('ventpay:'.$seed));
+}
+
+it('a feliratkozott végpont megkapja az eseményt, ALÁÍRVA', function () {
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('subscription.changed', ['subscription_id' => 'abc'], outbox_event_id('evt-1'));
+    $this->sender->deliverDue();
+
+    Http::assertSent(function ($request) use ($endpoint): bool {
+        $signature = $request->header('X-VentPay-Signature')[0] ?? '';
+
+        expect($signature)->toMatch('/^t=\d+,v1=[a-f0-9]{64}$/');
+
+        // Az aláírás a TIMESTAMPOT ÉS a törzset fedi. Csak a törzset aláírva
+        // egy elkapott kérés örökre újrajátszható lenne.
+        [$t, $v1] = explode(',', $signature);
+        $timestamp = substr($t, 2);
+        $expected = hash_hmac(
+            'sha256',
+            $timestamp.'.'.$request->body(),
+            app(EndpointSecret::class)->for($endpoint->id, 1),
+        );
+
+        return hash_equals($expected, substr($v1, 3));
+    });
+
+    expect(DB::table('webhook_deliveries')->where('status', 'delivered')->count())->toBe(1);
+});
+
+it('a fel NEM iratkozott eseményt nem küldi el', function () {
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('payment.succeeded', ['payment_id' => 'p1'], outbox_event_id('evt-2'));
+
+    expect(DB::table('webhook_deliveries')->count())->toBe(0);
+});
+
+it('UGYANAZ az esemény kétszer EGY kézbesítés marad', function () {
+    // A relay legalább-egyszer működik. Két kézbesítési sor azt jelentené,
+    // hogy a fogyasztó kétszer kapja meg ugyanazt más azonosítóval, és az
+    // idempotenciája nem tudná összekötni őket.
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('subscription.changed', ['subscription_id' => 'abc'], outbox_event_id('evt-3'));
+    $this->sender->fanOut('subscription.changed', ['subscription_id' => 'abc'], outbox_event_id('evt-3'));
+
+    expect(DB::table('webhook_deliveries')->count())->toBe(1);
+});
+
+it('a SIKERTELEN kézbesítés a spec létrája szerint próbálkozik újra', function () {
+    Http::fake(['https://ventsign.test/*' => Http::response('nope', 500)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('evt-4'));
+
+    $ladder = config('ventpay.outbox.retry_minutes');
+
+    foreach ($ladder as $index => $minutes) {
+        $this->sender->deliverDue();
+
+        $row = DB::table('webhook_deliveries')->first();
+
+        expect((int) $row->attempts)->toBe($index + 1)
+            ->and($row->status)->toBe('pending')
+            ->and(Carbon::parse($row->next_attempt_at)->toIso8601String())
+            ->toBe(Carbon::now()->addMinutes($minutes)->toIso8601String());
+
+        Carbon::setTestNow(Carbon::now()->addMinutes($minutes));
+    }
+
+    // A létra végén holtlevél — nem végtelen próbálkozás.
+    $this->sender->deliverDue();
+
+    $row = DB::table('webhook_deliveries')->first();
+
+    expect($row->status)->toBe('dead_lettered')
+        ->and($row->dead_lettered_at)->not->toBeNull()
+        ->and((int) $row->response_status)->toBe(500);
+});
+
+it('a MÉG NEM esedékes kézbesítést nem próbálja újra', function () {
+    Http::fake(['https://ventsign.test/*' => Http::response('nope', 500)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('evt-5'));
+
+    $this->sender->deliverDue();
+    $this->sender->deliverDue();
+
+    expect((int) DB::table('webhook_deliveries')->value('attempts'))->toBe(1);
+});
+
+it('a válasz TÖRZSÉT csak csonkolva tárolja', function () {
+    // Egy válasz törzse egy MÁSIK rendszer payloadja. Egészben eltárolva egy
+    // idegen rendszer személyes adata kerül a mi tábláinkba, megőrzési szabály
+    // és törlési út nélkül.
+    Http::fake(['https://ventsign.test/*' => Http::response(str_repeat('x', 5_000), 500)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('evt-6'));
+    $this->sender->deliverDue();
+
+    expect(strlen((string) DB::table('webhook_deliveries')->value('response_snippet')))
+        ->toBeLessThanOrEqual(500);
+});
+
+it('a KIKAPCSOLT végpontnak nem küld', function () {
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->endpoints->deactivate($endpoint->id);
+
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('evt-7'));
+
+    expect(DB::table('webhook_deliveries')->count())->toBe(0);
+});
+
+it('a KULCSFORGATÁS után MÁS aláírás megy ki', function () {
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $secrets = app(EndpointSecret::class);
+
+    $before = $secrets->for($endpoint->id, 1);
+
+    $this->endpoints->rotateSecret($endpoint->id);
+
+    expect($secrets->for($endpoint->id, 2))->not->toBe($before);
+
+    // És a forgatás CSAK ezt a végpontot érinti.
+    $other = $this->endpoints->register('https://ventstudio.test/hooks', ['subscription.changed']);
+
+    expect($secrets->for($other->id, 1))->not->toBe($secrets->for($endpoint->id, 1));
+});
+
+it('MÁSIK bérlő eseménye csak a SAJÁT végpontjára megy', function () {
+    // A korábbi alak alfa kontextusában állította, hogy nulla sor van — ez
+    // viszont az RLS SELECT-szűrőjét méri, nem a fan-outot: a `record()`
+    // mindig az AKTUÁLIS bérlő azonosítóját írja a sorba, tehát az a nulla
+    // akkor is kijön, ha a `listeningFor()` idegen bérlő végpontját adná
+    // vissza. Most bétában állítunk, és azt is, hova ment a HTTP.
+    Http::fake(['https://*' => Http::response('', 200)]);
+
+    $alpha = $this->endpoints->register('https://alpha.test/hooks', ['subscription.changed']);
+
+    $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
+
+    $betaEndpoint = $this->context->runFor($beta->id, function (): string {
+        $endpoint = app(WebhookEndpoints::class)->register('https://beta.test/hooks', ['subscription.changed']);
+        app(WebhookSender::class)->fanOut('subscription.changed', [], outbox_event_id('evt-8'));
+        app(WebhookSender::class)->deliverDue();
+
+        return $endpoint->id;
+    });
+
+    // Bétában PONTOSAN egy sor, és BÉTA végpontjára mutat.
+    $this->context->runFor($beta->id, function () use ($betaEndpoint): void {
+        $rows = DB::table('webhook_deliveries')->get();
+
+        expect($rows)->toHaveCount(1)
+            ->and((string) $rows[0]->endpoint_id)->toBe($betaEndpoint);
+    });
+
+    $this->context->bind($this->tenant->id);
+
+    expect(DB::table('webhook_deliveries')->count())->toBe(0)
+        ->and($alpha->id)->not->toBe($betaEndpoint);
+
+    // És a HTTP sem ment alfához — ezt az RLS-szűrő nem tudja megmondani.
+    Http::assertNotSent(fn ($request): bool => str_contains($request->url(), 'alpha.test'));
+    Http::assertSent(fn ($request): bool => str_contains($request->url(), 'beta.test'));
+});
+
+it('a HTTP végpontot elutasítja — csak HTTPS', function () {
+    expect(fn () => $this->endpoints->register('http://ventsign.test/hooks', ['subscription.changed']))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a RELAY eseménye eljut a végpontig, kézzel hívott fanOut nélkül', function () {
+    // A többi teszt közvetlenül hívja a `fanOut`-ot. Ez azt méri, ami élesben
+    // történik: a relay kiadja az eseményt, és a bekötés viszi tovább. Enélkül
+    // a listener hiánya minden tesztet átengedne.
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+
+    event(new OutboxEvent(
+        name: 'subscription.changed',
+        payload: ['subscription_id' => 'abc', 'customer_id' => 'cust-1'],
+        id: outbox_event_id('relayed'),
+        tenantId: $this->tenant->id,
+    ));
+
+    expect(DB::table('webhook_deliveries')->count())->toBe(1)
+        ->and(DB::table('webhook_deliveries')->value('event_name'))->toBe('subscription.changed');
+});
+
+it('a BELSŐ esemény nem hagyja el a rendszert', function () {
+    // Az outbox a rendszer saját idegrendszere is: riadókat visz, amikről egy
+    // fogyasztó appnak semmi köze tudni. Engedélylistázás nélkül minden belső
+    // eseménynév véletlenül a publikus kontraktus része lenne, és az első
+    // átnevezés tönkretenne egy integrációt.
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['payment.outcome_unknown']);
+
+    event(new OutboxEvent(
+        name: 'payment.outcome_unknown',
+        payload: ['payment_id' => 'p1'],
+        id: outbox_event_id('alarm'),
+        tenantId: $this->tenant->id,
+    ));
+
+    expect(DB::table('webhook_deliveries')->count())->toBe(0);
+});
+
+it('a HOLTLEVÉL újraküldhető, és a létra elölről kezdődik', function () {
+    // Egy kapcsolóval vezérelt csonk: a `Http::fake` újrahívása a korábbi
+    // szabályt nem cseréli le, és a teszt lényege pont az, hogy ugyanaz a
+    // végpont előbb hibázik, aztán javul.
+    // Objektumban, mert a nyílfüggvény ÉRTÉK szerint zárja be a változót: egy
+    // sima `$healthy` a definíció pillanatában befagyna hamisra.
+    $consumer = new stdClass;
+    $consumer->healthy = false;
+
+    Http::fake(fn () => $consumer->healthy ? Http::response('', 200) : Http::response('nope', 500));
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('dead'));
+
+    foreach (config('ventpay.outbox.retry_minutes') as $minutes) {
+        $this->sender->deliverDue();
+        Carbon::setTestNow(Carbon::now()->addMinutes($minutes));
+    }
+
+    $this->sender->deliverDue();
+
+    $deadLetter = app(WebhookDeadLetter::class);
+    $pending = $deadLetter->pending();
+
+    expect($pending)->toHaveCount(1)
+        ->and($pending[0]['event_name'])->toBe('subscription.changed');
+
+    $deadLetter->resend($pending[0]['id']);
+
+    $row = DB::table('webhook_deliveries')->first();
+
+    // A létra a fogyasztó kiesését mérte, és azt valaki megjavította. A régi
+    // számot továbbvive a megjavított végpont EGY próbát kapna, mielőtt megint
+    // halottnak nyilvánítjuk.
+    expect($row->status)->toBe('pending')
+        ->and((int) $row->attempts)->toBe(0)
+        ->and($row->dead_lettered_at)->toBeNull();
+
+    // És most már sikerül.
+    $consumer->healthy = true;
+    $this->sender->deliverDue();
+
+    expect(DB::table('webhook_deliveries')->value('status'))->toBe('delivered')
+        ->and((int) DB::table('webhook_deliveries')->value('attempts'))->toBe(1);
+});
+
+it('a NEM holtlevelet nem lehet újraküldeni', function () {
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('live'));
+    $this->sender->deliverDue();
+
+    $id = (string) DB::table('webhook_deliveries')->value('id');
+
+    // Egy kézbesített sor újraküldése MÁSODIK másolat lenne, egy függőben lévő
+    // magától is visszajön. A csendes elnyelés azt hagyná hinni, hogy sikerült.
+    expect(fn () => app(WebhookDeadLetter::class)->resend($id))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a SIKERES kézbesítés nem tárolja a fogyasztó válaszát', function () {
+    // Egy siker mellett nincs mit diagnosztizálni, a válasz törzse viszont a
+    // fogyasztó adata. Megőrizni olyasmit, ami semmilyen kérdésre nem felel,
+    // kitettség a semmiért.
+    Http::fake(['https://ventsign.test/*' => Http::response('{"ok":true,"user":"kovacs@example.test"}', 200)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('quiet'));
+    $this->sender->deliverDue();
+
+    expect(DB::table('webhook_deliveries')->value('response_snippet'))->toBeNull();
+});
+
+it('az ELSŐ kísérlet azonnal kimegy, a saját során', function () {
+    // A söprés percenként fut, a spec 22 kézbesítési budgetje 10 s p95. Egy
+    // percenkénti söprés ezt semennyire gyors HTTP-hívással sem tudja tartani,
+    // tehát az első kísérlet nem várhat rá.
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('prompt'));
+
+    Queue::assertPushed(
+        DeliverWebhook::class,
+        fn (DeliverWebhook $job): bool => $job->tenantId === $this->tenant->id
+            && $job->queue === DeliverWebhook::QUEUE,
+    );
+});
+
+it('ha NINCS feliratkozó, nem ad ki jobot', function () {
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('payment.succeeded', [], outbox_event_id('nobody'));
+
+    Queue::assertNothingPushed();
+});
+
+it('a JOB a saját bérlőjében kézbesít', function () {
+    // A job csak azonosítókat visz, és a sorból futva a bérlő nincs bekötve —
+    // kötés nélkül az RLS semmit nem látna, és a kézbesítés csendben nem
+    // történne meg.
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('by-job'));
+
+    $tenantId = $this->tenant->id;
+    $this->context->forget();
+
+    app(DeliverWebhook::class, ['tenantId' => $tenantId])
+        ->handle(app(TenantContext::class), $this->sender);
+
+    $this->context->bind($tenantId);
+
+    expect(DB::table('webhook_deliveries')->value('status'))->toBe('delivered');
+});
+
+it('ALÁÍRÓ TITOK nélkül a kézbesítés a LÉTRÁN megy le, nem tűnik el', function () {
+    // Egy üres titok melletti HMAC a payload determinisztikus függvénye, amit
+    // bárki ki tud számolni: az aláírás jelen lenne és semmit nem jelentene.
+    // A korábbi alak csak annyit állított, hogy az `EndpointSecret` dob — hogy
+    // a kivétellel mi történik a kézbesítési hurokban, nem nézte meg, és épp
+    // ott nyelődött el: örök újrapróbálkozás, nulla holtlevél, nulla riasztás.
+    // Ez egy FRISS telepítés alapértelmezett állapota.
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('no-secret'));
+
+    config()->set('ventpay.webhooks.signing_secret', '');
+
+    foreach (config('ventpay.webhooks.retry_minutes') as $minutes) {
+        $this->sender->deliverDue();
+        Carbon::setTestNow(Carbon::now()->addMinutes($minutes));
+    }
+
+    $this->sender->deliverDue();
+
+    $row = DB::table('webhook_deliveries')->first();
+
+    expect($row->status)->toBe('dead_lettered')
+        ->and($row->failure)->toBe('unattemptable');
+
+    Http::assertNothingSent();
+});
+
+it('és maga a származtatás is hangosan utasít vissza üres titkot', function () {
+    config()->set('ventpay.webhooks.signing_secret', '');
+
+    expect(fn () => app(EndpointSecret::class)->for((string) Str::uuid(), 1))
+        ->toThrow(RuntimeException::class);
+});
+
+it('a FORGATÁS ablakában MINDKÉT kulcs aláírása kimegy', function () {
+    // Egyetlen aláírással a forgatás kemény vágás: a fogyasztónak ugyanabban a
+    // pillanatban kellene kulcsot váltania, mint nekünk, és ami épp a létrán
+    // van, az a holtlevélig bukik. A bejövő ellenőrzőnk pont ezért fogad el
+    // többet — a szimmetria eddig pont ott hiányzott, ahol számít.
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->endpoints->rotateSecret($endpoint->id);
+
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('rotated'));
+    $this->sender->deliverDue();
+
+    $secrets = app(EndpointSecret::class);
+
+    Http::assertSent(function ($request) use ($endpoint, $secrets): bool {
+        $parts = explode(',', $request->header('X-VentPay-Signature')[0]);
+        $timestamp = substr($parts[0], 2);
+
+        $offered = array_map(fn (string $part): string => substr($part, 3), array_slice($parts, 1));
+
+        $current = hash_hmac('sha256', $timestamp.'.'.$request->body(), $secrets->for($endpoint->id, 2));
+        $previous = hash_hmac('sha256', $timestamp.'.'.$request->body(), $secrets->for($endpoint->id, 1));
+
+        return count($offered) === 2
+            && in_array($current, $offered, true)
+            && in_array($previous, $offered, true);
+    });
+});
+
+it('az ablak LEJÁRTA után csak az ÚJ kulcs megy', function () {
+    // Egy örökre elfogadott régi kulcs nem forgatás, hanem duplikálás.
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->endpoints->rotateSecret($endpoint->id);
+
+    Carbon::setTestNow(Carbon::now()->addHours((int) config('ventpay.webhooks.rotation_overlap_hours') + 1));
+
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('expired-window'));
+    $this->sender->deliverDue();
+
+    Http::assertSent(function ($request): bool {
+        $parts = explode(',', $request->header('X-VentPay-Signature')[0]);
+
+        return count($parts) === 2;
+    });
+});
+
+it('a KIKAPCSOLT végpont sorban álló kézbesítései MEGÁLLNAK', function () {
+    // A kikapcsolás az egyetlen vészfék. Ha a sorban álló kézbesítéseket nem
+    // állítja meg, egy feltört fogyasztó a létra teljes hosszán — nagyjából
+    // harminchat órán át — kap aláírt, valódi payloadokat. A kulcsforgatás sem
+    // segít: az aláírás nem titkosítás, a payload attól még megérkezik.
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('after-kill'));
+
+    $this->endpoints->deactivate($endpoint->id);
+    $this->sender->deliverDue();
+
+    Http::assertNothingSent();
+
+    $row = DB::table('webhook_deliveries')->first();
+
+    expect($row->status)->toBe('dead_lettered')
+        ->and($row->failure)->toBe('endpoint_inactive');
+});
+
+it('a KAPCSOLATI hiba is lépteti a létrát', function () {
+    // Timeout, halott DNS, lejárt tanúsítvány — a fogyasztó-kiesés
+    // legtipikusabb formái, és mindegyik KIVÉTELT dob, nem választ ad.
+    // Elkapatlanul átugorták a létrát: a kísérletszám nem nőtt, a következő
+    // időpont nem mozdult, és a sor ÖRÖKRE esedékes maradt.
+    Http::fake(fn () => throw new ConnectionException('cURL error 28: timed out'));
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('no-connection'));
+
+    foreach (config('ventpay.webhooks.retry_minutes') as $minutes) {
+        $this->sender->deliverDue();
+        Carbon::setTestNow(Carbon::now()->addMinutes($minutes));
+    }
+
+    $this->sender->deliverDue();
+
+    $row = DB::table('webhook_deliveries')->first();
+
+    expect($row->status)->toBe('dead_lettered')
+        ->and($row->failure)->toBe('connection_error')
+        ->and((int) $row->attempts)->toBe(count(config('ventpay.webhooks.retry_minutes')) + 1);
+});
+
+it('a SZABAD SZÖVEG nem hagyja el a rendszert', function () {
+    // Az outbox payloadja NEKÜNK íródott, és egy része az, amit egy ember
+    // beírt — a `billing_document.voided` az operátor saját szavait viszi.
+    // Publikálva ez egy bizalmi határon átkelő szabad szöveg egy fogyasztó
+    // logjaiban, megőrzési szabály nélkül és visszavonhatatlanul.
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['billing_document.voided']);
+
+    $this->sender->fanOut('billing_document.voided', [
+        'billing_document_id' => 'doc-1',
+        'total_minor' => 12_700,
+        'currency' => 'EUR',
+        'reason' => 'Kovács Péter telefonon kérte, mert a felesége elhunyt',
+    ], outbox_event_id('prose'));
+
+    $payload = json_decode((string) DB::table('webhook_deliveries')->value('payload'), true);
+
+    expect($payload['reason'])->toBe(PublishedPayload::REDACTED)
+        ->and($payload['total_minor'])->toBe(12_700)
+        ->and($payload['billing_document_id'])->toBe('doc-1');
+});
+
+it('a cím ellenőrzése a KÉZBESÍTÉSKOR is lefut, nem csak regisztrációkor', function () {
+    // A regisztráció azt ellenőrizte, amit a DNS AKKOR mondott. Egy név utólag
+    // átállítható 127.0.0.1-re, és a végpont sora nem változik semmit. Ezt a
+    // dublé cseréje modellezi: a sor már megvan, a cím időközben tiltottá vált.
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('rebound'));
+
+    app()->instance(OutboundAddresses::class, new RefusesEveryOutboundAddress);
+    // A küldő szingleton, és a megengedő őrrel épült: el kell felejteni, hogy
+    // az újraépítéskor a szigorút kapja.
+    app()->forgetInstance(WebhookSender::class);
+
+    app(WebhookSender::class)->deliverDue();
+
+    Http::assertNothingSent();
+
+    expect(DB::table('webhook_deliveries')->value('failure'))->toBe('unattemptable')
+        ->and((int) DB::table('webhook_deliveries')->value('attempts'))->toBe(1);
+});
+
+it('az ÁTIRÁNYÍTÁST nem követi', function () {
+    // A `https` kényszer — a séma-ellenőrzés és a DB CHECK is — csak az ELSŐ
+    // ugrásra vonatkozik. Egy 302 `http://169.254.169.254/`-re mindkettőt
+    // megkerülné, aláírt payloaddal a kezében.
+    Http::fake([
+        'https://ventsign.test/*' => Http::response('', 302, ['Location' => 'http://169.254.169.254/latest/']),
+        '*' => Http::response('titok', 200),
+    ]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('redirect'));
+    $this->sender->deliverDue();
+
+    // Egyetlen kérés ment ki, és az a 302 nem sikeres válasz: a létrára megy.
+    Http::assertSentCount(1);
+
+    $row = DB::table('webhook_deliveries')->first();
+
+    expect($row->status)->toBe('pending')
+        ->and((int) $row->response_status)->toBe(302);
+});
+
+it('a CLAIM megakadályozza, hogy két söprés kétszer küldje ki', function () {
+    // Az azonnali job és a percenkénti söprés UGYANAZT az esedékes sort látja.
+    // Claim nélkül mindkettő kiküldi, és mindkettő „első kísérletet" ír — a
+    // fogyasztó két másolatot kap, a létra pedig két kiesést egynek számol.
+    //
+    // Egymás utáni hívással ez nem mérhető: a második söprés már a megmozdult
+    // sort látja. A verseny az, amikor a MÁSODIK a SELECT-je után, de az ELSŐ
+    // claimje előtt fut le — ezt egy beavatkozás modellezi, közvetlenül a
+    // claim UPDATE-je előtt.
+    // A versenytárs kísérlete BUKIK, tehát a sor `pending` marad. Ez a
+    // lényeg: sikeres kézbesítésnél a státusz-feltétel önmagában is kizárná a
+    // másodikat, és a teszt a kísérletszám-feltételről semmit nem mondana.
+    Http::fake(['https://ventsign.test/*' => Http::response('nope', 500)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('two-sweeps'));
+
+    $armed = new stdClass;
+    $armed->fired = false;
+    $this->raceArmed = $armed;
+
+    DB::beforeExecuting(function (string $query) use ($armed): void {
+        if ($armed->fired || ! str_contains($query, 'update "webhook_deliveries"')) {
+            return;
+        }
+
+        $armed->fired = true;
+
+        // A versenytárs söprés: ugyanazt a sort látja esedékesnek, claimel és
+        // kiküldi — MIELŐTT a mi claimünk megtörténne.
+        app(WebhookSender::class)->deliverDue();
+    });
+
+    $this->sender->deliverDue();
+
+    // Egyetlen kérés ment ki: a vesztes claim nulla sort érintett, és kihagyta.
+    Http::assertSentCount(1);
+
+    expect((int) DB::table('webhook_deliveries')->value('attempts'))->toBe(1)
+        ->and(DB::table('webhook_deliveries')->value('status'))->toBe('pending');
+});
+
+it('a LEASE alatt egy párhuzamos söprés nem viszi el a sort', function () {
+    // A claim korábban csak a számlálót léptette: a sor a HTTP-hívás teljes
+    // idejére `pending` maradt múltbeli esedékességgel, tehát egy másodperccel
+    // később induló söprés elvitte és MÁSODSZOR is kiküldte.
+    Http::fake(['https://ventsign.test/*' => Http::response('nope', 500)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('lease'));
+
+    $this->sender->deliverDue();
+
+    // A hiba a létra első fokára tette; de ha a kísérlet félbeszakadt volna, a
+    // lease akkor is a jövőben tartaná az esedékességet.
+    $next = Carbon::parse((string) DB::table('webhook_deliveries')->value('next_attempt_at'));
+
+    expect($next->isAfter(Carbon::now()))->toBeTrue();
+});
+
+it('a SZIVÁRGÁS miatti forgatás AZONNAL vág, átfedés nélkül', function () {
+    // Az aláírás az egyetlen, ami a fogyasztónak megmondja, hogy tőlünk jött —
+    // egy kiszivárgott kulcs tehát esemény-hamisítási képesség. A tervezett
+    // csere ablaka az incidens UTÁN már a támadóé.
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->endpoints->rotateSecret($endpoint->id, overlap: false);
+
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('leaked'));
+    $this->sender->deliverDue();
+
+    Http::assertSent(function ($request): bool {
+        // Egyetlen aláírás megy ki, a régi kulcsé nem.
+        return count(explode(',', $request->header('X-VentPay-Signature')[0])) === 2;
+    });
+});
+
+it('a BEHAJTÁSI események eljutnak a fogyasztóhoz', function () {
+    // Kibocsátva az M4.2 óta, fogyasztó nélkül. Nélkülük a vevő a szolgáltatás
+    // megszűnésekor értesül először arról, hogy a fizetése elakadt.
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['dunning.started']);
+
+    event(new OutboxEvent(
+        name: 'dunning.started',
+        payload: ['dunning_process_id' => 'd1', 'customer_id' => 'c1', 'failure_code' => 'card_declined'],
+        id: outbox_event_id('dunning'),
+        tenantId: $this->tenant->id,
+    ));
+
+    expect(DB::table('webhook_deliveries')->where('event_name', 'dunning.started')->count())->toBe(1);
+});
+
+it('a KIKAPCSOLT végpont holtlevelét nem lehet visszaküldeni', function () {
+    // Visszatéve azonnal `endpoint_inactive`-ra menne, közben elégetne egy
+    // fokot — az operátor meg azt látná, hogy sikerült.
+    Http::fake(['https://ventsign.test/*' => Http::response('nope', 500)]);
+
+    $endpoint = $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('off-resend'));
+
+    foreach (config('ventpay.webhooks.retry_minutes') as $minutes) {
+        $this->sender->deliverDue();
+        Carbon::setTestNow(Carbon::now()->addMinutes($minutes));
+    }
+
+    $this->sender->deliverDue();
+
+    $this->endpoints->deactivate($endpoint->id);
+
+    $deadLetter = app(WebhookDeadLetter::class);
+    $id = (string) DB::table('webhook_deliveries')->value('id');
+
+    expect(fn () => $deadLetter->resend($id))->toThrow(InvalidArgumentException::class);
+});
+
+it('a KÉZBESÍTHETETLEN sor egy söprést sem állít meg', function () {
+    // Egy végpont baja nem lehet mindenkié: enélkül az első törött
+    // tanúsítványú fogyasztó megállítja a söprést, és minden mögötte lévő
+    // bérlő vár, amíg valaki észreveszi.
+    Http::fake(['https://*' => Http::response('', 200)]);
+
+    $first = $this->endpoints->register('https://elso.test/hooks', ['subscription.changed']);
+    $this->endpoints->register('https://masodik.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('subscription.changed', [], outbox_event_id('two-endpoints'));
+
+    // Az elsőt kikapcsoljuk: annak a kézbesítése megáll, a másiké nem.
+    $this->endpoints->deactivate($first->id);
+
+    $delivered = $this->sender->deliverDue();
+
+    expect($delivered)->toBe(1)
+        ->and(DB::table('webhook_deliveries')->where('status', 'delivered')->count())->toBe(1)
+        ->and(DB::table('webhook_deliveries')->where('failure', 'endpoint_inactive')->count())->toBe(1);
+});

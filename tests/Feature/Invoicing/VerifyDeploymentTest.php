@@ -15,8 +15,36 @@ uses(RefreshesSchema::class);
  *
  * Egy parancs, amiről semmit nem tudunk mérésből, nem zárt kapu.
  */
+beforeEach(function () {
+    // A parancs azt ellenőrzi, amit csak egy VALÓDI telepítés tud megválaszolni,
+    // és ebbe a kimenő webhookok aláíró titka is beletartozik. Egy „rendben
+    // lévő" telepítéshez ez hozzátartozik, tehát a teszt is adja meg.
+    config()->set('ventpay.webhooks.signing_secret', 'ventpay-test-platform-signing-secret-0001');
+});
+
 it('rendben lévő adatbázison sikerrel zár', function () {
     $this->artisan('ventpay:verify-deployment')->assertSuccessful();
+});
+
+it('megszólal, ha a webhook aláíró titok hiányzik', function () {
+    // Ez egy FRISS telepítés alapértelmezett állapota, és aláírás nélkül
+    // egyetlen kimenő webhook sem megy ki — korábban csendben, örök
+    // újrapróbálkozásban.
+    config()->set('ventpay.webhooks.signing_secret', '');
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('is empty')
+        ->assertFailed();
+});
+
+it('megszólal, ha a webhook aláíró titok TÚL RÖVID', function () {
+    // A származtatás bemenete nyilvános: egyetlen elkapott aláírásból egy rövid
+    // titok offline kitalálható, és a kitalálása MINDEN végpont kulcsát megadja.
+    config()->set('ventpay.webhooks.signing_secret', 'rovid-titok');
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('shorter than 32')
+        ->assertFailed();
 });
 
 it('megszólal, ha az alkalmazás-szerep ÍRHATNÁ a kulcstáblát', function () {

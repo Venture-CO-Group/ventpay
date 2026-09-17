@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.2 — ventOS reporting API (`feat/m5-reporting`)
+**Aktuális packet:** M5.3 — Kimenő webhook-kézbesítés (`feat/m5-webhooks-out`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,129 @@
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | 🟡 folyamatban | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M5.3 packet állapota — Kimenő webhook-kézbesítés (2026-09-17)
+
+Ág: `feat/m5-webhooks-out`. Spec 19.
+
+- [x] **nincs tárolt titok.** A végpont aláíró kulcsa EGY platform-titokból és a
+      végpont azonosítójából származik (`hmac`), tehát az adatbázis egy
+      verziószámot tart és semmi ellopni valót. Egy adatbázis-dump a realista
+      mód, ahogy kulcsok kiszivárognak — laptopon lévő mentés, staging-be
+      visszaállítás, support-export —, és egy aláírókulcs-tábla ellopni való
+      abban az értelemben, amiben egy verziószám-tábla nem
+- [x] **a kulcsforgatás végpontonként megy.** Egy közös kulcs forgatása
+      mindenkinek kiesés lenne; így egy kiszivárgott kulcs egy fogyasztó
+      incidense, nem az összesé
+- [x] **az aláírás az IDŐBÉLYEGET ÉS a törzset fedi**, ugyanabban a
+      konstrukcióban, amit a bejövő Stripe-ellenőrző is használ — a család-appok
+      egy dolgot implementálnak, nem kettőt. Csak a törzset aláírva egy elkapott
+      kérés örökre újrajátszható lenne
+- [x] **a kézbesítés két lépés.** A `fanOut` csak ÍR: végpontonként egy sort.
+      A HTTP külön történik, mert egy fogyasztó válaszideje nem lehet benne
+      abban a tranzakcióban, ami az eseményt kiváltotta — egy harminc
+      másodpercig lógó fogyasztó harminc másodpercig tartana nyitva egy
+      előfizetés-változást
+- [x] **az ELSŐ kísérlet azonnal megy, saját soron** (`webhooks-out`). A söprés
+      percenként fut, a spec 22 budgetje 10 s p95 — azt egy percenkénti söprés
+      semennyire gyors HTTP-hívással sem tudja tartani. A söprés marad annak,
+      ami: háló a újrapróbálások és az elveszett kiadások alatt
+- [x] **a létra a SORBAN él, nem a queue-ban.** Egy queue-szintű retry egy
+      második, láthatatlan létra lenne más időzítésekkel; a soron lévő
+      `attempts` túléli a worker újraindulását, és egy ember el tudja olvasni
+- [x] **az újrajátszott esemény EGY kézbesítés marad.** A relay legalább-egyszer
+      működik; két sor azt jelentené, hogy a fogyasztó ugyanazt más
+      azonosítóval kapja meg kétszer, és az idempotenciája nem tudná összekötni
+      őket. Egyedi index `(bérlő, végpont, esemény)`-re, beágyazott
+      tranzakcióval — a hívó rendszerint tranzakcióban van, és egy bukott
+      INSERT Postgresben az egészet abortálja
+- [x] **engedélylista arról, mi hagyhatja el a rendszert.** Az outbox a rendszer
+      saját idegrendszere is: riadókat visz, amikről egy fogyasztó appnak semmi
+      köze tudni. Mindent publikálva minden belső eseménynév véletlenül a
+      publikus kontraktus része lenne, és az első átnevezés tönkretenne egy
+      integrációt. Ami a listán van, az ÍGÉRET
+- [x] **sikeres kézbesítésnél nem tároljuk a fogyasztó válaszát.** Egy siker
+      mellett nincs mit diagnosztizálni, a válasz törzse viszont egy MÁSIK
+      rendszer payloadja — megőrizni olyasmit, ami semmilyen kérdésre nem felel,
+      kitettség a semmiért. Hiba esetén csonkolva, 500 karakterben
+- [x] **holtlevél, és visszaút belőle.** A spec az adminból kéri; az admin
+      külső csomagokon blokkolva (#56), ezért parancsból megy, ugyanazon a
+      kontraktuson, amit a képernyő majd hív. A visszaküldés NULLÁZZA a
+      kísérletszámot: a létra a fogyasztó kiesését mérte, azt pedig valaki
+      megjavította
+- [x] **csak HTTPS.** Sima HTTP-n a payload és az aláírás is nyíltan utazik, és
+      az aláírás onnantól csak azt bizonyítja, hogy aki a vezetéken figyel, meg
+      tudja ismételni. Az adatbázis is kényszeríti, nem csak az alkalmazás
+
+### Amit a review megfogott
+
+- **a kapcsolati hiba SOHA nem léptette a létrát.** A `Http::post()` timeoutra,
+  halott DNS-re és lejárt tanúsítványra KIVÉTELT dob, nem választ ad — vagyis a
+  fogyasztó-kiesés legtipikusabb formái átugrották a `fail()`-t. Mérve: tíz
+  söprés húsz szimulált óra alatt, a kísérletszám NULLA, a következő időpont
+  mozdulatlan, holtlevél sehol. És mivel a beragadt sorok a lekérdezés elejére
+  kerülnek, száz ilyen sor után a bérlő teljes kimenő csatornája éhezik.
+  Ugyanez állt elő hiányzó aláíró titoknál — ami egy FRISS telepítés
+  alapértelmezett állapota volt, mert a kulcs sem a `.env.example`-ben, sem a
+  `ventpay:verify-deployment`-ben nem szerepelt
+- **a kikapcsolás nem volt vészfék.** A `deactivate()` csak az új kézbesítéseket
+  állította meg; a már sorban állók a létra teljes hosszán — nagyjából
+  harminchat órán át — tovább mentek. Egy feltört fogyasztónak. A
+  kulcsforgatás sem segít: az aláírás nem titkosítás
+- **SSRF.** A bérlő adja az URL-t, és mi POST-olunk rá. A `169.254.169.254`, a
+  saját adatbázis-portunk, a `10.0.0.0/8` és a `user:pass@` alak mind átment —
+  és a hibás kézbesítés válasz-részlete olvasási csatornát is adott hozzá. Most
+  minden feloldott címet ellenőrzünk, regisztrációkor ÉS kézbesítéskor (a DNS
+  közben átállítható), és nem követünk átirányítást: a `https` kényszer
+  egyébként csak az ELSŐ ugrásra vonatkozna
+- **KAT vektorok nélküli kriptó.** Az egyetlen aláírás-teszt ugyanazzal a
+  koddal számolta újra, amit ellenőrzött: `sha512`-re váltva, a kulcsot és az
+  üzenetet megcserélve vagy nyers bájtra állítva MINDKÉT oldal együtt mozdult
+  volna, a teszt zöld marad, és minden fogyasztó aláírás-ellenőrzése egyszerre
+  romlik el. Most rögzített vektorok vannak, és egy szerződéses teszt a kimenő
+  aláírást a saját BEJÖVŐ ellenőrzőnkön futtatja át — a „szimmetria" eddig
+  állítás volt, nem tény
+- **és három teszt, ami nem azt mérte, amit a neve mond.** A bérlő-izolációs az
+  RLS SELECT-szűrőjét mérte, nem a fan-outot (a `record()` mindig az aktuális
+  bérlőt írja, tehát a nulla akkor is kijön, ha a lekérdezés idegen végpontot
+  ad). A kikapcsolás-teszt csak a fan-outot fedte — épp azt a hiányt takarta,
+  ami blokkoló lett. A titok-teszt csak annyit állított, hogy a származtatás
+  dob; hogy a kivétel a kézbesítési hurokban elnyelődik, nem nézte meg
+
+### Amit ez a packet NEM csinál
+
+- **nem ígér SORRENDET.** Két esemény ugyanarra az előfizetésre fordítva is
+  megérkezhet: az első kísérlet bukik és egy percet vár, a második azonnal
+  sikerül. A fogyasztónak idempotensnek kell lennie és az esemény-azonosítóra
+  kulcsolnia — ezt meg tudjuk ígérni; a sorrendet egy újrapróbálkozó hálózaton
+  nem
+- nincs admin felület a végpontokhoz (#56); a regisztráció ma a kontraktuson át
+  megy, és a `/v1` API-n nincs végpontja
+- a `ventpay:resend-webhook` nem listáz — a `WebhookDeadLetter::pending()`
+  megvan, a képernyő nincs
+
+---
+
+## M5 állapota — az admin SPA BLOKKOLVA, a sor folytatódik (2026-09-17)
+
+| Packet | Állapot |
+|---|---|
+| M5.1 — Admin SPA + money rail | ⛔ blokkolva: `@venture/design` és `@venture/ui` nincs meg (#56) |
+| M5.2 — ventOS reporting API | ✅ kész (PR #29) |
+| M5.2b — `@venture/sdk` generálás | ⛔ blokkolva: a csomag másik repóban él (#56) |
+| M5.3 — Kimenő webhook-kézbesítés | 🟡 folyamatban |
+
+**Miért M5.3, ha a fázistervben nincs ilyen packet.** Az M5.1 és az SDK külső
+csomagokon áll, amiket a szabály tiltja lokálisan pótolni; az M6-ot a tulajdonos
+elhalasztotta. A fázistervben tehát nem maradt nem blokkolt packet — viszont a
+spec 19.2 **kimenő webhook-kézbesítése egyáltalán nincs megépítve**, és az egész
+M6 ezen áll: a ventSign, a ventCookie és a többi család-app ebből tudja meg, hogy
+egy előfizetés változott. A `config/ventpay.php` már hordozza a spec 19.2
+újrapróbálási létráját, a Horizon-terv a `webhooks-out` sort — csak a kézbesítés
+maga hiányzik. Ez tehát nem új scope, hanem egy kihagyott lépcsőfok a meglévő
+úton. Ha a tulajdonos másképp sorolná, egy mondat visszafordítja.
+
+---
 
 ## M5.2 packet állapota — Reporting API (2026-09-17)
 

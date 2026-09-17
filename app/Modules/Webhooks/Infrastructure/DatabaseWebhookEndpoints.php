@@ -1,0 +1,199 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Webhooks\Infrastructure;
+
+use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Webhooks\Domain\Contracts\OutboundAddresses;
+use App\Modules\Webhooks\Domain\Contracts\WebhookEndpoints;
+use App\Modules\Webhooks\Domain\WebhookEndpoint;
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+
+/**
+ * The endpoints, and the rules about what may become one.
+ */
+final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
+{
+    public function __construct(
+        private DatabaseManager $database,
+        private TenantContext $tenants,
+        private AuditLog $audit,
+        private CurrentActor $actors,
+        private OutboundAddresses $addresses,
+    ) {}
+
+    public function register(string $url, array $eventNames, ?string $description = null): WebhookEndpoint
+    {
+        $url = trim($url);
+
+        if (! str_starts_with($url, 'https://')) {
+            // Over plain HTTP the payload and the signature both travel in the
+            // clear, and the signature then proves only that somebody watching
+            // the wire can replay it. The database refuses this too; the check
+            // is here so the caller gets a sentence instead of a constraint
+            // name.
+            throw new InvalidArgumentException('A webhook endpoint must be https.');
+        }
+
+        if (filter_var($url, FILTER_VALIDATE_URL) === false) {
+            throw new InvalidArgumentException("That is not a usable URL: {$url}");
+        }
+
+        if (strlen($url) > 500) {
+            // The column's width, said as a sentence. Past it the insert fails
+            // with a constraint name, which is not something a caller can act
+            // on.
+            throw new InvalidArgumentException('A webhook endpoint URL is at most 500 characters.');
+        }
+
+        // Where it actually points, not what it says. Checked here so the
+        // tenant finds out while they are looking at the form, and checked
+        // again at delivery because DNS is somebody else's mutable state.
+        $this->addresses->assertDeliverable($url);
+
+        $names = array_values(array_unique(array_filter(array_map(trim(...), $eventNames), fn (string $n): bool => $n !== '')));
+
+        if ($names === []) {
+            // An endpoint subscribed to nothing is a row that looks configured
+            // and delivers nothing — the shape support spends an afternoon on.
+            throw new InvalidArgumentException('An endpoint has to be subscribed to at least one event.');
+        }
+
+        $id = (string) Str::uuid();
+        $now = Date::now();
+
+        $this->endpoints()->insert([
+            'id' => $id,
+            'tenant_id' => $this->tenants->id(),
+            'url' => $url,
+            'description' => $description,
+            'event_names' => json_encode($names),
+            'secret_version' => 1,
+            'active' => true,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $this->audit->record(
+            action: 'webhook_endpoint.registered',
+            resourceType: 'webhook_endpoint',
+            resourceId: $id,
+            actor: $this->actors->actor(),
+            // The URL, never the key. The key is not stored and not derivable
+            // from anything in this row.
+            changes: ['url' => $url, 'events' => $names],
+        );
+
+        return new WebhookEndpoint($id, $url, $names, 1, true, $description);
+    }
+
+    public function listeningFor(string $eventName): array
+    {
+        $rows = $this->endpoints()
+            ->where('active', true)
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->get();
+
+        return $rows->map($this->hydrate(...))
+            ->filter(fn (WebhookEndpoint $endpoint): bool => $endpoint->wants($eventName))
+            ->values()
+            ->all();
+    }
+
+    public function find(string $endpointId): WebhookEndpoint
+    {
+        $row = $this->endpoints()->where('id', $endpointId)->first();
+
+        if ($row === null) {
+            throw new InvalidArgumentException("No webhook endpoint {$endpointId} in this tenant.");
+        }
+
+        return $this->hydrate($row);
+    }
+
+    public function deactivate(string $endpointId): void
+    {
+        $endpoint = $this->find($endpointId);
+
+        $this->endpoints()->where('id', $endpointId)->update([
+            'active' => false,
+            'updated_at' => Date::now(),
+        ]);
+
+        $this->audit->recordChange(
+            action: 'webhook_endpoint.deactivated',
+            resourceType: 'webhook_endpoint',
+            resourceId: $endpointId,
+            actor: $this->actors->actor(),
+            before: ['active' => $endpoint->active],
+            after: ['active' => false],
+        );
+    }
+
+    public function rotateSecret(string $endpointId, bool $overlap = true): int
+    {
+        return $this->database->connection()->transaction(function () use ($endpointId, $overlap): int {
+            $row = $this->endpoints()->where('id', $endpointId)->lockForUpdate()->first();
+
+            if ($row === null) {
+                throw new InvalidArgumentException("No webhook endpoint {$endpointId} in this tenant.");
+            }
+
+            $next = (int) $row->secret_version + 1;
+
+            $this->endpoints()->where('id', $endpointId)->update([
+                'secret_version' => $next,
+                // Null means no overlap: the previous key stops verifying at
+                // once. That is what a leak needs — the window exists for a
+                // planned deploy, and after a leak the window is the
+                // attacker's.
+                'secret_rotated_at' => $overlap ? Date::now() : null,
+                'updated_at' => Date::now(),
+            ]);
+
+            // Loud in the trail: after this the consumer's old key stops
+            // verifying, and the first thing anybody asks when deliveries
+            // start failing is when the key last changed.
+            $this->audit->recordChange(
+                action: 'webhook_endpoint.secret_rotated',
+                resourceType: 'webhook_endpoint',
+                resourceId: $endpointId,
+                actor: $this->actors->actor(),
+                before: ['secret_version' => (int) $row->secret_version, 'overlap' => true],
+                after: ['secret_version' => $next, 'overlap' => $overlap],
+            );
+
+            return $next;
+        });
+    }
+
+    private function hydrate(object $row): WebhookEndpoint
+    {
+        /** @var list<string> $names */
+        $names = json_decode((string) $row->event_names, true) ?: [];
+
+        return new WebhookEndpoint(
+            id: (string) $row->id,
+            url: (string) $row->url,
+            eventNames: $names,
+            secretVersion: (int) $row->secret_version,
+            active: (bool) $row->active,
+            description: $row->description === null ? null : (string) $row->description,
+            rotatedAt: $row->secret_rotated_at === null ? null : Carbon::parse((string) $row->secret_rotated_at),
+        );
+    }
+
+    private function endpoints(): Builder
+    {
+        return $this->database->connection()->table('webhook_endpoints');
+    }
+}
