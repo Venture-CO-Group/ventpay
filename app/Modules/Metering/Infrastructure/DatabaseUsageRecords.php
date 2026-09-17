@@ -8,6 +8,8 @@ use App\Modules\Metering\Domain\Contracts\UsageRecords;
 use App\Modules\Metering\Domain\UnknownMeter;
 use App\Modules\Metering\Domain\UsageRecord;
 use App\Modules\Metering\Domain\UsageReferenceReused;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -35,6 +37,8 @@ final readonly class DatabaseUsageRecords implements UsageRecords
     public function __construct(
         private DatabaseManager $database,
         private TenantContext $tenants,
+        private AuditLog $audit,
+        private CurrentActor $actors,
     ) {}
 
     public function defineMeter(string $key, string $unit, string $aggregation = 'sum'): void
@@ -65,7 +69,24 @@ final readonly class DatabaseUsageRecords implements UsageRecords
             ]));
         } catch (UniqueConstraintViolationException) {
             // Already defined. Defining it again is how a deployment script
-            // works, not an error.
+            // works — but defining it DIFFERENTLY is not idempotence, it is a
+            // change that silently did not happen. A script switching a meter
+            // from `sum` to `max` would believe it had, and every invoice
+            // after it would still be added up.
+            $existing = $this->meters()->where('key', $key)->first();
+
+            if ($existing !== null
+                && ((string) $existing->aggregation !== $aggregation || (string) $existing->unit !== $unit)) {
+                throw new InvalidArgumentException(sprintf(
+                    'Meter %s already exists as %s/%s; redefining it as %s/%s would silently re-price '
+                    .'every unbilled record behind it.',
+                    $key,
+                    $existing->unit,
+                    $existing->aggregation,
+                    $unit,
+                    $aggregation,
+                ));
+            }
         }
     }
 
@@ -128,7 +149,13 @@ final readonly class DatabaseUsageRecords implements UsageRecords
             $winner = $this->records()->where('meter_key', $meterKey)->where('reference', $reference)->first();
 
             if ($winner === null) {
-                throw new RuntimeException("The usage reference {$reference} collided with a row that is not there.");
+                // The reference itself is NOT in the message. It is a name the
+                // reporter chose, and reporters put e-mail addresses and
+                // usernames in such fields — which would land in an error log
+                // with no retention rule of its own.
+                throw new RuntimeException(
+                    "A usage reference for meter {$meterKey} collided with a row that is not there."
+                );
             }
 
             return $this->sameReportOrRefuse($winner, $subscriptionId, $quantity, $reference);
@@ -137,54 +164,126 @@ final readonly class DatabaseUsageRecords implements UsageRecords
         return new UsageRecord($id, $subscriptionId, $meterKey, $quantity, $occurredAt, $reference);
     }
 
-    public function unbilledFor(string $subscriptionId): array
+    public function unbilledFor(string $subscriptionId, ?Carbon $upTo = null): array
     {
         $aggregations = $this->meters()->pluck('aggregation', 'key');
 
         $rows = $this->records()
             ->where('subscription_id', $subscriptionId)
             ->whereNull('billed_on_document_id')
+            ->whereNull('voided_at')
+            // The upper bound, and it has to be here. A run never fires
+            // exactly on the period boundary, so without it every metered
+            // invoice would carry a slice of the NEXT period — with the last
+            // period's dates and a tax point earlier than the usage it
+            // charges for.
+            ->when($upTo !== null, fn (Builder $q) => $q->where('occurred_at', '<=', $upTo))
             ->orderBy('meter_key')
             ->orderBy('occurred_at')
-            ->orderBy('id')
+            // The monotonic sequence, not the id. `occurred_at` is
+            // `timestamp(0)` — two readings in the same second are
+            // indistinguishable by it — and the id is a random uuid, so `last`
+            // was picking whichever uuid happened to sort first. Measured:
+            // 10, 20 and 30 at the same moment returned 20.
+            ->orderBy('sequence')
             ->get();
 
-        /** @var array<string, list<int>> $byMeter */
+        /** @var array<string, array{quantity: list<int>, record_ids: list<string>}> $byMeter */
         $byMeter = [];
 
         foreach ($rows as $row) {
-            $byMeter[(string) $row->meter_key][] = (int) $row->quantity;
+            $key = (string) $row->meter_key;
+            $byMeter[$key]['quantity'][] = (int) $row->quantity;
+            $byMeter[$key]['record_ids'][] = (string) $row->id;
         }
 
         $totals = [];
 
-        foreach ($byMeter as $key => $quantities) {
-            $totals[$key] = match ((string) ($aggregations[$key] ?? 'sum')) {
-                // The highest single reading in the window: a gauge, like peak
-                // seats or peak storage, where the customer pays for the worst
-                // moment rather than for the sum of moments.
-                'max' => max($quantities),
-                // The last reading stands for the window, ordered by when it
-                // happened — a level, not a count.
-                'last' => $quantities[count($quantities) - 1],
-                default => array_sum($quantities),
-            };
+        foreach ($byMeter as $key => $meter) {
+            $quantities = $meter['quantity'];
+
+            $totals[$key] = [
+                'quantity' => match ((string) ($aggregations[$key] ?? 'sum')) {
+                    // The highest single reading in the window: a gauge, like
+                    // peak seats or peak storage, where the customer pays for
+                    // the worst moment rather than for the sum of moments.
+                    'max' => max($quantities),
+                    // The last reading stands for the window, ordered by when
+                    // it happened — a level, not a count.
+                    'last' => $quantities[count($quantities) - 1],
+                    default => array_sum($quantities),
+                },
+                // Every row that went into the number, named. A `max` or a
+                // `last` still consumes the readings it chose between: they
+                // have been accounted for, and leaving them unbilled would
+                // make them count again next period against a different peak.
+                'record_ids' => $meter['record_ids'],
+            ];
         }
 
         return $totals;
     }
 
-    public function markBilled(string $subscriptionId, array $meterKeys, string $documentId): int
+    public function markBilled(array $recordIds, string $documentId): int
     {
-        if ($meterKeys === []) {
+        if ($recordIds === []) {
             return 0;
         }
 
+        // By id, not by predicate. A predicate would also catch whatever
+        // committed between the caller's read and this write — rows stamped
+        // with a document whose lines do not include them, which is money that
+        // can never be billed again and a broken evidence chain besides.
+        // Measured: five hundred units reported mid-run vanished exactly this
+        // way.
         return $this->records()
-            ->where('subscription_id', $subscriptionId)
-            ->whereIn('meter_key', $meterKeys)
+            ->whereIn('id', $recordIds)
             ->whereNull('billed_on_document_id')
             ->update(['billed_on_document_id' => $documentId]);
+    }
+
+    public function void(string $recordId, string $reason): void
+    {
+        $reason = trim($reason);
+
+        if ($reason === '') {
+            // A void with no reason is a number that changed and nobody can
+            // say why — which is the thing this table exists to prevent.
+            throw new InvalidArgumentException('Voiding a usage report needs a reason.');
+        }
+
+        $row = $this->records()->where('id', $recordId)->first();
+
+        if ($row === null) {
+            throw new InvalidArgumentException("No usage record {$recordId} in this tenant.");
+        }
+
+        if ($row->billed_on_document_id !== null) {
+            // It is on an invoice. Taking it out of the reckoning now would
+            // leave the document claiming a quantity the evidence no longer
+            // supports; a billed mistake is corrected with a credit note, not
+            // by editing what it was made of.
+            throw new InvalidArgumentException(
+                "Usage record {$recordId} has already been billed; correct it with a credit note."
+            );
+        }
+
+        $this->records()->where('id', $recordId)->update([
+            'voided_at' => Date::now(),
+            'void_reason' => $reason,
+        ]);
+
+        $this->audit->record(
+            action: 'usage_record.voided',
+            resourceType: 'usage_record',
+            resourceId: $recordId,
+            actor: $this->actors->actor(),
+            changes: [
+                'meter_key' => (string) $row->meter_key,
+                'quantity' => (int) $row->quantity,
+                'reason' => $reason,
+            ],
+        );
     }
 
     /**

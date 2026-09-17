@@ -470,6 +470,14 @@ return [
         'gateway_events_months' => 24,
         'webhook_log_days' => 90,
 
+        // Billed usage, once the document it is behind is old enough to be
+        // beyond argument. The rows carry a third party's own names for
+        // batches — reporters put usernames and addresses in such fields —
+        // and they are the evidence behind an invoice line, so they end when
+        // the argument about that line does. Only BILLED rows: an unbilled or
+        // voided one is unfinished business.
+        'usage_days' => (int) env('VENTPAY_USAGE_RETENTION_DAYS', 400),
+
         // The chase, once it is over. A dunning process and its attempts name
         // a customer and record that they did not pay — which is personal data
         // with no reason to outlive the question it answers. Kept long enough

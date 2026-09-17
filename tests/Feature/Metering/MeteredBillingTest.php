@@ -14,6 +14,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -93,9 +94,14 @@ it('a MÉRT előfizetés díja a mért mennyiségből jön', function () {
         ->and((int) $line->amount_minor)->toBe(10_000);
 });
 
-it('a MÉRÉS NÉLKÜLI periódus nem ad díjsort', function () {
-    // Nulla fogyasztás nulla díj — nem egy egységnyi, ahogy a férőhely-alapú
-    // szorzás adná.
+it('a MÉRÉS NÉLKÜLI periódus LEZÁRUL, nem akasztja meg a számlázást', function () {
+    // Nulla fogyasztás nulla díj — de a periódusnak akkor is le kell zárulnia.
+    //
+    // A korábbi állítás („nincs díjsor") ÜRESEN IGAZ volt: akkor is teljesült,
+    // ha a futás összeomlott, bizonylat sem lett, és az előfizetés
+    // bebetonozódott — óránként egy `failed` sor a világ végéig, a vevőnek egy
+    // ingyen periódus, a rendszernek egy hónap lemaradás. A teszt nem tudta
+    // megkülönböztetni a két világot.
     $subscription = $this->subscriptions->create(
         customerId: $this->customer,
         planVersionId: $this->versionId,
@@ -108,6 +114,16 @@ it('a MÉRÉS NÉLKÜLI periódus nem ad díjsort', function () {
     app(BillingRun::class)->execute(Carbon::now());
 
     expect(DB::table('billing_document_lines')->where('kind', 'usage')->count())->toBe(0);
+
+    // És ami a lényeg: az ÓRA ELLÉPETT, és a futás nem hagyott hibás tételt.
+    expect(DB::table('billing_run_items')->where('status', 'failed')->count())->toBe(0)
+        ->and(DB::table('subscriptions')->where('id', $subscription->id)->value('billed_through'))
+        ->not->toBeNull();
+
+    // A második futás nem próbálja újra ugyanazt.
+    app(BillingRun::class)->execute(Carbon::now());
+
+    expect(DB::table('billing_run_items')->where('status', 'failed')->count())->toBe(0);
 });
 
 it('a KISZÁMLÁZOTT mérés nem kerül a következő számlára is', function () {
@@ -177,4 +193,142 @@ it('a KÉSVE érkező jelentés a KÖVETKEZŐ számlára kerül, nem vész el', 
 
     expect((int) $line->quantity)->toBe(40)
         ->and((int) $line->amount_minor)->toBe(200);
+});
+
+it('a periódus VÉGE UTÁN történt fogyasztás nem a lezárt periódusra megy', function () {
+    // A futás sosem esik pontosan a periódushatárra. Felső korlát nélkül
+    // MINDEN mért számla vinne egy szeletet a KÖVETKEZŐ periódusból — az előző
+    // dátumaival és egy adóponttal, ami korábbi, mint amikor a fogyasztás
+    // megtörtént.
+    $subscription = $this->subscriptions->create(
+        customerId: $this->customer,
+        planVersionId: $this->versionId,
+        currency: 'HUF',
+    );
+
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    $usage = app(UsageRecords::class);
+
+    $usage->record(
+        subscriptionId: $subscription->id,
+        meterKey: 'api_calls',
+        quantity: 100,
+        occurredAt: Carbon::parse('2026-05-10T12:00:00+02:00'),
+        reference: 'a-periodusban',
+    );
+
+    // A periódus 2026-06-04-én zárul; ez UTÁNA történt.
+    $usage->record(
+        subscriptionId: $subscription->id,
+        meterKey: 'api_calls',
+        quantity: 7,
+        occurredAt: Carbon::parse('2026-06-04T10:30:00+02:00'),
+        reference: 'a-kovetkezoben',
+    );
+
+    Carbon::setTestNow(Carbon::parse('2026-06-04T12:00:00+02:00'));
+    app(BillingRun::class)->execute(Carbon::now());
+
+    $line = DB::table('billing_document_lines')->where('kind', 'usage')->first();
+
+    // Csak a periódusba eső száz.
+    expect((int) $line->quantity)->toBe(100);
+
+    // És a hét nem vész el: a következő periódus számlájára kerül.
+    Carbon::setTestNow(Carbon::parse('2026-07-04T12:00:00+02:00'));
+    app(BillingRun::class)->execute(Carbon::now());
+
+    $second = DB::table('billing_document_lines')->where('kind', 'usage')
+        ->orderByDesc('created_at')->first();
+
+    expect((int) $second->quantity)->toBe(7);
+});
+
+it('az adópont a periódus VÉGE, nem a kezdete', function () {
+    // Egy mért díj azért jár, ami a periódus ALATT történt, tehát a teljesítés
+    // a periódussal együtt fejeződik be — szemben az előfizetési díjjal, ami
+    // magáért a periódusért jár, és a kezdetekor érvényes kulcsot viszi.
+    $subscription = $this->subscriptions->create(
+        customerId: $this->customer,
+        planVersionId: $this->versionId,
+        currency: 'HUF',
+    );
+
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    app(UsageRecords::class)->record(
+        subscriptionId: $subscription->id,
+        meterKey: 'api_calls',
+        quantity: 10,
+        occurredAt: Carbon::parse('2026-05-10T12:00:00+02:00'),
+        reference: 'adopont',
+    );
+
+    Carbon::setTestNow(Carbon::parse('2026-06-04T12:00:00+02:00'));
+    app(BillingRun::class)->execute(Carbon::now());
+
+    $line = DB::table('billing_document_lines')->where('kind', 'usage')->first();
+
+    expect(Carbon::parse((string) $line->tax_point_at)->toIso8601String())
+        ->toBe(Carbon::parse((string) $line->period_end)->toIso8601String());
+});
+
+it('a KISZÁMLÁZOTT jelentést nem lehet visszavonni', function () {
+    // Az már bizonylaton van; kivéve a számításból a dokumentum olyan
+    // mennyiséget állítana, amit a bizonyíték már nem támaszt alá. Egy
+    // kiszámlázott hibát helyesbítő bizonylattal javítunk, nem azzal, hogy
+    // átírjuk, miből készült.
+    $subscription = $this->subscriptions->create(
+        customerId: $this->customer,
+        planVersionId: $this->versionId,
+        currency: 'HUF',
+    );
+
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    $usage = app(UsageRecords::class);
+
+    $record = $usage->record(
+        subscriptionId: $subscription->id,
+        meterKey: 'api_calls',
+        quantity: 10,
+        occurredAt: Carbon::parse('2026-05-10T12:00:00+02:00'),
+        reference: 'szamlazott',
+    );
+
+    Carbon::setTestNow(Carbon::parse('2026-06-04T12:00:00+02:00'));
+    app(BillingRun::class)->execute(Carbon::now());
+
+    expect(DB::table('usage_records')->where('id', $record->id)->value('billed_on_document_id'))
+        ->not->toBeNull();
+
+    expect(fn () => $usage->void($record->id, 'meggondoltuk magunkat'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a KISZÁMLÁZOTT sor bizonylat-hivatkozása nem írható át', function () {
+    // Az adatbázis is őrzi, nem csak az alkalmazás: egy átírt hivatkozás azt
+    // jelentené, hogy egy számla olyan mennyiséget állít, amit sosem vitt.
+    $subscription = $this->subscriptions->create(
+        customerId: $this->customer,
+        planVersionId: $this->versionId,
+        currency: 'HUF',
+    );
+
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    app(UsageRecords::class)->record(
+        subscriptionId: $subscription->id,
+        meterKey: 'api_calls',
+        quantity: 10,
+        occurredAt: Carbon::parse('2026-05-10T12:00:00+02:00'),
+        reference: 'rogzitett',
+    );
+
+    Carbon::setTestNow(Carbon::parse('2026-06-04T12:00:00+02:00'));
+    app(BillingRun::class)->execute(Carbon::now());
+
+    expect(fn () => DB::table('usage_records')->update(['billed_on_document_id' => null]))
+        ->toThrow(QueryException::class);
 });

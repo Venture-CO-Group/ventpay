@@ -21,37 +21,45 @@ use Illuminate\Support\Str;
  */
 trait CreatesBillingDocuments
 {
-    protected function createBillingDocument(string $tenantId, string $currency = 'EUR'): string
+    /**
+     * @param  string|null  $connection  which connection to write on
+     *
+     * The connection matters for the prune tests: that command runs in its own
+     * owner session and cannot see rows written inside a test's transaction —
+     * so its fixtures have to go in the same way, and be cleaned up by hand.
+     */
+    protected function createBillingDocument(string $tenantId, string $currency = 'EUR', ?string $connection = null): string
     {
         $now = now();
+        $on = DB::connection($connection);
 
         $productId = (string) Str::uuid();
-        DB::table('products')->insert([
+        $on->table('products')->insert([
             'id' => $productId, 'tenant_id' => $tenantId, 'key' => 'p-'.Str::random(6),
             'name' => 'Teszt', 'active' => true, 'created_at' => $now, 'updated_at' => $now,
         ]);
 
         $planId = (string) Str::uuid();
-        DB::table('plans')->insert([
+        $on->table('plans')->insert([
             'id' => $planId, 'tenant_id' => $tenantId, 'product_id' => $productId,
             'key' => 'pl-'.Str::random(6), 'name' => 'Teszt', 'active' => true,
             'created_at' => $now, 'updated_at' => $now,
         ]);
 
         $versionId = (string) Str::uuid();
-        DB::table('plan_versions')->insert([
+        $on->table('plan_versions')->insert([
             'id' => $versionId, 'tenant_id' => $tenantId, 'plan_id' => $planId, 'version' => 1,
             'effective_from' => $now, 'published_at' => $now, 'created_at' => $now, 'updated_at' => $now,
         ]);
 
         $customerId = (string) Str::uuid();
-        DB::table('customers')->insert([
+        $on->table('customers')->insert([
             'id' => $customerId, 'tenant_id' => $tenantId, 'external_ref' => 'c-'.Str::random(6),
             'name' => 'Teszt Ügyfél', 'created_at' => $now, 'updated_at' => $now,
         ]);
 
         $subscriptionId = (string) Str::uuid();
-        DB::table('subscriptions')->insert([
+        $on->table('subscriptions')->insert([
             'id' => $subscriptionId, 'tenant_id' => $tenantId, 'customer_id' => $customerId,
             'plan_version_id' => $versionId, 'state' => 'active', 'currency' => $currency,
             'billing_interval' => 'month', 'interval_count' => 1, 'anchor_at' => $now,
@@ -60,7 +68,7 @@ trait CreatesBillingDocuments
         ]);
 
         $documentId = (string) Str::uuid();
-        DB::table('billing_documents')->insert([
+        $on->table('billing_documents')->insert([
             'id' => $documentId, 'tenant_id' => $tenantId, 'subscription_id' => $subscriptionId,
             'customer_id' => $customerId, 'status' => 'draft', 'currency' => $currency,
             'period_start' => $now, 'period_end' => $now->copy()->addMonth(),

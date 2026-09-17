@@ -19,6 +19,9 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Ramsey\Uuid\Uuid;
+use Ramsey\Uuid\UuidInterface;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
@@ -97,7 +100,7 @@ it('a SUM aggregáció összead', function () {
     report_usage(10, 'a');
     report_usage(15, 'b');
 
-    expect($this->usage->unbilledFor($this->subscriptionId)['api_calls'])->toBe(25);
+    expect($this->usage->unbilledFor($this->subscriptionId)['api_calls']['quantity'])->toBe(25);
 });
 
 it('a MAX aggregáció a legnagyobb egyedi leolvasást veszi', function () {
@@ -109,7 +112,7 @@ it('a MAX aggregáció a legnagyobb egyedi leolvasást veszi', function () {
     report_usage(80, 'nap-2', 'tarhely');
     report_usage(95, 'nap-3', 'tarhely');
 
-    expect($this->usage->unbilledFor($this->subscriptionId)['tarhely'])->toBe(120);
+    expect($this->usage->unbilledFor($this->subscriptionId)['tarhely']['quantity'])->toBe(120);
 });
 
 it('a LAST aggregáció az utolsó MEGTÖRTÉNT leolvasást veszi, nem az utoljára érkezettet', function () {
@@ -122,7 +125,7 @@ it('a LAST aggregáció az utolsó MEGTÖRTÉNT leolvasást veszi, nem az utolj�
     // KÉSVE érkezik, de RÉGEBBI.
     report_usage(30, 'majus-10', 'felhasznalok', Carbon::parse('2026-05-10T10:00:00+02:00'));
 
-    expect($this->usage->unbilledFor($this->subscriptionId)['felhasznalok'])->toBe(70);
+    expect($this->usage->unbilledFor($this->subscriptionId)['felhasznalok']['quantity'])->toBe(70);
 });
 
 it('ISMERETLEN mérőre nem fogad jelentést', function () {
@@ -192,4 +195,95 @@ it('MÁSIK bérlő jelentése nem látszik', function () {
 
     expect($this->context->runFor($beta->id, fn (): array => $this->usage->unbilledFor($this->subscriptionId)))
         ->toBe([]);
+});
+
+it('AZONOS másodpercben érkezett leolvasások sorrendje a BESZÚRÁSÉ', function () {
+    // Az `occurred_at` `timestamp(0)`: azonos másodpercbe eső leolvasások
+    // megkülönböztethetetlenek általa, és a döntetlent korábban a VÉLETLEN uuid
+    // döntötte el. Mérve: 10 → 20 → 30 sorrendben rögzítve a `last` húszat
+    // adott. A számla összege nem volt determinisztikus.
+    //
+    // Az azonosítókat CSÖKKENŐ sorrendbe állítjuk: uuid szerint rendezve az
+    // utolsóként rögzített sor lenne az első, tehát a hibás megvalósítás
+    // MINDIG elbukik, nem háromból egyszer. Véletlen azonosítókkal ez a teszt
+    // maga is szerencsén múlna — pontosan azon a hibán, amit mér.
+    $this->usage->defineMeter('felhasznalok', unit: 'fő', aggregation: 'last');
+
+    $descending = ['ffffffff-0000-4000-8000-000000000003',
+        'ffffffff-0000-4000-8000-000000000002',
+        'ffffffff-0000-4000-8000-000000000001'];
+
+    Str::createUuidsUsing(function () use (&$descending): UuidInterface {
+        return Uuid::fromString(array_shift($descending) ?? (string) Uuid::uuid4());
+    });
+
+    $at = Carbon::parse('2026-05-10T10:00:00+02:00');
+
+    report_usage(10, 'egy', 'felhasznalok', $at);
+    report_usage(20, 'ketto', 'felhasznalok', $at);
+    report_usage(30, 'harom', 'felhasznalok', $at);
+
+    Str::createUuidsNormally();
+
+    $unbilled = $this->usage->unbilledFor($this->subscriptionId)['felhasznalok'];
+
+    expect($unbilled['quantity'])->toBe(30)
+        // A teljes sorrend, nem csak az utolsó elem: így egy véletlenszerű
+        // rendezés nem tud szerencséből átmenni.
+        ->and($unbilled['record_ids'])->toBe([
+            'ffffffff-0000-4000-8000-000000000003',
+            'ffffffff-0000-4000-8000-000000000002',
+            'ffffffff-0000-4000-8000-000000000001',
+        ]);
+});
+
+it('a VOID kiveszi a jelentést a számításból, de a sort meghagyja', function () {
+    // Egy elgépelt jelentés különben véglegesen megakasztaná a számlázást: a
+    // tábla append-only, és nincs DELETE jog. A sor marad, kimondja, hogy
+    // visszavonták és miért — a törlés a bizonyítékot vinné magával.
+    $record = report_usage(9_000, 'elgepelt');
+
+    $this->usage->void($record->id, 'a jelentő nanoszekundumot küldött');
+
+    expect($this->usage->unbilledFor($this->subscriptionId))->toBe([])
+        ->and(DB::table('usage_records')->where('id', $record->id)->exists())->toBeTrue()
+        ->and(DB::table('usage_records')->where('id', $record->id)->value('void_reason'))
+        ->toBe('a jelentő nanoszekundumot küldött');
+
+    // És nyomot hagy: egy szám, ami megváltozott, magyarázat nélkül pont az,
+    // amit ez a tábla megelőzni hivatott.
+    expect(DB::table('audit_logs')->where('action', 'usage_record.voided')->count())->toBe(1);
+});
+
+it('INDOK nélkül nem lehet visszavonni', function () {
+    $record = report_usage(10, 'valami');
+
+    expect(fn () => $this->usage->void($record->id, '  '))->toThrow(InvalidArgumentException::class);
+});
+
+it('a VISSZAVONT jelentés nem jön vissza', function () {
+    $record = report_usage(10, 'valami');
+    $this->usage->void($record->id, 'téves');
+
+    expect(fn () => DB::table('usage_records')->where('id', $record->id)
+        ->update(['voided_at' => null, 'void_reason' => null]))
+        ->toThrow(QueryException::class);
+});
+
+it('a MÁSKÉNT definiált mérő nem nyelődik el csendben', function () {
+    // Egy telepítési szkript, ami `sum`-ról `max`-ra vált, azt hinné, sikerült
+    // — a számla meg továbbra is összeadva készülne. Ez nem idempotencia,
+    // hanem egy változás, ami némán nem történt meg.
+    $this->usage->defineMeter('tarhely', unit: 'GB', aggregation: 'sum');
+
+    expect(fn () => $this->usage->defineMeter('tarhely', unit: 'GB', aggregation: 'max'))
+        ->toThrow(InvalidArgumentException::class);
+
+    expect(fn () => $this->usage->defineMeter('tarhely', unit: 'TB', aggregation: 'sum'))
+        ->toThrow(InvalidArgumentException::class);
+
+    // Ugyanaz viszont megy, ahogy egy szkripttől elvárható.
+    $this->usage->defineMeter('tarhely', unit: 'GB', aggregation: 'sum');
+
+    expect(DB::table('meters')->where('key', 'tarhely')->count())->toBe(1);
 });

@@ -182,3 +182,63 @@ it('ugyanaz a KÉRÉS ugyanazt a választ kapja', function () {
 
     expect($second->json())->toBe($first->json());
 });
+
+it('LEMONDOTT előfizetésre nem könyvel — 404, nem csendes 201', function () {
+    // A `forCustomer()` MINDEN előfizetést ad, legrégebbi elöl, állapotra
+    // szűretlenül. Az elsőt véve a fogyasztás a lemondottra került, 201-gyel
+    // nyugtázva, és SOHA nem számlázódott — a jelentő meg azt hitte, számlázzuk.
+    $this->context->bind($this->tenant->id);
+
+    DB::table('subscriptions')->update(['state' => 'canceled', 'ended_at' => Carbon::now()]);
+
+    $this->context->forget();
+
+    post_usage(usage_payload(), $this->tenant->id)
+        ->assertStatus(404)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/no-subscription');
+});
+
+it('KÉT számlázható előfizetésnél megnevezést kér, nem választ helyettünk', function () {
+    // Két termék, két előfizetés, két különböző egységár. Helyettünk választva
+    // a fogyasztás véletlenszerűen az egyikre kerülne, és utólag semmi nem
+    // mondaná meg, hogy rosszra — a számla egyszerűen rossz összegű lenne.
+    $this->context->bind($this->tenant->id);
+
+    $customer = app(Customers::class)->findByExternalRef('ventstudio:tenant_9');
+    $versionId = (string) DB::table('prices')->value('plan_version_id');
+
+    $second = app(Subscriptions::class)->create(
+        customerId: $customer->id,
+        planVersionId: $versionId,
+        currency: 'HUF',
+    );
+
+    app(Subscriptions::class)->transition($second->id, SubscriptionState::Active, 'fizetve');
+
+    $this->context->forget();
+
+    post_usage(usage_payload(), $this->tenant->id)
+        ->assertStatus(409)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/ambiguous-subscription');
+
+    // Megnevezve viszont megy.
+    post_usage(usage_payload(['subscription_id' => $second->id]), $this->tenant->id)
+        ->assertStatus(201);
+
+    $this->context->bind($this->tenant->id);
+
+    expect((string) DB::table('usage_records')->value('subscription_id'))->toBe($second->id);
+});
+
+it('IDEGEN előfizetést megnevezve 404', function () {
+    post_usage(usage_payload(['subscription_id' => (string) Str::uuid()]), $this->tenant->id)
+        ->assertStatus(404);
+});
+
+it('IRREÁLIS mennyiséget elutasít, nem akasztja meg a számlázást', function () {
+    // Enélkül egy elgépelt jelentés (ns helyett ms) olyan mennyiséget ír be,
+    // amit semmilyen egységár nem tud megszorozni — és a futás onnantól
+    // óránként elhasal arra az előfizetésre, a tábla meg append-only.
+    post_usage(usage_payload(['quantity' => 9_000_000_000_000_000_000]), $this->tenant->id)
+        ->assertStatus(422);
+});

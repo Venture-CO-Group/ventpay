@@ -164,6 +164,46 @@
 - [x] a végpont KÉT kulcsot ismer: a platformét (ugyanaz a KÉRÉS ugyanazt a
       választ kapja) és a jelentőét (ugyanaz a BATCH egyszer kerül pénzbe)
 
+### Amit a review megfogott — hat blokkoló, mind mérve
+
+- **mérés nélküli mért előfizetés ÖRÖKRE megakasztotta a számlázást.** Nulla
+  fogyasztás → nincs díjsor → „nothing to bill" kivétel → `failed` tétel → és a
+  `settle()` SOHA nem futott le: az óra nem lépett, az előfizetés minden
+  futásban újra kiválasztódott és újra elhasalt. A vevőnek egy ingyen periódus,
+  a rendszernek egy hónap lemaradás — a következő számlája már a RÉGI ablakra
+  szólt volna. **És a tesztem, aminek ezt kellett volna fognia, üresen igaz
+  volt:** egyetlen állítása „nincs díjsor", ami akkor is teljesül, ha a futás
+  összeomlott. Nem tudta megkülönböztetni a két világot
+- **a futás KÖZBEN érkező jelentés „kiszámlázottra" bélyegződött, de soha nem
+  került számlára.** A `markBilled` predikátummal szűrt, nem a beolvasott
+  sorokra — READ COMMITTED alatt így mindent megjelölt, ami a SELECT és az
+  UPDATE között commitolt. A reviewer reprodukálta: 500 egység × 5 Ft
+  véglegesen eltűnt, és a bizonyíték-lánc — a tábla létezésének indoka —
+  elszakadt. Most azonosító szerint jelöl
+- **a periódus VÉGE UTÁN történt fogyasztás a lezárt periódusra számlázódott**,
+  a megtörténésnél korábbi adóponttal. Mivel a futás sosem esik pontosan a
+  határra, **minden mért számla** vitt volna egy szeletet a következő
+  periódusból. Az „ami kiszámlázatlan, nem ami dátumtartományba esik" érvelés a
+  KÉSŐN érkezőre helyes, a még el nem teltre hamis
+- **a `last` aggregáció döntetlenjét VÉLETLEN UUID döntötte el.** Az
+  `occurred_at` `timestamp(0)` — a `timestampTz()` csonkol —, tehát azonos
+  másodpercbe eső leolvasások megkülönböztethetetlenek. Mérve: 10 → 20 → 30
+  sorrendben rögzítve a `last` húszat adott. A számla összege nem volt
+  determinisztikus. **Ötödik tábla ugyanezzel a tanulsággal**
+- **a végpont a LEGRÉGEBBI előfizetésre könyvelt — akár egy lemondottra.** A
+  `forCustomer()` állapotra szűretlenül ad vissza mindent, legrégebbi elöl. 2000
+  hívás × 5 Ft, 201-gyel nyugtázva, soha nem számlázva, a jelentő pedig azt
+  hitte, számlázzuk. Két számlázható előfizetésnél most megnevezést kér
+- **egy irreális jelentés véglegesen kiszámlázhatatlanná tett egy
+  előfizetést.** A `Money::times()` helyesen dob — de a tábla append-only, a
+  mennyiség triggerrel védett, DELETE jog nincs: a hibás sort csak DBA tudta
+  volna eltávolítani. Most van felső korlát és van VISSZAVONÁS, ami a sort
+  meghagyja
+
+A reviewer tizenkét mutációt futtatott a három tesztfájlon. Négyet megöltek,
+**nyolc túlélt** — köztük az egyedi index törlése, amit a commit üzenete a
+valódi versenyvédelemnek nevezett. Ezek most mind mérve vannak.
+
 ### Amit ez a packet NEM csinál
 
 - **nem definiál mérőt a katalógusból.** Egy ár a KULCSRA hivatkozik; a mérő

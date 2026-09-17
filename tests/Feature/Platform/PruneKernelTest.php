@@ -6,9 +6,10 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RefreshesSchema;
 
-uses(RefreshesSchema::class);
+uses(RefreshesSchema::class, CreatesBillingDocuments::class);
 
 /**
  * The prune runs on the owner connection, in its own session, so it cannot see
@@ -30,6 +31,13 @@ beforeEach(function () {
 });
 
 afterEach(function () {
+    $this->owner->table('usage_records')->where('tenant_id', $this->tenant->id)->delete();
+    $this->owner->table('billing_documents')->where('tenant_id', $this->tenant->id)->delete();
+    $this->owner->table('subscriptions')->where('tenant_id', $this->tenant->id)->delete();
+    $this->owner->table('prices')->where('tenant_id', $this->tenant->id)->delete();
+    $this->owner->table('plan_versions')->where('tenant_id', $this->tenant->id)->delete();
+    $this->owner->table('plans')->where('tenant_id', $this->tenant->id)->delete();
+    $this->owner->table('products')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('entitlement_snapshots')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('customers')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('idempotency_keys')->where('tenant_id', $this->tenant->id)->delete();
@@ -109,7 +117,7 @@ it('az alkalmazás role-ja nem törölhet ezekből a táblákból', function () 
     // The prune runs as the owner precisely so the request path never gets
     // DELETE: an audit-adjacent record the request path can remove is not a
     // record.
-    foreach (['idempotency_keys', 'outbox_events', 'audit_logs'] as $table) {
+    foreach (['idempotency_keys', 'outbox_events', 'audit_logs', 'usage_records', 'webhook_deliveries'] as $table) {
         /** @var object{granted: bool} $result */
         $result = DB::selectOne(
             'select has_table_privilege(current_user, ?, ?) as granted',
@@ -199,4 +207,46 @@ it('a VISSZAVONT legfrissebb pillanatképet sem tartja meg örökre', function (
     $this->artisan('ventpay:prune-kernel')->assertSuccessful();
 
     expect($this->owner->table('entitlement_snapshots')->where('customer_id', $customer)->count())->toBe(0);
+});
+
+it('a KISZÁMLÁZOTT fogyasztást törli, a kiszámlázatlant és a visszavontat nem', function () {
+    // A sorok egy harmadik fél saját batch-neveit viszik — a jelentők
+    // felhasználónevet és címet is tesznek ilyen mezőbe —, és egy számlasor
+    // mögötti bizonyítékok: akkor érnek véget, amikor az arról szóló vita.
+    // A kiszámlázatlan viszont még be nem szedett pénz, a visszavont pedig egy
+    // tévedés, amit valaki még magyarázhat.
+    // A saját bizonylatát és előfizetését építi: egy skippelt teszt semmit nem
+    // őriz, és ez a törlés pénz mögötti bizonyítékot visz el.
+    $documentId = $this->createBillingDocument($this->tenant->id, connection: 'pgsql_owner');
+    $subscriptionId = (string) $this->owner->table('billing_documents')
+        ->where('id', $documentId)->value('subscription_id');
+
+    $old = now()->subDays((int) config('ventpay.retention.usage_days') + 10);
+
+    $rows = [
+        ['ref' => 'regi-szamlazott', 'billed' => true, 'voided' => false],
+        ['ref' => 'regi-szamlazatlan', 'billed' => false, 'voided' => false],
+        ['ref' => 'regi-visszavont', 'billed' => false, 'voided' => true],
+    ];
+
+    foreach ($rows as $row) {
+        $this->owner->table('usage_records')->insert([
+            'id' => (string) Str::uuid(),
+            'tenant_id' => $this->tenant->id,
+            'subscription_id' => $subscriptionId,
+            'meter_key' => 'api_calls',
+            'quantity' => 10,
+            'occurred_at' => $old,
+            'recorded_at' => $old,
+            'reference' => $row['ref'],
+            'billed_on_document_id' => $row['billed'] ? $documentId : null,
+            'voided_at' => $row['voided'] ? $old : null,
+            'void_reason' => $row['voided'] ? 'téves' : null,
+        ]);
+    }
+
+    $this->artisan('ventpay:prune-kernel', ['--connection' => 'pgsql_owner'])->assertSuccessful();
+
+    expect($this->owner->table('usage_records')->pluck('reference')->sort()->values()->all())
+        ->toBe(['regi-szamlazatlan', 'regi-visszavont']);
 });

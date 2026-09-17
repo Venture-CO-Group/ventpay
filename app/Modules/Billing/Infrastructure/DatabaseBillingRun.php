@@ -301,6 +301,25 @@ final class DatabaseBillingRun implements BillingRun
                 return false;
             }
 
+            if ($this->nothingMeteredToBill($subscription, $closing)) {
+                // A metered subscription that used nothing. There is no
+                // document to raise — a zero line is refused by the schema and
+                // would say something false anyway — but the period is over
+                // and has to close.
+                //
+                // Without this the run threw "nothing to bill", marked the
+                // item failed, and never settled: the frontier stayed put, the
+                // subscription was selected again every hour, and it failed
+                // again, for ever. The customer got the period free and the
+                // next invoice would have been for a window a month behind.
+                // Measured, before the fix: two runs, two failed items, no
+                // document, `billed_through` null.
+                $this->settle($subscriptionId, $subscription, $servedEnd);
+                $this->markItem($runId, $subscriptionId, 'skipped', skipReason: 'no usage to bill');
+
+                return false;
+            }
+
             if ($this->documentExists($subscription->id, $closing)) {
                 // Already raised — by an earlier run, or by one that died
                 // after writing it. Read with the subscription's row locked,
@@ -468,6 +487,16 @@ final class DatabaseBillingRun implements BillingRun
 
     private function raiseDocument(string $runId, SubscriptionRef $subscription, Period $closing): ?string
     {
+        if ($this->database->connection()->transactionLevel() === 0) {
+            // The document and the mark that says which usage it billed have
+            // to commit together. Separately, a run dying between them leaves
+            // a document that exists while the usage still looks unbilled —
+            // and the next run charges for it a second time. `billOne()` wraps
+            // this today; said out loud so a refactor that unwraps it fails
+            // here rather than on somebody's invoice.
+            throw new RuntimeException('A billing document must be raised inside a transaction.');
+        }
+
         $currency = $this->currencies->get($subscription->currency);
         $id = (string) Str::uuid();
         $now = Date::now();
@@ -544,11 +573,13 @@ final class DatabaseBillingRun implements BillingRun
             ]);
         }
 
-        // What this document billed is now billed. Marked AFTER the document
-        // exists and by its id, so a run that fell over between the two leaves
-        // the usage unbilled — billed twice is money taken twice, unbilled is
-        // money taken next period.
-        $this->usage->markBilled($subscription->id, $this->meteredKeysOf($lines), $id);
+        // What this document billed is now billed, by row id. Inside the
+        // caller's transaction — `billOne()` wraps the whole of this, and the
+        // savepoint above is only a savepoint — so a run that dies between the
+        // document and the mark takes both back. Were they ever to commit
+        // separately, the document would exist while the usage still looked
+        // unbilled, and the next run would charge for it a second time.
+        $this->usage->markBilled($this->billedUsageIdsOf($lines), $id);
 
         // Every domain write goes into the audit (venture-platform rules).
         // A billing document coming into existence is the most domain-ish
@@ -581,17 +612,57 @@ final class DatabaseBillingRun implements BillingRun
     }
 
     /**
-     * The meter keys this document's usage lines came from.
+     * The usage rows this document's lines were made of.
      *
-     * @param  list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, meter_key?: string}>  $lines
+     * @param  list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, meter_key?: string, usage_record_ids?: list<string>}>  $lines
      * @return list<string>
      */
-    private function meteredKeysOf(array $lines): array
+    private function billedUsageIdsOf(array $lines): array
     {
-        return array_values(array_unique(array_filter(array_map(
-            fn (array $line): ?string => $line['kind'] === LineKind::Usage ? ($line['meter_key'] ?? null) : null,
-            $lines,
-        ))));
+        $ids = [];
+
+        foreach ($lines as $line) {
+            if ($line['kind'] === LineKind::Usage) {
+                foreach ($line['usage_record_ids'] ?? [] as $id) {
+                    $ids[] = $id;
+                }
+            }
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    /**
+     * Whether this period has nothing to bill BECAUSE nothing was used.
+     *
+     * The difference that matters is between "no lines because the plan is
+     * metered and the customer used nothing" — normal, and the period still
+     * closes — and "no lines because something is wrong", which has to stay
+     * loud. Collapsing the two is how a legitimate quiet month became a
+     * subscription that could never be invoiced again.
+     */
+    private function nothingMeteredToBill(SubscriptionRef $subscription, Period $closing): bool
+    {
+        $phases = $this->subscriptions->phasesIn($subscription->id, $closing->start, $closing->end);
+
+        if ($phases === []) {
+            return false;
+        }
+
+        $price = $this->catalogue->priceFor(
+            $phases[0]->planVersionId,
+            $subscription->currency,
+            $subscription->billingInterval,
+            $subscription->intervalCount,
+        );
+
+        if (! $price->definition->model->isUsageBased()) {
+            return false;
+        }
+
+        // And nothing else on the period either: a proration line from a plan
+        // change is still a charge, and a period carrying one is not quiet.
+        return $this->linesFor($subscription, $closing, $this->currencies->get($subscription->currency)) === [];
     }
 
     /**
@@ -606,7 +677,7 @@ final class DatabaseBillingRun implements BillingRun
      * an outage, the batch was late — and a range query would bill it twice or
      * never depending on which end somebody wrote.
      *
-     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, meter_key?: string}>
+     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, meter_key?: string, usage_record_ids?: list<string>}>
      */
     private function usageLines(SubscriptionRef $subscription, PriceRef $price, Period $closing): array
     {
@@ -616,17 +687,23 @@ final class DatabaseBillingRun implements BillingRun
             return [];
         }
 
-        $quantity = $this->usage->unbilledFor($subscription->id)[$meterKey] ?? 0;
+        // Up to the end of the window being closed, and no further. A run
+        // never fires exactly on the boundary, so without the bound every
+        // metered invoice would carry a slice of the NEXT period — labelled
+        // with this period's dates and a tax point earlier than the usage it
+        // charges for. What arrived late for an already-invoiced period still
+        // comes through: the lower end is not a date, it is "not yet billed".
+        $unbilled = $this->usage->unbilledFor($subscription->id, $closing->end)[$meterKey] ?? null;
 
-        if ($quantity <= 0) {
+        if ($unbilled === null || $unbilled['quantity'] <= 0) {
             return [];
         }
 
         return [[
             'kind' => LineKind::Usage,
-            'quantity' => $quantity,
+            'quantity' => $unbilled['quantity'],
             'unit' => $price->amount,
-            'amount' => $price->amount->times($quantity),
+            'amount' => $price->amount->times($unbilled['quantity']),
             'period_start' => $closing->start,
             'period_end' => $closing->end,
             // The END of the period, not its start. A metered charge is for
@@ -635,11 +712,12 @@ final class DatabaseBillingRun implements BillingRun
             // itself and takes the rate in force when it began.
             'tax_point_at' => $closing->end,
             'plan_version_id' => null,
-            // Carried so the run can say WHICH usage this document billed.
-            // Without it the mark would have to guess from the price again,
-            // and a guess about what was already charged is how something gets
-            // charged twice.
+            // The exact rows this line was made of, carried so the mark can
+            // name them. Marking by predicate instead would also catch
+            // whatever committed between the read and the mark — rows stamped
+            // with a document whose lines do not include them.
             'meter_key' => $meterKey,
+            'usage_record_ids' => $unbilled['record_ids'],
         ]];
     }
 
@@ -652,7 +730,7 @@ final class DatabaseBillingRun implements BillingRun
      * taking the recurring line from today's plan instead would count every
      * change twice.
      *
-     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, meter_key?: string}>
+     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, meter_key?: string, usage_record_ids?: list<string>}>
      */
     private function linesFor(SubscriptionRef $subscription, Period $closing, mixed $currency): array
     {

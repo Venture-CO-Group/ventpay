@@ -39,12 +39,21 @@ final class UsageController extends Controller
             // Integer. A usage quantity counts things that happened, and a
             // fractional one would be a measurement — which this is not, and
             // which would put a float next to money.
-            'quantity' => ['required', 'integer', 'min:1'],
+            // A ceiling as well as a floor. Without one a reporter sending
+            // nanoseconds where it meant milliseconds writes a quantity that
+            // no unit price can multiply, and the billing run then fails for
+            // that subscription every hour — the table is append-only, so
+            // there is no way back that does not involve a person and a psql
+            // prompt.
+            'quantity' => ['required', 'integer', 'min:1', 'max:1000000000000'],
             // When it HAPPENED. Not when it was sent: a batch reported after
             // an outage belongs to the moment it describes, and the two are
             // separate columns for exactly that reason.
             'occurred_at' => ['required', 'date'],
             'reference' => ['required', 'string', 'max:190'],
+            // Optional while the customer has exactly one billable
+            // subscription, required the moment they have two — see below.
+            'subscription_id' => ['sometimes', 'uuid'],
         ]);
 
         $customer = $this->customers->findByExternalRef($validated['customer_ref']);
@@ -58,9 +67,17 @@ final class UsageController extends Controller
             );
         }
 
-        $subscriptions = $this->subscriptions->forCustomer($customer->id);
+        // Only the ones that can carry a charge. `forCustomer()` returns every
+        // subscription the customer ever had, oldest first and unfiltered by
+        // state — so taking the first meant usage landed on the CANCELLED one,
+        // was accepted with a 201, and was never billed. Ten thousand forints
+        // of it, and the reporter believing we were charging.
+        $billable = array_values(array_filter(
+            $this->subscriptions->forCustomer($customer->id),
+            fn ($subscription): bool => $subscription->state->hasDocumentForPeriod(),
+        ));
 
-        if ($subscriptions === []) {
+        if ($billable === []) {
             // Usage has to attach to a subscription, because that is what the
             // price — and therefore the meter's unit cost — hangs on. Reported
             // against nothing, it would sit in the table and never reach an
@@ -69,13 +86,39 @@ final class UsageController extends Controller
             return Problem::response(
                 status: 404,
                 type: 'no-subscription',
-                title: 'That customer has no subscription to record usage against.',
-                detail: 'Usage is priced by a subscription; there is none for this customer.',
+                title: 'That customer has no billable subscription to record usage against.',
+                detail: 'Usage is priced by a subscription; this customer has none that is being billed.',
+            );
+        }
+
+        $subscriptionId = $validated['subscription_id'] ?? null;
+
+        if ($subscriptionId === null && count($billable) > 1) {
+            // Two products, two subscriptions, two different unit prices.
+            // Choosing for the caller would put the usage on one of them at
+            // random, and nothing afterwards could tell that it was the wrong
+            // one — the invoice would simply be for the wrong amount.
+            return Problem::response(
+                status: 409,
+                type: 'ambiguous-subscription',
+                title: 'That customer has more than one billable subscription.',
+                detail: 'Name the subscription with subscription_id; usage is priced by the subscription it belongs to.',
+            );
+        }
+
+        $subscriptionId ??= $billable[0]->id;
+
+        if (! in_array($subscriptionId, array_map(fn ($s): string => $s->id, $billable), true)) {
+            return Problem::response(
+                status: 404,
+                type: 'no-subscription',
+                title: 'That subscription is not one of this customer\'s billable subscriptions.',
+                detail: 'Usage is priced by a subscription; name one that belongs to this customer and is being billed.',
             );
         }
 
         $record = $this->usage->record(
-            subscriptionId: $subscriptions[0]->id,
+            subscriptionId: $subscriptionId,
             meterKey: $validated['meter'],
             quantity: (int) $validated['quantity'],
             occurredAt: Carbon::parse($validated['occurred_at']),
