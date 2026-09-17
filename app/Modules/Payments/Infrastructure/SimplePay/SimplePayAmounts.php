@@ -113,7 +113,14 @@ final class SimplePayAmounts
         // — measured: `fromProvider('99999999999999999999.99', EUR)` reached
         // `Money::of()` as a float and raised a TypeError, which is the one
         // exception shape `amountFrom()` promises never escapes.
-        if (strlen($whole) > 18 || bccomp($whole.$fraction, (string) PHP_INT_MAX) > 0) {
+        // `bccomp` alone. The `strlen($whole) > 18` clause that stood beside it
+        // was redundant where it agreed and WRONG where it did not: a
+        // zero-padded amount (`0000000000000000000031000`) and a 19-digit
+        // forint sum that fits perfectly well were both refused. A false
+        // refusal here is not harmless — `amountFrom()` turns it into `null`,
+        // `findPaymentIntent()` into "the provider would not say", and a paid
+        // invoice goes onto the dunning ladder unsettled.
+        if (bccomp(ltrim($whole, '0').$fraction ?: '0', (string) PHP_INT_MAX) > 0) {
             throw new InvalidArgumentException(
                 "SimplePay sent an amount larger than any money this system counts: '{$text}'."
             );

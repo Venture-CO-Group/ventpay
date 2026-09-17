@@ -48,10 +48,9 @@ final class SimplePayClient
     {
         $merchant = $this->merchant();
 
-        // 32 alphanumeric characters from a CSPRNG. Per request, because it is
-        // what makes two otherwise identical bodies produce two different
-        // signatures — so a captured request cannot be replayed as a new one —
-        // and because the reply check below reads it back.
+        // 32 alphanumeric characters from a CSPRNG, per request: it is what
+        // makes two otherwise identical bodies produce two different
+        // signatures, so a captured request cannot be replayed as a new one.
         $salt = Str::random(32);
 
         $body = json_encode(
@@ -104,11 +103,14 @@ final class SimplePayClient
             );
         }
 
-        if (hash_equals($body, $raw) || hash_equals($this->sign($body), (string) $response->header('Signature'))) {
-            // EXACT, not a substring hunt. The first form catches the whole
-            // request played back; the second catches it played back with the
-            // signature that came with it, which is the precise shape of the
-            // attack — our own (body, signature) pair returned as an answer.
+        if (hash_equals($body, $raw)) {
+            // EXACT, not a substring hunt — and ONE comparison, not two. The
+            // signature check above has already established that the reply is
+            // signed with our key, so a reply carrying the signature we sent
+            // must carry the body we sent; the second disjunct that used to
+            // stand here could not be true without this one. Measured: either
+            // half could be deleted with every test still green, which is what
+            // a dead branch looks like.
             //
             // Searching the raw reply for our salt was the tempting third
             // check and is the wrong one: providers echo the request's fields

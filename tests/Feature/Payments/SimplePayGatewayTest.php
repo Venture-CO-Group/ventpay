@@ -205,7 +205,7 @@ it('ISMERETLEN állapotot nem nevez BUKÁSNAK', function () {
 
     // Egy ismeretlen szó miatt bukottnak jelentett fizetés dupla terhelés,
     // ami a behajtási létrára vár.
-    expect($this->gateway->findPaymentIntent('vp-1', Money::of(31_000, $this->huf))?->status)
+    expect($this->gateway->findPaymentIntent('9912345', Money::of(31_000, $this->huf))?->status)
         ->toBe(PaymentIntentStatus::Unknown);
 });
 
@@ -221,7 +221,7 @@ it('MÁS ÖSSZEGRŐL szóló választ nem fogad el bizonyítéknak', function ()
     ])]);
 
     // Az adapter az egyetlen réteg, ami a kérdést és a választ együtt látja.
-    expect($this->gateway->findPaymentIntent('vp-1', Money::of(31_000, $this->huf)))->toBeNull();
+    expect($this->gateway->findPaymentIntent('9912345', Money::of(31_000, $this->huf)))->toBeNull();
 });
 
 it('MÁS DEVIZÁRÓL szóló választ sem', function () {
@@ -235,7 +235,7 @@ it('MÁS DEVIZÁRÓL szóló választ sem', function () {
         ]],
     ])]);
 
-    expect($this->gateway->findPaymentIntent('vp-1', Money::of(31_000, $this->huf)))->toBeNull();
+    expect($this->gateway->findPaymentIntent('9912345', Money::of(31_000, $this->huf)))->toBeNull();
 });
 
 it('a SZOLGÁLTATÓ hibakódját a MAG szótárára fordítja', function () {
@@ -305,7 +305,7 @@ it('az ENGEDÉLYEZÉS nem kiegyenlítés', function () {
         ]],
     ])]);
 
-    expect($this->gateway->findPaymentIntent('vp-1', Money::of(31_000, $this->huf))?->status)
+    expect($this->gateway->findPaymentIntent('9912345', Money::of(31_000, $this->huf))?->status)
         ->toBe(PaymentIntentStatus::Processing);
 });
 
@@ -403,6 +403,9 @@ it('a szolgáltató TÖBBFÉLE dátumalakját olvassa', function () {
         '2026-04-01T10:00:00+02:00' => '2026-04-01T08:00:00+00:00',
         '2026-04-01T08:00:00Z' => '2026-04-01T08:00:00+00:00',
         '2026-04-01T08:00:00.123Z' => '2026-04-01T08:00:00+00:00',
+        // Tört másodperc ELTOLÁSSAL: ezt csak egyetlen formátum olvassa, és a
+        // törlése korábban semmit nem buktatott.
+        '2026-04-01T10:00:00.123+02:00' => '2026-04-01T08:00:00+00:00',
         '2026-04-01 08:00:00' => '2026-04-01T08:00:00+00:00',
     ] as $sent => $expected) {
         $event = $this->gateway->parseEvent((string) json_encode([
@@ -582,7 +585,7 @@ it('MÁS ÖSSZEGŰ visszatérítésről nem állítja, hogy a miénk', function 
 it('ISMERETLEN tranzakcióra nem talál ki választ', function () {
     Http::fake([SIMPLEPAY_HOST.'/query' => simplepay_reply(['transactions' => []])]);
 
-    expect($this->gateway->findPaymentIntent('vp-ismeretlen', Money::of(31_000, $this->huf)))->toBeNull();
+    expect($this->gateway->findPaymentIntent('9912999', Money::of(31_000, $this->huf)))->toBeNull();
 });
 
 it('NÉVTELEN választ nem fogad el tranzakciónak', function () {
@@ -731,4 +734,65 @@ it('a NEM OBJEKTUM választ sem fogadja el', function () {
 
     expect(fn () => $this->gateway->detachPaymentMethod('card_1'))
         ->toThrow(GatewayCallFailed::class, 'not an object');
+});
+
+it('a LEVÁLASZTÁS kulcsa a TOKENBŐL származik, nem véletlenszám', function () {
+    // `payments.md`: „idempotencia-kulcsot visz, ami a belső művelet
+    // azonosítójából származik. Véletlenszám tilos." A korábbi teszt csak a
+    // `detach-` előtagot nézte, tehát egy `random_bytes`-ra cserélt levezetés
+    // zölden átment volna.
+    Http::fake([SIMPLEPAY_HOST.'/cardcancel' => simplepay_reply(['status' => 'FINISHED'])]);
+
+    $sent = [];
+
+    $this->gateway->detachPaymentMethod('card_token_1');
+    $this->gateway->detachPaymentMethod('card_token_1');
+    $this->gateway->detachPaymentMethod('card_token_2');
+
+    Http::assertSent(function ($request) use (&$sent): bool {
+        /** @var array<string, mixed> $body */
+        $body = json_decode($request->body(), true);
+        $sent[] = (string) ($body['orderRef'] ?? '');
+
+        return true;
+    });
+
+    expect($sent)->toHaveCount(3)
+        // Ugyanaz a token, ugyanaz a kulcs — kétszer leválasztva a szolgáltató
+        // ugyanazt a műveletet látja.
+        ->and($sent[0])->toBe($sent[1])
+        // Más token, más kulcs.
+        ->and($sent[2])->not->toBe($sent[0]);
+});
+
+it('a VEZETŐ NULLÁKKAL érkező összeget nem utasítja el', function () {
+    // Egyes szolgáltatók nullára párnáznak. A korábbi hosszkorlát ezt
+    // elutasította — és egy hamis elutasítás itt nem ártalmatlan: `null` lesz
+    // belőle, abból „a szolgáltató nem mondta meg", abból pedig egy kifizetett,
+    // mégis kiegyenlítetlen bizonylat a behajtási létrán.
+    Http::fake([SIMPLEPAY_HOST.'/query' => simplepay_reply([
+        'transactions' => [[
+            'transactionId' => '9912345', 'currency' => 'HUF',
+            'total' => '0000000000000000000031000', 'status' => 'FINISHED',
+        ]],
+    ])]);
+
+    expect($this->gateway->findPaymentIntent('9912345', Money::of(31_000, $this->huf))?->status)
+        ->toBe(PaymentIntentStatus::Succeeded);
+});
+
+it('a SZOLGÁLTATÓ saját azonosítója nélkül nem ad hivatkozást', function () {
+    // Az `orderRef` tartalék a mi nevünket tette volna a mag által tárolt
+    // gateway-hivatkozásba — és onnan ugyanaz a névtérkeveredés következik,
+    // ami egy teljes kört elvitt.
+    Http::fake([SIMPLEPAY_HOST.'/start' => simplepay_reply([
+        'orderRef' => 'vp-1',
+        'paymentUrl' => SIMPLEPAY_HOST.'/pay/1',
+    ])]);
+
+    expect(fn () => $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_1',
+        idempotencyKey: 'vp-1',
+    )))->toThrow(GatewayCallFailed::class, 'named none');
 });

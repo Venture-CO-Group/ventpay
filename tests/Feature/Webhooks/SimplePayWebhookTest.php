@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
+use App\Modules\Webhooks\Domain\PayloadRedaction;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -81,9 +82,15 @@ function post_simplepay_ipn(array $body): string
         'HTTP_SIGNATURE' => base64_encode(hash_hmac('sha384', $payload, SP_SECRET, true)),
     ], $payload)->assertOk();
 
+    // A TÖRZS digestje szerint, nem időbélyeg szerint. A `received_at`
+    // másodperc-pontosságú, tehát egy ciklusban letett hét értesítés mind
+    // ugyanabba a másodpercbe esik, döntetlen-feloldás nincs — mérve: a
+    // negyediktől kezdve ez a helper MÁS esemény azonosítóját adta vissza, és
+    // a hét állapotot végigjáró teszt valójában hármat járt be. A többi négy
+    // `HANDLED` bejegyzés semmit nem őrzött.
     return (string) DB::table('gateway_events')
         ->where('provider', 'simplepay')
-        ->orderByDesc('received_at')
+        ->where('payload_digest', PayloadRedaction::digest($payload))
         ->value('id');
 }
 

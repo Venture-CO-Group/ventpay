@@ -421,11 +421,20 @@ final class SimplePayGateway implements PaymentGateway
     }
 
     /**
+     * The PROVIDER'S name for the object, and only that.
+     *
+     * The `orderRef` fallback that used to stand here reintroduced the very
+     * mixing that cost a round: our own reference would be stored as the
+     * gateway reference, and then `findPaymentIntent()` would ask for it in
+     * the `transactionIds` field, and the notification's `objectReference` —
+     * always a transaction id — would never find its owner. One namespace
+     * leaves this method, or nothing does.
+     *
      * @param  array<string, mixed>  $response
      */
     private function reference(array $response): string
     {
-        foreach (['transactionId', 'orderRef'] as $key) {
+        foreach (['transactionId'] as $key) {
             $value = $response[$key] ?? null;
 
             if (is_scalar($value) && (string) $value !== '') {
