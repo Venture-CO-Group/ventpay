@@ -3,15 +3,28 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Domain\Contracts\Reconciliation;
-use App\Modules\Payments\Domain\Contracts\SettledMovements;
-use App\Modules\Payments\Domain\Gateway\BalanceTransactionType;
-use App\Modules\Payments\Domain\Payment\SettledMovement;
+use App\Modules\Ledger\Infrastructure\ProviderLedger;
+use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
+use App\Modules\Payments\Domain\Gateway\CancelResult;
+use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
+use App\Modules\Payments\Domain\Gateway\GatewayEvent;
+use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
+use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
+use App\Modules\Payments\Domain\Gateway\PaymentIntentResult;
+use App\Modules\Payments\Domain\Gateway\RefundRequest;
+use App\Modules\Payments\Domain\Gateway\RefundResult;
+use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
+use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
+use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Payments\Domain\UnsupportedCapability;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
@@ -56,37 +69,95 @@ beforeEach(function () {
 afterEach(fn () => Carbon::setTestNow());
 
 it('NEM JELENTŐ szolgáltatón a riport megtagadja magát, nem talál ki eltéréseket', function () {
-    // Egy valódi, rendezett fizetés a mi oldalunkon. Nélküle a teszt akkor is
-    // átmenne, ha a riport egyszerűen nem csinál semmit — így viszont van mit
-    // hamisan eltérésnek nevezni.
-    $huf = $this->huf;
-
-    app()->forgetInstance(Reconciliation::class);
-    app()->instance(SettledMovements::class, new class($huf) implements SettledMovements
-    {
-        public function __construct(private readonly Currency $currency) {}
-
-        public function currenciesUsed(): array
-        {
-            return [$this->currency];
-        }
-
-        public function between(Carbon $from, Carbon $until, Currency $currency): array
-        {
-            return [new SettledMovement(
-                gatewayReference: 'pi_valodi',
-                type: BalanceTransactionType::Charge,
-                amount: Money::of(31_000, $currency),
-                occurredAt: Carbon::parse('2026-03-15T10:00:00Z'),
-            )];
-        }
-    });
-
-    // A rossz válasz az lenne, hogy egy `unknown_transaction` sor születik:
-    // az azt állítja, hogy a szolgáltató szerint ez a fizetés nem történt meg.
-    // A helyes válasz az, hogy a kérdést nem lehet feltenni ennek a
-    // szolgáltatónak.
     expect(fn () => app(Reconciliation::class)->run($this->from, $this->until, $this->huf))
+        ->toThrow(UnsupportedCapability::class);
+
+    // És nem hagy maga után eltérés-sorokat. A rossz válasz nem egy kivétel
+    // hiánya lenne, hanem egy `unknown_transaction` sor: az azt állítja, hogy a
+    // szolgáltató szerint ez a fizetés nem történt meg.
+    expect(DB::table('reconciliation_items')->count())->toBe(0);
+});
+
+it('a MAGOT is méri: a hazudó adaptert a CORE fogja meg, nem az adapter maga', function () {
+    // A packet tézise ez az egy sor a `ProviderLedger`-ben, és önmagában semmi
+    // nem őrizte: a `NullGateway` a saját `balanceTransactions()`-jében is dob,
+    // tehát a fenti teszt akkor is zöld, ha a core meg sem kérdezi a listát.
+    // Mérve: a core-ellenőrzést törölve mind a 2456 teszt zöld maradt.
+    //
+    // Ez a dupla az a valódi eset, ami miatt az ellenőrzés kell: egy adapter,
+    // ami NEM deklarálja a képességet, de készségesen válaszol rá — a Barion és
+    // a SimplePay reális alakja, és pontosan az, amit a régi Null driver
+    // csinált. A magnak kell megállítania, nem az adapter jóindulatának.
+    $liar = new class implements PaymentGateway
+    {
+        public function capabilities(): GatewayCapabilities
+        {
+            return new GatewayCapabilities(['recurring', 'mit']);
+        }
+
+        public function assertUsable(): void {}
+
+        public function balanceTransactions(
+            Carbon $from,
+            Carbon $until,
+            ?string $currency = null,
+            ?string $cursor = null,
+        ): BalanceTransactionPage {
+            // Készséges és üres — a hazug hónap.
+            return new BalanceTransactionPage([]);
+        }
+
+        public function createSetupIntent(SetupIntentRequest $request): SetupIntentResult
+        {
+            throw new RuntimeException('nem ez a teszt tárgya');
+        }
+
+        public function createPaymentIntent(PaymentIntentRequest $request): PaymentIntentResult
+        {
+            throw new RuntimeException('nem ez a teszt tárgya');
+        }
+
+        public function confirmOffSession(OffSessionRequest $request): PaymentIntentResult
+        {
+            throw new RuntimeException('nem ez a teszt tárgya');
+        }
+
+        public function refund(RefundRequest $request): RefundResult
+        {
+            throw new RuntimeException('nem ez a teszt tárgya');
+        }
+
+        public function cancelPaymentIntent(string $reference, string $idempotencyKey): CancelResult
+        {
+            throw new RuntimeException('nem ez a teszt tárgya');
+        }
+
+        public function findRefund(string $paymentReference, string $ourReference, Money $expected): ?RefundResult
+        {
+            return null;
+        }
+
+        public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult
+        {
+            return null;
+        }
+
+        public function detachPaymentMethod(string $token): void {}
+
+        public function verifyWebhook(string $payload, array $headers): WebhookVerification
+        {
+            throw new RuntimeException('nem ez a teszt tárgya');
+        }
+
+        public function parseEvent(string $payload): GatewayEvent
+        {
+            throw new RuntimeException('nem ez a teszt tárgya');
+        }
+    };
+
+    $ledger = new ProviderLedger($liar);
+
+    expect(fn () => $ledger->between($this->from, $this->until))
         ->toThrow(UnsupportedCapability::class);
 });
 
@@ -96,12 +167,28 @@ it('a parancs EGYSZER mondja meg, és megáll — nem bérlőnként hasal el', f
     // parancs bérlőnkénti tűrése — ami egy kiesés ellen helyes — itt
     // bérlőnként egy azonos log-sort termelne, és eltemetné az egyetlen tényt,
     // ami számít.
+    //
+    // HÁROM bérlő, mert egy bérlővel az „egyszer" és a „bérlőnként"
+    // ugyanaz a kimenet — a teszt korábbi alakja emiatt akkor is zöld maradt,
+    // amikor a parancs pont azt csinálta, amit a neve tilt. Mérve.
+    foreach (['beta', 'gamma'] as $slug) {
+        Tenant::create(['slug' => $slug, 'name' => ucfirst($slug), 'timezone' => 'UTC']);
+    }
+
     $this->context->forget();
 
-    $this->artisan('ventpay:reconcile', [
+    // `Artisan::call`, mert a kimenet DARABSZÁMA a tét, és a `$this->artisan()`
+    // váró objektuma csak tartalmazásra tud állítani.
+    $exit = Artisan::call('ventpay:reconcile', [
         '--from' => '2026-03-01',
         '--until' => '2026-04-01',
-    ])
-        ->expectsOutputToContain('cannot report its own ledger')
-        ->assertFailed();
+    ]);
+
+    expect($exit)->toBe(1)
+        ->and(substr_count(Artisan::output(), 'cannot report its own ledger'))->toBe(1);
+
+    // És egyetlen bérlő sem kapott hibás futássort. A szolgáltató képessége nem
+    // az ő dolga — egy `failed` sor az első bérlőnél, minden éjjel, egy éven át
+    // háromszázhatvanöt hamis ujjal-mutogatás.
+    expect(DB::table('reconciliation_runs')->count())->toBe(0);
 });

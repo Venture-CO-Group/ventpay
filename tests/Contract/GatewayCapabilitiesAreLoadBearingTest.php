@@ -5,12 +5,12 @@ declare(strict_types=1);
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\UnsupportedCapability;
-use App\Modules\Payments\Infrastructure\NullGateway;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Symfony\Component\Finder\Finder;
 use Tests\Concerns\RefreshesSchema;
+use Throwable;
 
 uses(RefreshesSchema::class);
 
@@ -52,37 +52,81 @@ it('amit az adapter TAGAD, azt a hívása el is utasítja', function (string $dr
     // áll. Ez az egyetlen képesség, aminek ma egy konkrét metódus felel meg —
     // és pont ez az, amiben a második adapter különbözni fog, mert a
     // Stripe-alakú főkönyvi export nem általános.
+    //
+    // Csak a TAGADÓ irány van itt. Az „állítja és tudja" irányra írt korábbi
+    // állítás — hogy a metódust nem a `NullGateway` deklarálja — tautológia
+    // volt: minden adapternél a saját osztálya deklarálja, akármit is csinál a
+    // metódus. Mérve: a `StripeGateway::balanceTransactions()` első sorát üres
+    // oldalra cserélve ez a teszt zöld maradt. Azt az irányt a
+    // `StripeGatewayTest` méri viselkedéssel, hamis HTTP-válasszal.
     $gateway = gateway_for($driver);
+    $denies = ! $gateway->capabilities()->supports('payout_reporting');
 
-    if ($gateway->capabilities()->supports('payout_reporting')) {
-        // Nem hívjuk meg — a hálózat tiltott —, de azt kimondjuk, hogy a
-        // deklaráció nem üres: az adapternek saját megvalósítása van rá, nem a
-        // közös „nem tudom" ága.
-        expect(method_declared_by($gateway, 'balanceTransactions'))->not->toBe(NullGateway_marker());
+    try {
+        $gateway->balanceTransactions(Carbon::now()->subDay(), Carbon::now());
+        $raised = null;
+    } catch (Throwable $e) {
+        $raised = $e;
+    }
+
+    if ($denies) {
+        expect($raised)->toBeInstanceOf(UnsupportedCapability::class);
 
         return;
     }
 
-    expect(fn () => $gateway->balanceTransactions(Carbon::now()->subDay(), Carbon::now()))
-        ->toThrow(UnsupportedCapability::class);
+    // A másik irány, állítás nélkül hagyva korábban: aki ÁLLÍTJA a képességet,
+    // az nem utasíthatja el a hívását. A hálózat tiltott, tehát a hívás úgyis
+    // elszáll — de nem EZZEL a kivétellel, és pont ez a különbség a mérhető.
+    expect($raised)->not->toBeInstanceOf(UnsupportedCapability::class);
 })->with(['null', 'stripe']);
+
+it('minden adapter TELJES képességhalmaza ki van mondva', function (string $driver, array $expected) {
+    // Mindkét irányban fog: ami lekerül, és ami felkerül. A `supports()`-ot
+    // egyenként `toBeBool()`-lal állítani tautológia — a visszatérési típusa
+    // `bool` —, tehát a korábbi alak csak a konstruktor elgépelés-ellenőrzését
+    // mérte. Ez a halmaz az, ami egy csendes bővítést vagy szűkítést elkap:
+    // a `payout_reporting` elcsúszása is pontosan így nézett ki, csak nem volt
+    // aki nézze.
+    $capabilities = gateway_for($driver)->capabilities();
+
+    $declared = array_values(array_filter(
+        GatewayCapabilities::NAMES,
+        static fn (string $name): bool => $capabilities->supports($name),
+    ));
+
+    expect($declared)->toEqualCanonicalizing($expected);
+})->with([
+    ['null', ['recurring', 'mit', 'partial_refund', 'multi_currency']],
+    ['stripe', ['recurring', 'mit', 'three_ds', 'partial_refund', 'multi_currency', 'payout_reporting']],
+]);
 
 it('a képességlistát ÉLES KÓD olvassa, nem csak a tesztek', function () {
     // Az őr, ami miatt ez a fájl létezik. Ha a `require()` utolsó éles hívója
     // is eltűnik, a lista visszaváltozik dokumentációvá, és a következő
     // elcsúszást megint csak egy éles incidens találja meg.
+    //
+    // AZ ADAPTEREN KÍVÜL. A korábbi alak az egész `app/`-ot nézte, és ezért a
+    // `NullGateway` saját sorára is illeszkedett — egy adapter, ami önmagát
+    // kérdezi, nem „az alkalmazás olvassa a listát". Mérve: az EGYETLEN
+    // core-hívót törölve az őr zöld maradt, vagyis pont azt a visszacsúszást
+    // nem vette észre, aminek a nevét viseli.
     $callers = [];
 
     foreach (Finder::create()->files()->in(base_path('app'))->name('*.php') as $file) {
-        $contents = (string) $file->getContents();
+        $path = 'app/'.$file->getRelativePathname();
 
-        if (str_contains($contents, 'capabilities()->require(')) {
-            $callers[] = 'app/'.$file->getRelativePathname();
+        if (str_contains($path, 'Modules/Payments/Infrastructure/')) {
+            continue;
+        }
+
+        if (str_contains((string) $file->getContents(), 'capabilities()->require(')) {
+            $callers[] = $path;
         }
     }
 
     expect($callers)->not->toBeEmpty(
-        'A képességlistát éles kódban senki nem kérdezi meg; visszacsúszott dokumentációvá.'
+        'A képességlistát az adaptereken KÍVÜL senki nem kérdezi meg; visszacsúszott dokumentációvá.'
     );
 });
 
@@ -101,18 +145,4 @@ function gateway_for(string $driver): PaymentGateway
     app()->forgetInstance(PaymentGateway::class);
 
     return app(PaymentGateway::class);
-}
-
-/**
- * Melyik osztály deklarálja a metódust — így a „van saját megvalósítása"
- * állítás mérhető anélkül, hogy a hálózatra kellene menni.
- */
-function method_declared_by(object $gateway, string $method): string
-{
-    return (new ReflectionMethod($gateway, $method))->getDeclaringClass()->getName();
-}
-
-function NullGateway_marker(): string
-{
-    return NullGateway::class;
 }

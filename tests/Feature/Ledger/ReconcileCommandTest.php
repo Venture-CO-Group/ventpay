@@ -22,6 +22,14 @@ uses(RefreshesSchema::class);
  * hogy egy bérlő hibája nem állítja meg a többit.
  */
 beforeEach(function () {
+    // Egy szolgáltató, ami TUD főkönyvet jelenteni. Enélkül a parancs a
+    // bérlő-ciklus ELŐTT megáll — helyesen, mert a Null driver nem tud ilyet —,
+    // és ez a fájl a ciklusról szól, nem a szolgáltató képességéről. A
+    // `ReconciliationNeedsAReportingProviderTest` méri azt.
+    config()->set('ventpay.payments.driver', 'stripe');
+    config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.payments.stripe.secret', 'rk_'.'test_placeholder');
+
     Carbon::setTestNow(Carbon::parse('2026-04-02T04:10:00Z'));
 
     $this->alpha = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);

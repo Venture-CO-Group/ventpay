@@ -371,3 +371,31 @@ zárt. Ami maradt, azt itt sorolom, hogy ne szóbeli tudás legyen.
   titokkal kulcsolt HMAC — pszeudonim, nem nyers PII, és az idempotencia miatt
   szándékos —, de egy sor kell róla az adatkezelési nyilvántartásba. A
   HUMAN-QUEUE #59 érinti, de nem a tábla megőrzési szabályaként.
+
+## M6.0 — a képességlistából egy teherhordó, hat még nem
+
+A `payout_reporting` mostantól éles kódból kérdezett, tehát nem tud csendben
+elcsúszni. A maradék hatnak **továbbra is nulla olvasója van** — mérve: a Null
+driver listájába beírva egy hazug `delayed_capture`-t, kétszázharminc teszt zöld
+maradt. Ugyanaz az elcsúszás, amit ez a packet a `payout_reporting`-on
+megtalált, a többi néven változatlanul megtörténhet; az új `toEqualCanonicalizing`
+halmazállítás a mai két adaptert rögzíti, de egy HARMADIK adapter hazug
+deklarációját nem fogja meg, amíg nincs, aki megkérdezze.
+
+A hívási helyek, ahol a `require()` értelmet nyerne — a második adapter packetje
+előtt érdemes bekötni, mert ott fognak először különbözni:
+
+- `DatabasePayments::attempt()` off-session ága → `mit`
+- `DatabasePayments::refund()` részleges összeggel → `partial_refund`
+- a devizaváltó út → `multi_currency`
+
+És egy **halott név a zárt listában**: a `delayed_capture`-höz a `PaymentGateway`
+kontraktusban nincs művelet, tehát ezt a képességet ma egyetlen adapter sem
+tudná behívhatóan állítani. Vagy kerüljön be a capture művelet, vagy a név
+kerüljön ki a `GatewayCapabilities::NAMES`-ből.
+
+**Üzemeltetési kérdés, amit a repó nem dönt el:** a napi `ventpay:reconcile`
+mostantól `->skip()`-el, ha nincs éles fizetés — de hogy egy *éles* szolgáltató
+melletti nem nulla exitkódból lesz-e riasztás, az a scheduler környezetén múlik.
+A `docker-compose.yml`-ben nincs scheduler szolgáltatás, és sehol nincs
+`onFailure` vagy `ScheduledTaskFailed` figyelő.
