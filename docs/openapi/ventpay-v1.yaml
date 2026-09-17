@@ -11,10 +11,94 @@ paths:
   /entitlements:
     get:
       summary: Jogosultságok lekérdezése
+      description: >
+        Amit az ügyfél használhat, PILLANATKÉPKÉNT. A fogyasztó app eltárolja,
+        és a ventPay kimaradása alatt is ebből dolgozik — ezért van benne
+        `etag` és `valid_until`, és ezért nem jogosultság-kiértékelés a válasz.
+        A gyorsítótárat a fogyasztó `valid_until`-ig vagy az `entitlement.changed`
+        eseményig tartja.
+        Az `access` három értéke szándékosan nem logikai: az `unpaid` ügyfél
+        adata olvasható marad, csak írni nem lehet.
       operationId: getEntitlements
+      security:
+        - serviceToken: [entitlements.read]
+      parameters:
+        - name: customer_ref
+          in: query
+          required: true
+          description: A fogyasztó app saját hivatkozása az ügyfélre, például `ventstudio:tenant_42`.
+          schema:
+            type: string
+            maxLength: 255
+        - name: If-None-Match
+          in: header
+          required: false
+          description: >
+            A kliensnél lévő pillanatkép ETagje. Egyezés esetén a válasz 304,
+            törzs nélkül. Vesszős lista és `*` is megengedett (RFC 9110).
+          schema:
+            type: string
       responses:
         '200':
           description: OK
+          headers:
+            ETag:
+              description: >
+                A pillanatkép ujjlenyomata, idézőjelek közt (RFC 9110). Ugyanarra a
+                tartalomra ugyanaz, a jogosultságok sorrendjétől független.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [plan, status, features, access, valid_until, etag]
+                properties:
+                  plan:
+                    type: [string, 'null']
+                    description: A plan kulcsa. Null, ha az ügyfélnek nincs előfizetése.
+                    example: pro
+                  status:
+                    type: string
+                    description: Az előfizetés állapota, amiből a hozzáférés következik.
+                    example: active
+                  features:
+                    type: object
+                    description: >
+                      Kulcs → korlát. A `null` KORLÁTLAN, nem nulla: nulla kvótával a
+                      funkció egyáltalán nem használható, ami az ellenkező állítás.
+                      Visszavont hozzáférésnél üres.
+                    additionalProperties:
+                      type: [integer, 'null']
+                    example:
+                      projects: 50
+                      ai_credits: null
+                  access:
+                    type: string
+                    enum: [full, read_only, revoked]
+                  valid_until:
+                    type: [string, 'null']
+                    format: date-time
+                  etag:
+                    type: string
+        '304':
+          description: >
+            A kliensnél lévő pillanatkép még érvényes. **Törzs nélkül** —
+            egy generált kliensnek ezt kezelnie kell, különben a
+            gyorsítótárazási úton hasal el, pont azon, amiért a 304 létezik.
+          headers:
+            ETag:
+              schema:
+                type: string
+        '404':
+          description: >
+            Nincs ilyen hivatkozású ügyfél ebben a bérlőben. Ez NEM ugyanaz, mint
+            egy jogosultság nélküli ügyfél (az 200, `access: revoked`): az egyik a
+            fogyasztó app konfigurációs hibája, a másik egy nem fizető ügyfél.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /subscriptions/{subscription}/preview:
     post:
       summary: Plan-váltás arányosításának előnézete
@@ -184,6 +268,15 @@ paths:
                 $ref: '#/components/schemas/Problem'
 
 components:
+  securitySchemes:
+    serviceToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        A hívó service client tokenje. A benne lévő scope-ok döntik el, mit
+        tehet — a bérlő megnevezése önmagában semmire nem jogosít.
+
   schemas:
     Problem:
       type: object

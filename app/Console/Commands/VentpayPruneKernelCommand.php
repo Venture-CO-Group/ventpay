@@ -6,6 +6,7 @@ namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 
@@ -73,6 +74,7 @@ final class VentpayPruneKernelCommand extends Command
         $eventsBefore = Date::now()->subDays((int) Config::get('ventpay.retention.outbox_days'));
         $runsBefore = Date::now()->subDays((int) Config::get('ventpay.retention.billing_run_log_days'));
         $dunningBefore = Date::now()->subMonths((int) Config::get('ventpay.retention.dunning_months'));
+        $snapshotsBefore = Date::now()->subMonths((int) Config::get('ventpay.retention.entitlement_snapshot_months'));
         $notesBefore = Date::now()->subDays((int) Config::get('ventpay.retention.change_note_days'));
         $explanationsBefore = Date::now()
             ->subDays((int) Config::get('ventpay.retention.reconciliation_explanation_days'));
@@ -81,6 +83,7 @@ final class VentpayPruneKernelCommand extends Command
         $deletedEvents = 0;
         $deletedRuns = 0;
         $deletedDunning = 0;
+        $deletedSnapshots = 0;
         $clearedNotes = 0;
         $clearedExplanations = 0;
         $wouldDelete = 0;
@@ -114,6 +117,27 @@ final class VentpayPruneKernelCommand extends Command
                 ->whereNotNull('ended_at')
                 ->where('ended_at', '<', $dunningBefore);
 
+            // Entitlement history past its window. The rows say who a customer
+            // was and that they stopped paying — personal data with an end,
+            // and the table is append-only for the application, so the owner
+            // connection is the only way it ever has one.
+            //
+            // The newest row per customer is kept whatever its age — but only
+            // while it still grants something. A `revoked` newest row is not
+            // "the entitlement in force", it is the absence of one, and
+            // keeping a customer's plan and limits for ever to record that
+            // they have nothing is exactly the personal data this window
+            // exists to end.
+            $snapshots = $connection->table('entitlement_snapshots')
+                ->where('created_at', '<', $snapshotsBefore)
+                ->where(fn (Builder $outer) => $outer
+                    ->whereExists(fn (Builder $query) => $query
+                        ->from('entitlement_snapshots as newer')
+                        ->whereColumn('newer.customer_id', 'entitlement_snapshots.customer_id')
+                        ->whereColumn('newer.tenant_id', 'entitlement_snapshots.tenant_id')
+                        ->whereColumn('newer.version', '>', 'entitlement_snapshots.version'))
+                    ->orWhere('access', 'revoked'));
+
             // The note, not the event. `subscription_events` is append-only
             // by grant and carries the coded reason, which is the trail; the
             // note is what a person wrote in their own words, and it is the
@@ -135,13 +159,15 @@ final class VentpayPruneKernelCommand extends Command
                 ->where('explained_at', '<', $explanationsBefore);
 
             if ($dryRun) {
-                $wouldDelete += $keys->count() + $events->count() + $runs->count() + $dunning->count();
+                $wouldDelete += $keys->count() + $events->count() + $runs->count()
+                    + $dunning->count() + $snapshots->count();
                 $wouldClear += $notes->count() + $explanations->count();
 
                 continue;
             }
 
             $deletedDunning += $dunning->delete();
+            $deletedSnapshots += $snapshots->delete();
             $deletedKeys += $keys->delete();
             $deletedEvents += $events->delete();
             $deletedRuns += $runs->delete();
@@ -171,7 +197,8 @@ final class VentpayPruneKernelCommand extends Command
 
         $this->components->info(
             "Deleted {$deletedKeys} idempotency key(s), {$deletedEvents} delivered outbox event(s) "
-            ."{$deletedRuns} finished billing run(s) and {$deletedDunning} finished dunning process(es); "
+            ."{$deletedRuns} finished billing run(s), {$deletedDunning} finished dunning process(es) "
+            ."and {$deletedSnapshots} superseded entitlement snapshot(s); "
             ."cleared {$clearedNotes} change note(s). "
             ."Redacted {$clearedExplanations} reconciliation explanation(s). "
             .'Across '.count($tenants).' tenant(s).'

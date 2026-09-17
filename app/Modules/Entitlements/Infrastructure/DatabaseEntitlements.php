@@ -1,0 +1,270 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Entitlements\Infrastructure;
+
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Entitlements\Domain\Contracts\Entitlements;
+use App\Modules\Entitlements\Domain\EntitlementResolver;
+use App\Modules\Entitlements\Domain\EntitlementSnapshot;
+use App\Modules\Entitlements\Domain\SubscriptionFacts;
+use App\Modules\Platform\Domain\Contracts\Outbox;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use Closure;
+use Illuminate\Contracts\Cache\Repository as CacheRepository;
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Throwable;
+
+/**
+ * The entitlement answer, cached and versioned (specifikáció 15.3).
+ *
+ * Three jobs, and the middle one is the reason this class is not just a query:
+ *
+ * It answers fast, because the consuming app asks on every request that
+ * touches a limit. The cache holds the computed snapshot for a few minutes,
+ * and it is invalidated by the events that can change it rather than left to
+ * expire — a customer who has just paid should not wait out a TTL.
+ *
+ * It notices CHANGE. A snapshot row and an `entitlement.changed` event are
+ * written when the etag differs from the last one, and never otherwise. An
+ * event per read would teach every consumer to ignore the signal, and then the
+ * one that matters arrives into the noise.
+ *
+ * And it keeps the history. "What could this customer do on the fourteenth"
+ * is the question that arrives months later, and only a versioned record
+ * answers it.
+ */
+final readonly class DatabaseEntitlements implements Entitlements
+{
+    /**
+     * The generation counter lives longer than the snapshots it keys.
+     *
+     * A week, because the alternative failure is silent: if the counter
+     * expired while a snapshot under an older generation survived, a reader
+     * would fall back to generation zero and find it.
+     */
+    private const GENERATION_TTL = 604_800;
+
+    public function __construct(
+        private DatabaseManager $database,
+        private TenantContext $tenants,
+        private Catalogue $catalogue,
+        private Customers $customers,
+        private Subscriptions $subscriptions,
+        private Outbox $outbox,
+        private CacheRepository $cache,
+        private EntitlementResolver $resolver,
+    ) {}
+
+    public function forCustomer(string $customerId): EntitlementSnapshot
+    {
+        // The generation is read BEFORE the snapshot is computed, and the
+        // answer is written under it. If an invalidation lands while this
+        // computation is running, the generation moves and what we write is
+        // orphaned under the old key — nobody reads it again. Without that,
+        // a `put` arriving after a `forget` restores the stale entitlement
+        // with a fresh TTL, and a cancelled customer keeps the product.
+        $generation = $this->generation($customerId);
+        $cached = $this->remember(fn () => $this->cache->get($this->key($customerId, $generation)));
+
+        if ($cached instanceof EntitlementSnapshot) {
+            return $cached;
+        }
+
+        $snapshot = $this->resolver->resolve($customerId, $this->factsFor($customerId));
+
+        // Recorded before it is cached: a snapshot the consuming app acts on
+        // while no row explains where it came from is exactly the gap the
+        // history exists to close.
+        $this->recordIfChanged($snapshot);
+
+        $this->remember(fn () => $this->cache->put(
+            $this->key($customerId, $generation),
+            $snapshot,
+            (int) Config::get('ventpay.entitlements.cache_ttl', 300)
+        ));
+
+        return $snapshot;
+    }
+
+    public function forExternalRef(string $externalRef): ?EntitlementSnapshot
+    {
+        // Through the contract, not the table. The module boundary test caught
+        // this reading `customers` directly — and the day Customers renames a
+        // column, this breaks with no import anybody could have grepped for.
+        $customer = $this->customers->findByExternalRef($externalRef);
+
+        return $customer === null ? null : $this->forCustomer($customer->id);
+    }
+
+    public function forget(string $customerId): void
+    {
+        // NOT through remember(). Reading may fail open — the database can
+        // answer — but an invalidation that fails silently is worse than an
+        // error: the relay marks the event delivered, never retries it, and
+        // the old entitlement is served until the TTL runs out. Letting this
+        // throw is what makes the outbox retry it, which is the whole reason
+        // the event exists.
+        $key = $this->generationKey($customerId);
+
+        // Increment, not delete: a counter that only goes up cannot be raced
+        // into serving an older value, and a reader that computed under the
+        // previous generation writes somewhere nobody looks.
+        if ($this->cache->add($key, 1, self::GENERATION_TTL) === false) {
+            $this->cache->increment($key);
+        }
+    }
+
+    /**
+     * Which generation of this customer's entitlement is current.
+     *
+     * Missing means zero — a customer nobody has invalidated yet. The counter
+     * outlives the snapshots it keys on purpose: if it expired first, a reader
+     * could fall back to generation zero and find a stale entry still sitting
+     * there.
+     */
+    private function generation(string $customerId): int
+    {
+        return (int) ($this->remember(fn () => $this->cache->get($this->generationKey($customerId))) ?? 0);
+    }
+
+    private function generationKey(string $customerId): string
+    {
+        return 'ventpay:entitlements:generation:'.$this->tenants->id().':'.$customerId;
+    }
+
+    /**
+     * The cache, treated as an optimisation rather than a dependency.
+     *
+     * The whole premise of this packet is that a consuming app survives ventPay
+     * being unreachable. A ventPay that cannot answer because Redis is down
+     * would be the same failure one layer in — and the database alone can
+     * answer every question here, a little slower.
+     *
+     * @template TReturn
+     *
+     * @param  Closure(): TReturn  $work
+     * @return TReturn|null
+     */
+    private function remember(Closure $work): mixed
+    {
+        try {
+            return $work();
+        } catch (Throwable $e) {
+            Log::warning('The entitlement cache is unavailable; answering from the database.', [
+                'exception' => $e::class,
+            ]);
+
+            return null;
+        }
+    }
+
+    /**
+     * @return list<SubscriptionFacts>
+     */
+    private function factsFor(string $customerId): array
+    {
+        $facts = [];
+
+        foreach ($this->subscriptions->forCustomer($customerId) as $subscription) {
+            $versionId = $subscription->planVersionId;
+
+            $facts[] = new SubscriptionFacts(
+                subscriptionId: $subscription->id,
+                // Through the catalogue's contract: which plan a version
+                // belongs to and what it grants are its answers, not a join
+                // this module is entitled to write.
+                planKey: $this->catalogue->plan($this->catalogue->version($versionId)->planId)->key,
+                state: $subscription->state,
+                features: $this->catalogue->featuresFor($versionId),
+                currentPeriodEnd: $subscription->currentPeriodEnd,
+            );
+        }
+
+        return $facts;
+    }
+
+    private function recordIfChanged(EntitlementSnapshot $snapshot): void
+    {
+        $latest = $this->snapshots()
+            ->where('customer_id', $snapshot->customerId)
+            ->orderByDesc('version')
+            ->first();
+
+        if ($latest !== null && (string) $latest->etag === $snapshot->etag) {
+            // The same entitlement. No row, no event — and that silence is the
+            // point: it is what makes `entitlement.changed` mean something.
+            return;
+        }
+
+        $version = (int) ($latest->version ?? 0) + 1;
+        $now = Date::now();
+
+        try {
+            // In a nested transaction, which PostgreSQL makes a SAVEPOINT. A
+            // failed statement aborts its whole transaction, so catching the
+            // unique violation without one leaves the connection poisoned —
+            // and this is a public contract: the first module that asks for an
+            // entitlement inside a transaction would lose its entire write.
+            //
+            // The event is inside it too: a snapshot row with no event is a
+            // change nobody is told about, and an event with no row is a
+            // change nothing explains.
+            $this->database->connection()->transaction(function () use ($snapshot, $version, $now): void {
+                $this->snapshots()->insert([
+                    'id' => (string) Str::uuid(),
+                    'tenant_id' => $this->tenants->id(),
+                    'customer_id' => $snapshot->customerId,
+                    'version' => $version,
+                    'plan_key' => $snapshot->plan,
+                    'status' => $snapshot->status,
+                    'access' => $snapshot->access->value,
+                    'features' => json_encode((object) $snapshot->features, JSON_THROW_ON_ERROR),
+                    'valid_until' => $snapshot->validUntil,
+                    'etag' => $snapshot->etag,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+
+                $this->outbox->record(new OutboxEvent('entitlement.changed', [
+                    'customer_id' => $snapshot->customerId,
+                    'version' => $version,
+                    'plan' => $snapshot->plan,
+                    'status' => $snapshot->status,
+                    'access' => $snapshot->access->value,
+                    'etag' => $snapshot->etag,
+                ]));
+            });
+        } catch (UniqueConstraintViolationException) {
+            // Two readers computed the same next version at once. One of them
+            // wrote it; the other has nothing to add, and the event belongs to
+            // the writer — publishing it twice would make one change look like
+            // two.
+            return;
+        }
+
+    }
+
+    private function key(string $customerId, int $generation): string
+    {
+        // The tenant is in the key, not only in the query. A cache is shared
+        // process-wide, and a customer id that collided across tenants would
+        // serve one tenant's entitlement to another.
+        return 'ventpay:entitlements:'.$this->tenants->id().':'.$customerId.':'.$generation;
+    }
+
+    private function snapshots(): Builder
+    {
+        return $this->database->connection()->table('entitlement_snapshots');
+    }
+}

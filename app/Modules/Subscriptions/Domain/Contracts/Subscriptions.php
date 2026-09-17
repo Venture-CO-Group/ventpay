@@ -41,6 +41,18 @@ interface Subscriptions
     public function find(string $subscriptionId): SubscriptionRef;
 
     /**
+     * Every subscription this customer holds, in any state.
+     *
+     * Every state on purpose: entitlements resolve from the one that grants
+     * MOST, and a filter here would decide that question in the wrong module —
+     * a cancelled subscription alongside an active one is ordinary, and which
+     * of them counts is not this module's call.
+     *
+     * @return list<SubscriptionRef>
+     */
+    public function forCustomer(string $customerId): array;
+
+    /**
      * The same read, with the row held until the caller's transaction ends.
      *
      * The billing run needs this: two runs reading the same closing period

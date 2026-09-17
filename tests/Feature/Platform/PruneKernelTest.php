@@ -30,6 +30,8 @@ beforeEach(function () {
 });
 
 afterEach(function () {
+    $this->owner->table('entitlement_snapshots')->where('tenant_id', $this->tenant->id)->delete();
+    $this->owner->table('customers')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('idempotency_keys')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('outbox_events')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('tenants')->where('id', $this->tenant->id)->delete();
@@ -116,4 +118,85 @@ it('az alkalmazás role-ja nem törölhet ezekből a táblákból', function () 
 
         expect($result->granted)->toBeFalse("A(z) {$table} táblán delete jog van");
     }
+});
+
+it('a lejárt jogosultság-pillanatképeket törli, a hatályosat megtartja', function () {
+    // Owner-kapcsolaton törlő, az append-only grantot megkerülő művelet
+    // személyes adaton, korrelált alsorlekérdezéssel — aminek mindkét irányban
+    // van néma hibamódja: vagy minden ügyfél hatályos jogosultságát törli (a
+    // rég rendezett ügyfél úgy néz ki, mintha soha nem lett volna semmije),
+    // vagy nem töröl semmit, és a megőrzési szabály papír marad.
+    $customer = (string) Str::uuid();
+
+    $this->owner->table('customers')->insert([
+        'id' => $customer,
+        'tenant_id' => $this->tenant->id,
+        'external_ref' => 'prune:'.Str::random(6),
+        'name' => 'Megőrzés Kft.',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    foreach ([[1, 'full', 40], [2, 'read_only', 30], [3, 'full', 25], [4, 'full', 1]] as [$version, $access, $monthsAgo]) {
+        $this->owner->table('entitlement_snapshots')->insert([
+            'id' => (string) Str::uuid(),
+            'tenant_id' => $this->tenant->id,
+            'customer_id' => $customer,
+            'version' => $version,
+            'plan_key' => 'pro',
+            'status' => 'active',
+            'access' => $access,
+            'features' => json_encode(['projects' => 50]),
+            'etag' => str_repeat((string) $version, 64),
+            'created_at' => now()->subMonths($monthsAgo),
+            'updated_at' => now()->subMonths($monthsAgo),
+        ]);
+    }
+
+    $this->artisan('ventpay:prune-kernel')->assertSuccessful();
+
+    $kept = $this->owner->table('entitlement_snapshots')
+        ->where('customer_id', $customer)
+        ->orderBy('version')
+        ->pluck('version')
+        ->all();
+
+    // A 24 hónapon túli, MEGHALADOTT sorok mennek; a legfrissebb marad, és a
+    // 25 hónapos v3 is, mert az még a küszöbön belül van? Nem: 25 > 24, tehát
+    // megy. Ami marad, az a hatályos v4.
+    expect($kept)->toBe([4]);
+});
+
+it('a VISSZAVONT legfrissebb pillanatképet sem tartja meg örökre', function () {
+    // Egy visszavont jogosultság nem „a hatályos jogosultság", hanem éppen
+    // annak a hiánya — a plan és a korlátok örökre megőrzése azért, hogy
+    // rögzítsük: az ügyfélnek nincs semmije.
+    $customer = (string) Str::uuid();
+
+    $this->owner->table('customers')->insert([
+        'id' => $customer,
+        'tenant_id' => $this->tenant->id,
+        'external_ref' => 'prune-revoked:'.Str::random(6),
+        'name' => 'Visszavont Kft.',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $this->owner->table('entitlement_snapshots')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'customer_id' => $customer,
+        'version' => 1,
+        'plan_key' => null,
+        'status' => 'canceled',
+        'access' => 'revoked',
+        'features' => json_encode(new stdClass),
+        'etag' => str_repeat('a', 64),
+        'created_at' => now()->subMonths(40),
+        'updated_at' => now()->subMonths(40),
+    ]);
+
+    $this->artisan('ventpay:prune-kernel')->assertSuccessful();
+
+    expect($this->owner->table('entitlement_snapshots')->where('customer_id', $customer)->count())->toBe(0);
 });

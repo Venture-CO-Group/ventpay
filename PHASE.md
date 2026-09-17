@@ -18,6 +18,139 @@
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
 
+## M4.3 packet állapota — Entitlement (2026-09-17)
+
+Ág: `feat/m4-entitlements`. Spec 15.2–15.3.
+
+> A kérdés nem az, hogy mit tud a rendszer az ügyfélről, hanem hogy a fogyasztó
+> app mit tehet, ha a ventPay **nem érhető el**. Ezért pillanatkép a válasz, nem
+> jogosultság-kiértékelés.
+
+- [x] **három hozzáférési szint, nem logikai érték.** A középső a lényeg: aki
+      nem fizetett, megtartja az adatát és nem tud hozzáírni. Igen/nem
+      jogosultsággal minden fogyasztó appnak választania kellene aközött, hogy
+      kizárja az embereket a saját munkájukból, vagy ingyen adja a szolgáltatást
+- [x] **a lépcső TELJES függvény**: minden előfizetői állapotra van válasz,
+      `default` ág nélkül. A veszélyes alapértelmezés a `Full` lenne — egy
+      leképezetlen állapot kiadná a fizetős terméket
+- [x] **a késedelmes még teljes hozzáférést kap.** Aki az első sikertelen
+      terhelésnél kizárja az ügyfelet, olyan vevőt veszít el, aki csak
+      elfelejtette frissíteni a kártyáját
+- [x] **a visszavont jogosultság SEMMIT nem sorol fel.** A séma is zárja: egy
+      „visszavonva, ötven projekt" sort az első fogyasztó, aki a funkciókat nézi
+      a hozzáférés ellenőrzése nélkül, megadja — és nem is téved, a kettőt
+      egyezőnek várni jogos. **Ezt a kényszer fogta meg, nem a teszt**
+- [x] **több előfizetésnél a TÖBBET adó dönt**, holtversenynél a később lejáró.
+      Különben a kizárás a sorok véletlen sorrendjén múlna
+- [x] **az ETag a tartalomtól függ, a sorrendtől nem.** Rendezetlen
+      funkciólistával minden lekérdezés más etaget adna, a fogyasztó app
+      folyamatosan frissítene, és a valódi változás elveszne a zajban
+- [x] **`entitlement.changed` CSAK valódi változásra.** Egy minden olvasásra
+      kiadott esemény megtanítja a fogyasztót, hogy ne figyeljen oda — és akkor
+      az az egy, ami számít, a zajba érkezik
+- [x] **a pillanatképek verziózva**, append-only granttal. A kérdés hónapokkal
+      később érkezik: „mit tudott csinálni az ügyfél tizennegyedikén, amikor azt
+      mondja, hogy nem engedte az exportot"
+- [x] **a gyorsítótárat esemény érvényteleníti, nem a lejárat.** Aki most
+      fizetett, ne várjon ki egy TTL-t — az az a pillanat, amikor a
+      legvalószínűbben nézi
+- [x] `GET /v1/entitlements?customer_ref=…`, idézőjeles ETag fejléccel. Az
+      ismeretlen hivatkozás **404**, nem üres jogosultság: a kettő különbözik —
+      az egyik a fogyasztó app konfigurációs hibája, a másik egy nem fizető
+      ügyfél
+
+### Amit a packet KÖZBEN talált
+
+- **a szerződéses teszt megint modulhatárt fogott**: az Entitlements a
+  `customers` és a `subscriptions` táblát olvasta közvetlenül. Két szerződés
+  bővült — `Customers::findByExternalRef` és `Subscriptions::forCustomer` —, és
+  az utóbbi szándékosan MINDEN állapotot ad vissza: hogy melyik előfizetés
+  számít, nem a Subscriptions dolga eldönteni
+- a `Catalogue` kapott egy `plan()` metódust: a plan kulcsa a katalógus saját
+  szava a saját dolgáról, tehát elkérni a határ működése, nem a megsértése
+- **egy mutáció ekvivalensnek bizonyult**: a gyorsítótár kulcsából a bérlőt
+  elhagyva sem bukik teszt — a vevőazonosító UUID, tehát bérlők között nem
+  ütközik. A előtag védekezésből marad, de nem tartja a határt; a határt az RLS
+  és a szerződések tartják
+
+### Amit a biztonsági review megfogott (PR #26)
+
+Két blokkoló, és az első pontosan az a hibaforma, amit három packet óta
+keresek — csak most a saját tesztemben:
+
+- **a gyorsítótár-érvénytelenítés az ÉLES eseményúton egyáltalán nem futott
+  le.** Két független ok: a `subscription.canceled` — az egyetlen esemény, ami
+  hozzáférést VESZ EL — kimaradt a névlistából, a `subscription.changed`
+  payloadja pedig soha nem hordozott `customer_id`-t, tehát a listener azonnal
+  visszatért. A tesztem azért volt zöld, mert **maga állította elő azt a
+  payloadot, amit a kód várt** — olyat, amilyet a rendszer soha nem gyárt. A
+  többi teszt `Cache::flush()`-sal kerülte meg a kérdést. Élesben ez azt
+  jelentette, hogy a lemondott ügyfél a teljes TTL-ig `full` hozzáférést kap,
+  és mivel a pillanatkép csak cache-miss esetén íródik, `entitlement.changed`
+  sem keletkezik — a fogyasztó app pedig hetekig cache-el. Most minden
+  `subscription.*` esemény viszi az ügyfelet, a listener előtag szerint
+  illeszt, és a teszt a tranzíciótól a relayen át megy végig
+- **az `incomplete` és `incomplete_expired` állapotot semmi nem rögzítette.**
+  A reviewer `Full`-ra állította mindkettőt, és a 2127 tesztes készlet zöld
+  maradt: a regisztrált, de soha nem fizető ügyfél megkapta volna a fizetős
+  terméket. A látszólagos védelem — „minden állapotra van válasz" — vákuumban
+  igaz volt, mert egy enumot visszaadó `match`-re a „kapott valamit" állítás
+  mindig teljesül. Most állapotonként megnevezett elvárás áll, plusz egy teszt
+  arra, hogy a felsorolás lefedi az összes állapotot
+
+További javítások ugyanebből a körből: a próbaidős előfizetés többé nem győzi le
+a fizetőt (a nagyobb funkciókészletet adta volna ki a próbaidő végével mint
+`valid_until`); az etag a plantól és az érvényességtől is függ, és ezt most
+teszt rögzíti; a pillanatkép beszúrása savepointot kapott (egy elkapott
+egyediség-hiba különben megmérgezte volna a hívó tranzakcióját); a gyorsítótár
+kiesése nem viszi magával a választ; a `If-None-Match` valódi 304-et kap; az
+OpenAPI leírás követi a végpontot; és az `entitlement_snapshots` megőrzési
+szabálya végre kap végrehajtót — a legfrissebb sort kortól függetlenül megtartva,
+mert az az érvényes jogosultság.
+
+A migráció mostantól kimondja, hogy ez **megfigyelési napló**: a sor akkor
+íródik, amikor valaki kérdez, tehát a `created_at` az első ÉSZLELÉS ideje, nem
+a változásé. Aki innen időpontra következtet, téved — az a
+`subscription_events`-ben van.
+
+### A második review-kör után
+
+Blokkoló nem volt, de a kör egy **visszalépést** talált, amit én okoztam a
+javítás közben:
+
+- **a cache-hibatűrés az ÉRVÉNYTELENÍTÉS hibáját is elnyelte.** Az olvasásnál a
+  fail-open helyes — az adatbázis tud válaszolni —, de a `forget()` csendes
+  bukása azt jelenti, hogy a relay kézbesítettnek jelöli az eseményt, soha nem
+  próbálja újra, és a lemondott ügyfél a TTL végéig megtartja a terméket. A
+  javítás előtti állapotban a kivétel kiszállt és az outbox újrapróbálta. Most
+  az érvénytelenítés **hangosan** bukik
+- **a verseny az olvasás és az érvénytelenítés között megmaradt**, és a
+  fenti javítás után ez lett az egyetlen út, amin a lemondott ügyfél megtartja a
+  terméket. Generációs kulcs oldja meg: az olvasó a számítás ELŐTT kiolvassa a
+  generációt és oda ír; ha közben érvénytelenítés jön, a generáció mozdul, és
+  amit az olvasó ír, egy olyan kulcs alá kerül, amit többé senki nem olvas
+- **a `dunning.*` és a fizetési ág érvénytelenítését egyetlen teszt sem fedte**,
+  pedig a packet saját indoklása („aki most fizetett, ne várjon ki egy TTL-t")
+  éppen erre hivatkozik. A 304-logika `*` és vesszős-lista ága ugyanígy
+- **a prune új, ROMBOLÓ ága teszt nélkül ment be**: owner-kapcsolaton törlő,
+  az append-only grantot megkerülő művelet személyes adaton. Mostantól két
+  teszt fedi — és a szabály szigorodott: a legfrissebb sort csak akkor tartjuk
+  meg kortól függetlenül, ha még ad is valamit. Egy `revoked` sor nem „a
+  hatályos jogosultság", hanem éppen annak a hiánya
+- a többes AKTÍV előfizetés **nem támogatott modell** — a resolver ezt most
+  kimondja ahelyett, hogy csendben egy nyertest választana
+
+### Amit ez a packet NEM csinál
+
+- **a `@venture/sdk` fail-open kliense az M5** — az a csomag nem ebben a
+  repóban él. Amit ez a packet ad hozzá, az a feltétele: egy ELTÁROLHATÓ válasz
+  etaggel és `valid_until`-lal, amiből a fogyasztó app a kimaradás alatt is
+  tud dolgozni
+- nem dönt hozzáférésről a fogyasztó app helyett: a választ adja, a
+  kikényszerítés ott történik, ahol a funkció van
+- a `ventpay.entitlements.grace_hours` a KLIENS türelmi ideje — a szerver nem
+  használja, és ez így helyes
+
 ## M4.2 packet állapota — Dunning (2026-09-17)
 
 Ág: `feat/m4-dunning`. Spec 15.

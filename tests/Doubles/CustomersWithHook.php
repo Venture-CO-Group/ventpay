@@ -63,6 +63,11 @@ final class CustomersWithHook implements Customers
         return $this->inner->setBillingProfile($customerId, $currency, $billingAddressId, $taxIdentityId, $invoiceEmail);
     }
 
+    public function findByExternalRef(string $externalRef): ?CustomerRef
+    {
+        return $this->inner->findByExternalRef($externalRef);
+    }
+
     public function billingCountry(string $customerId): ?string
     {
         return $this->inner->billingCountry($customerId);

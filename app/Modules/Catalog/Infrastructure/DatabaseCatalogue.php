@@ -352,6 +352,24 @@ final class DatabaseCatalogue implements Catalogue
         );
     }
 
+    public function plan(string $planId): PlanRef
+    {
+        $row = $this->table('plans')->where('id', $planId)->first();
+
+        if ($row === null) {
+            // "Not in this tenant" and "does not exist" read the same, which
+            // is what row level security makes true rather than polite.
+            throw new InvalidArgumentException("No plan {$planId} in this tenant.");
+        }
+
+        return new PlanRef(
+            (string) $row->id,
+            (string) $row->product_id,
+            (string) $row->key,
+            (string) $row->name,
+        );
+    }
+
     public function priceFor(string $planVersionId, string $currency, string $interval, int $intervalCount = 1): PriceRef
     {
         $version = $this->versionRow($planVersionId);
