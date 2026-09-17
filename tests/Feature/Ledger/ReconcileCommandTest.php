@@ -39,9 +39,6 @@ beforeEach(function () {
 afterEach(fn () => Carbon::setTestNow());
 
 /**
- * @param  list<string>  $failFor  a bérlő-azonosítók, amikre a futás elhasal
- */
-/**
  * @param  list<Currency>  $used
  */
 function movements_using(array $used): void

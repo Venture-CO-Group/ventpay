@@ -202,6 +202,10 @@ it('a parancs EGYSZER mondja meg, és megáll — nem bérlőnként hasal el', f
     //
     // Általánosan: egy scope-olt táblán, kötetlen kontextusban futó
     // `count() === 0` állítás tautológia.
+    // A ciklus tárgya is állítva: egy üres lista nulla állítást futtatna, és a
+    // teszt némán zöld lenne — ugyanaz a tautológia, egy szinttel feljebb.
+    expect(Tenant::all())->toHaveCount(3);
+
     foreach (Tenant::all() as $tenant) {
         expect($this->context->runFor($tenant->id, fn (): int => DB::table('reconciliation_runs')->count()))
             ->toBe(0, "A(z) {$tenant->slug} bérlő hibás futássort kapott");

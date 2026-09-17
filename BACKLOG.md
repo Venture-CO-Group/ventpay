@@ -403,7 +403,7 @@ A `docker-compose.yml`-ben nincs scheduler szolgáltatás, és sehol nincs
 ### M6.0 — amit a második review-kör hagyott nyitva
 
 - **A ciklusbeli „öv" fedetlen.** A `VentpayReconcileCommand` `catch (UnsupportedCapability)` ága — ami egy bérlőnként ELTÉRŐ képességű adapterre szól — teljes
-  egészében törölhető úgy, hogy 381 teszt zöld marad. Ma csak kommentben létezik, és pont az a kód, ami éles előtt egyszer sem futott le. A második adapter
+  egészében törölhető úgy, hogy a TELJES készlet zöld marad (ma 2461 teszt, bitre azonos állításszámmal). Ma csak kommentben létezik, és pont az a kód, ami éles előtt egyszer sem futott le. A második adapter
   packetjében lesz mit mérni rajta: egy bérlőnként más `capabilities()`-t adó dupla három sor.
 - **A `catch (Throwable) { return null; }` egy globális tényt bérlőnkénti zajjá enged vissza.** Mérve: `driver=stripe` + `PAYMENTS_LIVE=false` mellett a parancs
   exit 1-gyel és „3 reconciliation run(s) failed; see the log."-gal áll meg, DB-sor nélkül — tehát nem nyel el semmit csendben, de a `LiveDriverDisabled` és a
@@ -413,3 +413,9 @@ A `docker-compose.yml`-ben nincs scheduler szolgáltatás, és sehol nincs
   semmi nem tesztel. Az ütemezett bejegyzésekre a készletben **egyetlen teszt sincs**, tehát a predikátumból egy eltűnő `!`-ot semmi nem venne észre.
 - **Scope-olt táblán, kötetlen kontextusban futó `count() === 0` állítás tautológia.** Ez a kör egy ilyenen bukott meg (`reconciliation_runs`). Egy szerződéses
   őr, ami a `tests/` alatt megkeresi a scope-olt táblanevekre futó `count()`-okat és megköveteli a bekötést, több ilyet is elkapna.
+- **Nem jelentő szolgáltatónál a hónap ma egyáltalán nem zárható, és ez sehol nincs feljegyezve.** A `DatabaseReconciliation::assertCovered()` `completed` állapotú
+  futásokból kér hézagmentes lefedettséget; egy `payout_reporting` nélküli adapternél **nulla** ilyen futás lesz. Nem regresszió — korábban a nyitott
+  `unknown_transaction` tételek miatt sem zárult —, de a második adapter packetjének kell rá út: vagy más bizonyíték (payout-fájl import), vagy egy kimondott
+  „nincs szolgáltatói főkönyv" zárási út emberi aláírással.
+- **Húsz tesztfájl hív `forget()`-et, és egyik sincs átnézve további kötetlen `count() === 0` tautológiákra.** A fenti szerződéses őr pont ezt mérné meg; a minta
+  mérete alapján érdemes előre venni.
