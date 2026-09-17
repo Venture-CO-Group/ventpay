@@ -18,6 +18,67 @@
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
 
+## M4.4 packet állapota — Token (2026-09-17)
+
+Ág: `feat/m4-tokens`. Spec 16.
+
+> A spec maga jelöli ki a packet gerincét: „Ugyanaz a kulcs kétszer nem von le
+> kétszer. **Ez a legfontosabb szabály az egész modulban.**"
+
+- [x] **a fogyasztási kulcs UNIQUE INDEX, nem ellenőrzés.** A fogyasztást egy
+      külső szolgáltatás jelenti — egy lezárt aláírás —, és az ilyen jelentés
+      újrajátszódik: egy háromszor megérkező webhook három tokenbe kerülne, és
+      a vevő azt látná, hogy a csomagja harmadannyit ér. Két egyidejű jelentés
+      mindegyike „még nincs sor"-t lát; ilyet versenyhelyzet nélkül csak az
+      adatbázis tud eldönteni
+- [x] **az ismételt hívás a MEGLÉVŐ mozgást adja vissza, nem hibát.** Egy
+      kivétel arra kényszerítené a hívót, hogy megkülönböztesse a duplikátumot
+      a valódi hibától — és a legtöbb hívó ezt rosszul teszi
+- [x] **nulla egyenlegnél megáll** (`InsufficientTokens`, HTTP 409). Egy csendben
+      negatívba csúszó egyenleg azt jelentené, hogy a szolgáltatás ingyen fut,
+      amíg valaki észre nem veszi — a vevő pedig meglepetésként találkozik a
+      tartozással. A részben fedezett fogyasztás sem megy át félig
+- [x] **overdraft csak explicit engedéllyel, limitig** — és a limitet az
+      adatbázis is őrzi, nem csak az alkalmazás
+- [x] **az egyenleg materializált, de származtatható**, és egy kétszáz véletlen
+      mozgást futtató teszt bizonyítja, hogy a kettő megegyezik. Csak az összeget
+      tárolva a „miért 47 az egyenlegem" megválaszolhatatlan; csak a sorokat
+      tárolva minden egyenleg-lekérdezés teljes olvasás
+- [x] **FIFO, feljegyezve.** A fogyasztás rögzíti, MELYIK tételből vont le
+      (`token_allocations`) — enélkül a „legrégebbi tokenek járnak le" állítás
+      becslés két összegből, és a kétszer vásárló vevő a rosszakat veszíti el
+- [x] **a lejáratkor csak a MARADÉK évül el.** A már elköltött rész a
+      fogyasztáskor lett bevétel; újra leírva kétszer számolnánk el ugyanazt
+- [x] **a lejárat kétszer futtatva sem ír le kétszer**, és a lejáratás
+      pillanatában újraolvas a zár alatt: egy közbeeső fogyasztás különben a
+      vevő valódi egyenlege alá nyomná a tárcát
+- [x] **`token.balance_low` az ÁTLÉPÉSKOR**, nem minden fogyasztásnál. Egy
+      figyelmeztetés, ami mindig jön, a fiók normál állapotává válik, és onnantól
+      senki nem olvassa el. Feltöltés után újra élesedik
+- [x] a végpontok KÉT kulcsot ismernek: a platformét (ugyanaz a KÉRÉS ugyanazt a
+      választ kapja) és a domainét (ugyanaz az ALÁÍRÁS egyszer kerül pénzbe,
+      akárhány kérésből). A kettő nem versengő, más rétegben véd
+
+### Amit a packet KÖZBEN talált
+
+- **negyedszerre ugyanaz a hiba**: a FIFO `created_at` szerint rendezett, ami
+  precision-0 — fagyasztott órán két tétel azonos időbélyeget kap, tehát a
+  sorrend a véletlen UUID-re esett vissza. A teszt egyedül futva szerencséből
+  ment át, a másik fájllal együtt elbukott. Monoton `sequence` lett belőle,
+  ahogy az `fx_rates`-nél és a `payment_methods`-nál. **Az időbélyeg arra
+  válaszol, MIKOR — arra soha, hogy MILYEN SORRENDBEN**
+
+### Amit ez a packet NEM csinál
+
+- **nincs auto-feltöltés.** A spec opcionálisnak jelöli (16.3), és a MIT-ként
+  való terhelés a katalógus `one_time` tételén, bizonylaton és fizetésen át
+  vezet — az a lánc a Billing dolga, és külön packet. Amíg nincs, az alacsony
+  egyenleg eseménye szól, és a vevő maga tölt fel
+- nem küld értesítést: a `token.balance_low` esemény kimegy, az e-mail a
+  ventMailé
+- a token-csomag ÁRA a katalógusban él; ez a modul a darabszámot kezeli, és a
+  kettő összekötése a #52 alatt nyitott kérdés (a token-lánc ÁFA-kezelése)
+
 ## M4.3 packet állapota — Entitlement (2026-09-17)
 
 Ág: `feat/m4-entitlements`. Spec 15.2–15.3.

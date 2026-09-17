@@ -1,0 +1,183 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
+use App\Modules\Metering\Domain\Contracts\TokenWallets;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+/**
+ * Specifikáció 16: a token-végpontok, és a ventSign kanonikus esete —
+ * **1 lezárt aláírás = 1 token.**
+ *
+ * A fogyasztás bejelentője egy másik szolgáltatás, ami újrapróbál. A végpont
+ * ezért kétféle kulcsot ismer: a platformét (ugyanaz a KÉRÉS ugyanazt a
+ * választ kapja) és a domainét (ugyanaz az ALÁÍRÁS egyszer kerül pénzbe,
+ * akárhány kérésből is).
+ */
+beforeEach(function () {
+    Queue::fake();
+
+    $this->context = app(TenantContext::class);
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id);
+
+    ServiceClient::create([
+        'client_id' => 'ventsign',
+        'name' => 'ventSign',
+        'scopes' => ['tokens.read', 'tokens.write'],
+    ]);
+
+    $this->customer = app(Customers::class)->create('Aláíró Kft.', null, 'ventsign:tenant_7')->id;
+
+    $wallet = app(TokenWallets::class)->open($this->customer, 'ventsign');
+    app(TokenWallets::class)->purchase($wallet->id, 100, 'pkg:starter');
+
+    $this->context->forget();
+});
+
+function token_token(string $tenantId, string $scope = 'tokens.read tokens.write'): string
+{
+    return 'dev.'.base64_encode((string) json_encode([
+        'aud' => 'ventpay',
+        'azp' => 'ventsign',
+        'tenant_id' => $tenantId,
+        'scope' => $scope,
+    ]));
+}
+
+/**
+ * @param  array<string, mixed>  $payload
+ */
+function post_tokens(string $uri, array $payload, string $tenantId, ?string $key = null): TestResponse
+{
+    return test()->withHeaders([
+        'Authorization' => 'Bearer '.token_token($tenantId),
+        'Idempotency-Key' => $key ?? (string) Str::uuid(),
+    ])->postJson($uri, $payload);
+}
+
+it('az egyenleg lekérdezhető', function () {
+    $this->withHeaders(['Authorization' => 'Bearer '.token_token($this->tenant->id)])
+        ->getJson('/v1/tokens/balance?customer_ref=ventsign:tenant_7&product=ventsign')
+        ->assertOk()
+        ->assertJsonPath('balance', 100)
+        ->assertJsonPath('product', 'ventsign');
+});
+
+it('EGY lezárt aláírás EGY token — végponttól végpontig', function () {
+    post_tokens('/v1/tokens/consume', [
+        'customer_ref' => 'ventsign:tenant_7',
+        'product' => 'ventsign',
+        'consumption_key' => 'ventsign:envelope_9f3a',
+    ], $this->tenant->id)
+        ->assertOk()
+        ->assertJsonPath('tokens', 1)
+        ->assertJsonPath('balance', 99);
+});
+
+it('ugyanaz az ALÁÍRÁS más kéréssel sem kerül kétszer pénzbe', function () {
+    // Külön Idempotency-Key, tehát a platform szintjén két KÜLÖNBÖZŐ kérés —
+    // a domain szintjén viszont ugyanaz az aláírás.
+    $payload = [
+        'customer_ref' => 'ventsign:tenant_7',
+        'product' => 'ventsign',
+        'consumption_key' => 'ventsign:envelope_9f3a',
+    ];
+
+    post_tokens('/v1/tokens/consume', $payload, $this->tenant->id)->assertOk();
+    $second = post_tokens('/v1/tokens/consume', $payload, $this->tenant->id)->assertOk();
+
+    // A bérlőt a kérés middleware-e köti be; a teszt saját lekérdezése a
+    // beforeEach `forget()`-je után kötés nélkül futna, és az RLS helyesen
+    // semmit nem mutatna.
+    $this->context->bind($this->tenant->id);
+
+    expect($second->json('balance'))->toBe(99)
+        ->and(DB::table('token_transactions')->where('kind', 'consumption')->count())->toBe(1);
+});
+
+it('ugyanaz a KÉRÉS ugyanazt a választ kapja', function () {
+    $key = (string) Str::uuid();
+    $payload = [
+        'customer_ref' => 'ventsign:tenant_7',
+        'product' => 'ventsign',
+        'consumption_key' => 'ventsign:envelope_b',
+    ];
+
+    $first = post_tokens('/v1/tokens/consume', $payload, $this->tenant->id, $key);
+    $second = post_tokens('/v1/tokens/consume', $payload, $this->tenant->id, $key);
+
+    expect($second->json('movement_id'))->toBe($first->json('movement_id'));
+});
+
+it('kulcs NÉLKÜL nincs fogyasztás', function () {
+    post_tokens('/v1/tokens/consume', [
+        'customer_ref' => 'ventsign:tenant_7',
+        'product' => 'ventsign',
+    ], $this->tenant->id)->assertStatus(422);
+});
+
+it('a FEDEZETLEN fogyasztás 409, nem 500', function () {
+    // A hívó appnak ez döntési pont: blokkol vagy vásárlást ajánl. Egy 500
+    // arra tanítaná, hogy a ventPay hibázott.
+    post_tokens('/v1/tokens/consume', [
+        'customer_ref' => 'ventsign:tenant_7',
+        'product' => 'ventsign',
+        'tokens' => 500,
+        'consumption_key' => 'ventsign:envelope_c',
+    ], $this->tenant->id)
+        ->assertStatus(409)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/insufficient-tokens');
+});
+
+it('a vásárlás növeli az egyenleget', function () {
+    post_tokens('/v1/tokens/purchase', [
+        'customer_ref' => 'ventsign:tenant_7',
+        'product' => 'ventsign',
+        'tokens' => 50,
+        'reference' => 'pkg:extra',
+    ], $this->tenant->id)
+        ->assertStatus(201)
+        ->assertJsonPath('balance', 150);
+});
+
+it('ISMERETLEN ügyfélre 404', function () {
+    post_tokens('/v1/tokens/consume', [
+        'customer_ref' => 'ventsign:nincs',
+        'product' => 'ventsign',
+        'consumption_key' => 'ventsign:envelope_d',
+    ], $this->tenant->id)->assertStatus(404);
+});
+
+it('írás-jogosultság nélkül nem fogyaszt', function () {
+    $this->withHeaders([
+        'Authorization' => 'Bearer '.token_token($this->tenant->id, 'tokens.read'),
+        'Idempotency-Key' => (string) Str::uuid(),
+    ])->postJson('/v1/tokens/consume', [
+        'customer_ref' => 'ventsign:tenant_7',
+        'product' => 'ventsign',
+        'consumption_key' => 'ventsign:envelope_e',
+    ])->assertStatus(403);
+});
+
+it('MÁSIK bérlő nem látja ezt a tárcát', function () {
+    $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
+
+    $this->context->bind($beta->id);
+    ServiceClient::create(['client_id' => 'ventsign', 'name' => 'Másik', 'scopes' => ['tokens.read']]);
+    $this->context->forget();
+
+    $this->withHeaders(['Authorization' => 'Bearer '.token_token($beta->id, 'tokens.read')])
+        ->getJson('/v1/tokens/balance?customer_ref=ventsign:tenant_7&product=ventsign')
+        ->assertStatus(404);
+});

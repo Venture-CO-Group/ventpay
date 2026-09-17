@@ -1,0 +1,113 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Metering\Domain\Contracts\TokenWallets;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Tests\Concerns\CreatesBillingDocuments;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class, CreatesBillingDocuments::class);
+
+/**
+ * Specifikáció 16.2: a lejárt token FIFO szerint évül el, és a ledgerben
+ * `2300 → 4200` mozgással bevétellé válik.
+ *
+ * A lejárat az a pont, ahol a vevő pénze a miénk lesz anélkül, hogy bármit
+ * adtunk volna érte. Ezért nem elég „valamennyit" leírni: azt kell leírni,
+ * ami tényleg lejárt, és csak azt.
+ */
+beforeEach(function () {
+    Queue::fake();
+    Carbon::setTestNow(Carbon::parse('2026-05-04T10:00:00+02:00'));
+
+    $this->context = app(TenantContext::class);
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id);
+
+    $this->customer = app(Customers::class)->create('Teszt Kft.')->id;
+    $this->wallets = app(TokenWallets::class);
+    $this->wallet = $this->wallets->open($this->customer, 'ventsign')->id;
+});
+
+afterEach(fn () => Carbon::setTestNow());
+
+it('a lejárt tételből a MARADÉK évül el, a felhasznált rész nem', function () {
+    // A tételből nyolcat elköltöttek: abból már bevétel lett a fogyasztáskor.
+    // Újra leírva kétszer számolnánk el ugyanazt.
+    $this->wallets->purchase($this->wallet, 10, 'pkg:elso', Carbon::parse('2026-05-10T00:00:00Z'));
+    $this->wallets->consume($this->wallet, 8, 'ventsign:envelope_a');
+
+    Carbon::setTestNow(Carbon::parse('2026-05-11T10:00:00+02:00'));
+    $this->artisan('ventpay:expire-tokens')->assertSuccessful();
+
+    expect($this->wallets->balance($this->wallet))->toBe(0)
+        ->and((int) DB::table('token_transactions')->where('kind', 'expiry')->value('amount'))->toBe(-2);
+});
+
+it('a LE NEM JÁRT tételhez nem nyúl', function () {
+    $this->wallets->purchase($this->wallet, 10, 'pkg:elso', Carbon::parse('2026-06-01T00:00:00Z'));
+
+    $this->artisan('ventpay:expire-tokens')->assertSuccessful();
+
+    expect($this->wallets->balance($this->wallet))->toBe(10)
+        ->and(DB::table('token_transactions')->where('kind', 'expiry')->count())->toBe(0);
+});
+
+it('a lejárat NÉLKÜLI tétel nem évül el soha', function () {
+    $this->wallets->purchase($this->wallet, 10, 'pkg:orok');
+
+    Carbon::setTestNow(Carbon::parse('2030-01-01T10:00:00+01:00'));
+    $this->artisan('ventpay:expire-tokens')->assertSuccessful();
+
+    expect($this->wallets->balance($this->wallet))->toBe(10);
+});
+
+it('FIFO: a régebbi tételt a fogyasztás már elvitte, tehát nincs mit lejáratni', function () {
+    $this->wallets->purchase($this->wallet, 10, 'pkg:regi', Carbon::parse('2026-05-10T00:00:00Z'));
+    $this->wallets->purchase($this->wallet, 10, 'pkg:uj', Carbon::parse('2026-08-01T00:00:00Z'));
+
+    // Tíz fogyasztás: a FIFO szerint a régi tétel teljesen elfogy.
+    $this->wallets->consume($this->wallet, 10, 'ventsign:envelope_a');
+
+    Carbon::setTestNow(Carbon::parse('2026-05-11T10:00:00+02:00'));
+    $this->artisan('ventpay:expire-tokens')->assertSuccessful();
+
+    // A régiből nem maradt semmi, az újnak nincs itt az ideje.
+    expect($this->wallets->balance($this->wallet))->toBe(10)
+        ->and(DB::table('token_transactions')->where('kind', 'expiry')->count())->toBe(0);
+});
+
+it('a lejárat ESEMÉNYT ad, amit a ledger bevétellé könyvel', function () {
+    $this->wallets->purchase($this->wallet, 10, 'pkg:elso', Carbon::parse('2026-05-10T00:00:00Z'));
+
+    Carbon::setTestNow(Carbon::parse('2026-05-11T10:00:00+02:00'));
+    $this->artisan('ventpay:expire-tokens')->assertSuccessful();
+
+    $event = DB::table('outbox_events')->where('name', 'tokens.expired')->first();
+
+    expect($event)->not->toBeNull();
+
+    $payload = json_decode((string) $event->payload, true);
+
+    expect($payload['tokens'])->toBe(10)
+        ->and($payload['wallet_id'])->toBe($this->wallet);
+});
+
+it('KÉTSZER futtatva nem ír le kétszer', function () {
+    // Az ütemezett futás megismételhető: egy már lejáratott tételt másodszorra
+    // is leírva a vevő egyenlege a semmibe menne.
+    $this->wallets->purchase($this->wallet, 10, 'pkg:elso', Carbon::parse('2026-05-10T00:00:00Z'));
+
+    Carbon::setTestNow(Carbon::parse('2026-05-11T10:00:00+02:00'));
+    $this->artisan('ventpay:expire-tokens')->assertSuccessful();
+    $this->artisan('ventpay:expire-tokens')->assertSuccessful();
+
+    expect($this->wallets->balance($this->wallet))->toBe(0)
+        ->and(DB::table('token_transactions')->where('kind', 'expiry')->count())->toBe(1);
+});

@@ -1,0 +1,124 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Metering\Http\Controllers;
+
+use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Metering\Domain\Contracts\TokenWallets;
+use App\Modules\Platform\Http\Problem\Problem;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+
+/**
+ * The token API (specifikáció 16).
+ *
+ * Consumption is a POST with a key the caller chooses and owns. The key is the
+ * contract: ventSign sends `ventsign:envelope_9f3a` and may send it as often
+ * as its own retries require, because the second one costs nothing.
+ */
+final class TokenController
+{
+    public function __construct(
+        private readonly TokenWallets $wallets,
+        private readonly Customers $customers,
+    ) {}
+
+    public function balance(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'customer_ref' => ['required', 'string', 'max:255'],
+            'product' => ['required', 'string', 'max:120'],
+        ]);
+
+        $customer = $this->customers->findByExternalRef($validated['customer_ref']);
+
+        if ($customer === null) {
+            return $this->unknownCustomer();
+        }
+
+        $wallet = $this->wallets->open($customer->id, $validated['product']);
+
+        return response()->json([
+            'product' => $wallet->productKey,
+            'balance' => $wallet->balance,
+            'overdraft_limit' => $wallet->overdraftLimit,
+            'low_balance_threshold' => $wallet->lowBalanceThreshold,
+        ]);
+    }
+
+    public function purchase(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'customer_ref' => ['required', 'string', 'max:255'],
+            'product' => ['required', 'string', 'max:120'],
+            'tokens' => ['required', 'integer', 'min:1'],
+            'reference' => ['required', 'string', 'max:190'],
+            'expires_at' => ['sometimes', 'date'],
+        ]);
+
+        $customer = $this->customers->findByExternalRef($validated['customer_ref']);
+
+        if ($customer === null) {
+            return $this->unknownCustomer();
+        }
+
+        $wallet = $this->wallets->open($customer->id, $validated['product']);
+
+        $this->wallets->purchase(
+            $wallet->id,
+            (int) $validated['tokens'],
+            $validated['reference'],
+            isset($validated['expires_at']) ? Carbon::parse($validated['expires_at']) : null,
+        );
+
+        return response()->json([
+            'product' => $wallet->productKey,
+            'balance' => $this->wallets->balance($wallet->id),
+        ], 201);
+    }
+
+    public function consume(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'customer_ref' => ['required', 'string', 'max:255'],
+            'product' => ['required', 'string', 'max:120'],
+            'tokens' => ['sometimes', 'integer', 'min:1'],
+            // The caller's own name for what was paid for. Required, because
+            // without it the call is not repeatable — and every caller here
+            // repeats.
+            'consumption_key' => ['required', 'string', 'max:190'],
+        ]);
+
+        $customer = $this->customers->findByExternalRef($validated['customer_ref']);
+
+        if ($customer === null) {
+            return $this->unknownCustomer();
+        }
+
+        $wallet = $this->wallets->open($customer->id, $validated['product']);
+
+        $movement = $this->wallets->consume(
+            $wallet->id,
+            (int) ($validated['tokens'] ?? 1),
+            $validated['consumption_key'],
+        );
+
+        return response()->json([
+            'movement_id' => $movement->id,
+            'tokens' => abs($movement->amount),
+            'balance' => $this->wallets->balance($wallet->id),
+        ]);
+    }
+
+    private function unknownCustomer(): JsonResponse
+    {
+        return Problem::response(
+            status: 404,
+            type: 'customer-not-found',
+            title: 'No customer carries that reference.',
+            detail: 'The customer_ref is unknown in this tenant.',
+        );
+    }
+}
