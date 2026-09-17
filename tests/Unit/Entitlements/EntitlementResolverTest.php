@@ -1,0 +1,165 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Entitlements\Domain\EntitlementAccess;
+use App\Modules\Entitlements\Domain\EntitlementResolver;
+use App\Modules\Entitlements\Domain\SubscriptionFacts;
+use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Support\Carbon;
+
+/**
+ * Specifikáció 15.2–15.3: mit használhat az ügyfél, és meddig.
+ *
+ * A lépcső fokozatossága itt válik láthatóvá a fogyasztó app számára: a
+ * `past_due` még TELJES hozzáférés (csak egy banner), az `unpaid` már csak
+ * olvasás, a `canceled` visszavonva. A sorrend nem kedvesség — az azonnal
+ * kizárt ügyfél nem jön vissza.
+ */
+function facts(SubscriptionState $state, array $features = [], ?Carbon $until = null): SubscriptionFacts
+{
+    return new SubscriptionFacts(
+        subscriptionId: 'sub-1',
+        planKey: 'pro',
+        state: $state,
+        features: $features,
+        currentPeriodEnd: $until ?? Carbon::parse('2026-10-09T00:00:00Z'),
+    );
+}
+
+it('az aktív előfizetés TELJES hozzáférést ad', function () {
+    $snapshot = (new EntitlementResolver)->resolve('cus-1', [facts(SubscriptionState::Active)]);
+
+    expect($snapshot->access)->toBe(EntitlementAccess::Full)
+        ->and($snapshot->status)->toBe('active')
+        ->and($snapshot->plan)->toBe('pro');
+});
+
+it('a próbaidős is teljes hozzáférést kap', function () {
+    expect((new EntitlementResolver)->resolve('cus-1', [facts(SubscriptionState::Trialing)])->access)
+        ->toBe(EntitlementAccess::Full);
+});
+
+it('a KÉSEDELMES még teljes hozzáférést kap — csak egy banner jár hozzá', function () {
+    // A hetedik napig a spec szerint teljes a hozzáférés. Aki az első
+    // sikertelen terhelésnél kizárja az ügyfelet, az olyan vevőt veszít el, aki
+    // csak elfelejtette frissíteni a kártyáját.
+    expect((new EntitlementResolver)->resolve('cus-1', [facts(SubscriptionState::PastDue)])->access)
+        ->toBe(EntitlementAccess::Full);
+});
+
+it('a FIZETETLEN csak olvasás — az adat elérhető, az írás tiltva', function () {
+    // Nem kizárás: az ügyfél adata az ÖVÉ, és egy fizetési vita nem ok arra,
+    // hogy ne férjen hozzá.
+    expect((new EntitlementResolver)->resolve('cus-1', [facts(SubscriptionState::Unpaid)])->access)
+        ->toBe(EntitlementAccess::ReadOnly);
+});
+
+it('a szüneteltetett is csak olvasás', function () {
+    expect((new EntitlementResolver)->resolve('cus-1', [facts(SubscriptionState::Paused)])->access)
+        ->toBe(EntitlementAccess::ReadOnly);
+});
+
+it('a LEMONDOTT visszavonva', function () {
+    expect((new EntitlementResolver)->resolve('cus-1', [facts(SubscriptionState::Canceled)])->access)
+        ->toBe(EntitlementAccess::Revoked);
+});
+
+it('előfizetés nélkül nincs jogosultság — de van válasz', function () {
+    // Nem 404: a kérdés értelmes, a válasz az, hogy semmit. Egy hibakód a
+    // fogyasztó appot arra kényszerítené, hogy a hiányt hibaként kezelje, és
+    // egy kimaradástól nem tudná megkülönböztetni.
+    $snapshot = (new EntitlementResolver)->resolve('cus-1', []);
+
+    expect($snapshot->access)->toBe(EntitlementAccess::Revoked)
+        ->and($snapshot->plan)->toBeNull()
+        ->and($snapshot->features)->toBe([]);
+});
+
+it('a jogosultságokat a PLAN adja, nem külön tábla', function () {
+    $snapshot = (new EntitlementResolver)->resolve('cus-1', [
+        facts(SubscriptionState::Active, ['projects' => 50, 'storage_gb' => 100, 'ai_credits' => null]),
+    ]);
+
+    // A null korlátlan, nem nulla: nulla kvótával a funkció egyáltalán nem
+    // használható, ami az ellenkező állítás.
+    //
+    // A sorrend rendezett, mert az etag ezen áll — a fogyasztó app különben
+    // minden kérésnél frissítene, és a valódi változás elveszne a zajban.
+    expect($snapshot->features)->toBe(['ai_credits' => null, 'projects' => 50, 'storage_gb' => 100]);
+});
+
+it('a VISSZAVONT jogosultság semmit nem sorol fel', function () {
+    // „Visszavonva, ötven projekt" — az első fogyasztó, aki a funkciókat nézi
+    // a hozzáférés ellenőrzése nélkül, megadja őket. És nem is téved: a kettőt
+    // egyezőnek várni jogos.
+    $snapshot = (new EntitlementResolver)->resolve('cus-1', [
+        facts(SubscriptionState::Canceled, ['projects' => 50]),
+    ]);
+
+    expect($snapshot->features)->toBe([]);
+});
+
+it('több előfizetésnél a TÖBBET adó dönt', function () {
+    // Egy ügyfélnek lehet egy lemondott és egy aktív előfizetése. A kizárás
+    // nem lehet a véletlen sorrend kérdése.
+    $snapshot = (new EntitlementResolver)->resolve('cus-1', [
+        facts(SubscriptionState::Canceled, ['projects' => 1]),
+        facts(SubscriptionState::Active, ['projects' => 50]),
+    ]);
+
+    expect($snapshot->access)->toBe(EntitlementAccess::Full)
+        ->and($snapshot->features)->toBe(['projects' => 50]);
+});
+
+it('azonos hozzáférésnél a KÉSŐBB lejáró dönt', function () {
+    $snapshot = (new EntitlementResolver)->resolve('cus-1', [
+        facts(SubscriptionState::Active, ['projects' => 10], Carbon::parse('2026-07-01T00:00:00Z')),
+        facts(SubscriptionState::Active, ['projects' => 50], Carbon::parse('2026-10-09T00:00:00Z')),
+    ]);
+
+    expect($snapshot->features)->toBe(['projects' => 50])
+        ->and($snapshot->validUntil?->toIso8601String())->toBe('2026-10-09T00:00:00+00:00');
+});
+
+it('az ETag ugyanarra a tartalomra UGYANAZ', function () {
+    // Ezen áll a fogyasztó app gyorsítótára: ha az etag stabil, a változás
+    // valódi jelzés, nem zaj.
+    $resolver = new EntitlementResolver;
+
+    $first = $resolver->resolve('cus-1', [facts(SubscriptionState::Active, ['projects' => 50])]);
+    $second = $resolver->resolve('cus-1', [facts(SubscriptionState::Active, ['projects' => 50])]);
+
+    expect($first->etag)->toBe($second->etag);
+});
+
+it('és MÁS tartalomra más', function () {
+    $resolver = new EntitlementResolver;
+
+    $full = $resolver->resolve('cus-1', [facts(SubscriptionState::Active, ['projects' => 50])]);
+    $fewer = $resolver->resolve('cus-1', [facts(SubscriptionState::Active, ['projects' => 10])]);
+    $readOnly = $resolver->resolve('cus-1', [facts(SubscriptionState::Unpaid, ['projects' => 50])]);
+
+    expect($full->etag)->not->toBe($fewer->etag)
+        ->and($full->etag)->not->toBe($readOnly->etag);
+});
+
+it('az ETag nem függ a jogosultságok SORRENDJÉTŐL', function () {
+    // Két lekérdezés ugyanazt a tartalmat más sorrendben adhatja vissza. Ha az
+    // etag ettől változna, a fogyasztó app minden kérésnél frissítene — és a
+    // valódi változás elveszne a zajban.
+    $resolver = new EntitlementResolver;
+
+    $first = $resolver->resolve('cus-1', [facts(SubscriptionState::Active, ['a' => 1, 'b' => 2])]);
+    $second = $resolver->resolve('cus-1', [facts(SubscriptionState::Active, ['b' => 2, 'a' => 1])]);
+
+    expect($first->etag)->toBe($second->etag);
+});
+
+it('minden előfizetői állapotra van válasz', function () {
+    // Egy új állapot nem csúszhat át hallgatólagosan teljes hozzáférésre.
+    foreach (SubscriptionState::cases() as $state) {
+        expect((new EntitlementResolver)->resolve('cus-1', [facts($state)])->access)
+            ->toBeInstanceOf(EntitlementAccess::class);
+    }
+});

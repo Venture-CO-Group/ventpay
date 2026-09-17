@@ -7,6 +7,7 @@ use App\Modules\Catalog\Http\Controllers\CouponController;
 use App\Modules\Catalog\Http\Controllers\PlanController;
 use App\Modules\Catalog\Http\Controllers\PlanVersionController;
 use App\Modules\Catalog\Http\Controllers\PriceController;
+use App\Modules\Entitlements\Http\Controllers\EntitlementController;
 use App\Modules\Webhooks\Http\Controllers\GatewayWebhookController;
 use Illuminate\Support\Facades\Route;
 
@@ -36,6 +37,14 @@ Route::prefix('v1')
             Route::middleware(['scope:subscriptions.write', 'idempotency'])
                 ->post('{subscription}/change', [SubscriptionPreviewController::class, 'change']);
         });
+
+        // Specifikáció 15.3: what a customer may use. A GET with the
+        // reference in the query string, because the consuming app asks this
+        // on requests that touch a limit and a cacheable GET is the whole
+        // point — a POST would be uncacheable and would not carry an ETag
+        // anybody honours.
+        Route::middleware('scope:entitlements.read')
+            ->get('entitlements', [EntitlementController::class, 'show']);
 
         Route::prefix('catalog')->group(function (): void {
             Route::middleware('scope:catalog.read')->group(function (): void {

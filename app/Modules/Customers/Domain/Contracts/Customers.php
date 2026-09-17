@@ -20,6 +20,15 @@ interface Customers
     public function find(string $customerId): CustomerRef;
 
     /**
+     * By the reference the consuming app knows them as — `ventstudio:tenant_42`.
+     *
+     * @return CustomerRef|null null when nobody in this tenant carries it,
+     *                          which the caller must be able to tell apart
+     *                          from a customer who has nothing
+     */
+    public function findByExternalRef(string $externalRef): ?CustomerRef;
+
+    /**
      * Records where the customer is, which is what decides the tax treatment
      * (spec 11.1) and what appears on the invoice.
      */

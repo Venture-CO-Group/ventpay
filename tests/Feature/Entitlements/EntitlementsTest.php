@@ -1,0 +1,177 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Pricing\PricingModel;
+use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Entitlements\Domain\Contracts\Entitlements;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+/**
+ * Specifikáció 15.3: a jogosultság-válasz, a gyorsítótár és a változás jelzése.
+ *
+ * A packet lényege nem a lekérdezés, hanem az, hogy MIKOR mondjuk azt, hogy
+ * valami megváltozott. Egy zajos `entitlement.changed` webhook pontosan annyit
+ * ér, mint egy néma: a fogyasztó app megtanulja figyelmen kívül hagyni.
+ */
+beforeEach(function () {
+    Queue::fake();
+    Cache::flush();
+    Carbon::setTestNow(Carbon::parse('2026-05-04T10:00:00+02:00'));
+
+    $this->context = app(TenantContext::class);
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id);
+
+    $huf = new Currency('HUF', 0);
+    $catalogue = app(Catalogue::class);
+
+    $plan = $catalogue->createPlan('ventstudio', 'pro', 'Pro');
+    $version = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice($version->id, $huf, 'month', PricingModel::Flat, Money::of(31_000, $huf));
+    $catalogue->setFeature($version->id, 'projects', 50);
+    $catalogue->setFeature($version->id, 'ai_credits', null);
+    $catalogue->publish($version->id);
+
+    $this->versionId = $version->id;
+    $this->customer = app(Customers::class)->create('Teszt Kft.', null, 'ventstudio:tenant_42')->id;
+
+    $this->subscription = app(Subscriptions::class)->create(
+        customerId: $this->customer,
+        planVersionId: $version->id,
+        currency: 'HUF',
+    )->id;
+
+    // Az előfizetés `incomplete` állapotban születik — az első sikeres fizetés
+    // aktiválja. A jogosultság-tesztek tárgya az AKTÍV előfizetés útja.
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::Active, 'teszt: aktiválás');
+
+    $this->entitlements = app(Entitlements::class);
+});
+
+afterEach(fn () => Carbon::setTestNow());
+
+it('a jogosultság a PLAN-ból jön, és a hozzáférés az állapotból', function () {
+    $snapshot = $this->entitlements->forCustomer($this->customer);
+
+    expect($snapshot->plan)->toBe('pro')
+        ->and($snapshot->features)->toBe(['ai_credits' => null, 'projects' => 50])
+        ->and($snapshot->access->value)->toBe('full');
+});
+
+it('KÜLSŐ hivatkozással is lekérdezhető — a fogyasztó app ezt ismeri', function () {
+    $snapshot = $this->entitlements->forExternalRef('ventstudio:tenant_42');
+
+    expect($snapshot)->not->toBeNull()
+        ->and($snapshot->plan)->toBe('pro');
+});
+
+it('ismeretlen hivatkozásra NINCS találgatás', function () {
+    expect($this->entitlements->forExternalRef('ventstudio:nincs_ilyen'))->toBeNull();
+});
+
+it('a VÁLTOZÁS pillanatképet és eseményt ír', function () {
+    $this->entitlements->forCustomer($this->customer);
+
+    // A lépcső fokai: aktívból késedelmesbe, onnan fizetetlenbe. Az
+    // állapotgép nem enged ugrást, és ez itt is helyes — a jogosultság nem
+    // eshet olyan úton, ami az előfizetésnek nem létezik.
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::PastDue, 'teszt');
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::Unpaid, 'teszt');
+    Cache::flush();
+
+    $this->entitlements->forCustomer($this->customer);
+
+    $versions = DB::table('entitlement_snapshots')->orderBy('version')->pluck('access')->all();
+
+    expect($versions)->toBe(['full', 'read_only'])
+        ->and(DB::table('outbox_events')->where('name', 'entitlement.changed')->count())->toBe(2);
+});
+
+it('a VÁLTOZATLAN jogosultság nem ír sem sort, sem eseményt', function () {
+    // Ez a packet legfontosabb szabálya. Egy minden lekérdezésre kiadott
+    // esemény megtanítja a fogyasztó appot arra, hogy ne figyeljen oda — és
+    // akkor a valódi változás is elvész.
+    $this->entitlements->forCustomer($this->customer);
+
+    Cache::flush();
+    $this->entitlements->forCustomer($this->customer);
+    Cache::flush();
+    $this->entitlements->forCustomer($this->customer);
+
+    expect(DB::table('entitlement_snapshots')->count())->toBe(1)
+        ->and(DB::table('outbox_events')->where('name', 'entitlement.changed')->count())->toBe(1);
+});
+
+it('a pillanatképek VERZIÓZVA vannak — visszakereshetően', function () {
+    $this->entitlements->forCustomer($this->customer);
+
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::PastDue, 'teszt');
+    Cache::flush();
+    $this->entitlements->forCustomer($this->customer);
+
+    expect(DB::table('entitlement_snapshots')->orderBy('version')->pluck('version')->all())->toBe([1, 2]);
+});
+
+it('a MÁSODIK lekérdezés a gyorsítótárból jön', function () {
+    $this->entitlements->forCustomer($this->customer);
+
+    // A tábla mögül kihúzzuk a talajt: ha a válasz mégis megjön, akkor
+    // gyorsítótárból jött.
+    DB::table('subscriptions')->where('id', $this->subscription)->delete();
+
+    expect($this->entitlements->forCustomer($this->customer)->plan)->toBe('pro');
+});
+
+it('az előfizetés változása ÉRVÉNYTELENÍTI a gyorsítótárat', function () {
+    $this->entitlements->forCustomer($this->customer);
+
+    Event::dispatch(new OutboxEvent('subscription.changed', [
+        'subscription_id' => $this->subscription,
+        'customer_id' => $this->customer,
+    ], (string) Str::uuid(), $this->tenant->id));
+
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::PastDue, 'teszt');
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::Unpaid, 'teszt');
+
+    Event::dispatch(new OutboxEvent('subscription.changed', [
+        'subscription_id' => $this->subscription,
+        'customer_id' => $this->customer,
+    ], (string) Str::uuid(), $this->tenant->id));
+
+    expect($this->entitlements->forCustomer($this->customer)->access->value)->toBe('read_only');
+});
+
+it('a VISSZAVONT jogosultság nem hordoz funkciókat', function () {
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::Canceled, 'teszt');
+    Cache::flush();
+
+    $snapshot = $this->entitlements->forCustomer($this->customer);
+
+    expect($snapshot->access->value)->toBe('revoked')
+        ->and($snapshot->features)->toBe([]);
+});
+
+it('a pillanatkép-sorokat nem lehet átírni', function () {
+    $this->entitlements->forCustomer($this->customer);
+
+    expect(fn () => DB::table('entitlement_snapshots')->update(['access' => 'full']))
+        ->toThrow(QueryException::class);
+});

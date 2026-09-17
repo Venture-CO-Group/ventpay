@@ -183,6 +183,23 @@ final class DatabaseSubscriptions implements Subscriptions
         return $this->toRef($this->row($subscriptionId));
     }
 
+    public function forCustomer(string $customerId): array
+    {
+        /** @var list<SubscriptionRef> $refs */
+        $refs = $this->table('subscriptions')
+            ->where('customer_id', $customerId)
+            // Ordered so the answer does not depend on the planner: two
+            // subscriptions that grant the same access are told apart by the
+            // caller, and it should see them in the same sequence every time.
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->get()
+            ->map(fn (object $row): SubscriptionRef => $this->toRef($row))
+            ->all();
+
+        return $refs;
+    }
+
     public function lockAndFind(string $subscriptionId): SubscriptionRef
     {
         $this->table('subscriptions')->where('id', $subscriptionId)->lockForUpdate()->first();

@@ -62,6 +62,16 @@ interface Catalogue
      */
     public function version(string $planVersionId): PlanVersionRef;
 
+    /**
+     * The plan itself — its key is what the outside world calls it.
+     *
+     * Entitlements answers with a plan name ("pro"), and the alternative was a
+     * join from another module into `plans`. The key is catalogue's word for
+     * its own thing, so asking for it is the boundary working rather than the
+     * boundary being crossed.
+     */
+    public function plan(string $planId): PlanRef;
+
     public function priceFor(string $planVersionId, string $currency, string $interval, int $intervalCount = 1): PriceRef;
 
     /**

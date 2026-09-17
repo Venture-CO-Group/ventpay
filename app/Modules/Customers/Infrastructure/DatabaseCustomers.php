@@ -63,6 +63,19 @@ final class DatabaseCustomers implements Customers
         return new CustomerRef((string) $row->id, (string) $row->name, $row->external_ref);
     }
 
+    public function findByExternalRef(string $externalRef): ?CustomerRef
+    {
+        $row = $this->table('customers')->where('external_ref', $externalRef)->first();
+
+        // Null rather than an exception: an unknown reference is an ordinary
+        // answer to a lookup, and the caller decides what it means — for the
+        // entitlement endpoint it is a 404, which a consuming app reads as
+        // "check your configuration" rather than "this customer lost access".
+        return $row === null
+            ? null
+            : new CustomerRef((string) $row->id, (string) $row->name, $row->external_ref);
+    }
+
     public function setBillingAddress(
         string $customerId,
         string $country,
