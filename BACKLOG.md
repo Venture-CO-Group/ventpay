@@ -399,3 +399,17 @@ mostantól `->skip()`-el, ha nincs éles fizetés — de hogy egy *éles* szolg�
 melletti nem nulla exitkódból lesz-e riasztás, az a scheduler környezetén múlik.
 A `docker-compose.yml`-ben nincs scheduler szolgáltatás, és sehol nincs
 `onFailure` vagy `ScheduledTaskFailed` figyelő.
+
+### M6.0 — amit a második review-kör hagyott nyitva
+
+- **A ciklusbeli „öv" fedetlen.** A `VentpayReconcileCommand` `catch (UnsupportedCapability)` ága — ami egy bérlőnként ELTÉRŐ képességű adapterre szól — teljes
+  egészében törölhető úgy, hogy 381 teszt zöld marad. Ma csak kommentben létezik, és pont az a kód, ami éles előtt egyszer sem futott le. A második adapter
+  packetjében lesz mit mérni rajta: egy bérlőnként más `capabilities()`-t adó dupla három sor.
+- **A `catch (Throwable) { return null; }` egy globális tényt bérlőnkénti zajjá enged vissza.** Mérve: `driver=stripe` + `PAYMENTS_LIVE=false` mellett a parancs
+  exit 1-gyel és „3 reconciliation run(s) failed; see the log."-gal áll meg, DB-sor nélkül — tehát nem nyel el semmit csendben, de a `LiveDriverDisabled` és a
+  „nincs ilyen adapter" ugyanolyan szolgáltató-globális tény, mint a `payout_reporting` hiánya, és pont azt a kimenetet adja, amit ez a packet megszüntetni jött.
+- **Az `->skip()` a háznak van egy jobb, meglévő mintája.** A `ventpay:load-fx-rates` ugyanezt a problémát oldja meg — lefut, megmondja, miért nem csinált semmit,
+  és nullával tér vissza. Annak marad nyoma a scheduler naplójában, a `->skip()`-nek nincs; és a kézi meg az ütemezett hívás így két külön viselkedés, amit
+  semmi nem tesztel. Az ütemezett bejegyzésekre a készletben **egyetlen teszt sincs**, tehát a predikátumból egy eltűnő `!`-ot semmi nem venne észre.
+- **Scope-olt táblán, kötetlen kontextusban futó `count() === 0` állítás tautológia.** Ez a kör egy ilyenen bukott meg (`reconciliation_runs`). Egy szerződéses
+  őr, ami a `tests/` alatt megkeresi a scope-olt táblanevekre futó `count()`-okat és megköveteli a bekötést, több ilyet is elkapna.

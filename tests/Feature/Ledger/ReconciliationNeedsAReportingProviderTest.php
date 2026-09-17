@@ -72,10 +72,12 @@ it('NEM JELENTŐ szolgáltatón a riport megtagadja magát, nem talál ki eltér
     expect(fn () => app(Reconciliation::class)->run($this->from, $this->until, $this->huf))
         ->toThrow(UnsupportedCapability::class);
 
-    // És nem hagy maga után eltérés-sorokat. A rossz válasz nem egy kivétel
-    // hiánya lenne, hanem egy `unknown_transaction` sor: az azt állítja, hogy a
-    // szolgáltató szerint ez a fizetés nem történt meg.
-    expect(DB::table('reconciliation_items')->count())->toBe(0);
+    // A rossz válasz nem egy kivétel hiánya lenne, hanem egy
+    // `unknown_transaction` sor: az azt állítja, hogy a szolgáltató szerint ez
+    // a fizetés nem történt meg. Azt, hogy ilyen sor NEM keletkezik, a fenti
+    // `toThrow` tartja — ebben a tesztben nincs rendezett mozgás, tehát egy
+    // `items === 0` állítás itt szándéknyilatkozat lenne, nem mérés. A valódi
+    // „hazug hónap" esetét a `ReconciliationTest` méri, jelentő szolgáltatóval.
 });
 
 it('a MAGOT is méri: a hazudó adaptert a CORE fogja meg, nem az adapter maga', function () {
@@ -190,5 +192,18 @@ it('a parancs EGYSZER mondja meg, és megáll — nem bérlőnként hasal el', f
     // És egyetlen bérlő sem kapott hibás futássort. A szolgáltató képessége nem
     // az ő dolga — egy `failed` sor az első bérlőnél, minden éjjel, egy éven át
     // háromszázhatvanöt hamis ujjal-mutogatás.
-    expect(DB::table('reconciliation_runs')->count())->toBe(0);
+    //
+    // BÉRLŐNKÉNT, bekötve. Ennek az állításnak a korábbi alakja kötetlen
+    // kontextusban számolt egy RLS-sel védett táblán, ahol a policy
+    // `nullif(current_setting(...), '')::uuid` — bérlő nélkül NULL, tehát a
+    // lekérdezés MINDEN esetben nullát ad, akármit írt a parancs. Mérve: az
+    // előzetes ellenőrzést törölve a sor létrejön az első bérlőnél, és a teszt
+    // korábbi alakja ezt nem vette észre.
+    //
+    // Általánosan: egy scope-olt táblán, kötetlen kontextusban futó
+    // `count() === 0` állítás tautológia.
+    foreach (Tenant::all() as $tenant) {
+        expect($this->context->runFor($tenant->id, fn (): int => DB::table('reconciliation_runs')->count()))
+            ->toBe(0, "A(z) {$tenant->slug} bérlő hibás futássort kapott");
+    }
 });

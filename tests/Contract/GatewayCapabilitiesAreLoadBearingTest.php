@@ -10,7 +10,6 @@ use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Symfony\Component\Finder\Finder;
 use Tests\Concerns\RefreshesSchema;
-use Throwable;
 
 uses(RefreshesSchema::class);
 
@@ -76,9 +75,16 @@ it('amit az adapter TAGAD, azt a hívása el is utasítja', function (string $dr
     }
 
     // A másik irány, állítás nélkül hagyva korábban: aki ÁLLÍTJA a képességet,
-    // az nem utasíthatja el a hívását. A hálózat tiltott, tehát a hívás úgyis
-    // elszáll — de nem EZZEL a kivétellel, és pont ez a különbség a mérhető.
-    expect($raised)->not->toBeInstanceOf(UnsupportedCapability::class);
+    // az nem utasíthatja el a hívását. A hívás így is elszáll — mérve nem a
+    // hálózaton, hanem a fiók-kapun („nincs ilyen szolgáltatói fiók
+    // feljegyezve"), két réteggel a képesség-logika előtt —, de nem EZZEL a
+    // kivétellel, és pont ez a különbség a mérhető.
+    //
+    // A `toBeNull` külön: egy `not->toBeInstanceOf` null esetén is átmegy,
+    // tehát „nem szállt el semmivel" ugyanúgy zöld lenne, mint „a helyes
+    // dologgal szállt el".
+    expect($raised)->not->toBeNull()
+        ->and($raised)->not->toBeInstanceOf(UnsupportedCapability::class);
 })->with(['null', 'stripe']);
 
 it('minden adapter TELJES képességhalmaza ki van mondva', function (string $driver, array $expected) {

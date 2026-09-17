@@ -182,18 +182,6 @@ final class VentpayReconcileCommand extends Command
     }
 
     /**
-     * The currencies this tenant has settled anything in.
-     *
-     * Through Payments' own read model, not a query against its table: the
-     * answer is a fact about its rows, and a console command reading them
-     * directly is the module boundary crossed where no import check would see
-     * it. Every registered currency instead would mean a full paged walk of
-     * the provider's ledger per tenant per currency, every night, for balances
-     * that do not exist.
-     *
-     * @return list<Currency>
-     */
-    /**
      * The reason this run cannot happen at all, or null.
      *
      * Resolved outside any tenant: `capabilities()` is a statement about the
@@ -223,6 +211,15 @@ final class VentpayReconcileCommand extends Command
     }
 
     /**
+     * The currencies this tenant has settled anything in.
+     *
+     * Through Payments' own read model, not a query against its table: the
+     * answer is a fact about its rows, and a console command reading them
+     * directly is the module boundary crossed where no import check would see
+     * it. Every registered currency instead would mean a full paged walk of
+     * the provider's ledger per tenant per currency, every night, for balances
+     * that do not exist.
+     *
      * @return list<Currency>
      */
     private function currenciesFor(TenantContext $context, string $tenantId): array
