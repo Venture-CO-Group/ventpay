@@ -33,6 +33,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
+    $this->owner->table('usage_reference_digests')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('usage_records')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('meters')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('billing_documents')->where('tenant_id', $this->tenant->id)->delete();
@@ -244,8 +245,10 @@ it('a KISZÁMLÁZOTT fogyasztás REFERENCIÁJÁT üríti, a sort meghagyja', fun
     ];
 
     foreach ($rows as $row) {
+        $recordId = (string) Str::uuid();
+
         $this->owner->table('usage_records')->insert([
-            'id' => (string) Str::uuid(),
+            'id' => $recordId,
             'tenant_id' => $this->tenant->id,
             'subscription_id' => $subscriptionId,
             'meter_key' => 'api_calls',
@@ -253,16 +256,23 @@ it('a KISZÁMLÁZOTT fogyasztás REFERENCIÁJÁT üríti, a sort meghagyja', fun
             'occurred_at' => $old,
             'recorded_at' => $old,
             'reference' => $row['ref'],
-            // Az egyediséget a digest hordozza, nem a kitakarható referencia —
-            // különben a kitakarás felszabadítaná a batch-et, és ugyanaz a
-            // fogyasztás másodszor is kiszámlázódna. A VALÓDI konstrukcióval,
-            // nem egy hasonló alakú értékkel: egy kézzel gyártott digest olyan
-            // sort ad, amit az alkalmazás sosem talál meg újra.
-            'reference_digest' => $digests->of($this->tenant->id, 'api_calls', $row['ref']),
-            'digest_key_id' => $digests->currentKeyId(),
             'billed_on_document_id' => $row['billed'] ? $documentId : null,
             'voided_at' => $row['voided'] ? $old : null,
             'void_reason' => $row['voided'] ? 'téves' : null,
+        ]);
+
+        // Az egyediséget a digest hordozza, nem a kitakarható referencia —
+        // különben a kitakarás felszabadítaná a batch-et, és ugyanaz a
+        // fogyasztás másodszor is kiszámlázódna. A VALÓDI konstrukcióval, nem
+        // egy hasonló alakú értékkel: egy kézzel gyártott digest olyan sort ad,
+        // amit az alkalmazás sosem talál meg újra.
+        $this->owner->table('usage_reference_digests')->insert([
+            'tenant_id' => $this->tenant->id,
+            'meter_key' => 'api_calls',
+            'digest_key_id' => $digests->currentKeyId(),
+            'reference_digest' => $digests->of($this->tenant->id, 'api_calls', $row['ref']),
+            'usage_record_id' => $recordId,
+            'created_at' => $old,
         ]);
     }
 

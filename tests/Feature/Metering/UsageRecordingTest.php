@@ -81,6 +81,34 @@ function report_usage(int $quantity, string $reference, ?string $meter = null, ?
 }
 
 /**
+ * Egy jelentés identitásának helyesírásai, kulcsazonosító szerint.
+ *
+ * @return list<string>
+ */
+function identity_keys(string $recordId): array
+{
+    return DB::table('usage_reference_digests')
+        ->where('usage_record_id', $recordId)
+        ->orderBy('digest_key_id')
+        ->pluck('digest_key_id')
+        ->all();
+}
+
+function rotate_to_v2(): void
+{
+    config()->set('ventpay.metering.reference_key_id', 'v2');
+    config()->set('ventpay.metering.reference_keys', [
+        'v1' => 'ventpay-testing-usage-digest-key-000',
+        'v2' => 'ventpay-testing-usage-digest-key-002',
+    ]);
+}
+
+function unbilled_quantity(): int
+{
+    return test()->usage->unbilledFor(test()->subscriptionId)['api_calls']['quantity'];
+}
+
+/**
  * Egy bukó utasítás Postgresben az EGÉSZ tranzakciót abortálja (SQLSTATE
  * 25P02) — a tesztét is, amit a `RefreshDatabase` nyitott. A kényszer-bukást
  * tehát BEÁGYAZOTT tranzakcióban kell kiváltani, ami savepoint: onnan csak a
@@ -398,17 +426,13 @@ it('a KETTŐSPONTOS mérőkulcs nem ejti egybe két batch identitását', functi
 it('a kulcsFORGATÁS nem szabadítja fel a korábbi referenciákat', function () {
     // A titkot helyben forgatva minden eddigi digest kiszámíthatatlanná válna,
     // tehát minden korábban jelentett batch újra kiszámlázhatóvá — mérve, két
-    // sor, kétszáz egység. Ezért a sor megmondja, MELYIK kulcs írta, a keresés
-    // pedig minden konfigurált kulcsot megkérdez. A forgatás így additív.
+    // sor, kétszáz egység. Ezért az identitás MINDEN konfigurált kulcs alatt
+    // leíródik, és a keresés mindegyiket megkérdezi.
     $before = report_usage(100, 'batch-1');
 
-    expect(DB::table('usage_records')->where('id', $before->id)->value('digest_key_id'))->toBe('v1');
+    expect(identity_keys($before->id))->toBe(['v1']);
 
-    config()->set('ventpay.metering.reference_key_id', 'v2');
-    config()->set('ventpay.metering.reference_keys', [
-        'v1' => 'ventpay-testing-usage-digest-key-000',
-        'v2' => 'ventpay-testing-usage-digest-key-002',
-    ]);
+    rotate_to_v2();
 
     // Ugyanaz a batch az új kulcs alatt: felismerve, nem új sor.
     $after = report_usage(100, 'batch-1');
@@ -416,21 +440,60 @@ it('a kulcsFORGATÁS nem szabadítja fel a korábbi referenciákat', function ()
     expect($after->id)->toBe($before->id)
         ->and(DB::table('usage_records')->count())->toBe(1);
 
-    // Egy ÚJ batch viszont már az új kulcsot kapja.
+    // Egy ÚJ batch mindkét helyesírást megkapja, mert a régi kulcsot ismerő
+    // folyamat is csak így tud beleütközni.
     $fresh = report_usage(50, 'batch-2');
 
-    expect(DB::table('usage_records')->where('id', $fresh->id)->value('digest_key_id'))->toBe('v2');
+    expect(identity_keys($fresh->id))->toBe(['v1', 'v2']);
 });
 
-it('a digest-MIGRÁCIÓ visszautasítja a nem üres táblát', function () {
-    // A korábbi alak `encode(sha256(id), 'hex')`-szel töltötte fel a digestet:
-    // helyes ALAKÚ, helytelen KONSTRUKCIÓJÚ érték, soronként egyedi, és
-    // olyan, amit az alkalmazás soha többé nem számol ki. Mérve: egy ilyen sor
-    // batch-e másodszor is kiszámlázható.
+it('a GÖRDÜLŐ DEPLOY közben ugyanaz a batch nem kap két sort', function () {
+    // A negyedik kör javítása hozta be, és nem kell hozzá versenyhelyzet. A
+    // deploy alatt az ÚJ pod `{v1, v2}`-t ismer és `v2`-vel ír, a RÉGI podon a
+    // V2 env még nincs kitöltve, tehát `{v1}`-et ismer. A jelentő újrapróbál,
+    // és a régi podra esik. Mérve a javítás előtt: két sor, kétszáz
+    // kiszámlázandó egység egyetlen jelentésre.
     //
-    // Egy feltöltés, ami nem tud helyes lenni, ne próbálkozzon: álljon meg, és
-    // mondja meg, mi az ember dolga. A kulcs nem a migrációé — nem is lehet
-    // az, mert a digest kulcsolt, és SQL-ben nem kiszámítható.
+    // Két különböző kulcs ugyanannak a referenciának KÉT digestet ad, tehát
+    // egy soronkénti digest-oszlop egyedi indexe sosem látja, hogy ugyanaz.
+    // Ezért van külön identitás-tábla, kulcsonként egy sorral: a régi kulcsot
+    // ismerő pod beszúrása a `v1`-es sorba ütközik, és megint az adatbázis
+    // dönt, nem az alkalmazás.
+    rotate_to_v2();
+
+    $new = report_usage(100, 'batch-1');
+
+    // És most a régi pod, ami a V2 titkot még nem kapta meg.
+    config()->set('ventpay.metering.reference_key_id', 'v1');
+    config()->set('ventpay.metering.reference_keys', ['v1' => 'ventpay-testing-usage-digest-key-000']);
+
+    $old = report_usage(100, 'batch-1');
+
+    expect($old->id)->toBe($new->id)
+        ->and(DB::table('usage_records')->count())->toBe(1)
+        ->and(unbilled_quantity())->toBe(100);
+});
+
+it('a RÉGI pod által írt batch-et az ÚJ pod is felismeri', function () {
+    // A másik sorrend: a jelentés a deploy ELŐTT fut be, az újrapróbálás után.
+    $old = report_usage(100, 'batch-1');
+
+    rotate_to_v2();
+
+    $new = report_usage(100, 'batch-1');
+
+    expect($new->id)->toBe($old->id)
+        ->and(DB::table('usage_records')->count())->toBe(1)
+        ->and(unbilled_quantity())->toBe(100);
+});
+
+it('a digest-MIGRÁCIÓ nem hisz egy SZŰRT nullának', function () {
+    // A `usage_records`-on `force row level security` van, ami a tábla
+    // tulajdonosára is áll, a migráció pedig nem köt bérlőt — egy sima
+    // `count(*)` tehát NULLÁT mond akármilyen tele táblára, és az őr pont azt
+    // az esetet engedné át, amiért létezik. Ezért a számolás idejére a FORCE-t
+    // le kell venni, amit csak a tulajdonos tud; aki nem az, az itt hangosan
+    // megáll, nem pedig kap egy hamis felmentést.
     report_usage(10, 'egy-sor-eleg');
 
     $migration = require database_path(
@@ -438,5 +501,59 @@ it('a digest-MIGRÁCIÓ visszautasítja a nem üres táblát', function () {
     );
 
     expect(fn () => $migration->up())
-        ->toThrow(RuntimeException::class, 'cannot be computed by a migration');
+        ->toThrow(RuntimeException::class, 'row level security hides part of the table');
+});
+
+it('a NAGYBETŰS bérlő-azonosító nem ad második identitást', function () {
+    // A bérlő az üzenet része lett, a `tenant_id` viszont `uuid` oszlop, amit a
+    // Postgres kanonizál — a digest üzenete ellenben a NYERS szövegformát
+    // vitte. A `Str::isUuid` kis- és nagybetűset egyaránt elfogad, a
+    // szolgáltatói token `tenantId` claim-je pedig érintetlenül jut el idáig.
+    // Mérve a javítás előtt: ugyanaz a bérlő, mérő, referencia és mennyiség két
+    // sort adott, kétszáz kiszámlázandó egységgel.
+    //
+    // Egy helyen kanonizálunk, a `TenantContext::bind()`-ban, hogy egyetlen
+    // alattunk lévő rétegnek se kelljen tudnia erről.
+    $first = report_usage(100, 'batch-1');
+
+    $this->context->forget();
+    $this->context->bind(strtoupper($this->tenant->id));
+
+    $second = report_usage(100, 'batch-1');
+
+    expect($second->id)->toBe($first->id)
+        ->and(DB::table('usage_records')->count())->toBe(1)
+        ->and(unbilled_quantity())->toBe(100);
+});
+
+it('a keresés WHERE-oszlopai lefedik az egyedi indexet', function () {
+    // SZERKEZETI állítás, mert viselkedésből nem megfogható: amíg a mérő benne
+    // van a digest üzenetében, két mérő digestje sosem esik egybe, tehát a
+    // `meter_key` szűrő kivétele semmilyen teszten nem látszik — mérve, a
+    // szűrőt kivéve mind a 152 teszt zöld maradt. Ugyanez a `digest_key_id`-re.
+    //
+    // A szabály viszont valódi: egy az egyedi indexénél SZŰKEBB keresés más
+    // sorát olvashatja vissza, és a packet pontosan ezen bukott el egyszer már.
+    // Ugyanaz a fajta állítás, mint amit a `UsageSchemaGuaranteesTest` használ
+    // a kényszerekre.
+    $captured = [];
+
+    DB::listen(function ($query) use (&$captured): void {
+        if (str_contains($query->sql, 'usage_reference_digests')
+            && str_starts_with(strtolower(trim($query->sql)), 'select')) {
+            $captured[] = $query->sql;
+        }
+    });
+
+    report_usage(10, 'szerkezeti');
+
+    expect($captured)->not->toBeEmpty('A jelentés nem kérdezte le az identitás-táblát');
+
+    $lookup = $captured[0];
+
+    // Az egyedi index oszlopai, a bérlőt kivéve — azt az RLS viszi, és az
+    // üzenetben is benne van.
+    foreach (['meter_key', 'reference_digest', 'digest_key_id'] as $column) {
+        expect($lookup)->toContain($column);
+    }
 });

@@ -148,10 +148,15 @@ it('a KIÜRÍTETT kulcsrés kiesik, és ez a forgatás visszafordíthatatlan fel
     expect(array_keys((new ReferenceDigest)->underEveryKey('t', 'api_calls', 'batch-1')))->toBe(['v2']);
 });
 
-it('TITOK nélkül nem ad digestet', function () {
+it('ÜRES titkú kulccsal nem ad digestet', function () {
     // Üres titok mellett a HMAC az üzenet determinisztikus függvénye, amit
     // bárki ki tud számolni — és itt ez azt jelenti, hogy egy kitakart táblából
     // bárki visszafejtheti, milyen batch-neveket jelentett egy bérlő.
+    //
+    // Amit ez MÉR, az a kulcstár szűrése: az üres rés kiesik, tehát az
+    // aktuális kulcsnak nincs titka, és a `currentKeyId()` áll meg. Az `under()`
+    // saját üres-titok ága emiatt elérhetetlen — ott védelem marad egy jövőbeli
+    // hívó ellen, de nem ez a teszt tartja.
     config()->set('ventpay.metering.reference_key_id', 'v1');
     config()->set('ventpay.metering.reference_keys', ['v1' => '']);
 
@@ -177,12 +182,18 @@ it('ISMERETLEN aktuális kulccsal nem ad digestet', function () {
 });
 
 it('a kulcsazonosító CÍMKE, nem szabad szöveg', function () {
-    // Oszlopba és hibaüzenetbe kerül, és tizenhat karakter fér neki.
-    config()->set('ventpay.metering.reference_keys', ['v1' => 'ventpay-testing-usage-digest-key-000']);
-
+    // Oszlopba és hibaüzenetbe kerül, és tizenhat karakter fér neki: egy
+    // harminchárom karakteres, de KONFIGURÁLT azonosító minden `record()`-ot
+    // elbuktatna egy „value too long" hibával.
+    //
+    // A rossz címke bekerül a kulcstárba is, különben az elutasítás oka nem a
+    // minta lenne, hanem a hiányzó rés — és mérve pontosan ez volt a helyzet:
+    // a mintát `/^.*$/`-ra cserélve mind a 152 teszt zöld maradt.
     foreach (['V1', 'kulcs azonosito', 'ez-egy-tul-hosszu-kulcsazonosito', '-v1', ''] as $keyId) {
         config()->set('ventpay.metering.reference_key_id', $keyId);
+        config()->set('ventpay.metering.reference_keys', [$keyId => 'ventpay-testing-usage-digest-key-000']);
 
-        expect(fn () => (new ReferenceDigest)->currentKeyId())->toThrow(RuntimeException::class);
+        expect(fn () => (new ReferenceDigest)->currentKeyId())
+            ->toThrow(RuntimeException::class, 'not a label');
     }
 });

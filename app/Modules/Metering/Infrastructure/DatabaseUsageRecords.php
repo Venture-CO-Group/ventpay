@@ -14,6 +14,7 @@ use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
@@ -154,10 +155,12 @@ final readonly class DatabaseUsageRecords implements UsageRecords
         }
 
         $tenantId = $this->tenants->id();
-        $keyId = $this->digests->currentKeyId();
-        $digest = $this->digests->of($tenantId, $meterKey, $reference);
+        // Every configured key's spelling of this identity. Not just the
+        // current one: a report made before a rotation has to be recognised
+        // afterwards, and a redacted reference can never be re-digested.
+        $digests = $this->digests->underEveryKey($tenantId, $meterKey, $reference);
 
-        $existing = $this->existingReport($tenantId, $meterKey, $reference);
+        $existing = $this->existingReport($meterKey, $digests);
 
         if ($existing !== null) {
             return $this->sameReportOrRefuse($existing, $subscriptionId, $quantity, $reference);
@@ -167,30 +170,45 @@ final readonly class DatabaseUsageRecords implements UsageRecords
         $now = Date::now();
 
         try {
-            $this->database->connection()->transaction(fn () => $this->records()->insert([
-                'id' => $id,
-                'tenant_id' => $tenantId,
-                'subscription_id' => $subscriptionId,
-                'meter_key' => $meterKey,
-                'quantity' => $quantity,
-                // When it happened, and when we heard. Two columns because a
-                // report can arrive after its period was invoiced, and "which
-                // period is this" and "could we have known" are different
-                // questions.
-                'occurred_at' => $occurredAt,
-                'recorded_at' => $now,
-                'reference' => $reference,
+            $this->database->connection()->transaction(function () use ($id, $tenantId, $subscriptionId, $meterKey, $quantity, $occurredAt, $now, $reference, $digests): void {
+                $this->records()->insert([
+                    'id' => $id,
+                    'tenant_id' => $tenantId,
+                    'subscription_id' => $subscriptionId,
+                    'meter_key' => $meterKey,
+                    'quantity' => $quantity,
+                    // When it happened, and when we heard. Two columns because a
+                    // report can arrive after its period was invoiced, and "which
+                    // period is this" and "could we have known" are different
+                    // questions.
+                    'occurred_at' => $occurredAt,
+                    'recorded_at' => $now,
+                    'reference' => $reference,
+                ]);
+
                 // The identity, which never changes — so the plaintext above
-                // can be redacted without freeing the batch to be billed again.
-                'reference_digest' => $digest,
-                // And which key made it, so rotating the secret does not free
-                // every past reference at once.
-                'digest_key_id' => $keyId,
-            ]));
+                // can be redacted without freeing the batch to be billed
+                // again. One row per configured key, because two keys spell
+                // the same identity two ways and both spellings have to land
+                // in the same unique index: otherwise a process that knows
+                // only the older key writes the batch a second time.
+                $this->digestRows()->insert(array_map(
+                    fn (string $keyId, string $digest): array => [
+                        'tenant_id' => $tenantId,
+                        'meter_key' => $meterKey,
+                        'digest_key_id' => $keyId,
+                        'reference_digest' => $digest,
+                        'usage_record_id' => $id,
+                        'created_at' => $now,
+                    ],
+                    array_keys($digests),
+                    array_values($digests),
+                ));
+            });
         } catch (UniqueConstraintViolationException) {
             // Two reports of the same batch at once. The index decided; this
             // one reads back what the winner wrote rather than billing twice.
-            $winner = $this->existingReport($tenantId, $meterKey, $reference);
+            $winner = $this->existingReport($meterKey, $digests);
 
             if ($winner === null) {
                 // The reference itself is NOT in the message. It is a name the
@@ -404,31 +422,48 @@ final readonly class DatabaseUsageRecords implements UsageRecords
     /**
      * The row this batch was already reported as, under ANY configured key.
      *
-     * Both halves were wrong once and both cost money. The lookup asked for
-     * the digest alone while the unique index is on `(tenant, meter, digest)`,
-     * so with the ambiguous message of the time it read back a DIFFERENT
-     * meter's row and answered 201 with the wrong meter's name — measured, a
-     * hundred units never billed. And asking only the current key would make a
-     * rotation free every past reference, since a redacted reference can never
-     * be re-digested.
+     * Every half of this was wrong once and each cost money. The lookup asked
+     * for the digest alone while the unique index was on `(tenant, meter,
+     * digest)`, so with the ambiguous message of the time it read back a
+     * DIFFERENT meter's row and answered 201 with the wrong meter's name —
+     * measured, a hundred units never billed. Asking only the current key made
+     * a rotation free every past reference. And keeping one digest per record
+     * meant two keys spelled one identity two ways, so a process holding only
+     * the older key wrote the batch a second time during a rolling deploy —
+     * measured again, two rows for one report.
+     *
+     * @param  array<string, string>  $digests  key id => digest
      */
-    private function existingReport(string $tenantId, string $meterKey, string $reference): ?object
+    private function existingReport(string $meterKey, array $digests): ?object
     {
-        $digests = $this->digests->underEveryKey($tenantId, $meterKey, $reference);
-
         return $this->records()
-            // Narrower than the index is never safe; this matches it exactly.
-            // The tenant comes from row level security, which is why it is not
-            // repeated here — and it is in the digest's message besides.
-            ->where('meter_key', $meterKey)
+            ->join('usage_reference_digests as identity', function (JoinClause $join): void {
+                $join->on('identity.usage_record_id', '=', 'usage_records.id')
+                    ->on('identity.tenant_id', '=', 'usage_records.tenant_id');
+            })
+            // Narrower than the unique index is never safe; these are exactly
+            // its columns, the tenant excepted, which row level security
+            // carries and which is inside the digest's message besides.
+            ->where('identity.meter_key', $meterKey)
             ->where(function (Builder $query) use ($digests): void {
                 foreach ($digests as $keyId => $digest) {
                     $query->orWhere(fn (Builder $pair): Builder => $pair
-                        ->where('digest_key_id', $keyId)
-                        ->where('reference_digest', $digest));
+                        ->where('identity.digest_key_id', $keyId)
+                        ->where('identity.reference_digest', $digest));
                 }
             })
+            // One report can hold several spellings of its identity, so the
+            // join can match more than once; the oldest record is the one that
+            // won, and an unordered `first()` would answer differently on
+            // different days.
+            ->orderBy('usage_records.sequence')
+            ->select('usage_records.*')
             ->first();
+    }
+
+    private function digestRows(): Builder
+    {
+        return $this->database->connection()->table('usage_reference_digests');
     }
 
     private function meters(): Builder

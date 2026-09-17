@@ -30,6 +30,7 @@ return [
             'workspace_members',
             'meters',
             'usage_records',
+            'usage_reference_digests',
             'webhook_endpoints',
             'webhook_deliveries',
             'service_clients',

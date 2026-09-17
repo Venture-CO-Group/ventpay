@@ -44,6 +44,17 @@ final class PostgresTenantContext implements TenantContext
         // UUID would reach the policy's ::uuid cast and surface as a 500 with
         // the statement in it.
         if (Str::isUuid($tenantId)) {
+            // CANONICAL, because a UUID has more than one spelling and
+            // `Str::isUuid` accepts both. Postgres canonicalises for us
+            // everywhere the value meets a `uuid` column, so two spellings are
+            // one tenant to the policies — but not to anything that treats the
+            // id as TEXT. The usage reference digest does exactly that, and an
+            // uppercase id therefore produced a second identity for the same
+            // batch: measured, two rows, two hundred units billed for one
+            // report. One spelling from here down, so no reader downstream has
+            // to know this.
+            $tenantId = strtolower($tenantId);
+
             $this->tenantId = $tenantId;
             $this->apply($tenantId);
 

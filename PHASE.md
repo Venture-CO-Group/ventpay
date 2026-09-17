@@ -344,6 +344,66 @@ az ellenőrzött osztály.
 visszavétele 4 tesztet, a csak-aktuális-kulcs 2-t, a nyers referenciára
 visszaállított keresés 1-et, a migráció feltöltése 1-et buktatott.
 
+### Az ötödik kör — a rétegzés, ami egy réteggel feljebb lyukas volt
+
+Két blokkoló, **megint ebből a körből.** Ötödször. A minta ennyi ismétlés után
+nem véletlen, hanem szabály: *a javítás ugyanolyan review-t érdemel, mint az
+eredeti kód* — és mindkét mostani blokkoló az előző kör két javításából jött, a
+bérlő üzenetbe emeléséből és a kulcsazonosítóból.
+
+- **A forgatás alatt ugyanaz a batch két sort kapott.** Két kulcs ugyanannak a
+  referenciának KÉT digestet ad, tehát egy soronkénti digest-oszlop egyedi
+  indexe sosem látja, hogy ugyanaz a jelentés. És nem kellett hozzá
+  versenyhelyzet: egy gördülő deploy alatt az új pod `{v1, v2}`-t ismer, a régin
+  a V2 env még nincs kitöltve, a jelentő újrapróbál és a régire esik. Mérve:
+  két sor, kétszáz kiszámlázandó egység egyetlen jelentésre. A védelem így
+  visszacsúszott arra az olvasás-majd-írásra, amiről a `DatabaseUsageRecords`
+  SAJÁT osztálykommentje mondja ki, hogy nem elég. Most külön
+  **identitás-tábla** van, kulcsonként egy sorral: minden helyesírás ugyanabba
+  az egyedi indexbe esik, tehát a régi kulcsot ismerő pod beszúrása a másik pod
+  sorába ütközik, és megint az adatbázis dönt
+- **A nagybetűs bérlő-UUID második identitást adott.** A bérlő az üzenet része
+  lett — ez volt a negyedik kör SHOULD-ja —, a `tenant_id` viszont `uuid`
+  oszlop, amit a Postgres kanonizál, a digest üzenete meg a nyers szövegformát
+  vitte. A `Str::isUuid` kis- és nagybetűset is elfogad, a token `tenantId`
+  claim-je érintetlenül jut el idáig. Mérve: két sor, kétszáz egység. Ugyanaz a
+  hibafajta, mint a B10, egy réteggel feljebb — az identitás egy harmadik fél
+  által megadott szöveg ALAKJÁTÓL függött. A kanonizálás most egy helyen van, a
+  `TenantContext::bind()`-ban
+
+És a kör legfontosabb szerkezeti tanulsága, ami nem blokkoló volt:
+
+- **Az emberre szabott őr nem őrzött.** A migráció „utasítsd vissza a nem üres
+  táblát" ellenőrzése `count(*)`-ot futtat — a `usage_records`-on viszont
+  `force row level security` van, ami a tábla TULAJDONOSÁRA is áll, és a
+  migráció nem köt bérlőt. A számolás tehát nullát mond akármilyen tele táblára,
+  vagyis az őr pont azt az esetet engedte volna át, amiért létezik. A kézenfekvő
+  `set row_security to off` rosszabb lett volna: azzal a Postgres MEGTAGADJA a
+  lekérdezést minden olyan szerepnek, amire a policy-k állnak, tehát egy nem
+  superuser tulajdonosú telepítésen a migráció sosem futna le. A FORCE-ot a
+  számolás idejére levenni az, amit a tulajdonos mindig meg tud tenni
+
+Amit a review helyesnek mért: a netstring-keretezés injektív (kimerítő keresés
+1728 kombináción, 0 ütközés), és a nyolc KAT vektor **független
+implementációval** (Python `hmac`) újraszámolva mind egyezik.
+
+Amit magamtól javítottam a leletek nyomán: a `verify-deployment` most MINDEN
+konfigurált kulcsrést ellenőriz (egyetlen csonka titok bárhol megöli az egész
+végpontot, a parancs korábbi alakja mégis „ok"-ot írt fölé), és megszámolja azt
+is, hány identitás áll már nem konfigurált kulcson — a kulcs nyugdíjazása az
+egyetlen romboló lépés a forgatásban, és eddig semmi nem mondta meg a méretét.
+Új emberi kapu: **#59**, a forgatás sorrendjéről.
+
+A „nem tud elbukni" leletekre két válasz született. A kulcsazonosító-minta
+tesztje azért nem harapott, mert a rossz címke egyúttal hiányzott a kulcstárból
+is — most bele is kerül, tehát az elutasítás egyetlen oka a minta. A keresés
+szűrőit pedig **szerkezeti** állítás őrzi (a lekérdezés WHERE-oszlopai lefedik az
+egyedi indexet), mert viselkedésből nem megfoghatók — ugyanaz a tesztfajta, ami
+a `UsageSchemaGuaranteesTest`-ben már bevált.
+
+Nyolc beültetett defekt mérte, hogy a tesztek harapnak; a két blokkolóé közülük
+2 és 1 tesztet buktatott.
+
 - **nem definiál mérőt a katalógusból.** Egy ár a KULCSRA hivatkozik; a mérő
   egysége és aggregációja olyan tudás, amit a katalógus nem hordoz. Egy
   elgépelt kulcs egy áron ma addig csendes, amíg valaki fogyasztást nem jelent

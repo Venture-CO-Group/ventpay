@@ -68,19 +68,46 @@ function usage_constraints(string $table): array
     return $constraints;
 }
 
-it('a REFERENCIA mérőnként egyedi — az index, nem az ellenőrzés', function () {
+it('az IDENTITÁS külön táblában egyedi — az index, nem az ellenőrzés', function () {
     // A jelentő egy külső szolgáltatás, és minden ilyen újrapróbál: két
     // egyidejű jelentés mindegyike „még nincs sor"-t lát. Ezt versenyhelyzet
     // nélkül csak az adatbázis tudja eldönteni — az előzetes ellenőrzés a
     // szekvenciális esetet fogja, a párhuzamosat nem.
-    expect(usage_indexes())->toContain('usage_records_one_per_reference')
-        ->and(usage_indexes())->toContain('usage_records_unbilled_partial');
-
+    //
     // És a DIGESTEN, nem a nyers referencián: az utóbbi kitakarható, tehát az
-    // egyediséget hordozva a kitakarás felszabadítaná a batch-et, és ugyanaz a
-    // fogyasztás MÁSODSZOR is kiszámlázódna.
-    expect(usage_constraints('usage_records')['usage_records_one_per_reference'] ?? '')
+    // egyediséget hordozva a kitakarás felszabadítaná a batch-et. Külön
+    // TÁBLÁBAN pedig azért, mert egy kulcsolt digestnek forgathatónak kell
+    // lennie, és két kulcs ugyanannak a referenciának két digestet ad — egy
+    // soronkénti oszlop egyedi indexe sosem látná, hogy ugyanaz a jelentés.
+    expect(usage_indexes())->toContain('usage_records_unbilled_partial');
+
+    expect(usage_constraints('usage_reference_digests')['usage_reference_digests_one_per_reference'] ?? '')
         ->toBe('UNIQUE (tenant_id, meter_key, reference_digest)');
+
+    // A nyers referencián NINCS többé egyediség: ha maradt volna, egy második,
+    // szűkebb válasz létezne arra, hogy „ugyanaz a jelentés-e" — és a packet
+    // pontosan ezen bukott el kétszer.
+    expect(array_keys(usage_constraints('usage_records')))
+        ->not->toContain('usage_records_one_per_reference');
+
+    // Az identitás a jelentéshez van kötve, és vele együtt is megy.
+    expect(usage_constraints('usage_reference_digests')['usage_reference_digests_tenant_id_usage_record_id_foreign'] ?? '')
+        ->toBe('FOREIGN KEY (tenant_id, usage_record_id) REFERENCES usage_records(tenant_id, id) ON DELETE CASCADE');
+});
+
+it('az IDENTITÁS-sort nem lehet átírni és nem lehet törölni', function () {
+    // Egy identitás, amit a kérés-útvonal át tud írni, nem identitás; amit ki
+    // tud törölni, az felszabadítja a batch-et — ugyanaz a duplakiszámlázás,
+    // egy lépéssel odébb.
+    foreach (['update', 'delete', 'truncate'] as $privilege) {
+        /** @var object{granted: bool} $result */
+        $result = DB::selectOne(
+            'select has_table_privilege(current_user, ?, ?) as granted',
+            ['usage_reference_digests', $privilege]
+        );
+
+        expect($result->granted)->toBeFalse("Az identitás-táblán {$privilege} jog van");
+    }
 });
 
 it('a MENNYISÉG pozitív és korlátos, az adatbázis szerint is', function () {
@@ -130,7 +157,7 @@ it('az APPEND-ONLY trigger él, és a záradékait is állítjuk, nem csak az ü
     // pontosan az a változás, ami senkinek nem tűnik fel.
     foreach ([
         'id', 'subscription_id', 'meter_key', 'quantity',
-        'occurred_at', 'recorded_at', 'sequence', 'reference_digest', 'digest_key_id',
+        'occurred_at', 'recorded_at', 'sequence',
     ] as $column) {
         expect($function->src)->toContain('new.'.$column.' is distinct from old.'.$column);
     }
@@ -195,5 +222,6 @@ it('a fogyasztási táblák bérlőre zártak', function () {
     // tényleg rajta van, mert ők hordozzák a pénz mögötti bizonyítékot.
     expect(Config::get('ventpay.tenancy.scoped_tables'))
         ->toContain('usage_records')
+        ->toContain('usage_reference_digests')
         ->toContain('meters');
 });

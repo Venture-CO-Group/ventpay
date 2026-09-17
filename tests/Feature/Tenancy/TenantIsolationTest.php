@@ -193,3 +193,25 @@ it('a jobok között elengedi a tenantot', function () {
 
     expect($this->context->has())->toBeFalse();
 });
+
+it('a bérlő-azonosítót KANONIZÁLJA, mert egy UUID-nak több helyesírása van', function () {
+    // A `Str::isUuid` kis- és nagybetűset egyaránt elfogad, és a Postgres az
+    // `uuid` OSZLOPOKNÁL kanonizál — tehát a policy-knek a két helyesírás
+    // ugyanaz a bérlő. Semminek, ami az azonosítót SZÖVEGKÉNT kezeli, nem az:
+    // a fogyasztás-referencia digestje pontosan ezt teszi, és egy nagybetűs
+    // azonosító ott második identitást adott ugyanannak a batch-nek — mérve,
+    // két sor, kétszáz egység egyetlen jelentésre.
+    //
+    // Egy helyen, itt, hogy egyetlen alattunk lévő rétegnek se kelljen tudnia
+    // róla. A `ReferenceDigest` szándékosan NEM kanonizál: ő azt írja alá, amit
+    // kap, és a KAT vektorai emiatt maradnak igazak.
+    $tenant = Tenant::create(['slug' => 'nagybetus', 'name' => 'Nagybetűs', 'timezone' => 'UTC']);
+
+    $this->context->bind(strtoupper($tenant->id));
+
+    expect($this->context->id())->toBe(strtolower($tenant->id));
+
+    // És az adatbázis-munkamenet is a kanonikus alakot kapta.
+    expect((string) DB::scalar('select current_setting(?, true)', [(string) config('ventpay.tenancy.session_variable')]))
+        ->toBe(strtolower($tenant->id));
+});
