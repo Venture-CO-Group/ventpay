@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Metering\Providers;
 
+use App\Modules\Metering\Domain\Contracts\TokenWallets;
+use App\Modules\Metering\Infrastructure\DatabaseTokenWallets;
 use App\Providers\ModuleServiceProvider;
 
 /**
@@ -16,6 +18,8 @@ final class MeteringServiceProvider extends ModuleServiceProvider
      */
     public function contractBindings(): array
     {
-        return [];
+        return [
+            TokenWallets::class => DatabaseTokenWallets::class,
+        ];
     }
 }

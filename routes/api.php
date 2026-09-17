@@ -8,6 +8,7 @@ use App\Modules\Catalog\Http\Controllers\PlanController;
 use App\Modules\Catalog\Http\Controllers\PlanVersionController;
 use App\Modules\Catalog\Http\Controllers\PriceController;
 use App\Modules\Entitlements\Http\Controllers\EntitlementController;
+use App\Modules\Metering\Http\Controllers\TokenController;
 use App\Modules\Webhooks\Http\Controllers\GatewayWebhookController;
 use Illuminate\Support\Facades\Route;
 
@@ -45,6 +46,24 @@ Route::prefix('v1')
         // anybody honours.
         Route::middleware('scope:entitlements.read')
             ->get('entitlements', [EntitlementController::class, 'show']);
+
+        // Specifikáció 16: tokens.
+        //
+        // Both keys, and they are not the same thing. The Idempotency-Key is
+        // the platform's rule for any POST that creates something: a repeated
+        // HTTP request gets the first response back, unchanged. The
+        // `consumption_key` is the DOMAIN's: ventSign's envelope was signed
+        // once, however many different requests report it, from however many
+        // retries or workers. A caller that generates a fresh header for every
+        // attempt is still charged once, which is the part that matters.
+        Route::prefix('tokens')->group(function (): void {
+            Route::middleware('scope:tokens.read')->get('balance', [TokenController::class, 'balance']);
+
+            Route::middleware(['scope:tokens.write', 'idempotency'])->group(function (): void {
+                Route::post('consume', [TokenController::class, 'consume']);
+                Route::post('purchase', [TokenController::class, 'purchase']);
+            });
+        });
 
         Route::prefix('catalog')->group(function (): void {
             Route::middleware('scope:catalog.read')->group(function (): void {

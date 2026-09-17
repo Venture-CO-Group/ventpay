@@ -39,6 +39,16 @@ Schedule::command('ventpay:run-dunning')
     // charges the same cards again.
     ->withoutOverlapping(30);
 
+// Specifikáció 16.2: token lots whose day has passed.
+//
+// Daily, and early: a lot that expired overnight should not be spendable in
+// the morning, because the customer would be using tokens that are gone and
+// the ledger would carry a liability that has ended.
+Schedule::command('ventpay:expire-tokens')
+    ->dailyAt('04:30')
+    ->name('ventpay:expire-tokens')
+    ->withoutOverlapping(30);
+
 // Specifikáció 7.3: the day's exchange rates, once a day.
 //
 // Late morning, in the PUBLISHER's zone — not a tenant's. The central bank

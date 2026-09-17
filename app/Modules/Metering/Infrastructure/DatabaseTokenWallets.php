@@ -1,0 +1,741 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Metering\Infrastructure;
+
+use App\Modules\Metering\Domain\ConsumptionKeyReused;
+use App\Modules\Metering\Domain\Contracts\TokenWallets;
+use App\Modules\Metering\Domain\InsufficientTokens;
+use App\Modules\Metering\Domain\TokenMovement;
+use App\Modules\Metering\Domain\TokenWallet;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\Outbox;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+use RuntimeException;
+use Throwable;
+
+/**
+ * Tokens, written down (specifikáció 16).
+ *
+ * Every movement goes through one transaction that does three things together:
+ * writes the append-only row, allocates it against the lots it came from, and
+ * moves the materialised balance. Apart, any two of them could disagree — and a
+ * balance that disagrees with its own movements is discovered by a customer
+ * counting, not by us.
+ *
+ * The consumption key is enforced by a unique index rather than a check. The
+ * report arrives from somewhere else — a signature service, a webhook, a job —
+ * and everything out there retries. Two concurrent reports of the same
+ * envelope both see "no row yet"; only the index can decide between them
+ * without holding a lock across the whole wallet.
+ */
+final readonly class DatabaseTokenWallets implements TokenWallets
+{
+    public function __construct(
+        private DatabaseManager $database,
+        private TenantContext $tenants,
+        private Outbox $outbox,
+        private AuditLog $audit,
+        private CurrentActor $actors,
+    ) {}
+
+    public function open(string $customerId, string $productKey): TokenWallet
+    {
+        $existing = $this->wallets()
+            ->where('customer_id', $customerId)
+            ->where('product_key', $productKey)
+            ->first();
+
+        if ($existing !== null) {
+            return $this->hydrate($existing);
+        }
+
+        $id = (string) Str::uuid();
+        $now = Date::now();
+
+        try {
+            // On a savepoint, for the same reason as the consumption insert: a
+            // failed statement aborts the whole PostgreSQL transaction, so
+            // without it the read-back below dies with SQLSTATE 25P02 and this
+            // recovery path is dead code in exactly the race it is written for.
+            // `open()` runs inside a caller's transaction often enough — a
+            // billing run, a provisioning step — for that to be the normal
+            // case, not the exotic one.
+            $this->database->connection()->transaction(fn () => $this->wallets()->insert([
+                'id' => $id,
+                'tenant_id' => $this->tenants->id(),
+                'customer_id' => $customerId,
+                'product_key' => $productKey,
+                'balance' => 0,
+                'overdraft_limit' => 0,
+                'low_balance_threshold' => Config::get('ventpay.tokens.low_balance_threshold'),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]));
+        } catch (UniqueConstraintViolationException) {
+            // Two first uses at once. The index decided which one opened it.
+            $winner = $this->wallets()
+                ->where('customer_id', $customerId)
+                ->where('product_key', $productKey)
+                ->first();
+
+            if ($winner === null) {
+                // The index said the row exists and the read says it does not.
+                // Casting `null` to an object here would have produced a wallet
+                // with an empty id, and the next write would have gone nowhere.
+                throw new RuntimeException("The token wallet for {$customerId}/{$productKey} lost the race to a row that is not there.");
+            }
+
+            return $this->hydrate($winner);
+        }
+
+        return $this->find($id);
+    }
+
+    public function walletFor(string $customerId, string $productKey): ?TokenWallet
+    {
+        $row = $this->wallets()
+            ->where('customer_id', $customerId)
+            ->where('product_key', $productKey)
+            ->first();
+
+        return $row === null ? null : $this->hydrate($row);
+    }
+
+    public function find(string $walletId): TokenWallet
+    {
+        $row = $this->wallets()->where('id', $walletId)->first();
+
+        if ($row === null) {
+            throw new InvalidArgumentException("No token wallet {$walletId} in this tenant.");
+        }
+
+        return $this->hydrate($row);
+    }
+
+    public function balance(string $walletId): int
+    {
+        return $this->find($walletId)->balance;
+    }
+
+    public function purchase(
+        string $walletId,
+        int $tokens,
+        string $reference,
+        ?Carbon $expiresAt = null,
+    ): TokenMovement {
+        if ($tokens <= 0) {
+            throw new InvalidArgumentException('A token purchase adds tokens; the quantity must be positive.');
+        }
+
+        // A lot that is already past its day is bought and lost the same night:
+        // the expiry run writes the whole thing off and the event says it
+        // expired, which is true and useless. Refused here and not only at the
+        // endpoint, because the billing flow will buy lots too.
+        if ($expiresAt !== null && $expiresAt->lessThanOrEqualTo(Date::now())) {
+            throw new InvalidArgumentException('A token lot cannot expire before it is bought.');
+        }
+
+        return $this->database->connection()->transaction(function () use ($walletId, $tokens, $reference, $expiresAt): TokenMovement {
+            $wallet = $this->lock($walletId);
+
+            $movement = $this->write($walletId, $tokens, 'purchase', null, $reference, $expiresAt);
+
+            // What was spent on overdraft has no lot behind it — it was spent
+            // before anything was bought. This purchase is what pays it off,
+            // and saying so here is what stops the new lot looking untouched:
+            // otherwise expiry writes off tokens the customer already used,
+            // pushing the balance below what they actually have and booking
+            // the same tokens as revenue twice.
+            $this->settleOverdraft($walletId, $movement->id, $tokens);
+
+            $this->audit->record(
+                action: 'token_wallet.credited',
+                resourceType: 'token_wallet',
+                resourceId: $walletId,
+                actor: $this->actors->actor(),
+                // `quantity`, not `tokens`. The audit redaction matches field
+                // names by SUBSTRING — `token` is on its forbidden list, for
+                // good reasons that have nothing to do with this module — so a
+                // field called `tokens` is written as `[redacted]`. The trail
+                // would then say that a wallet was credited for an unknown
+                // amount: the one number the row exists to carry, gone. And
+                // `audit_logs` is append-only with no DELETE grant, so it is
+                // not something a later fix can repair.
+                changes: ['quantity' => $tokens, 'reference' => $reference],
+            );
+
+            // A WALLET event, not the ledger's `token_package.purchased`.
+            // That one books a liability and needs money; this module counts
+            // tokens and has no idea what they cost. Emitting it from here
+            // would either stop at the mapper for want of a currency — which
+            // it did, silently, until a review ran the events through it — or
+            // book a number nobody priced.
+            $this->outbox->record(new OutboxEvent('token_wallet.credited', [
+                'wallet_id' => $walletId,
+                'customer_id' => (string) $wallet->customer_id,
+                'tokens' => $tokens,
+                'reference' => $reference,
+            ]));
+
+            // Only when the purchase actually clears the line. Resetting on
+            // every purchase would make a series of one-token top-ups raise
+            // the alarm again and again — exactly the noise the flag exists to
+            // prevent.
+            $threshold = $wallet->low_balance_threshold;
+            $cleared = $threshold === null || ((int) $wallet->balance + $tokens) > (int) $threshold;
+
+            $this->wallets()->where('id', $walletId)->update([
+                'balance' => (int) $wallet->balance + $tokens,
+                'low_balance_announced' => $cleared ? false : (bool) $wallet->low_balance_announced,
+                'updated_at' => Date::now(),
+            ]);
+
+            return $movement;
+        });
+    }
+
+    public function consume(string $walletId, int $tokens, string $consumptionKey): TokenMovement
+    {
+        if ($tokens <= 0) {
+            throw new InvalidArgumentException('A consumption spends tokens; the quantity must be positive.');
+        }
+
+        // Trimmed, once, here. The same envelope arriving from a queue payload
+        // with a trailing newline is the same envelope — and measured, the
+        // untrimmed version charged five times for one signature. Case is NOT
+        // folded: the key names an object in somebody else's system, and there
+        // ids are case-sensitive.
+        $consumptionKey = trim($consumptionKey);
+
+        if ($consumptionKey === '') {
+            // Without a key there is no idempotency, and the specification
+            // calls that the module's most important rule. A caller that has
+            // nothing to name the use by has not decided what it is charging
+            // for.
+            throw new InvalidArgumentException('A consumption needs a key that names what was paid for.');
+        }
+
+        $existing = $this->transactions()->where('consumption_key', $consumptionKey)->first();
+
+        if ($existing !== null) {
+            return $this->sameWalletOrRefuse($existing, $walletId, $consumptionKey, $tokens);
+        }
+
+        return $this->database->connection()->transaction(function () use ($walletId, $tokens, $consumptionKey): TokenMovement {
+            $wallet = $this->lock($walletId);
+
+            $available = (int) $wallet->balance + (int) $wallet->overdraft_limit;
+
+            if ($tokens > $available) {
+                // Refused whole. A partial consumption would charge for a
+                // service that did not happen, and leave the caller with no
+                // way to tell how much of it did.
+                throw new InsufficientTokens($tokens, $available);
+            }
+
+            try {
+                // In a nested transaction, which PostgreSQL implements as a
+                // SAVEPOINT. Without it the unique violation aborts the whole
+                // transaction, and the read-back below fails with SQLSTATE
+                // 25P02 — so the recovery path that exists exactly for this
+                // race was dead code in exactly that race. The same lesson the
+                // idempotency store and the outbox already carry.
+                $movement = $this->database->connection()->transaction(
+                    fn (): TokenMovement => $this->write($walletId, -$tokens, 'consumption', $consumptionKey)
+                );
+            } catch (UniqueConstraintViolationException) {
+                // The same report arrived twice at once. The index decided;
+                // this one reads back what the winner wrote rather than
+                // charging a second time.
+                $winner = $this->transactions()->where('consumption_key', $consumptionKey)->first();
+
+                if ($winner === null) {
+                    // Cast to an object, a missing row would have become an
+                    // empty one, and the comparison below would have reported
+                    // "another wallet" — a wrong answer dressed as a decision.
+                    throw new RuntimeException("The consumption key {$consumptionKey} collided with a row that is not there.");
+                }
+
+                return $this->sameWalletOrRefuse($winner, $walletId, $consumptionKey, $tokens);
+            }
+
+            $this->allocate($movement->id, $walletId, $tokens);
+
+            $balance = (int) $wallet->balance - $tokens;
+            $this->moveBalance($walletId, $balance);
+
+            $this->outbox->record(new OutboxEvent('token_wallet.debited', [
+                'wallet_id' => $walletId,
+                'customer_id' => (string) $wallet->customer_id,
+                'tokens' => $tokens,
+                'consumption_key' => $consumptionKey,
+            ]));
+
+            $this->audit->record(
+                action: 'token_wallet.debited',
+                resourceType: 'token_wallet',
+                resourceId: $walletId,
+                actor: $this->actors->actor(),
+                // `quantity` for the same reason as the credit above: a field
+                // named `tokens` is redacted by substring match. The key names
+                // an object in the caller's system, which is what a dispute is
+                // argued from: "you charged me for envelope 9f3a twice".
+                changes: ['quantity' => $tokens, 'consumption_key' => $consumptionKey],
+            );
+
+            $this->announceLowBalance($walletId, $wallet, $balance);
+
+            return $movement;
+        });
+    }
+
+    public function expire(Carbon $asOf): int
+    {
+        $expired = 0;
+
+        foreach ($this->expiredLots($asOf) as $lot) {
+            $remaining = (int) $lot->remaining;
+
+            if ($remaining <= 0) {
+                // Spent before it could expire. Nothing to write off — and
+                // writing one anyway would take tokens the customer already
+                // used, a second time.
+                continue;
+            }
+
+            try {
+                $expired += $this->database->connection()->transaction(
+                    function () use ($lot): int {
+                        $wallet = $this->lock((string) $lot->wallet_id);
+
+                        // Re-read under the lock: a consumption may have taken the
+                        // rest of this lot between the scan and here, and expiring
+                        // it then would push the balance below what the customer
+                        // actually has.
+                        $left = $this->remainingOn((string) $lot->id);
+
+                        if ($left <= 0) {
+                            return 0;
+                        }
+
+                        $movement = $this->write((string) $lot->wallet_id, -$left, 'expiry');
+
+                        $this->allocations()->insert([
+                            'id' => (string) Str::uuid(),
+                            'tenant_id' => $this->tenants->id(),
+                            'transaction_id' => $movement->id,
+                            'lot_id' => (string) $lot->id,
+                            'amount' => $left,
+                            'created_at' => Date::now(),
+                            'updated_at' => Date::now(),
+                        ]);
+
+                        $balance = (int) $wallet->balance - $left;
+                        $this->moveBalance((string) $lot->wallet_id, $balance);
+
+                        $this->outbox->record(new OutboxEvent('token_wallet.expired', [
+                            'wallet_id' => (string) $lot->wallet_id,
+                            'customer_id' => (string) $wallet->customer_id,
+                            'tokens' => $left,
+                            'lot_id' => (string) $lot->id,
+                        ]));
+
+                        // This is the only write that takes tokens from a
+                        // customer who got nothing in return, which makes it
+                        // the most likely thing anyone will ever argue about:
+                        // "who wrote off my five hundred tokens, and when".
+                        $this->audit->record(
+                            action: 'token_wallet.expired',
+                            resourceType: 'token_wallet',
+                            resourceId: (string) $lot->wallet_id,
+                            actor: $this->actors->actor(),
+                            changes: ['quantity' => $left, 'lot_id' => (string) $lot->id],
+                        );
+
+                        // An expiry crosses the line as surely as a
+                        // consumption does — and it crosses it precisely when
+                        // the customer has stopped using the product, which is
+                        // when they are least likely to find out on their own.
+                        // Announced only here, the next consumption would carry
+                        // the warning, and there may not be a next consumption.
+                        $this->announceLowBalance((string) $lot->wallet_id, $wallet, $balance);
+
+                        return $left;
+                    }
+                );
+            } catch (Throwable $e) {
+                // One lot's trouble is not every lot's. Without this the first
+                // wallet whose limit was lowered under an overdraft — the
+                // balance check then refuses — takes every later lot with it,
+                // and the same lots fail again every night.
+                Log::error('A token lot could not be expired.', [
+                    'lot_id' => (string) $lot->id,
+                    'wallet_id' => (string) $lot->wallet_id,
+                    'exception' => $e::class,
+                ]);
+            }
+        }
+
+        return $expired;
+    }
+
+    /**
+     * Lots past their day that still have tokens on them, oldest first.
+     *
+     * @return list<object{id: string, wallet_id: string, remaining: int|string}>
+     */
+    private function expiredLots(Carbon $asOf): array
+    {
+        /** @var list<object{id: string, wallet_id: string, remaining: int|string}> $lots */
+        $lots = $this->transactions()
+            ->where('kind', 'purchase')
+            ->whereNotNull('expires_at')
+            ->where('expires_at', '<=', $asOf)
+            ->selectRaw(
+                'token_transactions.id,
+                 token_transactions.wallet_id,
+                 token_transactions.amount - coalesce((
+                    select sum(a.amount) from token_allocations a where a.lot_id = token_transactions.id
+                 ), 0) as remaining'
+            )
+            ->orderBy('token_transactions.expires_at')
+            ->orderBy('token_transactions.sequence')
+            ->get()
+            ->all();
+
+        return $lots;
+    }
+
+    private function remainingOn(string $lotId): int
+    {
+        $lot = $this->transactions()
+            ->where('id', $lotId)
+            ->selectRaw(
+                'amount - coalesce((
+                    select sum(a.amount) from token_allocations a where a.lot_id = token_transactions.id
+                 ), 0) as remaining'
+            )
+            ->first();
+
+        return (int) ($lot->remaining ?? 0);
+    }
+
+    /**
+     * The movement this key already has — if it belongs to the same wallet.
+     *
+     * The key names something in the caller's world (`ventsign:envelope_9f3a`)
+     * and its namespace is the tenant, not the wallet. So the same key
+     * arriving for a DIFFERENT wallet is not a duplicate report, it is a
+     * caller mistake — and answering it with the other wallet's movement
+     * charged nobody and delivered the service for free.
+     *
+     * The quantity is checked for the same reason: the same key for a
+     * different number of tokens is a programmer error, and swallowing it as
+     * idempotency hides it for ever.
+     */
+    private function sameWalletOrRefuse(
+        object $existing,
+        string $walletId,
+        string $consumptionKey,
+        int $tokens,
+    ): TokenMovement {
+        if ((string) $existing->wallet_id !== $walletId) {
+            throw new ConsumptionKeyReused($consumptionKey, 'another wallet');
+        }
+
+        if ((int) $existing->amount !== -$tokens) {
+            throw new ConsumptionKeyReused($consumptionKey, 'a different quantity');
+        }
+
+        return $this->movementFrom($existing);
+    }
+
+    /**
+     * How deep this wallet may go into debt.
+     *
+     * The most consequential switch in the module: past it a service runs for
+     * free until somebody notices. So it leaves a trail, and it refuses an
+     * unknown wallet rather than reporting success — an `update()` on a
+     * mistyped id touches zero rows, and a `void` return would have called
+     * that a win.
+     */
+    public function allowOverdraft(string $walletId, int $limit): void
+    {
+        if ($limit < 0) {
+            throw new InvalidArgumentException('An overdraft limit is a depth, not a direction.');
+        }
+
+        // Zár alatt, egy tranzakcióban az írással. Az előző érték zár nélküli
+        // olvasása két egyidejű hívásnál elavult `before`-t adna, és a nyom
+        // olyan átmenetet rögzítene, ami soha nem történt meg — egy audit sor,
+        // ami hazudik, rosszabb annál, mintha nem is lenne.
+        $this->database->connection()->transaction(function () use ($walletId, $limit): void {
+            $wallet = $this->lock($walletId);
+
+            $this->wallets()->where('id', $walletId)->update([
+                'overdraft_limit' => $limit,
+                'updated_at' => Date::now(),
+            ]);
+
+            $this->audit->recordChange(
+                action: 'token_wallet.overdraft_changed',
+                resourceType: 'token_wallet',
+                resourceId: $walletId,
+                actor: $this->actors->actor(),
+                before: ['overdraft_limit' => (int) $wallet->overdraft_limit],
+                after: ['overdraft_limit' => $limit],
+            );
+        });
+    }
+
+    /**
+     * Take the tokens from the oldest lots first (specifikáció 16.2).
+     *
+     * Recorded rather than inferred. "The oldest tokens expire" is only true
+     * if something knows which lot each consumption came from — otherwise the
+     * expiry job is guessing from two totals, and a customer who bought twice
+     * loses the wrong ones.
+     */
+    private function allocate(string $transactionId, string $walletId, int $tokens): void
+    {
+        $remaining = $tokens;
+        $now = Date::now();
+
+        foreach ($this->openLots($walletId) as $lot) {
+            if ($remaining <= 0) {
+                break;
+            }
+
+            $take = min($remaining, (int) $lot->remaining);
+
+            $this->allocations()->insert([
+                'id' => (string) Str::uuid(),
+                'tenant_id' => $this->tenants->id(),
+                'transaction_id' => $transactionId,
+                'lot_id' => (string) $lot->id,
+                'amount' => $take,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            $remaining -= $take;
+        }
+
+        // What is left is overdraft: spent against tokens nobody has bought
+        // yet. It has no lot, and saying so by writing nothing is better than
+        // inventing one — the next purchase does not retroactively become the
+        // source of a consumption that preceded it.
+    }
+
+    /**
+     * Allocate earlier, unbacked consumptions against a new lot.
+     *
+     * Oldest first, like everything else here: the debt incurred first is the
+     * one the new tokens pay.
+     */
+    private function settleOverdraft(string $walletId, string $lotId, int $available): void
+    {
+        $now = Date::now();
+
+        foreach ($this->unbackedConsumptions($walletId) as $consumption) {
+            if ($available <= 0) {
+                break;
+            }
+
+            $owed = (int) $consumption->unallocated;
+            $take = min($available, $owed);
+
+            $this->allocations()->insert([
+                'id' => (string) Str::uuid(),
+                'tenant_id' => $this->tenants->id(),
+                'transaction_id' => (string) $consumption->id,
+                'lot_id' => $lotId,
+                'amount' => $take,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            $available -= $take;
+        }
+    }
+
+    /**
+     * Consumptions with tokens nothing has paid for yet.
+     *
+     * @return list<object{id: string, unallocated: int|string}>
+     */
+    private function unbackedConsumptions(string $walletId): array
+    {
+        /** @var list<object{id: string, unallocated: int|string}> $rows */
+        $rows = $this->transactions()
+            ->where('wallet_id', $walletId)
+            ->where('kind', 'consumption')
+            ->selectRaw(
+                '-token_transactions.amount - coalesce((
+                    select sum(a.amount) from token_allocations a where a.transaction_id = token_transactions.id
+                 ), 0) as unallocated, token_transactions.id'
+            )
+            ->orderBy('token_transactions.sequence')
+            ->get()
+            ->filter(fn (object $row): bool => (int) $row->unallocated > 0)
+            ->values()
+            ->all();
+
+        return $rows;
+    }
+
+    /**
+     * Lots with tokens still on them, oldest first.
+     *
+     * @return list<object{id: string, remaining: int|string}>
+     */
+    private function openLots(string $walletId): array
+    {
+        /** @var list<object{id: string, remaining: int|string}> $lots */
+        $lots = $this->transactions()
+            ->where('wallet_id', $walletId)
+            ->where('kind', 'purchase')
+            ->selectRaw(
+                'token_transactions.id,
+                 token_transactions.amount - coalesce((
+                    select sum(a.amount) from token_allocations a where a.lot_id = token_transactions.id
+                 ), 0) as remaining'
+            )
+            // By the order they were written in. `created_at` cannot answer
+            // this: two purchases in the same second — or under a frozen
+            // clock, or in one request — carry the same timestamp, and FIFO
+            // would fall back to whichever uuid happens to sort first.
+            ->orderBy('token_transactions.sequence')
+            ->get()
+            ->filter(fn (object $lot): bool => (int) $lot->remaining > 0)
+            ->values()
+            ->all();
+
+        return $lots;
+    }
+
+    private function announceLowBalance(string $walletId, object $wallet, int $balance): void
+    {
+        $threshold = $wallet->low_balance_threshold;
+
+        if ($threshold === null || $balance > (int) $threshold) {
+            return;
+        }
+
+        if ((bool) $wallet->low_balance_announced) {
+            // Once per crossing (specifikáció 16.3). Announced on every
+            // consumption below the line, the warning becomes the normal state
+            // of the account and stops being read.
+            return;
+        }
+
+        $this->wallets()->where('id', $walletId)->update([
+            'low_balance_announced' => true,
+            'updated_at' => Date::now(),
+        ]);
+
+        $this->outbox->record(new OutboxEvent('token.balance_low', [
+            'wallet_id' => $walletId,
+            'customer_id' => (string) $wallet->customer_id,
+            'balance' => $balance,
+            'threshold' => (int) $threshold,
+        ]));
+    }
+
+    private function write(
+        string $walletId,
+        int $amount,
+        string $kind,
+        ?string $consumptionKey = null,
+        ?string $reference = null,
+        ?Carbon $expiresAt = null,
+    ): TokenMovement {
+        $id = (string) Str::uuid();
+        $now = Date::now();
+
+        $this->transactions()->insert([
+            'id' => $id,
+            'tenant_id' => $this->tenants->id(),
+            'wallet_id' => $walletId,
+            'amount' => $amount,
+            'kind' => $kind,
+            'consumption_key' => $consumptionKey,
+            'expires_at' => $expiresAt,
+            'reference' => $reference,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        return new TokenMovement($id, $walletId, $amount, $kind, $consumptionKey);
+    }
+
+    private function moveBalance(string $walletId, int $balance): void
+    {
+        $this->wallets()->where('id', $walletId)->update([
+            'balance' => $balance,
+            'updated_at' => Date::now(),
+        ]);
+    }
+
+    private function lock(string $walletId): object
+    {
+        $row = $this->wallets()->where('id', $walletId)->lockForUpdate()->first();
+
+        if ($row === null) {
+            throw new InvalidArgumentException("No token wallet {$walletId} in this tenant.");
+        }
+
+        return $row;
+    }
+
+    private function movementFrom(object $row): TokenMovement
+    {
+        return new TokenMovement(
+            (string) $row->id,
+            (string) $row->wallet_id,
+            (int) $row->amount,
+            (string) $row->kind,
+            $row->consumption_key === null ? null : (string) $row->consumption_key,
+        );
+    }
+
+    private function hydrate(object $row): TokenWallet
+    {
+        return new TokenWallet(
+            id: (string) $row->id,
+            customerId: (string) $row->customer_id,
+            productKey: (string) $row->product_key,
+            balance: (int) $row->balance,
+            overdraftLimit: (int) $row->overdraft_limit,
+            lowBalanceThreshold: $row->low_balance_threshold === null ? null : (int) $row->low_balance_threshold,
+        );
+    }
+
+    private function wallets(): Builder
+    {
+        return $this->database->connection()->table('token_wallets');
+    }
+
+    private function transactions(): Builder
+    {
+        return $this->database->connection()->table('token_transactions');
+    }
+
+    private function allocations(): Builder
+    {
+        return $this->database->connection()->table('token_allocations');
+    }
+}

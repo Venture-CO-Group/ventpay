@@ -99,6 +99,168 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /tokens/balance:
+    get:
+      summary: Token-egyenleg lekérdezése
+      description: >
+        Egy ügyfél egyenlege EGY termékre. A lekérdezés nem hoz létre tárcát:
+        egy elgépelt `product` 404-et ad, nem nulla egyenleget — az utóbbit a
+        hívó app „ennek az ügyfélnek nincs semmije"-ként olvasná, és letiltaná.
+      operationId: getTokenBalance
+      security:
+        - serviceToken: [tokens.read]
+      parameters:
+        - name: customer_ref
+          in: query
+          required: true
+          schema: { type: string, maxLength: 255 }
+        - name: product
+          in: query
+          required: true
+          description: "Melyik termék tokenjei. Kötelező: közös egyenlegből a vevő aláírásokra költené a tárhelyét."
+          schema: { type: string, maxLength: 120 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [product, balance, overdraft_limit, low_balance_threshold]
+                properties:
+                  product: { type: string }
+                  balance: { type: integer }
+                  overdraft_limit: { type: integer }
+                  low_balance_threshold: { type: [integer, 'null'] }
+        '404':
+          description: Nincs ilyen ügyfél, vagy ehhez a termékhez még nem nyílt tárca.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /tokens/consume:
+    post:
+      summary: Token fogyasztása
+      description: >
+        **Két kulcs, két réteg.** Az `Idempotency-Key` a platformé: ugyanaz a
+        KÉRÉS ugyanazt a választ kapja. A `consumption_key` a domainé: ugyanaz
+        az ALÁÍRÁS egyszer kerül pénzbe, akárhány kérésből is, akárhány
+        újrapróbálásból. A hívó tehát nyugodtan generálhat minden kísérlethez
+        új fejlécet — a fogyasztás akkor is egyszeri.
+        A kulcs névtere a BÉRLŐ: ugyanaz a kulcs egy másik tárcára hívói hiba,
+        és 409-et kap, nem csendes ingyenszolgáltatást.
+      operationId: consumeTokens
+      security:
+        - serviceToken: [tokens.write]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customer_ref, product, consumption_key]
+              properties:
+                customer_ref: { type: string, maxLength: 255 }
+                product: { type: string, maxLength: 120 }
+                tokens: { type: integer, minimum: 1, default: 1 }
+                consumption_key:
+                  type: string
+                  maxLength: 190
+                  description: A hívó saját neve annak, amiért fizet — `ventsign:envelope_9f3a`. Körülvágásra kerül; a kis- és nagybetű SZÁMÍT.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [movement_id, tokens, balance_after]
+                properties:
+                  movement_id: { type: string, format: uuid }
+                  tokens: { type: integer }
+                  balance_after:
+                    type: integer
+                    description: >
+                      Az egyenleg a mozgás UTÁN. Idempotens visszajátszásnál a
+                      tárolt válasz jön vissza, tehát ez a mozgás pillanatára
+                      vonatkozik — nem a mostani egyenleg.
+        '404':
+          description: >
+            Nincs ilyen vevő (`customer-not-found`), vagy nincs tárca erre a
+            termékre (`token-wallet-not-found`). A fogyasztás NEM nyit tárcát:
+            egy üres tárcán úgysem tudna sikerülni, egy elgépelt terméknévre
+            pedig sorok maradnának utána.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: >
+            Nincs elég token (`insufficient-tokens`), vagy a kulcsot már más
+            tárcára / más mennyiségre használták (`consumption-key-reused`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /tokens/purchase:
+    post:
+      summary: Token jóváírása
+      description: >
+        Tokent ír a tárcára. Az ÁRAT nem ez a végpont kezeli: a csomag a
+        katalógus `one_time` tétele, és a pénz a bizonylaton át mozog.
+      operationId: purchaseTokens
+      security:
+        - serviceToken: [tokens.write]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customer_ref, product, tokens, reference]
+              properties:
+                customer_ref: { type: string, maxLength: 255 }
+                product: { type: string, maxLength: 120 }
+                tokens: { type: integer, minimum: 1 }
+                reference: { type: string, maxLength: 190 }
+                expires_at:
+                  type: string
+                  format: date-time
+                  description: >
+                    A tétel lejárata. A megadott pillanat INKLUZÍV, és a
+                    JÖVŐBEN kell lennie: egy múltbeli dátum azt jelentené, hogy
+                    a vevő kifizeti a csomagot, és a következő éjszakai futás
+                    teljesen leírja.
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [product, balance]
+                properties:
+                  product: { type: string }
+                  balance: { type: integer }
+        '404':
+          description: Nincs ilyen ügyfél.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
   /subscriptions/{subscription}/preview:
     post:
       summary: Plan-váltás arányosításának előnézete

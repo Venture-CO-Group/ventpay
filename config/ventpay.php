@@ -32,6 +32,9 @@ return [
             'idempotency_keys',
             'audit_logs',
             'outbox_events',
+            'token_wallets',
+            'token_transactions',
+            'token_allocations',
             'entitlement_snapshots',
             'dunning_processes',
             'dunning_attempts',
@@ -536,6 +539,16 @@ return [
                     ],
                 ],
             ],
+            // The producer of these three is the PAID purchase flow, which does
+            // not exist yet: a token package is a one_time catalogue item, and
+            // the money reaches here through a billing document. The Metering
+            // module counts tokens and emits `token_wallet.*` events for
+            // consumers; it cannot book them, because releasing a liability
+            // needs a value per token and nobody has priced one.
+            //
+            // HUMAN-QUEUE #52 carries the question, and it is an accountant's:
+            // what a consumed token is worth when a package was bought at a
+            // discount, and how the remainder rounds.
             'tokens' => [
                 'consumed' => [
                     'description' => 'Tokens consumed',

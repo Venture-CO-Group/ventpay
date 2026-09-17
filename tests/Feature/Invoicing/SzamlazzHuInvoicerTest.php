@@ -18,7 +18,6 @@ use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Support\Drivers\LiveDriverDisabled;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
-use InvalidArgumentException;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
