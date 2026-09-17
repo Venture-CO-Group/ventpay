@@ -29,6 +29,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use InvalidArgumentException;
 use JsonException;
+use RuntimeException;
 
 /**
  * The second gateway — and the reason the plan calls it this phase's litmus
@@ -70,13 +71,25 @@ final class SimplePayGateway implements PaymentGateway
     /**
      * The provider's own statuses, in its spelling.
      */
-    private const SETTLED = ['FINISHED', 'AUTHORIZED'];
+    /**
+     * Money that has ARRIVED. `AUTHORIZED` is deliberately not here.
+     *
+     * An authorisation is a hold, not a settlement, and this adapter has no
+     * capture call — it does not claim `delayed_capture` and there is nothing
+     * to claim it with. Counting a hold as settled would mark the document
+     * paid, post revenue to the ledger, and then the hold would expire days
+     * later with nothing to notice it: `payout_reporting` is absent, so no
+     * reconciliation would ever find the gap. Everywhere else this file
+     * refuses to guess; this was the one place it guessed in the expensive
+     * direction.
+     */
+    private const SETTLED = ['FINISHED'];
 
     private const REFUSED = ['NOTAUTHORIZED', 'FRAUD'];
 
     private const ABANDONED = ['CANCELLED', 'TIMEOUT'];
 
-    private const PENDING = ['INIT', 'INPROGRESS'];
+    private const PENDING = ['INIT', 'INPROGRESS', 'AUTHORIZED'];
 
     public function __construct(
         private readonly SimplePayClient $client,
@@ -176,7 +189,15 @@ final class SimplePayGateway implements PaymentGateway
         $this->assertUsable();
 
         $response = $this->client->post('refund', [
-            'orderRef' => $request->paymentReference,
+            // The REFUND's own reference, derived from the internal operation
+            // (specifikáció 12.4, `payments.md`). Sending the payment's
+            // reference instead meant `findRefund()` later asked the provider
+            // about an id it had never been given: a refund whose call timed
+            // out would stay `unknown` for ever, with no reconciliation to
+            // find it either.
+            'orderRef' => $request->idempotencyKey,
+            // Which payment it is against, in its own field.
+            'originalOrderRef' => $request->paymentReference,
             'currency' => $request->amount->currency->code,
             'refundTotal' => $this->amounts->toProvider($request->amount),
         ]);
@@ -318,12 +339,25 @@ final class SimplePayGateway implements PaymentGateway
         }
 
         return new GatewayEvent(
-            id: (string) $transactionId,
+            // NOT the transaction id on its own. The id has two jobs that pull
+            // apart: it has to be STABLE so a resent notification is a
+            // duplicate, and UNIQUE PER NOTIFICATION so the second real one —
+            // the money arriving after an authorisation — is not swallowed as
+            // one. The provider sends several notifications about one
+            // transaction, and the unique index on (provider, event id) drops
+            // whatever repeats. A digest of the notification's own facts does
+            // both: the same bytes resent are the same id, a different status
+            // is a different id.
+            id: hash('sha256', (string) $transactionId.'|'.$status.'|'.($this->timestamp($decoded)?->toIso8601String() ?? '')),
             // The provider's own status becomes the event type, lowercased and
             // prefixed so it can never be mistaken for another provider's:
             // this string reaches the gateway_events table, which is shared.
             type: 'simplepay.'.strtolower($status),
-            objectReference: $orderRef,
+            // What the CORE claims, which is what `reference()` returns — the
+            // transaction id. Handing it the order reference instead left every
+            // notification unresolvable: five retries, then a dead letter, on
+            // the only notification this provider sends.
+            objectReference: (string) $transactionId,
             occurredAt: $this->timestamp($decoded)?->toIso8601String() ?? Carbon::now()->toIso8601String(),
         );
     }
@@ -444,20 +478,30 @@ final class SimplePayGateway implements PaymentGateway
     {
         $value = $response[$key] ?? null;
 
-        if (! is_string($value) && ! is_int($value) && ! is_float($value)) {
+        if (! is_string($value) && ! is_int($value)) {
+            // A float included: `fromProvider` would raise, and an
+            // `InvalidArgumentException` escaping through `findPaymentIntent()`
+            // is a shape the caller does not expect there. No evidence is the
+            // honest answer, and the caller already knows what to do with it.
             return null;
         }
 
         $stated = $response['currency'] ?? null;
 
-        if (is_string($stated) && strtoupper($stated) !== $currency->code) {
+        if (! is_string($stated) || strtoupper($stated) !== $currency->code) {
             // A different currency is not a smaller problem than a different
-            // number. Refused rather than turned into a Money somebody
-            // compares against an invoice.
+            // number — and NO stated currency is not agreement either. The
+            // mapper's own promise is that echoing is not agreeing; reading an
+            // unnamed amount as "the one we asked in" is exactly that.
             return null;
         }
 
-        return $this->amounts->fromProvider($value, $currency);
+        try {
+            return $this->amounts->fromProvider($value, $currency);
+        } catch (InvalidArgumentException) {
+            // An amount we cannot read is not an amount we can compare.
+            return null;
+        }
     }
 
     /**
@@ -468,22 +512,54 @@ final class SimplePayGateway implements PaymentGateway
         foreach (['finishDate', 'transactionDate', 'date'] as $key) {
             $value = $response[$key] ?? null;
 
-            if (is_string($value) && $value !== '') {
-                $parsed = Carbon::parse($value);
+            if (! is_string($value) || $value === '') {
+                continue;
+            }
 
-                return $parsed->setTimezone('UTC');
+            // Strict, not `Carbon::parse`. That accepts `tomorrow` and
+            // `+10 years` as happily as an ISO date, and the value becomes
+            // `provider_created_at` — which orders the "is there a newer one"
+            // check. One notification dated into the future would swallow
+            // every later one as stale.
+            foreach ([Carbon::ISO8601, 'Y-m-d\TH:i:sP', 'Y-m-d H:i:s'] as $format) {
+                $parsed = Carbon::canBeCreatedFromFormat($value, $format)
+                    ? Carbon::createFromFormat($format, $value)
+                    : null;
+
+                if ($parsed !== null) {
+                    return $parsed->setTimezone('UTC');
+                }
             }
         }
 
         return null;
     }
 
+    /**
+     * Which world this credential belongs to — by HOST, from a closed list.
+     *
+     * The endpoint decides, not a boolean somebody can set independently of
+     * it: a live secret against the sandbox URL and a sandbox secret against
+     * the live URL are both configuration mistakes, and only the URL says
+     * which world the call lands in.
+     *
+     * By host and not by substring. Searching the whole URL for `sandbox`
+     * meant `https://secure.simplepay.hu/payment/v2?trace=sandbox` counted as a
+     * test credential — real money against an account marked test, waved
+     * through by the very gate that exists to catch it. An unknown host is
+     * refused rather than assumed either way.
+     */
     private function credentialIsLive(): bool
     {
-        // The endpoint decides, not a boolean somebody can set independently
-        // of it: a live secret against the sandbox URL and a sandbox secret
-        // against the live URL are both configuration mistakes, and only the
-        // URL says which world the call lands in.
-        return ! str_contains((string) Config::get('ventpay.payments.simplepay.endpoint'), 'sandbox');
+        $host = parse_url((string) Config::get('ventpay.payments.simplepay.endpoint'), PHP_URL_HOST);
+
+        return match ($host) {
+            'secure.simplepay.hu' => true,
+            'sandbox.simplepay.hu' => false,
+            default => throw new RuntimeException(
+                "The SimplePay endpoint host '".(is_string($host) ? $host : '')."' is neither the live "
+                .'nor the sandbox one, so there is no saying whether its credential moves real money.'
+            ),
+        };
     }
 }

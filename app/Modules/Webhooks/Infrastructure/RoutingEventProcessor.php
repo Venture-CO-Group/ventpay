@@ -47,6 +47,22 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         'charge.refund.updated' => GatewayObjectKind::Refund,
         'refund.updated' => GatewayObjectKind::Refund,
         'refund.failed' => GatewayObjectKind::Refund,
+
+        // The second provider. Its notification is the ONLY one it sends —
+        // the payment finishes on a hosted page, and with no ledger export
+        // there is no reconciliation to find what this list misses. An
+        // unlisted type is stored and ignored WITHOUT an alarm, which is right
+        // for the types nobody subscribed to and was silently wrong here: a
+        // SimplePay invoice would simply never have been settled.
+        'simplepay.finished' => GatewayObjectKind::PaymentIntent,
+        'simplepay.authorized' => GatewayObjectKind::PaymentIntent,
+        'simplepay.notauthorized' => GatewayObjectKind::PaymentIntent,
+        'simplepay.fraud' => GatewayObjectKind::PaymentIntent,
+        'simplepay.cancelled' => GatewayObjectKind::PaymentIntent,
+        'simplepay.timeout' => GatewayObjectKind::PaymentIntent,
+        'simplepay.inprogress' => GatewayObjectKind::PaymentIntent,
+        'simplepay.refund' => GatewayObjectKind::Refund,
+        'simplepay.reversed' => GatewayObjectKind::Refund,
     ];
 
     public function __construct(

@@ -3491,3 +3491,49 @@ kockázat, mint a Számlázz.hu adapternél, és ugyanaz a válasz: **HUMAN-QUEU
 #61**, a driver nem billenthető sandbox-menet nélkül. Egy rossz hibakód-leképzés
 nem összeomlás, hanem rossz DÖNTÉS — egy `stolen_card`, amit `declined`-nak
 olvasunk, újrapróbálja a behajtás.
+
+### Az M6.1 első review-köre — az adapter kész volt, és a pénz sosem érkezett volna be
+
+Öt blokkoló, és a legsúlyosabb nem az adapterben volt, hanem **a határán, ahol
+egyetlen teszt sem járt.** Az adapter minden tesztje zöld volt, a kriptója
+helyes, a KAT vektorai függetlenül reprodukálva — és a webhook **soha nem ért el
+feldolgozásig.** Három független törés ugyanazon az úton:
+
+1. a `/webhooks/{provider}` útvonal zárt listája csak `stripe`-ot ismert → 404;
+2. a `RoutingEventProcessor` ismert típuslistája csak Stripe-neveket → a
+   `simplepay.finished` „nem érdekel minket" ágra esett, **riadó nélkül** (ami a
+   Stripe-nál helyes, és itt pont a fordítottja volt igaz);
+3. a `parseEvent` a MEGRENDELÉS hivatkozását adta objektum-hivatkozásnak, a mag
+   viszont a TRANZAKCIÓ azonosítóját claimeli → feloldatlan objektum, öt
+   újrapróbálás, dead letter.
+
+És mindez azon a szolgáltatón, ahol a fizetés a hosztolt oldalon fejeződik be —
+az IPN az **egyetlen** értesítés —, és ahol `payout_reporting` híján
+rekonciliáció sincs, ami utólag megtalálná. **Egy SimplePay-jel kifizetett
+számla soha nem lett volna kiegyenlítve.**
+
+A másik négy:
+
+- **A válasz-aláírás visszatükrözéssel megkerülhető volt.** Mindkét irány
+  ugyanazzal a kulccsal és konstrukcióval van aláírva, tehát egy érvényes
+  (törzs, aláírás) pár az egyik irányban érvényes a másikban is — és aki a
+  választ ki tudja cserélni, az pont az, aki a kérést látja. Mérve: a kérést
+  válaszként visszajátszva egy visszatérítés, ami a szolgáltatóig el sem jutott,
+  „elfogadva, folyamatban" lett. A só választja el a két irányt
+- **Az esemény-azonosítónak két széthúzó munkája van**: stabilnak kell lennie
+  (az újraküldés duplikátum), és értesítésenként egyedinek (a második valódi —
+  a pénz beérkezése egy engedélyezés után — ne nyelődjön el). A `transactionId`
+  önmagában csak az elsőt tudta. Most az értesítés saját tényeinek digestje
+- **A visszatérítés idempotencia-kulcsa sehova nem ment el.** A `findRefund()`
+  ezzel a kulccsal kérdez rá a szolgáltatóra, amit az sosem kapott meg: egy
+  időtúllépéses visszatérítés **örökre `unknown`** maradt volna, és
+  rekonciliáció sincs, ami feloldaná. Ez egyben a harmadik tiltás megsértése
+- **Az `AUTHORIZED` kiegyenlítésnek számított**, miközben az adapter nem tud
+  capture-t. Egy foglalás így rendezett bizonylatot és könyvelt bevételt adott
+  volna, a zárolás pedig napokon belül lejár. A fájl mindenhol máshol
+  visszautasítja a találgatást — itt a drága irányba találgatott
+
+**És egy teszt, ami semmit nem mért.** A KAT vektorok elfogadását állító sor a
+Pest `toContain`-jét `(tű, üzenet)` párnak használta, holott az **variadikus
+tűlista** — tehát a második argumentum is tűként számított, és egy elutasított
+aláírás is átment rajta. Négy vektorból egy volt valóban bizonyítva.

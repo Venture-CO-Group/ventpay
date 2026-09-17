@@ -48,3 +48,12 @@ it('ÜRES listára ISMERETLEN', function () {
     expect(SimplePayErrors::map([]))->toBe(GatewayFailure::Unknown)
         ->and(SimplePayErrors::map(['csak-szoveg']))->toBe(GatewayFailure::Unknown);
 });
+
+it('KÉT MEGNEVEZETT kód közül az ELSŐ dönt', function () {
+    // A sorrend szabálya nem stílus: az utolsót véve egy záró általános kód
+    // eltörölné a `stolen_card`-ot, ami az egyetlen válasz, amit nem szabad
+    // felpuhítani. A korábbi teszt ezt nem mérte — csak ismeretlen kód mellett
+    // volt megnevezett —, tehát az „utolsó dönt" mutáció túlélte.
+    expect(SimplePayErrors::map([2064, 2067]))->toBe(GatewayFailure::InsufficientFunds)
+        ->and(SimplePayErrors::map([2067, 2064]))->toBe(GatewayFailure::IssuerBlocked);
+});

@@ -52,8 +52,14 @@ final class SimplePayClient
         // per request: it is what makes two otherwise identical bodies produce
         // two different signatures, so a captured request cannot be replayed
         // as a new one.
+        // 32 alphanumeric characters from a CSPRNG. Per request, because it is
+        // what makes two otherwise identical bodies produce two different
+        // signatures — so a captured request cannot be replayed as a new one —
+        // and because the reply check below reads it back.
+        $salt = Str::random(32);
+
         $body = json_encode(
-            ['merchant' => $merchant, 'salt' => Str::random(32)] + $payload,
+            ['merchant' => $merchant, 'salt' => $salt] + $payload,
             JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
         );
 
@@ -80,6 +86,23 @@ final class SimplePayClient
         }
 
         $raw = $response->body();
+
+        // NOT OUR OWN REQUEST, REFLECTED. Both directions are signed with the
+        // same key and the same construction, so a valid (body, signature)
+        // pair in one direction is a valid one in the other — and whoever can
+        // substitute the response is exactly whoever can see the request: a
+        // broken TLS path, a diverted endpoint. Measured: replaying the
+        // request as the reply made a refund that never reached the provider
+        // come back as "accepted, in progress".
+        //
+        // The salt is what separates them: it is ours, per request, and the
+        // provider answers with its own. A reply carrying our salt is either a
+        // reflection or a provider echoing us, and neither is evidence.
+        if (hash_equals($body, $raw) || str_contains($raw, $salt)) {
+            throw GatewayCallFailed::unanswered(
+                "whether the {$path} answer was its own — it carried our own request back"
+            );
+        }
 
         // The signature FIRST, before anything in the body is believed — and
         // over the raw bytes, not over a re-encoding of the decoded value.

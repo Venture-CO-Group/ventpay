@@ -1,0 +1,169 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+/**
+ * A második szolgáltató értesítése — a VÉGPONTTÓL a feldolgozásig.
+ *
+ * Ez a teszt egy mérésből született, és a mérés kellemetlen volt: az adapter
+ * kész volt, a tesztjei zöldek, és a webhook **soha nem ért el feldolgozásig.**
+ * Két független törés, egyik sem látszott az adapter határán belülről:
+ *
+ * 1. A `RoutingEventProcessor` ismert típuslistája csak Stripe-neveket
+ *    tartalmazott, tehát a `simplepay.finished` „nem érdekel minket"
+ *    kategóriába esett — tárolva, feldolgozatlanul, **riadó nélkül**. Az a
+ *    csend a Stripe-nál helyes (rengeteg típust küld, amire senki nem
+ *    iratkozott fel), és itt pont a fordítottja volt igaz.
+ * 2. A `parseEvent` a MEGRENDELÉS hivatkozását adta objektum-hivatkozásnak,
+ *    miközben a mag a TRANZAKCIÓ azonosítóját claimeli — tehát a feloldás nem
+ *    talált tulajdonost: öt újrapróbálás, aztán dead letter.
+ *
+ * És mindez azon a szolgáltatón, ahol a fizetés a hosztolt oldalon fejeződik
+ * be — az IPN az EGYETLEN értesítés —, és ahol `payout_reporting` híján
+ * rekonciliáció sincs, ami utólag megtalálná. Egy SimplePay-jel kifizetett
+ * számla soha nem lett volna kiegyenlítve.
+ *
+ * Az adapter határán belül minden teszt zöld volt. A határ az, ahol nem volt
+ * egy sem.
+ */
+const SP_SECRET = 'ventpay-testing-simplepay-secret-0001';
+
+const SP_HOST = 'https://sandbox.simplepay.hu/payment/v2';
+
+beforeEach(function () {
+    Queue::fake();
+
+    config()->set('ventpay.payments.driver', 'simplepay');
+    config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.payments.simplepay.merchant', 'TESZTMERCHANT');
+    config()->set('ventpay.payments.simplepay.secret', SP_SECRET);
+    config()->set('ventpay.payments.simplepay.endpoint', SP_HOST);
+
+    $this->context = app(TenantContext::class);
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id);
+
+    DB::table('gateway_accounts')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'provider' => 'simplepay',
+        'external_account_id' => 'TESZTMERCHANT',
+        'livemode' => false,
+        'credential_source' => 'env',
+        'display_name' => 'Alpha sandbox',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $this->context->forget();
+});
+
+/**
+ * @param  array<string, mixed>  $body
+ */
+function post_simplepay_ipn(array $body): string
+{
+    $payload = (string) json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+    test()->call('POST', '/webhooks/simplepay', [], [], [], [
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_SIGNATURE' => base64_encode(hash_hmac('sha384', $payload, SP_SECRET, true)),
+    ], $payload)->assertOk();
+
+    return (string) DB::table('gateway_events')
+        ->where('provider', 'simplepay')
+        ->orderByDesc('received_at')
+        ->value('id');
+}
+
+it('az ÉRTESÍTÉS eljut a feldolgozásig — nem esik a „nem érdekel" kategóriába', function () {
+    $stored = post_simplepay_ipn([
+        'transactionId' => '9912345',
+        'orderRef' => 'vp-1',
+        'status' => 'FINISHED',
+        'finishDate' => '2026-04-01T10:00:00+02:00',
+    ]);
+
+    expect($stored)->not->toBe('');
+
+    // A szolgáltatót visszakérdezzük — a payload csak trigger. Az objektumnak
+    // nincs tulajdonosa (ebben a tesztben nincs fizetés mögötte), tehát a
+    // feloldás jogosan bukik; amit MÉRÜNK, az hogy egyáltalán ELINDUL.
+    Http::fake([SP_HOST.'/query' => function ($request) {
+        $raw = (string) json_encode(['transactions' => []]);
+
+        return Http::response($raw, 200, [
+            'Signature' => base64_encode(hash_hmac('sha384', $raw, SP_SECRET, true)),
+        ]);
+    }]);
+
+    try {
+        app(GatewayEventProcessor::class)->process($stored);
+    } catch (Throwable) {
+        // A feloldatlan objektum a helyes viselkedés itt; a csendes
+        // „ignored" lenne a hiba.
+    }
+
+    expect(DB::table('gateway_event_processing')->where('gateway_event_id', $stored)->value('state'))
+        ->not->toBe('ignored', 'A simplepay értesítés a „nem érdekel" ágra esett');
+});
+
+it('az ALÁÍRATLAN értesítést a végpont visszautasítja', function () {
+    $payload = (string) json_encode(['transactionId' => '9912345', 'status' => 'FINISHED']);
+
+    $this->call('POST', '/webhooks/simplepay', [], [], [], [
+        'CONTENT_TYPE' => 'application/json',
+    ], $payload)->assertStatus(400);
+
+    expect(DB::table('gateway_events')->where('provider', 'simplepay')->count())->toBe(0);
+});
+
+it('a MÁSODIK állapotról szóló értesítés nem duplikátum', function () {
+    // A szolgáltató ugyanarról a tranzakcióról többször értesít. Az
+    // azonosítót a tranzakcióra kulcsolva a második — a pénz beérkezése —
+    // duplikátumként eldobódna, és a `(szolgáltató, esemény-id)` egyedi index
+    // csendben nyelné el.
+    post_simplepay_ipn([
+        'transactionId' => '9912345',
+        'orderRef' => 'vp-1',
+        'status' => 'AUTHORIZED',
+        'finishDate' => '2026-04-01T10:00:00+02:00',
+    ]);
+
+    post_simplepay_ipn([
+        'transactionId' => '9912345',
+        'orderRef' => 'vp-1',
+        'status' => 'FINISHED',
+        'finishDate' => '2026-04-01T10:05:00+02:00',
+    ]);
+
+    expect(DB::table('gateway_events')->where('provider', 'simplepay')->count())->toBe(2);
+});
+
+it('a BITAZONOS újraküldés viszont duplikátum', function () {
+    // A másik fele ugyanannak: az azonosítónak stabilnak kell lennie, mert az
+    // aláírásban nincs időbélyeg, tehát a visszajátszás elleni EGYETLEN
+    // védelem az egyediségi index.
+    $body = [
+        'transactionId' => '9912345',
+        'orderRef' => 'vp-1',
+        'status' => 'FINISHED',
+        'finishDate' => '2026-04-01T10:00:00+02:00',
+    ];
+
+    post_simplepay_ipn($body);
+    post_simplepay_ipn($body);
+
+    expect(DB::table('gateway_events')->where('provider', 'simplepay')->count())->toBe(1);
+});

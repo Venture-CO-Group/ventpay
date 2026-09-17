@@ -17,6 +17,7 @@ use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -255,7 +256,7 @@ it('a SZOLGÁLTATÓ hibakódját a MAG szótárára fordítja', function () {
     }
 });
 
-it('az ESEMÉNY típusa a szolgáltató nevét viseli, mert a tábla közös', function () {
+it('az ESEMÉNY típusa a szolgáltató nevét viseli, és a MAG által claimelt hivatkozást', function () {
     $event = $this->gateway->parseEvent((string) json_encode([
         'transactionId' => '9912345',
         'orderRef' => 'vp-1',
@@ -263,9 +264,131 @@ it('az ESEMÉNY típusa a szolgáltató nevét viseli, mert a tábla közös', f
         'finishDate' => '2026-04-01T10:00:00+02:00',
     ]));
 
-    expect($event->id)->toBe('9912345')
-        ->and($event->type)->toBe('simplepay.finished')
-        ->and($event->objectReference)->toBe('vp-1');
+    // A hivatkozás az, amit a `reference()` ad vissza — a tranzakció
+    // azonosítója. A megrendelés hivatkozását adva minden értesítés
+    // feloldhatatlan lenne: öt újrapróbálás, aztán dead letter, azon az
+    // EGYETLEN értesítésen, amit ez a szolgáltató küld.
+    expect($event->type)->toBe('simplepay.finished')
+        ->and($event->objectReference)->toBe('9912345');
+});
+
+it('az esemény AZONOSÍTÓJA a bitazonos újraküldésre stabil, a MÁSIK állapotra más', function () {
+    // Két munka, ami széthúz: STABIL, hogy egy újraküldött értesítés
+    // duplikátum legyen, és ÉRTESÍTÉSENKÉNT EGYEDI, hogy a második valódi — a
+    // pénz beérkezése egy engedélyezés után — ne nyelődjön el. A szolgáltató
+    // egy tranzakcióról többször értesít, és a `(szolgáltató, esemény-id)`
+    // egyedi index eldobja, ami ismétlődik.
+    $authorized = (string) json_encode([
+        'transactionId' => '9912345', 'orderRef' => 'vp-1', 'status' => 'AUTHORIZED',
+        'finishDate' => '2026-04-01T10:00:00+02:00',
+    ]);
+    $finished = (string) json_encode([
+        'transactionId' => '9912345', 'orderRef' => 'vp-1', 'status' => 'FINISHED',
+        'finishDate' => '2026-04-01T10:05:00+02:00',
+    ]);
+
+    expect($this->gateway->parseEvent($authorized)->id)
+        ->toBe($this->gateway->parseEvent($authorized)->id)
+        ->and($this->gateway->parseEvent($finished)->id)
+        ->not->toBe($this->gateway->parseEvent($authorized)->id);
+});
+
+it('az ENGEDÉLYEZÉS nem kiegyenlítés', function () {
+    // Egy foglalás nem beérkezett pénz, és ez az adapter nem tud capture-t —
+    // nem is deklarál `delayed_capture`-t. Kiegyenlítettnek olvasva a bizonylat
+    // rendezett lenne, a ledger bevételt könyvelne, a zárolás pedig napokon
+    // belül lejárna; és `payout_reporting` híján semmi nem találná meg.
+    Http::fake([SIMPLEPAY_HOST.'/query' => simplepay_reply([
+        'transactions' => [[
+            'transactionId' => '9912345', 'currency' => 'HUF', 'total' => '31000',
+            'status' => 'AUTHORIZED',
+        ]],
+    ])]);
+
+    expect($this->gateway->findPaymentIntent('vp-1', Money::of(31_000, $this->huf))?->status)
+        ->toBe(PaymentIntentStatus::Processing);
+});
+
+it('a VISSZATÉRÍTÉS a SAJÁT hivatkozását küldi el, nem a fizetését', function () {
+    // Enélkül a `findRefund()` később olyan azonosítóval kérdez, amit a
+    // szolgáltató sosem kapott meg: egy időtúllépéses visszatérítés örökre
+    // `unknown` marad, és rekonciliáció sincs, ami megtalálná.
+    Http::fake([SIMPLEPAY_HOST.'/refund' => simplepay_reply([
+        'transactionId' => 're_1', 'currency' => 'HUF', 'refundTotal' => '10000', 'status' => 'FINISHED',
+    ])]);
+
+    $this->gateway->refund(new RefundRequest(
+        paymentReference: 'vp-1',
+        amount: Money::of(10_000, $this->huf),
+        idempotencyKey: 'ref-1',
+    ));
+
+    Http::assertSent(fn ($request): bool => str_contains($request->body(), '"orderRef":"ref-1"')
+        && str_contains($request->body(), '"originalOrderRef":"vp-1"'));
+});
+
+it('a VÁLASZ nem lehet a saját kérésünk visszatükrözve', function () {
+    // Mindkét irány ugyanazzal a kulccsal és konstrukcióval van aláírva, tehát
+    // egy érvényes (törzs, aláírás) pár az egyik irányban érvényes a másikban
+    // is — és aki a választ ki tudja cserélni, az pont az, aki a kérést látja.
+    // Mérve: a kérést válaszként visszajátszva egy visszatérítés, ami a
+    // szolgáltatóig el sem jutott, „elfogadva, folyamatban" lett.
+    Http::fake(function ($request) {
+        $raw = $request->body();
+
+        return Http::response($raw, 200, [
+            'Signature' => base64_encode(hash_hmac('sha384', $raw, SIMPLEPAY_SECRET, true)),
+        ]);
+    });
+
+    expect(fn () => $this->gateway->refund(new RefundRequest(
+        paymentReference: 'vp-1',
+        amount: Money::of(10_000, $this->huf),
+        idempotencyKey: 'ref-1',
+    )))->toThrow(GatewayCallFailed::class, 'carried our own request back');
+});
+
+it('a SÓ kérésenként más, és elég hosszú', function () {
+    Http::fake([SIMPLEPAY_HOST.'/cardcancel' => simplepay_reply(['status' => 'FINISHED'])]);
+
+    $this->gateway->detachPaymentMethod('card_1');
+    $this->gateway->detachPaymentMethod('card_2');
+
+    $salts = [];
+
+    Http::assertSent(function ($request) use (&$salts): bool {
+        /** @var array<string, mixed> $body */
+        $body = json_decode($request->body(), true);
+        $salts[] = (string) ($body['salt'] ?? '');
+
+        return true;
+    });
+
+    expect($salts)->toHaveCount(2)
+        ->and($salts[0])->not->toBe($salts[1])
+        ->and(strlen($salts[0]))->toBe(32);
+});
+
+it('ISMERETLEN végpont-hoszton meg sem szólal', function () {
+    // A részsztring-keresés `sandbox`-ra átengedte a
+    // `https://secure.simplepay.hu/payment/v2?trace=sandbox` alakot: éles pénz
+    // egy teszt-fiók mellett, pont azon a kapun át, ami ezt fogná.
+    config()->set('ventpay.payments.simplepay.endpoint', 'https://valami.mas.example/payment/v2');
+
+    expect(fn () => $this->gateway->detachPaymentMethod('card_1'))
+        ->toThrow(RuntimeException::class, 'neither the live nor the sandbox');
+});
+
+it('RELATÍV dátumkifejezést nem fogad el a szolgáltatótól', function () {
+    // A `Carbon::parse` a `tomorrow`-t is elfogadja, az eredmény pedig a
+    // `provider_created_at` — ami a „van-e újabb" ellenőrzés sorrendje. Egy
+    // jövőbe tett értesítés minden későbbit elavultként elnyelne.
+    $event = $this->gateway->parseEvent((string) json_encode([
+        'transactionId' => '9912345', 'orderRef' => 'vp-1', 'status' => 'FINISHED',
+        'finishDate' => '+10 years',
+    ]));
+
+    expect(Carbon::parse($event->occurredAt)->year)->toBe(now()->year);
 });
 
 it('a MIT terhelés a tárolt tokent viszi, és nem irányít sehova', function () {

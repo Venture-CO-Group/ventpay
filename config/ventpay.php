@@ -146,7 +146,12 @@ return [
             // A sandbox és az éles URL külön kulcs, nem egy kapcsoló: egy
             // elgépelt logikai érték nem küldhet éles pénzt sandboxba vagy
             // fordítva.
-            'endpoint' => env('SIMPLEPAY_ENDPOINT', 'https://secure.simplepay.hu/payment/v2'),
+            //
+            // Az alapértelmezés a SANDBOX. Mivel az élesség ebből a hosztból
+            // következik, egy éles alapérték azt jelentené, hogy a be nem
+            // állított konfiguráció az éles világra mutat — a rossz irányba
+            // tévedés.
+            'endpoint' => env('SIMPLEPAY_ENDPOINT', 'https://sandbox.simplepay.hu/payment/v2'),
         ],
     ],
 

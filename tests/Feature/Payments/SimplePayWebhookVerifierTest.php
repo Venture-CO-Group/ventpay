@@ -41,15 +41,24 @@ beforeEach(function () {
     $this->verifier = new SimplePayWebhookVerifier;
 });
 
-it('a RÖGZÍTETT vektorokat fogadja el', function () {
+it('a RÖGZÍTETT vektorok ALÁÍRÁSA mind egyezik', function () {
+    // A teszt korábbi alakja SEMMIT nem mért. A Pest `toContain`-je
+    // VARIADIKUS tűlista, nem `(tű, üzenet)` pár — tehát a második argumentum
+    // is tűként számított, és egy elutasított aláírás is átment rajta. Négy
+    // vektorból egy volt valóban bizonyítva.
+    //
+    // Most az aláírás-ellenőrzés kimenete van állítva, vektoronként: az üres
+    // és a szóközös törzs ALÁÍRÁSA jó, csak az esemény névtelen — az a MÁSIK
+    // elutasítás, és ezt külön mondjuk ki.
     foreach (simplepay_vectors()['vectors'] as $vector) {
         $verification = $this->verifier->verify($vector['body'], ['Signature' => $vector['signature']]);
 
-        // Az üres és a szóközös törzs nem hordoz tranzakció-azonosítót, tehát
-        // az ALÁÍRÁS jó, az esemény viszont névtelen — a kettő külön elutasítás.
-        $reason = $verification->reason ?? '';
+        expect($verification->reason ?? '')
+            ->not->toContain('does not match the body');
 
-        expect($reason)->not->toContain('does not match the body', $vector['note']);
+        $names = str_contains($vector['body'], '"transactionId"');
+
+        expect($verification->verified)->toBe($names, $vector['note']);
     }
 });
 
