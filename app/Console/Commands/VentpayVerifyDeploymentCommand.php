@@ -6,6 +6,7 @@ namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -82,7 +83,13 @@ final class VentpayVerifyDeploymentCommand extends Command
         try {
             $problem = $check();
         } catch (Throwable $e) {
-            $problem = $e->getMessage();
+            // A QueryException's message carries the connection name, host,
+            // port and database, and this line goes into a deployment report.
+            // Checks sanitise their own returned reasons; this is the path for
+            // the ones that did not get the chance.
+            $problem = $e instanceof QueryException
+                ? 'The check could not run (QueryException).'
+                : $e->getMessage();
         }
 
         if ($problem === null) {
@@ -222,8 +229,13 @@ final class VentpayVerifyDeploymentCommand extends Command
         // report. Measured on a non-current slot: this command printed "ok" and
         // exited zero while `record()` died on `varchar(16)` and handed the
         // caller a driver exception carrying the connection's host and port.
+        /** @var int|string $slot */
         foreach (array_merge([$keyId], array_keys($keys)) as $slot) {
-            if (preg_match('/^[a-z0-9][a-z0-9_-]{0,15}$/', (string) $slot) !== 1) {
+            // `(string)` at the use, not at the assignment: a decimal array key
+            // is an int however it was written, so a slot named `2026` is an
+            // int here — and under strict types it reaches `ReferenceDigest` as
+            // a TypeError on every report, while this check says "ok".
+            if (preg_match('/^[a-z][a-z0-9_-]{0,15}$/', (string) $slot) !== 1) {
                 return "The usage reference key id '{$slot}' is not a label of up to sixteen "
                     .'lowercase characters; every usage report would fail on it.';
             }
@@ -319,7 +331,17 @@ final class VentpayVerifyDeploymentCommand extends Command
             // a deployment report.
             return 'Cannot tell which usage reference keys are still in use ('.class_basename($e).').';
         } finally {
-            $database->statement('select set_config(?, ?, false)', [$variable, '']);
+            try {
+                $database->statement('select set_config(?, ?, false)', [$variable, '']);
+            } catch (Throwable) {
+                // The session ends with the command, and the safe direction is
+                // the one this was heading in anyway — an unset variable is a
+                // closed policy, not an open one. What must not happen is a
+                // failed cleanup REPLACING the sanitised answer above: PHP lets
+                // an exception from `finally` win over the `catch` return, and
+                // then the driver's message — connection name, host, port,
+                // database — goes into the deployment report after all.
+            }
         }
 
         if ($orphans === []) {

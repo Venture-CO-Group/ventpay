@@ -197,3 +197,20 @@ it('a kulcsazonosító CÍMKE, nem szabad szöveg', function () {
             ->toThrow(RuntimeException::class, 'not a label');
     }
 });
+
+it('SZÁMJEGY-nevű kulcsrést nem fogad el', function () {
+    // A PHP a decimális tömbkulcsot visszaalakítja `int`-té, és egy `(string)`
+    // cast az értékadásnál ezt NEM állítja meg. Mérve: egy `2026` nevű rés
+    // átment a mintán, a telepítés-ellenőrző „ok"-ot írt, aztán minden jelentés
+    // `TypeError`-ral halt meg a címke-ellenőrzésnél, strict types alatt. A
+    // címke ezért BETŰVEL kezdődik — egy azonosító, ami nem lehet egész szám,
+    // a legolcsóbb módja annak, hogy végig string maradjon.
+    config()->set('ventpay.metering.reference_key_id', 'v1');
+    config()->set('ventpay.metering.reference_keys', [
+        'v1' => 'ventpay-testing-usage-digest-key-000',
+        '2026' => 'ventpay-testing-usage-digest-key-002',
+    ]);
+
+    expect(fn () => (new ReferenceDigest)->underEveryKey('t', 'api_calls', 'batch-1'))
+        ->toThrow(RuntimeException::class, 'not a label');
+});

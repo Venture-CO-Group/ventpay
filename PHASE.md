@@ -503,6 +503,49 @@ eddigi nem tudta, mert ott az aktuális kulcs egyúttal az első is volt); egy �
 helyesírás-halmaz most hangosan megáll, mert az `insert([])` csendben `true`-t
 ad, és az identitás nélküli fogyasztás-sor megint kétszer kiszámlázható batch.
 
+### A nyolcadik kör — nulla blokkoló, és két mérési lyuk, ami zölden visszavonható volt
+
+A packet **átment**. Ami maradt, azt a `BACKLOG.md` sorolja fel; két tételt
+viszont még ebbe a PR-be tettem, mert nem hibák voltak, hanem **mérési lyukak** —
+és pont a kör két legfontosabb javítását hagyták őrizetlenül:
+
+- **A `countIgnoringRowSecurity()` tulajdonosi ága mérhetetlen volt.** A FORCE
+  levétele meg volt mérve, de az, hogy a számolás MIT AD VISSZA, nem: a
+  visszatérést `return 0;`-ra cserélve és a két őr küszöbét `> 1`-re állítva a
+  teljes készlet zöld maradt — vagyis mindkét őr no-op lehetett volna,
+  észrevétlenül. Most egy teszt a tulajdonosi kapcsolaton futtatja mindkét
+  irányt; mind a három mutáció bukik rajta
+- **A bérlőnkénti árva-kulcs olvasás mérhetetlen volt.** A bérlő-kötés egyetlen
+  sorát törölve minden zöld maradt — mert a dev és a CI tulajdonosa superuser
+  BYPASSRLS-sel, tehát a globális lekérdezés kötés nélkül is őszinte. Élesben,
+  ahol a tulajdonos szándékosan nem superuser, ez az egyetlen, amitől az
+  ellenőrzés lát bármit is. Az új teszt az alkalmazás-szerepen futtatja a
+  parancsot, ami ugyanazt a policy-utat járja
+
+És két valódi hiba, mindkettő szűk felületen:
+
+- **A `finally` megkerülte a saját fertőtlenítő `catch`-ét.** A `catth` ág
+  szándékosan csak a kivétel osztálynevét adja vissza, mert a driver üzenete
+  viszi a kapcsolat nevét, hostját, portját és adatbázisát — a `finally`-ból
+  dobott kivétel viszont PHP-ban FELÜLÍRJA a `catch` visszatérési értékét, és
+  akkor a nyers üzenet mégis a telepítési riportba kerül. A realista kiváltó ok
+  egy kapcsolatvesztés a ciklus közben. A `check()` általános ága is ezt tette
+  minden ellenőrzésre
+- **Egy `2026` nevű kulcsrés `int`-té alakul.** A PHP a decimális tömbkulcsot
+  visszaalakítja egésszé, és a `(string)` cast az ÉRTÉKADÁSNÁL nem állítja meg —
+  az előző kör N14-es javítása tehát no-op volt, csak a `TypeError` költözött
+  odébb, miközben a telepítés-ellenőrző „ok"-ot írt fölé. A címke most **betűvel
+  kezdődik**: egy azonosító, ami nem lehet egész szám, a legolcsóbb módja annak,
+  hogy végig string maradjon
+
+**Nyolc kör mérlege.** Tizenhat blokkoló, és az elsők után **mind a saját
+előző kör javításából jött**. A minta annyira megbízható lett, hogy szabállyá
+érdemes tenni: *a javítás ugyanolyan review-t kap, mint az eredeti kód* — és a
+review első kérdése az legyen, hogy az előző kör mit hozott be. A másik
+állandó: egy zöld teszt lehet zöld rossz okból, és ezt csak mutáció mutatja meg
+— ebben a packetben hatszor fordult elő, hogy egy általam írt új teszt nem
+tudott elbukni, egyszer pedig hogy a hibát rögzítette a helyén.
+
 - **nem definiál mérőt a katalógusból.** Egy ár a KULCSRA hivatkozik; a mérő
   egysége és aggregációja olyan tudás, amit a katalógus nem hordoz. Egy
   elgépelt kulcs egy áron ma addig csendes, amíg valaki fogyasztást nem jelent

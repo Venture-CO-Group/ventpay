@@ -57,8 +57,13 @@ final readonly class ReferenceDigest
     /**
      * The identifier goes in a column and into error messages, so it is a
      * label, not free text.
+     *
+     * A LETTER first, which is not decoration: PHP turns a decimal array key
+     * back into an int, so a slot named `2026` would be an int wherever the
+     * config is read, and a label that cannot be an integer is the cheapest way
+     * to keep the key id a string end to end.
      */
-    private const KEY_ID_PATTERN = '/^[a-z0-9][a-z0-9_-]{0,15}$/';
+    private const KEY_ID_PATTERN = '/^[a-z][a-z0-9_-]{0,15}$/';
 
     /**
      * Which key new digests are made with.
@@ -103,6 +108,7 @@ final readonly class ReferenceDigest
 
         $digests = [];
 
+        /** @var int|string $keyId */
         foreach (array_keys($this->keys()) as $keyId) {
             // EVERY slot, not just the current one — the same reasoning the
             // deployment check applies to the secrets. A slot name goes into a
@@ -111,14 +117,23 @@ final readonly class ReferenceDigest
             // the connection's host, port and database into the request path.
             $this->refuseUnusableLabel($keyId);
 
-            $digests[$keyId] = $this->under($keyId, $tenantId, $meterKey, $reference);
+            $digests[(string) $keyId] = $this->under((string) $keyId, $tenantId, $meterKey, $reference);
         }
 
         return $digests;
     }
 
-    private function refuseUnusableLabel(string $keyId): void
+    /**
+     * `int|string`, because PHP turns a decimal array key back into an int and
+     * a `(string)` cast on the way in does NOT stop it — measured: a slot named
+     * `2026` passed the pattern, the deployment check printed "ok", and then
+     * every report died on a TypeError here, under strict types. The cast has
+     * to happen at the parameter, which is the one place it holds.
+     */
+    private function refuseUnusableLabel(int|string $keyId): void
     {
+        $keyId = (string) $keyId;
+
         if (preg_match(self::KEY_ID_PATTERN, $keyId) !== 1) {
             throw new RuntimeException(
                 "The usage reference key id '{$keyId}' is not a label of up to sixteen lowercase characters."

@@ -125,12 +125,19 @@ it('megszólal, ha egy NEM AKTUÁLIS kulcs titka túl rövid', function () {
         ->assertFailed();
 });
 
-it('megszólal, ha egy identitás olyan kulcson áll, ami már nincs konfigurálva', function () {
-    // Egy kulcs nyugdíjazása pontosan azokat a referenciákat szabadítja fel,
-    // amiket az a kulcs írt le — ez a forgatás egyetlen romboló lépése.
-    // Semmi más nem mondja meg, hány ilyen sor van; az operátor egy számláról
-    // tudná meg.
-    $tenant = DB::connection('pgsql_owner')->table('tenants')->insertGetId([
+/**
+ * Egy identitás, ami olyan kulcson áll, ami már nincs konfigurálva — a
+ * tulajdonosi kapcsolaton, mert az ellenőrzés a saját munkamenetében fut.
+ *
+ * A bizonylatot a hívó készíti: a `createBillingDocument` védett, tehát csak a
+ * teszt törzsében kötött closure-ből érhető el.
+ *
+ * @param  callable(string): string  $makeDocument
+ * @return callable(): void a takarítás
+ */
+function seed_orphan_identity(callable $makeDocument): callable
+{
+    $tenant = (string) DB::connection('pgsql_owner')->table('tenants')->insertGetId([
         'id' => (string) Str::uuid(),
         'slug' => 'kulcs-'.Str::random(6),
         'name' => 'Kulcs Kft.',
@@ -139,14 +146,14 @@ it('megszólal, ha egy identitás olyan kulcson áll, ami már nincs konfigurál
         'updated_at' => now(),
     ], 'id');
 
-    $document = $this->createBillingDocument((string) $tenant, connection: 'pgsql_owner');
     $owner = DB::connection('pgsql_owner');
+    $document = $makeDocument($tenant);
     $subscriptionId = (string) $owner->table('billing_documents')->where('id', $document)->value('subscription_id');
 
     $recordId = (string) Str::uuid();
     $owner->table('usage_records')->insert([
         'id' => $recordId,
-        'tenant_id' => (string) $tenant,
+        'tenant_id' => $tenant,
         'subscription_id' => $subscriptionId,
         'meter_key' => 'api_calls',
         'quantity' => 10,
@@ -156,7 +163,7 @@ it('megszólal, ha egy identitás olyan kulcson áll, ami már nincs konfigurál
     ]);
 
     $owner->table('usage_reference_digests')->insert([
-        'tenant_id' => (string) $tenant,
+        'tenant_id' => $tenant,
         'meter_key' => 'api_calls',
         // A konfigurációban nincs ilyen rés.
         'digest_key_id' => 'v0',
@@ -165,14 +172,48 @@ it('megszólal, ha egy identitás olyan kulcson áll, ami már nincs konfigurál
         'created_at' => now(),
     ]);
 
+    return function () use ($owner, $tenant): void {
+        $owner->table('usage_reference_digests')->where('tenant_id', $tenant)->delete();
+        $owner->table('usage_records')->where('tenant_id', $tenant)->delete();
+        $owner->table('tenants')->where('id', $tenant)->delete();
+    };
+}
+
+it('megszólal, ha egy identitás olyan kulcson áll, ami már nincs konfigurálva', function () {
+    // Egy kulcs nyugdíjazása pontosan azokat a referenciákat szabadítja fel,
+    // amiket az a kulcs írt le — ez a forgatás egyetlen romboló lépése.
+    // Semmi más nem mondja meg, hány ilyen sor van; az operátor egy számláról
+    // tudná meg.
+    $cleanUp = seed_orphan_identity(fn (string $t): string => $this->createBillingDocument($t, connection: 'pgsql_owner'));
+
     try {
         $this->artisan('ventpay:verify-deployment')
             ->expectsOutputToContain('no longer configured')
             ->assertFailed();
     } finally {
-        $owner->table('usage_reference_digests')->where('tenant_id', (string) $tenant)->delete();
-        $owner->table('usage_records')->where('tenant_id', (string) $tenant)->delete();
-        $owner->table('tenants')->where('id', (string) $tenant)->delete();
+        $cleanUp();
+    }
+});
+
+it('VALÓDI RLS alatt, nem BYPASSRLS szereppel is megtalálja az árvát', function () {
+    // Ez az, amit a superuser CI elrejt. Az ellenőrzés bérlőnként köti a
+    // session-változót és a policy alatt olvas — élesben, ahol a tulajdonos
+    // szándékosan nem superuser, EZ az egyetlen, amitől lát bármit is. A
+    // bérlő-kötés egyetlen sorát törölve a fenti teszt zölden átmegy, mert a
+    // dev és a CI tulajdonosa superuser + BYPASSRLS, tehát a globális
+    // lekérdezés kötés nélkül is őszinte.
+    //
+    // Az alkalmazás-szerep ugyanazt a policy-utat járja, mint egy nem superuser
+    // tulajdonos — a `tenant_isolation` policy `TO PUBLIC`, tehát mindkettőre
+    // illeszkedik.
+    $cleanUp = seed_orphan_identity(fn (string $t): string => $this->createBillingDocument($t, connection: 'pgsql_owner'));
+
+    try {
+        $this->artisan('ventpay:verify-deployment --connection=pgsql')
+            ->expectsOutputToContain('no longer configured')
+            ->assertFailed();
+    } finally {
+        $cleanUp();
     }
 });
 
@@ -228,4 +269,36 @@ it('megszólal, ha egy NEM AKTUÁLIS rés neve nem címke', function () {
     $this->artisan('ventpay:verify-deployment')
         ->expectsOutputToContain('not a label')
         ->assertFailed();
+});
+
+it('a digest-migráció TULAJDONOSKÉNT a nem üres usage_records-ra megáll', function () {
+    // A másik ág, ami eddig mérhetetlen volt. A `UsageRecordingTest` a NEM
+    // tulajdonosi ágat méri (az `alter table` jogosultsági hibáját); azt, hogy
+    // a FORCE levétele után a SZÁMOLÁS mit ad vissza, semmi. Mérve: a
+    // `countIgnoringRowSecurity()` visszatérését `return 0;`-ra cserélve, és a
+    // két őr küszöbét `> 1`-re állítva, a teljes készlet zöld maradt — vagyis
+    // mindkét őr no-op lehetett volna, észrevétlenül.
+    //
+    // Itt a tulajdonosi kapcsolat az alapértelmezett, tehát a `no force`
+    // sikerül, és a számolás valóban lefut.
+    $cleanUp = seed_orphan_identity(fn (string $t): string => $this->createBillingDocument($t, connection: 'pgsql_owner'));
+
+    $migration = require database_path(
+        'migrations/2026_09_28_100000_usage_reference_digest_carries_uniqueness.php'
+    );
+
+    $previous = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_owner');
+
+    try {
+        expect(fn () => $migration->up())
+            ->toThrow(RuntimeException::class, 'already holds rows');
+
+        // És ugyanígy visszafelé: a visszagörgetés eldobná az identitásokat.
+        expect(fn () => $migration->down())
+            ->toThrow(RuntimeException::class, 'identities, and rolling back');
+    } finally {
+        DB::setDefaultConnection($previous);
+        $cleanUp();
+    }
 });
