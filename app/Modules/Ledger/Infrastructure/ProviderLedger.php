@@ -63,6 +63,21 @@ final class ProviderLedger
         // key, would reconcile cleanly and close its months.
         $this->gateway->assertUsable();
 
+        // And that this provider can answer the question at all. The
+        // capability list says so (specifikáció 12.1), and until now nothing
+        // in the application ever read it — `capabilities()` was declared by
+        // every adapter and required by nobody.
+        //
+        // The cost of not asking is a LYING REPORT, not a missing feature. A
+        // provider with no ledger API returns an empty window, the run reads
+        // that as "the provider says nothing happened", and every settled
+        // payment of ours becomes an `unknown_transaction` — a month that can
+        // never close, and an operator explaining discrepancies one by one
+        // that are an artefact of the provider having no such endpoint.
+        // "I cannot tell you" and "nothing happened" are different answers in
+        // accounting, and this is where they were being conflated.
+        $this->gateway->capabilities()->require('payout_reporting');
+
         $key = $this->key($from, $until);
 
         if (! isset($this->windows[$key])) {

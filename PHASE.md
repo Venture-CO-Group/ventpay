@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.4 — Használatmérés (`feat/m5-usage`)
+**Aktuális packet:** M6.0 — A képességlista teherhordóvá tétele (`feat/m6-second-gateway`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -15,7 +15,7 @@
 | M2 — Stripe (Track B) | ✅ kész | `m2` |
 | M3 — Adó + FX + Számlázz.hu (Track C) | ✅ kész | `m3` |
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
-| M5 — Admin UI, reporting, SDK | 🟡 folyamatban | — |
+| M5 — Admin UI, reporting, SDK | 🟡 részben kész (M5.1 és az SDK blokkolva, #56) | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
 
 ## M5.3 packet állapota — Kimenő webhook-kézbesítés (2026-09-17)
@@ -3390,3 +3390,47 @@ Fedettség: 95,6% (kapu 85%). Tesztek: 139.
 ## Emlékeztető a session elején
 
 Az M0 lezárása előtt **nincs párhuzamos track**. A `--track` argumentum ilyenkor hibát ad.
+
+---
+
+## M6.0 packet — A képességlista teherhordóvá tétele (2026-09-17)
+
+Ág: `feat/m6-second-gateway`. A fázisterv M6-ja a **második gateway adaptert**
+nevezi a fázis lakmusztesztjének: *„Ha a felvételéhez a core-t módosítani kell,
+az absztrakció rossz, és azt itt kell javítani, nem a harmadik adapternél."*
+
+**Miért M6, ha az M5 nincs kész.** Az M5.1 (admin SPA) és az SDK a `@venture/design`,
+`@venture/ui` és `@venture/sdk` csomagokon áll, amiket a szabály tiltja lokálisan
+pótolni (#56); M5.2 és M5.3 és M5.4 kész. Az M6 család-integrációs packetjei
+(ventSign, ventCookie, ventMail, ventVault) mind olyan appokra várnak, amik nem
+élnek. Ami marad és **tisztán ventPay-en belüli**: a második gateway adapter és a
+v2 csontváz. Ha a tulajdonos másképp sorolná, egy mondat visszafordítja.
+
+**És a lakmuszteszt az első kérdésnél eredményt adott, adapter nélkül.**
+
+- **A `capabilities()` deklaráció volt, amit éles kódban soha senki nem olvasott.**
+  A spec 12.1 szerint ez mondja meg, mit tud egy szolgáltató; a `require()`-nek
+  **nulla hívója volt** az `app/` alatt. Minden adapter deklarálta, csak a
+  tesztek olvasták
+- **És emiatt el is csúszott a kódtól.** A Stripe adapter listája
+  `payout_reporting`-ot TAGADOTT — „a Stripe feature with no code here" —,
+  miközben a `balanceTransactions()`-je lapoz, forrásobjektumot bont ki, és az
+  **egész rekonciliáció rajta fut**. Egy képesség, amit az adapter tud, és a
+  deklarációja letagad. A meglévő teszt ezt a tagadást rögzítette
+- **A Null driver a másik irányba hazudott.** Üres oldalt adott vissza a
+  kiegyenlítési riportra, holott a saját listája szerint nem tud ilyet — és a
+  rekonciliáció ezt „a szolgáltató szerint nem történt semmi"-ként dolgozza fel.
+  **„Nem tudom megmondani" és „nem történt semmi" a pénzügyben két különböző
+  válasz.** Egybeejtve minden helyi fizetés `unknown_transaction` lesz, a hónap
+  sosem zárható, és az operátor egyesével magyaráz olyan eltéréseket, amik nem
+  eltérések — csak a szolgáltatónak nincs ilyen API-ja
+- **A parancs bérlőnkénti tűrése itt ellene dolgozott.** Egy kiesés ellen helyes,
+  hogy egy bérlő hibája nem állítja meg a többit — de az, hogy a szolgáltató tud-e
+  főkönyvet jelenteni, a SZOLGÁLTATÓ tulajdonsága, minden bérlőre ugyanaz. Száz
+  azonos log-sor temette volna el az egyetlen tényt, ami számít. Most egyszer
+  mondja meg, és megáll
+
+Ez a packet tehát nem az adapter, hanem **az adapter előfeltétele**: a második
+gateway ott fog különbözni az elsőtől, ahol a képességlista különbözik, és egy
+listát, amit senki nem olvas, nem lehet különbözésre használni. A Barion/SimplePay
+adapter a következő packet.

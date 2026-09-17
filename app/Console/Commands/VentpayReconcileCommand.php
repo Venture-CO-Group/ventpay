@@ -6,6 +6,7 @@ namespace App\Console\Commands;
 
 use App\Modules\Ledger\Domain\Contracts\Reconciliation;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
+use App\Modules\Payments\Domain\UnsupportedCapability;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
@@ -76,6 +77,20 @@ final class VentpayReconcileCommand extends Command
                         $tenant->id,
                         fn () => app(Reconciliation::class)->run($from, $until, $currency)
                     );
+                } catch (UnsupportedCapability $e) {
+                    // NOT per-tenant, so not carried on. Whether the configured
+                    // provider can report its own ledger is a property of the
+                    // provider, identical for every tenant — carrying on would
+                    // produce one identical failure per tenant per currency and
+                    // bury the one fact that matters in a hundred log lines.
+                    // Said once, and the run stops.
+                    $this->error(
+                        'The configured payment provider cannot report its own ledger, so there is '
+                        .'nothing to reconcile against. This is not an outage and not a tenant '
+                        .'problem: the adapter says so itself. ('.$e->getMessage().')'
+                    );
+
+                    return self::FAILURE;
                 } catch (Throwable $e) {
                     // Logged and carried on. One tenant's provider outage must
                     // not leave every other tenant unreconciled — and an
