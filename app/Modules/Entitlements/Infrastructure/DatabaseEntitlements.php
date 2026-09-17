@@ -14,13 +14,16 @@ use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use Closure;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * The entitlement answer, cached and versioned (specifikáció 15.3).
@@ -56,7 +59,7 @@ final readonly class DatabaseEntitlements implements Entitlements
 
     public function forCustomer(string $customerId): EntitlementSnapshot
     {
-        $cached = $this->cache->get($this->key($customerId));
+        $cached = $this->remember(fn () => $this->cache->get($this->key($customerId)));
 
         if ($cached instanceof EntitlementSnapshot) {
             return $cached;
@@ -69,11 +72,11 @@ final readonly class DatabaseEntitlements implements Entitlements
         // history exists to close.
         $this->recordIfChanged($snapshot);
 
-        $this->cache->put(
+        $this->remember(fn () => $this->cache->put(
             $this->key($customerId),
             $snapshot,
             (int) Config::get('ventpay.entitlements.cache_ttl', 300)
-        );
+        ));
 
         return $snapshot;
     }
@@ -90,7 +93,33 @@ final readonly class DatabaseEntitlements implements Entitlements
 
     public function forget(string $customerId): void
     {
-        $this->cache->forget($this->key($customerId));
+        $this->remember(fn () => $this->cache->forget($this->key($customerId)));
+    }
+
+    /**
+     * The cache, treated as an optimisation rather than a dependency.
+     *
+     * The whole premise of this packet is that a consuming app survives ventPay
+     * being unreachable. A ventPay that cannot answer because Redis is down
+     * would be the same failure one layer in — and the database alone can
+     * answer every question here, a little slower.
+     *
+     * @template TReturn
+     *
+     * @param  Closure(): TReturn  $work
+     * @return TReturn|null
+     */
+    private function remember(Closure $work): mixed
+    {
+        try {
+            return $work();
+        } catch (Throwable $e) {
+            Log::warning('The entitlement cache is unavailable; answering from the database.', [
+                'exception' => $e::class,
+            ]);
+
+            return null;
+        }
     }
 
     /**
@@ -135,20 +164,27 @@ final readonly class DatabaseEntitlements implements Entitlements
         $now = Date::now();
 
         try {
-            $this->snapshots()->insert([
-                'id' => (string) Str::uuid(),
-                'tenant_id' => $this->tenants->id(),
-                'customer_id' => $snapshot->customerId,
-                'version' => $version,
-                'plan_key' => $snapshot->plan,
-                'status' => $snapshot->status,
-                'access' => $snapshot->access->value,
-                'features' => json_encode((object) $snapshot->features, JSON_THROW_ON_ERROR),
-                'valid_until' => $snapshot->validUntil,
-                'etag' => $snapshot->etag,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
+            // In a nested transaction, which PostgreSQL makes a SAVEPOINT. A
+            // failed statement aborts its whole transaction, so catching the
+            // unique violation without one leaves the connection poisoned —
+            // and this is a public contract: the first module that asks for an
+            // entitlement inside a transaction would lose its entire write.
+            $this->database->connection()->transaction(function () use ($snapshot, $version, $now): void {
+                $this->snapshots()->insert([
+                    'id' => (string) Str::uuid(),
+                    'tenant_id' => $this->tenants->id(),
+                    'customer_id' => $snapshot->customerId,
+                    'version' => $version,
+                    'plan_key' => $snapshot->plan,
+                    'status' => $snapshot->status,
+                    'access' => $snapshot->access->value,
+                    'features' => json_encode((object) $snapshot->features, JSON_THROW_ON_ERROR),
+                    'valid_until' => $snapshot->validUntil,
+                    'etag' => $snapshot->etag,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+            });
         } catch (UniqueConstraintViolationException) {
             // Two readers computed the same next version at once. One of them
             // wrote it; the other has nothing to add, and the event belongs to

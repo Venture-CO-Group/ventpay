@@ -156,10 +156,77 @@ it('az ETag nem függ a jogosultságok SORRENDJÉTŐL', function () {
     expect($first->etag)->toBe($second->etag);
 });
 
-it('minden előfizetői állapotra van válasz', function () {
-    // Egy új állapot nem csúszhat át hallgatólagosan teljes hozzáférésre.
-    foreach (SubscriptionState::cases() as $state) {
-        expect((new EntitlementResolver)->resolve('cus-1', [facts($state)])->access)
-            ->toBeInstanceOf(EntitlementAccess::class);
-    }
+it('minden állapothoz a MEGNEVEZETT hozzáférés tartozik', function (string $state, string $access) {
+    // A korábbi változat vákuumban volt igaz: egy enumot visszaadó `match`-re
+    // a „kapott valamit" állítás mindig teljesül. A review mutánsa ezt ki is
+    // használta — `incomplete` és `incomplete_expired` TELJES hozzáférésre
+    // állítva a 2127 tesztes készlet zöld maradt, vagyis a regisztrált, de
+    // soha nem fizető ügyfél megkapta volna a fizetős terméket.
+    expect((new EntitlementResolver)->resolve('cus-1', [facts(SubscriptionState::from($state))])->access->value)
+        ->toBe($access);
+})->with([
+    ['active', 'full'],
+    ['trialing', 'full'],
+    ['past_due', 'full'],
+    ['unpaid', 'read_only'],
+    ['paused', 'read_only'],
+    ['canceled', 'revoked'],
+    // A frissen létrehozott előfizetés állapota: fizetés nélkül nincs termék.
+    ['incomplete', 'revoked'],
+    ['incomplete_expired', 'revoked'],
+]);
+
+it('és a felsorolás LEFEDI az összes állapotot', function () {
+    // Enélkül egy új állapot úgy kerülne be, hogy a fenti táblázat nem tud
+    // róla — és a hiánya nem bukna el sehol.
+    $covered = ['active', 'trialing', 'past_due', 'unpaid', 'paused', 'canceled', 'incomplete', 'incomplete_expired'];
+
+    expect(array_map(fn (SubscriptionState $s): string => $s->value, SubscriptionState::cases()))
+        ->toEqualCanonicalizing($covered);
+});
+
+it('az ETag a PLAN-tól is függ', function () {
+    // Azonos funkciókészletű plan-váltás (`pro` → `pro-eu`) is változás: a
+    // fogyasztó app a plan nevét mutatja a felhasználónak.
+    $resolver = new EntitlementResolver;
+
+    $pro = $resolver->resolve('cus-1', [facts(SubscriptionState::Active)]);
+    $other = $resolver->resolve('cus-1', [new SubscriptionFacts('sub-1', 'pro-eu', SubscriptionState::Active, [], Carbon::parse('2026-10-09T00:00:00Z'))]);
+
+    expect($pro->etag)->not->toBe($other->etag);
+});
+
+it('és az ÉRVÉNYESSÉG végétől is', function () {
+    // A periódus megújulása változás: a fogyasztó app eddig cache-el.
+    $resolver = new EntitlementResolver;
+
+    $october = $resolver->resolve('cus-1', [facts(SubscriptionState::Active, [], Carbon::parse('2026-10-09T00:00:00Z'))]);
+    $november = $resolver->resolve('cus-1', [facts(SubscriptionState::Active, [], Carbon::parse('2026-11-09T00:00:00Z'))]);
+
+    expect($october->etag)->not->toBe($november->etag);
+});
+
+it('a FIZETŐ előfizetés megelőzi a próbaidőst', function () {
+    // Egy próbaidős enterprise csomag különben legyőzné az aktív pro-t, és a
+    // nagyobb funkciókészletet adná ki — a próbaidő végével mint
+    // `valid_until`, amiig a fogyasztó app cache-el.
+    $snapshot = (new EntitlementResolver)->resolve('cus-1', [
+        new SubscriptionFacts('sub-a', 'pro', SubscriptionState::Active, ['projects' => 50], Carbon::parse('2026-10-01T00:00:00Z')),
+        new SubscriptionFacts('sub-b', 'enterprise', SubscriptionState::Trialing, ['projects' => 500], Carbon::parse('2026-12-01T00:00:00Z')),
+    ]);
+
+    expect($snapshot->plan)->toBe('pro')
+        ->and($snapshot->features)->toBe(['projects' => 50]);
+});
+
+it('teljesen azonos rangú előfizetéseknél a válasz STABIL', function () {
+    // Két aktív előfizetés azonos periódusvéggel: a válasz nem függhet attól,
+    // melyiket érte el előbb a lekérdezés.
+    $a = new SubscriptionFacts('sub-a', 'starter', SubscriptionState::Active, ['projects' => 3], Carbon::parse('2026-10-01T00:00:00Z'));
+    $b = new SubscriptionFacts('sub-b', 'pro', SubscriptionState::Active, ['projects' => 50], Carbon::parse('2026-10-01T00:00:00Z'));
+
+    $resolver = new EntitlementResolver;
+
+    expect($resolver->resolve('cus-1', [$a, $b])->plan)
+        ->toBe($resolver->resolve('cus-1', [$b, $a])->plan);
 });

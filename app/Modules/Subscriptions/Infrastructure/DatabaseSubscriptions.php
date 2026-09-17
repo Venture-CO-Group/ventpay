@@ -682,6 +682,12 @@ final class DatabaseSubscriptions implements Subscriptions
 
             $this->outbox->record(new OutboxEvent($this->eventNameFor($to), [
                 'subscription_id' => $subscriptionId,
+                // Who it is about. A consumer that has to look the customer up
+                // is a consumer reading this module's table — and the one that
+                // did exactly that (entitlements) silently stopped reacting
+                // when the field was missing, because there was nothing to
+                // look up with.
+                'customer_id' => $this->customerIdFor($subscriptionId),
                 'from' => $from->value,
                 'to' => $to->value,
                 'reason' => $reason,
@@ -925,6 +931,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 // person's sentence about a customer has no business on it.
                 $this->outbox->record(new OutboxEvent('subscription.changed', [
                     'subscription_id' => $subscriptionId,
+                    'customer_id' => $this->customerIdFor($subscriptionId),
                     'change' => 'cancel_at_period_end',
                     'reason' => ChangeReason::CustomerRequest->value,
                 ]));
@@ -1096,6 +1103,7 @@ final class DatabaseSubscriptions implements Subscriptions
 
             $this->outbox->record(new OutboxEvent('subscription.changed', [
                 'subscription_id' => $subscriptionId,
+                'customer_id' => $this->customerIdFor($subscriptionId),
                 'change' => 'cancellation_revoked',
                 'reason' => ChangeReason::CustomerRequest->value,
             ]));
@@ -1609,6 +1617,7 @@ final class DatabaseSubscriptions implements Subscriptions
 
             $this->outbox->record(new OutboxEvent('subscription.changed', [
                 'subscription_id' => $subscriptionId,
+                'customer_id' => $this->customerIdFor($subscriptionId),
                 'change' => 'plan_version',
                 'plan_version_id' => $planVersionId,
                 'effective' => 'immediately',
@@ -2173,6 +2182,7 @@ final class DatabaseSubscriptions implements Subscriptions
 
             $this->outbox->record(new OutboxEvent('subscription.changed', [
                 'subscription_id' => $subscriptionId,
+                'customer_id' => $this->customerIdFor($subscriptionId),
                 'change' => 'plan_version',
                 'plan_version_id' => (string) $schedule->plan_version_id,
             ]));
@@ -2248,6 +2258,19 @@ final class DatabaseSubscriptions implements Subscriptions
         // catalogue's prices was — invisible to an import check, and just as
         // real.
         return $this->tenantDirectory->timezone();
+    }
+
+    /**
+     * Who a subscription belongs to.
+     *
+     * Read here rather than threaded through every closure: the alternative
+     * was five different local variables, four of which were not in scope
+     * where the event is built — and a missing customer id on an event is not
+     * a crash, it is a consumer that quietly stops reacting.
+     */
+    private function customerIdFor(string $subscriptionId): string
+    {
+        return (string) $this->table('subscriptions')->where('id', $subscriptionId)->value('customer_id');
     }
 
     private function row(string $subscriptionId): object

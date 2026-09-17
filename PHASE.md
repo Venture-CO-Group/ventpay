@@ -73,6 +73,46 @@
   ütközik. A előtag védekezésből marad, de nem tartja a határt; a határt az RLS
   és a szerződések tartják
 
+### Amit a biztonsági review megfogott (PR #26)
+
+Két blokkoló, és az első pontosan az a hibaforma, amit három packet óta
+keresek — csak most a saját tesztemben:
+
+- **a gyorsítótár-érvénytelenítés az ÉLES eseményúton egyáltalán nem futott
+  le.** Két független ok: a `subscription.canceled` — az egyetlen esemény, ami
+  hozzáférést VESZ EL — kimaradt a névlistából, a `subscription.changed`
+  payloadja pedig soha nem hordozott `customer_id`-t, tehát a listener azonnal
+  visszatért. A tesztem azért volt zöld, mert **maga állította elő azt a
+  payloadot, amit a kód várt** — olyat, amilyet a rendszer soha nem gyárt. A
+  többi teszt `Cache::flush()`-sal kerülte meg a kérdést. Élesben ez azt
+  jelentette, hogy a lemondott ügyfél a teljes TTL-ig `full` hozzáférést kap,
+  és mivel a pillanatkép csak cache-miss esetén íródik, `entitlement.changed`
+  sem keletkezik — a fogyasztó app pedig hetekig cache-el. Most minden
+  `subscription.*` esemény viszi az ügyfelet, a listener előtag szerint
+  illeszt, és a teszt a tranzíciótól a relayen át megy végig
+- **az `incomplete` és `incomplete_expired` állapotot semmi nem rögzítette.**
+  A reviewer `Full`-ra állította mindkettőt, és a 2127 tesztes készlet zöld
+  maradt: a regisztrált, de soha nem fizető ügyfél megkapta volna a fizetős
+  terméket. A látszólagos védelem — „minden állapotra van válasz" — vákuumban
+  igaz volt, mert egy enumot visszaadó `match`-re a „kapott valamit" állítás
+  mindig teljesül. Most állapotonként megnevezett elvárás áll, plusz egy teszt
+  arra, hogy a felsorolás lefedi az összes állapotot
+
+További javítások ugyanebből a körből: a próbaidős előfizetés többé nem győzi le
+a fizetőt (a nagyobb funkciókészletet adta volna ki a próbaidő végével mint
+`valid_until`); az etag a plantól és az érvényességtől is függ, és ezt most
+teszt rögzíti; a pillanatkép beszúrása savepointot kapott (egy elkapott
+egyediség-hiba különben megmérgezte volna a hívó tranzakcióját); a gyorsítótár
+kiesése nem viszi magával a választ; a `If-None-Match` valódi 304-et kap; az
+OpenAPI leírás követi a végpontot; és az `entitlement_snapshots` megőrzési
+szabálya végre kap végrehajtót — a legfrissebb sort kortól függetlenül megtartva,
+mert az az érvényes jogosultság.
+
+A migráció mostantól kimondja, hogy ez **megfigyelési napló**: a sor akkor
+íródik, amikor valaki kérdez, tehát a `created_at` az első ÉSZLELÉS ideje, nem
+a változásé. Aki innen időpontra következtet, téved — az a
+`subscription_events`-ben van.
+
 ### Amit ez a packet NEM csinál
 
 - **a `@venture/sdk` fail-open kliense az M5** — az a csomag nem ebben a

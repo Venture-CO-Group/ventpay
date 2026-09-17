@@ -40,16 +40,29 @@ final class EntitlementsServiceProvider extends ModuleServiceProvider
             $customerId = $event->payload['customer_id'] ?? null;
 
             if (! is_string($customerId)) {
+                // Without a customer there is nothing to forget. This used to
+                // be the whole bug: `subscription.changed` carried only a
+                // subscription id, so every state change returned here and the
+                // cache kept serving the old, wider entitlement until the TTL
+                // ran out.
                 return;
             }
 
-            $changes = [
-                'subscription.created', 'subscription.changed', 'subscription.changed_now',
-                'subscription.schedule_applied', 'payment.succeeded', 'payment.failed',
-                'dunning.recovered', 'dunning.exhausted', 'dunning.stopped',
-            ];
+            // By PREFIX, not by a list of names. The list was wrong in both
+            // directions: it missed `subscription.canceled` — the one event
+            // that takes access away — and it carried two names that are audit
+            // actions and never reach the outbox at all. A list of event names
+            // maintained in another module's consumer is a list that goes
+            // stale the first time somebody adds a state.
+            //
+            // Over-matching is cheap here: forgetting a cache entry that did
+            // not need forgetting costs one recomputation. Under-matching
+            // costs a cancelled customer keeping the product.
+            $affects = str_starts_with($event->name, 'subscription.')
+                || str_starts_with($event->name, 'dunning.')
+                || in_array($event->name, ['payment.succeeded', 'payment.failed', 'payment.refunded'], true);
 
-            if (! in_array($event->name, $changes, true)) {
+            if (! $affects) {
                 return;
             }
 

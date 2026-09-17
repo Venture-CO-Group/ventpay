@@ -11,8 +11,10 @@ use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Platform\Infrastructure\Outbox\RelayOutbox;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -174,4 +176,84 @@ it('a pillanatkép-sorokat nem lehet átírni', function () {
 
     expect(fn () => DB::table('entitlement_snapshots')->update(['access' => 'full']))
         ->toThrow(QueryException::class);
+});
+
+it('a VALÓDI eseményút érvényteleníti a gyorsítótárat — kézzel gyártott payload nélkül', function () {
+    // Az előző tesztem maga állította elő azt a payloadot, amit a kód várt —
+    // és a rendszer soha nem állított elő olyat. Ez a teszt a tranzíciótól a
+    // relayen át a listenerig megy végig, ahogy élesben történik.
+    expect($this->entitlements->forCustomer($this->customer)->access->value)->toBe('full');
+
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::Canceled, 'teszt');
+
+    app(RelayOutbox::class)->handle();
+
+    expect($this->entitlements->forCustomer($this->customer)->access->value)->toBe('revoked');
+});
+
+it('a lépcső minden foka átjön a relayen', function () {
+    expect($this->entitlements->forCustomer($this->customer)->access->value)->toBe('full');
+
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::PastDue, 'teszt');
+    app(RelayOutbox::class)->handle();
+
+    expect($this->entitlements->forCustomer($this->customer)->access->value)->toBe('full');
+
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::Unpaid, 'teszt');
+    app(RelayOutbox::class)->handle();
+
+    expect($this->entitlements->forCustomer($this->customer)->access->value)->toBe('read_only');
+});
+
+it('MINDEN előfizetés-esemény viszi az ügyfelet', function () {
+    // Enélkül a listener csendben visszatér, és a gyorsítótár a régi, tágabb
+    // jogosultságot szolgálja ki a TTL végéig.
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::Canceled, 'teszt');
+
+    $events = DB::table('outbox_events')->where('name', 'like', 'subscription.%')->get();
+
+    expect($events)->not->toBeEmpty();
+
+    foreach ($events as $event) {
+        $payload = json_decode((string) $event->payload, true);
+
+        expect($payload)->toHaveKey('customer_id')
+            ->and($payload['customer_id'])->toBeString();
+    }
+});
+
+it('a gyorsítótár KIESÉSE nem viszi magával a választ', function () {
+    // A packet premisszája az, hogy a fogyasztó app túléli a ventPay
+    // kiesését. Egy ventPay, ami a Redis kiesését nem éli túl, ugyanaz a hiba
+    // egy réteggel beljebb — az adatbázis egyedül is tud válaszolni.
+    $broken = Mockery::mock(Repository::class);
+    $broken->shouldReceive('get')->andThrow(new RuntimeException('a Redis nem érhető el'));
+    $broken->shouldReceive('put')->andThrow(new RuntimeException('a Redis nem érhető el'));
+    $broken->shouldReceive('forget')->andThrow(new RuntimeException('a Redis nem érhető el'));
+
+    app()->instance(Repository::class, $broken);
+    app()->forgetInstance(Entitlements::class);
+
+    expect(app(Entitlements::class)->forCustomer($this->customer)->access->value)->toBe('full');
+});
+
+it('NÉGY változás után is a legfrissebb verzióhoz hasonlít', function () {
+    // Két változásnál a legkisebb és a legnagyobb verzió ugyanaz a sor, tehát
+    // a rendezés iránya nem derül ki. A harmadiknál viszont egy rossz irányú
+    // összehasonlítás verzióütközést okozna — amit az elkapott egyediség-hiba
+    // csendben elnyelne, és a változás sem sorként, sem eseményként nem
+    // jelenne meg.
+    $subscriptions = app(Subscriptions::class);
+
+    $this->entitlements->forCustomer($this->customer);
+
+    foreach ([SubscriptionState::PastDue, SubscriptionState::Unpaid, SubscriptionState::Canceled] as $state) {
+        $subscriptions->transition($this->subscription, $state, 'teszt');
+        Cache::flush();
+        $this->entitlements->forCustomer($this->customer);
+    }
+
+    expect(DB::table('entitlement_snapshots')->orderBy('version')->pluck('version')->all())->toBe([1, 2, 3, 4])
+        ->and(DB::table('entitlement_snapshots')->orderBy('version')->pluck('access')->all())
+        ->toBe(['full', 'full', 'read_only', 'revoked']);
 });

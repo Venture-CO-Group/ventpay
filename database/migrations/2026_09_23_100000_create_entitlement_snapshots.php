@@ -16,6 +16,15 @@ use Illuminate\Support\Facades\Schema;
  * fourteenth, when they say the export was blocked". Without a history that
  * question has no answer, and support ends up reconstructing it from invoices.
  *
+ * It is an OBSERVATION log, and the difference matters to whoever reads it
+ * later. A row is written when somebody asks, so `created_at` is the moment
+ * the change was first SEEN, not the moment it happened — a cancellation at
+ * nine that nobody queries until two is recorded at two. Support reading this
+ * table must not infer "they still had access at noon" from the previous row;
+ * the moment a state actually changed lives in `subscription_events`. A
+ * customer nobody asks about has no rows at all, which is also true and also
+ * worth knowing.
+ *
  * A row per CHANGE, not per read. The etag is what decides: identical
  * entitlement, no row, no event. Writing on every read would bury the twelve
  * real changes a year under millions of identical lines, and the history would

@@ -98,11 +98,28 @@ final class EntitlementResolver
             return $candidateRank > $currentRank;
         }
 
-        // Same access: the one that lasts longer. Anything else would make the
-        // answer depend on row order, and the consuming app would see the
-        // entitlement flip between two equally true readings.
-        return ($candidate->currentPeriodEnd?->getTimestamp() ?? 0)
-            > ($current->currentPeriodEnd?->getTimestamp() ?? 0);
+        // Same access, and a trial is not the equal of a paid subscription.
+        // Without this a trialing enterprise plan beat an active pro one and
+        // handed out the bigger feature set with the trial's end date as
+        // `valid_until` — which the consuming app then caches until.
+        $candidatePaid = $candidate->state !== SubscriptionState::Trialing;
+        $currentPaid = $current->state !== SubscriptionState::Trialing;
+
+        if ($candidatePaid !== $currentPaid) {
+            return $candidatePaid;
+        }
+
+        // Then the one that lasts longer, and finally the id. Anything less
+        // would make the answer depend on row order, and the consuming app
+        // would see the entitlement flip between two equally true readings.
+        $candidateEnd = $candidate->currentPeriodEnd?->getTimestamp() ?? 0;
+        $currentEnd = $current->currentPeriodEnd?->getTimestamp() ?? 0;
+
+        if ($candidateEnd !== $currentEnd) {
+            return $candidateEnd > $currentEnd;
+        }
+
+        return $candidate->subscriptionId > $current->subscriptionId;
     }
 
     /**

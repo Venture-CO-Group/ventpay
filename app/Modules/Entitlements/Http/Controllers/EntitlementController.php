@@ -21,6 +21,16 @@ final class EntitlementController
 {
     public function __construct(private readonly Entitlements $entitlements) {}
 
+    /**
+     * TODO ventSSO: bind `customer_ref` to the caller for END-USER tokens.
+     *
+     * Specifikáció 18 requires it, and today it is not reachable: RequireScope
+     * refuses anything that is not a service client, so every caller here is a
+     * family application acting for the whole tenant — which is the intent.
+     * The moment ventSSO end-user tokens are accepted, this endpoint hands any
+     * signed-in user every other customer's plan and limits unless the
+     * reference is checked against the token's own customer.
+     */
     public function show(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -43,13 +53,49 @@ final class EntitlementController
             );
         }
 
+        $etag = '"'.$snapshot->etag.'"';
+
+        // The conditional request, answered. Without this the ETag was a
+        // header that cost a round trip and saved nothing — the comment on the
+        // route claimed otherwise, which is worse than not having it.
+        if ($this->matches($request->header('If-None-Match'), $etag)) {
+            return (new JsonResponse(null, 304))->setEtag($snapshot->etag);
+        }
+
         $response = response()->json($snapshot->jsonSerialize());
 
         // Quoted, per RFC 9110. An unquoted ETag is silently ignored by some
         // caches, which turns a conditional request into a full one and the
         // saving into nothing.
-        $response->headers->set('ETag', '"'.$snapshot->etag.'"');
+        $response->headers->set('ETag', $etag);
 
         return $response;
+    }
+
+    /**
+     * Whether the caller already holds this exact snapshot.
+     *
+     * A list, because RFC 9110 allows several — and `*` means "any", which for
+     * a resource that exists is a match. Weak validators are not produced
+     * here, so a `W/` prefix would be somebody else's rewrite and is compared
+     * as-is rather than guessed at.
+     */
+    private function matches(?string $header, string $etag): bool
+    {
+        if ($header === null || trim($header) === '') {
+            return false;
+        }
+
+        if (trim($header) === '*') {
+            return true;
+        }
+
+        foreach (explode(',', $header) as $candidate) {
+            if (trim($candidate) === $etag) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

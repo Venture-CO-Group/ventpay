@@ -153,3 +153,25 @@ it('a gyorsítótár-találat GYORS — a fogyasztó app minden kérésnél kér
 
     expect($p95)->toBeLessThan(250.0);
 });
+
+it('a FELTÉTELES kérés 304-et kap — az ETag így ér valamit', function () {
+    // Enélkül az ETag egy fejléc, ami egy körutat kóstál és semmit nem spórol,
+    // miközben a route kommentje az ellenkezőjét állítja.
+    $headers = ['Authorization' => 'Bearer '.entitlement_token($this->tenant->id)];
+
+    $first = $this->withHeaders($headers)->getJson('/v1/entitlements?customer_ref=ventstudio:tenant_42');
+    $etag = (string) $first->headers->get('ETag');
+
+    $this->withHeaders($headers + ['If-None-Match' => $etag])
+        ->getJson('/v1/entitlements?customer_ref=ventstudio:tenant_42')
+        ->assertStatus(304);
+});
+
+it('MÁS etaggel viszont teljes választ kap', function () {
+    $headers = ['Authorization' => 'Bearer '.entitlement_token($this->tenant->id)];
+
+    $this->withHeaders($headers + ['If-None-Match' => '"elavult"'])
+        ->getJson('/v1/entitlements?customer_ref=ventstudio:tenant_42')
+        ->assertOk()
+        ->assertJsonPath('plan', 'pro');
+});
