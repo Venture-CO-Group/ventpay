@@ -82,7 +82,7 @@ it('EGY lezárt aláírás EGY token — végponttól végpontig', function () {
     ], $this->tenant->id)
         ->assertOk()
         ->assertJsonPath('tokens', 1)
-        ->assertJsonPath('balance', 99);
+        ->assertJsonPath('balance_after', 99);
 });
 
 it('ugyanaz az ALÁÍRÁS más kéréssel sem kerül kétszer pénzbe', function () {
@@ -102,7 +102,7 @@ it('ugyanaz az ALÁÍRÁS más kéréssel sem kerül kétszer pénzbe', function
     // semmit nem mutatna.
     $this->context->bind($this->tenant->id);
 
-    expect($second->json('balance'))->toBe(99)
+    expect($second->json('balance_after'))->toBe(99)
         ->and(DB::table('token_transactions')->where('kind', 'consumption')->count())->toBe(1);
 });
 

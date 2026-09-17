@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Metering\Domain\ConsumptionKeyReused;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Metering\Domain\InsufficientTokens;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -223,4 +224,65 @@ it('termékenként KÜLÖN tárca', function () {
     $this->wallets->purchase($this->wallet, 10, 'pkg:sign');
 
     expect($this->wallets->balance($other->id))->toBe(0);
+});
+
+it('ugyanaz a kulcs MÁSIK tárcára nem ingyen szolgáltatás', function () {
+    // A kulcs névtere a bérlő, nem a tárca. Ugyanaz a kulcs egy másik tárcára
+    // nem duplikált jelentés, hanem hívói hiba — a korábbi mozgással
+    // válaszolva nulla token fogyna, és a szolgáltatás ingyen menne ki.
+    $other = $this->wallets->open($this->customer, 'ventstudio')->id;
+
+    $this->wallets->purchase($this->wallet, 100, 'pkg:sign');
+    $this->wallets->purchase($other, 100, 'pkg:studio');
+
+    $this->wallets->consume($this->wallet, 1, 'shared:key');
+
+    expect(fn () => $this->wallets->consume($other, 50, 'shared:key'))
+        ->toThrow(ConsumptionKeyReused::class);
+
+    expect($this->wallets->balance($other))->toBe(100);
+});
+
+it('ugyanaz a kulcs MÁS mennyiséggel sem nyelődik el csendben', function () {
+    // Idempotenciaként védhető lenne, programozói hibaként viszont némán
+    // elveszne — egy termék, ami minden használatra ugyanazt a kulcsot küldi,
+    // pontosan egyszer lenne kiszámlázva. Valaha.
+    $this->wallets->purchase($this->wallet, 100, 'pkg:sign');
+    $this->wallets->consume($this->wallet, 1, 'ventsign:envelope_a');
+
+    expect(fn () => $this->wallets->consume($this->wallet, 90, 'ventsign:envelope_a'))
+        ->toThrow(ConsumptionKeyReused::class);
+
+    expect($this->wallets->balance($this->wallet))->toBe(99);
+});
+
+it('az OVERDRAFTOT a következő vásárlás fedezi', function () {
+    // Enélkül a fedezetlenül elköltött token nem tartozik egyetlen tételhez
+    // sem: az új tétel érintetlennek látszik, a lejárat pedig olyan tokeneket
+    // ír le, amiket a vevő már elhasznált — mínuszba tolva a tárcát, és
+    // ugyanazt a tokent kétszer könyvelve bevételnek.
+    $this->wallets->allowOverdraft($this->wallet, 10);
+    $this->wallets->consume($this->wallet, 5, 'ventsign:envelope_a');
+
+    $lot = $this->wallets->purchase($this->wallet, 10, 'pkg:fedezet', Carbon::parse('2026-06-01T00:00:00Z'));
+
+    expect($this->wallets->balance($this->wallet))->toBe(5);
+
+    // A tételből öt már a korábbi fogyasztásé.
+    $allocated = (int) DB::table('token_allocations')->where('lot_id', $lot->id)->sum('amount');
+
+    expect($allocated)->toBe(5);
+});
+
+it('és a lejárat csak a TÉNYLEG megmaradtat írja le', function () {
+    $this->wallets->allowOverdraft($this->wallet, 10);
+    $this->wallets->consume($this->wallet, 5, 'ventsign:envelope_a');
+    $this->wallets->purchase($this->wallet, 10, 'pkg:fedezet', Carbon::parse('2026-06-01T00:00:00Z'));
+
+    Carbon::setTestNow(Carbon::parse('2026-06-02T10:00:00+02:00'));
+    $this->artisan('ventpay:expire-tokens')->assertSuccessful();
+
+    // Öt maradt, öt járt le — nem tíz.
+    expect($this->wallets->balance($this->wallet))->toBe(0)
+        ->and((int) DB::table('token_transactions')->where('kind', 'expiry')->value('amount'))->toBe(-5);
 });

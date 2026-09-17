@@ -89,7 +89,7 @@ it('a lejárat ESEMÉNYT ad, amit a ledger bevétellé könyvel', function () {
     Carbon::setTestNow(Carbon::parse('2026-05-11T10:00:00+02:00'));
     $this->artisan('ventpay:expire-tokens')->assertSuccessful();
 
-    $event = DB::table('outbox_events')->where('name', 'tokens.expired')->first();
+    $event = DB::table('outbox_events')->where('name', 'token_wallet.expired')->first();
 
     expect($event)->not->toBeNull();
 
@@ -138,4 +138,49 @@ it('EGY bérlő hibája nem állítja meg a többit', function () {
     app()->instance(TokenWallets::class, $wallets);
 
     $this->artisan('ventpay:expire-tokens')->assertFailed();
+});
+
+it('a lejárat napja INKLUZÍV — az aznapi tétel lejár', function () {
+    // A tesztek eddig egy nappal később futottak, ahol a `<=` és a `<`
+    // ugyanazt adja. A vevőnek az „eddig érvényes" dátum az utolsó nap, és a
+    // pillanat, amit tárolunk, annak a vége.
+    $this->wallets->purchase($this->wallet, 10, 'pkg:elso', Carbon::parse('2026-05-10T23:59:59Z'));
+
+    Carbon::setTestNow(Carbon::parse('2026-05-10T23:59:59Z'));
+    $this->artisan('ventpay:expire-tokens')->assertSuccessful();
+
+    expect($this->wallets->balance($this->wallet))->toBe(0);
+});
+
+it('a KIÜRÜLT tételre nem ír nulla allokációt', function () {
+    // Egy kimerült tétel a nyitott lotok közt maradva nulla összegű
+    // allokációt kapna, amit a séma kényszere kivág — a fogyasztás pedig
+    // elhasalna egy teljesen hétköznapi helyzetben.
+    $this->wallets->purchase($this->wallet, 5, 'pkg:elso');
+    $this->wallets->purchase($this->wallet, 5, 'pkg:masodik');
+
+    $this->wallets->consume($this->wallet, 5, 'ventsign:envelope_a');
+    $this->wallets->consume($this->wallet, 5, 'ventsign:envelope_b');
+
+    expect($this->wallets->balance($this->wallet))->toBe(0)
+        ->and(DB::table('token_allocations')->where('amount', 0)->count())->toBe(0);
+});
+
+it('AZONOS lejáratú tételek sorrendje a beszúrásé', function () {
+    // Fagyasztott órán két tétel `expires_at`-je és `created_at`-je is azonos:
+    // a sorrendet a monoton sorszám dönti, nem a véletlen azonosító.
+    $first = $this->wallets->purchase($this->wallet, 3, 'pkg:elso', Carbon::parse('2026-05-10T00:00:00Z'));
+    $second = $this->wallets->purchase($this->wallet, 3, 'pkg:masodik', Carbon::parse('2026-05-10T00:00:00Z'));
+
+    Carbon::setTestNow(Carbon::parse('2026-05-11T10:00:00+02:00'));
+    $this->artisan('ventpay:expire-tokens')->assertSuccessful();
+
+    $order = DB::table('token_allocations')
+        ->join('token_transactions', 'token_transactions.id', '=', 'token_allocations.transaction_id')
+        ->where('token_transactions.kind', 'expiry')
+        ->orderBy('token_transactions.sequence')
+        ->pluck('token_allocations.lot_id')
+        ->all();
+
+    expect($order)->toBe([$first->id, $second->id]);
 });

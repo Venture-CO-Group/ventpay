@@ -26,6 +26,14 @@ use Illuminate\Support\Facades\Schema;
  * only the sum would make "why is my balance 47" unanswerable; storing only the
  * rows would make every balance check a full scan.
  *
+ * These rows have NO retention window, and that is a decision rather than an
+ * omission: the balance is derived from them, so deleting the old ones changes
+ * what the customer has. Ending them needs compaction — an opening-balance row
+ * that carries the sum of what was removed — and that is a design with its own
+ * risks (a compaction that runs twice, or against a concurrent consumption,
+ * silently changes a balance). HUMAN-QUEUE #54 carries it. Until then the
+ * customer's deletion request is served by the cascade from `customers`.
+ *
  * Expiry is FIFO, which needs to know which purchase a consumption drew from —
  * `token_allocations` records exactly that, also append-only. Without it,
  * expiring "the oldest tokens" is a guess: the rows say how many were bought

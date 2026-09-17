@@ -47,8 +47,14 @@ stan:
 # Not --parallel: Laravel creates one database per process, which needs
 # CREATEDB, and the application role deliberately has neither that nor
 # BYPASSRLS. A privilege is not worth a second of test time.
+#
+# The memory limit is explicit because the default 128M CLI limit is not a
+# property of the suite: PHPUnit serialises the whole result cache in one
+# json_encode() at the end of the run, and that allocation grows with the
+# number of tests. The run would die after the last green test, which reads
+# as a failure but is not one.
 test:
-	./vendor/bin/pest --exclude-group=nightly
+	php -d memory_limit=1G ./vendor/bin/pest --exclude-group=nightly
 
 secrets:
 	./scripts/secret-scan.sh
@@ -68,4 +74,4 @@ human:
 	@grep -n "⬜" HUMAN-QUEUE.md || echo "Nincs nyitott emberi kapu."
 
 nightly: ## a nightly mérések (tízezer előfizetés < 10 perc)
-	./vendor/bin/pest --group=nightly
+	php -d memory_limit=1G ./vendor/bin/pest --group=nightly

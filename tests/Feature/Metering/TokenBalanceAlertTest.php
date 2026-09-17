@@ -98,3 +98,30 @@ it('az esemény megmondja, MENNYI maradt', function () {
     expect($payload['balance'])->toBe(8)
         ->and($payload['threshold'])->toBe(10);
 });
+
+it('a küszöbre PONTOSAN ráálló egyenleg is alacsony', function () {
+    // A határeset: „küszöb alatt" vagy „küszöbnél"? A tesztek eddig 9-re és
+    // 8-ra mentek, 10-re soha — a viselkedés eldöntetlen volt. A küszöb az a
+    // pont, ahol szólni kell: elérve már szólunk.
+    $this->wallets->purchase($this->wallet, 12, 'pkg:starter');
+    $this->wallets->consume($this->wallet, 2, 'ventsign:envelope_a');
+
+    expect($this->wallets->balance($this->wallet))->toBe(10)
+        ->and(low_balance_events())->toBe(1);
+});
+
+it('az EGY TOKENES feltöltés nem élesíti újra a riasztást', function () {
+    // Ha minden vásárlás visszaállítaná a jelzőt, egy sor apró feltöltés
+    // újra és újra riasztana — pont azt a zajt termelve, amit a mező
+    // megelőzni hivatott.
+    $this->wallets->purchase($this->wallet, 12, 'pkg:starter');
+    $this->wallets->consume($this->wallet, 5, 'ventsign:envelope_a');
+
+    expect(low_balance_events())->toBe(1);
+
+    // Hét a küszöb alatt marad.
+    $this->wallets->purchase($this->wallet, 1, 'pkg:apro');
+    $this->wallets->consume($this->wallet, 1, 'ventsign:envelope_b');
+
+    expect(low_balance_events())->toBe(1);
+});

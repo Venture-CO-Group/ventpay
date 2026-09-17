@@ -38,7 +38,20 @@ final class TokenController
             return $this->unknownCustomer();
         }
 
-        $wallet = $this->wallets->open($customer->id, $validated['product']);
+        // A READ does not create. `open()` here meant a GET with a `tokens.read`
+        // token could grow the table without limit — one row per mistyped
+        // product — and a typo answered `balance: 0` instead of 404, which the
+        // calling app reads as "this customer has nothing" and locks them out.
+        $wallet = $this->wallets->walletFor($customer->id, $validated['product']);
+
+        if ($wallet === null) {
+            return Problem::response(
+                status: 404,
+                type: 'token-wallet-not-found',
+                title: 'No token wallet for that customer and product.',
+                detail: 'Nothing has been purchased or consumed for this product yet.',
+            );
+        }
 
         return response()->json([
             'product' => $wallet->productKey,
@@ -108,7 +121,11 @@ final class TokenController
         return response()->json([
             'movement_id' => $movement->id,
             'tokens' => abs($movement->amount),
-            'balance' => $this->wallets->balance($wallet->id),
+            // Named for what it is. On an idempotent replay the platform hands
+            // back the stored response, and a field called `balance` would then
+            // be a number that was true once — which a caller acting on it
+            // cannot tell from the current one.
+            'balance_after' => $this->wallets->balance($wallet->id),
         ]);
     }
 

@@ -20,6 +20,15 @@ interface TokenWallets
 
     public function find(string $walletId): TokenWallet;
 
+    /**
+     * The wallet, if one has ever been opened for this customer and product.
+     *
+     * Separate from open() because a READ must not create: a balance endpoint
+     * that opens wallets grows a row for every mistyped product, and answers a
+     * typo with zero instead of "no such wallet".
+     */
+    public function walletFor(string $customerId, string $productKey): ?TokenWallet;
+
     public function balance(string $walletId): int;
 
     public function purchase(
