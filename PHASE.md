@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
-**Aktuális fázis:** M0, M1, M2, M3 **kész** (`m3` tag) → M4 indul
-**Aktuális packet:** M4.1 — Ledger-leképzés és aranyminta-fixture (`feat/m4-ledger`)
+**Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
+**Aktuális packet:** M5.1 — Reporting API (következő)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -14,9 +14,48 @@
 | M1 — Katalógus + előfizetés (Track A) | ✅ kész | `m1` |
 | M2 — Stripe (Track B) | ✅ kész | `m2` |
 | M3 — Adó + FX + Számlázz.hu (Track C) | ✅ kész | `m3` |
-| M4 — Ledger, dunning, entitlement, token | 🟡 folyamatban | — |
-| M5 — Admin UI, reporting, SDK | ⬜ | — |
+| M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
+| M5 — Admin UI, reporting, SDK | 🟡 folyamatban | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+
+## M4 lezárva (2026-09-17)
+
+| Packet | Ág | PR | Amit a review megfogott |
+|---|---|---|---|
+| M4.1 — Ledger-leképzés + aranyminta | `feat/m4-ledger` | #24 | `tax_minor: null` → kiegyensúlyozatlan tétel; jóváíró bizonylat kifizetetlenre; a 02-es fixture árfolyama úgy volt megválasztva, hogy a soronkénti és a tételenkénti átváltás EGYBEESSEN |
+| M4.2 — Dunning | `feat/m4-dunning` | #25 | egy `ForbiddenTransition` az egész bérlői futást megölte; minden kivétel végleges `unknown` lett; a bizonylat `open` maradt leírás után; `payment_methods` döntetlen rendezés |
+| M4.3 — Entitlement | `feat/m4-entitlements` | #26 | a cache-érvénytelenítés SOHA nem futott (hiányzó esemény + hiányzó `customer_id`); az `incomplete` kipányvázatlan; a saját fail-open elnyelte a `forget()` hibáit; olvasás-írás verseny |
+| M4.4 — Token | `feat/m4-tokens` | #27 | a duplikátum-ág HALOTT KÓD Postgres alatt; tenant-szintű kulcs másik tárcára; az audit `[redacted]`-et írt a mennyiség helyére; a token→ledger ág nem létezik, és ezt egyszer tévesen jelentettem megoldottnak |
+
+### A fázis tanulsága, egy mondatban
+
+**Egy zöld teszt lehet zöld rossz okból** — mert két számítás a választott
+bemeneten egybeesik (FIFO-sorrend, bérlői zóna vs UTC, az etag bemenetei, a
+lecsatolt kártya és a mandátum átfedése, egy összeg, ami mindkét sorrendre
+teljesül), vagy mert a teszt olyan bemenetet épít, amit a valódi út soha nem
+állít elő (az entitlement-érvénytelenítés payloadja, az aranyminták kézzel
+gyártott eseményei), vagy mert olyan állapotra fut, ahol az állítása üresen
+igaz. Négy packetben nyolcszor.
+
+**És az időbélyeg arra válaszol, MIKOR — arra soha, hogy MILYEN SORRENDBEN.**
+Négy tábla kapott monoton `sequence` oszlopot: `fx_rates`, `payment_methods`,
+`token_transactions`, és ugyanez a hiba bukott ki a dunning ütemezett idejének
+zónájánál. A `timestampsTz()` precizitása Laravel 12-ben **0**, a Postgres
+másodpercre kerekít.
+
+**Egy bukott utasítás Postgresben az EGÉSZ tranzakciót abortálja** (SQLSTATE
+25P02). Ezt négyszer tanultuk meg: `DatabaseIdempotencyStore`, `DatabaseOutbox`,
+a dunning-kísérletek, és kétszer a tokeneknél. A duplikátum-kezelő ág
+beágyazott tranzakció (savepoint) nélkül **pont abban a versenyben halott kód,
+amire íródott**.
+
+### Ami az M4-ből emberi kapura vár
+
+#1 (számlatükör + öt könyvelői kérdés) · #45 (adótanácsadói megerősítés) ·
+#52 (token-lánc ÁFA + tokenenkénti érték) · #53 (ügyfél-törlési útvonal) ·
+#54 (token-mozgások megőrzése / tömörítés) · #55 (a helyesbítő ledger-ága)
+
+---
 
 ## M4.4 packet állapota — Token (2026-09-17)
 
