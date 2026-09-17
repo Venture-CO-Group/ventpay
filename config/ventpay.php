@@ -32,6 +32,8 @@ return [
             'idempotency_keys',
             'audit_logs',
             'outbox_events',
+            'dunning_processes',
+            'dunning_attempts',
             'journal_entries',
             'journal_lines',
             'products',
@@ -330,6 +332,16 @@ return [
         'readonly_after_days' => 14,
         'cancel_after_days' => 30,
         'business_hours_only' => true,
+        // How long to wait after OUR side fails — a timeout, a database
+        // hiccup. Not one of the customer's scheduled attempts: nothing was
+        // asked of their card, so nothing is spent.
+        'deferred_retry_seconds' => (int) env('DUNNING_DEFERRED_RETRY_SECONDS', 3600),
+        // How many times our own side may fail before the chase stops and says
+        // so. Without a limit a misconfigured deployment defers hourly for
+        // ever: no exhaustion, no alarm, and a table that grows and cannot be
+        // pruned — a completely broken tenant looking exactly like a working
+        // one. Half a day at the default retry interval.
+        'max_deferrals' => (int) env('DUNNING_MAX_DEFERRALS', 12),
     ],
 
     'tokens' => [
@@ -351,6 +363,14 @@ return [
         // when the period does.
         'gateway_events_months' => 24,
         'webhook_log_days' => 90,
+
+        // The chase, once it is over. A dunning process and its attempts name
+        // a customer and record that they did not pay — which is personal data
+        // with no reason to outlive the question it answers. Kept long enough
+        // to settle a dispute about how often a card was charged ("you tried
+        // four times in two days"), and no longer. The DOCUMENTS the chase was
+        // about are fiscal records and keep their own eight years.
+        'dunning_months' => 24,
         'entitlement_snapshot_months' => 24,
 
         // The billing run's own working log — which subscription it looked at

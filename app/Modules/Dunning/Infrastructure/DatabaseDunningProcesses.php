@@ -1,0 +1,532 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Dunning\Infrastructure;
+
+use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
+use App\Modules\Dunning\Domain\DunningDecision;
+use App\Modules\Dunning\Domain\DunningProcess;
+use App\Modules\Dunning\Domain\DunningSchedule;
+use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\Mailer;
+use App\Modules\Platform\Domain\Contracts\Outbox;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Tenants;
+use App\Modules\Platform\Domain\Mail\MailMessage;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Throwable;
+
+/**
+ * The dunning process, written down (specifikáció 15).
+ *
+ * Three states can end a process and they are kept apart on purpose:
+ * `recovered` (the money arrived), `exhausted` (we asked as often as the
+ * schedule allows and stopped), and `stopped` (asking again was never going to
+ * work, or was itself the wrong thing to do). Merged into one "finished" they
+ * would be indistinguishable in a report, and they call for three different
+ * conversations with the customer.
+ *
+ * A failure that cannot be retried still opens a process. It would be simpler
+ * to write nothing — but then a stolen card leaves no record of why nobody
+ * ever chased the invoice, and the question "what happened to this one" has no
+ * answer at all.
+ */
+final readonly class DatabaseDunningProcesses implements DunningProcesses
+{
+    public function __construct(
+        private DatabaseManager $database,
+        private TenantContext $tenants,
+        private Tenants $tenantRecords,
+        private Payments $payments,
+        private BillingDocuments $documents,
+        private Outbox $outbox,
+        private Mailer $mailer,
+        private AuditLog $audit,
+        private CurrentActor $actors,
+        private DunningSchedule $schedule,
+    ) {}
+
+    public function recordFailure(
+        string $billingDocumentId,
+        string $customerId,
+        ?string $failureCode,
+        ?string $paymentId = null,
+    ): ?DunningProcess {
+        $existing = $this->processes()->where('billing_document_id', $billingDocumentId)->first();
+
+        if ($existing !== null && ! in_array((string) $existing->state, ['active', 'awaiting_customer'], true)) {
+            // Settled, given up on, or stopped. A late failure event — a
+            // replayed webhook, a retry that raced the payment — must not
+            // reopen a debt that is closed.
+            return null;
+        }
+
+        $failure = $failureCode === null ? null : GatewayFailure::tryFrom($failureCode);
+        $decision = $failure === null
+            // An unrecognised code is treated as final rather than optimistic:
+            // anything could be behind it, including a fraud flag, and "let us
+            // try anyway" is the worse default.
+            ? DunningDecision::StopFinal
+            : DunningDecision::forFailure($failure);
+
+        $process = $existing ?? $this->open($billingDocumentId, $customerId);
+        $id = (string) $process->id;
+
+        if ($decision === DunningDecision::StopAndDetach) {
+            $this->detachMethodFor($paymentId, $failureCode ?? 'unknown');
+        }
+
+        if ($decision->schedulesAnotherAttempt()) {
+            $next = $this->schedule->attemptAt(
+                (int) $process->attempts + 1,
+                Carbon::parse((string) $process->started_at),
+                $this->tenantRecords->timezone(),
+            );
+
+            if ($next !== null) {
+                $this->update($id, [
+                    'state' => 'active',
+                    // As an instant, in UTC. The schedule works in the tenant's
+                    // zone because that is what decides which day it is —
+                    // stored with that zone attached, the driver writes the
+                    // local wall clock into a timestamptz column and every
+                    // attempt slides by the offset.
+                    'next_attempt_at' => $next->copy()->utc(),
+                    'last_failure_code' => $failureCode,
+                ]);
+
+                $this->announce('dunning.started', $id, $billingDocumentId, $customerId, ['failure_code' => $failureCode]);
+
+                return $this->read($id);
+            }
+
+            // The schedule is empty or spent. Not a reason to wait: a process
+            // with no next attempt and no ending is a customer nobody will ask
+            // again, and nobody will notice.
+            $this->end($id, 'exhausted', 'schedule_spent', $failureCode);
+
+            return $this->read($id);
+        }
+
+        if ($decision === DunningDecision::AskCustomer) {
+            $this->update($id, [
+                'state' => 'awaiting_customer',
+                'next_attempt_at' => null,
+                'last_failure_code' => $failureCode,
+            ]);
+
+            $this->askCustomer($id, $billingDocumentId, $customerId, $failureCode);
+
+            return $this->read($id);
+        }
+
+        $this->end($id, 'stopped', $failureCode ?? 'unknown', $failureCode);
+
+        return $this->read($id);
+    }
+
+    public function recordPayment(string $billingDocumentId): void
+    {
+        $process = $this->processes()->where('billing_document_id', $billingDocumentId)->first();
+
+        if ($process === null || ! in_array((string) $process->state, ['active', 'awaiting_customer'], true)) {
+            return;
+        }
+
+        $this->end((string) $process->id, 'recovered', 'paid', (string) ($process->last_failure_code ?? '') ?: null);
+    }
+
+    public function recordNoLongerOwed(string $billingDocumentId, string $reason): void
+    {
+        $process = $this->processes()->where('billing_document_id', $billingDocumentId)->first();
+
+        if ($process === null || ! in_array((string) $process->state, ['active', 'awaiting_customer'], true)) {
+            return;
+        }
+
+        $this->end((string) $process->id, 'stopped', 'document_'.$reason, null);
+    }
+
+    /**
+     * @return list<DunningProcess>
+     */
+    public function due(Carbon $moment): array
+    {
+        /** @var list<DunningProcess> $due */
+        $due = $this->processes()
+            ->where('state', 'active')
+            ->where('next_attempt_at', '<=', $moment)
+            ->orderBy('next_attempt_at')
+            ->get()
+            ->map(fn (object $row): DunningProcess => $this->hydrate($row))
+            ->all();
+
+        return $due;
+    }
+
+    public function recordAttempt(
+        string $processId,
+        string $outcome,
+        ?string $failureCode = null,
+        ?string $paymentId = null,
+    ): void {
+        $process = $this->processes()->where('id', $processId)->first();
+
+        if ($process === null || (string) $process->state !== 'active') {
+            return;
+        }
+
+        // The row's own number, which is not the schedule position: a skipped
+        // or deferred attempt is written down — it happened — but it is not
+        // one of the four chances the schedule gives the customer.
+        $attempt = (int) $this->attempts()->where('dunning_process_id', $processId)->count() + 1;
+        $now = Date::now();
+
+        try {
+            // Inside a nested transaction, which PostgreSQL implements as a
+            // SAVEPOINT. A failed statement aborts its whole transaction, so
+            // catching the unique violation without one leaves the connection
+            // poisoned and every later statement failing — the outage this
+            // catch exists to prevent, arriving one step later.
+            $this->database->connection()->transaction(function () use (
+                $processId, $attempt, $process, $now, $outcome, $failureCode, $paymentId
+            ): void {
+                $this->attempts()->insert([
+                    'id' => (string) Str::uuid(),
+                    'tenant_id' => $this->tenants->id(),
+                    'dunning_process_id' => $processId,
+                    'attempt' => $attempt,
+                    'scheduled_for' => $process->next_attempt_at,
+                    'attempted_at' => $now,
+                    'outcome' => $outcome,
+                    'failure_code' => $outcome === 'failed' ? $failureCode : null,
+                    'payment_id' => $paymentId,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+            });
+        } catch (UniqueConstraintViolationException) {
+            // Two passes overlapped and both counted the same attempt number.
+            // The index decided; this one stands down rather than taking the
+            // whole tenant's pass down with it.
+            return;
+        }
+
+        $asked = in_array($outcome, ['succeeded', 'failed'], true);
+        $position = (int) $process->attempts + ($asked ? 1 : 0);
+
+        if ($asked) {
+            $this->update($processId, ['attempts' => $position]);
+        }
+
+        if ($outcome === 'deferred') {
+            // Our side broke. Nothing was asked of the card, so nothing is
+            // spent — the same attempt comes round again shortly. Recorded
+            // rather than silent, because a chase that quietly pauses is
+            // indistinguishable from one that is working.
+            //
+            // But not for ever. A misconfigured gateway account would
+            // otherwise defer hourly with the schedule position frozen at
+            // zero: the process stays `active`, never exhausts, never raises,
+            // and writes a row an hour into a table nothing can delete. A
+            // tenant that is completely broken would look like one that is
+            // working.
+            $deferrals = $this->attempts()
+                ->where('dunning_process_id', $processId)
+                ->where('outcome', 'deferred')
+                ->count();
+
+            if ($deferrals >= (int) Config::get('ventpay.dunning.max_deferrals', 12)) {
+                // Stopped with OUR reason, not the customer's. The distinction
+                // is what makes it findable: a report of stopped processes
+                // asks who to chase, and this one answers "nobody — fix the
+                // deployment".
+                $this->end($processId, 'stopped', 'deferred_exhausted', null);
+
+                Log::error('A dunning process was stopped because our own side kept failing.', [
+                    'dunning_process_id' => $processId,
+                    'deferrals' => $deferrals,
+                ]);
+
+                return;
+            }
+
+            $this->update($processId, [
+                'next_attempt_at' => $now->copy()->addSeconds(
+                    (int) Config::get('ventpay.dunning.deferred_retry_seconds', 3_600)
+                ),
+            ]);
+
+            return;
+        }
+
+        if ($outcome === 'succeeded') {
+            $this->end($processId, 'recovered', 'paid', null);
+
+            return;
+        }
+
+        if ($outcome === 'skipped') {
+            // Nothing was asked, because there was nothing to ask with. The
+            // schedule cannot help: tomorrow there will still be no card, and
+            // burning attempts against an empty wallet just moves the process
+            // to `exhausted` without anyone ever being told. This waits for
+            // the customer instead, and says so.
+            $this->update($processId, [
+                'state' => 'awaiting_customer',
+                'next_attempt_at' => null,
+            ]);
+
+            $this->askCustomer(
+                $processId,
+                (string) $process->billing_document_id,
+                (string) $process->customer_id,
+                'no_payment_method',
+            );
+
+            return;
+        }
+
+        $failure = $failureCode === null ? null : GatewayFailure::tryFrom($failureCode);
+
+        // A code this system has no mapping for is final here, exactly as it
+        // is when the process opens. The two used to disagree: an unmapped
+        // code stopped a new process and quietly kept an existing one
+        // retrying — which is the forbidden retry, reached through a provider
+        // that started sending a code we had not been taught.
+        if ($failureCode !== null && $failure === null) {
+            $this->recordFailure(
+                (string) $process->billing_document_id,
+                (string) $process->customer_id,
+                $failureCode,
+                $paymentId,
+            );
+
+            return;
+        }
+
+        if ($failure !== null && ! DunningDecision::forFailure($failure)->schedulesAnotherAttempt()) {
+            // The reason changed between attempts: a card that had no funds
+            // yesterday is reported stolen today. The schedule does not
+            // continue on the old classification.
+            $this->recordFailure(
+                (string) $process->billing_document_id,
+                (string) $process->customer_id,
+                $failureCode,
+                $paymentId,
+            );
+
+            return;
+        }
+
+        $next = $this->schedule->attemptAt(
+            $position + 1,
+            Carbon::parse((string) $process->started_at),
+            $this->tenantRecords->timezone(),
+        );
+
+        if ($next === null) {
+            $this->end($processId, 'exhausted', 'schedule_spent', $failureCode);
+
+            return;
+        }
+
+        $this->update($processId, [
+            'next_attempt_at' => $next->copy()->utc(),
+            'last_failure_code' => $failureCode,
+        ]);
+    }
+
+    private function open(string $billingDocumentId, string $customerId): object
+    {
+        // Through the contract, not the table. The module boundary test caught
+        // this reading `billing_documents` directly — which works, and is how
+        // Billing renaming a column breaks Dunning with no import anybody
+        // could have grepped for.
+        $document = $this->documents->find($billingDocumentId);
+
+        $id = (string) Str::uuid();
+        $now = Date::now();
+
+        try {
+            $this->processes()->insert([
+                'id' => $id,
+                'tenant_id' => $this->tenants->id(),
+                'billing_document_id' => $billingDocumentId,
+                'subscription_id' => $document->subscriptionId,
+                'customer_id' => $customerId,
+                // Opened as awaiting_customer rather than active: the state is
+                // decided a line later, and `active` without a next attempt is
+                // a row the database refuses.
+                'state' => 'awaiting_customer',
+                'attempts' => 0,
+                'started_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            // Two failure events for one document arrived at once. The index
+            // decided which one opens it; both then advance the same row.
+            return (object) $this->processes()->where('billing_document_id', $billingDocumentId)->first();
+        }
+
+        return (object) $this->processes()->where('id', $id)->first();
+    }
+
+    /**
+     * @param  array<string, mixed>  $values
+     */
+    private function update(string $id, array $values): void
+    {
+        $this->processes()->where('id', $id)->update($values + ['updated_at' => Date::now()]);
+    }
+
+    private function end(string $id, string $state, string $reason, ?string $failureCode): void
+    {
+        $now = Date::now();
+
+        $this->update($id, [
+            'state' => $state,
+            'next_attempt_at' => null,
+            'ended_at' => $now,
+            'ended_reason' => $reason,
+            'last_failure_code' => $failureCode,
+        ]);
+
+        $process = $this->read($id);
+
+        $this->announce(
+            match ($state) {
+                'recovered' => 'dunning.recovered',
+                'exhausted' => 'dunning.exhausted',
+                default => 'dunning.stopped',
+            },
+            $id,
+            $process->billingDocumentId,
+            $process->customerId,
+            ['reason' => $reason, 'attempts' => $process->attempts],
+        );
+    }
+
+    private function askCustomer(string $id, string $billingDocumentId, string $customerId, ?string $failureCode): void
+    {
+        $this->announce('dunning.customer_action_required', $id, $billingDocumentId, $customerId, [
+            'failure_code' => $failureCode,
+        ]);
+
+        // ventMail owns e-mail. Until it is wired up the message is logged by
+        // the null mailer with its own TODO, and what matters here is that the
+        // decision to notify is recorded and testable rather than implied.
+        $this->mailer->send(new MailMessage(
+            to: 'customer:'.$customerId,
+            subject: 'Action needed on your payment',
+            template: 'dunning.customer_action_required',
+            data: [
+                'billing_document_id' => $billingDocumentId,
+                // The code, not a sentence about it. What the customer is told
+                // is ventMail's template to decide, and a failure reason
+                // written here would be a second place to keep it right.
+                'failure_code' => $failureCode,
+            ],
+        ));
+    }
+
+    /**
+     * Take the card off file.
+     *
+     * The method comes from the payment that failed, not from "the customer's
+     * current card": those differ exactly when it matters, and detaching the
+     * wrong one leaves the stolen card on file while removing a good one.
+     */
+    private function detachMethodFor(?string $paymentId, string $reason): void
+    {
+        if ($paymentId === null) {
+            return;
+        }
+
+        try {
+            $methodId = $this->payments->find($paymentId)->paymentMethodId;
+        } catch (Throwable $e) {
+            // The payment cannot be read — a replayed event naming a row that
+            // was pruned, a reference from another system. The card stays on
+            // file, which is bad, but stopping the chase here would be worse:
+            // the process would not even be recorded, and nobody would know a
+            // stolen card had been reported.
+            Log::error('A payment method could not be detached after a stolen-card failure.', [
+                'payment_id' => $paymentId,
+                'exception' => $e::class,
+            ]);
+
+            return;
+        }
+
+        if ($methodId === null) {
+            return;
+        }
+
+        $this->payments->detachPaymentMethod($methodId, $reason);
+    }
+
+    /**
+     * @param  array<string, mixed>  $extra
+     */
+    private function announce(string $name, string $id, string $documentId, string $customerId, array $extra): void
+    {
+        $this->outbox->record(new OutboxEvent($name, [
+            'dunning_process_id' => $id,
+            'billing_document_id' => $documentId,
+            'customer_id' => $customerId,
+        ] + $extra));
+
+        $this->audit->record(
+            action: $name,
+            resourceType: 'dunning_process',
+            resourceId: $id,
+            actor: $this->actors->actor(),
+            changes: $extra,
+        );
+    }
+
+    private function read(string $id): DunningProcess
+    {
+        return $this->hydrate((object) $this->processes()->where('id', $id)->first());
+    }
+
+    private function hydrate(object $row): DunningProcess
+    {
+        return new DunningProcess(
+            id: (string) $row->id,
+            billingDocumentId: (string) $row->billing_document_id,
+            customerId: (string) $row->customer_id,
+            subscriptionId: $row->subscription_id === null ? null : (string) $row->subscription_id,
+            state: (string) $row->state,
+            attempts: (int) $row->attempts,
+            startedAt: Carbon::parse((string) $row->started_at),
+            nextAttemptAt: $row->next_attempt_at === null ? null : Carbon::parse((string) $row->next_attempt_at),
+            lastFailureCode: $row->last_failure_code === null ? null : (string) $row->last_failure_code,
+        );
+    }
+
+    private function attempts(): Builder
+    {
+        return $this->database->connection()->table('dunning_attempts');
+    }
+
+    private function processes(): Builder
+    {
+        return $this->database->connection()->table('dunning_processes');
+    }
+}

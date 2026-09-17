@@ -72,6 +72,7 @@ final class VentpayPruneKernelCommand extends Command
         $keysBefore = Date::now()->subHours((int) Config::get('ventpay.retention.idempotency_grace_hours'));
         $eventsBefore = Date::now()->subDays((int) Config::get('ventpay.retention.outbox_days'));
         $runsBefore = Date::now()->subDays((int) Config::get('ventpay.retention.billing_run_log_days'));
+        $dunningBefore = Date::now()->subMonths((int) Config::get('ventpay.retention.dunning_months'));
         $notesBefore = Date::now()->subDays((int) Config::get('ventpay.retention.change_note_days'));
         $explanationsBefore = Date::now()
             ->subDays((int) Config::get('ventpay.retention.reconciliation_explanation_days'));
@@ -79,6 +80,7 @@ final class VentpayPruneKernelCommand extends Command
         $deletedKeys = 0;
         $deletedEvents = 0;
         $deletedRuns = 0;
+        $deletedDunning = 0;
         $clearedNotes = 0;
         $clearedExplanations = 0;
         $wouldDelete = 0;
@@ -104,6 +106,14 @@ final class VentpayPruneKernelCommand extends Command
                 ->whereNotNull('finished_at')
                 ->where('finished_at', '<', $runsBefore);
 
+            // Finished chases and their attempts. The cascade carries the
+            // attempts, which the application role deliberately cannot delete
+            // — this command runs as the owner, which is the only way an
+            // append-only table can ever have an end.
+            $dunning = $connection->table('dunning_processes')
+                ->whereNotNull('ended_at')
+                ->where('ended_at', '<', $dunningBefore);
+
             // The note, not the event. `subscription_events` is append-only
             // by grant and carries the coded reason, which is the trail; the
             // note is what a person wrote in their own words, and it is the
@@ -125,12 +135,13 @@ final class VentpayPruneKernelCommand extends Command
                 ->where('explained_at', '<', $explanationsBefore);
 
             if ($dryRun) {
-                $wouldDelete += $keys->count() + $events->count() + $runs->count();
+                $wouldDelete += $keys->count() + $events->count() + $runs->count() + $dunning->count();
                 $wouldClear += $notes->count() + $explanations->count();
 
                 continue;
             }
 
+            $deletedDunning += $dunning->delete();
             $deletedKeys += $keys->delete();
             $deletedEvents += $events->delete();
             $deletedRuns += $runs->delete();
@@ -160,7 +171,8 @@ final class VentpayPruneKernelCommand extends Command
 
         $this->components->info(
             "Deleted {$deletedKeys} idempotency key(s), {$deletedEvents} delivered outbox event(s) "
-            ."and {$deletedRuns} finished billing run(s); cleared {$clearedNotes} change note(s). "
+            ."{$deletedRuns} finished billing run(s) and {$deletedDunning} finished dunning process(es); "
+            ."cleared {$clearedNotes} change note(s). "
             ."Redacted {$clearedExplanations} reconciliation explanation(s). "
             .'Across '.count($tenants).' tenant(s).'
         );

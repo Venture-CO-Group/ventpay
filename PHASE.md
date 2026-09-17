@@ -18,6 +18,156 @@
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
 
+## M4.2 packet állapota — Dunning (2026-09-17)
+
+Ág: `feat/m4-dunning`. Spec 15.
+
+> A fokozatosság szándékos: az azonnal kizárt ügyfél nem jön vissza, a végtelen
+> türelem pedig ingyen szolgáltatás. A kettő között a HIBAKÓD dönti el, hogy
+> egyáltalán van-e értelme újra kérdezni.
+
+- [x] **az ütemterv konfiguráció** (`ventpay.dunning.schedule_days`). Az
+      újrapróbálás időzítése kereskedelmi döntés, ami a számokkal változik —
+      telepítés legyen, ne kiadás
+- [x] **a kísérletek munkanapi ablakban, a BÉRLŐ zónájában.** A hétvégi retry
+      mérhetően kevesebbet hoz vissza, egy elégetett kísérlet pedig egy
+      elvesztett ügyfél. A zóna azért kell, mert hajnali fél egy Budapesten már
+      hétfő, UTC szerint még vasárnap — és a kísérlet egy nappal csúszna.
+      **Ezt a hibát a saját tesztem kétszer nem fogta meg:** a hétvégi tolás és
+      a szigorú sorrend a két értelmezést a legtöbb bemeneten egymásra viszi,
+      úgyhogy kerestem egy olyat, ahol tényleg eltérnek
+- [x] **két kísérlet nem eshet egy napra.** „5. nap" és „7. nap" hétfőről indulva
+      a hétvégi tolás után ugyanarra a hétfőre esne — két terhelés egy napon egy
+      elpazarolt kísérlet és egy bosszús ügyfél
+- [x] **a lopott kártyát NULLA alkalommal próbáljuk újra, és a fizetési mód
+      azonnal megy.** A nulla retry önmagában a tokent a fájlon hagyná, és a
+      következő megújítás megpróbálná — ez a tiltott retry, egy hónappal később
+- [x] **az erős ügyfélhitelesítés nem néma retry**, hanem kérés az ügyfél felé
+- [x] **a „nincs mivel fizetni" nem elutasítás.** A kihagyott kísérlet nem
+      fogyaszt ütemtervet: holnap sem lesz kártya, és a kimerülés úgy érne
+      véget, hogy senkinek nem szóltunk
+- [x] **egy bizonylatra egy folyamat**, unique indexszel. Kettő két terhelést
+      jelentene ugyanarra a számlára
+- [x] **a lezárt folyamatot egy késői hibaesemény nem támasztja fel** — egy
+      újrajátszott webhook nem indíthat követelést egy rendezett számlára
+- [x] **az entitlement-lépcső a NAPTÁRT követi, nem az ütemtervet.** Az ütemterv
+      a hetedik napon elfogy, a lépcső a harmincadikig megy: feladni a kártyát
+      nem ugyanaz, mint feladni az ügyfelet
+- [x] **a behajthatatlanság a LEMONDÁSKOR mondódik ki**, nem a kimerüléskor — a
+      hetedik napon még visszük az ügyfelet. Az esemény viszi az ÁFA-bontást,
+      tehát a ledger fel tudja dolgozni (M4.1)
+- [x] a kísérlet-tábla **append-only** granttal: „négyszer terheltétek meg a
+      kártyámat" kérdésre olyan válasz kell, amit nem lehetett utólag rendezni
+
+### Amit a packet KÖZBEN talált
+
+- **a szerződéses teszt négy modulhatár-sértést fogott meg**: a Dunning a
+  `billing_documents`, a `payment_methods` és a `payments` táblát olvasta
+  közvetlenül. A Payments szerződése ezért kapott egy `usablePaymentMethodFor`
+  metódust — a „használható" az ő szava: egy leválasztott sor létezik, de soha
+  nem terhelhető, és ezt egy hívónak tudnia kellett volna, aztán elfelejtette
+  volna
+- **a leválasztandó kártya a BUKOTT fizetésé**, nem az ügyfél aktuálisa. A kettő
+  pont akkor tér el, amikor számít — és a rossz leválasztása a lopott kártyát a
+  fájlon hagyja, miközben egy jót töröl
+- **az ütemezett időpont zónástul került az adatbázisba**, tehát a budapesti
+  10:00 UTC 10:00-ként íródott be: minden kísérlet két órát csúszott. A
+  `timestamptz` oszlop pillanatot tárol, nem falióra-időt
+
+- **a tárolt kártyák sorrendje nem volt eldönthető.** A `usablePaymentMethodFor`
+  a `created_at` szerint kereste a legutóbbit — az oszlop viszont másodperc
+  pontosságú (`timestampsTz()` = precision 0), tehát két egy másodpercen belül
+  rögzített kártya döntetlen, és fagyasztott órán mindig az. Az azonosító sem
+  segít: a `Str::uuid()` véletlen. Élesben ez azt jelenti, hogy az újrapróbálás
+  a vevő RÉGI kártyájára mehet, miközben az imént hozzáadott új ott ül
+  használatlanul — és a vevő egy olyan fizetést lát elbukni, amit szerinte már
+  megjavított. A megoldás monoton `sequence`, ugyanaz, amit az `fx_rates` már
+  használ ugyanerre a hibaosztályra. **Ez a harmadik alkalom, hogy a precision-0
+  időbélyeg rendezésre használva megbukik** (M3.1: FX-jegyzések, M4.2: ütemezett
+  időpont zónája, most a kártyák)
+
+### Amit a biztonsági review megfogott (PR #25)
+
+Két blokkoló, és egyik sem a pénz mozgatásánál volt — hanem ott, ahol a futás
+elhasal, és ahol egy tranziens hiba véglegesnek minősül:
+
+- **egyetlen ügyfél megállította a tenant összes többi ügyfelét.** A lépcső
+  ráparancsolta a célállapotot az előfizetésre, az állapotgép viszont nem
+  minden ugrást enged: `active → unpaid` nincs, `trialing → past_due` nincs,
+  szünetelőből sehova. Az első ütköző sor kivétele **kidobta az egész ciklust** —
+  óránként, örökre. Akinek vissza kellett volna venni a hozzáférését,
+  megtartotta; akit jelezni kellett volna, azt senki nem jelezte. És a
+  leggyakoribb kiváltó ok teljesen hétköznapi: aki nem fizet, annak a következő
+  ciklusban is kimegy a számla. Mostantól a lépcső **kérdez** (`allows()`) és
+  egy fokot lép, soronként külön hibahatárral
+- **egy időtúllépés véglegesen leállította a behajtást.** A `chargeOffSession`
+  bármely kivétele `unknown` hibakódként landolt, az pedig végleges — a
+  folyamat lezárult, a maradék három kísérlet sosem futott, értesítés nem ment,
+  és a lépcső a harmincadik napon leírta azt a tartozást, amit **egyszer sem
+  próbáltunk beszedni**. A mi hibánk nem a szolgáltató elutasítása: az új
+  `deferred` kimenetel feljegyzi a történteket, nem fogyaszt ütemtervet, és egy
+  órán belül újra próbál
+
+Négy további javítás ugyanebből a körből:
+
+- **a leírás után a bizonylat `open` maradt**: a ledger szerint leírva, a
+  Billing szerint nyitva és behajtható — egy már leírt követelésre később
+  érvényesen indítható lett volna terhelés. A `writeOff()` most a Billing
+  modulban él, a státusz és a ledger-esemény egy tranzakcióban
+- **a leírás a BIZONYLAT korából következik**, nem abból, hogy az előfizetés
+  lépett-e: két fizetetlen bizonylatnál az első lemondta az előfizetést, a
+  második pedig soha nem lett volna leírva
+- **az ismeretlen hibakód menet közben újrapróbált**, nyitáskor viszont
+  megállított — egy szolgáltatóoldali kódváltozás így a tiltott retry útja lett
+  volna
+- **a kihagyott kísérlet elégetett egy fokot** az ütemtervből: a vevő négy
+  helyett hármat kapott, pont akkor, amikor épp nem volt mivel fizetnie
+
+És a `usablePaymentMethodFor` szerződése **mandátumot is ígért**, az
+implementáció viszont csak a leválasztást nézte. Most tényleg azt adja, amit
+kimond — és a mandátum nélküli kártya kihagyott kísérlet lesz, nem a
+szolgáltató elutasítása.
+
+### A második review-kör után
+
+A blokkolók feloldva; egy dolgot élesítés előtt kért, és igaza volt:
+
+- **a halasztás korlátlan hurkot nyitott.** A kör 1-ben egy időtúllépés
+  VÉGLEGESEN megállította a behajtást; a javítás az ellenkező irányba billent.
+  Egy félrekonfigurált gateway-fiók óránként halasztott volna, az ütemterv
+  pozíciója befagyva a nullán: a folyamat örökre `active`, sosem merül ki, sosem
+  riaszt — és óránként ír egy sort egy olyan táblába, amiből az alkalmazás nem
+  tud törölni. **Egy teljesen törött bérlő pontosan úgy nézett volna ki, mint
+  egy működő.** Mostantól korlátos, és a MI hibánk a mi nevünkön zárul
+  (`deferred_exhausted`)
+- **a lépcső átugorta a fokokat egy hosszabb kimaradás után.** Az `active →
+  canceled` LEGÁLIS átmenet, tehát a `stepTowards` csak a 14–29. napos ablakra
+  érvényesült: egy 45 napos kimaradás után az ügyfél egyetlen passzban
+  kizáródott, `past_due` és `unpaid` nélkül. Pont az azonnali kizárás, amit a
+  spec 15.2 tilt — csak most a mi kimaradásunkon keresztül
+- **a sztornózott bizonylat „recovered"-ként zárta a folyamatot.** Senki nem
+  fizetett, a számla szűnt meg — és egy leírt követelés is így záródott volna.
+  Minden behajtási ráta, ami a `dunning.recovered`-re épül, felfelé torzított
+  volna, az audit nyom pedig tényszerűen hamisat állított
+
+És két teszt, ami **rossz okból volt zöld**: a leválasztott kártya tesztje a
+mandátum-szűrő miatt ment át (a leválasztás a mandátumot is visszavonja, tehát
+két ok esett egybe), a kártyák sorrendjéé pedig fagyasztott óra alatt, azonos
+időbélyegekkel — holtversenyben, szerencséből. Mindkettő kapott olyan bemenetet,
+ahol tényleg a mérni kívánt dolog dönt.
+
+A `dunning_processes` és `dunning_attempts` mostantól megőrzési szabály alatt
+áll (`ventpay.retention.dunning_months`), és a prune az owner-kapcsolaton törli
+őket — az append-only grant az alkalmazásra vonatkozik, nem a megőrzésre.
+
+### Amit ez a packet NEM csinál
+
+- nem küld e-mailt: az ventMail. A döntést rögzíti és a `Mailer` szerződésen
+  keresztül kéri, a null mailer pedig logol
+- nem dönt hozzáférésről: az előfizetés állapotát lépteti, az entitlement-válasz
+  az M4.3
+- a `dunning.*` események kibocsátva, de a fogyasztójuk (webhook, admin) az M5
+
 ## M4.1 packet állapota — Ledger-leképzés (2026-09-17)
 
 Ág: `feat/m4-ledger`. Spec 14.3.

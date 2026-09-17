@@ -874,6 +874,35 @@ final class DatabasePayments implements Payments
         return Money::of($committed + $disputed, $payment->amount->currency);
     }
 
+    public function usablePaymentMethodFor(string $customerId): ?string
+    {
+        // Not detached, and newest first: the card a customer added most
+        // recently is the one they expect to be charged. A detached row stays
+        // for the audit trail and must never be charged again — which is the
+        // knowledge this method exists to keep in one place.
+        $id = $this->table('payment_methods')
+            ->where('customer_id', $customerId)
+            ->whereNull('detached_at')
+            // And a live mandate, because an off-session charge without one is
+            // refused downstream anyway — and the refusal reaches dunning as a
+            // failure of ours rather than as "this customer has to authorise
+            // us again", which is what it actually is.
+            ->whereExists(fn (Builder $query) => $query
+                ->from('mandates')
+                ->whereColumn('mandates.payment_method_id', 'payment_methods.id')
+                ->whereNull('mandates.revoked_at'))
+            // By the order they were written in, not by their timestamps.
+            // Two cards stored in the same second — or in one request, or
+            // under a frozen clock — carry the same created_at, and "the
+            // newest" would then be whichever row the planner reached first.
+            // Dunning asks this before every attempt: an answer that changes
+            // between calls charges a different card each time.
+            ->orderByDesc('sequence')
+            ->value('id');
+
+        return $id === null ? null : (string) $id;
+    }
+
     public function detachPaymentMethod(string $paymentMethodId, string $reason): void
     {
         $method = $this->method($paymentMethodId);

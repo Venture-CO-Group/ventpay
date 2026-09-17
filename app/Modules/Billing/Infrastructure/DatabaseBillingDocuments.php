@@ -287,6 +287,81 @@ final class DatabaseBillingDocuments implements BillingDocuments
         return $this->find($documentId);
     }
 
+    public function writeOff(string $documentId, string $reason): DocumentRef
+    {
+        if (trim($reason) === '') {
+            throw new InvalidArgumentException('Writing off a billing document needs a reason.');
+        }
+
+        $this->database->connection()->transaction(function () use ($documentId, $reason): void {
+            $row = $this->documents()->where('id', $documentId)->lockForUpdate()->first();
+
+            if ($row === null) {
+                throw new InvalidArgumentException("No billing document {$documentId} in this tenant.");
+            }
+
+            $status = DocumentStatus::from((string) $row->status);
+
+            if ($status === DocumentStatus::Uncollectible) {
+                // Already written off. Not an error: the run that writes a
+                // document off is a scheduled pass that can be repeated, and
+                // raising here would make an ordinary second run fail.
+                return;
+            }
+
+            if ($status !== DocumentStatus::Open) {
+                // A draft was never issued, a paid one was collected, and a
+                // voided one was never owed. Writing off any of them would
+                // state a loss that did not happen.
+                throw new InvalidArgumentException(
+                    "Billing document {$documentId} is {$status->value}, and only an open document can be written off."
+                );
+            }
+
+            $now = Date::now();
+
+            $moved = $this->documents()
+                ->where('id', $documentId)
+                ->where('status', $status->value)
+                ->update([
+                    'status' => DocumentStatus::Uncollectible->value,
+                    'updated_at' => $now,
+                ]);
+
+            if ($moved === 0) {
+                throw new InvalidArgumentException(
+                    "Billing document {$documentId} moved before it could be written off."
+                );
+            }
+
+            $this->audit->record(
+                action: 'billing_document.uncollectible',
+                resourceType: 'billing_document',
+                resourceId: $documentId,
+                actor: $this->actors->actor(),
+                changes: ['reason' => $reason],
+            );
+
+            // The ledger's write-off, from the module that owns the document —
+            // and in the same transaction as the status, so the two cannot
+            // disagree. Emitted here rather than by the caller, because a
+            // status that says written off while no entry exists is exactly
+            // the split the outbox is for.
+            $this->outbox->record(new OutboxEvent('billing_document.uncollectible', [
+                'billing_document_id' => $documentId,
+                'subscription_id' => (string) $row->subscription_id,
+                'reason' => $reason,
+                // The split the ledger mapping needs; without it the entry
+                // cannot be built and the relay retries for ever.
+                'total_minor' => (int) $row->total_minor,
+                'tax_minor' => (int) $row->tax_minor,
+                'currency' => (string) $row->currency,
+            ]));
+        });
+
+        return $this->find($documentId);
+    }
+
     private function row(string $documentId): object
     {
         $row = $this->documents()->where('id', $documentId)->first();

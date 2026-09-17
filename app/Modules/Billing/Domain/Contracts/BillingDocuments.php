@@ -42,4 +42,17 @@ interface BillingDocuments
      * would be a document nobody can explain.
      */
     public function void(string $documentId, string $reason): DocumentRef;
+
+    /**
+     * Give up on collecting it (specifikáció 15.2).
+     *
+     * Not the same as voiding: a voided document was never owed, and an
+     * uncollectible one was owed and will not be paid. The supply happened,
+     * the invoice was real, and the loss is a loss rather than a reduction of
+     * revenue — which is exactly what the ledger mapping does with it.
+     *
+     * Idempotent: a document already written off comes back unchanged rather
+     * than raising, because the run that writes it off can be repeated.
+     */
+    public function writeOff(string $documentId, string $reason): DocumentRef;
 }
