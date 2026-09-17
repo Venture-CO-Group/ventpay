@@ -5,6 +5,8 @@ declare(strict_types=1);
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
+use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentStatus;
 use App\Modules\Payments\Domain\Gateway\RefundRequest;
@@ -14,6 +16,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -263,4 +266,247 @@ it('az ESEMÉNY típusa a szolgáltató nevét viseli, mert a tábla közös', f
     expect($event->id)->toBe('9912345')
         ->and($event->type)->toBe('simplepay.finished')
         ->and($event->objectReference)->toBe('vp-1');
+});
+
+it('a MIT terhelés a tárolt tokent viszi, és nem irányít sehova', function () {
+    // A megújítás útja: nincs vevő a képernyő előtt, tehát nincs fizetőoldal
+    // sem — az elküldött válasz maga a kimenet.
+    Http::fake([SIMPLEPAY_HOST.'/dorecurring' => simplepay_reply([
+        'transactionId' => '9912400',
+        'orderRef' => 'vp-2',
+        'status' => 'FINISHED',
+        'finishDate' => '2026-05-01T10:00:00+02:00',
+    ])]);
+
+    $result = $this->gateway->confirmOffSession(new OffSessionRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_1',
+        paymentMethodToken: 'card_token_1',
+        mandateReference: 'mandate_1',
+        idempotencyKey: 'vp-2',
+    ));
+
+    expect($result->status)->toBe(PaymentIntentStatus::Succeeded)
+        ->and($result->requiresActionUrl)->toBeNull()
+        ->and($result->settledAt?->toIso8601String())->toBe('2026-05-01T08:00:00+00:00');
+
+    Http::assertSent(fn ($request): bool => str_contains($request->body(), '"token":"card_token_1"'));
+});
+
+it('a CSALÁSNAK jelölt fizetés hibakódot is visz, nem csak állapotot', function () {
+    // A `payments.md`: `fraudulent` esetén nulla retry ÉS a fizetési mód
+    // azonnal leválasztva. A hívó ezt csak akkor tudja megtenni, ha az OKOT is
+    // megkapja, nem csak azt, hogy „nem sikerült".
+    Http::fake([SIMPLEPAY_HOST.'/dorecurring' => simplepay_reply([
+        'transactionId' => '9912401',
+        'status' => 'FRAUD',
+    ])]);
+
+    $result = $this->gateway->confirmOffSession(new OffSessionRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_1',
+        paymentMethodToken: 'card_token_1',
+        mandateReference: 'mandate_1',
+        idempotencyKey: 'vp-3',
+    ));
+
+    expect($result->status)->toBe(PaymentIntentStatus::Failed)
+        ->and($result->failureCode)->toBe('fraudulent');
+});
+
+it('a LEVÁLASZTÁS a szolgáltatónál is megtörténik, nem csak nálunk', function () {
+    // Egy token, amit csak a mi táblánkból veszünk ki, a következő
+    // megújításnál újra próbálkozik — ugyanaz a lopott kártya, egy hónappal
+    // később.
+    Http::fake([SIMPLEPAY_HOST.'/cardcancel' => simplepay_reply(['status' => 'FINISHED'])]);
+
+    $this->gateway->detachPaymentMethod('card_token_1');
+
+    Http::assertSent(fn ($request): bool => str_contains($request->body(), '"cardId":"card_token_1"'));
+});
+
+it('a VISSZATÉRÍTÉST a szolgáltatónál is meg tudja keresni', function () {
+    // Specifikáció 12.5: időtúllépés után nincs szolgáltatói hivatkozásunk,
+    // csak a sajátunk — és a create végpont újrahívása nem kérdés, hanem egy
+    // második visszatérítés, amint a szolgáltató kulcsa lejár.
+    Http::fake([SIMPLEPAY_HOST.'/query' => simplepay_reply([
+        'transactions' => [[
+            'transactionId' => 're_1',
+            'orderRef' => 'ref-1',
+            'currency' => 'HUF',
+            'refundTotal' => '10000',
+            'status' => 'FINISHED',
+        ]],
+    ])]);
+
+    expect($this->gateway->findRefund('vp-1', 'ref-1', Money::of(10_000, $this->huf))?->reference)
+        ->toBe('re_1');
+});
+
+it('MÁS ÖSSZEGŰ visszatérítésről nem állítja, hogy a miénk', function () {
+    Http::fake([SIMPLEPAY_HOST.'/query' => simplepay_reply([
+        'transactions' => [[
+            'transactionId' => 're_1',
+            'currency' => 'HUF',
+            'refundTotal' => '5000',
+            'status' => 'FINISHED',
+        ]],
+    ])]);
+
+    // Bizonyíték helyett semmi. Egy „igen" itt egy második visszatérítés.
+    expect($this->gateway->findRefund('vp-1', 'ref-1', Money::of(10_000, $this->huf)))->toBeNull();
+});
+
+it('ISMERETLEN tranzakcióra nem talál ki választ', function () {
+    Http::fake([SIMPLEPAY_HOST.'/query' => simplepay_reply(['transactions' => []])]);
+
+    expect($this->gateway->findPaymentIntent('vp-ismeretlen', Money::of(31_000, $this->huf)))->toBeNull();
+});
+
+it('NÉVTELEN választ nem fogad el tranzakciónak', function () {
+    Http::fake([SIMPLEPAY_HOST.'/start' => simplepay_reply(['paymentUrl' => SIMPLEPAY_HOST.'/pay/1'])]);
+
+    expect(fn () => $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_1',
+        idempotencyKey: 'vp-1',
+    )))->toThrow(GatewayCallFailed::class, 'named none');
+});
+
+it('a NEM OLVASHATÓ választ nem nevezi bukásnak', function () {
+    // Egy válasz, amit nem tudunk elolvasni, NEM egy elutasított kérés: a
+    // terhelés simán megtörténhetett. A különbség az, hogy az újrapróbálás
+    // segít-e — és a rossz irányba tévedve dupla terhelés lesz belőle.
+    $raw = 'ez nem json';
+
+    Http::fake([SIMPLEPAY_HOST.'/start' => Http::response($raw, 200, [
+        'Signature' => base64_encode(hash_hmac('sha384', $raw, SIMPLEPAY_SECRET, true)),
+    ])]);
+
+    try {
+        $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+            amount: Money::of(31_000, $this->huf),
+            customerReference: 'cus_1',
+            idempotencyKey: 'vp-1',
+        ));
+
+        $this->fail('A hívásnak el kellett volna szállnia.');
+    } catch (GatewayCallFailed $e) {
+        expect($e->failure)->toBe(GatewayFailure::TemporarilyUnavailable);
+    }
+});
+
+it('HIBAKÓD NÉLKÜLI 500-at sem nevez bukásnak', function () {
+    $raw = (string) json_encode(['valami' => 'mas']);
+
+    Http::fake([SIMPLEPAY_HOST.'/start' => Http::response($raw, 500, [
+        'Signature' => base64_encode(hash_hmac('sha384', $raw, SIMPLEPAY_SECRET, true)),
+    ])]);
+
+    try {
+        $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+            amount: Money::of(31_000, $this->huf),
+            customerReference: 'cus_1',
+            idempotencyKey: 'vp-1',
+        ));
+
+        $this->fail('A hívásnak el kellett volna szállnia.');
+    } catch (GatewayCallFailed $e) {
+        expect($e->failure)->toBe(GatewayFailure::TemporarilyUnavailable);
+    }
+});
+
+it('TITOK vagy KERESKEDŐ nélkül el sem indul', function () {
+    config()->set('ventpay.payments.simplepay.secret', '');
+
+    expect(fn () => $this->gateway->detachPaymentMethod('card_1'))
+        ->toThrow(RuntimeException::class, 'No SimplePay secret is configured');
+
+    config()->set('ventpay.payments.simplepay.secret', SIMPLEPAY_SECRET);
+    config()->set('ventpay.payments.simplepay.merchant', '');
+
+    expect(fn () => $this->gateway->detachPaymentMethod('card_1'))
+        ->toThrow(RuntimeException::class, 'No SimplePay merchant id');
+});
+
+it('NEM HTTPS végpontra nem küld fizetési kérést', function () {
+    // Egy fizetési kérés sima HTTP-n mindenki kártyaadata, aki követi a
+    // visszakapott linket.
+    // A hoszt marad sandbox, hogy a fiók-kapu előbb ne szóljon közbe: itt a
+    // SÉMA a tárgy. (Hogy az élesség a hosztnévből következik, önmagában is
+    // gyenge pont — a `credentialIsLive()` kommentje kimondja.)
+    config()->set('ventpay.payments.simplepay.endpoint', 'http://sandbox.simplepay.hu/payment/v2');
+
+    expect(fn () => $this->gateway->detachPaymentMethod('card_1'))
+        ->toThrow(RuntimeException::class, 'is not https');
+});
+
+it('a JSON payload csak OBJEKTUM lehet', function () {
+    expect(fn () => $this->gateway->parseEvent('"csak egy szoveg"'))
+        ->toThrow(InvalidArgumentException::class);
+
+    expect(fn () => $this->gateway->parseEvent('{ nem json'))
+        ->toThrow(InvalidArgumentException::class, 'not readable JSON');
+});
+
+it('a SIKERES visszatérítést a kért összeggel adja vissza', function () {
+    Http::fake([SIMPLEPAY_HOST.'/refund' => simplepay_reply([
+        'transactionId' => 're_1',
+        'currency' => 'HUF',
+        'refundTotal' => '10000',
+        'status' => 'FINISHED',
+        'finishDate' => '2026-05-02T09:00:00+02:00',
+    ])]);
+
+    $result = $this->gateway->refund(new RefundRequest(
+        paymentReference: 'vp-1',
+        amount: Money::of(10_000, $this->huf),
+        idempotencyKey: 'ref-1',
+    ));
+
+    expect($result->reference)->toBe('re_1')
+        ->and($result->status)->toBe(PaymentIntentStatus::Succeeded)
+        ->and($result->amount->amountMinor)->toBe(10_000);
+});
+
+it('a VISSZATÉRÍTÉS keresése az ÖSSZEG hiányában sem talál ki választ', function () {
+    Http::fake([SIMPLEPAY_HOST.'/query' => simplepay_reply([
+        'transactions' => [['transactionId' => 're_1', 'status' => 'FINISHED']],
+    ])]);
+
+    expect($this->gateway->findRefund('vp-1', 'ref-1', Money::of(10_000, $this->huf)))->toBeNull();
+});
+
+it('a WEBHOOK ellenőrzését az adapteren át is el lehet érni', function () {
+    $body = (string) json_encode(['transactionId' => '9912345', 'status' => 'FINISHED']);
+
+    expect($this->gateway->verifyWebhook($body, [
+        'Signature' => base64_encode(hash_hmac('sha384', $body, SIMPLEPAY_SECRET, true)),
+    ])->eventIdOrFail())->toBe('9912345');
+});
+
+it('a KAPCSOLAT elvesztését sem nevezi bukásnak', function () {
+    // A legdrágább tévedés ebben az osztályban: egy hívás, ami sosem ért célba
+    // VAGY sosem jött vissza, nem egy elutasított kérés. A terhelés
+    // megtörténhetett.
+    Http::fake(fn () => throw new ConnectionException('timed out'));
+
+    try {
+        $this->gateway->detachPaymentMethod('card_1');
+
+        $this->fail('A hívásnak el kellett volna szállnia.');
+    } catch (GatewayCallFailed $e) {
+        expect($e->failure)->toBe(GatewayFailure::TemporarilyUnavailable);
+    }
+});
+
+it('a NEM OBJEKTUM választ sem fogadja el', function () {
+    $raw = '"csak egy szoveg"';
+
+    Http::fake([SIMPLEPAY_HOST.'/cardcancel' => Http::response($raw, 200, [
+        'Signature' => base64_encode(hash_hmac('sha384', $raw, SIMPLEPAY_SECRET, true)),
+    ])]);
+
+    expect(fn () => $this->gateway->detachPaymentMethod('card_1'))
+        ->toThrow(GatewayCallFailed::class, 'not an object');
 });

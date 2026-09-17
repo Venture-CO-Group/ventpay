@@ -123,3 +123,27 @@ it('a NEM ELLENŐRZÖTT eseményt nem lehet véletlenül elolvasni', function ()
     expect(fn () => $this->verifier->verify('{}', [])->eventIdOrFail())
         ->toThrow(WebhookNotVerified::class);
 });
+
+it('TRANZAKCIÓ NÉLKÜLI, de helyesen aláírt értesítést sem enged tovább', function () {
+    // Az aláírás azt mondja meg, KI küldte, nem azt, hogy MI az. Egy hiteles,
+    // de névtelen értesítés nem esemény: nincs mire kulcsolni, tehát a
+    // visszajátszás elleni egyetlen védelem sem működne rajta.
+    foreach (['{}', '{"transactionId":""}', '{"transactionId":{"a":1}}', '"csak szoveg"', '5'] as $body) {
+        $verification = $this->verifier->verify($body, [
+            'Signature' => base64_encode(hash_hmac('sha384', $body, simplepay_vectors()['secret'], true)),
+        ]);
+
+        expect($verification->verified)->toBeFalse($body);
+    }
+});
+
+it('OLVASHATATLAN JSON-t sem, akkor sem, ha az aláírás stimmel', function () {
+    $body = '{ nem json';
+
+    $verification = $this->verifier->verify($body, [
+        'Signature' => base64_encode(hash_hmac('sha384', $body, simplepay_vectors()['secret'], true)),
+    ]);
+
+    expect($verification->verified)->toBeFalse()
+        ->and($verification->reason)->toContain('not readable JSON');
+});
