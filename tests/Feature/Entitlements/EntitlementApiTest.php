@@ -175,3 +175,28 @@ it('MÁS etaggel viszont teljes választ kap', function () {
         ->assertOk()
         ->assertJsonPath('plan', 'pro');
 });
+
+it('a CSILLAG is egyezésnek számít', function () {
+    // RFC 9110: `*` bármely meglévő reprezentációra illeszkedik. A gyakorlati
+    // haszna az, hogy egy kliens „csak akkor add ide, ha változott" kérést tud
+    // küldeni anélkül, hogy tárolná az etaget.
+    $headers = ['Authorization' => 'Bearer '.entitlement_token($this->tenant->id)];
+
+    $this->withHeaders($headers + ['If-None-Match' => '*'])
+        ->getJson('/v1/entitlements?customer_ref=ventstudio:tenant_42')
+        ->assertStatus(304);
+});
+
+it('a TÖBBELEMŰ lista bármely tagjára illeszkedik', function () {
+    // Egy kliens több eltárolt változatot is felsorolhat; a fejléc
+    // vesszős lista, nem egyetlen érték.
+    $headers = ['Authorization' => 'Bearer '.entitlement_token($this->tenant->id)];
+
+    $etag = (string) $this->withHeaders($headers)
+        ->getJson('/v1/entitlements?customer_ref=ventstudio:tenant_42')
+        ->headers->get('ETag');
+
+    $this->withHeaders($headers + ['If-None-Match' => '"régi", '.$etag.', "másik"'])
+        ->getJson('/v1/entitlements?customer_ref=ventstudio:tenant_42')
+        ->assertStatus(304);
+});

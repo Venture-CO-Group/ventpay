@@ -30,6 +30,14 @@ paths:
           schema:
             type: string
             maxLength: 255
+        - name: If-None-Match
+          in: header
+          required: false
+          description: >
+            A kliensnél lévő pillanatkép ETagje. Egyezés esetén a válasz 304,
+            törzs nélkül. Vesszős lista és `*` is megengedett (RFC 9110).
+          schema:
+            type: string
       responses:
         '200':
           description: OK
@@ -73,6 +81,15 @@ paths:
                     format: date-time
                   etag:
                     type: string
+        '304':
+          description: >
+            A kliensnél lévő pillanatkép még érvényes. **Törzs nélkül** —
+            egy generált kliensnek ezt kezelnie kell, különben a
+            gyorsítótárazási úton hasal el, pont azon, amiért a 304 létezik.
+          headers:
+            ETag:
+              schema:
+                type: string
         '404':
           description: >
             Nincs ilyen hivatkozású ügyfél ebben a bérlőben. Ez NEM ugyanaz, mint

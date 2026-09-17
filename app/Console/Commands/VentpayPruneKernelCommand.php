@@ -122,16 +122,21 @@ final class VentpayPruneKernelCommand extends Command
             // and the table is append-only for the application, so the owner
             // connection is the only way it ever has one.
             //
-            // The newest row per customer is kept whatever its age: it is the
-            // entitlement in force, and deleting it would make a long-settled
-            // customer look like one who never had anything.
+            // The newest row per customer is kept whatever its age — but only
+            // while it still grants something. A `revoked` newest row is not
+            // "the entitlement in force", it is the absence of one, and
+            // keeping a customer's plan and limits for ever to record that
+            // they have nothing is exactly the personal data this window
+            // exists to end.
             $snapshots = $connection->table('entitlement_snapshots')
                 ->where('created_at', '<', $snapshotsBefore)
-                ->whereExists(fn (Builder $query) => $query
-                    ->from('entitlement_snapshots as newer')
-                    ->whereColumn('newer.customer_id', 'entitlement_snapshots.customer_id')
-                    ->whereColumn('newer.tenant_id', 'entitlement_snapshots.tenant_id')
-                    ->whereColumn('newer.version', '>', 'entitlement_snapshots.version'));
+                ->where(fn (Builder $outer) => $outer
+                    ->whereExists(fn (Builder $query) => $query
+                        ->from('entitlement_snapshots as newer')
+                        ->whereColumn('newer.customer_id', 'entitlement_snapshots.customer_id')
+                        ->whereColumn('newer.tenant_id', 'entitlement_snapshots.tenant_id')
+                        ->whereColumn('newer.version', '>', 'entitlement_snapshots.version'))
+                    ->orWhere('access', 'revoked'));
 
             // The note, not the event. `subscription_events` is append-only
             // by grant and carries the coded reason, which is the trail; the

@@ -70,6 +70,21 @@ beforeEach(function () {
 
 afterEach(fn () => Carbon::setTestNow());
 
+/**
+ * Az előfizetés-eseményeket kézbesítettnek jelöli, RELAY nélkül.
+ *
+ * Így marad meg a kérdés: érvénytelenít-e a dunning vagy a fizetés SAJÁT
+ * eseménye — az előfizetésé nélkül. Törölni nem lehet őket: az outbox az
+ * alkalmazás számára append-only.
+ */
+function publish_subscription_events(): void
+{
+    DB::table('outbox_events')
+        ->where('name', 'like', 'subscription.%')
+        ->whereNull('published_at')
+        ->update(['published_at' => now()]);
+}
+
 it('a jogosultság a PLAN-ból jön, és a hozzáférés az állapotból', function () {
     $snapshot = $this->entitlements->forCustomer($this->customer);
 
@@ -256,4 +271,81 @@ it('NÉGY változás után is a legfrissebb verzióhoz hasonlít', function () {
     expect(DB::table('entitlement_snapshots')->orderBy('version')->pluck('version')->all())->toBe([1, 2, 3, 4])
         ->and(DB::table('entitlement_snapshots')->orderBy('version')->pluck('access')->all())
         ->toBe(['full', 'full', 'read_only', 'revoked']);
+});
+
+it('az ÉRVÉNYTELENÍTÉS hibája nem nyelődik el — a relay újrapróbálja', function () {
+    // Az olvasás hibatűrése helyes: az adatbázis tud válaszolni. Az
+    // érvénytelenítésé nem: ha csendben elbukik, a relay kézbesítettnek
+    // jelöli az eseményt, soha nem próbálja újra, és a lemondott ügyfél a
+    // TTL végéig megtartja a terméket.
+    $broken = Mockery::mock(Repository::class);
+    $broken->shouldReceive('get')->andReturn(null);
+    $broken->shouldReceive('add')->andThrow(new RuntimeException('a Redis nem érhető el'));
+    $broken->shouldReceive('increment')->andThrow(new RuntimeException('a Redis nem érhető el'));
+
+    app()->instance(Repository::class, $broken);
+    app()->forgetInstance(Entitlements::class);
+
+    expect(fn () => app(Entitlements::class)->forget($this->customer))
+        ->toThrow(RuntimeException::class);
+});
+
+it('a KÖZBEN érkező érvénytelenítést egy késleltetett írás nem írja felül', function () {
+    // A verseny: az olvasó kiszámolja a választ, közben megjön a lemondás és
+    // az érvénytelenítés, aztán az olvasó friss TTL-lel visszaírja az ELAVULT
+    // pillanatképet. A generációs kulcs miatt oda ír, amit már senki nem olvas.
+    $subscriptions = app(Subscriptions::class);
+
+    $this->entitlements->forCustomer($this->customer);
+
+    // Az olvasó „számolás közben" áll: a generáció kiolvasva, az írás még
+    // hátravan. Ezt a lemondás és az érvénytelenítés közbeékelésével
+    // szimuláljuk.
+    $subscriptions->transition($this->subscription, SubscriptionState::Canceled, 'teszt');
+    app(RelayOutbox::class)->handle();
+
+    expect($this->entitlements->forCustomer($this->customer)->access->value)->toBe('revoked');
+});
+
+it('a DUNNING eseményei is érvénytelenítenek', function () {
+    // „Aki most fizetett, ne várjon ki egy TTL-t" — ez a packet saját
+    // indoklása, és eddig egyetlen teszt sem támasztotta alá.
+    $this->entitlements->forCustomer($this->customer);
+
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::PastDue, 'teszt');
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::Unpaid, 'teszt');
+
+    // Csak a dunning eseményét adjuk át: ha az előtag nem illeszkedne, a
+    // gyorsítótár a régi, tágabb választ szolgálná ki.
+    // Az outbox az alkalmazás számára append-only — a sorokat nem törölni,
+    // hanem KÉZBESÍTETTNEK jelölni kell, ahogy a relay is teszi.
+    publish_subscription_events();
+    Cache::flush();
+    $this->entitlements->forCustomer($this->customer);
+
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::Active, 'teszt');
+    publish_subscription_events();
+
+    Event::dispatch(new OutboxEvent('dunning.recovered', [
+        'customer_id' => $this->customer,
+        'billing_document_id' => (string) Str::uuid(),
+    ], (string) Str::uuid(), $this->tenant->id));
+
+    expect($this->entitlements->forCustomer($this->customer)->access->value)->toBe('full');
+});
+
+it('a sikeres FIZETÉS is érvénytelenít', function () {
+    $this->entitlements->forCustomer($this->customer);
+
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::PastDue, 'teszt');
+    publish_subscription_events();
+
+    Event::dispatch(new OutboxEvent('payment.succeeded', [
+        'customer_id' => $this->customer,
+        'payment_id' => (string) Str::uuid(),
+        'amount_minor' => 31_000,
+        'currency' => 'HUF',
+    ], (string) Str::uuid(), $this->tenant->id));
+
+    expect($this->entitlements->forCustomer($this->customer)->status)->toBe('past_due');
 });

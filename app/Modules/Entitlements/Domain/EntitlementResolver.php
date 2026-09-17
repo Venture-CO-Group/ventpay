@@ -15,8 +15,14 @@ use Illuminate\Support\Carbon;
  * computed one cannot disagree — and what makes "has this changed?" a
  * comparison rather than a guess.
  *
- * A customer can hold more than one subscription, and then the answer is the
- * one that grants MORE. Locking somebody out because their old cancelled
+ * Several concurrent PAID subscriptions for one customer are not a supported
+ * model: one of them wins and the other's features are not merged. Merging
+ * would be the right answer if the model were supported, and the place to
+ * decide that is the catalogue and Subscriptions, not here — a resolver that
+ * silently unions two plans makes "what am I paying for" unanswerable.
+ *
+ * What a customer CAN hold is a mixture of live and dead ones, and then the
+ * answer is the one that grants MORE. Locking somebody out because their old cancelled
  * subscription happened to be read first is the kind of bug that reaches
  * support as "the app says I have no plan" while the invoice is paid.
  */

@@ -46,6 +46,15 @@ use Throwable;
  */
 final readonly class DatabaseEntitlements implements Entitlements
 {
+    /**
+     * The generation counter lives longer than the snapshots it keys.
+     *
+     * A week, because the alternative failure is silent: if the counter
+     * expired while a snapshot under an older generation survived, a reader
+     * would fall back to generation zero and find it.
+     */
+    private const GENERATION_TTL = 604_800;
+
     public function __construct(
         private DatabaseManager $database,
         private TenantContext $tenants,
@@ -59,7 +68,14 @@ final readonly class DatabaseEntitlements implements Entitlements
 
     public function forCustomer(string $customerId): EntitlementSnapshot
     {
-        $cached = $this->remember(fn () => $this->cache->get($this->key($customerId)));
+        // The generation is read BEFORE the snapshot is computed, and the
+        // answer is written under it. If an invalidation lands while this
+        // computation is running, the generation moves and what we write is
+        // orphaned under the old key — nobody reads it again. Without that,
+        // a `put` arriving after a `forget` restores the stale entitlement
+        // with a fresh TTL, and a cancelled customer keeps the product.
+        $generation = $this->generation($customerId);
+        $cached = $this->remember(fn () => $this->cache->get($this->key($customerId, $generation)));
 
         if ($cached instanceof EntitlementSnapshot) {
             return $cached;
@@ -73,7 +89,7 @@ final readonly class DatabaseEntitlements implements Entitlements
         $this->recordIfChanged($snapshot);
 
         $this->remember(fn () => $this->cache->put(
-            $this->key($customerId),
+            $this->key($customerId, $generation),
             $snapshot,
             (int) Config::get('ventpay.entitlements.cache_ttl', 300)
         ));
@@ -93,7 +109,38 @@ final readonly class DatabaseEntitlements implements Entitlements
 
     public function forget(string $customerId): void
     {
-        $this->remember(fn () => $this->cache->forget($this->key($customerId)));
+        // NOT through remember(). Reading may fail open — the database can
+        // answer — but an invalidation that fails silently is worse than an
+        // error: the relay marks the event delivered, never retries it, and
+        // the old entitlement is served until the TTL runs out. Letting this
+        // throw is what makes the outbox retry it, which is the whole reason
+        // the event exists.
+        $key = $this->generationKey($customerId);
+
+        // Increment, not delete: a counter that only goes up cannot be raced
+        // into serving an older value, and a reader that computed under the
+        // previous generation writes somewhere nobody looks.
+        if ($this->cache->add($key, 1, self::GENERATION_TTL) === false) {
+            $this->cache->increment($key);
+        }
+    }
+
+    /**
+     * Which generation of this customer's entitlement is current.
+     *
+     * Missing means zero — a customer nobody has invalidated yet. The counter
+     * outlives the snapshots it keys on purpose: if it expired first, a reader
+     * could fall back to generation zero and find a stale entry still sitting
+     * there.
+     */
+    private function generation(string $customerId): int
+    {
+        return (int) ($this->remember(fn () => $this->cache->get($this->generationKey($customerId))) ?? 0);
+    }
+
+    private function generationKey(string $customerId): string
+    {
+        return 'ventpay:entitlements:generation:'.$this->tenants->id().':'.$customerId;
     }
 
     /**
@@ -169,6 +216,10 @@ final readonly class DatabaseEntitlements implements Entitlements
             // unique violation without one leaves the connection poisoned —
             // and this is a public contract: the first module that asks for an
             // entitlement inside a transaction would lose its entire write.
+            //
+            // The event is inside it too: a snapshot row with no event is a
+            // change nobody is told about, and an event with no row is a
+            // change nothing explains.
             $this->database->connection()->transaction(function () use ($snapshot, $version, $now): void {
                 $this->snapshots()->insert([
                     'id' => (string) Str::uuid(),
@@ -184,6 +235,15 @@ final readonly class DatabaseEntitlements implements Entitlements
                     'created_at' => $now,
                     'updated_at' => $now,
                 ]);
+
+                $this->outbox->record(new OutboxEvent('entitlement.changed', [
+                    'customer_id' => $snapshot->customerId,
+                    'version' => $version,
+                    'plan' => $snapshot->plan,
+                    'status' => $snapshot->status,
+                    'access' => $snapshot->access->value,
+                    'etag' => $snapshot->etag,
+                ]));
             });
         } catch (UniqueConstraintViolationException) {
             // Two readers computed the same next version at once. One of them
@@ -193,22 +253,14 @@ final readonly class DatabaseEntitlements implements Entitlements
             return;
         }
 
-        $this->outbox->record(new OutboxEvent('entitlement.changed', [
-            'customer_id' => $snapshot->customerId,
-            'version' => $version,
-            'plan' => $snapshot->plan,
-            'status' => $snapshot->status,
-            'access' => $snapshot->access->value,
-            'etag' => $snapshot->etag,
-        ]));
     }
 
-    private function key(string $customerId): string
+    private function key(string $customerId, int $generation): string
     {
         // The tenant is in the key, not only in the query. A cache is shared
         // process-wide, and a customer id that collided across tenants would
         // serve one tenant's entitlement to another.
-        return 'ventpay:entitlements:'.$this->tenants->id().':'.$customerId;
+        return 'ventpay:entitlements:'.$this->tenants->id().':'.$customerId.':'.$generation;
     }
 
     private function snapshots(): Builder

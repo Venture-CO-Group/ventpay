@@ -113,6 +113,33 @@ A migráció mostantól kimondja, hogy ez **megfigyelési napló**: a sor akkor
 a változásé. Aki innen időpontra következtet, téved — az a
 `subscription_events`-ben van.
 
+### A második review-kör után
+
+Blokkoló nem volt, de a kör egy **visszalépést** talált, amit én okoztam a
+javítás közben:
+
+- **a cache-hibatűrés az ÉRVÉNYTELENÍTÉS hibáját is elnyelte.** Az olvasásnál a
+  fail-open helyes — az adatbázis tud válaszolni —, de a `forget()` csendes
+  bukása azt jelenti, hogy a relay kézbesítettnek jelöli az eseményt, soha nem
+  próbálja újra, és a lemondott ügyfél a TTL végéig megtartja a terméket. A
+  javítás előtti állapotban a kivétel kiszállt és az outbox újrapróbálta. Most
+  az érvénytelenítés **hangosan** bukik
+- **a verseny az olvasás és az érvénytelenítés között megmaradt**, és a
+  fenti javítás után ez lett az egyetlen út, amin a lemondott ügyfél megtartja a
+  terméket. Generációs kulcs oldja meg: az olvasó a számítás ELŐTT kiolvassa a
+  generációt és oda ír; ha közben érvénytelenítés jön, a generáció mozdul, és
+  amit az olvasó ír, egy olyan kulcs alá kerül, amit többé senki nem olvas
+- **a `dunning.*` és a fizetési ág érvénytelenítését egyetlen teszt sem fedte**,
+  pedig a packet saját indoklása („aki most fizetett, ne várjon ki egy TTL-t")
+  éppen erre hivatkozik. A 304-logika `*` és vesszős-lista ága ugyanígy
+- **a prune új, ROMBOLÓ ága teszt nélkül ment be**: owner-kapcsolaton törlő,
+  az append-only grantot megkerülő művelet személyes adaton. Mostantól két
+  teszt fedi — és a szabály szigorodott: a legfrissebb sort csak akkor tartjuk
+  meg kortól függetlenül, ha még ad is valamit. Egy `revoked` sor nem „a
+  hatályos jogosultság", hanem éppen annak a hiánya
+- a többes AKTÍV előfizetés **nem támogatott modell** — a resolver ezt most
+  kimondja ahelyett, hogy csendben egy nyertest választana
+
 ### Amit ez a packet NEM csinál
 
 - **a `@venture/sdk` fail-open kliense az M5** — az a csomag nem ebben a
