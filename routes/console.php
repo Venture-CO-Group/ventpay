@@ -25,6 +25,20 @@ Schedule::call(fn () => app(RelayOutbox::class)->handle())
     // because each event is claimed with a conditional update before dispatch.
     ->withoutOverlapping(5);
 
+// Specifikáció 15.1: the retry schedule, and the entitlement ladder with it.
+//
+// Hourly rather than daily, because an attempt is due at a time in the
+// TENANT's zone and a single daily run would serve one zone well and every
+// other one badly. The work is idempotent by the due time: a process whose
+// attempt is not due yet is not touched, so running often costs nothing.
+Schedule::command('ventpay:run-dunning')
+    ->hourly()
+    ->name('ventpay:run-dunning')
+    // Longer than the outbox relay's: a pass talks to the provider once per
+    // due process, and a slow provider must not start a second pass that
+    // charges the same cards again.
+    ->withoutOverlapping(30);
+
 // Specifikáció 7.3: the day's exchange rates, once a day.
 //
 // Late morning, in the PUBLISHER's zone — not a tenant's. The central bank

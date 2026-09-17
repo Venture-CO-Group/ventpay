@@ -18,6 +18,70 @@
 | M5 — Admin UI, reporting, SDK | ⬜ | — |
 | M6 — Család-integráció, v2 előkészítés | ⬜ | — |
 
+## M4.2 packet állapota — Dunning (2026-09-17)
+
+Ág: `feat/m4-dunning`. Spec 15.
+
+> A fokozatosság szándékos: az azonnal kizárt ügyfél nem jön vissza, a végtelen
+> türelem pedig ingyen szolgáltatás. A kettő között a HIBAKÓD dönti el, hogy
+> egyáltalán van-e értelme újra kérdezni.
+
+- [x] **az ütemterv konfiguráció** (`ventpay.dunning.schedule_days`). Az
+      újrapróbálás időzítése kereskedelmi döntés, ami a számokkal változik —
+      telepítés legyen, ne kiadás
+- [x] **a kísérletek munkanapi ablakban, a BÉRLŐ zónájában.** A hétvégi retry
+      mérhetően kevesebbet hoz vissza, egy elégetett kísérlet pedig egy
+      elvesztett ügyfél. A zóna azért kell, mert hajnali fél egy Budapesten már
+      hétfő, UTC szerint még vasárnap — és a kísérlet egy nappal csúszna.
+      **Ezt a hibát a saját tesztem kétszer nem fogta meg:** a hétvégi tolás és
+      a szigorú sorrend a két értelmezést a legtöbb bemeneten egymásra viszi,
+      úgyhogy kerestem egy olyat, ahol tényleg eltérnek
+- [x] **két kísérlet nem eshet egy napra.** „5. nap" és „7. nap" hétfőről indulva
+      a hétvégi tolás után ugyanarra a hétfőre esne — két terhelés egy napon egy
+      elpazarolt kísérlet és egy bosszús ügyfél
+- [x] **a lopott kártyát NULLA alkalommal próbáljuk újra, és a fizetési mód
+      azonnal megy.** A nulla retry önmagában a tokent a fájlon hagyná, és a
+      következő megújítás megpróbálná — ez a tiltott retry, egy hónappal később
+- [x] **az erős ügyfélhitelesítés nem néma retry**, hanem kérés az ügyfél felé
+- [x] **a „nincs mivel fizetni" nem elutasítás.** A kihagyott kísérlet nem
+      fogyaszt ütemtervet: holnap sem lesz kártya, és a kimerülés úgy érne
+      véget, hogy senkinek nem szóltunk
+- [x] **egy bizonylatra egy folyamat**, unique indexszel. Kettő két terhelést
+      jelentene ugyanarra a számlára
+- [x] **a lezárt folyamatot egy késői hibaesemény nem támasztja fel** — egy
+      újrajátszott webhook nem indíthat követelést egy rendezett számlára
+- [x] **az entitlement-lépcső a NAPTÁRT követi, nem az ütemtervet.** Az ütemterv
+      a hetedik napon elfogy, a lépcső a harmincadikig megy: feladni a kártyát
+      nem ugyanaz, mint feladni az ügyfelet
+- [x] **a behajthatatlanság a LEMONDÁSKOR mondódik ki**, nem a kimerüléskor — a
+      hetedik napon még visszük az ügyfelet. Az esemény viszi az ÁFA-bontást,
+      tehát a ledger fel tudja dolgozni (M4.1)
+- [x] a kísérlet-tábla **append-only** granttal: „négyszer terheltétek meg a
+      kártyámat" kérdésre olyan válasz kell, amit nem lehetett utólag rendezni
+
+### Amit a packet KÖZBEN talált
+
+- **a szerződéses teszt négy modulhatár-sértést fogott meg**: a Dunning a
+  `billing_documents`, a `payment_methods` és a `payments` táblát olvasta
+  közvetlenül. A Payments szerződése ezért kapott egy `usablePaymentMethodFor`
+  metódust — a „használható" az ő szava: egy leválasztott sor létezik, de soha
+  nem terhelhető, és ezt egy hívónak tudnia kellett volna, aztán elfelejtette
+  volna
+- **a leválasztandó kártya a BUKOTT fizetésé**, nem az ügyfél aktuálisa. A kettő
+  pont akkor tér el, amikor számít — és a rossz leválasztása a lopott kártyát a
+  fájlon hagyja, miközben egy jót töröl
+- **az ütemezett időpont zónástul került az adatbázisba**, tehát a budapesti
+  10:00 UTC 10:00-ként íródott be: minden kísérlet két órát csúszott. A
+  `timestamptz` oszlop pillanatot tárol, nem falióra-időt
+
+### Amit ez a packet NEM csinál
+
+- nem küld e-mailt: az ventMail. A döntést rögzíti és a `Mailer` szerződésen
+  keresztül kéri, a null mailer pedig logol
+- nem dönt hozzáférésről: az előfizetés állapotát lépteti, az entitlement-válasz
+  az M4.3
+- a `dunning.*` események kibocsátva, de a fogyasztójuk (webhook, admin) az M5
+
 ## M4.1 packet állapota — Ledger-leképzés (2026-09-17)
 
 Ág: `feat/m4-ledger`. Spec 14.3.

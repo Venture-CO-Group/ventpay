@@ -32,6 +32,8 @@ return [
             'idempotency_keys',
             'audit_logs',
             'outbox_events',
+            'dunning_processes',
+            'dunning_attempts',
             'journal_entries',
             'journal_lines',
             'products',

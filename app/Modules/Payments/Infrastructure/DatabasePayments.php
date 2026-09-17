@@ -874,6 +874,21 @@ final class DatabasePayments implements Payments
         return Money::of($committed + $disputed, $payment->amount->currency);
     }
 
+    public function usablePaymentMethodFor(string $customerId): ?string
+    {
+        // Not detached, and newest first: the card a customer added most
+        // recently is the one they expect to be charged. A detached row stays
+        // for the audit trail and must never be charged again — which is the
+        // knowledge this method exists to keep in one place.
+        $id = $this->table('payment_methods')
+            ->where('customer_id', $customerId)
+            ->whereNull('detached_at')
+            ->orderByDesc('created_at')
+            ->value('id');
+
+        return $id === null ? null : (string) $id;
+    }
+
     public function detachPaymentMethod(string $paymentMethodId, string $reason): void
     {
         $method = $this->method($paymentMethodId);
