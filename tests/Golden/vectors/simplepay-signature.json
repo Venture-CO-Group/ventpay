@@ -1,0 +1,27 @@
+{
+    "construction": "base64(hmac-sha384(secret, raw request body)), sent in the Signature header",
+    "why": "These are OUTPUTS, not secrets. Fixed here so a change in the construction shows up as a failing test rather than as an endpoint that accepts anything, or one that accepts nothing.",
+    "secret": "ventpay-testing-simplepay-secret-0001",
+    "vectors": [
+        {
+            "note": "az alapeset: egy settled ertesites",
+            "body": "{\"salt\":\"abc\",\"orderRef\":\"VP-2026-0001\",\"merchant\":\"TESZT\",\"transactionId\":\"9912345\",\"status\":\"FINISHED\"}",
+            "signature": "hfCT9ro2R0/9KvRQfWc6IqQVJ0XU+DInxfzVZLAc4FTlCUVXE3hQnwCE3Rf1eKQs"
+        },
+        {
+            "note": "ures torzs: az alairas akkor is definialt",
+            "body": "",
+            "signature": "SvAUZy0jmTY9zLYpBe3vPKRu1DBo/rGIAxsfyh8zeQcFjnDppQIQtbtD561ikT84"
+        },
+        {
+            "note": "unicode: a HMAC bajtokon szamol, nem karaktereken",
+            "body": "{\"customer\":\"Kovács Béla\",\"transactionId\":\"9912346\"}",
+            "signature": "1yHedjwMesO4pa83De20hMHlRoF41pggPmjUPV0iBxexOrVpr5AN7skj5ZzsZ6JC"
+        },
+        {
+            "note": "szokoz a torzs vegen: MAS alairas, mert a nyers bajtok szamitanak",
+            "body": "{\"transactionId\":\"9912345\"} ",
+            "signature": "IlNUGYxfIgAY8sD+tq5wlnjJwibSo25LGsDwXcFVqU6qf0tsw8qKoj5t8CBmXHEW"
+        }
+    ]
+}

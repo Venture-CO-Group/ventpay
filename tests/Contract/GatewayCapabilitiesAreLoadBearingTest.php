@@ -44,7 +44,7 @@ it('minden adapter képességlistája felépíthető és megnevezett képessége
     foreach (GatewayCapabilities::NAMES as $name) {
         expect($capabilities->supports($name))->toBeBool();
     }
-})->with(['null', 'stripe']);
+})->with(['null', 'stripe', 'simplepay']);
 
 it('amit az adapter TAGAD, azt a hívása el is utasítja', function (string $driver) {
     // A leképzés, ami ma létezik: a kiegyenlítési riport a `payout_reporting`-on
@@ -85,7 +85,7 @@ it('amit az adapter TAGAD, azt a hívása el is utasítja', function (string $dr
     // dologgal szállt el".
     expect($raised)->not->toBeNull()
         ->and($raised)->not->toBeInstanceOf(UnsupportedCapability::class);
-})->with(['null', 'stripe']);
+})->with(['null', 'stripe', 'simplepay']);
 
 it('minden adapter TELJES képességhalmaza ki van mondva', function (string $driver, array $expected) {
     // Mindkét irányban fog: ami lekerül, és ami felkerül. A `supports()`-ot
@@ -105,6 +105,11 @@ it('minden adapter TELJES képességhalmaza ki van mondva', function (string $dr
 })->with([
     ['null', ['recurring', 'mit', 'partial_refund', 'multi_currency']],
     ['stripe', ['recurring', 'mit', 'three_ds', 'partial_refund', 'multi_currency', 'payout_reporting']],
+    // A MÁSODIK adapter, és a lista a lényeg: nincs benne `payout_reporting`.
+    // A szolgáltatónak nincs a rekonciliáció által olvasott alakú főkönyvi
+    // exportja, és ezt a magnak tudnia kell — ez az a különbség, amiért az
+    // M6.0 a listát egyáltalán olvashatóvá tette.
+    ['simplepay', ['recurring', 'mit', 'three_ds', 'partial_refund', 'multi_currency']],
 ]);
 
 it('a képességlistát ÉLES KÓD olvassa, nem csak a tesztek', function () {
@@ -141,6 +146,8 @@ function gateway_for(string $driver): PaymentGateway
     config()->set('ventpay.payments.driver', $driver);
     config()->set('ventpay.live.payments', $driver !== 'null');
     config()->set('ventpay.payments.stripe.secret', 'rk_'.'test_placeholder');
+    config()->set('ventpay.payments.simplepay.merchant', 'TESZT');
+    config()->set('ventpay.payments.simplepay.secret', 'ventpay-testing-simplepay-secret-0001');
 
     $context = app(TenantContext::class);
 
