@@ -329,3 +329,45 @@ detach-job tehát elbukik — fail-closed, pénz nem mozdul, de **a lopott kárt
 tokenje bent marad a szolgáltatónál**. Vagy a leválasztás fut le a törlés előtt,
 vagy a takarító út nem a bérlői kontextuson megy. Ugyanez áll minden
 tenant-kontextus nélkül induló queue-jobra.
+
+---
+
+## M5.4 — a nyolcadik review-kör után maradt tételek
+
+A packet nyolc biztonsági kört futott, és a nyolcadik **nulla blokkolóval**
+zárt. Ami maradt, azt itt sorolom, hogy ne szóbeli tudás legyen.
+
+- **Az identitás-sor létezését nem az adatbázis garantálja.** Az egyediség a
+  `usage_reference_digests` táblába költözött, a `usage_records`-on viszont
+  semmilyen kényszer nem követeli meg, hogy a sorhoz tartozzon identitás —
+  mérve: két sor ugyanarra a referenciára, egy identitással, kétszáz
+  kiszámlázandó egység egy batch-re. Ma egyetlen tranzakció tartja, és egy
+  szerződéses teszt mondja ki, hogy egyetlen írója van. A halasztott constraint
+  trigger nem járható: a `select`-je maga is a FORCE-olt RLS alá esne, tehát
+  bérlő nélküli tulajdonosi beszúrásnál hamisan bukna. A valódi megoldás egy
+  `security definer` függvény, ami EGY utasításban írja a fogyasztás-sort és az
+  identitásait, és az app-szereptől elvenni az `insert`-et — ez új tulajdonosi
+  felület, tehát tulajdonosi döntés.
+- **A bérlőnkénti árva-kulcs olvasás N+1.** `1 + bérlőszám` kör; tízezer
+  bérlőnél egy telepítés előtti ellenőrzés percekig futhat. Lock nincs és séma
+  nem mozdul — ez volt a lényeg —, de egy `--limit-tenants` kapcsoló vagy egy
+  összegző tábla kellhet, mire ekkora lesz.
+- **A migráció a nyers driver-üzenetet beleteszi a saját kivételébe**, miközben
+  a `verify-deployment` politikája épp ezt szűri ki (kapcsolatnév, host, port,
+  adatbázis). Migrációs kontextusban védhetőbb — operátor futtatja —, de a két
+  fájl két ellentétes szabályt követ ugyanarra a kockázatra. El kell dönteni,
+  melyik a szabály.
+- **A konzolparancsok kívül esnek a modul-tulajdonosi térképen.** A
+  `ModuleTableAccessTest` csak `app/Modules/*`-ot pásztáz, tehát a
+  `VentpayVerifyDeploymentCommand` nyers SQL-je a `usage_reference_digests`-en
+  nem látszik neki. Precedens van rá (`tax_rates`, `tenants`), de a kivételt ki
+  kellene mondani, nem csak megörökölni.
+- **Két részleges-állapot tűrés csak kézzel van mérve**: hogy a `down()`
+  túléli a hiányzó táblát, és hogy a kényszert `if exists`-szel teszi vissza.
+  Mindkettő egy félbeszakadt `up()` utáni állapotra szól, amit olcsón és hűen
+  nem lehet előállítani; a migráció docblockja kimondja, hogy így van.
+- **Az identitás-táblának nincs megőrzési szabálya.** A prune a referenciát
+  kitakarja, a sort meghagyja, tehát a digest-sor határozatlan ideig él. Erős
+  titokkal kulcsolt HMAC — pszeudonim, nem nyers PII, és az idempotencia miatt
+  szándékos —, de egy sor kell róla az adatkezelési nyilvántartásba. A
+  HUMAN-QUEUE #59 érinti, de nem a tábla megőrzési szabályaként.

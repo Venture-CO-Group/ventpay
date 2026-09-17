@@ -41,6 +41,15 @@ $ownership = [
     'Fx' => ['fx_rates'],
     'Tax' => ['tax_rates', 'vies_checks', 'tax_determinations', 'tax_evidences'],
     'Invoicing' => ['invoicer_accounts', 'fiscal_documents', 'fiscal_document_attempts'],
+    // A mérés táblái, amik eddig hiányoztak a térképről — egy másik modul
+    // nyersen lekérdezhette őket, és az őr nem szólt. A
+    // `usage_reference_digests` a legélesebb: ő HORDOZZA az idempotenciát,
+    // tehát aki megkerülve ír bele vagy olvassa, az a „ugyanaz a batch egyszer
+    // kerül pénzbe" ígéretet kerüli meg.
+    'Metering' => [
+        'meters', 'usage_records', 'usage_reference_digests',
+        'token_wallets', 'token_transactions', 'token_allocations',
+    ],
 ];
 
 /**

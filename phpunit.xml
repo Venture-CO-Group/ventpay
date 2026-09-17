@@ -29,6 +29,12 @@
              at all, and the web middleware group needs one to encrypt cookies.
              It decodes to "ventpay-testing-key-not-a-secret". -->
         <env name="APP_KEY" value="base64:dmVudHBheS10ZXN0aW5nLWtleS1ub3QtYS1zZWNyZXQ=" force="true"/>
+        <!-- The usage reference digest's key. Obviously fake, and present
+             because the suite must be green with no .env at all — without it
+             every usage report raises, which is the right production
+             behaviour and a useless test failure. -->
+        <env name="VENTPAY_USAGE_REFERENCE_KEY_ID" value="v1" force="true"/>
+        <env name="VENTPAY_USAGE_REFERENCE_SECRET" value="ventpay-testing-usage-digest-key-000" force="true"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file" force="true"/>
         <env name="BCRYPT_ROUNDS" value="4" force="true"/>
         <env name="BROADCAST_CONNECTION" value="null" force="true"/>

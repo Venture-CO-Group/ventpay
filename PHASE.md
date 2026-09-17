@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.3 — Kimenő webhook-kézbesítés (`feat/m5-webhooks-out`)
+**Aktuális packet:** M5.4 — Használatmérés (`feat/m5-usage`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -117,6 +117,445 @@
   megy, és a `/v1` API-n nincs végpontja
 - a `ventpay:resend-webhook` nem listáz — a `WebhookDeadLetter::pending()`
   megvan, a képernyő nincs
+
+---
+
+## M5.4 packet állapota — Használatmérés (2026-09-17)
+
+Ág: `feat/m5-usage`. Spec 3.4, 17, 18.1.
+
+> A spec 3.4 négy dolgot sorol fel, amit egy fogyasztó app lát. Az egyik a
+> `POST /v1/usage` — és **egyáltalán nem létezett**.
+
+- [x] **ez nem hiányzó funkció volt, hanem csendben rossz számla.** A katalógus
+      elfogadott mért árat, az előfizetés létrejött, a számlázás pedig az
+      egységárat a **FÉRŐHELYSZÁMMAL** szorozta — vagyis egy tízezer API-hívást
+      fogyasztó vevő egy egységnyi díjat kapott, és semmi nem szólt. A sor
+      tökéletesen jól formáltnak látszott
+- [x] **a mért ár a mérésből kapja a mennyiséget**, és mérés nélkül NINCS
+      díjsor. Nulla fogyasztás nulla díj — nem egy egységnyi
+- [x] **a `usage_records` append-only, triggerrel.** Egy fogyasztási sor a
+      számlasor mögötti bizonyíték; ami utólag rendbe rakható, az nem válaszol
+      semmilyen kérdésre. Egyetlen oszlop mozdulhat: melyik bizonylat
+      számlázta ki — és azt a tulajdonosi kapcsolat mozgatja a futás alatt
+- [x] **a referencia mérőnként EGYEDI INDEX, nem ellenőrzés.** A jelentő egy
+      külső szolgáltatás, és minden ilyen újrapróbál: két egyidejű jelentés
+      mindegyike „még nincs sor"-t lát, és ezt versenyhelyzet nélkül csak az
+      adatbázis tudja eldönteni. Ugyanaz az alak, mint a token fogyasztási
+      kulcsa, ugyanazért
+- [x] **ami kiszámlázódik, az a KISZÁMLÁZATLAN, nem egy dátumtartomány.** Egy
+      késve érkező jelentés — a jelentő kiesett, a batch csúszott — tartomány
+      szerint vagy KÉTSZER, vagy SOHA nem számlázódna, attól függően, melyik
+      végét írta valaki. A tény a soron van
+- [x] **`occurred_at` és `recorded_at` külön oszlop.** „Melyik időszakhoz
+      tartozik" és „tudhattuk volna-e" két különböző kérdés, és egy késve
+      érkező batch mindkettőre más választ ad
+- [x] **három aggregáció, mert három különböző dolgot mérünk.** `sum` a
+      számlálóknak, `max` a mérőóráknak (csúcs-tárhely: a vevő a legrosszabb
+      pillanatért fizet, nem a pillanatok összegéért), `last` a szinteknek — és
+      a `last` a MEGTÖRTÉNÉS sorrendje szerint, nem az érkezésé: egy késve
+      beérkező régi leolvasás nem írhatja felül a frissebbet
+- [x] **ismeretlen mérőre 422, nem csendes elnyelés.** Elfogadva a sor örökre a
+      táblában ülne és soha nem érne számlára — nincs ár, ami arra a kulcsra
+      hivatkozna —, a jelentő pedig azt hinné, hogy számlázzuk, és a negyedév
+      végén tudná meg
+- [x] **a mennyiség EGÉSZ.** Egy fogyasztási mennyiség megtörtént dolgokat
+      számol; a tört érték mérés lenne, és lebegőpontos számot tenne a pénz mellé
+- [x] a végpont KÉT kulcsot ismer: a platformét (ugyanaz a KÉRÉS ugyanazt a
+      választ kapja) és a jelentőét (ugyanaz a BATCH egyszer kerül pénzbe)
+
+### Amit a review megfogott — hat blokkoló, mind mérve
+
+- **mérés nélküli mért előfizetés ÖRÖKRE megakasztotta a számlázást.** Nulla
+  fogyasztás → nincs díjsor → „nothing to bill" kivétel → `failed` tétel → és a
+  `settle()` SOHA nem futott le: az óra nem lépett, az előfizetés minden
+  futásban újra kiválasztódott és újra elhasalt. A vevőnek egy ingyen periódus,
+  a rendszernek egy hónap lemaradás — a következő számlája már a RÉGI ablakra
+  szólt volna. **És a tesztem, aminek ezt kellett volna fognia, üresen igaz
+  volt:** egyetlen állítása „nincs díjsor", ami akkor is teljesül, ha a futás
+  összeomlott. Nem tudta megkülönböztetni a két világot
+- **a futás KÖZBEN érkező jelentés „kiszámlázottra" bélyegződött, de soha nem
+  került számlára.** A `markBilled` predikátummal szűrt, nem a beolvasott
+  sorokra — READ COMMITTED alatt így mindent megjelölt, ami a SELECT és az
+  UPDATE között commitolt. A reviewer reprodukálta: 500 egység × 5 Ft
+  véglegesen eltűnt, és a bizonyíték-lánc — a tábla létezésének indoka —
+  elszakadt. Most azonosító szerint jelöl
+- **a periódus VÉGE UTÁN történt fogyasztás a lezárt periódusra számlázódott**,
+  a megtörténésnél korábbi adóponttal. Mivel a futás sosem esik pontosan a
+  határra, **minden mért számla** vitt volna egy szeletet a következő
+  periódusból. Az „ami kiszámlázatlan, nem ami dátumtartományba esik" érvelés a
+  KÉSŐN érkezőre helyes, a még el nem teltre hamis
+- **a `last` aggregáció döntetlenjét VÉLETLEN UUID döntötte el.** Az
+  `occurred_at` `timestamp(0)` — a `timestampTz()` csonkol —, tehát azonos
+  másodpercbe eső leolvasások megkülönböztethetetlenek. Mérve: 10 → 20 → 30
+  sorrendben rögzítve a `last` húszat adott. A számla összege nem volt
+  determinisztikus. **Ötödik tábla ugyanezzel a tanulsággal**
+- **a végpont a LEGRÉGEBBI előfizetésre könyvelt — akár egy lemondottra.** A
+  `forCustomer()` állapotra szűretlenül ad vissza mindent, legrégebbi elöl. 2000
+  hívás × 5 Ft, 201-gyel nyugtázva, soha nem számlázva, a jelentő pedig azt
+  hitte, számlázzuk. Két számlázható előfizetésnél most megnevezést kér
+- **egy irreális jelentés véglegesen kiszámlázhatatlanná tett egy
+  előfizetést.** A `Money::times()` helyesen dob — de a tábla append-only, a
+  mennyiség triggerrel védett, DELETE jog nincs: a hibás sort csak DBA tudta
+  volna eltávolítani. Most van felső korlát és van VISSZAVONÁS, ami a sort
+  meghagyja
+
+A reviewer tizenkét mutációt futtatott a három tesztfájlon. Négyet megöltek,
+**nyolc túlélt** — köztük az egyedi index törlése, amit a commit üzenete a
+valódi versenyvédelemnek nevezett. Ezek most mind mérve vannak.
+
+### A második kör — és a felismerés, ami a legtöbbet ér
+
+Egy ÚJ blokkoló: **a `max` és a `last` mérő késve érkező jelentésnél
+túlszámláz.** A „ami kiszámlázatlan, azt visszük" szabály ÖSSZEADÓ mérőre
+helyes — a késés csak eltolja a mennyiséget, a végösszeg stimmel. Egy
+mérőórára nem: a késve érkező MÁJUSI csúcs a JÚNIUSI számlán jelenik meg
+júniusi csúcsként, egy fiskális bizonylaton, olyan értékkel, ami abban a
+hónapban nem fordult elő. Mérve: 320 forint ott, ahol 250 a helyes — a csomag
+két saját képessége feszült egymásnak. A nem additív mérő most MINDKÉT végén
+kötött, a lezárt periódusra érkező pedig `usage.late_for_closed_period`
+riadót ad: nem számlázzuk és nem dobjuk el, valakinek el kell döntenie, kell-e
+helyesbítő bizonylat.
+
+**A felismerés viszont a mutációs mérésből jött.** A reviewer huszonnégy
+mutációt futtatott; tizenkettőt megöltek, és a **túlélők MIND
+adatbázis-szintű garanciák** voltak:
+
+| Kivéve | A készlet |
+|---|---|
+| az egyedi index `(bérlő, mérő, referencia)` | 120/120 zöld |
+| az idegen kulcs a bizonylatra | 120/120 zöld |
+| a mennyiség két CHECK-je | 120/120 zöld |
+| a trigger három oszlop-védelme | 120/120 zöld |
+| a `meters` UPDATE-visszavonása | 120/120 zöld |
+
+Az alkalmazás-szintű javítások kivétel nélkül rögzítve voltak; a séma-szintűek
+közül egyet sem rögzített semmi. Ez nem véletlen, hanem egy hiányzó
+teszt**fajta**. Egy versenyhelyzet ellen szóló egyedi indexet nem lehet
+viselkedéssel megfogni — szekvenciálisan a megelőző ellenőrzés kapja el a
+duplikátumot, az index sosem tüzel. Amit meg lehet fogni, az hogy a kényszer
+LÉTEZIK: `tests/Contract/UsageSchemaGuaranteesTest.php`, ugyanaz a gondolat,
+mint a `RowLevelSecurityTest`-ben. Egy fájl, kilenc mutáció.
+
+Mellette: a kiszámlázott sort DB-szinten is tilos visszavonni (eddig csak egy
+PHP-beli `if` őrizte); a megőrzés a REFERENCIÁT üríti, nem a sort törli — a
+személyes adat a mezőben van, a sor meg egy fiskális bizonylat mögötti
+bizonyíték; a felső korlát a domainbe is bekerült, ahol a padló van; és a
+próbaidős előfizetés MOST MÁR rögzíthet fogyasztást — eddig minden jelentése
+404-et kapott és a fogyasztás elveszett, mert egy prorációs kérdésre adott,
+saját docblockja szerint IDEIGLENES választ használtunk pénzt rögzítő végpont
+irányítására. Saját predikátumot kapott.
+
+### A harmadik kör — a mentőöv maga lyukas volt
+
+Két blokkoló, és **mindkettő abban a kódban, amit az előző kör JAVÍTÁSÁRA
+írtam.** Ez a kör legfontosabb tanulsága.
+
+- **A kitakarás felszabadította a referenciát.** Az egyediséget maga a
+  `reference` hordozta; amikor a megőrzés kitakarta, az eredeti string újra
+  szabaddá vált, és **ugyanaz a batch másodszor is kiszámlázódott** — mérve. A
+  packet címlapállítása („ugyanaz a batch egyszer kerül pénzbe"), amire saját
+  teszt is van, kapott egy kimondatlan lejárati időt. És nem kellett hozzá 400
+  nap: az alkalmazás-szerepnek táblaszintű UPDATE joga volt, tehát AZONNAL ki
+  tudott takarni — visszakapva azt az írást, amitől a prune saját fejléce
+  szerint szándékosan megfosztottuk. Most egy KULCSOLT digest hordozza az
+  identitást (a nyers hash visszafejthető lenne egy szólistából, tehát pont azt
+  az azonosítót hagyná ott, amit a kitakarás eltávolít), a referencia írása
+  pedig oszlopszintű joggal elvéve
+- **A késő mérőóra-riadó pont a csendes hónapban hallgatott.** A
+  `raiseDocument()`-ben ült, tehát csak akkor szólalt meg, ha bizonylat is
+  készült — miközben a mért terméknél a csendes hónap nem kivétel, épp ezért
+  írtam meg a „nincs mit számlázni" ágat. A másik irányban meg túlszólt: a sor
+  sosem lesz kiszámlázott, tehát MINDEN jövőbeli futás újra jelentette. Egy
+  riadó, ami havonta ismétli ugyanazt, néhány hónap múlva nem riadó
+
+**És a séma-állítás, amit az előző körben írtam, a CÍMKÉT őrizte, nem a
+jelentést.** Az idegen kulcsot `check (true)`-ra cserélve, a plafont
+tízezerszeresére emelve, a padlót ellazítva — mind a három átment, mert a teszt
+a `conname`-et nézte. Egy „gyorsan emeljük meg a plafont" változtatás pontosan
+ilyen alakú. Most a `pg_get_constraintdef()` definícióját állítja.
+
+Két további rés ugyanebből a körből: a jelentő `[retention]-` előtaggal
+**kiiratkozhatott a megőrzésből** — állandó PII-parkoló a tábláinkban, pont az
+ellenkezője annak, amiért készült —, és a próbaidős tesztem nyers írással
+állította az állapotot, megkerülve az állapotgépet, olyan bemenetet építve
+(`aktív → trialing`), amit a rendszer soha nem állít elő.
+
+### Amit ez a packet NEM csinál
+
+### A negyedik kör — a kriptográfia, amit az előző kör javítására írtam
+
+Három blokkoló, és **mind a hármat a harmadik kör javítása hozta be.** Ez a
+minta most már nem véletlen: minden kör a saját javításán bukik el, tehát a
+javítás maga kap ugyanolyan review-t, mint az eredeti kód.
+
+- **A digest üzenete NEM volt egyértelmű.** `mérő . ":" . referencia` — és a
+  mérőkulcs tartalmazhat kettőspontot, a `defineMeter` csak trimmel. A
+  `ventstudio` mérő `api:batch-1` referenciával és a `ventstudio:api` mérő
+  `batch-1` referenciával ugyanazt az üzenetet adta. Mérve: a második
+  jelentés duplikátumként elnyelődött, a válasz 201 volt a MÁSIK mérő nevével,
+  száz egység sosem került számlára. Ráadásul a keresés csak a digestre szűrt,
+  miközben az egyedi index `(bérlő, mérő, digest)` — egy az indexénél szűkebb
+  keresés. Most minden rész **hossz-prefixes** (`9:ventstudio11:api:batch-1`),
+  és a bérlő is az üzenet része
+- **A titok forgatása felszabadított volna mindent.** Nem volt kulcsazonosító,
+  tehát egy `VENTPAY_USAGE_REFERENCE_SECRET` csere minden eddigi digestet
+  kiszámíthatatlanná tett volna — mérve, két sor, kétszáz egység. És egy
+  KITAKART referenciát soha többé nem lehet újra digestelni, mert az üzenet
+  már nincs meg: azok a sorok kézzel sem lettek volna átvihetők. Most a sor
+  megmondja, melyik kulcs írta, a keresés pedig minden konfigurált kulcsot
+  megkérdez. A forgatás additív; egy kulcs nyugdíjazása a szándékos,
+  visszafordíthatatlan aktus
+- **A migráció hamis digestet töltött fel.** `encode(sha256(id), 'hex')` —
+  helyes alakú, helytelen konstrukciójú érték, amit az alkalmazás soha nem
+  számol ki újra; egy ilyen sor batch-e másodszor is kiszámlázható. Egy
+  feltöltés, ami nem tud helyes lenni, ne próbálkozzon: a migráció most
+  **visszautasítja a nem üres táblát**, és megmondja, mi az ember dolga
+
+És három teszt-lelet, ami többet ért a blokkolóknál:
+
+- **A séma-szerződés nem építette fel a sémát.** Egyetlen `uses()` sem volt
+  benne: friss adatbázison kilenc állításból nyolc elhasalt, és csak azért volt
+  zöld, mert a Feature-készlet előbb fut. A review ELSŐ mérése is emiatt lett
+  hibás. Egy szerződéses teszt, aminek kell egy másik teszt, nem szerződés
+- **A kitakarási teszt sosem takart ki.** A tulajdonosi kapcsolat a saját
+  munkamenetében fut, és **nem látja a teszttranzakció sorait** — az UPDATE
+  nulla sort érintett, a referencia végig olvasható maradt, a teszt mégis zöld
+  volt. A packet fő javításának nem volt viselkedési tesztje: a keresést a
+  nyers referenciára visszaállítva mind a 123 Metering-teszt zöld maradt. A
+  bizonyítás átköltözött a `PruneKernelTest`-be, ahol a fixture-ök a
+  tulajdonosi kapcsolaton születnek — ott tényleg megtörténik a kitakarás, és
+  utána a jelentés ÚJRA befut az alkalmazás-kapcsolaton
+- **Egy általam írt új teszt sem tudott elbukni.** A „keresés a mérőre is szűr"
+  tesztet megmérve a szűrő kivétele után mind a 25 teszt zöld maradt — mert a
+  mérő benne van a digest üzenetében, tehát a szűrőnek nincs mit kiszűrnie.
+  Kivettem: egy teszt, ami nem tud elbukni, rosszabb a hiányánál, mert azt
+  állítja, hogy őriz valamit
+
+A KAT vektorok a **`tests/Golden/vectors/`** alá kerültek, teljes értékben. A
+korábbi alak nyolc darabra törte a hexát, hogy a GitGuardian ne lássa — de egy
+digest nem titok, hanem kimenet, és a darabolás azt tanította volna a következő
+szerkesztőnek, hogy a szkennert meg lehet kerülni. Aranymintaként viszont a
+tizennegyedik tiltás védi őket, ami pontosan az, amire egy KAT vektornak
+szüksége van. A vektorokat egy **független implementáció** állította elő, nem
+az ellenőrzött osztály.
+
+Öt beültetett defekt mérte, hogy a tesztek harapnak: az egyértelmű keretezés
+visszavétele 4 tesztet, a csak-aktuális-kulcs 2-t, a nyers referenciára
+visszaállított keresés 1-et, a migráció feltöltése 1-et buktatott.
+
+### Az ötödik kör — a rétegzés, ami egy réteggel feljebb lyukas volt
+
+Két blokkoló, **megint ebből a körből.** Ötödször. A minta ennyi ismétlés után
+nem véletlen, hanem szabály: *a javítás ugyanolyan review-t érdemel, mint az
+eredeti kód* — és mindkét mostani blokkoló az előző kör két javításából jött, a
+bérlő üzenetbe emeléséből és a kulcsazonosítóból.
+
+- **A forgatás alatt ugyanaz a batch két sort kapott.** Két kulcs ugyanannak a
+  referenciának KÉT digestet ad, tehát egy soronkénti digest-oszlop egyedi
+  indexe sosem látja, hogy ugyanaz a jelentés. És nem kellett hozzá
+  versenyhelyzet: egy gördülő deploy alatt az új pod `{v1, v2}`-t ismer, a régin
+  a V2 env még nincs kitöltve, a jelentő újrapróbál és a régire esik. Mérve:
+  két sor, kétszáz kiszámlázandó egység egyetlen jelentésre. A védelem így
+  visszacsúszott arra az olvasás-majd-írásra, amiről a `DatabaseUsageRecords`
+  SAJÁT osztálykommentje mondja ki, hogy nem elég. Most külön
+  **identitás-tábla** van, kulcsonként egy sorral: minden helyesírás ugyanabba
+  az egyedi indexbe esik, tehát a régi kulcsot ismerő pod beszúrása a másik pod
+  sorába ütközik, és megint az adatbázis dönt
+- **A nagybetűs bérlő-UUID második identitást adott.** A bérlő az üzenet része
+  lett — ez volt a negyedik kör SHOULD-ja —, a `tenant_id` viszont `uuid`
+  oszlop, amit a Postgres kanonizál, a digest üzenete meg a nyers szövegformát
+  vitte. A `Str::isUuid` kis- és nagybetűset is elfogad, a token `tenantId`
+  claim-je érintetlenül jut el idáig. Mérve: két sor, kétszáz egység. Ugyanaz a
+  hibafajta, mint a B10, egy réteggel feljebb — az identitás egy harmadik fél
+  által megadott szöveg ALAKJÁTÓL függött. A kanonizálás most egy helyen van, a
+  `TenantContext::bind()`-ban
+
+És a kör legfontosabb szerkezeti tanulsága, ami nem blokkoló volt:
+
+- **Az emberre szabott őr nem őrzött.** A migráció „utasítsd vissza a nem üres
+  táblát" ellenőrzése `count(*)`-ot futtat — a `usage_records`-on viszont
+  `force row level security` van, ami a tábla TULAJDONOSÁRA is áll, és a
+  migráció nem köt bérlőt. A számolás tehát nullát mond akármilyen tele táblára,
+  vagyis az őr pont azt az esetet engedte volna át, amiért létezik. A kézenfekvő
+  `set row_security to off` rosszabb lett volna: azzal a Postgres MEGTAGADJA a
+  lekérdezést minden olyan szerepnek, amire a policy-k állnak, tehát egy nem
+  superuser tulajdonosú telepítésen a migráció sosem futna le. A FORCE-ot a
+  számolás idejére levenni az, amit a tulajdonos mindig meg tud tenni
+
+Amit a review helyesnek mért: a netstring-keretezés injektív (kimerítő keresés
+1728 kombináción, 0 ütközés), és a nyolc KAT vektor **független
+implementációval** (Python `hmac`) újraszámolva mind egyezik.
+
+Amit magamtól javítottam a leletek nyomán: a `verify-deployment` most MINDEN
+konfigurált kulcsrést ellenőriz (egyetlen csonka titok bárhol megöli az egész
+végpontot, a parancs korábbi alakja mégis „ok"-ot írt fölé), és megszámolja azt
+is, hány identitás áll már nem konfigurált kulcson — a kulcs nyugdíjazása az
+egyetlen romboló lépés a forgatásban, és eddig semmi nem mondta meg a méretét.
+Új emberi kapu: **#59**, a forgatás sorrendjéről.
+
+A „nem tud elbukni" leletekre két válasz született. A kulcsazonosító-minta
+tesztje azért nem harapott, mert a rossz címke egyúttal hiányzott a kulcstárból
+is — most bele is kerül, tehát az elutasítás egyetlen oka a minta. A keresés
+szűrőit pedig **szerkezeti** állítás őrzi (a lekérdezés WHERE-oszlopai lefedik az
+egyedi indexet), mert viselkedésből nem megfoghatók — ugyanaz a tesztfajta, ami
+a `UsageSchemaGuaranteesTest`-ben már bevált.
+
+Nyolc beültetett defekt mérte, hogy a tesztek harapnak; a két blokkolóé közülük
+2 és 1 tesztet buktatott.
+
+### A hatodik kör — a komment, ami az ellenkezőjét állította annak, amit a kód csinált
+
+Egy blokkoló, és **megint ebből a körből.** Hatodszor.
+
+- **A keresés SZŰKEBB volt az egyedi indexnél.** A komment szó szerint azt
+  mondta: „Narrower than the unique index is never safe; these are exactly its
+  columns" — az index viszont `(bérlő, mérő, digest)`, a `digest_key_id` pedig
+  NINCS benne, a keresés mégis a résnévvel PÁROSÍTVA szűrt. Egy extra
+  predikátum, tehát szűkebb. Két hétköznapi forgatási lépésen ölte meg a
+  `POST /v1/usage`-t: ha az operátor ugyanazt a titkot másolja a következő
+  résbe (a forgatás ELSŐ fele), a többsoros INSERT önmagával ütközik az egyedi
+  indexen; ha átnevezi a rést változatlan titokkal, a keresés nem találja meg,
+  az írás meg belefut. Mindkét esetben a hívó azt a hibaüzenetet kapja, hogy a
+  sor „nincs ott" — holott ott van, csak nem az indexet kérdeztük. Most a
+  keresés `whereIn` a digesteken, az írás pedig **helyesírásonként** egy sort ír,
+  nem résenként
+
+A kör legfontosabb mellékága: **a saját szerkezeti tesztem rögzítette a hibát a
+helyén.** Az ötödik körben írt „a keresés WHERE-oszlopai lefedik az egyedi
+indexet" teszt megkövetelte, hogy a `digest_key_id` szerepeljen a WHERE-ben —
+vagyis épp azt az extra predikátumot, ami a blokkoló volt. Egy teszt, ami harap,
+de rossz invariánsra. Most az elvárt oszloplista **magából az indexből** jön
+(`pg_index`), és „pontosan", nem „lefedi": ami nincs az indexben, annak a
+WHERE-ben sem szabad ott lennie.
+
+A többi lelet nyomán: a `verify-deployment` árva-kulcs ellenőrzése `ACCESS
+EXCLUSIVE` lockot vett `lock_timeout` nélkül, egy parancsban, amit a saját
+docblockja élesben javasol futtatni — mérve: bármely nyitott olvasó mögött
+korlátlanul várt, és a Postgres lock-sora mögé minden későbbi írót is
+besorolt, vagyis a végpont megállt. Most `set local lock_timeout` és
+`statement_timeout` van rajta: a rossz eset egy megbukott ELLENŐRZÉS, nem egy
+megállt végpont. A `rollBack()` helyességét saját teszt őrzi (mérve: `commit`-ra
+cserélve semmi nem szólt, és tartósan kikapcsolta volna a bérlő-izolációt az
+identitás-táblán). A `down()` mostantól visszautasítja a nem üres identitás-
+táblát: a visszagörgetés eldobná az idempotencia-adatot és utána az `up()` sem
+engedne előre — mindkét irány zárva. És a hibaüzenet többé nem hivatkozik egy
+re-digest parancsra, ami nem létezik.
+
+Két rendszerszintű hiány is bekerült: a `ModuleTableAccessTest` tulajdonosi
+térképéből a **teljes Metering modul hiányzott** (más modul nyersen
+lekérdezhette a `usage_records`-ot, és az őr nem szólt), és a `usage_records`
+egyediségének elvétele után semmilyen adatbázis-kényszer nem követeli meg, hogy
+egy fogyasztás-sorhoz tartozzon identitás — ezt ma egyetlen tranzakció tartja,
+és egy szerződéses teszt mondja ki, hogy egyetlen írója van. Ez őszintén
+kevesebb, mint egy index, és a teszt ki is mondja, hogy az.
+
+A kör egy tesztről azt is megmutatta, hogy **mást mér, mint amit a neve állít**:
+a migráció-őr tesztje a nem-tulajdonosi ágat méri, mert a dev és a CI
+tulajdonosa superuser, tehát nála a FORCE-levétel no-op. A teszt neve és
+kommentje most ezt mondja; a tulajdonosi ág megméréséhez egy nem superuser,
+de tulajdonos szerep kellene a teszt-adatbázisban.
+
+### A hetedik kör — a szimmetria hiánya
+
+Egy blokkoló, és a legkínosabb fajta: **ugyanaz a hiba, ugyanabban a fájlban,
+húsz sorral lejjebb.**
+
+- **A `down()` őre vak volt.** Az `up()` őrét a hatodik körben azzal javítottam,
+  hogy a FORCE-ot leveszem a számolás idejére — húsz sor kommenttel arról, hogy
+  egy sima `count(*)` egy FORCE-olt táblán akármilyen tele táblára nullát mond.
+  Aztán a `down()` őrét sima `count(*)`-gal írtam meg. Nem superuser tulajdonos
+  mellett tehát átengedte volna a visszagörgetést: eldobja az összes identitást,
+  és visszateszi az egyediséget a kitakarható referenciára — pont az az állapot,
+  aminek a megszüntetéséért a migráció létezik. A dev és a CI tulajdonosa
+  superuser + BYPASSRLS, tehát **itt sosem derült volna ki.** Most egy közös
+  `countIgnoringRowSecurity()` szolgálja mindkettőt
+
+A kör második nagy leletét magam sem láttam: **az árva-kulcs ellenőrzés éles
+forgalom mellett vagy megállítja a végpontot, vagy nem tud választ adni.** A
+`lock_timeout` csak a lock MEGSZERZÉSÉT korlátozza; ha megvan az ACCESS
+EXCLUSIVE, a számolás alatt minden más blokkol — mérve, egy `POST /v1/usage` a
+saját időkorlátjáig állt. A másik irányban bármely nyitott olvasó mellett maga
+az ellenőrzés mond „nem tudom"-ot. Egy ellenőrzés, ami éles alatt nem tud
+átmenni, olyan, amit megtanulnak figyelmen kívül hagyni. A DDL teljesen kikerült
+belőle: most **bérlőnként, a policy alatt** olvas — nulla lock, nulla
+sémaváltás.
+
+A mutációs mérés négy javításról mutatta ki, hogy **egyiket sem méri semmi**:
+a `down()` őrét, a hiányzó tábla tűrését, a `drop constraint if exists`-et és a
+`lock_timeout`-ot. Az ok szerkezeti: a készlet soha nem hív `down()`-t, mert a
+`RefreshesSchema` `migrate:fresh`-t használ. Az őrre most van teszt; a két
+részleges-állapot tűrésről a migráció docblockja **kimondja, hogy nem méri őket
+a készlet**, és hogy kézzel, egy elavult fejlesztői adatbázison lettek mérve —
+ami pontosan az az állapot, amiért léteznek.
+
+És egy teszt, amiről kiderült, hogy gyengébb, mint amit a fejléce állít: a
+`UsageHasOneWriterTest` a `table('…')` literális alakot kereste, tehát egy
+konstansban tartott táblanevű második író **zölden átment rajta**. Most a NÉVRE
+keres, idézőjeltől függetlenül, relatív útvonalat listáz, és van önmérése is.
+Mérve: a szintetikus második írót mindkét állítás elkapja.
+
+A többi: a kulcsazonosító mintáját most **minden rés** megkapja (egy nem
+aktuális rés rossz neve „ok"-ot kapott a telepítés-ellenőrzőtől, és utána minden
+`record()` egy nyers driver-kivétellel halt meg, benne a kapcsolat hostjával és
+portjával); a helyesírás-dedupálás elnevezési szabályát külön teszt méri (az
+eddigi nem tudta, mert ott az aktuális kulcs egyúttal az első is volt); egy üres
+helyesírás-halmaz most hangosan megáll, mert az `insert([])` csendben `true`-t
+ad, és az identitás nélküli fogyasztás-sor megint kétszer kiszámlázható batch.
+
+### A nyolcadik kör — nulla blokkoló, és két mérési lyuk, ami zölden visszavonható volt
+
+A packet **átment**. Ami maradt, azt a `BACKLOG.md` sorolja fel; két tételt
+viszont még ebbe a PR-be tettem, mert nem hibák voltak, hanem **mérési lyukak** —
+és pont a kör két legfontosabb javítását hagyták őrizetlenül:
+
+- **A `countIgnoringRowSecurity()` tulajdonosi ága mérhetetlen volt.** A FORCE
+  levétele meg volt mérve, de az, hogy a számolás MIT AD VISSZA, nem: a
+  visszatérést `return 0;`-ra cserélve és a két őr küszöbét `> 1`-re állítva a
+  teljes készlet zöld maradt — vagyis mindkét őr no-op lehetett volna,
+  észrevétlenül. Most egy teszt a tulajdonosi kapcsolaton futtatja mindkét
+  irányt; mind a három mutáció bukik rajta
+- **A bérlőnkénti árva-kulcs olvasás mérhetetlen volt.** A bérlő-kötés egyetlen
+  sorát törölve minden zöld maradt — mert a dev és a CI tulajdonosa superuser
+  BYPASSRLS-sel, tehát a globális lekérdezés kötés nélkül is őszinte. Élesben,
+  ahol a tulajdonos szándékosan nem superuser, ez az egyetlen, amitől az
+  ellenőrzés lát bármit is. Az új teszt az alkalmazás-szerepen futtatja a
+  parancsot, ami ugyanazt a policy-utat járja
+
+És két valódi hiba, mindkettő szűk felületen:
+
+- **A `finally` megkerülte a saját fertőtlenítő `catch`-ét.** A `catth` ág
+  szándékosan csak a kivétel osztálynevét adja vissza, mert a driver üzenete
+  viszi a kapcsolat nevét, hostját, portját és adatbázisát — a `finally`-ból
+  dobott kivétel viszont PHP-ban FELÜLÍRJA a `catch` visszatérési értékét, és
+  akkor a nyers üzenet mégis a telepítési riportba kerül. A realista kiváltó ok
+  egy kapcsolatvesztés a ciklus közben. A `check()` általános ága is ezt tette
+  minden ellenőrzésre
+- **Egy `2026` nevű kulcsrés `int`-té alakul.** A PHP a decimális tömbkulcsot
+  visszaalakítja egésszé, és a `(string)` cast az ÉRTÉKADÁSNÁL nem állítja meg —
+  az előző kör N14-es javítása tehát no-op volt, csak a `TypeError` költözött
+  odébb, miközben a telepítés-ellenőrző „ok"-ot írt fölé. A címke most **betűvel
+  kezdődik**: egy azonosító, ami nem lehet egész szám, a legolcsóbb módja annak,
+  hogy végig string maradjon
+
+**Nyolc kör mérlege.** Tizenhat blokkoló, és az elsők után **mind a saját
+előző kör javításából jött**. A minta annyira megbízható lett, hogy szabállyá
+érdemes tenni: *a javítás ugyanolyan review-t kap, mint az eredeti kód* — és a
+review első kérdése az legyen, hogy az előző kör mit hozott be. A másik
+állandó: egy zöld teszt lehet zöld rossz okból, és ezt csak mutáció mutatja meg
+— ebben a packetben hatszor fordult elő, hogy egy általam írt új teszt nem
+tudott elbukni, egyszer pedig hogy a hibát rögzítette a helyén.
+
+- **nem definiál mérőt a katalógusból.** Egy ár a KULCSRA hivatkozik; a mérő
+  egysége és aggregációja olyan tudás, amit a katalógus nem hordoz. Egy
+  elgépelt kulcs egy áron ma addig csendes, amíg valaki fogyasztást nem jelent
+  rá — akkor viszont hangosan 422
+- nem ad sávos (tiered) mért árazást: a `PriceCalculator` ismeri a sávokat, de a
+  mért ár ma egységár × mennyiség. A sávos mért árazás a v2 „usage-based árazás
+  mélyítése" tétele (spec 23)
+- nem ad fogyasztási riportot — a `GET /v1/reporting` a futási ütemről szól, és
+  a mért előfizetés ott továbbra is `usage_based` néven kimarad belőle, mert a
+  havi összege a hónap végéig nem ismert
 
 ---
 

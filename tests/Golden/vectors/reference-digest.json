@@ -1,0 +1,64 @@
+{
+    "construction": "hmac-sha256(secret, len(tenant)+\":\"+tenant + len(meter)+\":\"+meter + len(reference)+\":\"+reference), lowercase hex",
+    "why": "These are OUTPUTS, not secrets. They are fixed here so that a change in the construction shows up as a failing test rather than as every past usage reference silently becoming billable again.",
+    "key_id": "v1",
+    "secret": "ventpay-testing-usage-digest-key-000",
+    "vectors": [
+        {
+            "note": "az alapeset: kettospontos referencia egy kettospont nelkuli merőn",
+            "tenant": "018f3b2a-0000-7000-8000-000000000001",
+            "meter": "api_calls",
+            "reference": "ventstudio:batch-1",
+            "digest": "6cc8fb842fcf354779a1bc4b0764be2e9be6bb6604ff20fbaba24ccc099d1b51"
+        },
+        {
+            "note": "kanonizalas A: a kettospont a REFERENCIABAN van",
+            "tenant": "018f3b2a-0000-7000-8000-000000000001",
+            "meter": "ventstudio",
+            "reference": "api:batch-1",
+            "digest": "7e4354ed8913b54e639bf2d779ea96aa89cd060a3a9309c72c169b61ec12f7ee"
+        },
+        {
+            "note": "kanonizalas B: ugyanaz a karaktersor, de a MERŐBEN — ket kulonbozo jelentes",
+            "tenant": "018f3b2a-0000-7000-8000-000000000001",
+            "meter": "ventstudio:api",
+            "reference": "batch-1",
+            "digest": "414a1400ade0782456530040d09cca47c23510639cab61a1b221001f243a245b"
+        },
+        {
+            "note": "ures merőkulcs: a 0: nem tunik el az uzenetbol",
+            "tenant": "018f3b2a-0000-7000-8000-000000000001",
+            "meter": "",
+            "reference": "batch-1",
+            "digest": "c5972569384df8f85e41804ee394a926782e0c24f84b2acab5910c6fdbdca0c0"
+        },
+        {
+            "note": "ures referencia (a tarolas visszautasitja, a konstrukcio attol meg definialt)",
+            "tenant": "018f3b2a-0000-7000-8000-000000000001",
+            "meter": "api_calls",
+            "reference": "",
+            "digest": "38947e41ecde1735ce214c5da67508084e84f9ab6448180fb0f72194973ce04e"
+        },
+        {
+            "note": "unicode: a keretezes bajtokban szamol, nem karakterekben",
+            "tenant": "018f3b2a-0000-7000-8000-000000000001",
+            "meter": "tárhely_gb",
+            "reference": "kovács béla — 2026. szeptember",
+            "digest": "863a788acc812234d057782209c6b7ea57e9765f659ac42b4ad645721a0e11cc"
+        },
+        {
+            "note": "hossz-prefixnek latszo referencia",
+            "tenant": "018f3b2a-0000-7000-8000-000000000001",
+            "meter": "m",
+            "reference": "1:x",
+            "digest": "93c1289ac6d1e37bde42fd2ba85f71411de951f3760bd9d1e78e644c50199d86"
+        },
+        {
+            "note": "masik berlő, azonos merő es referencia",
+            "tenant": "018f3b2a-0000-7000-8000-000000000002",
+            "meter": "api_calls",
+            "reference": "ventstudio:batch-1",
+            "digest": "987c20c8c175bd2f3f1467fc0559e3ac31ed24e446c1f14d18b4ade65cdd6419"
+        }
+    ]
+}

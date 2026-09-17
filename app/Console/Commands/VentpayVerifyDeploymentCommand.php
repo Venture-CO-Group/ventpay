@@ -6,6 +6,7 @@ namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -53,6 +54,16 @@ final class VentpayVerifyDeploymentCommand extends Command
             fn (): ?string => $this->webhookSecretIsUsable(),
         );
 
+        $failed += $this->check(
+            'every configured usage reference key is usable',
+            fn (): ?string => $this->usageSecretIsUsable(),
+        );
+
+        $failed += $this->check(
+            'no usage identity depends on a key that is gone',
+            fn (): ?string => $this->everyUsedDigestKeyIsConfigured(),
+        );
+
         if ($failed > 0) {
             $this->error("{$failed} check(s) failed. Deploying now would stop partway.");
 
@@ -72,7 +83,13 @@ final class VentpayVerifyDeploymentCommand extends Command
         try {
             $problem = $check();
         } catch (Throwable $e) {
-            $problem = $e->getMessage();
+            // A QueryException's message carries the connection name, host,
+            // port and database, and this line goes into a deployment report.
+            // Checks sanitise their own returned reasons; this is the path for
+            // the ones that did not get the chance.
+            $problem = $e instanceof QueryException
+                ? 'The check could not run (QueryException).'
+                : $e->getMessage();
         }
 
         if ($problem === null) {
@@ -177,6 +194,56 @@ final class VentpayVerifyDeploymentCommand extends Command
         return null;
     }
 
+    /**
+     * Without it every usage report raises, which is loud and correct — and a
+     * fresh deployment's default state, which is what this command is for.
+     */
+    private function usageSecretIsUsable(): ?string
+    {
+        $keyId = (string) Config::get('ventpay.metering.reference_key_id');
+
+        /** @var array<string, string> $keys */
+        $keys = Config::get('ventpay.metering.reference_keys', []);
+
+        $secret = (string) ($keys[$keyId] ?? '');
+
+        if ($secret === '') {
+            return "The current usage reference key '{$keyId}' has no secret configured; "
+                .'no usage can be recorded.';
+        }
+
+        // EVERY non-empty slot, not just the current one. A lookup asks all of
+        // them, so one short secret anywhere makes every usage report raise —
+        // the endpoint is entirely dead — while a check that only read the
+        // current key would print "ok" over it.
+        foreach ($keys as $slot => $configured) {
+            if ($configured !== '' && strlen($configured) < 32) {
+                return "The usage reference secret for key '{$slot}' is shorter than 32 characters; "
+                    .'the digests it makes would be guessable from a word list, and every usage '
+                    .'report raises because the lookup asks this key too.';
+            }
+        }
+
+        // EVERY slot again, for the same reason the length is checked on every
+        // slot: a lookup asks them all, so a bad name anywhere kills every
+        // report. Measured on a non-current slot: this command printed "ok" and
+        // exited zero while `record()` died on `varchar(16)` and handed the
+        // caller a driver exception carrying the connection's host and port.
+        /** @var int|string $slot */
+        foreach (array_merge([$keyId], array_keys($keys)) as $slot) {
+            // `(string)` at the use, not at the assignment: a decimal array key
+            // is an int however it was written, so a slot named `2026` is an
+            // int here — and under strict types it reaches `ReferenceDigest` as
+            // a TypeError on every report, while this check says "ok".
+            if (preg_match('/^[a-z][a-z0-9_-]{0,15}$/', (string) $slot) !== 1) {
+                return "The usage reference key id '{$slot}' is not a label of up to sixteen "
+                    .'lowercase characters; every usage report would fail on it.';
+            }
+        }
+
+        return null;
+    }
+
     private function taxRatesAreReadOnly(): ?string
     {
         $role = (string) Config::get('ventpay.tenancy.app_role');
@@ -205,6 +272,96 @@ final class VentpayVerifyDeploymentCommand extends Command
             : "The application role '{$role}' can ".implode(', ', $granted).' tax rates. The table is '
                 ."global — one tenant's bug would change every tenant's VAT — and a rate change is a new "
                 .'row, never an edit of the one a document already cites.';
+    }
+
+    /**
+     * Retiring a key frees exactly the references only that key spelled — the
+     * one destructive act in an otherwise additive rotation. Nothing else says
+     * how many those are, so an operator emptying a slot would find out from an
+     * invoice.
+     *
+     * READ UNDER THE POLICY, tenant by tenant. The obvious version lifted
+     * `force row level security` for the length of a single global count, and
+     * that took an ACCESS EXCLUSIVE lock on the identity table — in a command
+     * whose own docblock says to run it against production. Measured: an
+     * ordinary `POST /v1/usage` blocked behind it until its own statement
+     * timeout, and any open reader made the check itself answer "cannot tell".
+     * A check that cannot pass under live traffic is a check people learn to
+     * ignore. Binding each tenant in turn asks exactly what the policies allow,
+     * takes no lock and changes no schema.
+     */
+    private function everyUsedDigestKeyIsConfigured(): ?string
+    {
+        /** @var array<array-key, string> $keys */
+        $keys = Config::get('ventpay.metering.reference_keys', []);
+
+        $configured = [];
+
+        foreach ($keys as $slot => $secret) {
+            if ($secret !== '') {
+                $configured[] = (string) $slot;
+            }
+        }
+
+        $database = $this->database();
+        $variable = (string) Config::get('ventpay.tenancy.session_variable');
+        $orphans = [];
+
+        try {
+            /** @var list<object{id: string}> $tenants */
+            $tenants = $database->select('select id from tenants');
+
+            foreach ($tenants as $tenant) {
+                $database->statement('select set_config(?, ?, false)', [$variable, $tenant->id]);
+
+                /** @var list<object{digest_key_id: string, total: int}> $rows */
+                $rows = $database->select(
+                    'select digest_key_id, count(*) as total from usage_reference_digests group by digest_key_id'
+                );
+
+                foreach ($rows as $row) {
+                    if (! in_array($row->digest_key_id, $configured, true)) {
+                        $orphans[$row->digest_key_id] = ($orphans[$row->digest_key_id] ?? 0) + (int) $row->total;
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            // The class, not the driver's message: a QueryException carries the
+            // connection name, host, port and database, and this line goes into
+            // a deployment report.
+            return 'Cannot tell which usage reference keys are still in use ('.class_basename($e).').';
+        } finally {
+            try {
+                $database->statement('select set_config(?, ?, false)', [$variable, '']);
+            } catch (Throwable) {
+                // The session ends with the command, and the safe direction is
+                // the one this was heading in anyway — an unset variable is a
+                // closed policy, not an open one. What must not happen is a
+                // failed cleanup REPLACING the sanitised answer above: PHP lets
+                // an exception from `finally` win over the `catch` return, and
+                // then the driver's message — connection name, host, port,
+                // database — goes into the deployment report after all.
+            }
+        }
+
+        if ($orphans === []) {
+            return null;
+        }
+
+        $described = [];
+
+        foreach ($orphans as $slot => $total) {
+            $described[] = $slot.' ('.$total.' identities)';
+        }
+
+        // Carefully worded: the diagnostic runs on the NAME, not the secret. A
+        // slot that was merely renamed still has its secret live somewhere, and
+        // then nothing was freed — the count is the same either way, and only
+        // the operator knows which happened.
+        return 'Usage identities were written under key ids that are no longer configured: '
+            .implode(', ', $described).'. If those secrets are gone, the batches behind them can '
+            .'be reported and billed a second time; if the slot was only renamed and its secret '
+            .'lives on under another name, nothing was freed. Check which of the two it is.';
     }
 
     private function database(): ConnectionInterface

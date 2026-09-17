@@ -28,6 +28,9 @@ return [
         // one is missing, because a table outside this list has no policy.
         'scoped_tables' => [
             'workspace_members',
+            'meters',
+            'usage_records',
+            'usage_reference_digests',
             'webhook_endpoints',
             'webhook_deliveries',
             'service_clients',
@@ -237,6 +240,32 @@ return [
             'dunning.recovered',
             'dunning.exhausted',
             'dunning.customer_action_required',
+        ],
+    ],
+
+    'metering' => [
+        /*
+         * What makes a usage reference identifiable without keeping it.
+         *
+         * The reference is both an idempotency key and a third party's string.
+         * The digest carries the first so the second can be redacted — and it
+         * is KEYED, because a bare hash of a batch name like an address is
+         * reversible by anybody with a word list, which would leave behind the
+         * very identifier the redaction removed.
+         */
+        'reference_key_id' => env('VENTPAY_USAGE_REFERENCE_KEY_ID', 'v1'),
+
+        /*
+         * Rotation is ADDITIVE. Each row records which key made its digest, so
+         * a new key can be added and made current while the rows written under
+         * the old one stay findable — which matters because a redacted
+         * reference can never be re-digested, its message is gone. Emptying a
+         * slot is the deliberate retirement: it frees exactly the references
+         * that key made, and those batches become billable a second time.
+         */
+        'reference_keys' => [
+            'v1' => env('VENTPAY_USAGE_REFERENCE_SECRET', ''),
+            'v2' => env('VENTPAY_USAGE_REFERENCE_SECRET_V2', ''),
         ],
     ],
 
@@ -467,6 +496,14 @@ return [
         // when the period does.
         'gateway_events_months' => 24,
         'webhook_log_days' => 90,
+
+        // Billed usage, once the document it is behind is old enough to be
+        // beyond argument. The rows carry a third party's own names for
+        // batches — reporters put usernames and addresses in such fields —
+        // and they are the evidence behind an invoice line, so they end when
+        // the argument about that line does. Only BILLED rows: an unbilled or
+        // voided one is unfinished business.
+        'usage_days' => (int) env('VENTPAY_USAGE_RETENTION_DAYS', 400),
 
         // The chase, once it is over. A dunning process and its attempts name
         // a customer and record that they did not pay — which is personal data
@@ -704,6 +741,12 @@ return [
             'payment.money_after_close',
             // Differences between the provider's books and ours.
             'reconciliation.items_open',
+            // A gauge reading arrived for a period that is already invoiced.
+            // It is not billed — a May peak on a June document would say
+            // something false about June — and not thrown away either.
+            // Somebody has to decide whether the earlier document needs a
+            // credit note.
+            'usage.late_for_closed_period',
             // A conversion ran on a quotation older than the day asked for.
             // Inside the threshold it is allowed; it is never silent.
             'fx.rate_stale',

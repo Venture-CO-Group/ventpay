@@ -3,9 +3,11 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RefreshesSchema;
 
-uses(RefreshesSchema::class);
+uses(RefreshesSchema::class, CreatesBillingDocuments::class);
 
 /**
  * A telepítés-ellenőrző parancs. Eddig NULLA fedettségű volt: mind a három
@@ -20,6 +22,8 @@ beforeEach(function () {
     // és ebbe a kimenő webhookok aláíró titka is beletartozik. Egy „rendben
     // lévő" telepítéshez ez hozzátartozik, tehát a teszt is adja meg.
     config()->set('ventpay.webhooks.signing_secret', 'ventpay-test-platform-signing-secret-0001');
+    config()->set('ventpay.metering.reference_key_id', 'v1');
+    config()->set('ventpay.metering.reference_keys', ['v1' => 'ventpay-testing-usage-digest-key-000']);
 });
 
 it('rendben lévő adatbázison sikerrel zár', function () {
@@ -93,4 +97,208 @@ it('a hiányzó extension mást jelent, mint a hiányzó jog', function () {
         ->not->toBeNull();
 
     $this->artisan('ventpay:verify-deployment')->assertSuccessful();
+});
+
+it('megszólal, ha az AKTUÁLIS fogyasztás-kulcsnak nincs titka', function () {
+    // Egy friss telepítés alapértelmezett állapota. Enélkül minden jelentés
+    // hibára fut — a `POST /v1/usage` teljesen halott —, és semmi nem mondja
+    // meg, miért.
+    config()->set('ventpay.metering.reference_keys', ['v1' => '']);
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('has no secret configured')
+        ->assertFailed();
+});
+
+it('megszólal, ha egy NEM AKTUÁLIS kulcs titka túl rövid', function () {
+    // Mérve: a keresés MINDEN konfigurált kulcsot megkérdez, tehát egyetlen
+    // csonka rés bárhol az egész végpontot megöli — a parancs korábbi alakja
+    // viszont csak az aktuálisat nézte, és „ok"-ot írt fölé.
+    config()->set('ventpay.metering.reference_key_id', 'v2');
+    config()->set('ventpay.metering.reference_keys', [
+        'v1' => 'rovid',
+        'v2' => 'ventpay-testing-usage-digest-key-002',
+    ]);
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('shorter than 32 characters')
+        ->assertFailed();
+});
+
+/**
+ * Egy identitás, ami olyan kulcson áll, ami már nincs konfigurálva — a
+ * tulajdonosi kapcsolaton, mert az ellenőrzés a saját munkamenetében fut.
+ *
+ * A bizonylatot a hívó készíti: a `createBillingDocument` védett, tehát csak a
+ * teszt törzsében kötött closure-ből érhető el.
+ *
+ * @param  callable(string): string  $makeDocument
+ * @return callable(): void a takarítás
+ */
+function seed_orphan_identity(callable $makeDocument): callable
+{
+    $tenant = (string) DB::connection('pgsql_owner')->table('tenants')->insertGetId([
+        'id' => (string) Str::uuid(),
+        'slug' => 'kulcs-'.Str::random(6),
+        'name' => 'Kulcs Kft.',
+        'timezone' => 'UTC',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ], 'id');
+
+    $owner = DB::connection('pgsql_owner');
+    $document = $makeDocument($tenant);
+    $subscriptionId = (string) $owner->table('billing_documents')->where('id', $document)->value('subscription_id');
+
+    $recordId = (string) Str::uuid();
+    $owner->table('usage_records')->insert([
+        'id' => $recordId,
+        'tenant_id' => $tenant,
+        'subscription_id' => $subscriptionId,
+        'meter_key' => 'api_calls',
+        'quantity' => 10,
+        'occurred_at' => now(),
+        'recorded_at' => now(),
+        'reference' => 'regi-kulcson',
+    ]);
+
+    $owner->table('usage_reference_digests')->insert([
+        'tenant_id' => $tenant,
+        'meter_key' => 'api_calls',
+        // A konfigurációban nincs ilyen rés.
+        'digest_key_id' => 'v0',
+        'reference_digest' => str_repeat('a', 64),
+        'usage_record_id' => $recordId,
+        'created_at' => now(),
+    ]);
+
+    return function () use ($owner, $tenant): void {
+        $owner->table('usage_reference_digests')->where('tenant_id', $tenant)->delete();
+        $owner->table('usage_records')->where('tenant_id', $tenant)->delete();
+        $owner->table('tenants')->where('id', $tenant)->delete();
+    };
+}
+
+it('megszólal, ha egy identitás olyan kulcson áll, ami már nincs konfigurálva', function () {
+    // Egy kulcs nyugdíjazása pontosan azokat a referenciákat szabadítja fel,
+    // amiket az a kulcs írt le — ez a forgatás egyetlen romboló lépése.
+    // Semmi más nem mondja meg, hány ilyen sor van; az operátor egy számláról
+    // tudná meg.
+    $cleanUp = seed_orphan_identity(fn (string $t): string => $this->createBillingDocument($t, connection: 'pgsql_owner'));
+
+    try {
+        $this->artisan('ventpay:verify-deployment')
+            ->expectsOutputToContain('no longer configured')
+            ->assertFailed();
+    } finally {
+        $cleanUp();
+    }
+});
+
+it('VALÓDI RLS alatt, nem BYPASSRLS szereppel is megtalálja az árvát', function () {
+    // Ez az, amit a superuser CI elrejt. Az ellenőrzés bérlőnként köti a
+    // session-változót és a policy alatt olvas — élesben, ahol a tulajdonos
+    // szándékosan nem superuser, EZ az egyetlen, amitől lát bármit is. A
+    // bérlő-kötés egyetlen sorát törölve a fenti teszt zölden átmegy, mert a
+    // dev és a CI tulajdonosa superuser + BYPASSRLS, tehát a globális
+    // lekérdezés kötés nélkül is őszinte.
+    //
+    // Az alkalmazás-szerep ugyanazt a policy-utat járja, mint egy nem superuser
+    // tulajdonos — a `tenant_isolation` policy `TO PUBLIC`, tehát mindkettőre
+    // illeszkedik.
+    $cleanUp = seed_orphan_identity(fn (string $t): string => $this->createBillingDocument($t, connection: 'pgsql_owner'));
+
+    try {
+        $this->artisan('ventpay:verify-deployment --connection=pgsql')
+            ->expectsOutputToContain('no longer configured')
+            ->assertFailed();
+    } finally {
+        $cleanUp();
+    }
+});
+
+it('megszólal, ha a kulcsazonosító nem CÍMKE', function () {
+    // Egy tizenhét karakteres vagy nagybetűs résnév átmegy az ürességen és a
+    // hosszon, aztán MINDEN `record()`-ot elbuktat — a mintán vagy a
+    // `varchar(16)`-on. Az ellenőrzés ugyanazt a szabályt mondja, amit a
+    // `ReferenceDigest` kikényszerít.
+    config()->set('ventpay.metering.reference_key_id', 'ez-egy-tul-hosszu-kulcsazonosito');
+    config()->set('ventpay.metering.reference_keys', [
+        'ez-egy-tul-hosszu-kulcsazonosito' => 'ventpay-testing-usage-digest-key-000',
+    ]);
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('not a label')
+        ->assertFailed();
+});
+
+it('a parancs után is ÁLL a FORCE mindkét fogyasztási táblán', function () {
+    // Az árva-kulcs ellenőrzés korábbi alakja levett egy ACCESS EXCLUSIVE-ot és
+    // levette a FORCE-t egy globális számoláshoz. Mérve: egy hétköznapi
+    // `POST /v1/usage` mögötte blokkolt a saját időkorlátjáig, és bármely
+    // nyitott olvasó mellett maga az ellenőrzés mondott „nem tudom"-ot — egy
+    // ellenőrzés, ami éles alatt nem tud átmenni, olyan, amit megtanulnak
+    // figyelmen kívül hagyni. Most bérlőnként, a policy alatt olvas: nulla
+    // lock, nulla sémaváltás.
+    //
+    // A teszt marad, mert a bérlő-izoláció kikapcsolása mellékhatásként pont az
+    // a fajta hiba, amit senki nem venne észre — mérve, a `rollBack()`-et
+    // `commit()`-ra cserélve semmi nem szólt.
+    $force = fn (string $table): bool => (bool) DB::connection('pgsql_owner')
+        ->scalar('select relforcerowsecurity from pg_class where relname = ?', [$table]);
+
+    expect($force('usage_reference_digests'))->toBeTrue();
+
+    $this->artisan('ventpay:verify-deployment')->assertSuccessful();
+
+    expect($force('usage_reference_digests'))->toBeTrue()
+        ->and($force('usage_records'))->toBeTrue();
+});
+
+it('megszólal, ha egy NEM AKTUÁLIS rés neve nem címke', function () {
+    // A hosszellenőrzés kimondottan MINDEN nem üres rést néz; a mintaellenőrzés
+    // korábban csak az aktuálisat. Mérve: egy huszonkét karakteres nem
+    // aktuális résnév mellett a parancs „ok"-ot írt és nullával tért vissza,
+    // miközben MINDEN `record()` meghalt a `varchar(16)`-on — és a hívó egy
+    // nyers driver-kivételt kapott, benne a kapcsolat hostjával és portjával.
+    config()->set('ventpay.metering.reference_keys', [
+        'v1' => 'ventpay-testing-usage-digest-key-000',
+        'ez-a-resnev-huszonket-karakter' => 'ventpay-testing-usage-digest-key-002',
+    ]);
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('not a label')
+        ->assertFailed();
+});
+
+it('a digest-migráció TULAJDONOSKÉNT a nem üres usage_records-ra megáll', function () {
+    // A másik ág, ami eddig mérhetetlen volt. A `UsageRecordingTest` a NEM
+    // tulajdonosi ágat méri (az `alter table` jogosultsági hibáját); azt, hogy
+    // a FORCE levétele után a SZÁMOLÁS mit ad vissza, semmi. Mérve: a
+    // `countIgnoringRowSecurity()` visszatérését `return 0;`-ra cserélve, és a
+    // két őr küszöbét `> 1`-re állítva, a teljes készlet zöld maradt — vagyis
+    // mindkét őr no-op lehetett volna, észrevétlenül.
+    //
+    // Itt a tulajdonosi kapcsolat az alapértelmezett, tehát a `no force`
+    // sikerül, és a számolás valóban lefut.
+    $cleanUp = seed_orphan_identity(fn (string $t): string => $this->createBillingDocument($t, connection: 'pgsql_owner'));
+
+    $migration = require database_path(
+        'migrations/2026_09_28_100000_usage_reference_digest_carries_uniqueness.php'
+    );
+
+    $previous = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_owner');
+
+    try {
+        expect(fn () => $migration->up())
+            ->toThrow(RuntimeException::class, 'already holds rows');
+
+        // És ugyanígy visszafelé: a visszagörgetés eldobná az identitásokat.
+        expect(fn () => $migration->down())
+            ->toThrow(RuntimeException::class, 'identities, and rolling back');
+    } finally {
+        DB::setDefaultConnection($previous);
+        $cleanUp();
+    }
 });
