@@ -28,20 +28,32 @@ use Illuminate\Support\Facades\Schema;
  * Redaction is the owner's, the way pruning is — a record the request path can
  * rewrite is not a record, which is the rule the prune command already states
  * about DELETE.
+ *
+ * THIS MIGRATION REFUSES A NON-EMPTY TABLE. It has no way to compute the
+ * digests of rows that already exist: the secret is not the migration's to
+ * know, and a keyed digest cannot be derived from the plaintext by SQL. An
+ * earlier version backfilled `sha256(id)` — a value of the right shape and the
+ * wrong construction, unique per row and therefore matching nothing the
+ * application would ever compute again. Measured: such a row could be reported
+ * and billed a second time. A backfill that cannot be correct should not be
+ * attempted; it should stop and say what a human has to do. There is no
+ * production data, so the refusal costs nothing today and is the whole
+ * protection on the day there is.
  */
 return new class extends Migration
 {
     public function up(): void
     {
+        $this->refuseExistingRows();
+
         Schema::table('usage_records', function (Blueprint $table): void {
-            // Nullable only long enough to backfill; the check below makes it
-            // required afterwards, and there is no production data yet.
-            $table->char('reference_digest', 64)->nullable();
+            $table->char('reference_digest', 64);
+            // WHICH key made the digest. Without it a rotated secret would
+            // free every past reference at once — and a redacted reference can
+            // never be re-digested, because the message is gone, so those rows
+            // could not be migrated to a new key even by hand.
+            $table->string('digest_key_id', 16);
         });
-
-        DB::statement("update usage_records set reference_digest = encode(sha256((id::text)::bytea), 'hex') where reference_digest is null");
-
-        DB::statement('alter table usage_records alter column reference_digest set not null');
 
         // It is a CONSTRAINT, not a bare index — Laravel's unique() makes one —
         // so the index cannot be dropped out from under it.
@@ -65,6 +77,7 @@ return new class extends Migration
                     or new.recorded_at is distinct from old.recorded_at
                     or new.sequence is distinct from old.sequence
                     or new.reference_digest is distinct from old.reference_digest
+                    or new.digest_key_id is distinct from old.digest_key_id
                 then
                     raise exception 'A usage record is evidence; only its billing reference, its redaction and its voiding may change.';
                 end if;
@@ -119,8 +132,29 @@ return new class extends Migration
         );
 
         Schema::table('usage_records', function (Blueprint $table): void {
-            $table->dropColumn('reference_digest');
+            $table->dropColumn(['reference_digest', 'digest_key_id']);
         });
+    }
+
+    /**
+     * A keyed digest cannot be computed in SQL, and guessing at one is worse
+     * than stopping: a row whose digest matches nothing the application will
+     * ever compute is a batch that can be billed twice.
+     */
+    private function refuseExistingRows(): void
+    {
+        /** @var object{total: int}|null $count */
+        $count = DB::selectOne('select count(*) as total from usage_records');
+
+        if ($count !== null && (int) $count->total > 0) {
+            throw new RuntimeException(
+                'usage_records already holds '.$count->total.' rows, and their reference digests '
+                .'cannot be computed by a migration: the digest is keyed, and the key is not the '
+                ."migration's to know. Re-digest them with the application's own key first "
+                .'(a one-off command that reads each reference and writes its digest and key id), '
+                .'then run this migration.'
+            );
+        }
     }
 
     private function role(): string

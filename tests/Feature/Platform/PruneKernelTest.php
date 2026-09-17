@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Metering\Domain\Contracts\UsageRecords;
+use App\Modules\Metering\Domain\ReferenceDigest;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
@@ -32,6 +34,7 @@ beforeEach(function () {
 
 afterEach(function () {
     $this->owner->table('usage_records')->where('tenant_id', $this->tenant->id)->delete();
+    $this->owner->table('meters')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('billing_documents')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('subscriptions')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('prices')->where('tenant_id', $this->tenant->id)->delete();
@@ -222,6 +225,17 @@ it('a KISZÁMLÁZOTT fogyasztás REFERENCIÁJÁT üríti, a sort meghagyja', fun
         ->where('id', $documentId)->value('subscription_id');
 
     $old = now()->subDays((int) config('ventpay.retention.usage_days') + 10);
+    $digests = new ReferenceDigest;
+
+    $this->owner->table('meters')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'key' => 'api_calls',
+        'unit' => 'hívás',
+        'aggregation' => 'sum',
+        'created_at' => $old,
+        'updated_at' => $old,
+    ]);
 
     $rows = [
         ['ref' => 'regi-szamlazott', 'billed' => true, 'voided' => false],
@@ -241,8 +255,11 @@ it('a KISZÁMLÁZOTT fogyasztás REFERENCIÁJÁT üríti, a sort meghagyja', fun
             'reference' => $row['ref'],
             // Az egyediséget a digest hordozza, nem a kitakarható referencia —
             // különben a kitakarás felszabadítaná a batch-et, és ugyanaz a
-            // fogyasztás másodszor is kiszámlázódna.
-            'reference_digest' => hash('sha256', $row['ref']),
+            // fogyasztás másodszor is kiszámlázódna. A VALÓDI konstrukcióval,
+            // nem egy hasonló alakú értékkel: egy kézzel gyártott digest olyan
+            // sort ad, amit az alkalmazás sosem talál meg újra.
+            'reference_digest' => $digests->of($this->tenant->id, 'api_calls', $row['ref']),
+            'digest_key_id' => $digests->currentKeyId(),
             'billed_on_document_id' => $row['billed'] ? $documentId : null,
             'voided_at' => $row['voided'] ? $old : null,
             'void_reason' => $row['voided'] ? 'téves' : null,
@@ -264,4 +281,24 @@ it('a KISZÁMLÁZOTT fogyasztás REFERENCIÁJÁT üríti, a sort meghagyja', fun
     // A kiszámlázotté kiürítve, de egyedi maradt.
     expect($this->owner->table('usage_records')->where('reference', 'like', '[retention]%')->count())
         ->toBe(1);
+
+    // ÉS EZ A LÉNYEG. A kitakarás után ugyanaz a batch újra befut — ez a
+    // valódi eset, egy jelentő, ami hónapokkal később is újrapróbál. Ha az
+    // egyediséget a most kiürített referencia hordozná, itt születne a
+    // második sor, és ugyanaz a fogyasztás MÁSODSZOR is számlára kerülne.
+    //
+    // Az alkalmazás-kapcsolaton megy, mert a jelentés azon jön: a tulajdonos
+    // véglegesített sorait látja, fordítva nem igaz — ezért nem volt ez a
+    // teszt a `UsageApiTest`-ben megírható.
+    $again = app(UsageRecords::class)->record(
+        subscriptionId: $subscriptionId,
+        meterKey: 'api_calls',
+        quantity: 10,
+        occurredAt: $old,
+        reference: 'regi-szamlazott',
+    );
+
+    expect($this->owner->table('usage_records')->count())->toBe(3)
+        ->and((string) $this->owner->table('usage_records')->where('id', $again->id)->value('reference'))
+        ->toStartWith('[retention]-');
 });

@@ -188,14 +188,20 @@ final class VentpayVerifyDeploymentCommand extends Command
      */
     private function usageSecretIsUsable(): ?string
     {
-        $secret = (string) Config::get('ventpay.metering.reference_secret');
+        $keyId = (string) Config::get('ventpay.metering.reference_key_id');
+
+        /** @var array<string, string> $keys */
+        $keys = Config::get('ventpay.metering.reference_keys', []);
+
+        $secret = (string) ($keys[$keyId] ?? '');
 
         if ($secret === '') {
-            return 'VENTPAY_USAGE_REFERENCE_SECRET is empty; no usage can be recorded.';
+            return "The current usage reference key '{$keyId}' has no secret configured; "
+                .'no usage can be recorded.';
         }
 
         if (strlen($secret) < 32) {
-            return 'VENTPAY_USAGE_REFERENCE_SECRET is shorter than 32 characters; '
+            return "The usage reference secret for key '{$keyId}' is shorter than 32 characters; "
                 .'the digests it makes would be guessable from a word list.';
         }
 

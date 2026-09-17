@@ -360,3 +360,83 @@ it('a futás KÖZBEN visszavont sor HANGOSAN bukik, nem csendben duplázódik', 
         'does not come back',
     );
 });
+
+it('a KETTŐSPONTOS mérőkulcs nem ejti egybe két batch identitását', function () {
+    // A packet legdrágább hibája, mérve. Az üzenet `mérő . ":" . referencia`
+    // volt, a keresés pedig CSAK a digestre szűrt, miközben az egyedi index
+    // `(bérlő, mérő, digest)`. A `ventstudio` mérő `api:batch-1` referenciával
+    // és a `ventstudio:api` mérő `batch-1` referenciával ugyanazt az üzenetet
+    // adta: a második jelentés duplikátumként elnyelődött, a hívó a MÁSIK mérő
+    // sorát kapta vissza, és száz egység sosem került számlára.
+    $this->usage->defineMeter('ventstudio', unit: 'hívás');
+    $this->usage->defineMeter('ventstudio:api', unit: 'hívás');
+
+    $first = report_usage(100, 'api:batch-1', 'ventstudio');
+    $second = report_usage(100, 'batch-1', 'ventstudio:api');
+
+    expect($first->id)->not->toBe($second->id)
+        ->and($first->meterKey)->toBe('ventstudio')
+        ->and($second->meterKey)->toBe('ventstudio:api')
+        ->and(DB::table('usage_records')->whereIn('meter_key', ['ventstudio', 'ventstudio:api'])->count())
+        ->toBe(2);
+});
+
+/*
+ * Egy teszt, ami NINCS itt, és miért nincs.
+ *
+ * A keresés a `meter_key`-re is szűr, mert az egyedi index `(bérlő, mérő,
+ * digest)`, és egy az indexénél szűkebb keresés más sorát olvashatja vissza.
+ * Erre írtam egy viselkedési tesztet — és megmérve nem harapott: a szűrőt
+ * kivéve mind a huszonöt teszt zöld maradt. Nem is tud harapni, mert a mérő
+ * BENNE VAN a digest üzenetében, tehát két mérő digestje sosem esik egybe,
+ * tehát a szűrőnek nincs mit kiszűrnie. A szűrő rétegzett védelem, nem
+ * viselkedés; a mérő identitását a fenti teszt és a `ReferenceDigestTest`
+ * rögzített vektorai őrzik. Egy teszt, ami nem tud elbukni, rosszabb a
+ * hiányánál: azt állítja, hogy valamit őriz.
+ */
+
+it('a kulcsFORGATÁS nem szabadítja fel a korábbi referenciákat', function () {
+    // A titkot helyben forgatva minden eddigi digest kiszámíthatatlanná válna,
+    // tehát minden korábban jelentett batch újra kiszámlázhatóvá — mérve, két
+    // sor, kétszáz egység. Ezért a sor megmondja, MELYIK kulcs írta, a keresés
+    // pedig minden konfigurált kulcsot megkérdez. A forgatás így additív.
+    $before = report_usage(100, 'batch-1');
+
+    expect(DB::table('usage_records')->where('id', $before->id)->value('digest_key_id'))->toBe('v1');
+
+    config()->set('ventpay.metering.reference_key_id', 'v2');
+    config()->set('ventpay.metering.reference_keys', [
+        'v1' => 'ventpay-testing-usage-digest-key-000',
+        'v2' => 'ventpay-testing-usage-digest-key-002',
+    ]);
+
+    // Ugyanaz a batch az új kulcs alatt: felismerve, nem új sor.
+    $after = report_usage(100, 'batch-1');
+
+    expect($after->id)->toBe($before->id)
+        ->and(DB::table('usage_records')->count())->toBe(1);
+
+    // Egy ÚJ batch viszont már az új kulcsot kapja.
+    $fresh = report_usage(50, 'batch-2');
+
+    expect(DB::table('usage_records')->where('id', $fresh->id)->value('digest_key_id'))->toBe('v2');
+});
+
+it('a digest-MIGRÁCIÓ visszautasítja a nem üres táblát', function () {
+    // A korábbi alak `encode(sha256(id), 'hex')`-szel töltötte fel a digestet:
+    // helyes ALAKÚ, helytelen KONSTRUKCIÓJÚ érték, soronként egyedi, és
+    // olyan, amit az alkalmazás soha többé nem számol ki. Mérve: egy ilyen sor
+    // batch-e másodszor is kiszámlázható.
+    //
+    // Egy feltöltés, ami nem tud helyes lenni, ne próbálkozzon: álljon meg, és
+    // mondja meg, mi az ember dolga. A kulcs nem a migrációé — nem is lehet
+    // az, mert a digest kulcsolt, és SQL-ben nem kiszámítható.
+    report_usage(10, 'egy-sor-eleg');
+
+    $migration = require database_path(
+        'migrations/2026_09_28_100000_usage_reference_digest_carries_uniqueness.php'
+    );
+
+    expect(fn () => $migration->up())
+        ->toThrow(RuntimeException::class, 'cannot be computed by a migration');
+});

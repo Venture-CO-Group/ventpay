@@ -252,7 +252,20 @@ return [
          * reversible by anybody with a word list, which would leave behind the
          * very identifier the redaction removed.
          */
-        'reference_secret' => env('VENTPAY_USAGE_REFERENCE_SECRET', ''),
+        'reference_key_id' => env('VENTPAY_USAGE_REFERENCE_KEY_ID', 'v1'),
+
+        /*
+         * Rotation is ADDITIVE. Each row records which key made its digest, so
+         * a new key can be added and made current while the rows written under
+         * the old one stay findable — which matters because a redacted
+         * reference can never be re-digested, its message is gone. Emptying a
+         * slot is the deliberate retirement: it frees exactly the references
+         * that key made, and those batches become billable a second time.
+         */
+        'reference_keys' => [
+            'v1' => env('VENTPAY_USAGE_REFERENCE_SECRET', ''),
+            'v2' => env('VENTPAY_USAGE_REFERENCE_SECRET_V2', ''),
+        ],
     ],
 
     'invoicing' => [

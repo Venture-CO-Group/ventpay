@@ -283,6 +283,67 @@ ellenkezője annak, amiért készült —, és a próbaidős tesztem nyers írá
 
 ### Amit ez a packet NEM csinál
 
+### A negyedik kör — a kriptográfia, amit az előző kör javítására írtam
+
+Három blokkoló, és **mind a hármat a harmadik kör javítása hozta be.** Ez a
+minta most már nem véletlen: minden kör a saját javításán bukik el, tehát a
+javítás maga kap ugyanolyan review-t, mint az eredeti kód.
+
+- **A digest üzenete NEM volt egyértelmű.** `mérő . ":" . referencia` — és a
+  mérőkulcs tartalmazhat kettőspontot, a `defineMeter` csak trimmel. A
+  `ventstudio` mérő `api:batch-1` referenciával és a `ventstudio:api` mérő
+  `batch-1` referenciával ugyanazt az üzenetet adta. Mérve: a második
+  jelentés duplikátumként elnyelődött, a válasz 201 volt a MÁSIK mérő nevével,
+  száz egység sosem került számlára. Ráadásul a keresés csak a digestre szűrt,
+  miközben az egyedi index `(bérlő, mérő, digest)` — egy az indexénél szűkebb
+  keresés. Most minden rész **hossz-prefixes** (`9:ventstudio11:api:batch-1`),
+  és a bérlő is az üzenet része
+- **A titok forgatása felszabadított volna mindent.** Nem volt kulcsazonosító,
+  tehát egy `VENTPAY_USAGE_REFERENCE_SECRET` csere minden eddigi digestet
+  kiszámíthatatlanná tett volna — mérve, két sor, kétszáz egység. És egy
+  KITAKART referenciát soha többé nem lehet újra digestelni, mert az üzenet
+  már nincs meg: azok a sorok kézzel sem lettek volna átvihetők. Most a sor
+  megmondja, melyik kulcs írta, a keresés pedig minden konfigurált kulcsot
+  megkérdez. A forgatás additív; egy kulcs nyugdíjazása a szándékos,
+  visszafordíthatatlan aktus
+- **A migráció hamis digestet töltött fel.** `encode(sha256(id), 'hex')` —
+  helyes alakú, helytelen konstrukciójú érték, amit az alkalmazás soha nem
+  számol ki újra; egy ilyen sor batch-e másodszor is kiszámlázható. Egy
+  feltöltés, ami nem tud helyes lenni, ne próbálkozzon: a migráció most
+  **visszautasítja a nem üres táblát**, és megmondja, mi az ember dolga
+
+És három teszt-lelet, ami többet ért a blokkolóknál:
+
+- **A séma-szerződés nem építette fel a sémát.** Egyetlen `uses()` sem volt
+  benne: friss adatbázison kilenc állításból nyolc elhasalt, és csak azért volt
+  zöld, mert a Feature-készlet előbb fut. A review ELSŐ mérése is emiatt lett
+  hibás. Egy szerződéses teszt, aminek kell egy másik teszt, nem szerződés
+- **A kitakarási teszt sosem takart ki.** A tulajdonosi kapcsolat a saját
+  munkamenetében fut, és **nem látja a teszttranzakció sorait** — az UPDATE
+  nulla sort érintett, a referencia végig olvasható maradt, a teszt mégis zöld
+  volt. A packet fő javításának nem volt viselkedési tesztje: a keresést a
+  nyers referenciára visszaállítva mind a 123 Metering-teszt zöld maradt. A
+  bizonyítás átköltözött a `PruneKernelTest`-be, ahol a fixture-ök a
+  tulajdonosi kapcsolaton születnek — ott tényleg megtörténik a kitakarás, és
+  utána a jelentés ÚJRA befut az alkalmazás-kapcsolaton
+- **Egy általam írt új teszt sem tudott elbukni.** A „keresés a mérőre is szűr"
+  tesztet megmérve a szűrő kivétele után mind a 25 teszt zöld maradt — mert a
+  mérő benne van a digest üzenetében, tehát a szűrőnek nincs mit kiszűrnie.
+  Kivettem: egy teszt, ami nem tud elbukni, rosszabb a hiányánál, mert azt
+  állítja, hogy őriz valamit
+
+A KAT vektorok a **`tests/Golden/vectors/`** alá kerültek, teljes értékben. A
+korábbi alak nyolc darabra törte a hexát, hogy a GitGuardian ne lássa — de egy
+digest nem titok, hanem kimenet, és a darabolás azt tanította volna a következő
+szerkesztőnek, hogy a szkennert meg lehet kerülni. Aranymintaként viszont a
+tizennegyedik tiltás védi őket, ami pontosan az, amire egy KAT vektornak
+szüksége van. A vektorokat egy **független implementáció** állította elő, nem
+az ellenőrzött osztály.
+
+Öt beültetett defekt mérte, hogy a tesztek harapnak: az egyértelmű keretezés
+visszavétele 4 tesztet, a csak-aktuális-kulcs 2-t, a nyers referenciára
+visszaállított keresés 1-et, a migráció feltöltése 1-et buktatott.
+
 - **nem definiál mérőt a katalógusból.** Egy ár a KULCSRA hivatkozik; a mérő
   egysége és aggregációja olyan tudás, amit a katalógus nem hordoz. Egy
   elgépelt kulcs egy áron ma addig csendes, amíg valaki fogyasztást nem jelent

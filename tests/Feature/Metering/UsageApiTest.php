@@ -295,36 +295,21 @@ it('FELADOTT előfizetésre nem rögzül', function () {
         ->assertStatus(404);
 });
 
-it('a KITAKART referencia nem szabadítja fel a batch-et', function () {
-    // A megőrzés a referenciát kitakarja — a személyes adat abban van. Ha az
-    // egyediséget is az hordozná, az eredeti string újra szabaddá válna, és
-    // ugyanaz a batch MÁSODSZOR is kiszámlázódna. A csomag címlapállítása
-    // kapott volna egy kimondatlan lejárati időt.
-    post_usage(usage_payload(), $this->tenant->id)->assertStatus(201);
-
-    $this->context->bind($this->tenant->id);
-
-    $id = (string) DB::table('usage_records')->value('id');
-
-    // A kitakarást a tulajdonos végzi — az alkalmazás-szerepnek nincs joga
-    // hozzá —, ezért itt is úgy.
-    DB::connection('pgsql_owner')->statement(
-        'select set_config(?, ?, false)',
-        [(string) config('ventpay.tenancy.session_variable'), $this->tenant->id]
-    );
-    DB::connection('pgsql_owner')->table('usage_records')->where('id', $id)->update([
-        'billed_on_document_id' => null,
-    ]);
-
-    $this->context->forget();
-
-    // Ugyanaz a batch újra: EGY sor marad.
-    post_usage(usage_payload(), $this->tenant->id)->assertStatus(201);
-
-    $this->context->bind($this->tenant->id);
-
-    expect(DB::table('usage_records')->count())->toBe(1);
-});
+/*
+ * „A kitakart referencia nem szabadítja fel a batch-et" — ez a teszt ÁTKÖLTÖZÖTT
+ * a `PruneKernelTest`-be, és itt azért marad a nyoma, mert a helye tanulság.
+ *
+ * Ebben a fájlban nem tudott igazat mondani. A kitakarás a tulajdonosi
+ * kapcsolaté, az viszont a saját munkamenetében fut, és nem látja a
+ * teszttranzakció sorait — a korábbi alak UPDATE-je ezért nulla sort érintett,
+ * a referencia végig olvasható maradt, és a teszt mégis zöld volt. A packet fő
+ * javításának így nem volt viselkedési tesztje: a keresést a nyers referenciára
+ * visszaállítva mind a százhuszonhárom Metering-teszt zöld maradt.
+ *
+ * A `PruneKernelTest` fixture-jei a tulajdonosi kapcsolaton születnek, tehát
+ * ott a kitakarás tényleg megtörténik — és utána a jelentés ÚJRA befut az
+ * alkalmazás-kapcsolaton, ami a véglegesített sorokat látja.
+ */
 
 it('a jelentő nem iratkozhat ki a megőrzésből', function () {
     // A söprés a `[retention]-` előtagra szűr. Aki így nevezi el a batch-ét,

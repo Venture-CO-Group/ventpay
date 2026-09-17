@@ -24,9 +24,27 @@ use RuntimeException;
  * construction for "prove this is the same value without keeping the value",
  * and it is the same one the outbound webhooks already sign with.
  *
- * The meter is inside the digest because the uniqueness is per meter: the same
- * batch name for `api_calls` and for `storage` are two different reports, and
- * a digest that ignored the meter would collide them into one.
+ * Two properties are load-bearing, and both were arrived at by being wrong
+ * first.
+ *
+ * FRAMING. The message was `meter . ':' . reference`, and a meter key may
+ * contain a colon, so meter `ventstudio` with reference `api:batch-1` and
+ * meter `ventstudio:api` with reference `batch-1` produced the same message
+ * and the same digest. Measured: the second batch was swallowed as a duplicate
+ * of the first, and a hundred units were never billed. Every part is now
+ * length-prefixed, which is unambiguous for every input rather than for the
+ * inputs somebody happened to think of. The tenant is in the message too: two
+ * tenants reporting the same batch name are two reports, and nothing about a
+ * digest should be comparable across a tenant boundary.
+ *
+ * KEY ID. A digest under a rotated-away secret cannot be recomputed — and once
+ * retention has redacted the plaintext it cannot be recomputed at all, because
+ * the message is gone. A secret rotated in place would therefore free every
+ * past reference at once, and those batches could be billed a second time.
+ * Measured. So each row records WHICH key made its digest, and a lookup asks
+ * every configured key. Rotation is then additive: add a key, make it current,
+ * and the old rows stay findable under the old one. Retiring a key is the
+ * deliberate act — it frees exactly the references it made, and nothing else.
  */
 final readonly class ReferenceDigest
 {
@@ -36,9 +54,69 @@ final readonly class ReferenceDigest
      */
     private const MINIMUM_LENGTH = 32;
 
-    public function of(string $meterKey, string $reference): string
+    /**
+     * The identifier goes in a column and into error messages, so it is a
+     * label, not free text.
+     */
+    private const KEY_ID_PATTERN = '/^[a-z0-9][a-z0-9_-]{0,15}$/';
+
+    /**
+     * Which key new digests are made with.
+     */
+    public function currentKeyId(): string
     {
-        $secret = (string) Config::get('ventpay.metering.reference_secret');
+        $keyId = (string) Config::get('ventpay.metering.reference_key_id');
+
+        if (preg_match(self::KEY_ID_PATTERN, $keyId) !== 1) {
+            throw new RuntimeException(
+                "The usage reference key id '{$keyId}' is not a label of up to sixteen lowercase characters."
+            );
+        }
+
+        if (! array_key_exists($keyId, $this->keys())) {
+            throw new RuntimeException(
+                "The current usage reference key '{$keyId}' has no secret configured; usage cannot be recorded."
+            );
+        }
+
+        return $keyId;
+    }
+
+    /**
+     * The digest under the current key — what a new row gets.
+     */
+    public function of(string $tenantId, string $meterKey, string $reference): string
+    {
+        $keyId = $this->currentKeyId();
+
+        return $this->under($keyId, $tenantId, $meterKey, $reference);
+    }
+
+    /**
+     * The digest under every configured key, so a report made before a
+     * rotation is still recognised as the same report afterwards.
+     *
+     * @return array<string, string> key id => digest
+     */
+    public function underEveryKey(string $tenantId, string $meterKey, string $reference): array
+    {
+        // Asserts the current key is configured before anything else, so a
+        // misconfiguration fails the same way on the lookup path as on the
+        // write path rather than quietly matching nothing.
+        $this->currentKeyId();
+
+        $digests = [];
+
+        foreach (array_keys($this->keys()) as $keyId) {
+            $digests[$keyId] = $this->under($keyId, $tenantId, $meterKey, $reference);
+        }
+
+        return $digests;
+    }
+
+    private function under(string $keyId, string $tenantId, string $meterKey, string $reference): string
+    {
+        $secret = $this->keys()[$keyId] ?? '';
 
         if ($secret === '') {
             // Not a silent empty key. An HMAC under an empty secret is a
@@ -46,17 +124,46 @@ final readonly class ReferenceDigest
             // compute — and here that means anybody can work out which batch
             // names a tenant has reported from a redacted table.
             throw new RuntimeException(
-                'No usage reference secret is configured; usage cannot be recorded.'
+                "No usage reference secret is configured for key '{$keyId}'; usage cannot be recorded."
             );
         }
 
         if (strlen($secret) < self::MINIMUM_LENGTH) {
             throw new RuntimeException(
-                'The usage reference secret is shorter than '.self::MINIMUM_LENGTH
+                "The usage reference secret for key '{$keyId}' is shorter than ".self::MINIMUM_LENGTH
                 .' characters; the digests it makes would be guessable.'
             );
         }
 
-        return hash_hmac('sha256', $meterKey.':'.$reference, $secret);
+        return hash_hmac('sha256', $this->message($tenantId, $meterKey, $reference), $secret);
+    }
+
+    /**
+     * Length-prefixed, so no choice of separator can be part of a value.
+     *
+     * `3:abc` can only have come from `abc`; a concatenation of such frames can
+     * be split back into exactly the parts that went in. A delimiter cannot
+     * make that promise unless it is forbidden in every part, and the
+     * reference is a third party's string.
+     */
+    private function message(string $tenantId, string $meterKey, string $reference): string
+    {
+        return $this->frame($tenantId).$this->frame($meterKey).$this->frame($reference);
+    }
+
+    private function frame(string $part): string
+    {
+        return strlen($part).':'.$part;
+    }
+
+    /**
+     * @return array<string, string> key id => secret, empty slots dropped
+     */
+    private function keys(): array
+    {
+        /** @var array<string, string> $configured */
+        $configured = Config::get('ventpay.metering.reference_keys', []);
+
+        return array_filter($configured, static fn (string $secret): bool => $secret !== '');
     }
 }

@@ -153,9 +153,11 @@ final readonly class DatabaseUsageRecords implements UsageRecords
             );
         }
 
-        $digest = $this->digests->of($meterKey, $reference);
+        $tenantId = $this->tenants->id();
+        $keyId = $this->digests->currentKeyId();
+        $digest = $this->digests->of($tenantId, $meterKey, $reference);
 
-        $existing = $this->records()->where('reference_digest', $digest)->first();
+        $existing = $this->existingReport($tenantId, $meterKey, $reference);
 
         if ($existing !== null) {
             return $this->sameReportOrRefuse($existing, $subscriptionId, $quantity, $reference);
@@ -167,7 +169,7 @@ final readonly class DatabaseUsageRecords implements UsageRecords
         try {
             $this->database->connection()->transaction(fn () => $this->records()->insert([
                 'id' => $id,
-                'tenant_id' => $this->tenants->id(),
+                'tenant_id' => $tenantId,
                 'subscription_id' => $subscriptionId,
                 'meter_key' => $meterKey,
                 'quantity' => $quantity,
@@ -181,11 +183,14 @@ final readonly class DatabaseUsageRecords implements UsageRecords
                 // The identity, which never changes — so the plaintext above
                 // can be redacted without freeing the batch to be billed again.
                 'reference_digest' => $digest,
+                // And which key made it, so rotating the secret does not free
+                // every past reference at once.
+                'digest_key_id' => $keyId,
             ]));
         } catch (UniqueConstraintViolationException) {
             // Two reports of the same batch at once. The index decided; this
             // one reads back what the winner wrote rather than billing twice.
-            $winner = $this->records()->where('reference_digest', $digest)->first();
+            $winner = $this->existingReport($tenantId, $meterKey, $reference);
 
             if ($winner === null) {
                 // The reference itself is NOT in the message. It is a name the
@@ -394,6 +399,36 @@ final readonly class DatabaseUsageRecords implements UsageRecords
                 ? null
                 : (string) $existing->billed_on_document_id,
         );
+    }
+
+    /**
+     * The row this batch was already reported as, under ANY configured key.
+     *
+     * Both halves were wrong once and both cost money. The lookup asked for
+     * the digest alone while the unique index is on `(tenant, meter, digest)`,
+     * so with the ambiguous message of the time it read back a DIFFERENT
+     * meter's row and answered 201 with the wrong meter's name — measured, a
+     * hundred units never billed. And asking only the current key would make a
+     * rotation free every past reference, since a redacted reference can never
+     * be re-digested.
+     */
+    private function existingReport(string $tenantId, string $meterKey, string $reference): ?object
+    {
+        $digests = $this->digests->underEveryKey($tenantId, $meterKey, $reference);
+
+        return $this->records()
+            // Narrower than the index is never safe; this matches it exactly.
+            // The tenant comes from row level security, which is why it is not
+            // repeated here — and it is in the digest's message besides.
+            ->where('meter_key', $meterKey)
+            ->where(function (Builder $query) use ($digests): void {
+                foreach ($digests as $keyId => $digest) {
+                    $query->orWhere(fn (Builder $pair): Builder => $pair
+                        ->where('digest_key_id', $keyId)
+                        ->where('reference_digest', $digest));
+                }
+            })
+            ->first();
     }
 
     private function meters(): Builder

@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
 
 /**
  * Amit a SÉMA ígér a fogyasztási sorokról — kimondva, nem elhitt.
@@ -25,7 +28,15 @@ use Illuminate\Support\Facades\DB;
  * `check (true)`-ra cserélve, a plafont 10^12-ről 10^17-re emelve és a padlót
  * `> -1000000`-ra lazítva a teszt korábbi alakja mindhárom esetben zöld
  * maradt. Egy kényszer, ami a megfelelő néven szerepel és mást csinál, átment.
- * Ezért a DEFINÍCIÓ is állítva van.
+ * Ezért a DEFINÍCIÓ is állítva van — és TELJES EGÉSZÉBEN, mert a részlet sem
+ * elég: a plafont `toContain('1000000000000')`-rel állítva a 10^17 is átment,
+ * lévén a kisebb szám a nagyobb szövegének részlánca.
+ *
+ * És a fájl FELÉPÍTI a sémát. A korábbi alak nem: egyetlen `uses()` sem volt
+ * benne, tehát azon múlt, hogy a Feature-készlet előbb fut és otthagyja a
+ * táblákat. Önmagában, friss adatbázison kilenc állításból nyolc elhasalt — a
+ * review első mérése emiatt lett hibás. Egy szerződéses teszt, aminek kell egy
+ * másik teszt, hogy zöld legyen, nem szerződés.
  */
 
 /**
@@ -69,7 +80,7 @@ it('a REFERENCIA mérőnként egyedi — az index, nem az ellenőrzés', functio
     // egyediséget hordozva a kitakarás felszabadítaná a batch-et, és ugyanaz a
     // fogyasztás MÁSODSZOR is kiszámlázódna.
     expect(usage_constraints('usage_records')['usage_records_one_per_reference'] ?? '')
-        ->toContain('reference_digest');
+        ->toBe('UNIQUE (tenant_id, meter_key, reference_digest)');
 });
 
 it('a MENNYISÉG pozitív és korlátos, az adatbázis szerint is', function () {
@@ -79,8 +90,14 @@ it('a MENNYISÉG pozitív és korlátos, az adatbázis szerint is', function () 
     // tábla append-only, DELETE jog nincs.
     $constraints = usage_constraints('usage_records');
 
-    expect($constraints['usage_records_quantity_is_positive'] ?? '')->toContain('quantity > 0')
-        ->and($constraints['usage_records_quantity_is_sane'] ?? '')->toContain('1000000000000');
+    // Teljes definíció, nem részlánc: a plafon szövegét tartalmazásra állítva
+    // a 10^17-re emelt változat is átment volna, mert a rövidebb szám a
+    // hosszabbnak részlánca. Az alkalmazásban ugyanez a szám szerepel, és a
+    // `DatabaseUsageRecords::MAX_QUANTITY` mellette áll.
+    expect($constraints['usage_records_quantity_is_positive'] ?? '')
+        ->toBe('CHECK ((quantity > 0))')
+        ->and($constraints['usage_records_quantity_is_sane'] ?? '')
+        ->toBe("CHECK ((quantity <= '1000000000000'::bigint))");
 });
 
 it('a KISZÁMLÁZOTT sor létező bizonylatra mutat', function () {
@@ -113,7 +130,7 @@ it('az APPEND-ONLY trigger él, és a záradékait is állítjuk, nem csak az ü
     // pontosan az a változás, ami senkinek nem tűnik fel.
     foreach ([
         'id', 'subscription_id', 'meter_key', 'quantity',
-        'occurred_at', 'recorded_at', 'sequence', 'reference_digest',
+        'occurred_at', 'recorded_at', 'sequence', 'reference_digest', 'digest_key_id',
     ] as $column) {
         expect($function->src)->toContain('new.'.$column.' is distinct from old.'.$column);
     }
