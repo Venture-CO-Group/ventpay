@@ -404,6 +404,58 @@ a `UsageSchemaGuaranteesTest`-ben már bevált.
 Nyolc beültetett defekt mérte, hogy a tesztek harapnak; a két blokkolóé közülük
 2 és 1 tesztet buktatott.
 
+### A hatodik kör — a komment, ami az ellenkezőjét állította annak, amit a kód csinált
+
+Egy blokkoló, és **megint ebből a körből.** Hatodszor.
+
+- **A keresés SZŰKEBB volt az egyedi indexnél.** A komment szó szerint azt
+  mondta: „Narrower than the unique index is never safe; these are exactly its
+  columns" — az index viszont `(bérlő, mérő, digest)`, a `digest_key_id` pedig
+  NINCS benne, a keresés mégis a résnévvel PÁROSÍTVA szűrt. Egy extra
+  predikátum, tehát szűkebb. Két hétköznapi forgatási lépésen ölte meg a
+  `POST /v1/usage`-t: ha az operátor ugyanazt a titkot másolja a következő
+  résbe (a forgatás ELSŐ fele), a többsoros INSERT önmagával ütközik az egyedi
+  indexen; ha átnevezi a rést változatlan titokkal, a keresés nem találja meg,
+  az írás meg belefut. Mindkét esetben a hívó azt a hibaüzenetet kapja, hogy a
+  sor „nincs ott" — holott ott van, csak nem az indexet kérdeztük. Most a
+  keresés `whereIn` a digesteken, az írás pedig **helyesírásonként** egy sort ír,
+  nem résenként
+
+A kör legfontosabb mellékága: **a saját szerkezeti tesztem rögzítette a hibát a
+helyén.** Az ötödik körben írt „a keresés WHERE-oszlopai lefedik az egyedi
+indexet" teszt megkövetelte, hogy a `digest_key_id` szerepeljen a WHERE-ben —
+vagyis épp azt az extra predikátumot, ami a blokkoló volt. Egy teszt, ami harap,
+de rossz invariánsra. Most az elvárt oszloplista **magából az indexből** jön
+(`pg_index`), és „pontosan", nem „lefedi": ami nincs az indexben, annak a
+WHERE-ben sem szabad ott lennie.
+
+A többi lelet nyomán: a `verify-deployment` árva-kulcs ellenőrzése `ACCESS
+EXCLUSIVE` lockot vett `lock_timeout` nélkül, egy parancsban, amit a saját
+docblockja élesben javasol futtatni — mérve: bármely nyitott olvasó mögött
+korlátlanul várt, és a Postgres lock-sora mögé minden későbbi írót is
+besorolt, vagyis a végpont megállt. Most `set local lock_timeout` és
+`statement_timeout` van rajta: a rossz eset egy megbukott ELLENŐRZÉS, nem egy
+megállt végpont. A `rollBack()` helyességét saját teszt őrzi (mérve: `commit`-ra
+cserélve semmi nem szólt, és tartósan kikapcsolta volna a bérlő-izolációt az
+identitás-táblán). A `down()` mostantól visszautasítja a nem üres identitás-
+táblát: a visszagörgetés eldobná az idempotencia-adatot és utána az `up()` sem
+engedne előre — mindkét irány zárva. És a hibaüzenet többé nem hivatkozik egy
+re-digest parancsra, ami nem létezik.
+
+Két rendszerszintű hiány is bekerült: a `ModuleTableAccessTest` tulajdonosi
+térképéből a **teljes Metering modul hiányzott** (más modul nyersen
+lekérdezhette a `usage_records`-ot, és az őr nem szólt), és a `usage_records`
+egyediségének elvétele után semmilyen adatbázis-kényszer nem követeli meg, hogy
+egy fogyasztás-sorhoz tartozzon identitás — ezt ma egyetlen tranzakció tartja,
+és egy szerződéses teszt mondja ki, hogy egyetlen írója van. Ez őszintén
+kevesebb, mint egy index, és a teszt ki is mondja, hogy az.
+
+A kör egy tesztről azt is megmutatta, hogy **mást mér, mint amit a neve állít**:
+a migráció-őr tesztje a nem-tulajdonosi ágat méri, mert a dev és a CI
+tulajdonosa superuser, tehát nála a FORCE-levétel no-op. A teszt neve és
+kommentje most ezt mondja; a tulajdonosi ág megméréséhez egy nem superuser,
+de tulajdonos szerep kellene a teszt-adatbázisban.
+
 - **nem definiál mérőt a katalógusból.** Egy ár a KULCSRA hivatkozik; a mérő
   egysége és aggregációja olyan tudás, amit a katalógus nem hordoz. Egy
   elgépelt kulcs egy áron ma addig csendes, amíg valaki fogyasztást nem jelent

@@ -155,6 +155,19 @@ final readonly class DatabaseUsageRecords implements UsageRecords
         }
 
         $tenantId = $this->tenants->id();
+
+        if ($tenantId !== strtolower($tenantId)) {
+            // `ReferenceDigest` signs what it is handed, which is right — a KAT
+            // vector pins the construction, not the caller's hygiene. So the
+            // caller has to hand it the canonical spelling, and a uuid has more
+            // than one. `TenantContext::bind()` canonicalises today; a future
+            // implementation or a test double that does not would silently give
+            // one batch two identities and bill it twice. Loud instead.
+            throw new RuntimeException(
+                'The bound tenant id is not in its canonical lowercase form; a usage identity '
+                .'derived from it would not match the one already stored.'
+            );
+        }
         // Every configured key's spelling of this identity. Not just the
         // current one: a report made before a rotation has to be recognised
         // afterwards, and a redacted reference can never be re-digested.
@@ -188,12 +201,18 @@ final readonly class DatabaseUsageRecords implements UsageRecords
 
                 // The identity, which never changes — so the plaintext above
                 // can be redacted without freeing the batch to be billed
-                // again. One row per configured key, because two keys spell
+                // again. One row per distinct SPELLING, because two keys spell
                 // the same identity two ways and both spellings have to land
                 // in the same unique index: otherwise a process that knows
                 // only the older key writes the batch a second time.
+                //
+                // Per spelling, not per slot: two slots holding the same
+                // secret spell it identically, and inserting that twice made
+                // the statement collide with ITSELF on the unique index — an
+                // operator pasting a secret into the next slot, which is the
+                // first half of every rotation, took the endpoint down.
                 $this->digestRows()->insert(array_map(
-                    fn (string $keyId, string $digest): array => [
+                    fn (string $digest, string $keyId): array => [
                         'tenant_id' => $tenantId,
                         'meter_key' => $meterKey,
                         'digest_key_id' => $keyId,
@@ -201,8 +220,8 @@ final readonly class DatabaseUsageRecords implements UsageRecords
                         'usage_record_id' => $id,
                         'created_at' => $now,
                     ],
-                    array_keys($digests),
-                    array_values($digests),
+                    array_keys($spellings = $this->oneRowPerSpelling($digests)),
+                    array_values($spellings),
                 ));
             });
         } catch (UniqueConstraintViolationException) {
@@ -438,27 +457,62 @@ final readonly class DatabaseUsageRecords implements UsageRecords
     {
         return $this->records()
             ->join('usage_reference_digests as identity', function (JoinClause $join): void {
+                // The tenant half is depth, not the tenant boundary: row level
+                // security filters both tables already and the record id is a
+                // globally unique uuid, so removing it breaks nothing today —
+                // measured. It is here because the foreign key is composite,
+                // and a join that matches the key it was declared on is the one
+                // a reader can check against the schema.
                 $join->on('identity.usage_record_id', '=', 'usage_records.id')
                     ->on('identity.tenant_id', '=', 'usage_records.tenant_id');
             })
-            // Narrower than the unique index is never safe; these are exactly
-            // its columns, the tenant excepted, which row level security
-            // carries and which is inside the digest's message besides.
+            // EXACTLY the unique index's columns — the tenant excepted, which
+            // row level security carries and which is inside the digest's
+            // message besides. Not narrower, and the `digest_key_id` is what
+            // made it narrower: that column is not in the index, so pairing it
+            // with the digest asked for a row the index does not promise. Two
+            // ordinary rotation steps then killed the endpoint outright — the
+            // same secret pasted into two slots, or a slot renamed while its
+            // secret stayed — because the write collided on the digest while
+            // the lookup, keyed on the slot NAME, could not find what it had
+            // hit. The error even said the row was not there.
             ->where('identity.meter_key', $meterKey)
-            ->where(function (Builder $query) use ($digests): void {
-                foreach ($digests as $keyId => $digest) {
-                    $query->orWhere(fn (Builder $pair): Builder => $pair
-                        ->where('identity.digest_key_id', $keyId)
-                        ->where('identity.reference_digest', $digest));
-                }
-            })
-            // One report can hold several spellings of its identity, so the
-            // join can match more than once; the oldest record is the one that
-            // won, and an unordered `first()` would answer differently on
-            // different days.
+            ->whereIn('identity.reference_digest', array_values(array_unique($digests)))
+            // Deterministic, not load-bearing. The unique index means the join
+            // normally matches exactly one record, so ordering changes nothing
+            // — measured, removing it breaks no test. It matters in one
+            // pathological state: a retired key whose secret somebody puts
+            // back, which is what the retirement check's own message suggests
+            // doing. Then two records can carry the same spelling, and an
+            // unordered `first()` would answer differently on different days.
             ->orderBy('usage_records.sequence')
             ->select('usage_records.*')
             ->first();
+    }
+
+    /**
+     * One row per distinct digest, named by the key that is most worth keeping.
+     *
+     * Two slots can hold the same secret — which is exactly what a rotation's
+     * first step looks like — and then they spell one identity one way. The
+     * current key wins the naming, so the retirement diagnostic does not report
+     * a live identity as standing on an old key.
+     *
+     * @param  array<string, string>  $digests  key id => digest
+     * @return array<string, string> digest => key id
+     */
+    private function oneRowPerSpelling(array $digests): array
+    {
+        $current = $this->digests->currentKeyId();
+        $spellings = [];
+
+        foreach ([$current => $digests[$current] ?? null] + $digests as $keyId => $digest) {
+            if ($digest !== null && ! array_key_exists($digest, $spellings)) {
+                $spellings[$digest] = $keyId;
+            }
+        }
+
+        return $spellings;
     }
 
     private function digestRows(): Builder

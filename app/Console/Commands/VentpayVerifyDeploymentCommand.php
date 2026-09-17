@@ -217,6 +217,15 @@ final class VentpayVerifyDeploymentCommand extends Command
             }
         }
 
+        if (preg_match('/^[a-z0-9][a-z0-9_-]{0,15}$/', $keyId) !== 1) {
+            // The same rule `ReferenceDigest` enforces, and the same width the
+            // column has. A seventeen-character or uppercase slot name passes
+            // an emptiness-and-length check and then fails every single
+            // `record()` — either on the pattern or on `varchar(16)`.
+            return "The usage reference key id '{$keyId}' is not a label of up to sixteen "
+                .'lowercase characters; every usage report would fail on it.';
+        }
+
         return null;
     }
 
@@ -273,6 +282,15 @@ final class VentpayVerifyDeploymentCommand extends Command
         $database->beginTransaction();
 
         try {
+            // BOUNDED. Lifting FORCE takes an ACCESS EXCLUSIVE lock, held for
+            // the length of the count — and this command's own docblock says to
+            // run it against production before deploying. Without a timeout it
+            // waits for ever behind any open reader, and Postgres queues every
+            // later reader and writer behind it too: `POST /v1/usage` stops
+            // until the lock is granted. Measured. The worst case has to be a
+            // FAILED CHECK, never a stopped endpoint.
+            $database->statement('set local lock_timeout to 2000');
+            $database->statement('set local statement_timeout to 30000');
             $database->statement('alter table usage_reference_digests no force row level security');
 
             /** @var list<object{digest_key_id: string, total: int}> $rows */
@@ -280,7 +298,12 @@ final class VentpayVerifyDeploymentCommand extends Command
                 'select digest_key_id, count(*) as total from usage_reference_digests group by digest_key_id'
             );
         } catch (Throwable $e) {
-            return 'Cannot tell which usage reference keys are still in use: '.$e->getMessage();
+            // The class, not the driver's message: a QueryException carries the
+            // connection name, host, port and database, and this line goes into
+            // a deployment report.
+            return 'Cannot tell which usage reference keys are still in use ('
+                .class_basename($e).'). Run this as the table owner, and not while '
+                .'a long transaction is holding the identity table.';
         } finally {
             // Rolls back the lifted FORCE as well — DDL is transactional here,
             // which is the whole reason this is safe to do from a check.

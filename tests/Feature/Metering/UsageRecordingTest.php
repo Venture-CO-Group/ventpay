@@ -7,14 +7,19 @@ use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Metering\Domain\Contracts\UsageRecords;
+use App\Modules\Metering\Domain\ReferenceDigest;
 use App\Modules\Metering\Domain\UnknownMeter;
 use App\Modules\Metering\Domain\UsageReferenceReused;
+use App\Modules\Metering\Infrastructure\DatabaseUsageRecords;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -487,13 +492,20 @@ it('a RÉGI pod által írt batch-et az ÚJ pod is felismeri', function () {
         ->and(unbilled_quantity())->toBe(100);
 });
 
-it('a digest-MIGRÁCIÓ nem hisz egy SZŰRT nullának', function () {
+it('a digest-MIGRÁCIÓ NEM TULAJDONOSKÉNT hangosan megáll', function () {
     // A `usage_records`-on `force row level security` van, ami a tábla
     // tulajdonosára is áll, a migráció pedig nem köt bérlőt — egy sima
     // `count(*)` tehát NULLÁT mond akármilyen tele táblára, és az őr pont azt
     // az esetet engedné át, amiért létezik. Ezért a számolás idejére a FORCE-t
-    // le kell venni, amit csak a tulajdonos tud; aki nem az, az itt hangosan
-    // megáll, nem pedig kap egy hamis felmentést.
+    // le kell venni, amit csak a tulajdonos tud.
+    //
+    // AMIT EZ MÉR, az a NEM TULAJDONOSI ág: a teszt alapértelmezett kapcsolata
+    // az alkalmazás-szerep, tehát az `alter table` jogosultsági hibán bukik,
+    // és az őr hangos `RuntimeException`-t ad hamis felmentés helyett. A
+    // tulajdonosi ág — ami élesen lefut — itt NINCS megmérve: a dev és a CI
+    // tulajdonosa superuser és BYPASSRLS, tehát nála a számolás a FORCE
+    // levétele nélkül is őszinte, és a mechanizmus no-op. Megmérni egy nem
+    // superuser, de tulajdonos szerep kellene a teszt-adatbázisban.
     report_usage(10, 'egy-sor-eleg');
 
     $migration = require database_path(
@@ -526,16 +538,36 @@ it('a NAGYBETŰS bérlő-azonosító nem ad második identitást', function () {
         ->and(unbilled_quantity())->toBe(100);
 });
 
-it('a keresés WHERE-oszlopai lefedik az egyedi indexet', function () {
+it('a keresés WHERE-oszlopai PONTOSAN az egyedi index oszlopai', function () {
     // SZERKEZETI állítás, mert viselkedésből nem megfogható: amíg a mérő benne
     // van a digest üzenetében, két mérő digestje sosem esik egybe, tehát a
-    // `meter_key` szűrő kivétele semmilyen teszten nem látszik — mérve, a
-    // szűrőt kivéve mind a 152 teszt zöld maradt. Ugyanez a `digest_key_id`-re.
+    // `meter_key` szűrő kivétele semmilyen teszten nem látszik.
     //
-    // A szabály viszont valódi: egy az egyedi indexénél SZŰKEBB keresés más
-    // sorát olvashatja vissza, és a packet pontosan ezen bukott el egyszer már.
-    // Ugyanaz a fajta állítás, mint amit a `UsageSchemaGuaranteesTest` használ
-    // a kényszerekre.
+    // PONTOSAN, nem „lefedi". Ennek a tesztnek az előző alakja azt követelte,
+    // hogy a `digest_key_id` is szerepeljen a WHERE-ben — az viszont NINCS az
+    // egyedi indexben, tehát a keresés szűkebb volt nála, és a teszt a hibát
+    // rögzítette a helyén. A szűkebb keresés két hétköznapi forgatási lépésen
+    // megölte a végpontot; lásd a két alábbi tesztet.
+    //
+    // A várt oszloplista magából az INDEXBŐL jön, nem kézzel írva: ha az index
+    // változik, ez a teszt a változást követeli, nem elfelejti.
+    $indexed = DB::table('pg_index')
+        ->join('pg_class', 'pg_class.oid', '=', 'pg_index.indexrelid')
+        ->where('pg_class.relname', 'usage_reference_digests_one_per_reference')
+        ->value('indkey');
+
+    $columns = DB::table('pg_attribute')
+        ->where('attrelid', DB::raw("'usage_reference_digests'::regclass"))
+        ->whereIn('attnum', array_map(intval(...), explode(' ', (string) $indexed)))
+        ->pluck('attname')
+        ->all();
+
+    // A bérlőt az RLS viszi, és az üzenetben is benne van.
+    $expected = array_values(array_diff($columns, ['tenant_id']));
+
+    sort($expected);
+    expect($expected)->toBe(['meter_key', 'reference_digest']);
+
     $captured = [];
 
     DB::listen(function ($query) use (&$captured): void {
@@ -549,11 +581,95 @@ it('a keresés WHERE-oszlopai lefedik az egyedi indexet', function () {
 
     expect($captured)->not->toBeEmpty('A jelentés nem kérdezte le az identitás-táblát');
 
-    $lookup = $captured[0];
+    $where = substr($captured[0], (int) strpos($captured[0], 'where'));
 
-    // Az egyedi index oszlopai, a bérlőt kivéve — azt az RLS viszi, és az
-    // üzenetben is benne van.
-    foreach (['meter_key', 'reference_digest', 'digest_key_id'] as $column) {
-        expect($lookup)->toContain($column);
+    foreach ($expected as $column) {
+        expect($where)->toContain($column);
     }
+
+    // És SEMMI mást az identitás-táblából. Egy extra predikátum sorokat zár ki,
+    // amiket az index megenged — ez a szűkebb keresés, ami a B15 volt.
+    foreach (['digest_key_id', 'usage_record_id', 'created_at'] as $column) {
+        expect($where)->not->toContain($column);
+    }
+});
+
+it('UGYANAZ a titok két résben nem öli meg a végpontot', function () {
+    // A forgatás első fele: az operátor bemásolja a titkot a következő résbe,
+    // és csak utána állítja át a kulcsazonosítót. Ilyenkor két rés ugyanazt a
+    // digestet adja — mérve a javítás előtt: a többsoros INSERT ÖNMAGÁVAL
+    // ütközött az egyedi indexen, és a hívó azt a hibaüzenetet kapta, hogy a
+    // sor „nincs ott", holott ott volt.
+    config()->set('ventpay.metering.reference_keys', [
+        'v1' => 'ventpay-testing-usage-digest-key-000',
+        'v2' => 'ventpay-testing-usage-digest-key-000',
+    ]);
+
+    $record = report_usage(100, 'batch-1');
+
+    // Egy helyesírás, egy sor — és az AKTUÁLIS kulcs nevén, hogy a
+    // nyugdíjazás-diagnosztika ne jelentsen élő identitást réginek.
+    expect(identity_keys($record->id))->toBe(['v1'])
+        ->and(report_usage(100, 'batch-1')->id)->toBe($record->id);
+});
+
+it('a kulcsRÉS ÁTNEVEZÉSE nem szabadítja fel a batch-et', function () {
+    // A másik hétköznapi lépés: a rés nevet kap (`v1` → `y2026`), a titka
+    // marad. A digest ugyanaz, tehát ugyanaz a jelentés — a résnévre is szűrő
+    // keresés viszont nem találta meg, az írás meg belefutott az indexbe.
+    $before = report_usage(100, 'batch-1');
+
+    config()->set('ventpay.metering.reference_key_id', 'y2026');
+    config()->set('ventpay.metering.reference_keys', ['y2026' => 'ventpay-testing-usage-digest-key-000']);
+
+    expect(report_usage(100, 'batch-1')->id)->toBe($before->id)
+        ->and(DB::table('usage_records')->count())->toBe(1)
+        ->and(unbilled_quantity())->toBe(100);
+});
+
+it('NEM KANONIKUS bérlő-azonosítóval hangosan megáll', function () {
+    // A `ReferenceDigest` azt írja alá, amit kap — ez helyes, egy KAT vektor a
+    // konstrukciót rögzíti, nem a hívó higiéniáját. Tehát a hívónak kell a
+    // kanonikus alakot átadnia, és egy UUID-nak több helyesírása van. Ma a
+    // `bind()` kanonizál; egy jövőbeli implementáció vagy egy teszt-dupla, ami
+    // nem, csendben adna egy batch-nek két identitást. Inkább hangosan.
+    $shouting = new class($this->tenant->id) implements TenantContext
+    {
+        public function __construct(private string $id) {}
+
+        public function has(): bool
+        {
+            return true;
+        }
+
+        public function id(): string
+        {
+            return strtoupper($this->id);
+        }
+
+        public function bind(string $tenantId): void {}
+
+        public function forget(): void {}
+
+        public function runFor(string $tenantId, Closure $callback): mixed
+        {
+            return $callback();
+        }
+    };
+
+    $records = new DatabaseUsageRecords(
+        app(DatabaseManager::class),
+        $shouting,
+        app(AuditLog::class),
+        app(CurrentActor::class),
+        app(ReferenceDigest::class),
+    );
+
+    expect(fn () => $records->record(
+        subscriptionId: $this->subscriptionId,
+        meterKey: 'api_calls',
+        quantity: 10,
+        occurredAt: Carbon::now(),
+        reference: 'nem-kanonikus',
+    ))->toThrow(RuntimeException::class, 'canonical lowercase form');
 });

@@ -107,7 +107,13 @@ return new class extends Migration
         // not an identity, and one that can be deleted frees the batch.
         TenantPolicy::apply('usage_reference_digests', ['select', 'insert']);
 
-        // The reference can move only in the redacting direction.
+        // Only the MESSAGE moves. With the digest columns gone from this table
+        // the clause list is the one `..._100300` already installed, and the
+        // behaviour is identical; what changes is that the exception now names
+        // redaction among the three things that may move, which is what an
+        // operator reads when it fires. Left explicit rather than implied,
+        // because a reader comparing the two files should not have to diff
+        // them to find out whether anything else changed.
         DB::statement(
             "create or replace function ventpay_usage_is_append_only() returns trigger as $$
              begin
@@ -161,13 +167,50 @@ return new class extends Migration
         );
     }
 
+    /**
+     * The `down()` is DESTRUCTIVE in a way the `up()` cannot undo, so it
+     * refuses the same case for the same reason.
+     *
+     * Rolling back drops every identity row and puts the uniqueness back on the
+     * redactable plaintext — which is precisely the double-billing state this
+     * migration exists to leave. And there is no way forward afterwards: the
+     * `up()` refuses a non-empty `usage_records`, and the digests it would need
+     * have just been deleted. An operator who ran `migrate:rollback` to undo a
+     * bad deploy would find both directions closed. Measured.
+     *
+     * Empty, it is an ordinary reversal and `migrate:refresh` stays green.
+     */
     public function down(): void
     {
+        // The table may not be there at all — a rollback over a migration whose
+        // `up()` refused, or a database that never got this far. Nothing to
+        // protect then, and a guard that crashes on the empty case would make
+        // `migrate:refresh` impossible.
+        /** @var object{total: int}|null $identities */
+        $identities = Schema::hasTable('usage_reference_digests')
+            ? DB::selectOne('select count(*) as total from usage_reference_digests')
+            : null;
+
+        if ($identities !== null && (int) $identities->total > 0) {
+            throw new RuntimeException(
+                'usage_reference_digests holds '.$identities->total.' identities, and rolling back '
+                .'would delete them and hand uniqueness back to the redactable reference — the '
+                .'double-billing state this migration removed. There is no way forward from there '
+                .'either, because up() refuses a non-empty usage_records. Decide deliberately, and '
+                .'empty the table by hand if that is really the decision.'
+            );
+        }
+
         DB::statement('revoke update (billed_on_document_id, voided_at, void_reason) on usage_records from '.$this->role());
         DB::statement('grant update on usage_records to '.$this->role());
 
         Schema::dropIfExists('usage_reference_digests');
 
+        // `if exists` first: a rollback may be undoing an `up()` that refused
+        // partway, and then the constraint was never dropped. A `down()` that
+        // only works after a complete `up()` is a `down()` nobody can use in
+        // the situation they actually reach for it.
+        DB::statement('alter table usage_records drop constraint if exists usage_records_one_per_reference');
         DB::statement(
             'alter table usage_records add constraint usage_records_one_per_reference
              unique (tenant_id, meter_key, reference)'
@@ -219,9 +262,10 @@ return new class extends Migration
             throw new RuntimeException(
                 'usage_records already holds '.$count->total.' rows, and their reference digests '
                 .'cannot be computed by a migration: the digest is keyed, and the key is not the '
-                ."migration's to know. Re-digest them with the application's own key first "
-                .'(a one-off command that reads each reference and writes its digest and key id), '
-                .'then run this migration.'
+                ."migration's to know. Every row needs an identity written with the "
+                .'application\'s own key — reading each reference, computing its digest and '
+                .'inserting it into usage_reference_digests — before this migration can run. '
+                .'No such command exists yet; writing it is part of the work of having data here.'
             );
         }
     }

@@ -175,3 +175,36 @@ it('megszólal, ha egy identitás olyan kulcson áll, ami már nincs konfigurál
         $owner->table('tenants')->where('id', (string) $tenant)->delete();
     }
 });
+
+it('megszólal, ha a kulcsazonosító nem CÍMKE', function () {
+    // Egy tizenhét karakteres vagy nagybetűs résnév átmegy az ürességen és a
+    // hosszon, aztán MINDEN `record()`-ot elbuktat — a mintán vagy a
+    // `varchar(16)`-on. Az ellenőrzés ugyanazt a szabályt mondja, amit a
+    // `ReferenceDigest` kikényszerít.
+    config()->set('ventpay.metering.reference_key_id', 'ez-egy-tul-hosszu-kulcsazonosito');
+    config()->set('ventpay.metering.reference_keys', [
+        'ez-egy-tul-hosszu-kulcsazonosito' => 'ventpay-testing-usage-digest-key-000',
+    ]);
+
+    $this->artisan('ventpay:verify-deployment')
+        ->expectsOutputToContain('not a label')
+        ->assertFailed();
+});
+
+it('a parancs után is ÁLL a FORCE mindkét fogyasztási táblán', function () {
+    // Az árva-kulcs ellenőrzés levesz egy ACCESS EXCLUSIVE-ot és leveszi a
+    // FORCE-t, majd VISSZAGÖRGETI. Ha véletlenül commitolna, egy telepítés
+    // előtti ELLENŐRZŐ parancs mellékhatásaként kapcsolná ki tartósan a
+    // bérlő-izolációt az identitás-táblán — nem superuser tulajdonos mellett
+    // élesben is. Mérve: a `rollBack()`-et `commit()`-ra cserélve semmi nem
+    // szólt.
+    $force = fn (string $table): bool => (bool) DB::connection('pgsql_owner')
+        ->scalar('select relforcerowsecurity from pg_class where relname = ?', [$table]);
+
+    expect($force('usage_reference_digests'))->toBeTrue();
+
+    $this->artisan('ventpay:verify-deployment')->assertSuccessful();
+
+    expect($force('usage_reference_digests'))->toBeTrue()
+        ->and($force('usage_records'))->toBeTrue();
+});
