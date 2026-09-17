@@ -413,3 +413,69 @@ it('a KÉSVE érkezett CSÚCS nem lesz a következő hónap csúcsa', function (
 
     expect($alarm['quantity'])->toBe(200);
 });
+
+it('a CSENDES hónapban is szól a késő csúcs miatt, és csak EGYSZER', function () {
+    // A riadó korábban a bizonylat kiállításában ült, tehát pont ott hallgatott,
+    // ahol kellett volna: egy mért termék csendes hónapja a „nincs mit
+    // számlázni" ágon megy, bizonylat nem készül, és a lezárt periódusra érkező
+    // leolvasás számlázatlanul, visszavonatlanul ÉS bejelentés nélkül maradt.
+    //
+    // A másik irányban meg túlszólt: a sor sosem lesz kiszámlázott, tehát
+    // minden jövőbeli futás újra jelentette. Egy riadó, ami havonta ismétli
+    // ugyanazt, néhány hónap múlva nem riadó.
+    $usage = app(UsageRecords::class);
+    $usage->defineMeter('tarhely', unit: 'GB', aggregation: 'max');
+
+    $plan = $this->catalogue->createPlan('ventstudio', 'storage2', 'Storage');
+    $version = $this->catalogue->draftVersion($plan->id);
+    $this->catalogue->addPrice(
+        $version->id,
+        $this->huf,
+        'month',
+        PricingModel::Metered,
+        definition: PriceDefinition::metered(Money::of(1, $this->huf), 'tarhely'),
+    );
+    $this->catalogue->publish($version->id);
+
+    $subscription = $this->subscriptions->create(
+        customerId: $this->customer,
+        planVersionId: $version->id,
+        currency: 'HUF',
+    );
+
+    $this->subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    $usage->record(
+        subscriptionId: $subscription->id,
+        meterKey: 'tarhely',
+        quantity: 120,
+        occurredAt: Carbon::parse('2026-05-10T12:00:00+02:00'),
+        reference: 'majus',
+    );
+
+    Carbon::setTestNow(Carbon::parse('2026-06-04T12:00:00+02:00'));
+    app(BillingRun::class)->execute(Carbon::now());
+
+    // A valódi májusi csúcs késve érkezik, és júniusban NINCS saját fogyasztás.
+    $usage->record(
+        subscriptionId: $subscription->id,
+        meterKey: 'tarhely',
+        quantity: 200,
+        occurredAt: Carbon::parse('2026-05-20T12:00:00+02:00'),
+        reference: 'majus-keson',
+    );
+
+    Carbon::setTestNow(Carbon::parse('2026-07-04T12:00:00+02:00'));
+    app(BillingRun::class)->execute(Carbon::now());
+
+    // Csendes hónap — bizonylat nélkül is szól.
+    expect(DB::table('outbox_events')->where('name', 'usage.late_for_closed_period')->count())->toBe(1);
+
+    // És a további futásokon már nem ismétli.
+    Carbon::setTestNow(Carbon::parse('2026-08-04T12:00:00+02:00'));
+    app(BillingRun::class)->execute(Carbon::now());
+    Carbon::setTestNow(Carbon::parse('2026-09-04T12:00:00+02:00'));
+    app(BillingRun::class)->execute(Carbon::now());
+
+    expect(DB::table('outbox_events')->where('name', 'usage.late_for_closed_period')->count())->toBe(1);
+});

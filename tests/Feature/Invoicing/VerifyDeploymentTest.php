@@ -20,6 +20,7 @@ beforeEach(function () {
     // és ebbe a kimenő webhookok aláíró titka is beletartozik. Egy „rendben
     // lévő" telepítéshez ez hozzátartozik, tehát a teszt is adja meg.
     config()->set('ventpay.webhooks.signing_secret', 'ventpay-test-platform-signing-secret-0001');
+    config()->set('ventpay.metering.reference_secret', 'ventpay-testing-usage-digest-key-000');
 });
 
 it('rendben lévő adatbázison sikerrel zár', function () {

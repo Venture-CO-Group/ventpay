@@ -242,6 +242,19 @@ return [
         ],
     ],
 
+    'metering' => [
+        /*
+         * What makes a usage reference identifiable without keeping it.
+         *
+         * The reference is both an idempotency key and a third party's string.
+         * The digest carries the first so the second can be redacted — and it
+         * is KEYED, because a bare hash of a batch name like an address is
+         * reversible by anybody with a word list, which would leave behind the
+         * very identifier the redaction removed.
+         */
+        'reference_secret' => env('VENTPAY_USAGE_REFERENCE_SECRET', ''),
+    ],
+
     'invoicing' => [
         'driver' => env('INVOICING_DRIVER') ?: 'null',
 

@@ -88,9 +88,12 @@ function report_usage(int $quantity, string $reference, ?string $meter = null, ?
  * Enélkül a következő tesztfájl a saját bérlőjének beszúrásán hasal el, és a
  * hiba oda mutat, ahol semmi baj nincs.
  */
-function refuses_at_the_database(callable $write): void
+function refuses_at_the_database(callable $write, string $because): void
 {
-    expect(fn () => DB::transaction($write))->toThrow(QueryException::class);
+    // A kivétel ÜZENETE is számít: négy különböző garanciát őrzünk ugyanezzel a
+    // segéddel, és bármelyik zöld maradna, ha a bukás egészen máshonnan jönne —
+    // mondjuk egy idegen kulcs sértéséből.
+    expect(fn () => DB::transaction($write))->toThrow(QueryException::class, $because);
 }
 
 it('a mérő definiálása IDEMPOTENS', function () {
@@ -195,8 +198,18 @@ it('a jelentés BIZONYÍTÉK: a tényeit nem lehet átírni', function () {
 
     // Csak a számlázási hivatkozás mozdulhat; minden más az adatbázis szerint
     // sem.
-    refuses_at_the_database(fn () => DB::table('usage_records')->where('id', $record->id)->update(['quantity' => 99]));
-    refuses_at_the_database(fn () => DB::table('usage_records')->where('id', $record->id)->delete());
+    // A JOGOSULTSÁG utasítja el, nem a trigger: az alkalmazás-szerep csak
+    // három oszlopra kapott UPDATE-et, tehát a mennyiség átírása már azelőtt
+    // elbukik, hogy a trigger szóhoz jutna. Ez erősebb, mint a korábbi alak.
+    refuses_at_the_database(
+        fn () => DB::table('usage_records')->where('id', $record->id)->update(['quantity' => 99]),
+        'permission denied',
+    );
+
+    refuses_at_the_database(
+        fn () => DB::table('usage_records')->where('id', $record->id)->delete(),
+        'permission denied',
+    );
 });
 
 it('MÁSIK bérlő jelentése nem látszik', function () {
@@ -276,8 +289,11 @@ it('a VISSZAVONT jelentés nem jön vissza', function () {
     $record = report_usage(10, 'valami');
     $this->usage->void($record->id, 'téves');
 
-    refuses_at_the_database(fn () => DB::table('usage_records')->where('id', $record->id)
-        ->update(['voided_at' => null, 'void_reason' => null]));
+    refuses_at_the_database(
+        fn () => DB::table('usage_records')->where('id', $record->id)
+            ->update(['voided_at' => null, 'void_reason' => null]),
+        'does not come back',
+    );
 });
 
 it('a MÁSKÉNT definiált mérő nem nyelődik el csendben', function () {
@@ -339,5 +355,8 @@ it('a futás KÖZBEN visszavont sor HANGOSAN bukik, nem csendben duplázódik', 
 
     $this->usage->void($record->id, 'a jelentő visszavonta');
 
-    refuses_at_the_database(fn () => $this->usage->markBilled([$record->id], $documentId));
+    refuses_at_the_database(
+        fn () => $this->usage->markBilled([$record->id], $documentId),
+        'does not come back',
+    );
 });

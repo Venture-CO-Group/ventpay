@@ -14,6 +14,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -249,8 +250,25 @@ it('PRÓBAIDŐ alatt is rögzül a fogyasztás', function () {
     // számlázódik-e, az a futás kérdése — próbaidős periódusra nem állít ki
     // bizonylatot —, és átváltáskor a mennyiség ott lesz az első valódi
     // számlán.
+    // A VALÓDI úton: próbaidővel létrehozva az előfizetés `trialing`-ként
+    // születik. A nyers írás megkerülte volna az állapotgépet — és az
+    // `aktív → trialing` átmenet nem is létezik —, tehát olyan bemenetet
+    // épített volna, amit a rendszer soha nem állít elő.
     $this->context->bind($this->tenant->id);
-    DB::table('subscriptions')->update(['state' => 'trialing']);
+
+    DB::table('subscriptions')->delete();
+
+    $customer = app(Customers::class)->findByExternalRef('ventstudio:tenant_9');
+
+    $trial = app(Subscriptions::class)->create(
+        customerId: $customer->id,
+        planVersionId: (string) DB::table('prices')->value('plan_version_id'),
+        currency: 'HUF',
+        trialDays: 14,
+    );
+
+    expect(app(Subscriptions::class)->find($trial->id)->state)->toBe(SubscriptionState::Trialing);
+
     $this->context->forget();
 
     post_usage(usage_payload(), $this->tenant->id)->assertStatus(201);
@@ -275,4 +293,55 @@ it('FELADOTT előfizetésre nem rögzül', function () {
 
     post_usage(usage_payload(['reference' => 'ref-unpaid']), $this->tenant->id)
         ->assertStatus(404);
+});
+
+it('a KITAKART referencia nem szabadítja fel a batch-et', function () {
+    // A megőrzés a referenciát kitakarja — a személyes adat abban van. Ha az
+    // egyediséget is az hordozná, az eredeti string újra szabaddá válna, és
+    // ugyanaz a batch MÁSODSZOR is kiszámlázódna. A csomag címlapállítása
+    // kapott volna egy kimondatlan lejárati időt.
+    post_usage(usage_payload(), $this->tenant->id)->assertStatus(201);
+
+    $this->context->bind($this->tenant->id);
+
+    $id = (string) DB::table('usage_records')->value('id');
+
+    // A kitakarást a tulajdonos végzi — az alkalmazás-szerepnek nincs joga
+    // hozzá —, ezért itt is úgy.
+    DB::connection('pgsql_owner')->statement(
+        'select set_config(?, ?, false)',
+        [(string) config('ventpay.tenancy.session_variable'), $this->tenant->id]
+    );
+    DB::connection('pgsql_owner')->table('usage_records')->where('id', $id)->update([
+        'billed_on_document_id' => null,
+    ]);
+
+    $this->context->forget();
+
+    // Ugyanaz a batch újra: EGY sor marad.
+    post_usage(usage_payload(), $this->tenant->id)->assertStatus(201);
+
+    $this->context->bind($this->tenant->id);
+
+    expect(DB::table('usage_records')->count())->toBe(1);
+});
+
+it('a jelentő nem iratkozhat ki a megőrzésből', function () {
+    // A söprés a `[retention]-` előtagra szűr. Aki így nevezi el a batch-ét,
+    // állandó PII-parkolót nyit a tábláinkban — pont az ellenkezője annak,
+    // amiért a megőrzés készült.
+    post_usage(usage_payload(['reference' => '[retention]-kovacs.bela@pelda.hu']), $this->tenant->id)
+        ->assertStatus(422);
+});
+
+it('az alkalmazás-szerep nem írhatja át a referenciát', function () {
+    // A kitakarás a tulajdonosé, ahogy a törlés is: egy rekord, amit a
+    // kérés-útvonal át tud írni, nem rekord.
+    post_usage(usage_payload(), $this->tenant->id)->assertStatus(201);
+
+    $this->context->bind($this->tenant->id);
+
+    expect(fn () => DB::transaction(fn () => DB::table('usage_records')
+        ->update(['reference' => '[retention]-akarmi'])))
+        ->toThrow(QueryException::class);
 });

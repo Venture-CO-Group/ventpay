@@ -246,6 +246,41 @@ próbaidős előfizetés MOST MÁR rögzíthet fogyasztást — eddig minden jel
 saját docblockja szerint IDEIGLENES választ használtunk pénzt rögzítő végpont
 irányítására. Saját predikátumot kapott.
 
+### A harmadik kör — a mentőöv maga lyukas volt
+
+Két blokkoló, és **mindkettő abban a kódban, amit az előző kör JAVÍTÁSÁRA
+írtam.** Ez a kör legfontosabb tanulsága.
+
+- **A kitakarás felszabadította a referenciát.** Az egyediséget maga a
+  `reference` hordozta; amikor a megőrzés kitakarta, az eredeti string újra
+  szabaddá vált, és **ugyanaz a batch másodszor is kiszámlázódott** — mérve. A
+  packet címlapállítása („ugyanaz a batch egyszer kerül pénzbe"), amire saját
+  teszt is van, kapott egy kimondatlan lejárati időt. És nem kellett hozzá 400
+  nap: az alkalmazás-szerepnek táblaszintű UPDATE joga volt, tehát AZONNAL ki
+  tudott takarni — visszakapva azt az írást, amitől a prune saját fejléce
+  szerint szándékosan megfosztottuk. Most egy KULCSOLT digest hordozza az
+  identitást (a nyers hash visszafejthető lenne egy szólistából, tehát pont azt
+  az azonosítót hagyná ott, amit a kitakarás eltávolít), a referencia írása
+  pedig oszlopszintű joggal elvéve
+- **A késő mérőóra-riadó pont a csendes hónapban hallgatott.** A
+  `raiseDocument()`-ben ült, tehát csak akkor szólalt meg, ha bizonylat is
+  készült — miközben a mért terméknél a csendes hónap nem kivétel, épp ezért
+  írtam meg a „nincs mit számlázni" ágat. A másik irányban meg túlszólt: a sor
+  sosem lesz kiszámlázott, tehát MINDEN jövőbeli futás újra jelentette. Egy
+  riadó, ami havonta ismétli ugyanazt, néhány hónap múlva nem riadó
+
+**És a séma-állítás, amit az előző körben írtam, a CÍMKÉT őrizte, nem a
+jelentést.** Az idegen kulcsot `check (true)`-ra cserélve, a plafont
+tízezerszeresére emelve, a padlót ellazítva — mind a három átment, mert a teszt
+a `conname`-et nézte. Egy „gyorsan emeljük meg a plafont" változtatás pontosan
+ilyen alakú. Most a `pg_get_constraintdef()` definícióját állítja.
+
+Két további rés ugyanebből a körből: a jelentő `[retention]-` előtaggal
+**kiiratkozhatott a megőrzésből** — állandó PII-parkoló a tábláinkban, pont az
+ellenkezője annak, amiért készült —, és a próbaidős tesztem nyers írással
+állította az állapotot, megkerülve az állapotgépet, olyan bemenetet építve
+(`aktív → trialing`), amit a rendszer soha nem állít elő.
+
 ### Amit ez a packet NEM csinál
 
 - **nem definiál mérőt a katalógusból.** Egy ár a KULCSRA hivatkozik; a mérő

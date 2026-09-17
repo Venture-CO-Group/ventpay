@@ -239,6 +239,10 @@ it('a KISZÁMLÁZOTT fogyasztás REFERENCIÁJÁT üríti, a sort meghagyja', fun
             'occurred_at' => $old,
             'recorded_at' => $old,
             'reference' => $row['ref'],
+            // Az egyediséget a digest hordozza, nem a kitakarható referencia —
+            // különben a kitakarás felszabadítaná a batch-et, és ugyanaz a
+            // fogyasztás másodszor is kiszámlázódna.
+            'reference_digest' => hash('sha256', $row['ref']),
             'billed_on_document_id' => $row['billed'] ? $documentId : null,
             'voided_at' => $row['voided'] ? $old : null,
             'void_reason' => $row['voided'] ? 'téves' : null,

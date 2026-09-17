@@ -53,6 +53,11 @@ final class VentpayVerifyDeploymentCommand extends Command
             fn (): ?string => $this->webhookSecretIsUsable(),
         );
 
+        $failed += $this->check(
+            'the usage reference secret is set and long enough',
+            fn (): ?string => $this->usageSecretIsUsable(),
+        );
+
         if ($failed > 0) {
             $this->error("{$failed} check(s) failed. Deploying now would stop partway.");
 
@@ -172,6 +177,26 @@ final class VentpayVerifyDeploymentCommand extends Command
         if (strlen($secret) < 32) {
             return 'VENTPAY_WEBHOOK_SIGNING_SECRET is shorter than 32 characters; '
                 .'every endpoint key derived from it would be guessable offline.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Without it every usage report raises, which is loud and correct — and a
+     * fresh deployment's default state, which is what this command is for.
+     */
+    private function usageSecretIsUsable(): ?string
+    {
+        $secret = (string) Config::get('ventpay.metering.reference_secret');
+
+        if ($secret === '') {
+            return 'VENTPAY_USAGE_REFERENCE_SECRET is empty; no usage can be recorded.';
+        }
+
+        if (strlen($secret) < 32) {
+            return 'VENTPAY_USAGE_REFERENCE_SECRET is shorter than 32 characters; '
+                .'the digests it makes would be guessable from a word list.';
         }
 
         return null;

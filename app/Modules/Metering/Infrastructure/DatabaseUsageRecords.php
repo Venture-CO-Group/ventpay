@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Metering\Infrastructure;
 
 use App\Modules\Metering\Domain\Contracts\UsageRecords;
+use App\Modules\Metering\Domain\ReferenceDigest;
 use App\Modules\Metering\Domain\UnknownMeter;
 use App\Modules\Metering\Domain\UsageRecord;
 use App\Modules\Metering\Domain\UsageReferenceReused;
@@ -41,11 +42,17 @@ final readonly class DatabaseUsageRecords implements UsageRecords
      */
     private const MAX_QUANTITY = 1_000_000_000_000;
 
+    /**
+     * What a redacted reference begins with. A reporter may not send it.
+     */
+    public const REDACTED_PREFIX = '[retention]';
+
     public function __construct(
         private DatabaseManager $database,
         private TenantContext $tenants,
         private AuditLog $audit,
         private CurrentActor $actors,
+        private ReferenceDigest $digests,
     ) {}
 
     public function defineMeter(string $key, string $unit, string $aggregation = 'sum'): void
@@ -136,7 +143,19 @@ final readonly class DatabaseUsageRecords implements UsageRecords
             throw new UnknownMeter($meterKey);
         }
 
-        $existing = $this->records()->where('meter_key', $meterKey)->where('reference', $reference)->first();
+        if (str_starts_with($reference, self::REDACTED_PREFIX)) {
+            // A reporter naming its batch `[retention]-…` would opt itself out
+            // of the redaction sweep, which selects on exactly that prefix —
+            // and so keep somebody's string in our tables for ever. Refused
+            // where the name is chosen, not where the sweep runs.
+            throw new InvalidArgumentException(
+                'A usage reference may not begin with '.self::REDACTED_PREFIX.'.'
+            );
+        }
+
+        $digest = $this->digests->of($meterKey, $reference);
+
+        $existing = $this->records()->where('reference_digest', $digest)->first();
 
         if ($existing !== null) {
             return $this->sameReportOrRefuse($existing, $subscriptionId, $quantity, $reference);
@@ -159,11 +178,14 @@ final readonly class DatabaseUsageRecords implements UsageRecords
                 'occurred_at' => $occurredAt,
                 'recorded_at' => $now,
                 'reference' => $reference,
+                // The identity, which never changes — so the plaintext above
+                // can be redacted without freeing the batch to be billed again.
+                'reference_digest' => $digest,
             ]));
         } catch (UniqueConstraintViolationException) {
             // Two reports of the same batch at once. The index decided; this
             // one reads back what the winner wrote rather than billing twice.
-            $winner = $this->records()->where('meter_key', $meterKey)->where('reference', $reference)->first();
+            $winner = $this->records()->where('reference_digest', $digest)->first();
 
             if ($winner === null) {
                 // The reference itself is NOT in the message. It is a name the
@@ -220,7 +242,7 @@ final readonly class DatabaseUsageRecords implements UsageRecords
                 // month's peak — a high-water mark this month never had, on a
                 // fiscal document. Measured: 120, then a late 200, then 50
                 // billed 320 where the right answer was 250. It stays
-                // unbilled, and `lateForClosedPeriod()` is what says so.
+                // unbilled, and `lateGaugeReadingsFor()` is what says so.
                 continue;
             }
 
@@ -255,7 +277,7 @@ final readonly class DatabaseUsageRecords implements UsageRecords
         return $totals;
     }
 
-    public function lateForClosedPeriod(string $subscriptionId, Carbon $windowStart): array
+    public function lateGaugeReadingsFor(string $subscriptionId, Carbon $windowStart): array
     {
         $additive = $this->meters()->where('aggregation', 'sum')->pluck('key')->all();
 

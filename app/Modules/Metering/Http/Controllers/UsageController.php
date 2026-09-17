@@ -50,7 +50,13 @@ final class UsageController extends Controller
             // an outage belongs to the moment it describes, and the two are
             // separate columns for exactly that reason.
             'occurred_at' => ['required', 'date'],
-            'reference' => ['required', 'string', 'max:190'],
+            // The reserved prefix is what the retention sweep selects on: a
+            // reporter naming its batch that way would opt itself out of
+            // redaction and keep somebody's string in our tables for ever.
+            // Refused in the validator so the caller gets a field error rather
+            // than a generic bad request; the domain refuses it too, for
+            // anything arriving another way.
+            'reference' => ['required', 'string', 'max:190', 'not_regex:/^\[retention\]/'],
             // Optional while the customer has exactly one billable
             // subscription, required the moment they have two — see below.
             'subscription_id' => ['sometimes', 'uuid'],

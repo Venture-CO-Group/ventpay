@@ -323,6 +323,13 @@ final class DatabaseBillingRun implements BillingRun
                 return false;
             }
 
+            // Every path, not only the one that raises a document. In
+            // raiseDocument it was silent exactly where it matters: a metered
+            // product's quiet month takes the "no usage to bill" branch, no
+            // document is raised, and a late gauge reading for the closed
+            // period sat there unbilled, unvoided and unannounced.
+            $this->announceLateGaugeReadings($subscription, $closing);
+
             if ($this->nothingMeteredToBill($subscription, $closing)) {
                 // A metered subscription that used nothing. There is no
                 // document to raise — a zero line is refused by the schema and
@@ -589,20 +596,6 @@ final class DatabaseBillingRun implements BillingRun
         // unbilled, and the next run would charge for it a second time.
         $this->usage->markBilled($this->billedUsageIdsOf($lines), $id);
 
-        // Gauge readings for a period that is already invoiced. Not billed —
-        // a May peak on a June document would say something false about June —
-        // and not discarded either: somebody has to decide whether the earlier
-        // document needs a credit note, and nothing else would tell them.
-        foreach ($this->usage->lateForClosedPeriod($subscription->id, $closing->start) as $late) {
-            $this->outbox->record(new OutboxEvent('usage.late_for_closed_period', [
-                'subscription_id' => $subscription->id,
-                'usage_record_id' => $late->id,
-                'meter_key' => $late->meterKey,
-                'quantity' => $late->quantity,
-                'occurred_at' => $late->occurredAt->toIso8601String(),
-            ]));
-        }
-
         // Every domain write goes into the audit (venture-platform rules).
         // A billing document coming into existence is the most domain-ish
         // write in this packet, and `billing_run_items` is an operational log
@@ -652,6 +645,35 @@ final class DatabaseBillingRun implements BillingRun
         }
 
         return array_values(array_unique($ids));
+    }
+
+    /**
+     * Gauge readings that belong to a period already invoiced.
+     *
+     * Not billed — a May peak on a June document would say something false
+     * about June — and not discarded: somebody has to decide whether the
+     * earlier document needs a credit note.
+     *
+     * ONCE per reading. The row is never marked billed and nothing else
+     * settles it, so `lateGaugeReadingsFor()` returns it on every future run —
+     * an alarm that repeats monthly for ever stops being an alarm after the
+     * second month. `recordOnce` keyed on the record is what makes it one
+     * message about one fact.
+     */
+    private function announceLateGaugeReadings(SubscriptionRef $subscription, Period $closing): void
+    {
+        foreach ($this->usage->lateGaugeReadingsFor($subscription->id, $closing->start) as $late) {
+            $this->outbox->recordOnce(
+                new OutboxEvent('usage.late_for_closed_period', [
+                    'subscription_id' => $subscription->id,
+                    'usage_record_id' => $late->id,
+                    'meter_key' => $late->meterKey,
+                    'quantity' => $late->quantity,
+                    'occurred_at' => $late->occurredAt->toIso8601String(),
+                ]),
+                dedupeKey: 'usage-late:'.$late->id,
+            );
+        }
     }
 
     /**
@@ -754,6 +776,12 @@ final class DatabaseBillingRun implements BillingRun
     /**
      * The period's lines: the recurring fee, then what the changes in it did
      * to that fee.
+     *
+     * PURE READ, and it has to stay one: `nothingMeteredToBill()` calls this
+     * as well, so a period with nothing to bill builds its lines twice. Today
+     * every path underneath only reads. The day a discount arrives with a
+     * redemption counter, or an exchange rate is pinned while building a line,
+     * that side effect happens twice — and the second time is invisible.
      *
      * The recurring line is priced at the plan the period *started* on, and
      * the proration lines adjust it — the model M1.3 pinned in a test, because

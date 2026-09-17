@@ -59,7 +59,7 @@ interface UsageRecords
      *
      * So a non-additive meter is bound at BOTH ends: only readings inside the
      * window count. A late one stays unbilled and is reported by
-     * `lateForClosedPeriod()`, because the period it belongs to has been
+     * `lateGaugeReadingsFor()`, because the period it belongs to has been
      * invoiced and a fiscal document is corrected with a credit note, never by
      * moving the charge to a month it did not happen in.
      *
@@ -77,7 +77,7 @@ interface UsageRecords
      *
      * @return list<UsageRecord>
      */
-    public function lateForClosedPeriod(string $subscriptionId, Carbon $windowStart): array;
+    public function lateGaugeReadingsFor(string $subscriptionId, Carbon $windowStart): array;
 
     /**
      * Mark exactly these records as billed by this document.
