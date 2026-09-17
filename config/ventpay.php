@@ -28,6 +28,8 @@ return [
         // one is missing, because a table outside this list has no policy.
         'scoped_tables' => [
             'workspace_members',
+            'meters',
+            'usage_records',
             'webhook_endpoints',
             'webhook_deliveries',
             'service_clients',

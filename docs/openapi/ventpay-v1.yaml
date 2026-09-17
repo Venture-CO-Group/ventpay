@@ -433,6 +433,93 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
 
+  /usage:
+    post:
+      summary: Fogyasztás jelentése
+      description: >
+        A spec 3.4 szerint a fogyasztó app NÉGY dolgot lát, és ez az egyik.
+
+
+        **Két kulcs, két réteg.** Az `Idempotency-Key` a platformé: ugyanaz a
+        KÉRÉS ugyanazt a választ kapja. A `reference` a jelentőé: ugyanaz a
+        BATCH egyszer kerül pénzbe, akárhány kérésből is. A hívó tehát nyugodtan
+        generálhat minden kísérlethez új fejlécet.
+
+
+        **Az `occurred_at` az, amikor TÖRTÉNT**, nem amikor elküldted. Egy
+        kiesés után beérkező batch ahhoz a pillanathoz tartozik, amit leír —
+        és ha az az időszak már ki van számlázva, a mennyiség nem vész el: a
+        KÖVETKEZŐ számlára kerül. Egy bizonylat fiskális rekord, visszamenőleg
+        nem írjuk át.
+
+
+        **Ismeretlen mérőre 422.** Elfogadva a sor örökre a táblában ülne és
+        soha nem érne számlára — nincs ár, ami arra a kulcsra hivatkozna —, a
+        jelentő pedig azt hinné, hogy számlázzuk.
+      operationId: recordUsage
+      security:
+        - serviceToken: [usage.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customer_ref, meter, quantity, occurred_at, reference]
+              properties:
+                customer_ref: { type: string, maxLength: 255 }
+                meter: { type: string, maxLength: 64 }
+                quantity:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  description: >
+                    EGÉSZ. Egy fogyasztási mennyiség megtörtént dolgokat számol;
+                    a tört érték mérés lenne, és lebegőpontos számot tenne a
+                    pénz mellé.
+                occurred_at: { type: string, format: date-time }
+                reference:
+                  type: string
+                  maxLength: 190
+                  description: A jelentő saját neve erre a batch-re. Mérőnként EGYEDI.
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [usage_id, meter, quantity, billed]
+                properties:
+                  usage_id: { type: string, format: uuid }
+                  meter: { type: string }
+                  quantity: { type: integer, format: int64 }
+                  billed:
+                    type: boolean
+                    description: Elérte-e már számlát. A „rögzítve" és a „kiszámlázva" nem ugyanaz.
+        '404':
+          description: >
+            Nincs ilyen vevő (`customer-not-found`), vagy nincs előfizetése,
+            amire a fogyasztás árazható (`no-subscription`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: A referenciát már használták MÁS előfizetésre vagy MÁS mennyiségre (`usage-reference-reused`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Nincs ilyen mérő (`unknown-meter`), vagy a kérés alakja hibás.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
   /catalog/plans:
     get:
       summary: Csomagok listája

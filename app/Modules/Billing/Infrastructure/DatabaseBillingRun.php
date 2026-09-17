@@ -9,6 +9,8 @@ use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Documents\LineKind;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\PriceRef;
+use App\Modules\Metering\Domain\Contracts\UsageRecords;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -67,6 +69,7 @@ final class DatabaseBillingRun implements BillingRun
         private readonly Tenants $tenantDirectory,
         private readonly AuditLog $audit,
         private readonly CurrentActor $actors,
+        private readonly UsageRecords $usage,
     ) {}
 
     public function execute(Carbon $scheduledFor): int
@@ -541,6 +544,12 @@ final class DatabaseBillingRun implements BillingRun
             ]);
         }
 
+        // What this document billed is now billed. Marked AFTER the document
+        // exists and by its id, so a run that fell over between the two leaves
+        // the usage unbilled — billed twice is money taken twice, unbilled is
+        // money taken next period.
+        $this->usage->markBilled($subscription->id, $this->meteredKeysOf($lines), $id);
+
         // Every domain write goes into the audit (venture-platform rules).
         // A billing document coming into existence is the most domain-ish
         // write in this packet, and `billing_run_items` is an operational log
@@ -572,6 +581,69 @@ final class DatabaseBillingRun implements BillingRun
     }
 
     /**
+     * The meter keys this document's usage lines came from.
+     *
+     * @param  list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, meter_key?: string}>  $lines
+     * @return list<string>
+     */
+    private function meteredKeysOf(array $lines): array
+    {
+        return array_values(array_unique(array_filter(array_map(
+            fn (array $line): ?string => $line['kind'] === LineKind::Usage ? ($line['meter_key'] ?? null) : null,
+            $lines,
+        ))));
+    }
+
+    /**
+     * The measured lines for a metered price.
+     *
+     * No usage, no line. A zero-quantity line would be refused by the schema
+     * and would say something false anyway: the customer used nothing, which
+     * is not the same as having been charged nothing for something.
+     *
+     * What is billed is what is UNBILLED, not what falls in a date range. A
+     * report can arrive after its own period was invoiced — the reporter had
+     * an outage, the batch was late — and a range query would bill it twice or
+     * never depending on which end somebody wrote.
+     *
+     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, meter_key?: string}>
+     */
+    private function usageLines(SubscriptionRef $subscription, PriceRef $price, Period $closing): array
+    {
+        $meterKey = $price->definition->meterKey;
+
+        if ($meterKey === null || $price->amount === null) {
+            return [];
+        }
+
+        $quantity = $this->usage->unbilledFor($subscription->id)[$meterKey] ?? 0;
+
+        if ($quantity <= 0) {
+            return [];
+        }
+
+        return [[
+            'kind' => LineKind::Usage,
+            'quantity' => $quantity,
+            'unit' => $price->amount,
+            'amount' => $price->amount->times($quantity),
+            'period_start' => $closing->start,
+            'period_end' => $closing->end,
+            // The END of the period, not its start. A metered charge is for
+            // what happened during it, and the supply is complete when the
+            // period is — unlike a subscription fee, which is for the period
+            // itself and takes the rate in force when it began.
+            'tax_point_at' => $closing->end,
+            'plan_version_id' => null,
+            // Carried so the run can say WHICH usage this document billed.
+            // Without it the mark would have to guess from the price again,
+            // and a guess about what was already charged is how something gets
+            // charged twice.
+            'meter_key' => $meterKey,
+        ]];
+    }
+
+    /**
      * The period's lines: the recurring fee, then what the changes in it did
      * to that fee.
      *
@@ -580,7 +652,7 @@ final class DatabaseBillingRun implements BillingRun
      * taking the recurring line from today's plan instead would count every
      * change twice.
      *
-     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>
+     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, meter_key?: string}>
      */
     private function linesFor(SubscriptionRef $subscription, Period $closing, mixed $currency): array
     {
@@ -614,7 +686,16 @@ final class DatabaseBillingRun implements BillingRun
                 $subscription->intervalCount,
             );
 
-            if ($price->amount !== null) {
+            if ($price->definition->model->isUsageBased()) {
+                // A metered price's quantity is the MEASUREMENT, never the
+                // seat count. Multiplying the unit by the seats was the
+                // previous behaviour, and it invoiced a customer who made ten
+                // thousand calls for one unit — silently, because the line
+                // looked perfectly well formed.
+                foreach ($this->usageLines($subscription, $price, $closing) as $usageLine) {
+                    $lines[] = $usageLine;
+                }
+            } elseif ($price->amount !== null) {
                 $whole = $price->amount->times($opening->quantity);
                 $amount = $shortened ? $this->servedPart($whole, $full, $closing) : $whole;
 

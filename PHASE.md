@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.3 — Kimenő webhook-kézbesítés (`feat/m5-webhooks-out`)
+**Aktuális packet:** M5.4 — Használatmérés (`feat/m5-usage`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -117,6 +117,65 @@
   megy, és a `/v1` API-n nincs végpontja
 - a `ventpay:resend-webhook` nem listáz — a `WebhookDeadLetter::pending()`
   megvan, a képernyő nincs
+
+---
+
+## M5.4 packet állapota — Használatmérés (2026-09-17)
+
+Ág: `feat/m5-usage`. Spec 3.4, 17, 18.1.
+
+> A spec 3.4 négy dolgot sorol fel, amit egy fogyasztó app lát. Az egyik a
+> `POST /v1/usage` — és **egyáltalán nem létezett**.
+
+- [x] **ez nem hiányzó funkció volt, hanem csendben rossz számla.** A katalógus
+      elfogadott mért árat, az előfizetés létrejött, a számlázás pedig az
+      egységárat a **FÉRŐHELYSZÁMMAL** szorozta — vagyis egy tízezer API-hívást
+      fogyasztó vevő egy egységnyi díjat kapott, és semmi nem szólt. A sor
+      tökéletesen jól formáltnak látszott
+- [x] **a mért ár a mérésből kapja a mennyiséget**, és mérés nélkül NINCS
+      díjsor. Nulla fogyasztás nulla díj — nem egy egységnyi
+- [x] **a `usage_records` append-only, triggerrel.** Egy fogyasztási sor a
+      számlasor mögötti bizonyíték; ami utólag rendbe rakható, az nem válaszol
+      semmilyen kérdésre. Egyetlen oszlop mozdulhat: melyik bizonylat
+      számlázta ki — és azt a tulajdonosi kapcsolat mozgatja a futás alatt
+- [x] **a referencia mérőnként EGYEDI INDEX, nem ellenőrzés.** A jelentő egy
+      külső szolgáltatás, és minden ilyen újrapróbál: két egyidejű jelentés
+      mindegyike „még nincs sor"-t lát, és ezt versenyhelyzet nélkül csak az
+      adatbázis tudja eldönteni. Ugyanaz az alak, mint a token fogyasztási
+      kulcsa, ugyanazért
+- [x] **ami kiszámlázódik, az a KISZÁMLÁZATLAN, nem egy dátumtartomány.** Egy
+      késve érkező jelentés — a jelentő kiesett, a batch csúszott — tartomány
+      szerint vagy KÉTSZER, vagy SOHA nem számlázódna, attól függően, melyik
+      végét írta valaki. A tény a soron van
+- [x] **`occurred_at` és `recorded_at` külön oszlop.** „Melyik időszakhoz
+      tartozik" és „tudhattuk volna-e" két különböző kérdés, és egy késve
+      érkező batch mindkettőre más választ ad
+- [x] **három aggregáció, mert három különböző dolgot mérünk.** `sum` a
+      számlálóknak, `max` a mérőóráknak (csúcs-tárhely: a vevő a legrosszabb
+      pillanatért fizet, nem a pillanatok összegéért), `last` a szinteknek — és
+      a `last` a MEGTÖRTÉNÉS sorrendje szerint, nem az érkezésé: egy késve
+      beérkező régi leolvasás nem írhatja felül a frissebbet
+- [x] **ismeretlen mérőre 422, nem csendes elnyelés.** Elfogadva a sor örökre a
+      táblában ülne és soha nem érne számlára — nincs ár, ami arra a kulcsra
+      hivatkozna —, a jelentő pedig azt hinné, hogy számlázzuk, és a negyedév
+      végén tudná meg
+- [x] **a mennyiség EGÉSZ.** Egy fogyasztási mennyiség megtörtént dolgokat
+      számol; a tört érték mérés lenne, és lebegőpontos számot tenne a pénz mellé
+- [x] a végpont KÉT kulcsot ismer: a platformét (ugyanaz a KÉRÉS ugyanazt a
+      választ kapja) és a jelentőét (ugyanaz a BATCH egyszer kerül pénzbe)
+
+### Amit ez a packet NEM csinál
+
+- **nem definiál mérőt a katalógusból.** Egy ár a KULCSRA hivatkozik; a mérő
+  egysége és aggregációja olyan tudás, amit a katalógus nem hordoz. Egy
+  elgépelt kulcs egy áron ma addig csendes, amíg valaki fogyasztást nem jelent
+  rá — akkor viszont hangosan 422
+- nem ad sávos (tiered) mért árazást: a `PriceCalculator` ismeri a sávokat, de a
+  mért ár ma egységár × mennyiség. A sávos mért árazás a v2 „usage-based árazás
+  mélyítése" tétele (spec 23)
+- nem ad fogyasztási riportot — a `GET /v1/reporting` a futási ütemről szól, és
+  a mért előfizetés ott továbbra is `usage_based` néven kimarad belőle, mert a
+  havi összege a hónap végéig nem ismert
 
 ---
 

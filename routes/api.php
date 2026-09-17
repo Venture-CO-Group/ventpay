@@ -9,6 +9,7 @@ use App\Modules\Catalog\Http\Controllers\PlanVersionController;
 use App\Modules\Catalog\Http\Controllers\PriceController;
 use App\Modules\Entitlements\Http\Controllers\EntitlementController;
 use App\Modules\Metering\Http\Controllers\TokenController;
+use App\Modules\Metering\Http\Controllers\UsageController;
 use App\Modules\Reporting\Http\Controllers\ReportingController;
 use App\Modules\Webhooks\Http\Controllers\GatewayWebhookController;
 use Illuminate\Support\Facades\Route;
@@ -68,6 +69,12 @@ Route::prefix('v1')
 
         // Read-only by construction: only GET is registered, so a write gets
         // a 405 from the router rather than a 404 that would read as a typo.
+        // Specifikáció 3.4: a fogyasztó app négy dolgot lát, és ez az egyik.
+        // Két kulcs, két réteg: a platformé (ugyanaz a KÉRÉS ugyanazt a
+        // választ kapja) és a jelentőé (ugyanaz a BATCH egyszer kerül pénzbe).
+        Route::middleware(['scope:usage.write', 'idempotency'])
+            ->post('usage', [UsageController::class, 'record']);
+
         Route::prefix('reporting')
             ->middleware(['scope:reporting.read', 'throttle.tenant:ventpay-reporting'])
             ->group(function (): void {
