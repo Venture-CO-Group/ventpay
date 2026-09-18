@@ -256,8 +256,10 @@ it('ISMERETLEN típus ennél a szolgáltatónál nem tűnhet el csendben', funct
     expect(fn () => app(GatewayEventProcessor::class)->process($stored))
         ->toThrow(RuntimeException::class, 'nothing handles it');
 
+    // `pending`, nem csak „nem ignored": az esemény ÚJRAJÁTSZHATÓ marad, és ez
+    // az, ami itt számít. A `not->toBe()` `null`-ra is átmenne.
     expect(DB::table('gateway_event_processing')->where('gateway_event_id', $stored)->value('state'))
-        ->not->toBe('ignored');
+        ->toBe('pending');
 });
 
 it('a BITAZONOS újraküldés viszont duplikátum', function () {

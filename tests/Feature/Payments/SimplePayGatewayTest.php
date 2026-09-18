@@ -137,12 +137,18 @@ it('a VÁLASZ aláírását is ellenőrzi — egy aláíratlan felelet nem bizon
     )))->toThrow(GatewayCallFailed::class, 'signature did not match');
 });
 
-it('IDEGEN fizetőoldalra nem irányít', function () {
+it('IDEGEN fizetőoldalra nem irányít', function (string $elsewhere) {
     // Egy átirányítás, amit az adapter megnézés nélkül továbbad, a MI linkünk
     // egy fizető vevő előtt.
+    //
+    // DATASET, nem hurok. A hurkos alak ugyanazt a választ mérte kétszer: a
+    // Laravel `Http::fake()` ugyanarra az URL-mintára másodszor regisztrált
+    // stubot nem cseréli le, az ELSŐ illeszkedőt adja vissza — tehát a második
+    // eset soha nem futott le, és egy `str_contains`-re lazított
+    // hoszt-ellenőrzés zölden átment rajta.
     Http::fake([SIMPLEPAY_HOST.'/start' => simplepay_reply([
         'transactionId' => '9912345',
-        'paymentUrl' => 'https://simplepay.hu.attacker.example/pay/9912345',
+        'paymentUrl' => $elsewhere,
     ])]);
 
     expect(fn () => $this->gateway->createPaymentIntent(new PaymentIntentRequest(
@@ -150,7 +156,13 @@ it('IDEGEN fizetőoldalra nem irányít', function () {
         customerReference: 'cus_1',
         idempotencyKey: 'vp-1',
     )))->toThrow(GatewayCallFailed::class, 'not its own');
-});
+})->with([
+    // Az első csak a naiv UTÓTAG-keresést töri.
+    'idegen domain a végén' => 'https://simplepay.hu.attacker.example/pay/9912345',
+    // A második az, ami számít: a várt hoszt a támadó hosztjának ELŐTAGJA,
+    // tehát egy részszöveges egyezés átengedné.
+    'a várt hoszt előtagként' => 'https://sandbox.simplepay.hu.attacker.example/pay/9912345',
+]);
 
 it('NEM HTTPS fizetőoldalra sem irányít, azonos hoszt mellett sem', function () {
     // A hoszt-ellenőrzés ezt NEM fedi: ugyanaz a hoszt, más séma. A

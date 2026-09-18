@@ -137,3 +137,12 @@ it('a NEGATÍV előjelet visszafelé is megtartja', function () {
     expect($this->amounts->fromProvider('-310.00', $this->eur)->amountMinor)->toBe(-31_000)
         ->and($this->amounts->fromProvider('-31000', $this->huf)->amountMinor)->toBe(-31_000);
 });
+
+it('SZÓKÖZZEL párnázott összeget is elolvas', function () {
+    // A `trim()` törölhető volt úgy, hogy a készlet zöld marad — és egy
+    // szóközzel párnázott összeg `null`-lá válik, abból „a szolgáltató nem
+    // mondta meg", abból pedig egy kifizetett, mégis kiegyenlítetlen bizonylat
+    // a behajtási létrán. Ugyanaz az út, mint a vezető nullák esetében.
+    expect($this->amounts->fromProvider(' 31000 ', $this->huf)->amountMinor)->toBe(31_000)
+        ->and($this->amounts->fromProvider("\t310.00\n", $this->eur)->amountMinor)->toBe(31_000);
+});

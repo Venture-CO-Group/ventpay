@@ -95,7 +95,10 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
 
         $kind = self::HANDLED[$event->type] ?? null;
 
-        if ($kind === null && str_starts_with($event->type, 'simplepay.')) {
+        // On the PROVIDER, not on the type's prefix: the type is built from the
+        // provider's own status word, and a future adapter that spells one
+        // without the prefix would silently fall back to the quiet branch.
+        if ($kind === null && $event->provider === 'simplepay') {
             // NOT the silent branch, for this provider. The quiet "stored and
             // ignored" is right where a provider sends dozens of types nobody
             // subscribed to — that is Stripe. Here the type is built from the
