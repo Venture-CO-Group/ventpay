@@ -33,17 +33,10 @@ function unsafe_signature_comparisons(): array
 {
     $violations = [];
 
-    foreach (Finder::create()->files()->in(base_path('app'))->name('*.php') as $file) {
-        $contents = (string) $file->getContents();
-
-        // Csak ott, ahol egyáltalán van mit összehasonlítani.
-        if (! str_contains($contents, 'hash_hmac')) {
-            continue;
-        }
-
+    foreach (files_scanned_for_signatures() as $path => $contents) {
         foreach (explode("\n", $contents) as $number => $line) {
             if (looks_like_signature_comparison($line)) {
-                $violations[] = $file->getRelativePathname().':'.($number + 1);
+                $violations[] = $path.':'.($number + 1);
             }
         }
     }
@@ -68,11 +61,22 @@ function looks_like_signature_comparison(string $line): bool
     // elsőtől a második nem lesz biztonságos.
     $rest = preg_replace(
         [
-            // A helyes hívás, teljes egészében.
-            '/hash_equals\s*\([^;]*\)/',
-            // Jelenlét- és alak-ellenőrzés, és az osztálykonstanshoz
+            // A helyes hívás, teljes egészében — LUSTA kvantorral. Mohóan a
+            // soron belüli UTOLSÓ zárójelig mindent kitörölt, tehát egy
+            // `if (hash_equals($a, $b) && $sig === $offered) {` alakban a
+            // második, nem biztonságos összehasonlítás is eltűnt. A tesztbe
+            // vett eset csak azért működött, mert utána nem állt zárójel.
+            '/hash_equals\s*\([^;]*?\)/',
+            // Jelenlét- és alak-ellenőrzés, és az osztály-KONSTANSHOZ
             // hasonlítás (`=== self::HEADER`), ami nem titok.
-            "/[!=]==\s*(null|''|\"\"|-?\d+|true|false|\[\]|(?:self|static|[A-Z]\w*)::\w+)/i",
+            //
+            // A lezáró horgony visszakerült: nélküle a `null` és a `true`
+            // ELŐTAGKÉNT ráillett egy konstans nevére, és a
+            // `$sig === NULLABLE_SIG` néma maradt. És a konstans neve
+            // NAGYBETŰS — `::\w+` a statikus METÓDUSHÍVÁST is felmentette,
+            // vagyis pont azt, amiért ez az őr létezik:
+            // `$offered === Config::get('…secret')`.
+            "/[!=]==\s*(null|''|\"\"|-?\d+|true|false|\[\]|(?:self|static|[A-Z]\w*)::[A-Z_][A-Z0-9_]*)\s*([;)&|]|$)/",
         ],
         '',
         $line
@@ -82,21 +86,30 @@ function looks_like_signature_comparison(string $line): bool
 }
 
 /**
- * Amit az őr egyáltalán megnéz.
+ * Amit az őr egyáltalán megnéz — EGY pásztázó, amit mindkét állítás használ.
  *
- * @return list<string>
+ * Az első alakom két külön Findert tartott: a szkennelőt és egy MÁSOLATÁT a
+ * „melyik fájlokat nézi" állításhoz. Mérve: az IGAZI ciklus `->name()`-jét
+ * `'*.txt'`-re rontva mind a három teszt zöld maradt — a másolat becsületesen
+ * jelentette, hogy a fájlok ott vannak, miközben az őr nullát nézett. Pont az
+ * az alak, amit ez a fájl lezártnak mond.
+ *
+ * @return array<string, string> relatív útvonal => tartalom
  */
 function files_scanned_for_signatures(): array
 {
     $scanned = [];
 
     foreach (Finder::create()->files()->in(base_path('app'))->name('*.php') as $file) {
-        if (str_contains((string) $file->getContents(), 'hash_hmac')) {
-            $scanned[] = $file->getRelativePathname();
+        $contents = (string) $file->getContents();
+
+        // Csak ott, ahol egyáltalán van mit összehasonlítani.
+        if (str_contains($contents, 'hash_hmac')) {
+            $scanned[$file->getRelativePathname()] = $contents;
         }
     }
 
-    sort($scanned);
+    ksort($scanned);
 
     return $scanned;
 }
@@ -109,7 +122,7 @@ it('az őr a VALÓDI aláíró helyeket nézi, nem nulla fájlt', function () {
     // A pásztázó fele mérés nélkül volt: a `->name('*.php')`-t elrontva vagy a
     // fájlszűrőt kilőve az őr NULLA fájlt nézett, és zölden jelentette, hogy
     // nincs sértés. Ugyanaz az alak, ami maga a B8 volt.
-    expect(files_scanned_for_signatures())->toContain(
+    expect(array_keys(files_scanned_for_signatures()))->toContain(
         'Modules/Payments/Infrastructure/SimplePay/SimplePayClient.php',
         'Modules/Payments/Infrastructure/SimplePay/SimplePayWebhookVerifier.php',
         'Modules/Payments/Infrastructure/Stripe/StripeWebhookVerifier.php',
@@ -131,6 +144,13 @@ it('az ŐR a REPÓ valódi sorain is megszólal, nem csak kitaláltakon', functi
         // mellette állót.
         'return $offered !== null && $this->sign($raw) === trim($offered);',
         '$ok = hash_equals($a, $b) && $sig === $offered;',
+        // Ugyanez zárójelben — a mohó kvantor ezt elnyelte.
+        'if (hash_equals($a, $b) && $sig === $offered) {',
+        'if (! hash_equals($this->sign($raw), $offered) || $expected === $signature) {',
+        // Konstans-előtagú név és statikus hívás: egyik sem mentesség.
+        'if ($sig === NULLABLE_SIG) {',
+        'return $offered === static::sign($raw);',
+        'if ($offered === Config::get(\'ventpay.payments.simplepay.secret\')) {',
         'if ($body === $raw || $this->sign($body) === (string) $response->header(\'Signature\')) {',
         'if ($expected !== $offered) {',
         'return $expected === $signature;',

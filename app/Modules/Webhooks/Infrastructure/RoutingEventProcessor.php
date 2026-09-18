@@ -95,6 +95,24 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
 
         $kind = self::HANDLED[$event->type] ?? null;
 
+        if ($kind === null && str_starts_with($event->type, 'simplepay.')) {
+            // NOT the silent branch, for this provider. The quiet "stored and
+            // ignored" is right where a provider sends dozens of types nobody
+            // subscribed to — that is Stripe. Here the type is built from the
+            // provider's own status word, the IPN is the ONLY notification
+            // there is, and with no ledger export there is no reconciliation
+            // behind it. So an unlisted `simplepay.*` type is by definition
+            // something we did not expect, and the one thing it must not do is
+            // disappear. Measured: `REFUND` and `REVERSED` came back 200,
+            // stored, `ignored`, with no alarm — where the same event under a
+            // listed type raises and reaches the dead letter, visibly.
+            throw new RuntimeException(
+                "A SimplePay notification of type {$event->type} reached the processor and nothing "
+                .'handles it. The provider sends one notification per payment and there is no '
+                .'reconciliation behind it, so this cannot be ignored quietly.'
+            );
+        }
+
         if ($kind === null) {
             // Stored, unprocessed, no alarm. Stripe sends types nobody
             // subscribed to, and an alarm for each would train whoever reads

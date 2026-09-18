@@ -774,7 +774,8 @@ it('a LEVÁLASZTÁS kulcsa a TOKENBŐL származik, nem véletlenszám', function
     });
 
     // És a nyers token nem utazik vissza a kulcsban: a levezetés átlátszatlan.
-    expect($sent[0])->not->toContain('card_token_1');
+    expect($sent[0])->not->toContain('card_token_1')
+        ->and($sent[2])->not->toContain('card_token_2');
 
     expect($sent)->toHaveCount(3)
         // Ugyanaz a token, ugyanaz a kulcs — kétszer leválasztva a szolgáltató

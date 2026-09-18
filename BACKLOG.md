@@ -438,7 +438,12 @@ akkor is igazak maradnak, ha a sandbox-menet sosem történik meg.
   eltolás (`+0200`) a különbség, és arra nincs eset.
 - **A `simplepay.refund` és `simplepay.reversed` lekerült a router listájáról**,
   mert két nem igazolt státuszszóra állt két nem mért bejegyzés. A #61 (g)
-  válasza után kerülnek vissza, teszttel.
+  válasza után kerülnek vissza, teszttel. Amíg nincsenek ott, egy ilyen
+  értesítés **hangosan** bukik: a listán kívüli `simplepay.*` típus kivételt
+  dob, nem a csendes „tárolva, feldolgozatlan" ágra esik. A csend a Stripe-nál
+  helyes — az sok típust küld, amire senki nem iratkozott fel —, itt viszont a
+  típus a szolgáltató saját státuszszavából képződik, az IPN az egyetlen
+  értesítés, és rekonciliáció sincs mögötte.
 - **Instabil `FxConversionPropertyTest`.** Három teljes készlet-futásból egy 23
   bukással zárt, mind ebből a fájlból (kerekítés, monotonitás, jóváírás-tükör);
   a fájl önmagában ötször egymás után zöld. Auto-merge mellett egy flaky

@@ -109,9 +109,16 @@ it('a TÚLCSORDULÓ összeget elutasítja, mielőtt float lenne belőle', functi
     expect(fn () => $this->amounts->fromProvider('9223372036854775807.99', $this->eur))
         ->toThrow(InvalidArgumentException::class, 'larger than any money');
 
-    // A határ alatt viszont átmegy, és pontos marad.
+    // A HATÁR mindkét oldala. Csak alulról mérve egy `bccomp($fraction.$whole)`
+    // sorrendcsere túlélt: a `92233720368547758.08` — az ELSŐ elutasítandó
+    // érték — átment volna, `$minor` double lett volna belőle, és a
+    // `Money::of()` `TypeError`-t dobott volna. Pont az az alak, amiről ennek
+    // a metódusnak a kommentje azt mondja, hogy megelőzi.
     expect($this->amounts->fromProvider('92233720368547758.07', $this->eur)->amountMinor)
         ->toBe(9223372036854775807);
+
+    expect(fn () => $this->amounts->fromProvider('92233720368547758.08', $this->eur))
+        ->toThrow(InvalidArgumentException::class, 'larger than any money');
 });
 
 it('RÖVIDEBB törtrészt a deviza szerint PÁRNÁZ, jobbról', function () {

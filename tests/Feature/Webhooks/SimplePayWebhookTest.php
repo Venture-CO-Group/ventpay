@@ -219,7 +219,45 @@ it('AZONOS vagy HIÁNYZÓ dátum mellett is két esemény, ha az ÁLLAPOT más',
     post_simplepay_ipn(['transactionId' => '9912778', 'orderRef' => 'vp-datum-nelkul', 'status' => 'INIT']);
     post_simplepay_ipn(['transactionId' => '9912778', 'orderRef' => 'vp-datum-nelkul', 'status' => 'FINISHED']);
 
-    expect(DB::table('gateway_events')->where('provider', 'simplepay')->count())->toBe(4);
+    // És a harmadik láb: KÉT KÜLÖNBÖZŐ tranzakció, azonos állapottal és
+    // azonos másodpercre eső dátummal. A `transactionId` komponenst kivéve a
+    // digestből ezek egyetlen eseménnyé olvadnának, és a második — egy
+    // beérkezett fizetés — csendben elveszne. Terhelés alatt ez nem
+    // elméleti.
+    post_simplepay_ipn([
+        'transactionId' => '9912801', 'orderRef' => 'vp-a',
+        'status' => 'FINISHED', 'finishDate' => '2026-04-01T11:00:00+02:00',
+    ]);
+    post_simplepay_ipn([
+        'transactionId' => '9912802', 'orderRef' => 'vp-b',
+        'status' => 'FINISHED', 'finishDate' => '2026-04-01T11:00:00+02:00',
+    ]);
+
+    expect(DB::table('gateway_events')->where('provider', 'simplepay')->count())->toBe(6);
+});
+
+it('ISMERETLEN típus ennél a szolgáltatónál nem tűnhet el csendben', function () {
+    // A csendes „tárolva, feldolgozatlan, riadó nélkül" ág a Stripe-nál helyes:
+    // az rengeteg típust küld, amire senki nem iratkozott fel. Itt a típus a
+    // szolgáltató SAJÁT státuszszavából képződik, az IPN az egyetlen értesítés,
+    // és rekonciliáció sincs mögötte — tehát egy listán kívüli `simplepay.*`
+    // definíció szerint olyasmi, amire nem számítottunk.
+    //
+    // Mérve, a két eltávolított típussal: 200-as válasz, `ignored`, riadó
+    // nélkül — miközben ugyanaz az esemény egy listás típus alatt dob, és
+    // láthatóan a dead letterig megy.
+    $stored = post_simplepay_ipn([
+        'transactionId' => '9912888',
+        'orderRef' => 'vp-ismeretlen-tipus',
+        'status' => 'VALAMI_UJ_ALLAPOT',
+        'finishDate' => '2026-04-01T10:00:00+02:00',
+    ]);
+
+    expect(fn () => app(GatewayEventProcessor::class)->process($stored))
+        ->toThrow(RuntimeException::class, 'nothing handles it');
+
+    expect(DB::table('gateway_event_processing')->where('gateway_event_id', $stored)->value('state'))
+        ->not->toBe('ignored');
 });
 
 it('a BITAZONOS újraküldés viszont duplikátum', function () {
