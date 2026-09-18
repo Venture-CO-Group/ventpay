@@ -15,6 +15,17 @@ return [
         'invoicing' => filter_var(env('INVOICING_LIVE', false), FILTER_VALIDATE_BOOLEAN),
         'fx' => filter_var(env('FX_LIVE', false), FILTER_VALIDATE_BOOLEAN),
         'ledger_authoritative' => filter_var(env('LEDGER_AUTHORITATIVE', false), FILTER_VALIDATE_BOOLEAN),
+
+        /*
+         * Facilitator mód (spec 2.3, 23.3) — a v2 kapcsolója.
+         *
+         * Ma a pénz a merchant saját szolgáltatói fiókjába megy, és a ventPay
+         * soha nem tartja. Facilitator módban a ventPay a merchant of record:
+         * tartja a pénzt, és tartozik vele tovább. Ez a különbség egy
+         * orchestrátor és egy pénzforgalmi intézmény között — tehát nem
+         * konfigurációs kérdés, hanem engedélyhez kötött emberi döntés.
+         */
+        'facilitator' => filter_var(env('FACILITATOR_LIVE', false), FILTER_VALIDATE_BOOLEAN),
     ],
 
     'family' => [
@@ -28,6 +39,8 @@ return [
         // one is missing, because a table outside this list has no policy.
         'scoped_tables' => [
             'workspace_members',
+            'kyc_profiles',
+            'payouts',
             'meters',
             'usage_records',
             'usage_reference_digests',

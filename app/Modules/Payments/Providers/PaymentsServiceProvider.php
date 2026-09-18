@@ -7,12 +7,14 @@ namespace App\Modules\Payments\Providers;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\Contracts\Payouts as PayoutsContract;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayObjectOwners;
 use App\Modules\Payments\Infrastructure\DatabasePayments;
 use App\Modules\Payments\Infrastructure\DatabaseSettledMovements;
 use App\Modules\Payments\Infrastructure\FactoryWebhookGateways;
 use App\Modules\Payments\Infrastructure\GatewayFactory;
+use App\Modules\Payments\Infrastructure\NullPayouts;
 use App\Modules\Webhooks\Domain\Contracts\WebhookGateways;
 use App\Providers\ModuleServiceProvider;
 
@@ -34,6 +36,11 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         );
 
         $this->app->scoped(Payments::class, DatabasePayments::class);
+
+        // The v2 skeleton's seam. Only the Null implementation exists, and it
+        // refuses — there is no live one to choose between, and the day there
+        // is, this is where the switch reads.
+        $this->app->scoped(PayoutsContract::class, NullPayouts::class);
         $this->app->scoped(SettledMovements::class, DatabaseSettledMovements::class);
         $this->app->scoped(GatewayObjectOwners::class, DatabaseGatewayObjectOwners::class);
 

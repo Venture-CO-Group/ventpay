@@ -3573,3 +3573,44 @@ egy lélegzetre írt őr saját mutációs mérést kíván, mielőtt elhinnénk
 listáját, tehát a második adapter migrációt kívánt. Ez helyes konstrukció — az
 eredeti migráció szerint egy új név ott szándékos aktus, ami miatt valaki
 odanéz.
+
+## M6.2 packet — v2 séma-csontváz (2026-09-18)
+
+Ág: `feat/m6-v2-stubs`. Spec 17.1, 23.3. **Szándékosan az alapok** — a
+tulajdonosi döntés szerint ez most nem prioritás.
+
+A spec 2.3 mondata a tét: *„a séma, a ledger és a KYC modul már most ezt
+feltételezi, hogy a v2 ne migráció legyen, hanem KAPCSOLÓ."* A ledger fele M0 óta
+kész (`1300 Bankszámla`, `2500 Merchant tartozás` inaktív sorként a
+számlatükörben). Ez a séma fele.
+
+**Három tábla, három különböző gazda** — és ez az, amit most érdemes eltalálni:
+
+- `platform_accounts` a MIÉNK: a facilitator saját szolgáltatói fiókja,
+  szolgáltatónként és devizánként egy. **Nincs bérlő-oszlopa**, mert senki
+  bérlőjéhez nem tartozik — egy bérlő-oszlop itt annak a kezdete lenne, hogy
+  minden bérlő a platform egyenlegének egy szeletét hiszi a magáénak
+- `kyc_profiles` a bérlő SZEMÉLYAZONOSSÁGA, és a lehető legkevesebbet tartja,
+  ami megválaszolja: **kifizethető-e ez a merchant**
+- `payouts` a bérlő PÉNZE, útban hozzá
+
+**Amit a KYC tábla szándékosan NEM tart:** okmányszám, okmánykép, születési
+dátum, cím, adóazonosító. Az egy KYC-szolgáltató dolga, és ha másolat valaha
+kell, a ventVaulté. Egy „majd a v2-ben kitöltjük" oszlop ugyanolyan adatvédelmi
+teher, mint egy kitöltött — **a sémát olvassa el egy átvilágítás**, és annak azt
+kell mondania, hogy ezt nem tartjuk. Szerződéses teszt őrzi, nyolc tiltott
+oszlopnévvel.
+
+**És a Null driver ELUTASÍT, nem üres listát ad.** Ez a packet egyetlen valódi
+tervezési döntése. Minden más Null driver ebben a rendszerben válaszol — a null
+gateway rendez, a null invoicer kiállít, a null mailer logol —, mert az a dolog,
+amit helyettesítenek, LÉTEZIK, csak ki van kapcsolva. Ez olyan képességet
+helyettesít, ami még nincs: a „mivel tartozol nekem" kérdésre egy pénzt nem tartó
+rendszertől a becsületes válasz nem a nulla. A nulla az, amit egy működő
+facilitator mond egy csendes napon, és a kettő nem nézhet ki egyformán — az M6.0
+tanulsága egy réteggel odébb.
+
+Egy apróság, ami magáért beszél: a pénzkernel szerződéses tesztje a
+**kommentemben** lévő tiltott oszloptípus-példát fogta meg. Az őr szövegként
+olvassa a migrációkat; szűkíteni, hogy a kommenteket kihagyja, gyengébbé tenné
+annál a hibánál, amiért létezik. Átfogalmaztam.
