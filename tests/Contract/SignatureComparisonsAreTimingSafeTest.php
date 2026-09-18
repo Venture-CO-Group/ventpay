@@ -59,24 +59,61 @@ function unsafe_signature_comparisons(): array
  */
 function looks_like_signature_comparison(string $line): bool
 {
-    if (str_contains($line, 'hash_equals') || preg_match('/[!=]==/', $line) !== 1) {
-        return false;
+    // A felmentett részeket KIVESSZÜK a sorból, nem a sort mentjük fel
+    // miattuk. Az első alakom sor-szintű kivételt adott, és emiatt a
+    // `return $offered !== null && $this->sign($raw) === trim($offered);`
+    // egysoros — egy teljesen hihető átírás — észrevétlen maradt: a jelenlét-
+    // ellenőrzés felmentette a mellette álló, nem konstans idejű
+    // összehasonlítást is. Egy sor két összehasonlítást is tarthat, és az
+    // elsőtől a második nem lesz biztonságos.
+    $rest = preg_replace(
+        [
+            // A helyes hívás, teljes egészében.
+            '/hash_equals\s*\([^;]*\)/',
+            // Jelenlét- és alak-ellenőrzés, és az osztálykonstanshoz
+            // hasonlítás (`=== self::HEADER`), ami nem titok.
+            "/[!=]==\s*(null|''|\"\"|-?\d+|true|false|\[\]|(?:self|static|[A-Z]\w*)::\w+)/i",
+        ],
+        '',
+        $line
+    ) ?? $line;
+
+    return preg_match('/[!=]==\s*[\$\w]/', $rest) === 1;
+}
+
+/**
+ * Amit az őr egyáltalán megnéz.
+ *
+ * @return list<string>
+ */
+function files_scanned_for_signatures(): array
+{
+    $scanned = [];
+
+    foreach (Finder::create()->files()->in(base_path('app'))->name('*.php') as $file) {
+        if (str_contains((string) $file->getContents(), 'hash_hmac')) {
+            $scanned[] = $file->getRelativePathname();
+        }
     }
 
-    // Jelenlét- és alak-ellenőrzés, nem összehasonlítás: `=== null`,
-    // `=== ''`, `!== 1` és társaik. Ezek a kriptó ELŐTT állnak, nem helyette.
-    // A sor VÉGE is lezárás: egy többsoros feltétel első fele
-    // (`return $id === null`) ugyanúgy jelenlét-ellenőrzés.
-    if (preg_match("/[!=]==\\s*(null|''|\"\"|-?\\d+|true|false|\\[\\])\\s*([;)&|]|$)/i", $line) === 1) {
-        return false;
-    }
+    sort($scanned);
 
-    // Ami marad: két kifejezés egyenlőségének vizsgálata ott, ahol HMAC is van.
-    return preg_match('/[!=]==\s*[\$\w]/', $line) === 1;
+    return $scanned;
 }
 
 it('aláírás-összehasonlítás csak hash_equals-szal történik', function () {
     expect(unsafe_signature_comparisons())->toBe([]);
+});
+
+it('az őr a VALÓDI aláíró helyeket nézi, nem nulla fájlt', function () {
+    // A pásztázó fele mérés nélkül volt: a `->name('*.php')`-t elrontva vagy a
+    // fájlszűrőt kilőve az őr NULLA fájlt nézett, és zölden jelentette, hogy
+    // nincs sértés. Ugyanaz az alak, ami maga a B8 volt.
+    expect(files_scanned_for_signatures())->toContain(
+        'Modules/Payments/Infrastructure/SimplePay/SimplePayClient.php',
+        'Modules/Payments/Infrastructure/SimplePay/SimplePayWebhookVerifier.php',
+        'Modules/Payments/Infrastructure/Stripe/StripeWebhookVerifier.php',
+    );
 });
 
 it('az ŐR a REPÓ valódi sorain is megszólal, nem csak kitaláltakon', function () {
@@ -90,6 +127,10 @@ it('az ŐR a REPÓ valódi sorain is megszólal, nem csak kitaláltakon', functi
     // `hash_equals` nélküli alakra írva.
     $wouldBeUnsafe = [
         'return $this->sign($raw) === trim($offered);',
+        // Egy soron két összehasonlítás: a jelenlét-ellenőrzés nem menti fel a
+        // mellette állót.
+        'return $offered !== null && $this->sign($raw) === trim($offered);',
+        '$ok = hash_equals($a, $b) && $sig === $offered;',
         'if ($body === $raw || $this->sign($body) === (string) $response->header(\'Signature\')) {',
         'if ($expected !== $offered) {',
         'return $expected === $signature;',
@@ -107,6 +148,7 @@ it('az ŐR a REPÓ valódi sorain is megszólal, nem csak kitaláltakon', functi
         'if ($timestamp === null || $signatures === []) {',
         'if (\$key === \'v1\' && count(\$signatures) < self::MAX_SIGNATURES) {',
         'return hash_equals($this->sign($raw), trim($offered));',
+        'if (strtolower($name) === self::HEADER && $value !== \'\') {',
     ];
 
     foreach ($safe as $line) {

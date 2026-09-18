@@ -190,6 +190,38 @@ it('a MÁSODIK állapotról szóló értesítés nem duplikátum', function () {
     expect(DB::table('gateway_events')->where('provider', 'simplepay')->count())->toBe(2);
 });
 
+it('AZONOS vagy HIÁNYZÓ dátum mellett is két esemény, ha az ÁLLAPOT más', function () {
+    // A digest három részből áll, és eddig csak a dátum-komponenst mérte
+    // teszt: a „második állapot" esete két KÜLÖNBÖZŐ `finishDate`-tel dolgozott,
+    // tehát a státuszt kivéve a digestből minden zöld maradt — mérve, a teljes
+    // készleten.
+    //
+    // Ahol a szolgáltató ugyanazt a dátumot küldi, vagy egyáltalán nem küld —
+    // az `INIT`/`INPROGRESS` értesítéseknél reális —, ott az engedélyezés és a
+    // rá következő kifizetés EGYETLEN eseménnyé olvadna, és az egyediségi
+    // index a másodikat, a pénz megérkezését, csendben elnyelné. Ezen a
+    // szolgáltatón az IPN az egyetlen értesítés, és rekonciliáció sincs.
+    post_simplepay_ipn([
+        'transactionId' => '9912777',
+        'orderRef' => 'vp-azonos',
+        'status' => 'AUTHORIZED',
+        'finishDate' => '2026-04-01T10:00:00+02:00',
+    ]);
+
+    post_simplepay_ipn([
+        'transactionId' => '9912777',
+        'orderRef' => 'vp-azonos',
+        'status' => 'FINISHED',
+        'finishDate' => '2026-04-01T10:00:00+02:00',
+    ]);
+
+    // És dátum nélkül is.
+    post_simplepay_ipn(['transactionId' => '9912778', 'orderRef' => 'vp-datum-nelkul', 'status' => 'INIT']);
+    post_simplepay_ipn(['transactionId' => '9912778', 'orderRef' => 'vp-datum-nelkul', 'status' => 'FINISHED']);
+
+    expect(DB::table('gateway_events')->where('provider', 'simplepay')->count())->toBe(4);
+});
+
 it('a BITAZONOS újraküldés viszont duplikátum', function () {
     // A másik fele ugyanannak: az azonosítónak stabilnak kell lennie, mert az
     // aláírásban nincs időbélyeg, tehát a visszajátszás elleni EGYETLEN

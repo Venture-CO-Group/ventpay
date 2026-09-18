@@ -61,9 +61,14 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         'simplepay.cancelled' => GatewayObjectKind::PaymentIntent,
         'simplepay.timeout' => GatewayObjectKind::PaymentIntent,
         'simplepay.init' => GatewayObjectKind::PaymentIntent,
+        // `refund` and `reversed` are NOT here. Two entries stood for two
+        // status words whose existence this adapter cannot establish — the
+        // status constants do not carry them, and nothing has been measured
+        // against a live provider. A routed type nobody can produce is not a
+        // capability, it is a guess with a `Refund` label on it; HUMAN-QUEUE
+        // #61 (g) asks whether those words exist, and they come back here with
+        // a test when the answer does.
         'simplepay.inprogress' => GatewayObjectKind::PaymentIntent,
-        'simplepay.refund' => GatewayObjectKind::Refund,
-        'simplepay.reversed' => GatewayObjectKind::Refund,
     ];
 
     public function __construct(

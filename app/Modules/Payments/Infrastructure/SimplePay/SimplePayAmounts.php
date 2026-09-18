@@ -120,7 +120,7 @@ final class SimplePayAmounts
         // refusal here is not harmless — `amountFrom()` turns it into `null`,
         // `findPaymentIntent()` into "the provider would not say", and a paid
         // invoice goes onto the dunning ladder unsettled.
-        if (bccomp(ltrim($whole, '0').$fraction ?: '0', (string) PHP_INT_MAX) > 0) {
+        if (bccomp($whole.$fraction, (string) PHP_INT_MAX) > 0) {
             throw new InvalidArgumentException(
                 "SimplePay sent an amount larger than any money this system counts: '{$text}'."
             );

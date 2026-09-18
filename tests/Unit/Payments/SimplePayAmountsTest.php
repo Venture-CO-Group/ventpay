@@ -113,3 +113,20 @@ it('a TÚLCSORDULÓ összeget elutasítja, mielőtt float lenne belőle', functi
     expect($this->amounts->fromProvider('92233720368547758.07', $this->eur)->amountMinor)
         ->toBe(9223372036854775807);
 });
+
+it('RÖVIDEBB törtrészt a deviza szerint PÁRNÁZ, jobbról', function () {
+    // `310.5` euróban 31050, nem 31005. A körbejárási property ezt szerkezetileg
+    // nem éri el: a `toProvider` mindig teljes szélességű törtrészt ad, tehát az
+    // egyjegyű törtrész ága sosem fut le benne — mérve, a `STR_PAD_LEFT`
+    // mutáns a TELJES készleten túlélt, és fél euró tűnt el csendben.
+    expect($this->amounts->fromProvider('310.5', $this->eur)->amountMinor)->toBe(31_050)
+        ->and($this->amounts->fromProvider('310.05', $this->eur)->amountMinor)->toBe(31_005);
+});
+
+it('a NEGATÍV előjelet visszafelé is megtartja', function () {
+    // A property-teszt `random_int(0, …)`-ból dolgozik, tehát a negatív ág
+    // fedetlen volt: az előjelet eldobva egy visszatérítés pozitív összegként
+    // jött volna vissza.
+    expect($this->amounts->fromProvider('-310.00', $this->eur)->amountMinor)->toBe(-31_000)
+        ->and($this->amounts->fromProvider('-31000', $this->huf)->amountMinor)->toBe(-31_000);
+});

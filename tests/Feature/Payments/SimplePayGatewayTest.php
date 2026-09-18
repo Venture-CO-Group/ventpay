@@ -152,6 +152,22 @@ it('IDEGEN fizetőoldalra nem irányít', function () {
     )))->toThrow(GatewayCallFailed::class, 'not its own');
 });
 
+it('NEM HTTPS fizetőoldalra sem irányít, azonos hoszt mellett sem', function () {
+    // A hoszt-ellenőrzés ezt NEM fedi: ugyanaz a hoszt, más séma. A
+    // séma-ellenőrzés az egyetlen, ami megfogja — és a metódus saját kommentje
+    // mondja ki, mi a tét: a kártyaadata mindenkinek, aki követi a linket.
+    Http::fake([SIMPLEPAY_HOST.'/start' => simplepay_reply([
+        'transactionId' => '9912345',
+        'paymentUrl' => 'http://sandbox.simplepay.hu/pay/9912345',
+    ])]);
+
+    expect(fn () => $this->gateway->createPaymentIntent(new PaymentIntentRequest(
+        amount: Money::of(31_000, $this->huf),
+        customerReference: 'cus_1',
+        idempotencyKey: 'vp-1',
+    )))->toThrow(GatewayCallFailed::class, 'not its own');
+});
+
 it('MÁS ÖSSZEGŰ visszatérítést ELLENTMONDÁSNAK nevez, nem sikernek', function () {
     Http::fake([SIMPLEPAY_HOST.'/refund' => simplepay_reply([
         'transactionId' => 're_1',
@@ -756,6 +772,9 @@ it('a LEVÁLASZTÁS kulcsa a TOKENBŐL származik, nem véletlenszám', function
 
         return true;
     });
+
+    // És a nyers token nem utazik vissza a kulcsban: a levezetés átlátszatlan.
+    expect($sent[0])->not->toContain('card_token_1');
 
     expect($sent)->toHaveCount(3)
         // Ugyanaz a token, ugyanaz a kulcs — kétszer leválasztva a szolgáltató

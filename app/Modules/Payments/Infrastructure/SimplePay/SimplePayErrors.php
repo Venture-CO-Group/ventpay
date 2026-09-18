@@ -58,8 +58,6 @@ final class SimplePayErrors
      */
     public static function map(array $codes): GatewayFailure
     {
-        $worst = null;
-
         foreach ($codes as $code) {
             if (! is_int($code) && ! (is_string($code) && ctype_digit($code))) {
                 continue;
@@ -75,10 +73,12 @@ final class SimplePayErrors
             if ($mapped !== GatewayFailure::Unknown) {
                 return $mapped;
             }
-
-            $worst ??= $mapped;
         }
 
-        return $worst ?? GatewayFailure::Unknown;
+        // Nothing named, or nothing we have been taught. Unknown, which the
+        // ladder treats as retryable-but-unexplained — a code we do not know
+        // is a gap in the table above, and the honest answer says so rather
+        // than guessing at `Declined` with a customer's money attached.
+        return GatewayFailure::Unknown;
     }
 }
