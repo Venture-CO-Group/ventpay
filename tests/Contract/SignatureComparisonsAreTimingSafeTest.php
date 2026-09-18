@@ -154,9 +154,10 @@ it('az ŐR a REPÓ valódi sorain is megszólal, nem csak kitaláltakon', functi
         // A LEZÁRÓ HORGONY egyedül: horgony nélkül a `null` előtagként
         // felmentené ezt a nevet.
         'if ($sig === nullSignature) {',
-        // A NAGYBETŰS konstansszabály egyedül. Zárójel NÉLKÜL, mert a horgony
-        // azt amúgy is elkapná: ez a sor csak akkor válik el, ha a
-        // `::\w+` mentesség KISBETŰS nevet is felment.
+        // A NAGYBETŰS konstansszabály egyedül. A horgony ezen a soron
+        // TELJESÜL (zárójel követi), tehát a horgony elvétele nem változtat
+        // rajta — így ez a sor pontosan azt az egy dolgot méri, hogy a
+        // `::\w+` mentesség KISBETŰS nevet is felmentene.
         'if ($sig === self::signature) {',
         'if ($body === $raw || $this->sign($body) === (string) $response->header(\'Signature\')) {',
         'if ($expected !== $offered) {',

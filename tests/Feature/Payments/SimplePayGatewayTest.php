@@ -162,6 +162,9 @@ it('IDEGEN fizetőoldalra nem irányít', function (string $elsewhere) {
     // A második az, ami számít: a várt hoszt a támadó hosztjának ELŐTAGJA,
     // tehát egy részszöveges egyezés átengedné.
     'a várt hoszt előtagként' => 'https://sandbox.simplepay.hu.attacker.example/pay/9912345',
+    // És a harmadik alak, ami egy `str_ends_with`-re lazított ellenőrzésen
+    // menne át: a várt hoszt a támadó hosztjának UTÓTAGJA.
+    'a várt hoszt utótagként' => 'https://evilsandbox.simplepay.hu/pay/9912345',
 ]);
 
 it('NEM HTTPS fizetőoldalra sem irányít, azonos hoszt mellett sem', function () {
@@ -395,6 +398,21 @@ it('a SÓ kérésenként más, és elég hosszú', function () {
     expect($salts)->toHaveCount(2)
         ->and($salts[0])->not->toBe($salts[1])
         ->and(strlen($salts[0]))->toBe(32);
+});
+
+it('ÉLES végpont + TESZT fiók: a kapu megszólal', function () {
+    // A dokumentált katasztrófa: valódi pénz egy teszt-fiók mellett. És ez
+    // KIZÁRÓLAG akkor derül ki, ha a `credentialIsLive()` igazat ad az éles
+    // hosztra — mérve, az éles ág teljesen fedetlen volt: a
+    // `'secure.simplepay.hu' => true` sort `false`-ra írva, sőt az egész
+    // hoszt-alapú leképzést a javítás előtti részsztring-keresésre
+    // visszacserélve is zöld maradt minden. A sandbox-ág elrontása hangosan
+    // bukik; ez csendben engedett volna át.
+    config()->set('ventpay.payments.simplepay.endpoint', 'https://secure.simplepay.hu/payment/v2');
+
+    // A `beforeEach` fiókja `livemode = false`.
+    expect(fn () => $this->gateway->detachPaymentMethod('card_1'))
+        ->toThrow(RuntimeException::class, 'is a live key');
 });
 
 it('ISMERETLEN végpont-hoszton meg sem szólal', function () {

@@ -449,3 +449,13 @@ akkor is igazak maradnak, ha a sandbox-menet sosem történik meg.
   a fájl önmagában ötször egymás után zöld. Auto-merge mellett egy flaky
   property-teszt megér egy ránézést — nem ebben a packetben, de nem is
   felejtendő.
+- **A hetedik tiltás őre csak az ELSŐ szolgáltatóra van felhúzva.** A
+  `GatewayIsolationTest` a „Stripe-szó csak a Stripe adapterben" szabályt méri;
+  ugyanolyan alakú `simplepay` szivárgást a `Payments/Domain`-be **zölden
+  átenged** (mérve). Ma nincs valódi szivárgás — a szolgáltatónév a factoryban,
+  a routerben, a telepítés-ellenőrzőben, a webhook-útvonalban és a configban
+  fordul elő, Domainben és `Http/Resources`-ban sehol —, de az M6 egész
+  premisszája az, hogy a második szolgáltató **adapter marad, nem projekt**, és
+  ezt ma csak az elsőre méri bárki. Az őr általánosítása
+  (szolgáltatónév + engedélyezett adapter-könyvtár párokra) a következő adapter
+  előtt esedékes.
