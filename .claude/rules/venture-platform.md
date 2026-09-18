@@ -26,6 +26,12 @@ Laravel 12 (PHP 8.3+), moduláris monolit `app/Modules/<Name>` · Vue 3 + TS + I
 (+TimescaleDB csak valódi idősorra) · Redis + Horizon · Reverb · Meilisearch · Caddy · Docker Compose ·
 Wasabi EU · Vultr EU.
 
+## Modulhatár
+
+Modulhatárt csak a másik modul **`Domain`** rétege keresztezi — szerződés, value object,
+domain event, kivétel vagy Query. `Application`, `Infrastructure` és `Http` soha.
+(Tulajdonosi döntés, 2026-09-18.)
+
 ## Blokkoló szabályok
 
 - Titok soha a repóban. `env()` csak `config/*.php`-ban.

@@ -22,7 +22,12 @@ Platform · Identity · Customers · Catalog · Subscriptions · Metering · Bil
 Payments · Invoicing · Ledger · Dunning · Fx · Entitlements · Webhooks · Reporting · Admin
 
 Rétegek: `Http → Application → Domain ← Infrastructure`.
-Modulhatárt csak `Domain/Contracts`, domain event vagy Query keresztez.
+Modulhatárt csak a másik modul **`Domain`** rétege keresztezi — szerződés, value object,
+domain event, kivétel vagy Query. `Application`, `Infrastructure` és `Http` soha.
+*(Tulajdonosi döntés, 2026-09-18, HUMAN-QUEUE #29: a korábbi `Domain/Contracts` szigorúbb
+volt, mint amit bármi betartat, és a szigorítása négyszáznál több meglévő importot tett
+volna szabálysértéssé — köztük a `Platform\Domain\Money`-t, amit minden modulnak néven
+kell neveznie. A `ModuleBoundariesTest` ezt a mondatot méri.)*
 
 ## 4. A tizennégy tiltás (BLOCKING)
 
@@ -52,7 +57,7 @@ A Stripe HUF-kezelési sajátossága kizárólag a Stripe adapter felelőssége 
 ## 6. Éles kapcsolók
 
 `PAYMENTS_LIVE` · `INVOICING_LIVE` · `FX_LIVE` · `LEDGER_AUTHORITATIVE` · `VENTVAULT_ENABLED` ·
-`VENTMAIL_ENABLED` — mind alapértelmezés **false**. Null driverrel a teljes rendszer felépül
+`VENTMAIL_ENABLED` · `FACILITATOR_LIVE` — mind alapértelmezés **false**. Null driverrel a teljes rendszer felépül
 és a teljes tesztkészlet lefut **nulla hitelesítő adattal**. Kapcsolót kódból billenteni tilos.
 
 ## 7. Külső függőségek, amiket nem építünk újra

@@ -6,8 +6,10 @@ use App\Modules\Payments\Domain\Contracts\Payouts;
 use App\Modules\Payments\Domain\Payout\FacilitatorNotLive;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
@@ -77,20 +79,77 @@ it('a KIFIZETÉS pénzoszlopa egész kisegység, nem tizedes', function () {
         ->and($columns['currency'] ?? '')->toBe('character');
 });
 
-it('a KYC profil nem tart okmányt, csak ÁLLAPOTOT', function () {
-    // Amit egy tábla nem tartalmaz, azt csak akkor lehet állítani, ha valaki
-    // állítja. Egy okmányszám-oszlop „majd a v2-ben kitöltjük" alapon ugyanúgy
-    // PII-kockázat, mint egy kitöltött: a séma az, amit egy adatvédelmi
-    // átvilágítás elolvas.
+it('a KYC profil oszlopkészlete PONTOSAN ez, és minden új oszlop review-t kíván', function () {
+    // ENGEDÉLYEZŐ lista, nem tiltó. Az első alakom nyolc tiltott nevet sorolt,
+    // és mérve átengedte a `tax_id`-t, az `iban`-t és a `birth_date`-et — pedig
+    // a migráció és a fázisnapló épp azt ígéri, hogy adóazonosítót és születési
+    // dátumot nem tartunk. Egy ÁTNEVEZÉS megkerülte az őrt.
+    //
+    // A repóban van erre erősebb minta, ugyanebből a célból: a
+    // `RowLevelSecurityTest` a `gateway_object_owners`-re engedélyező listát
+    // használ. Ugyanez itt: ha valaki oszlopot vesz fel, az ezt a sort is
+    // átírja, és akkor valaki elolvassa — ami pontosan a packet saját érvelése
+    // arról, hogy a sémát egy adatvédelmi átvilágítás olvassa el.
     $columns = DB::table('information_schema.columns')
         ->where('table_name', 'kyc_profiles')
         ->pluck('column_name')
+        ->sort()
+        ->values()
         ->all();
 
-    foreach ([
-        'document_number', 'document_image', 'id_number', 'tax_number',
-        'date_of_birth', 'address', 'passport', 'national_id',
-    ] as $forbidden) {
-        expect($columns)->not->toContain($forbidden);
-    }
+    expect($columns)->toEqualCanonicalizing([
+        'id', 'tenant_id',
+        // Ami megválaszolja: kifizethető-e ez a merchant.
+        'status', 'provider', 'provider_reference', 'decided_at', 'expires_at',
+        'created_at', 'updated_at',
+    ]);
+});
+
+it('a KIFIZETÉS kényszerei valóban zárnak', function () {
+    // A kényszerek a packet fő tervezési tartalma, és semmi nem mérte őket:
+    // a `paid_at` konzisztencia kikapcsolva és a pozitív összeg
+    // `<> -999999`-re rontva is zöld maradt minden.
+    $context = app(TenantContext::class);
+    $tenant = Tenant::create(['slug' => 'kifiz', 'name' => 'Kifiz', 'timezone' => 'UTC']);
+    $context->bind($tenant->id);
+
+    $row = fn (array $overrides): array => array_merge([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $tenant->id,
+        'amount_minor' => 31_000,
+        'currency' => 'HUF',
+        'state' => 'scheduled',
+        'idempotency_key' => 'payout-'.Str::random(8),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ], $overrides);
+
+    // Egy szabályos sor átmegy — enélkül a többi állítás arról is szólhatna,
+    // hogy semmi nem megy át.
+    DB::table('payouts')->insert($row([]));
+
+    // Nulla vagy negatív kifizetés nem kifizetés.
+    expect(fn () => DB::transaction(fn () => DB::table('payouts')->insert($row(['amount_minor' => 0]))))
+        ->toThrow(QueryException::class);
+
+    // „Kifizetve" időpont nélkül, és időpont „kifizetve" nélkül: mindkettő
+    // olyan sor, amiről nem lehet megmondani, mikor mozdult a pénz.
+    expect(fn () => DB::transaction(fn () => DB::table('payouts')->insert($row(['state' => 'paid']))))
+        ->toThrow(QueryException::class);
+
+    expect(fn () => DB::transaction(fn () => DB::table('payouts')->insert($row(['paid_at' => now()]))))
+        ->toThrow(QueryException::class);
+
+    // Ugyanaz a művelet kétszer egy kifizetés, nem kettő.
+    $key = 'payout-ismetelt';
+    DB::table('payouts')->insert($row(['idempotency_key' => $key]));
+
+    expect(fn () => DB::transaction(fn () => DB::table('payouts')->insert($row(['idempotency_key' => $key]))))
+        ->toThrow(QueryException::class);
+
+    // És a pénz nem indulhat sehonnan: ami úton van vagy megérkezett, annak
+    // meg kell mondania, MELYIK platform-egyenlegről ment.
+    expect(fn () => DB::transaction(fn () => DB::table('payouts')->insert($row([
+        'state' => 'sending',
+    ]))))->toThrow(QueryException::class);
 });

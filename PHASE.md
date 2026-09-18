@@ -3614,3 +3614,22 @@ Egy apróság, ami magáért beszél: a pénzkernel szerződéses tesztje a
 **kommentemben** lévő tiltott oszloptípus-példát fogta meg. Az őr szövegként
 olvassa a migrációkat; szűkíteni, hogy a kommenteket kihagyja, gyengébbé tenné
 annál a hibánál, amiért létezik. Átfogalmaztam.
+
+### Az M6.2 review-ja — és ami a PII-őrömmel történt
+
+Blokkoló nincs. Egy SHOULD-ot merge előtt javítottam, és ez a packet
+legtanulságosabb sora: a KYC-oszlopokat **tiltó** listával őriztem, és a mérés
+szerint átengedte a `tax_id`-t, az `iban`-t és a `birth_date`-et — pedig a
+migráció és ez a napló épp azt ígéri, hogy adóazonosítót és születési dátumot
+nem tartunk. **Egy átnevezés megkerülte az őrt.** A repóban van erre erősebb
+minta ugyanebből a célból (a `RowLevelSecurityTest` engedélyező listája a
+`gateway_object_owners`-re), és most ez is olyan: ha valaki oszlopot vesz fel a
+`kyc_profiles`-ra, ezt a sort is átírja, tehát valaki elolvassa — ami pontosan a
+packet saját érvelése arról, hogy a sémát egy adatvédelmi átvilágítás olvassa el.
+
+Két séma-kényszer is bekerült, amit a review szerint **most ingyen** meg lehetett
+tenni és utólag élő pénzen migrálna: egy kifizetés csak **azonos devizájú**
+platform-egyenlegről mehet (kompozit idegen kulcs a `(platform_account_id,
+currency)` páron), és ami úton van vagy megérkezett, annak meg kell mondania,
+melyik egyenlegről ment. A migráció kommentje eddig ígérte ezt, a kényszer nem
+tartotta.

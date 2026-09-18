@@ -17,13 +17,13 @@ return [
         'ledger_authoritative' => filter_var(env('LEDGER_AUTHORITATIVE', false), FILTER_VALIDATE_BOOLEAN),
 
         /*
-         * Facilitator mód (spec 2.3, 23.3) — a v2 kapcsolója.
+         * Facilitator mode (specifikáció 2.3, 23.3) — the v2 switch.
          *
-         * Ma a pénz a merchant saját szolgáltatói fiókjába megy, és a ventPay
-         * soha nem tartja. Facilitator módban a ventPay a merchant of record:
-         * tartja a pénzt, és tartozik vele tovább. Ez a különbség egy
-         * orchestrátor és egy pénzforgalmi intézmény között — tehát nem
-         * konfigurációs kérdés, hanem engedélyhez kötött emberi döntés.
+         * Today the money goes to the merchant's own provider account and
+         * ventPay never holds it. In facilitator mode ventPay is the merchant
+         * of record: it holds the money and owes it onward. That is the
+         * difference between an orchestrator and a payment institution — so
+         * not a configuration question but a licensed, human decision.
          */
         'facilitator' => filter_var(env('FACILITATOR_LIVE', false), FILTER_VALIDATE_BOOLEAN),
     ],

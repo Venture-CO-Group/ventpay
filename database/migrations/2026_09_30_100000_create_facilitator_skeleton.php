@@ -66,6 +66,11 @@ return new class extends Migration
             // same triple would make "which balance is this" unanswerable, and
             // that question has money on it.
             $table->unique(['provider', 'currency', 'livemode'], 'platform_accounts_one_per_balance');
+            // So a payout's foreign key can carry the currency with it. Without
+            // this a HUF payout could cite a EUR balance and the row would be
+            // perfectly valid — free to prevent while the table is empty, and a
+            // migration over live money afterwards.
+            $table->unique(['id', 'currency'], 'platform_accounts_id_carries_currency');
         });
 
         DB::statement(
@@ -98,9 +103,10 @@ return new class extends Migration
             $table->timestampTz('expires_at')->nullable();
             $table->timestampsTz();
 
-            $table->unique(['tenant_id', 'id']);
             // One profile per tenant. A second one would mean two answers to
-            // the same question, and a payout path would have to choose.
+            // the same question, and a payout path would have to choose — and
+            // this is strictly stronger than the usual `(tenant_id, id)` pair,
+            // which would only be a second index saying less.
             $table->unique('tenant_id', 'kyc_profiles_one_per_tenant');
             $table->foreign('tenant_id')->references('id')->on('tenants')->cascadeOnDelete();
         });
@@ -151,7 +157,11 @@ return new class extends Migration
             $table->unique(['tenant_id', 'id']);
             $table->unique(['tenant_id', 'idempotency_key'], 'payouts_one_per_operation');
             $table->foreign('tenant_id')->references('id')->on('tenants')->cascadeOnDelete();
-            $table->foreign('platform_account_id')->references('id')->on('platform_accounts');
+            // COMPOSITE, so the currency travels with the reference: a payout
+            // may only leave a balance held in the same currency it is paid in.
+            $table->foreign(['platform_account_id', 'currency'])
+                ->references(['id', 'currency'])
+                ->on('platform_accounts');
             $table->index(['tenant_id', 'state', 'scheduled_for'], 'payouts_due');
         });
 
@@ -168,6 +178,11 @@ return new class extends Migration
         DB::statement(
             "alter table payouts add constraint payouts_paid_has_a_time
              check ((state = 'paid') = (paid_at is not null))"
+        );
+
+        DB::statement(
+            "alter table payouts add constraint payouts_in_flight_leaves_from_somewhere
+             check (state not in ('sending', 'paid') or platform_account_id is not null)"
         );
 
         TenantPolicy::apply('payouts', ['select', 'insert', 'update']);
