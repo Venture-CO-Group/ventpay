@@ -419,3 +419,43 @@ A `docker-compose.yml`-ben nincs scheduler szolgáltatás, és sehol nincs
   „nincs szolgáltatói főkönyv" zárási út emberi aláírással.
 - **Húsz tesztfájl hív `forget()`-et, és egyik sincs átnézve további kötetlen `count() === 0` tautológiákra.** A fenti szerződéses őr pont ezt mérné meg; a minta
   mérete alapján érdemes előre venni.
+
+## M6.1 — mérési adósság a SimplePay adapter körül
+
+A packet négy biztonsági kört futott. Ami maradt, az **nem hibás kód** — minden
+vizsgált ág helyesen viselkedik —, hanem olyan viselkedés, amit ma semmi nem
+őriz. A #61 a DRÓTFORMÁT tartja és a `PAYMENTS_DRIVER` kapun lóg; az alábbiak
+akkor is igazak maradnak, ha a sandbox-menet sosem történik meg.
+
+- **A végponttól a feldolgozásig vezető út fele meg van írva.** A meglévő teszt
+  addig megy, hogy az értesítés nem esik a „nem érdekel" ágra, és ott megáll: a
+  tulajdonos feloldása előbb dob, mert nincs mögötte fizetés és attempt. A
+  hiányzó fél pontosan az a hely, ahol a B6 (rossz névtérben kérdezés) egy
+  körrel korábban kiderült volna. Egy teljes fixture — fizetés, attempt,
+  szolgáltatói fiók — és a `/query` kimenő törzsének állítása zárná.
+- **A `Carbon::ISO8601` formátumbejegyzés fedetlen.** A dátumteszt minden
+  bemenetét a `Y-m-d\TH:i:sP` is elolvassa; a kettő között a kettőspont nélküli
+  eltolás (`+0200`) a különbség, és arra nincs eset.
+- **A `simplepay.refund` és `simplepay.reversed` lekerült a router listájáról**,
+  mert két nem igazolt státuszszóra állt két nem mért bejegyzés. A #61 (g)
+  válasza után kerülnek vissza, teszttel. Amíg nincsenek ott, egy ilyen
+  értesítés **hangosan** bukik: a listán kívüli `simplepay.*` típus kivételt
+  dob, nem a csendes „tárolva, feldolgozatlan" ágra esik. A csend a Stripe-nál
+  helyes — az sok típust küld, amire senki nem iratkozott fel —, itt viszont a
+  típus a szolgáltató saját státuszszavából képződik, az IPN az egyetlen
+  értesítés, és rekonciliáció sincs mögötte.
+- **Instabil `FxConversionPropertyTest`.** Három teljes készlet-futásból egy 23
+  bukással zárt, mind ebből a fájlból (kerekítés, monotonitás, jóváírás-tükör);
+  a fájl önmagában ötször egymás után zöld. Auto-merge mellett egy flaky
+  property-teszt megér egy ránézést — nem ebben a packetben, de nem is
+  felejtendő.
+- **A hetedik tiltás őre csak az ELSŐ szolgáltatóra van felhúzva.** A
+  `GatewayIsolationTest` a „Stripe-szó csak a Stripe adapterben" szabályt méri;
+  ugyanolyan alakú `simplepay` szivárgást a `Payments/Domain`-be **zölden
+  átenged** (mérve). Ma nincs valódi szivárgás — a szolgáltatónév a factoryban,
+  a routerben, a telepítés-ellenőrzőben, a webhook-útvonalban és a configban
+  fordul elő, Domainben és `Http/Resources`-ban sehol —, de az M6 egész
+  premisszája az, hogy a második szolgáltató **adapter marad, nem projekt**, és
+  ezt ma csak az elsőre méri bárki. Az őr általánosítása
+  (szolgáltatónév + engedélyezett adapter-könyvtár párokra) a következő adapter
+  előtt esedékes.

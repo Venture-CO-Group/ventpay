@@ -47,6 +47,28 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         'charge.refund.updated' => GatewayObjectKind::Refund,
         'refund.updated' => GatewayObjectKind::Refund,
         'refund.failed' => GatewayObjectKind::Refund,
+
+        // The second provider. Its notification is the ONLY one it sends —
+        // the payment finishes on a hosted page, and with no ledger export
+        // there is no reconciliation to find what this list misses. An
+        // unlisted type is stored and ignored WITHOUT an alarm, which is right
+        // for the types nobody subscribed to and was silently wrong here: a
+        // SimplePay invoice would simply never have been settled.
+        'simplepay.finished' => GatewayObjectKind::PaymentIntent,
+        'simplepay.authorized' => GatewayObjectKind::PaymentIntent,
+        'simplepay.notauthorized' => GatewayObjectKind::PaymentIntent,
+        'simplepay.fraud' => GatewayObjectKind::PaymentIntent,
+        'simplepay.cancelled' => GatewayObjectKind::PaymentIntent,
+        'simplepay.timeout' => GatewayObjectKind::PaymentIntent,
+        'simplepay.init' => GatewayObjectKind::PaymentIntent,
+        // `refund` and `reversed` are NOT here. Two entries stood for two
+        // status words whose existence this adapter cannot establish — the
+        // status constants do not carry them, and nothing has been measured
+        // against a live provider. A routed type nobody can produce is not a
+        // capability, it is a guess with a `Refund` label on it; HUMAN-QUEUE
+        // #61 (g) asks whether those words exist, and they come back here with
+        // a test when the answer does.
+        'simplepay.inprogress' => GatewayObjectKind::PaymentIntent,
     ];
 
     public function __construct(
@@ -72,6 +94,27 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         }
 
         $kind = self::HANDLED[$event->type] ?? null;
+
+        // On the PROVIDER, not on the type's prefix: the type is built from the
+        // provider's own status word, and a future adapter that spells one
+        // without the prefix would silently fall back to the quiet branch.
+        if ($kind === null && $event->provider === 'simplepay') {
+            // NOT the silent branch, for this provider. The quiet "stored and
+            // ignored" is right where a provider sends dozens of types nobody
+            // subscribed to — that is Stripe. Here the type is built from the
+            // provider's own status word, the IPN is the ONLY notification
+            // there is, and with no ledger export there is no reconciliation
+            // behind it. So an unlisted `simplepay.*` type is by definition
+            // something we did not expect, and the one thing it must not do is
+            // disappear. Measured: `REFUND` and `REVERSED` came back 200,
+            // stored, `ignored`, with no alarm — where the same event under a
+            // listed type raises and reaches the dead letter, visibly.
+            throw new RuntimeException(
+                "A SimplePay notification of type {$event->type} reached the processor and nothing "
+                .'handles it. The provider sends one notification per payment and there is no '
+                .'reconciliation behind it, so this cannot be ignored quietly.'
+            );
+        }
 
         if ($kind === null) {
             // Stored, unprocessed, no alarm. Stripe sends types nobody

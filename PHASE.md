@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M6.0 — A képességlista teherhordóvá tétele (`feat/m6-second-gateway`)
+**Aktuális packet:** M6.1 — Második gateway adapter (`feat/m6-barion`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -3393,7 +3393,7 @@ Az M0 lezárása előtt **nincs párhuzamos track**. A `--track` argumentum ilye
 
 ---
 
-## M6.0 packet — A képességlista teherhordóvá tétele (2026-09-17)
+## M6.0 packet — A képességlista teherhordóvá tétele ✅ KÉSZ (PR #32, 2026-09-17)
 
 Ág: `feat/m6-second-gateway`. A fázisterv M6-ja a **második gateway adaptert**
 nevezi a fázis lakmusztesztjének: *„Ha a felvételéhez a core-t módosítani kell,
@@ -3434,3 +3434,106 @@ Ez a packet tehát nem az adapter, hanem **az adapter előfeltétele**: a másod
 gateway ott fog különbözni az elsőtől, ahol a képességlista különbözik, és egy
 listát, amit senki nem olvas, nem lehet különbözésre használni. A Barion/SimplePay
 adapter a következő packet.
+
+---
+
+## M6.1 packet — A második gateway adapter (2026-09-17)
+
+Ág: `feat/m6-barion` → **SimplePay** lett. Fejlesztési terv M6: *„A második
+gateway adapter a fázis lakmusztesztje. Ha a felvételéhez a core-t módosítani
+kell, az absztrakció rossz, és azt itt kell javítani, nem a harmadik
+adapternél."*
+
+**A tiltás teljesült: egyetlen sor sem változott a `Payments/Domain` vagy a
+`Billing` alatt.** Ami változott, az az M6.0-ban történt, ez előtt — és azt is
+ez a packet találta meg.
+
+**Miért SimplePay és nem Barion.** Mert **aláírja** a visszahívásait. Egy
+szolgáltató, ami nem ír alá, a bejövő webhook biztonsági kapuját írná át: a
+`WebhookVerification` ma pontosan két állapotot ismer — hiteles vagy
+hamisítvány —, és a kontroller az elsőt kapunak használja. Egy harmadik állapot
+(„hitelesítetlen, csak trigger") valódi tervezési döntés, biztonsági
+következményekkel, és nem lehet egy adapter mellékhatása. A BACKLOG rögzíti az
+esetet arra, amikor egy ilyen szolgáltató tényleg jön.
+
+**Amiben az adapter valóban különbözik, és mibe kerül:**
+
+- **Nincs főkönyvi export.** A `payout_reporting` nincs a listáján, tehát a
+  rekonciliáció megtagadja magát — ez az M6.0 egésze, itt élesben. A hónap
+  ezzel az adapterrel nem zárható a szolgáltató saját könyveiből
+- **Nincs nulla összegű kártyatárolás.** A `createSetupIntent` elutasít, nem
+  ad vissza kitalált hivatkozást. A kártya egy VALÓDI fizetés mellékhatásaként
+  lesz újra terhelhető
+- **Nincs szerverről indított lemondás.** A fizetőoldal a szolgáltató óráján
+  jár le. Egy jelentett lemondás, ami nem történt meg, élve hagyja a kihívást:
+  a vevő kifizethet egy bizonylatot, amit már leírtunk
+- **Az aláírásban nincs időbélyeg**, tehát a visszajátszás elleni védelem az
+  esemény-azonosító egyediségére csúszik, nem egy tűrési ablakra. Az ellenőrző
+  ezt kimondja, mert a következő olvasó különben azt hinné, hogy a két adapter
+  ugyanazt védi
+
+**Amit a packet menet közben talált:**
+
+- **A séma beégetve tartja a szolgáltatók listáját.** A
+  `gateway_accounts_provider_known` CHECK `('stripe')`-ot enged, tehát egy
+  második adapter MIGRÁCIÓT kíván. Nem a `Domain`, hanem a séma — és a
+  konstrukció helyes: az eredeti migráció kommentje szerint egy új név ott
+  szándékos aktus, ami miatt valaki odanéz. Most odanéztem
+- **Két szerződéses őr azonnal harapott az új kódon**, és mindkettő jogosan: a
+  `fromProvider(string|int|float …)` `float` típusjelölése a pénzt kezelő
+  osztályban az első tiltás (a megoldás `mixed` + `is_float()` — ÉSZREVENNI
+  kell egy float érkezését, nem meghívni rá), és egy beégetett `16`-os
+  mélységkorlát a kliensben, aminek egy helyen kell élnie
+
+**Ami nincs ellenőrizve: a drótforma.** A mezőnevek, állapotszavak és hibakódok
+abból a megértésből származnak, ami az íráskor rendelkezésre állt. Ugyanaz a
+kockázat, mint a Számlázz.hu adapternél, és ugyanaz a válasz: **HUMAN-QUEUE
+#61**, a driver nem billenthető sandbox-menet nélkül. Egy rossz hibakód-leképzés
+nem összeomlás, hanem rossz DÖNTÉS — egy `stolen_card`, amit `declined`-nak
+olvasunk, újrapróbálja a behajtás.
+
+### Az M6.1 első review-köre — az adapter kész volt, és a pénz sosem érkezett volna be
+
+Öt blokkoló, és a legsúlyosabb nem az adapterben volt, hanem **a határán, ahol
+egyetlen teszt sem járt.** Az adapter minden tesztje zöld volt, a kriptója
+helyes, a KAT vektorai függetlenül reprodukálva — és a webhook **soha nem ért el
+feldolgozásig.** Három független törés ugyanazon az úton:
+
+1. a `/webhooks/{provider}` útvonal zárt listája csak `stripe`-ot ismert → 404;
+2. a `RoutingEventProcessor` ismert típuslistája csak Stripe-neveket → a
+   `simplepay.finished` „nem érdekel minket" ágra esett, **riadó nélkül** (ami a
+   Stripe-nál helyes, és itt pont a fordítottja volt igaz);
+3. a `parseEvent` a MEGRENDELÉS hivatkozását adta objektum-hivatkozásnak, a mag
+   viszont a TRANZAKCIÓ azonosítóját claimeli → feloldatlan objektum, öt
+   újrapróbálás, dead letter.
+
+És mindez azon a szolgáltatón, ahol a fizetés a hosztolt oldalon fejeződik be —
+az IPN az **egyetlen** értesítés —, és ahol `payout_reporting` híján
+rekonciliáció sincs, ami utólag megtalálná. **Egy SimplePay-jel kifizetett
+számla soha nem lett volna kiegyenlítve.**
+
+A másik négy:
+
+- **A válasz-aláírás visszatükrözéssel megkerülhető volt.** Mindkét irány
+  ugyanazzal a kulccsal és konstrukcióval van aláírva, tehát egy érvényes
+  (törzs, aláírás) pár az egyik irányban érvényes a másikban is — és aki a
+  választ ki tudja cserélni, az pont az, aki a kérést látja. Mérve: a kérést
+  válaszként visszajátszva egy visszatérítés, ami a szolgáltatóig el sem jutott,
+  „elfogadva, folyamatban" lett. A só választja el a két irányt
+- **Az esemény-azonosítónak két széthúzó munkája van**: stabilnak kell lennie
+  (az újraküldés duplikátum), és értesítésenként egyedinek (a második valódi —
+  a pénz beérkezése egy engedélyezés után — ne nyelődjön el). A `transactionId`
+  önmagában csak az elsőt tudta. Most az értesítés saját tényeinek digestje
+- **A visszatérítés idempotencia-kulcsa sehova nem ment el.** A `findRefund()`
+  ezzel a kulccsal kérdez rá a szolgáltatóra, amit az sosem kapott meg: egy
+  időtúllépéses visszatérítés **örökre `unknown`** maradt volna, és
+  rekonciliáció sincs, ami feloldaná. Ez egyben a harmadik tiltás megsértése
+- **Az `AUTHORIZED` kiegyenlítésnek számított**, miközben az adapter nem tud
+  capture-t. Egy foglalás így rendezett bizonylatot és könyvelt bevételt adott
+  volna, a zárolás pedig napokon belül lejár. A fájl mindenhol máshol
+  visszautasítja a találgatást — itt a drága irányba találgatott
+
+**És egy teszt, ami semmit nem mért.** A KAT vektorok elfogadását állító sor a
+Pest `toContain`-jét `(tű, üzenet)` párnak használta, holott az **variadikus
+tűlista** — tehát a második argumentum is tűként számított, és egy elutasított
+aláírás is átment rajta. Négy vektorból egy volt valóban bizonyítva.

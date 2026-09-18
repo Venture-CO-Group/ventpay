@@ -64,6 +64,11 @@ final class VentpayVerifyDeploymentCommand extends Command
             fn (): ?string => $this->everyUsedDigestKeyIsConfigured(),
         );
 
+        $failed += $this->check(
+            'the configured gateway endpoint says which world it is in',
+            fn (): ?string => $this->gatewayEndpointIsNamed(),
+        );
+
         if ($failed > 0) {
             $this->error("{$failed} check(s) failed. Deploying now would stop partway.");
 
@@ -362,6 +367,28 @@ final class VentpayVerifyDeploymentCommand extends Command
             .implode(', ', $described).'. If those secrets are gone, the batches behind them can '
             .'be reported and billed a second time; if the slot was only renamed and its secret '
             .'lives on under another name, nothing was freed. Check which of the two it is.';
+    }
+
+    /**
+     * The second gateway derives live-ness from its endpoint HOST, so an
+     * unset or unrecognised endpoint is not a detail — it decides whether the
+     * configured key moves real money. The default is the sandbox, which is
+     * the safe direction and therefore the one an operator forgets to change.
+     */
+    private function gatewayEndpointIsNamed(): ?string
+    {
+        if ((string) Config::get('ventpay.payments.driver') !== 'simplepay') {
+            return null;
+        }
+
+        $endpoint = (string) Config::get('ventpay.payments.simplepay.endpoint');
+        $host = parse_url($endpoint, PHP_URL_HOST);
+
+        return match ($host) {
+            'secure.simplepay.hu', 'sandbox.simplepay.hu' => null,
+            default => "The SimplePay endpoint host '".(is_string($host) ? $host : '')."' is neither "
+                .'the live nor the sandbox one, so nothing can say whether this deployment moves real money.',
+        };
     }
 
     private function database(): ConnectionInterface

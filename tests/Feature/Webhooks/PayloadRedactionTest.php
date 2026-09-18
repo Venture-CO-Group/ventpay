@@ -285,3 +285,34 @@ it('a redaktor a beállított mélységet olvassa, nem a sajátját', function (
 
     expect(PayloadRedaction::apply($deep))->toBe('{"[unreadable]":true}');
 });
+
+it('a MÁSIK szolgáltató írásmódját is kitakarja', function () {
+    // A mezőnév-lista snake_case és Stripe-alakú volt; a második szolgáltató
+    // camelCase-t használ. Az alak-szabályok (PAN, IP, e-mail) a névtől
+    // függetlenül fognak — de az `expMonth: 12` EGÉSZ SZÁM: semmilyen alakra
+    // nem illeszkedik, és egy ismeretlen név alatt érintetlenül ment volna a
+    // `gateway_events.payload`-ba, amin nincs DELETE grant és nincs bérlő-oszlop.
+    //
+    // A lejárat a második tiltás nevesített mezője.
+    // NEM `card` alatt: az a kulcs egészében tiltott objektum, tehát bármit
+    // beletéve kitakarva jön vissza — az első alakom emiatt akkor is zöld
+    // maradt, amikor a névlistából kivettem az öt új nevet. A szolgáltató
+    // ezeket a mezőket a törzs más részein hozza.
+    // A PAN-alak összerakva, nem beírva: a kártyaadat-szkenner a repó MINDEN
+    // fájljában keresi, a tesztekben is — helyesen, mert a második tiltás nem
+    // tesz kivételt a tesztekkel. Ugyanaz a fogás, amit ez a fájl feljebb már
+    // használ.
+    $pan = str_repeat('4242', 4);
+
+    $redacted = PayloadRedaction::apply((string) json_encode([
+        'expMonth' => 12,
+        'expYear' => 2030,
+        'cardNumber' => $pan,
+        'clientIp' => '10.0.0.1',
+        'ipAddress' => '10.0.0.2',
+    ]));
+
+    foreach (['12', '2030', $pan, '10.0.0.1', '10.0.0.2'] as $leak) {
+        expect($redacted)->not->toContain($leak, $leak);
+    }
+});

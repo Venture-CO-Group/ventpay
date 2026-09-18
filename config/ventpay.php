@@ -129,6 +129,30 @@ return [
             // Specifikáció 12.5.
             'webhook_tolerance_seconds' => 300,
         ],
+
+        /*
+         * A második gateway — a fázis lakmusztesztje (fejlesztési terv M6).
+         *
+         * Magyar szolgáltató, forintra és a család vevőkörére; és azért ő,
+         * mert ALÁÍRJA a visszahívásait. Egy szolgáltató, ami nem ír alá,
+         * a bejövő webhook biztonsági kapuját írná át — az a
+         * `WebhookVerification` ma pontosan két állapotot ismer, hiteles vagy
+         * hamisítvány —, és egy ilyen döntés nem lehet egy adapter
+         * mellékhatása. Az esetet a BACKLOG rögzíti.
+         */
+        'simplepay' => [
+            'merchant' => env('SIMPLEPAY_MERCHANT', ''),
+            'secret' => env('SIMPLEPAY_SECRET_KEY', ''),
+            // A sandbox és az éles URL külön kulcs, nem egy kapcsoló: egy
+            // elgépelt logikai érték nem küldhet éles pénzt sandboxba vagy
+            // fordítva.
+            //
+            // Az alapértelmezés a SANDBOX. Mivel az élesség ebből a hosztból
+            // következik, egy éles alapérték azt jelentené, hogy a be nem
+            // állított konfiguráció az éles világra mutat — a rossz irányba
+            // tévedés.
+            'endpoint' => env('SIMPLEPAY_ENDPOINT', 'https://sandbox.simplepay.hu/payment/v2'),
+        ],
     ],
 
     'webhooks' => [

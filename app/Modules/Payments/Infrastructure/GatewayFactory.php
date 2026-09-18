@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Infrastructure\SimplePay\SimplePayGateway;
 use App\Modules\Payments\Infrastructure\Stripe\StripeGateway;
 use App\Support\Drivers\LiveSwitch;
 use Illuminate\Contracts\Container\Container;
@@ -31,6 +32,7 @@ final class GatewayFactory
         return match ($driver) {
             'null' => $this->container->make(NullGateway::class),
             'stripe' => $this->container->make(StripeGateway::class),
+            'simplepay' => $this->container->make(SimplePayGateway::class),
             // The error says which of the two is missing: a switch that is off
             // and an adapter that does not exist are different problems.
             default => throw new RuntimeException("No payment gateway adapter named '{$driver}' exists yet."),
