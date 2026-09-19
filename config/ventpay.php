@@ -632,15 +632,34 @@ return [
                         ['account' => '2400', 'side' => 'credit', 'amount' => 'refund_due'],
                     ],
                 ],
-                // Written off. The VAT reverses — it was never collected — and
-                // what is left is a loss, not a reduction of revenue: the
-                // supply happened and the invoice was real.
+                // Written off. The revenue stays earned — the supply happened
+                // and the invoice was real — so what is lost is the claim, and
+                // a claim is an expense rather than negative revenue.
+                //
+                // THE WHOLE GROSS, and the VAT does NOT reverse here. Owner
+                // decision of 2026-09-19 (HUMAN-QUEUE #1/b): reducing output
+                // tax under Áfa tv. 77. § (7) has conditions, and a dunning
+                // run does not establish them. So the customer will not pay
+                // the VAT either and we still owe it — which makes the loss
+                // the gross amount. When somebody has checked the conditions,
+                // `vat_reversed` below moves the tax, and only then.
                 'uncollectible' => [
                     'description' => 'Billing document written off as uncollectible',
                     'lines' => [
-                        ['account' => '2100', 'side' => 'debit', 'amount' => 'tax'],
-                        ['account' => '5300', 'side' => 'debit', 'amount' => 'net'],
+                        ['account' => '5300', 'side' => 'debit', 'amount' => 'total'],
                         ['account' => '1200', 'side' => 'credit', 'amount' => 'total'],
+                    ],
+                ],
+                // The other half of that decision: a human act, after the
+                // write-off, reducing the output tax and the loss booked with
+                // it. Deliberately NOT the credit note's lines, although 2100
+                // is debited in both — a credit note takes the tax BASE back
+                // as well (4100), and this does not. The supply happened.
+                'vat_reversed' => [
+                    'description' => 'VAT reversed on an uncollectible receivable',
+                    'lines' => [
+                        ['account' => '2100', 'side' => 'debit', 'amount' => 'tax'],
+                        ['account' => '5300', 'side' => 'credit', 'amount' => 'tax'],
                     ],
                 ],
             ],

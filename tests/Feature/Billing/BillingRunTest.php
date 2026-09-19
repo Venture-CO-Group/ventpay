@@ -17,6 +17,7 @@ use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
@@ -1227,6 +1228,86 @@ it('a fagyasztás az adót, a periódust és a feleket is tartja, nem csak az ö
     'customer_id' => ['customer_id', '00000000-0000-4000-8000-000000000002'],
     'finalized_at — a fagyasztás pillanata' => ['finalized_at', '2026-01-01T00:00:00+01:00'],
 ]);
+
+it('a fagyasztás ENGEDÉLYEZŐ lista: amit nem nevez meg, az nem mozdulhat', function () {
+    // A trigger 2026-09-20-ig a FAGYOTT oszlopokat sorolta fel, tehát minden
+    // azóta hozzáadott oszlop némán mozgathatóvá vált egy kiállított
+    // bizonylaton. Ugyanaz a hibaosztály, amit az M6.2 review-ja talált egy
+    // adatvédelmi őrben: ott egy ÁTNEVEZÉS sétált el a tiltólista mellett, itt
+    // egy HOZZÁADÁS.
+    //
+    // Ez a teszt nem egy listát ismétel meg, hanem a sémából olvas: ami
+    // oszlop van, és nincs a mozdítható néven, arra az UPDATE-nek a trigger
+    // SAJÁT üzenetével kell elhasalnia. Egy jövőbeli migráció oszlopa így
+    // automatikusan mérve van — és ha valaki szándékosan mozdíthatóvá teszi,
+    // ezt a sort is át kell írnia, ami pont a kívánt hatás.
+    $movable = ['status', 'voided_at', 'updated_at', 'credited_total_minor', 'credited_tax_minor', 'vat_reversed_at', 'billing_run_id'];
+
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->first();
+    $this->documents->finalize($document->id);
+
+    /** @var Collection<int, object> $columns */
+    $columns = DB::table('information_schema.columns')
+        ->where('table_name', 'billing_documents')
+        ->whereNotIn('column_name', $movable)
+        ->get(['column_name', 'data_type']);
+
+    expect($columns)->not->toBeEmpty();
+
+    foreach ($columns as $column) {
+        $name = (string) $column->column_name;
+
+        // Egy MÁSIK érték, típus szerint. Nem kell értelmesnek lennie: a
+        // triggernek a kényszerek ELŐTT kell megszólalnia, és pont ezt
+        // méri az, hogy a trigger saját üzenetét várjuk, nem akármilyen
+        // adatbázis-hibát.
+        $value = match (true) {
+            str_contains((string) $column->data_type, 'timestamp') => '2001-01-01T00:00:00+00:00',
+            (string) $column->data_type === 'uuid' => 'deadbeef-face-4000-8000-feedfacecafe',
+            str_contains((string) $column->data_type, 'int') => 424_242,
+            default => 'ZZZ',
+        };
+
+        DB::statement('savepoint allowlist_probe');
+
+        try {
+            DB::table('billing_documents')->where('id', $document->id)->update([$name => $value]);
+
+            throw new RuntimeException("A(z) {$name} oszlop MOZDULT egy kiállított bizonylaton.");
+        } catch (QueryException $exception) {
+            // `str_contains` + `toBeTrue`, nem `toContain`: az utóbbi minden
+            // további argumentumot KERESENDŐ SZÖVEGNEK vesz, nem üzenetnek —
+            // az első alakom emiatt a saját hibaüzenetét kereste a Postgres
+            // válaszában, és minden oszlopon elbukott.
+            expect(str_contains($exception->getMessage(), 'frozen'))->toBeTrue(
+                "A(z) {$name} oszlopot nem a fagyasztás utasította vissza, hanem: ".$exception->getMessage()
+            );
+        } finally {
+            DB::statement('rollback to savepoint allowlist_probe');
+        }
+    }
+});
+
+it('amit a fagyasztás MEGNEVEZ, az mozdul', function () {
+    // A párja. Enélkül az előző teszt egy mindent visszautasító triggerrel is
+    // zöld volna — és egy bizonylat, amin a helyesbítés nem könyvelhető, pont
+    // annyira használhatatlan, mint egy, amin az összeg átírható.
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->first();
+    $this->documents->finalize($document->id);
+
+    DB::table('billing_documents')->where('id', $document->id)->update([
+        'credited_total_minor' => 1,
+        'credited_tax_minor' => 0,
+        'updated_at' => now(),
+    ]);
+
+    expect((int) DB::table('billing_documents')->where('id', $document->id)->value('credited_total_minor'))
+        ->toBe(1);
+});
 
 it('a számlázási frontier csak előre mozdulhat', function () {
     // Visszafelé mozgatva egy már kiszámlázott periódus nyílna meg másodszori

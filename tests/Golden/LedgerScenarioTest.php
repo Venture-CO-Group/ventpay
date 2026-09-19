@@ -213,6 +213,7 @@ it('van aranyminta, és minden kötelező forgatókönyv megvan', function () {
     // zöld, mert bizonyítéknak látszik. Tíz a terv szerinti kötelező készlet,
     // a tizenegyedik a kedvezményes eset: azt egy review-kör tette hozzá,
     // miután kiderült, hogy a „bevétel a végösszeg mínusz az ÁFA, nem a
-    // listaár" állítást egyetlen forgatókönyv sem mérte.
-    expect(ledger_scenarios())->toHaveCount(13);
+    // listaár" állítást egyetlen forgatókönyv sem mérte. A tizennegyedik a
+    // behajthatatlan követelés ÁFÁ-jának visszafordítása (HUMAN-QUEUE #1/b).
+    expect(ledger_scenarios())->toHaveCount(14);
 });

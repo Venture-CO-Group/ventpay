@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M6.2 — v2 séma-csontváz (`feat/m6-v2-stubs`)
+**Aktuális packet:** M6.3 — a helyesbítő ága (`feat/m6-credit-note-ledger`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -16,7 +16,7 @@
 | M3 — Adó + FX + Számlázz.hu (Track C) | ✅ kész | `m3` |
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | 🟡 részben kész (M5.1 és az SDK blokkolva, #56) | — |
-| M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0, M6.1 kész) | — |
+| M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3 kész) | — |
 
 ## M5.3 packet állapota — Kimenő webhook-kézbesítés (2026-09-17)
 
@@ -3679,6 +3679,101 @@ belsejéből olvasható ki, nem megállapodás.*
 
 | Packet | Mi |
 |---|---|
-| **M6.3** | #20 rövidített ablak arányosítása · #1/b ÁFA-visszafordítás külön eseményként · #55 helyesbítő kibocsátó · #52 token-ÁFA · #33 `ventpay:reopen-period` |
-| **M6.4** | Törlési út: anonimizálás + token-tömörítés (#10, #12, #14, #15, #47, #48, #50, #53, #54) |
+| **M6.3** ✅ | #1/b ÁFA-visszafordítás külön eseményként · #55 helyesbítő kibocsátó |
+| **M6.4** | #33 `ventpay:reopen-period` · #52 token-ÁFA (a Tax modul bontásával) |
+| **M6.5** | #20 rövidített ablak arányosítása |
+| **M6.6** | Törlési út: anonimizálás + token-tömörítés (#10, #12, #14, #15, #47, #48, #50, #53, #54) |
 | **Tulajdonosi** | #56 privát registry — ezzel az M5.1 és az SDK azonnal indulhat |
+
+A felosztás 2026-09-20-án lett négy packet: az eredeti öt tétel egy PR-ban
+nagyobb lett volna, mint amit egy második reviewer végig tud olvasni.
+
+---
+
+## M6.3 packet — A helyesbítő ága, és ami nem fordul vissza magától (2026-09-20)
+
+Ág: `feat/m6-credit-note-ledger`. HUMAN-QUEUE #55 és #1/b, tulajdonosi
+döntések 2026-09-19.
+
+**Két tétel, egy ok.** Mindkettő ugyanarról szól: az ÁFA és a bevétel útja
+visszafelé. Egy helyesbítőnél az adóalap is visszamegy; egy behajthatatlan
+követelésnél NEM megy vissza magától. A két esetet eddig ugyanaz a
+gondolkodásmód kezelte, és az egyik rossz volt.
+
+### #55 — a kibocsátó, aminek a hiánya NULLA volt
+
+A `billing_document.credited` leképzése az M4.1 óta a konfigurációban állt, és
+soha nem sült el. A `finalized`, a `paid`, a `voided` és az `uncollectible`
+mind ki van bocsátva — a `credited` az egyetlen, ami nem volt. **A bevétel
+tehát bement és nem jött ki:** a 4100 és a 2100 minden valaha kiállított
+helyesbítő összegével túl lett volna, és a `payment.refunded` leképzése egy
+olyan 2400-as kötelezettséget terhelt volna, amit semmi nem hozott létre.
+
+A `LedgerMappingsHaveProducersTest` mondta ki elsőként, és ez a packet az, ami
+leveszi a halasztási listáról.
+
+**Amit a gyártónak el kellett találnia:**
+
+- **az ADÓ ARÁNYOSÍTÁSA a MARADÉKBÓL.** Egy részleges helyesbítő adótartalmát
+  nem szabad adókulcsból újraszámolni: az a tizenegyedik tiltás felé vezet, és
+  rossz is, mert a bizonylat adója a véglegesítéskor FAGYOTT. Az arányosítás a
+  bizonylat saját befagyott számaiból megy, a platform largest-remainder
+  allokátorával — és nem az eredetiből, hanem abból, ami MÉG nincs
+  helyesbítve. Így a részek bitre kiadják az egészet, bárhogy vágják fel a
+  bizonylatot; két független kerekítés az eredetihez képest eltévedne
+- **a KÉT ELLENSZÁMLA.** Ami ki van fizetve, azt vissza kell adni (2400); ami
+  nincs, az egyszerűen megszűnik követelésnek lenni (1200). A kettő összege a
+  helyesbítő összege — és a mapper mérlegellenőrzése ezt ingyen megméri
+- **az ÖSSZEG-HATÁR**, több lépésen át is: többet helyesbíteni, mint amennyi a
+  bizonylaton áll, negatív követelést csinálna
+
+### #1/b — a leírás a BRUTTÓT viszi, és az ÁFA külön eseményben fordul vissza
+
+A `uncollectible` leképzéséből kikerült a `2100 tartozik` sor. Az Áfa tv.
+77. § (7) szerint a fizetendő adó csökkentése feltételekhez kötött, és azokat
+nem egy dunning-futás állapítja meg.
+
+**Amit a döntés mondata nem mond ki, és a kiegyenlítettség eldönt:** ha a
+`2100 tartozik` sor kimarad és a követelés egészében megszűnik, akkor a
+veszteség a BRUTTÓ. A vevő az adót sem fogja megfizetni, nekünk viszont be kell
+fizetnünk. Ez az egyetlen kiegyenlített olvasata a döntésnek, és számvitelileg
+is ez a helyes — a behajthatatlan követelés leírása a bruttó összegen történik.
+**Ha a tulajdonos vagy a könyvelő mást gondolt, ez az a sor, amit vissza kell
+írni.**
+
+A visszafordítás új esemény (`billing_document.vat_reversed`,
+`2100 tartozik / 5300 követel`), kibocsátója a `ventpay:reverse-vat` parancs:
+kötelező indokkal, auditba írva, bizonylatonként egyszer. Ugyanaz az érv, mint
+a #33 zárás-visszanyitásánál — *egy adójogi lépés, amiről csak egy `psql`
+history tud, ugyanaz a hiba, mint egy automatikus lépés, amiről senki nem
+döntött: a nyom hiánya.*
+
+**A 10-es aranyminta változott**, és ez a tizennegyedik tiltás esete: külön
+commit, kimondott indoklás a fixture `source` mezőjében és a fixture-README-ben,
+és a változás oka egy megváltozott ÜZLETI SZABÁLY, nem a kód. Új forgatókönyv:
+`14-vat-reversed.json`.
+
+### Amit a packet MELLÉKESEN talált — a fagyasztó trigger tiltólista volt
+
+A `billing_documents` fagyasztó triggere a FAGYOTT oszlopokat sorolta fel.
+Tehát **minden azóta hozzáadott oszlop némán mozgathatóvá vált** egy kiállított
+bizonylaton — és a következő migráció oszlopa is az lett volna.
+
+Ugyanaz a hibaosztály, amit az M6.2 review-ja talált egy adatvédelmi őrben:
+ott egy ÁTNEVEZÉS sétált el a tiltólista mellett, itt egy HOZZÁADÁS. A trigger
+mostantól ENGEDÉLYEZŐ lista (`to_jsonb(new) - movable`), és egy szerződéses
+teszt a SÉMÁBÓL olvassa ki, mely oszlopokra kell a triggernek megszólalnia —
+nem egy listát ismétel meg, tehát egy jövőbeli oszlop automatikusan mérve van.
+
+*A tiltólista kétszer volt rossz válasz két hét alatt, két egymástól független
+helyen. Ez már nem véletlen: alapértelmezésben engedélyező listát írunk.*
+
+### Az M6.3 mérése
+
+A mutációs futás nyolc defektet ültetett; hét azonnal elbukott, egy TÚLÉLT:
+az ÁFA-visszafordítás alkalmazásszintű „már megtörtént" ellenőrzését egyedül
+kivéve minden zöld maradt, mert a feltételes `UPDATE` és mögötte a trigger
+ugyanazt fogja meg. Nem kártékony — rétegzett védelem —, de kimondva: az a sor
+az OLVASHATÓ ELUTASÍTÁS, nem az őr. A komment ezt most megmondja.
+
+

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Domain\Contracts;
 
 use App\Modules\Billing\Domain\Documents\DocumentRef;
+use App\Modules\Platform\Domain\Money\Money;
 
 /**
  * What can be done to a billing document once it exists.
@@ -55,4 +56,49 @@ interface BillingDocuments
      * than raising, because the run that writes it off can be repeated.
      */
     public function writeOff(string $documentId, string $reason): DocumentRef;
+
+    /**
+     * Issue a credit note against a finalised document (specifikáció 10.2).
+     *
+     * The correction this interface's own comment promises, and until now the
+     * one billing document event with no producer: revenue went into the
+     * ledger and never came out (HUMAN-QUEUE #55).
+     *
+     * The amount is GROSS, because that is what a person deciding to give
+     * money back decides. Its tax content is apportioned from the document's
+     * own frozen figures — never recomputed from a rate, which would be the
+     * eleventh prohibition and would also be wrong: a rate that has changed
+     * since must not reach back into a document already issued.
+     *
+     * Partial credits are the normal case, and several may follow one another.
+     * Each apportions the REMAINING tax across what it takes and what it
+     * leaves, so the parts add up to the original exactly however the document
+     * is cut up.
+     *
+     * Not idempotent, and deliberately: two credit notes for the same amount
+     * are two credit notes. What the caller repeats is its own business, and
+     * the limit below is what stops a mistake becoming a negative receivable.
+     *
+     * @param  Money  $amount  gross, in the document's currency, positive, and
+     *                         no more than what is left uncredited
+     */
+    public function credit(string $documentId, Money $amount, string $reason): DocumentRef;
+
+    /**
+     * Reverse the output tax on a written-off receivable (HUMAN-QUEUE #1/b).
+     *
+     * Separate from `writeOff` because Áfa tv. 77. § (7) makes reducing output
+     * tax conditional — on the receivable being uncollectible in the law's
+     * sense, on the customer having been notified, on documentary proof — and
+     * none of those is established by a dunning run. Owner decision of
+     * 2026-09-19: the write-off books the gross as a loss, and this is the
+     * separate, human step that takes the tax back out of it.
+     *
+     * Refuses a second time rather than passing quietly. `writeOff` is called
+     * by a repeatable scheduled pass and so returns unchanged when it has
+     * already happened; this is called by a person, and a second attempt means
+     * somebody believed it had not been done. Reducing the same output tax
+     * twice is a tax shortfall.
+     */
+    public function reverseVat(string $documentId, string $reason): DocumentRef;
 }

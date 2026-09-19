@@ -1,0 +1,196 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+use Tests\Concerns\CreatesBillingDocuments;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class, CreatesBillingDocuments::class);
+
+/**
+ * Az ÁFA visszafordítása behajthatatlan követelésen — HUMAN-QUEUE #1/b,
+ * tulajdonosi döntés 2026-09-19.
+ *
+ * AMI VÁLTOZOTT. A leírás leképzése az M4.1 óta `2100 tartozik` sorral
+ * fordította vissza a fizetendő adót, a leírás pillanatában, automatikusan.
+ * Az Áfa tv. 77. § (7) szerint viszont a fizetendő adó csökkentése
+ * FELTÉTELEKHEZ kötött — a követelésnek ténylegesen behajthatatlannak kell
+ * lennie a törvény értelmében, a vevőt értesíteni kell, és mindez okirati
+ * bizonyítást kíván. Egyik feltételt sem egy dunning-futás állapítja meg.
+ *
+ * Amit a rendszer ezután csinál: a leírás a BRUTTÓ összeget viszi ráfordításba
+ * (a vevő az adót sem fogja megfizetni, nekünk viszont be kell fizetnünk), és
+ * ha később valaki VÉGIGNÉZTE a feltételeket, egy külön, emberi esemény
+ * csökkenti a fizetendő adót és ugyanennyivel a korábban elszámolt veszteséget.
+ *
+ * MIÉRT PARANCS ÉS NEM AUTOMATIZMUS. Ugyanaz az érv, mint a #33 zárás-visszanyitásánál:
+ * egy olyan adójogi lépés, amiről csak egy `psql` history tud, ugyanaz a hiba,
+ * mint egy automatikus lépés, amiről senki nem döntött. A nyom hiánya. A
+ * parancs kötelező indokot kér, auditba ír, és a bizonylaton is nyomot hagy —
+ * hogy ne lehessen kétszer megtenni.
+ */
+beforeEach(function () {
+    $this->context = app(TenantContext::class);
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-10T09:00:00Z'));
+
+    $this->documents = app(BillingDocuments::class);
+});
+
+afterEach(fn () => Carbon::setTestNow());
+
+/**
+ * Egy leírt bizonylat, 12 700 bruttó / 2 700 adó.
+ */
+function written_off_document(int $tax = 2_700): string
+{
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 10_000 + $tax, $tax);
+
+    test()->documents->finalize($documentId);
+    test()->documents->writeOff($documentId, 'Dunning kimerült');
+
+    return $documentId;
+}
+
+/**
+ * @return array<string, mixed>
+ */
+function last_reversal_event(): array
+{
+    // `sequence`, nem `created_at` + `id`: befagyasztott óra mellett minden
+    // esemény ugyanabban a pillanatban keletkezik, és egy UUID szerinti
+    // rendezés nem időrendi.
+    $row = DB::table('outbox_events')
+        ->where('name', 'billing_document.vat_reversed')
+        ->orderByDesc('sequence')
+        ->first();
+
+    expect($row)->not->toBeNull('Nem keletkezett `billing_document.vat_reversed` esemény.');
+
+    /** @var array<string, mixed> $payload */
+    $payload = json_decode((string) $row->payload, true, flags: JSON_THROW_ON_ERROR);
+
+    return $payload;
+}
+
+it('a LEÍRÁS eseménye többé nem hordoz ÁFA-visszafordítást', function () {
+    // A `tax_minor` benne MARAD a payloadban — a leképzés nem használja, de az
+    // az esemény, amit a #1/b döntés UTÁN egy könyvelő elolvas, mondja meg,
+    // mennyi adó ragadt bent. A változás a LEKÉPZÉSBEN van, nem az eseményben.
+    written_off_document();
+
+    $row = DB::table('outbox_events')->where('name', 'billing_document.uncollectible')->first();
+
+    /** @var array<string, mixed> $payload */
+    $payload = json_decode((string) $row->payload, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($payload['tax_minor'])->toBe(2_700)
+        ->and($payload['total_minor'])->toBe(12_700);
+});
+
+it('a VISSZAFORDÍTÁS eseményt bocsát ki, az adó összegével', function () {
+    $documentId = written_off_document();
+
+    test()->documents->reverseVat($documentId, 'Áfa tv. 77. § (7) feltételei ellenőrizve, 2026/041');
+
+    $payload = last_reversal_event();
+
+    expect($payload['billing_document_id'])->toBe($documentId)
+        ->and($payload['tax_minor'])->toBe(2_700)
+        ->and($payload['currency'])->toBe('HUF')
+        ->and($payload['occurred_at'])->toStartWith('2026-04-10T09:00:00');
+});
+
+it('csak LEÍRT bizonylaton lehet visszafordítani', function () {
+    // Nyílt bizonylaton a követelés él, tehát nincs mit visszafordítani; a
+    // kifizetetten az adót be is szedtük. Egy helyesbítő pedig SAJÁT maga
+    // viszi vissza az adóalapot — ott a `credited` leképzés `2100 tartozik`
+    // sora a helyes, és ez a parancs kétszer csökkentené ugyanazt.
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+    test()->documents->finalize($documentId);
+
+    expect(fn () => test()->documents->reverseVat($documentId, 'Korai'))
+        ->toThrow(InvalidArgumentException::class, 'uncollectible');
+});
+
+it('KÉTSZER nem lehet visszafordítani', function () {
+    // Nem csendes átengedés, mint a `writeOff`-nál: azt egy ismételhető futás
+    // hívja, ezt egy ember. Egy másodszor kiadott parancs itt tévedés, és a
+    // fizetendő adó kétszeri csökkentése adóhiány.
+    $documentId = written_off_document();
+
+    test()->documents->reverseVat($documentId, 'Első');
+
+    expect(fn () => test()->documents->reverseVat($documentId, 'Második'))
+        ->toThrow(InvalidArgumentException::class, 'already');
+
+    expect(DB::table('outbox_events')->where('name', 'billing_document.vat_reversed')->count())->toBe(1);
+});
+
+it('INDOK nélkül nem lehet visszafordítani', function () {
+    $documentId = written_off_document();
+
+    expect(fn () => test()->documents->reverseVat($documentId, '  '))
+        ->toThrow(InvalidArgumentException::class, 'reason');
+});
+
+it('a visszafordítás AUDITBA kerül, indokkal', function () {
+    $documentId = written_off_document();
+
+    test()->documents->reverseVat($documentId, 'Áfa tv. 77. § (7), okirat 2026/041');
+
+    $row = DB::table('audit_logs')
+        ->where('action', 'billing_document.vat_reversed')
+        ->where('resource_id', $documentId)
+        ->first();
+
+    expect($row)->not->toBeNull();
+
+    /** @var array<string, mixed> $changes */
+    $changes = json_decode((string) $row->changes, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($changes['reason'])->toBe('Áfa tv. 77. § (7), okirat 2026/041')
+        ->and($changes['tax_minor'])->toBe(2_700);
+});
+
+it('ADÓ NÉLKÜLI bizonylaton nincs mit visszafordítani', function () {
+    // Fordított adózás esetén nem volt fizetendő adó. Egy nulla összegű
+    // esemény a mapperben nulla soros tétellé válna, és a „legalább két sor"
+    // hibaüzenet egy teljesen más dologról szólna — hat újrapróbálkozással
+    // később, egy dead letterben.
+    $documentId = written_off_document(tax: 0);
+
+    expect(fn () => test()->documents->reverseVat($documentId, 'Nincs adó'))
+        ->toThrow(InvalidArgumentException::class, 'no VAT');
+});
+
+it('a PARANCS kötelező indokot kér, és a bérlőre futtat', function () {
+    $documentId = written_off_document();
+
+    $this->artisan('ventpay:reverse-vat', [
+        'tenant' => $this->tenant->id,
+        'document' => $documentId,
+        '--reason' => 'Áfa tv. 77. § (7) feltételei ellenőrizve',
+    ])->assertSuccessful();
+
+    expect(last_reversal_event()['tax_minor'])->toBe(2_700);
+});
+
+it('a PARANCS indok nélkül MEGÁLL, és nem bocsát ki semmit', function () {
+    $documentId = written_off_document();
+
+    $this->artisan('ventpay:reverse-vat', [
+        'tenant' => $this->tenant->id,
+        'document' => $documentId,
+    ])->assertFailed();
+
+    expect(DB::table('outbox_events')->where('name', 'billing_document.vat_reversed')->count())->toBe(0);
+});

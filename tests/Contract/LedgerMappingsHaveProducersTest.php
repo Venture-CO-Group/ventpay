@@ -35,13 +35,10 @@ const AWAITING_PRODUCER = [
     'tokens.consumed' => 'HUMAN-QUEUE #52 — a token-lánc ÁFA-kezelése és a tokenenkénti érték',
     'tokens.expired' => 'HUMAN-QUEUE #52 — a token-lánc ÁFA-kezelése és a tokenenkénti érték',
 
-    // A hatból ez a legsúlyosabb, és nem fázis-kérdés. A `finalized`, `.paid`,
-    // `.uncollectible` és `.voided` MIND kibocsátásra kerül — a `credited` az
-    // egyetlen, ami nem. A bevétel tehát bemegy, és soha nem jön ki: a 4100 és
-    // a 2100 minden kiállított helyesbítő összegével túl van. Nem adathiány,
-    // hanem be nem kötött kibocsátó — és a bekötés előtt a könyvelő szava kell,
-    // mert az ÁFA visszafordítása nem automatikus (Áfa tv. 77. § (7)).
-    'billing_document.credited' => 'HUMAN-QUEUE #55 — a helyesbítő ledger-ága, a #1 számlatükör-jóváhagyása után',
+    // A `billing_document.credited` 2026-09-20-án lekerült erről a listáról:
+    // a kibocsátója megépült (`DatabaseBillingDocuments::credit()`), a
+    // tulajdonos #55-ös döntése szerint, a kapcsoló mögött. A második teszt
+    // lentebb azt is megköveteli, hogy ne kerüljön vissza némán.
 
     // A PSP díja a Stripe balance transaction sorain érkezik, amit ma nem
     // olvasunk be. A díj nélkül a 1200-as bankszámla a BRUTTÓT mutatja, a
