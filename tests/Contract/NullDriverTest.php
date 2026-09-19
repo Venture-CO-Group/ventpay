@@ -117,22 +117,22 @@ it('minden éles kapcsoló hamis alapból, és boolean', function (string $key) 
 ]);
 
 it('a config alapértéke is hamis, nem csak a teszt környezeté', function (string $env) {
-    // A phpunit.xml mind a hatot force-szal hamisra állítja, tehát a futásidejű
+    // A phpunit.xml mindet force-szal hamisra állítja, tehát a futásidejű
     // érték akkor is hamis lenne, ha a configban `env('PAYMENTS_LIVE', true)`
     // állna. Ezért a forrásban lévő alapértéket nézzük.
     expect(file_get_contents(base_path('config/ventpay.php')))
         ->toMatch("/env\\('{$env}', false\\)/");
 })->with([
     'PAYMENTS_LIVE', 'INVOICING_LIVE', 'FX_LIVE', 'LEDGER_AUTHORITATIVE',
-    'VENTVAULT_ENABLED', 'VENTMAIL_ENABLED',
+    'VENTVAULT_ENABLED', 'VENTMAIL_ENABLED', 'FACILITATOR_LIVE',
 ]);
 
-it('a példa env fájl mind a hat kapcsolót hamisra állítja', function (string $switch) {
+it('a példa env fájl MINDEN kapcsolót hamisra állít', function (string $switch) {
     // Sor elején: egy kikommentelt `#PAYMENTS_LIVE=false` nem beállítás.
     expect(file_get_contents(base_path('.env.example')))->toMatch("/^{$switch}=false$/m");
 })->with([
     'PAYMENTS_LIVE', 'INVOICING_LIVE', 'FX_LIVE', 'LEDGER_AUTHORITATIVE',
-    'VENTVAULT_ENABLED', 'VENTMAIL_ENABLED',
+    'VENTVAULT_ENABLED', 'VENTMAIL_ENABLED', 'FACILITATOR_LIVE',
 ]);
 
 it('a tesztkészlet globálisan tiltja a kimenő hívást', function () {

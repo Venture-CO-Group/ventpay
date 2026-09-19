@@ -459,3 +459,30 @@ akkor is igazak maradnak, ha a sandbox-menet sosem történik meg.
   ezt ma csak az elsőre méri bárki. Az őr általánosítása
   (szolgáltatónév + engedélyezett adapter-könyvtár párokra) a következő adapter
   előtt esedékes.
+
+## M6.2 — a v2 csontváz mérési adóssága
+
+A packet biztonsági review-ja blokkoló nélkül zárt. Amit merge előtt megcsináltam:
+az engedélyező oszloplista a `kyc_profiles`-ra (a tiltó lista egy átnevezést
+átengedett — `tax_id`, `iban`, `birth_date` mérve átment rajta), a `payouts`
+kényszereinek mérése, és két séma-kényszer, amit **most ingyen** meg lehetett
+tenni és utólag élő pénzen migrálna: a kifizetés csak azonos devizájú
+platform-egyenlegről mehet (kompozit idegen kulcs), és ami úton van vagy
+megérkezett, annak meg kell mondania, melyikről.
+
+Ami maradt:
+
+- **A `kyc_profiles`-nak nincs törlési útja és megőrzési szabálya.** Az
+  alkalmazás-szerepnek nincs `DELETE` grantje sem rajta, sem a `tenants`-on,
+  tehát a `cascadeOnDelete` soha nem sül el. Egy identitás-táblára, aminek van
+  `expires_at`-je, kell egy kimondott válasz: mi törli, mikor. Üres táblán ez
+  hátralék; a `FACILITATOR_LIVE` billentése előtt kapu. Ugyanaz a jogi kör, mint
+  a #15, #47, #50, #53.
+- **A `platform_accounts` fail-closed volta nincs kimondva és nincs mérve.** Az
+  app-szerepnek egyetlen grantje sincs rajta (mérve), ami helyes — de a
+  migráció hosszan indokolja a bérlő-oszlop hiányát, és erről hallgat. Egy
+  mondat és egy `has_table_privilege` állítás megőrizné a v2-ig.
+- **A `Payouts::schedule()` összege a ledgerből jönne, és nincs megvalósítás.**
+  A szerződés szándékosan nem vesz át összeget — egy kifizetés, aminek az
+  összegét egy hívó mondja meg, olyan kifizetés, ami ellentmondhat a könyveknek.
+  A leképzés a `2500 Merchant tartozás` számlára a v2 tartalma.

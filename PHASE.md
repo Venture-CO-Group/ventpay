@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M6.1 — Második gateway adapter (`feat/m6-barion`)
+**Aktuális packet:** M6.2 — v2 séma-csontváz (`feat/m6-v2-stubs`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -16,7 +16,7 @@
 | M3 — Adó + FX + Számlázz.hu (Track C) | ✅ kész | `m3` |
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | 🟡 részben kész (M5.1 és az SDK blokkolva, #56) | — |
-| M6 — Család-integráció, v2 előkészítés | ⬜ | — |
+| M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0, M6.1 kész) | — |
 
 ## M5.3 packet állapota — Kimenő webhook-kézbesítés (2026-09-17)
 
@@ -3437,7 +3437,7 @@ adapter a következő packet.
 
 ---
 
-## M6.1 packet — A második gateway adapter (2026-09-17)
+## M6.1 packet — A második gateway adapter ✅ KÉSZ (PR #33, 2026-09-18)
 
 Ág: `feat/m6-barion` → **SimplePay** lett. Fejlesztési terv M6: *„A második
 gateway adapter a fázis lakmusztesztje. Ha a felvételéhez a core-t módosítani
@@ -3537,3 +3537,99 @@ A másik négy:
 Pest `toContain`-jét `(tű, üzenet)` párnak használta, holott az **variadikus
 tűlista** — tehát a második argumentum is tűként számított, és egy elutasított
 aláírás is átment rajta. Négy vektorból egy volt valóban bizonyítva.
+
+### Az M6.1 hét review-köre — amit a lakmuszteszt valójában megmért
+
+Hét kör, tizenhárom blokkoló. A fázisterv azt ígérte, hogy a második adapter
+megmutatja, jó-e az absztrakció. Megmutatta — de nem ott, ahol vártam.
+
+**A `Payments/Domain` egyetlen sora sem változott.** Az absztrakció ebben az
+értelemben állta a próbát. Ami nem állta: **a határ, ahol egyetlen teszt sem
+járt.** Az adapter kész volt, minden tesztje zöld, a kriptója független
+implementációval ellenőrizve — és a webhook soha nem ért el feldolgozásig. Három
+független törés ugyanazon az úton (útvonal-lista, típuslista, objektum-hivatkozás
+névtere), egyik sem látszott az adapter határán belülről. Ezen a szolgáltatón az
+IPN az egyetlen értesítés, és `payout_reporting` híján rekonciliáció sincs: egy
+SimplePay-jel kifizetett számla soha nem lett volna kiegyenlítve.
+
+**A visszatérő minta, most már szabályként kimondva.** A tizenhárom blokkolóból
+tizenegy az ELŐZŐ KÖR JAVÍTÁSÁBÓL jött, és a második felében már nem is a
+kódból, hanem az ŐRÖKBŐL, amiket a javításokhoz írtam: egy őr, ami zöld azon a
+mutáción, amit fogni hivatott. Háromszor egymás után. A szabály: *a javítással
+egy lélegzetre írt őr saját mutációs mérést kíván, mielőtt elhinnénk neki.*
+
+**Három tesztfajta-hiba, amit érdemes megjegyezni:**
+
+- egy `foreach` hurokban írt teszt **ugyanazt az esetet mérte kétszer**, mert a
+  Laravel `Http::fake()` ugyanarra az URL-mintára másodszor regisztrált stubot
+  nem cseréli le. Datasetre írva derült ki
+- egy időbélyeg szerint visszaolvasó helper **hét állapot helyett hármat járt**,
+  mert a `received_at` másodperc-pontosságú
+- egy szerződéses őr kivétele **az egész SORT mentette fel**, nem az
+  összehasonlítást — így egy jelenlét-ellenőrzés felmentette a mellette álló,
+  nem konstans idejű összehasonlítást is
+
+**És egy szabályszintű eredmény:** a séma beégetve tartotta a szolgáltatók
+listáját, tehát a második adapter migrációt kívánt. Ez helyes konstrukció — az
+eredeti migráció szerint egy új név ott szándékos aktus, ami miatt valaki
+odanéz.
+
+## M6.2 packet — v2 séma-csontváz (2026-09-18)
+
+Ág: `feat/m6-v2-stubs`. Spec 17.1, 23.3. **Szándékosan az alapok** — a
+tulajdonosi döntés szerint ez most nem prioritás.
+
+A spec 2.3 mondata a tét: *„a séma, a ledger és a KYC modul már most ezt
+feltételezi, hogy a v2 ne migráció legyen, hanem KAPCSOLÓ."* A ledger fele M0 óta
+kész (`1300 Bankszámla`, `2500 Merchant tartozás` inaktív sorként a
+számlatükörben). Ez a séma fele.
+
+**Három tábla, három különböző gazda** — és ez az, amit most érdemes eltalálni:
+
+- `platform_accounts` a MIÉNK: a facilitator saját szolgáltatói fiókja,
+  szolgáltatónként és devizánként egy. **Nincs bérlő-oszlopa**, mert senki
+  bérlőjéhez nem tartozik — egy bérlő-oszlop itt annak a kezdete lenne, hogy
+  minden bérlő a platform egyenlegének egy szeletét hiszi a magáénak
+- `kyc_profiles` a bérlő SZEMÉLYAZONOSSÁGA, és a lehető legkevesebbet tartja,
+  ami megválaszolja: **kifizethető-e ez a merchant**
+- `payouts` a bérlő PÉNZE, útban hozzá
+
+**Amit a KYC tábla szándékosan NEM tart:** okmányszám, okmánykép, születési
+dátum, cím, adóazonosító. Az egy KYC-szolgáltató dolga, és ha másolat valaha
+kell, a ventVaulté. Egy „majd a v2-ben kitöltjük" oszlop ugyanolyan adatvédelmi
+teher, mint egy kitöltött — **a sémát olvassa el egy átvilágítás**, és annak azt
+kell mondania, hogy ezt nem tartjuk. Szerződéses teszt őrzi, nyolc tiltott
+oszlopnévvel.
+
+**És a Null driver ELUTASÍT, nem üres listát ad.** Ez a packet egyetlen valódi
+tervezési döntése. Minden más Null driver ebben a rendszerben válaszol — a null
+gateway rendez, a null invoicer kiállít, a null mailer logol —, mert az a dolog,
+amit helyettesítenek, LÉTEZIK, csak ki van kapcsolva. Ez olyan képességet
+helyettesít, ami még nincs: a „mivel tartozol nekem" kérdésre egy pénzt nem tartó
+rendszertől a becsületes válasz nem a nulla. A nulla az, amit egy működő
+facilitator mond egy csendes napon, és a kettő nem nézhet ki egyformán — az M6.0
+tanulsága egy réteggel odébb.
+
+Egy apróság, ami magáért beszél: a pénzkernel szerződéses tesztje a
+**kommentemben** lévő tiltott oszloptípus-példát fogta meg. Az őr szövegként
+olvassa a migrációkat; szűkíteni, hogy a kommenteket kihagyja, gyengébbé tenné
+annál a hibánál, amiért létezik. Átfogalmaztam.
+
+### Az M6.2 review-ja — és ami a PII-őrömmel történt
+
+Blokkoló nincs. Egy SHOULD-ot merge előtt javítottam, és ez a packet
+legtanulságosabb sora: a KYC-oszlopokat **tiltó** listával őriztem, és a mérés
+szerint átengedte a `tax_id`-t, az `iban`-t és a `birth_date`-et — pedig a
+migráció és ez a napló épp azt ígéri, hogy adóazonosítót és születési dátumot
+nem tartunk. **Egy átnevezés megkerülte az őrt.** A repóban van erre erősebb
+minta ugyanebből a célból (a `RowLevelSecurityTest` engedélyező listája a
+`gateway_object_owners`-re), és most ez is olyan: ha valaki oszlopot vesz fel a
+`kyc_profiles`-ra, ezt a sort is átírja, tehát valaki elolvassa — ami pontosan a
+packet saját érvelése arról, hogy a sémát egy adatvédelmi átvilágítás olvassa el.
+
+Két séma-kényszer is bekerült, amit a review szerint **most ingyen** meg lehetett
+tenni és utólag élő pénzen migrálna: egy kifizetés csak **azonos devizájú**
+platform-egyenlegről mehet (kompozit idegen kulcs a `(platform_account_id,
+currency)` páron), és ami úton van vagy megérkezett, annak meg kell mondania,
+melyik egyenlegről ment. A migráció kommentje eddig ígérte ezt, a kényszer nem
+tartotta.

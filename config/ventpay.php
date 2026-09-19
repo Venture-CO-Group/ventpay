@@ -15,6 +15,17 @@ return [
         'invoicing' => filter_var(env('INVOICING_LIVE', false), FILTER_VALIDATE_BOOLEAN),
         'fx' => filter_var(env('FX_LIVE', false), FILTER_VALIDATE_BOOLEAN),
         'ledger_authoritative' => filter_var(env('LEDGER_AUTHORITATIVE', false), FILTER_VALIDATE_BOOLEAN),
+
+        /*
+         * Facilitator mode (specifikáció 2.3, 23.3) — the v2 switch.
+         *
+         * Today the money goes to the merchant's own provider account and
+         * ventPay never holds it. In facilitator mode ventPay is the merchant
+         * of record: it holds the money and owes it onward. That is the
+         * difference between an orchestrator and a payment institution — so
+         * not a configuration question but a licensed, human decision.
+         */
+        'facilitator' => filter_var(env('FACILITATOR_LIVE', false), FILTER_VALIDATE_BOOLEAN),
     ],
 
     'family' => [
@@ -28,6 +39,8 @@ return [
         // one is missing, because a table outside this list has no policy.
         'scoped_tables' => [
             'workspace_members',
+            'kyc_profiles',
+            'payouts',
             'meters',
             'usage_records',
             'usage_reference_digests',
