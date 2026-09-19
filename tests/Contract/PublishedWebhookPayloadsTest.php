@@ -28,6 +28,11 @@ const PUBLISHED_FIELDS = [
     'billing_document.finalized' => ['billing_document_id', 'subscription_id', 'customer_id', 'total_minor', 'currency'],
     'billing_document.paid' => ['billing_document_id', 'subscription_id', 'customer_id', 'total_minor', 'currency'],
     'billing_document.voided' => ['billing_document_id', 'subscription_id', 'reason', 'total_minor', 'currency'],
+    // A helyesbítő: a fogyasztó appnak tudnia kell, hogy egy bizonylatból
+    // levettek. A KÉT ELLENSZÁMLA összegei NINCSENEK itt — azok könyvelési
+    // belsőségek (mi engedünk el követelést és mit adunk vissza), a
+    // fogyasztót a `total_minor` és a maradék érdekli.
+    'billing_document.credited' => ['billing_document_id', 'subscription_id', 'customer_id', 'reason', 'total_minor', 'tax_minor', 'currency'],
     'payment.succeeded' => ['payment_id', 'billing_document_id', 'customer_id', 'amount_minor', 'currency'],
     'payment.failed' => ['payment_id', 'billing_document_id', 'customer_id', 'failure_code'],
     'payment.refunded' => ['payment_id', 'refund_id', 'amount_minor', 'currency'],

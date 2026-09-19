@@ -23,7 +23,41 @@ final readonly class DocumentRef
         public Money $discount,
         public Money $tax,
         public Money $total,
+        /**
+         * What credit notes have already taken off this document, gross and
+         * tax. REQUIRED, and before the optional moments on purpose: a caller
+         * that forgets them should not compile, because the caller that needed
+         * them most — the collection path in Payments — cannot reach the
+         * Billing tables at all, and quietly charged the original total after
+         * a credit note had been issued.
+         */
+        public Money $credited,
+        public Money $creditedTax,
         public ?Carbon $finalizedAt = null,
         public ?Carbon $voidedAt = null,
     ) {}
+
+    /**
+     * What is still owed on this document: the total less what has been
+     * credited.
+     *
+     * THE FIGURE TO COLLECT, and the figure to write off. The frozen total is
+     * what the document SAID; this is what is left of it. Two different
+     * questions, and answering the second with the first takes money from a
+     * customer who has a credit note in their hand.
+     */
+    public function outstanding(): Money
+    {
+        return $this->total->minus($this->credited);
+    }
+
+    /**
+     * The tax still standing on this document — what a VAT reversal may take
+     * back, since a credit note has already taken its own share through its
+     * own entry.
+     */
+    public function outstandingTax(): Money
+    {
+        return $this->tax->minus($this->creditedTax);
+    }
 }

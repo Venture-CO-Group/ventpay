@@ -32,13 +32,15 @@ final class VentpayReverseVatCommand extends Command
     protected $signature = 'ventpay:reverse-vat
         {tenant : The tenant id}
         {document : The written-off billing document}
-        {--reason= : Why the conditions of Áfa tv. 77. § (7) are met, and what proves it}';
+        {--reason= : Why the conditions of Áfa tv. 77. § (7) are met, and what proves it}
+        {--operator= : Who is deciding this — recorded in the audit trail as a stated name}';
 
     protected $description = 'Reverse the output VAT on a receivable already written off as uncollectible.';
 
     public function handle(TenantContext $context, BillingDocuments $documents): int
     {
         $reason = trim((string) $this->option('reason'));
+        $operator = trim((string) $this->option('operator'));
 
         if ($reason === '') {
             // Refused here as well as in the contract, so nothing is written
@@ -49,10 +51,20 @@ final class VentpayReverseVatCommand extends Command
             return self::FAILURE;
         }
 
+        if ($operator === '') {
+            // The whole argument for a command rather than hand-written SQL is
+            // the trace. A console run has no signed-in member, so the audit
+            // actor is the system — without a stated name the trail says why
+            // the output tax fell and not who decided it should.
+            $this->error('--operator is required: the audit trail has to say who decided this.');
+
+            return self::FAILURE;
+        }
+
         $documentId = (string) $this->argument('document');
 
-        $context->runFor((string) $this->argument('tenant'), function () use ($documents, $documentId, $reason): void {
-            $documents->reverseVat($documentId, $reason);
+        $context->runFor((string) $this->argument('tenant'), function () use ($documents, $documentId, $reason, $operator): void {
+            $documents->reverseVat($documentId, $reason, $operator);
         });
 
         $this->line("The VAT on billing document {$documentId} is reversed.");

@@ -214,6 +214,8 @@ it('van aranyminta, és minden kötelező forgatókönyv megvan', function () {
     // a tizenegyedik a kedvezményes eset: azt egy review-kör tette hozzá,
     // miután kiderült, hogy a „bevétel a végösszeg mínusz az ÁFA, nem a
     // listaár" állítást egyetlen forgatókönyv sem mérte. A tizennegyedik a
-    // behajthatatlan követelés ÁFÁ-jának visszafordítása (HUMAN-QUEUE #1/b).
-    expect(ledger_scenarios())->toHaveCount(14);
+    // behajthatatlan követelés ÁFÁ-jának visszafordítása (HUMAN-QUEUE #1/b),
+    // a tizenötödik pedig a helyesbítő ÉS a leírás egy bizonylaton — azt a
+    // második reviewer hiányolta, pont ott, ahol két blokkoló lakott.
+    expect(ledger_scenarios())->toHaveCount(15);
 });

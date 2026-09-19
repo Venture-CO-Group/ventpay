@@ -35,6 +35,10 @@ hibás. Ha valóban a fixture téves, az **külön commit, külön review, indok
     hozzákerült; a darabszám-állítás fogta meg
 14. `14-vat-reversed.json` — leírás, majd ÁFA-visszafordítás (HUMAN-QUEUE #1/b,
     tulajdonosi döntés 2026-09-19)
+15. `15-credit-then-write-off.json` — részleges helyesbítő, majd leírás és
+    visszafordítás EGY bizonylaton. A második reviewer hiányolta: nem volt
+    forgatókönyv, ami a két utat találkoztatta volna, és pont ott volt két
+    blokkoló — a leírás a teljes bruttót, a visszafordítás a teljes adót vitte
 
 ## A 10-es fixture változása — a szabály külön commitban (2026-09-20)
 

@@ -81,6 +81,38 @@ it('a nyitott bizonylatból fizetési kísérlet lesz, és rendezésre kerül', 
     expect(DB::table('payment_attempts')->where('payment_id', $payment->id)->count())->toBe(1);
 });
 
+it('a HELYESBÍTETT bizonylatból a MARADÉKOT szedi be, nem az eredetit', function () {
+    // A második reviewer harmadik blokkolója. A `DocumentRef` nem hordozta a
+    // helyesbített összeget, tehát a `Payments` nem is tudhatta: egy nyitott
+    // bizonylaton kiadott 5 000-es helyesbítő után a következő behajtás a
+    // TELJES 31 000-et vette volna le — olyan pénzt, amiről már kiadtunk egy
+    // jóváírást. Ez nem könyvelési kérdés, hanem vevőpénz.
+    app(BillingDocuments::class)->credit(
+        $this->documentId,
+        Money::of(5_000, new Currency('HUF', 0)),
+        'Reklamáció',
+        'k-reklamacio',
+    );
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect($payment->amount->amountMinor)->toBe(26_000);
+});
+
+it('a TELJESEN helyesbített bizonylatból nincs mit beszedni', function () {
+    app(BillingDocuments::class)->credit(
+        $this->documentId,
+        Money::of(31_000, new Currency('HUF', 0)),
+        'Elállás',
+        'k-elallas',
+    );
+
+    expect(fn () => $this->payments->payDocument($this->documentId, $this->method->id))
+        ->toThrow(InvalidArgumentException::class, 'credited in full');
+
+    expect(DB::table('payments')->count())->toBe(0);
+});
+
 it('ugyanaz a fizetés kétszer indítva egyszer terhel', function () {
     // Specifikáció 12.4. A második hívás a MEGLÉVŐ fizetést adja vissza, nem
     // nyit másodikat — és a szolgáltató felé sem megy második hívás.

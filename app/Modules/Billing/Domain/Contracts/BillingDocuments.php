@@ -54,6 +54,11 @@ interface BillingDocuments
      *
      * Idempotent: a document already written off comes back unchanged rather
      * than raising, because the run that writes it off can be repeated.
+     *
+     * What is given up on is what is still OUTSTANDING — the total less
+     * whatever credit notes have already taken off it. A document credited in
+     * full has nothing left to give up on, and writing off its original gross
+     * would book a loss for money that was formally handed back.
      */
     public function writeOff(string $documentId, string $reason): DocumentRef;
 
@@ -75,14 +80,22 @@ interface BillingDocuments
      * leaves, so the parts add up to the original exactly however the document
      * is cut up.
      *
-     * Not idempotent, and deliberately: two credit notes for the same amount
-     * are two credit notes. What the caller repeats is its own business, and
-     * the limit below is what stops a mistake becoming a negative receivable.
+     * IDEMPOTENT ON THE KEY, because the third prohibition says so and because
+     * a credit note is exactly the kind of thing a double-submitted form
+     * issues twice. Two credit notes for the same amount are two credit notes
+     * only when the caller says so with two different keys; the same key
+     * returns the document unchanged and emits nothing.
+     *
+     * Only an OPEN or PAID document can be credited. A draft has claimed
+     * nothing yet, a voided one has already been reversed in full, and an
+     * uncollectible one has been written off at its full gross — crediting
+     * that would take the same receivable out twice and, together with the VAT
+     * reversal, reduce the same output tax twice.
      *
      * @param  Money  $amount  gross, in the document's currency, positive, and
      *                         no more than what is left uncredited
      */
-    public function credit(string $documentId, Money $amount, string $reason): DocumentRef;
+    public function credit(string $documentId, Money $amount, string $reason, string $idempotencyKey): DocumentRef;
 
     /**
      * Reverse the output tax on a written-off receivable (HUMAN-QUEUE #1/b).
@@ -99,6 +112,15 @@ interface BillingDocuments
      * already happened; this is called by a person, and a second attempt means
      * somebody believed it had not been done. Reducing the same output tax
      * twice is a tax shortfall.
+     *
+     * Reverses the OUTSTANDING tax: whatever a credit note has already taken
+     * back has already reduced the output tax through its own entry, and
+     * reversing the document's original figure would reduce it twice over.
+     *
+     * @param  string  $operator  who decided, in their own words. The audit
+     *                            actor on a console run is the system, so
+     *                            without this the trail says why the output
+     *                            tax fell and not who decided it should.
      */
-    public function reverseVat(string $documentId, string $reason): DocumentRef;
+    public function reverseVat(string $documentId, string $reason, string $operator): DocumentRef;
 }

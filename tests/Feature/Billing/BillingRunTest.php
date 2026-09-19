@@ -1250,6 +1250,7 @@ it('a fagyasztás ENGEDÉLYEZŐ lista: amit nem nevez meg, az nem mozdulhat', fu
 
     /** @var Collection<int, object> $columns */
     $columns = DB::table('information_schema.columns')
+        ->where('table_schema', 'public')
         ->where('table_name', 'billing_documents')
         ->whereNotIn('column_name', $movable)
         ->get(['column_name', 'data_type']);

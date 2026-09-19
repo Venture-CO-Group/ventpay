@@ -3776,4 +3776,61 @@ kivéve minden zöld maradt, mert a feltételes `UPDATE` és mögötte a trigger
 ugyanazt fogja meg. Nem kártékony — rétegzett védelem —, de kimondva: az a sor
 az OLVASHATÓ ELUTASÍTÁS, nem az őr. A komment ezt most megmondja.
 
+### Az M6.3 review-ja — három blokkoló, és MIND a `credit()`-en KÍVÜL
+
+A második reviewer verdiktje: *„a hiba nem a `credit()`-en BELÜL van, hanem a
+`credit()` KÖRÜL."* És igaza lett. Az arányosítás, a felosztás, a határ, a
+konkurencia, a trigger — mind kiállta a mérést. Amit egyikünk sem nézett meg:
+hogy a bizonylaton MEGJELENT egy új futó összeg, amiről **rajta kívül senki nem
+tudott**.
+
+- **B1 — leírt bizonylat helyesbíthető volt.** A `credit()` a `draft`-ot és a
+  `void`-ot utasította el, az `uncollectible`-t nem. Egy leírt bizonylat teljes
+  bruttója már kikerült a követelésből; a helyesbítő másodszor vezette volna ki,
+  az ÁFA-visszafordítással együtt pedig **másodszor csökkentette volna a
+  fizetendő adót.** Megint tiltólista, ahol engedélyező kellett — ugyanabban a
+  packetben, amelyik a triggert épp tiltólistáról engedélyezőre írta át
+- **B2 — a leírás és a visszafordítás nem tudott a helyesbítésről.** Részlegesen
+  helyesbített bizonylatot leírva a TELJES eredeti bruttó ment ráfordításba, a
+  visszafordítás pedig a TELJES adót vitte. „Vevő reklamál, kap egy részleges
+  helyesbítőt, a maradékot sosem fizeti ki, a dunning leírja" — a helyesbítő
+  legtipikusabb élete
+- **B3 — és a behajtás sem.** A `DocumentRef` nem hordozta a helyesbített
+  összeget, tehát a `Payments` nem is tudhatta: egy 5000-es helyesbítő után a
+  következő terhelés a teljes eredeti összeget vette volna le. Nem könyvelési
+  kérdés — **vevőpénz**
+
+**A közös gyökér egy mondatban:** bevezettem egy futó összeget, és nem néztem
+végig, ki olvassa a mellette lévő oszlopot. A javítás ezért nem három folt: a
+`DocumentRef` most maga mondja meg, mi a KINTLÉVŐSÉG, és mindhárom hívó azt
+kérdezi. *Egy új oszlop nem az oszlop helyén van kész, hanem ott, ahol a régit
+olvassák.*
+
+Amit a reviewer ezen felül talált, és ami szintén javult:
+
+- **a `credit()`-nek nem volt PRODUKCIÓS HÍVÓJA** — csak a saját tesztje. A
+  leképzés levétele a halasztási listáról így ugyanaz a hibaosztály lett volna,
+  amiért a lista létezik, egy réteggel feljebb: *a teszt abbahagyja a szólást, a
+  bevétel meg ugyanúgy bemegy és nem jön ki.* Lett parancs
+  (`ventpay:credit-document`)
+- **a harmadik tiltás** — a `credit()` idempotencia-kulcs nélkül írt állapotot.
+  Ebből lett a `billing_document_credits` tábla: a helyesbítő mostantól SOR, nem
+  növekmény, és a kulcs egyedi indexe a tábla dolga
+- **hiányzott az az aranyminta**, ami a helyesbítőt és a leírást EGY bizonylaton
+  vezeti végig — pontosan ott, ahol a két blokkoló lakott.
+  `15-credit-then-write-off.json`
+- **a #1/b nem lett volna szabad, hogy lezártnak látsszon.** A tulajdonos
+  mondatának van másik kiegyenlített olvasata is, csak más a KÖZTES állapota. A
+  kapu sora most kimondja mindkettőt és a kérdést is
+- két új kapu a reviewer nyomán: **#62** (a `credit()` ÁFÁ-t csökkent fiskális
+  bizonylat nélkül, amíg a #51 nyitva) és **#63** (a részfizetés felosztása ma
+  egy logikai értékből származik)
+- a `ventpay:reverse-vat` mostantól `--operator`-t kér: a konzolon az audit
+  aktora a rendszer, tehát kimondott név nélkül a nyom azt mondja meg, MIÉRT
+  csökkent a fizetendő adó, azt nem, hogy KI döntött így. A mező neve
+  `stated_operator`, mert állított és nem hitelesített
+
+A javítás után hat új mutáció, mind piros. `make check`: 2619 passed,
+55 494 assertions.
+
 

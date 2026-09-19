@@ -41,6 +41,7 @@ return [
             'workspace_members',
             'kyc_profiles',
             'payouts',
+            'billing_document_credits',
             'meters',
             'usage_records',
             'usage_reference_digests',
@@ -250,6 +251,10 @@ return [
             'billing_document.finalized',
             'billing_document.paid',
             'billing_document.voided',
+            // A credit note changes what the customer owes, so a consumer app
+            // showing an invoice has to hear about it — otherwise it shows a
+            // corrected document at its original amount.
+            'billing_document.credited',
             // Money. `payment.failed` is here because a consumer app usually
             // wants to say something to the customer before dunning does.
             'payment.succeeded',

@@ -6,11 +6,12 @@ use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use InvalidArgumentException;
+use Illuminate\Support\Str;
 use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RefreshesSchema;
 
@@ -74,6 +75,11 @@ function finalized_document(int $total = 12_700, int $tax = 2_700): string
 /**
  * @return array<string, mixed>
  */
+function euro(): Currency
+{
+    return app(Currencies::class)->get('EUR');
+}
+
 function last_credit_event(?string $documentId = null): array
 {
     // `sequence`, nem `created_at` + `id`. Az első alakom az utóbbit használta,
@@ -103,7 +109,7 @@ function last_credit_event(?string $documentId = null): array
 it('a KIFIZETETLEN bizonylat helyesbítése a KÖVETELÉST engedi el', function () {
     $documentId = finalized_document();
 
-    test()->documents->credit($documentId, Money::of(12_700, test()->huf), 'Elállás a szerződéstől');
+    test()->documents->credit($documentId, Money::of(12_700, test()->huf), 'Elállás a szerződéstől', 'k-'.Str::random(10));
 
     $payload = last_credit_event();
 
@@ -121,7 +127,7 @@ it('a KIFIZETETT bizonylat helyesbítése VISSZAJÁRÓT állít', function () {
     $documentId = finalized_document();
     test()->documents->markPaid($documentId, 'pi_teszt');
 
-    test()->documents->credit($documentId, Money::of(12_700, test()->huf), 'Teljes visszatérítés');
+    test()->documents->credit($documentId, Money::of(12_700, test()->huf), 'Teljes visszatérítés', 'k-'.Str::random(10));
 
     $payload = last_credit_event();
 
@@ -135,7 +141,7 @@ it('a RÉSZLEGES helyesbítő adótartalma ARÁNYOSÍTVA jön, nem kulcsból', f
     $documentId = finalized_document();
     test()->documents->markPaid($documentId, 'pi_teszt');
 
-    test()->documents->credit($documentId, Money::of(5_000, test()->huf), 'Részleges visszatérítés');
+    test()->documents->credit($documentId, Money::of(5_000, test()->huf), 'Részleges visszatérítés', 'k-'.Str::random(10));
 
     // 2700 × 5000 / 12700 = 1062,99… — a largest remainder felfelé viszi.
     // Pontosan ez a szám áll a 05-ös aranymintában; ha a gyártó 1062-t adna,
@@ -160,7 +166,7 @@ it('EGYMÁST KÖVETŐ helyesbítők adója BITRE kiadja az eredetit', function (
     $creditedTax = 0;
 
     foreach ($amounts as $amount) {
-        test()->documents->credit($documentId, Money::of($amount, test()->huf), 'Részlet');
+        test()->documents->credit($documentId, Money::of($amount, test()->huf), 'Részlet', 'k-'.Str::random(10));
         $creditedTax += last_credit_event($documentId)['tax_minor'];
     }
 
@@ -195,7 +201,7 @@ it('VÉLETLEN felosztásokon is bitre kiadja az eredeti adót', function () {
         $creditedTax = 0;
 
         foreach ($amounts as $amount) {
-            test()->documents->credit($documentId, Money::of($amount, test()->huf), 'Részlet');
+            test()->documents->credit($documentId, Money::of($amount, test()->huf), 'Részlet', 'k-'.Str::random(10));
             $creditedTax += last_credit_event($documentId)['tax_minor'];
         }
 
@@ -206,36 +212,36 @@ it('VÉLETLEN felosztásokon is bitre kiadja az eredeti adót', function () {
 it('többet helyesbíteni, mint amennyi a bizonylaton áll, NEM lehet', function () {
     $documentId = finalized_document();
 
-    expect(fn () => test()->documents->credit($documentId, Money::of(12_701, test()->huf), 'Elírás'))
+    expect(fn () => test()->documents->credit($documentId, Money::of(12_701, test()->huf), 'Elírás', 'k-'.Str::random(10)))
         ->toThrow(InvalidArgumentException::class, 'more than');
 
     // És két lépésben sem: a már helyesbített rész beszámít.
-    test()->documents->credit($documentId, Money::of(12_000, test()->huf), 'Első részlet');
+    test()->documents->credit($documentId, Money::of(12_000, test()->huf), 'Első részlet', 'k-'.Str::random(10));
 
-    expect(fn () => test()->documents->credit($documentId, Money::of(701, test()->huf), 'Második részlet'))
+    expect(fn () => test()->documents->credit($documentId, Money::of(701, test()->huf), 'Második részlet', 'k-'.Str::random(10)))
         ->toThrow(InvalidArgumentException::class, 'more than');
 });
 
 it('NULLA vagy negatív helyesbítő nem helyesbítő', function () {
     $documentId = finalized_document();
 
-    expect(fn () => test()->documents->credit($documentId, Money::of(0, test()->huf), 'Semmi'))
+    expect(fn () => test()->documents->credit($documentId, Money::of(0, test()->huf), 'Semmi', 'k-'.Str::random(10)))
         ->toThrow(InvalidArgumentException::class)
-        ->and(fn () => test()->documents->credit($documentId, Money::of(-100, test()->huf), 'Negatív'))
+        ->and(fn () => test()->documents->credit($documentId, Money::of(-100, test()->huf), 'Negatív', 'k-'.Str::random(10)))
         ->toThrow(InvalidArgumentException::class);
 });
 
 it('MÁS DEVIZÁBAN helyesbíteni nem lehet', function () {
     $documentId = finalized_document();
 
-    expect(fn () => test()->documents->credit($documentId, Money::of(100, app(Currencies::class)->get('EUR')), 'Rossz deviza'))
+    expect(fn () => test()->documents->credit($documentId, Money::of(100, euro()), 'Rossz deviza', 'k-'.Str::random(10)))
         ->toThrow(InvalidArgumentException::class);
 });
 
 it('INDOK nélkül nem lehet helyesbíteni', function () {
     $documentId = finalized_document();
 
-    expect(fn () => test()->documents->credit($documentId, Money::of(100, test()->huf), '   '))
+    expect(fn () => test()->documents->credit($documentId, Money::of(100, test()->huf), '   ', 'k-'.Str::random(10)))
         ->toThrow(InvalidArgumentException::class, 'reason');
 });
 
@@ -245,14 +251,14 @@ it('PISZKOZATOT nem lehet helyesbíteni', function () {
     // rosszat mondott — ha az első még nem mondott semmit, nincs mit.
     $documentId = test()->createBillingDocument(test()->tenant->id, 'HUF');
 
-    expect(fn () => test()->documents->credit($documentId, Money::of(100, test()->huf), 'Korai'))
+    expect(fn () => test()->documents->credit($documentId, Money::of(100, test()->huf), 'Korai', 'k-'.Str::random(10)))
         ->toThrow(InvalidArgumentException::class, 'draft');
 });
 
 it('a helyesbítés AUDITBA kerül, indokkal együtt', function () {
     $documentId = finalized_document();
 
-    test()->documents->credit($documentId, Money::of(5_000, test()->huf), 'Reklamáció, 2026/114');
+    test()->documents->credit($documentId, Money::of(5_000, test()->huf), 'Reklamáció, 2026/114', 'k-'.Str::random(10));
 
     $row = DB::table('audit_logs')
         ->where('action', 'billing_document.credited')
@@ -276,7 +282,7 @@ it('a bizonylat ÁLLAPOTA nem mozdul a helyesbítéstől', function () {
     $documentId = finalized_document();
     test()->documents->markPaid($documentId, 'pi_teszt');
 
-    $after = test()->documents->credit($documentId, Money::of(12_700, test()->huf), 'Teljes');
+    $after = test()->documents->credit($documentId, Money::of(12_700, test()->huf), 'Teljes', 'k-'.Str::random(10));
 
     expect($after->status)->toBe(DocumentStatus::Paid);
 });
@@ -287,8 +293,8 @@ it('a helyesbített összeg a BIZONYLATON marad nyilvántartva', function () {
     // tudná — de a bizonylat a pénz alanya, és a futó összeg ott a helyén van.
     $documentId = finalized_document();
 
-    test()->documents->credit($documentId, Money::of(5_000, test()->huf), 'Első');
-    test()->documents->credit($documentId, Money::of(2_000, test()->huf), 'Második');
+    test()->documents->credit($documentId, Money::of(5_000, test()->huf), 'Első', 'k-'.Str::random(10));
+    test()->documents->credit($documentId, Money::of(2_000, test()->huf), 'Második', 'k-'.Str::random(10));
 
     $row = DB::table('billing_documents')->where('id', $documentId)->first();
 
@@ -302,7 +308,134 @@ it('a helyesbítő ESEMÉNYE a bizonylat saját pillanatát hordozza', function 
     $documentId = finalized_document();
 
     Carbon::setTestNow(Carbon::parse('2026-04-11T16:30:00Z'));
-    test()->documents->credit($documentId, Money::of(1_000, test()->huf), 'Késő');
+    test()->documents->credit($documentId, Money::of(1_000, test()->huf), 'Késő', 'k-'.Str::random(10));
 
     expect(last_credit_event()['occurred_at'])->toStartWith('2026-04-11T16:30:00');
+});
+
+it('LEÍRT bizonylatot NEM lehet helyesbíteni', function () {
+    // A második reviewer blokkolója, reprodukálva. Az első alakom csak a
+    // `draft`-ot és a `void`-ot utasította el, az `uncollectible` átment — és
+    // egy leírt bizonylat teljes bruttója MÁR kikerült a követelésből. A
+    // helyesbítő másodszor vezette volna ki, az ÁFA-visszafordítással együtt
+    // pedig másodszor csökkentette volna a fizetendő adót.
+    //
+    // A tanulság ugyanaz, mint a fagyasztó triggernél egy fájllal odébb:
+    // TILTÓLISTÁT írtam ENGEDÉLYEZŐ helyett, és a lista nem volt teljes.
+    $documentId = finalized_document();
+    test()->documents->writeOff($documentId, 'Dunning kimerült');
+
+    expect(fn () => test()->documents->credit($documentId, Money::of(1_000, test()->huf), 'Késő', 'k-keso'))
+        ->toThrow(InvalidArgumentException::class, 'uncollectible');
+});
+
+it('VOID bizonylatot sem lehet helyesbíteni', function () {
+    $documentId = finalized_document();
+    test()->documents->void($documentId, 'Elírás');
+
+    expect(fn () => test()->documents->credit($documentId, Money::of(1_000, test()->huf), 'Késő', 'k-void'))
+        ->toThrow(InvalidArgumentException::class, 'void');
+});
+
+it('UGYANAZ A KULCS nem ad második helyesbítőt', function () {
+    // A harmadik tiltás. Egy kétszer elküldött űrlap, egy újrapróbált job,
+    // egy operátor, aki nem látta lefutni az elsőt — mind ugyanez.
+    $documentId = finalized_document();
+
+    test()->documents->credit($documentId, Money::of(5_000, test()->huf), 'Reklamáció', 'k-egy');
+    test()->documents->credit($documentId, Money::of(5_000, test()->huf), 'Reklamáció', 'k-egy');
+
+    expect(DB::table('billing_document_credits')->where('billing_document_id', $documentId)->count())->toBe(1)
+        ->and(DB::table('outbox_events')->where('name', 'billing_document.credited')->count())->toBe(1)
+        ->and((int) DB::table('billing_documents')->where('id', $documentId)->value('credited_total_minor'))
+        ->toBe(5_000);
+});
+
+it('MÁSIK KULCS viszont második helyesbítőt ad', function () {
+    // A párja: a kulcs nem tiltja a többszöri helyesbítést, csak a véletlent.
+    $documentId = finalized_document();
+
+    test()->documents->credit($documentId, Money::of(5_000, test()->huf), 'Első', 'k-egy');
+    test()->documents->credit($documentId, Money::of(2_000, test()->huf), 'Második', 'k-ketto');
+
+    expect(DB::table('billing_document_credits')->where('billing_document_id', $documentId)->count())->toBe(2)
+        ->and((int) DB::table('billing_documents')->where('id', $documentId)->value('credited_total_minor'))
+        ->toBe(7_000);
+});
+
+it('KULCS nélkül nem lehet helyesbíteni', function () {
+    $documentId = finalized_document();
+
+    expect(fn () => test()->documents->credit($documentId, Money::of(100, test()->huf), 'Indok', '  ', 'k-'.Str::random(10)))
+        ->toThrow(InvalidArgumentException::class, 'idempotency');
+});
+
+it('a HELYESBÍTŐ SORA a felosztást is tárolja, nem csak az összeget', function () {
+    // A 13-as aranyminta olyan felosztást állít (relief ÉS refund egyszerre),
+    // amit a mai gyártó nem tud előállítani, mert a bizonylat nem tud
+    // részfizetésről. A felosztás ezért ÖSSZEGKÉNT tárolódik, nem a státuszból
+    // származik olvasáskor: amikor a fizetési oldal meg tudja mondani, mennyi
+    // folyt be, ez a sor az, ami jobbat tud mondani — egy tárolt számot egy
+    // későbbi sor helyesbíthet, egy származtatott csendben átírja a múltat.
+    $documentId = finalized_document();
+    test()->documents->markPaid($documentId, 'pi_teszt');
+
+    test()->documents->credit($documentId, Money::of(5_000, test()->huf), 'Reklamáció', 'k-sor');
+
+    $row = DB::table('billing_document_credits')->where('billing_document_id', $documentId)->first();
+
+    expect((int) $row->amount_minor)->toBe(5_000)
+        ->and((int) $row->tax_minor)->toBe(1_063)
+        ->and((int) $row->receivable_relief_minor)->toBe(0)
+        ->and((int) $row->refund_due_minor)->toBe(5_000)
+        ->and((string) $row->reason)->toBe('Reklamáció');
+});
+
+it('a KINTLÉVŐSÉG a helyesbítés után CSÖKKEN', function () {
+    // Amire a behajtás és a leírás is ráül.
+    $documentId = finalized_document();
+
+    $after = test()->documents->credit($documentId, Money::of(5_000, test()->huf), 'Reklamáció', 'k-kint');
+
+    expect($after->outstanding()->amountMinor)->toBe(7_700)
+        ->and($after->outstandingTax()->amountMinor)->toBe(2_700 - 1_063)
+        ->and($after->total->amountMinor)->toBe(12_700, 'A BEFAGYOTT végösszeg nem mozdulhat.');
+});
+
+it('a PARANCS kiállít egy helyesbítőt, és kulcs nélkül megáll', function () {
+    $documentId = finalized_document();
+
+    test()->artisan('ventpay:credit-document', [
+        'tenant' => test()->tenant->id,
+        'document' => $documentId,
+        'amount' => '5000',
+        '--reason' => 'Reklamáció, 2026/114',
+        '--key' => 'op-2026-114',
+    ])->assertSuccessful();
+
+    expect(last_credit_event($documentId)['total_minor'])->toBe(5_000);
+
+    test()->artisan('ventpay:credit-document', [
+        'tenant' => test()->tenant->id,
+        'document' => $documentId,
+        'amount' => '5000',
+        '--reason' => 'Reklamáció, 2026/114',
+    ])->assertFailed();
+
+    expect(DB::table('billing_document_credits')->where('billing_document_id', $documentId)->count())->toBe(1);
+});
+
+it('a PARANCS a TIZEDES összeget elutasítja, nem csonkolja', function () {
+    // `(int) "127.00"` az 127 — forintban a szándékolt összeg századrésze.
+    $documentId = finalized_document();
+
+    test()->artisan('ventpay:credit-document', [
+        'tenant' => test()->tenant->id,
+        'document' => $documentId,
+        'amount' => '127.00',
+        '--reason' => 'Elírás',
+        '--key' => 'op-tizedes',
+    ])->assertFailed();
+
+    expect(DB::table('billing_document_credits')->count())->toBe(0);
 });

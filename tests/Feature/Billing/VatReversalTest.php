@@ -3,11 +3,12 @@
 declare(strict_types=1);
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use InvalidArgumentException;
 use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RefreshesSchema;
 
@@ -99,7 +100,7 @@ it('a LEÍRÁS eseménye többé nem hordoz ÁFA-visszafordítást', function ()
 it('a VISSZAFORDÍTÁS eseményt bocsát ki, az adó összegével', function () {
     $documentId = written_off_document();
 
-    test()->documents->reverseVat($documentId, 'Áfa tv. 77. § (7) feltételei ellenőrizve, 2026/041');
+    test()->documents->reverseVat($documentId, 'Áfa tv. 77. § (7) feltételei ellenőrizve, 2026/041', 'Teszt Operátor');
 
     $payload = last_reversal_event();
 
@@ -117,7 +118,7 @@ it('csak LEÍRT bizonylaton lehet visszafordítani', function () {
     $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
     test()->documents->finalize($documentId);
 
-    expect(fn () => test()->documents->reverseVat($documentId, 'Korai'))
+    expect(fn () => test()->documents->reverseVat($documentId, 'Korai', 'Teszt Operátor'))
         ->toThrow(InvalidArgumentException::class, 'uncollectible');
 });
 
@@ -127,9 +128,9 @@ it('KÉTSZER nem lehet visszafordítani', function () {
     // fizetendő adó kétszeri csökkentése adóhiány.
     $documentId = written_off_document();
 
-    test()->documents->reverseVat($documentId, 'Első');
+    test()->documents->reverseVat($documentId, 'Első', 'Teszt Operátor');
 
-    expect(fn () => test()->documents->reverseVat($documentId, 'Második'))
+    expect(fn () => test()->documents->reverseVat($documentId, 'Második', 'Teszt Operátor'))
         ->toThrow(InvalidArgumentException::class, 'already');
 
     expect(DB::table('outbox_events')->where('name', 'billing_document.vat_reversed')->count())->toBe(1);
@@ -138,14 +139,14 @@ it('KÉTSZER nem lehet visszafordítani', function () {
 it('INDOK nélkül nem lehet visszafordítani', function () {
     $documentId = written_off_document();
 
-    expect(fn () => test()->documents->reverseVat($documentId, '  '))
+    expect(fn () => test()->documents->reverseVat($documentId, '  ', 'Teszt Operátor'))
         ->toThrow(InvalidArgumentException::class, 'reason');
 });
 
 it('a visszafordítás AUDITBA kerül, indokkal', function () {
     $documentId = written_off_document();
 
-    test()->documents->reverseVat($documentId, 'Áfa tv. 77. § (7), okirat 2026/041');
+    test()->documents->reverseVat($documentId, 'Áfa tv. 77. § (7), okirat 2026/041', 'Teszt Operátor');
 
     $row = DB::table('audit_logs')
         ->where('action', 'billing_document.vat_reversed')
@@ -168,7 +169,7 @@ it('ADÓ NÉLKÜLI bizonylaton nincs mit visszafordítani', function () {
     // később, egy dead letterben.
     $documentId = written_off_document(tax: 0);
 
-    expect(fn () => test()->documents->reverseVat($documentId, 'Nincs adó'))
+    expect(fn () => test()->documents->reverseVat($documentId, 'Nincs adó', 'Teszt Operátor'))
         ->toThrow(InvalidArgumentException::class, 'no VAT');
 });
 
@@ -179,6 +180,7 @@ it('a PARANCS kötelező indokot kér, és a bérlőre futtat', function () {
         'tenant' => $this->tenant->id,
         'document' => $documentId,
         '--reason' => 'Áfa tv. 77. § (7) feltételei ellenőrizve',
+        '--operator' => 'Teszt Operátor',
     ])->assertSuccessful();
 
     expect(last_reversal_event()['tax_minor'])->toBe(2_700);
@@ -190,7 +192,89 @@ it('a PARANCS indok nélkül MEGÁLL, és nem bocsát ki semmit', function () {
     $this->artisan('ventpay:reverse-vat', [
         'tenant' => $this->tenant->id,
         'document' => $documentId,
+        '--operator' => 'Teszt Operátor',
     ])->assertFailed();
 
     expect(DB::table('outbox_events')->where('name', 'billing_document.vat_reversed')->count())->toBe(0);
+});
+
+it('OPERÁTOR nélkül nem lehet visszafordítani', function () {
+    // A parancs egész indoka a nyom. A konzolon nincs bejelentkezett tag,
+    // tehát az audit aktora a rendszer — kimondott név nélkül a nyom azt
+    // mondja meg, MIÉRT csökkent a fizetendő adó, azt nem, hogy KI döntött
+    // így. A második reviewer kérte, és jogosan.
+    $documentId = written_off_document();
+
+    expect(fn () => test()->documents->reverseVat($documentId, 'Indok', '  '))
+        ->toThrow(InvalidArgumentException::class, 'the person deciding');
+
+    test()->artisan('ventpay:reverse-vat', [
+        'tenant' => test()->tenant->id,
+        'document' => $documentId,
+        '--reason' => 'Indok',
+    ])->assertFailed();
+
+    expect(DB::table('outbox_events')->where('name', 'billing_document.vat_reversed')->count())->toBe(0);
+});
+
+it('az audit KIMONDJA, hogy a név állított és nem hitelesített', function () {
+    $documentId = written_off_document();
+
+    test()->documents->reverseVat($documentId, 'Áfa tv. 77. § (7)', 'Kovács Anna, pénzügy');
+
+    $row = DB::table('audit_logs')
+        ->where('action', 'billing_document.vat_reversed')
+        ->where('resource_id', $documentId)
+        ->first();
+
+    /** @var array<string, mixed> $changes */
+    $changes = json_decode((string) $row->changes, true, flags: JSON_THROW_ON_ERROR);
+
+    // A mező NEVE mondja meg, mennyit ér: `stated_operator`, nem `operator`.
+    expect($changes['stated_operator'])->toBe('Kovács Anna, pénzügy');
+});
+
+it('a HELYESBÍTETT bizonylaton csak a MARADÉK adó fordul vissza', function () {
+    // A második reviewer második blokkolója, reprodukálva. A helyesbítő a maga
+    // `2100 tartozik` sorával már csökkentette a fizetendő adót; a bizonylat
+    // eredeti adóját visszafordítva ugyanazt az adót csökkentenénk kétszer.
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+    test()->documents->finalize($documentId);
+    test()->documents->credit($documentId, Money::of(5_000, app(Currencies::class)->get('HUF')), 'Reklamáció', 'k-egy');
+    test()->documents->writeOff($documentId, 'Dunning kimerült');
+
+    test()->documents->reverseVat($documentId, 'Áfa tv. 77. § (7)', 'Teszt Operátor');
+
+    // 2700 − 1063 = 1637, pontosan az az összeg, amit a reviewer kiszámolt.
+    expect(last_reversal_event()['tax_minor'])->toBe(1_637);
+});
+
+it('a HELYESBÍTETT bizonylat leírása csak a MARADÉKOT viszi ráfordításba', function () {
+    // Ugyanaz egy réteggel odébb: 12 700 leírva egy 5 000-es helyesbítő után
+    // a követelést −5 000-re vitte volna, és a veszteséget 5 000-rel túl.
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+    test()->documents->finalize($documentId);
+    test()->documents->credit($documentId, Money::of(5_000, app(Currencies::class)->get('HUF')), 'Reklamáció', 'k-egy');
+    test()->documents->writeOff($documentId, 'Dunning kimerült');
+
+    $row = DB::table('outbox_events')->where('name', 'billing_document.uncollectible')->orderByDesc('sequence')->first();
+
+    /** @var array<string, mixed> $payload */
+    $payload = json_decode((string) $row->payload, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($payload['total_minor'])->toBe(7_700)
+        ->and($payload['tax_minor'])->toBe(1_637)
+        // És az eredeti szám is benne marad, hogy egy olvasó lássa, miért
+        // kisebb a veszteség, mint a számla.
+        ->and($payload['document_total_minor'])->toBe(12_700)
+        ->and($payload['credited_total_minor'])->toBe(5_000);
+});
+
+it('TELJESEN helyesbített bizonylatot nem lehet leírni', function () {
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+    test()->documents->finalize($documentId);
+    test()->documents->credit($documentId, Money::of(12_700, app(Currencies::class)->get('HUF')), 'Teljes', 'k-teljes');
+
+    expect(fn () => test()->documents->writeOff($documentId, 'Dunning kimerült'))
+        ->toThrow(InvalidArgumentException::class, 'credited in full');
 });

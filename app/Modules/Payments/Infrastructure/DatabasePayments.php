@@ -1621,9 +1621,23 @@ final class DatabasePayments implements Payments
             );
         }
 
-        // The document's own frozen total, not a figure recomputed here: the
-        // freeze exists so that what is collected is what was issued.
-        $amount = $document->total;
+        // WHAT IS STILL OWED, not the frozen total. The freeze exists so that
+        // what is collected is what was issued — but a credit note issued
+        // since is also something that was issued, and it says part of that
+        // claim is gone. Charging the original figure takes money from a
+        // customer holding a credit note for it.
+        //
+        // Still not recomputed here: `outstanding()` is the document's own
+        // arithmetic on its own frozen columns, and Billing owns both.
+        $amount = $document->outstanding();
+
+        if (! $amount->isPositive()) {
+            // Credited in full. Nothing is owed, and a zero or negative
+            // collection would reach the gateway as a charge for nothing.
+            throw new InvalidArgumentException(
+                "Billing document {$billingDocumentId} has been credited in full; there is nothing to collect."
+            );
+        }
 
         $paymentId = (string) Str::uuid();
         $now = Date::now();
