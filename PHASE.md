@@ -3633,3 +3633,52 @@ platform-egyenlegről mehet (kompozit idegen kulcs a `(platform_account_id,
 currency)` páron), és ami úton van vagy megérkezett, annak meg kell mondania,
 melyik egyenlegről ment. A migráció kommentje eddig ígérte ezt, a kényszer nem
 tartotta.
+
+## Emberi kapuk — a 2026-09-19-i végigjárás
+
+A tulajdonossal végigmentünk az egész soron. **56 nyitottból 32 maradt tisztán
+nyitott**, 16 döntött-de-épül, 13 lezárt.
+
+**Három kapu a kódtól zárult le**, mert időközben megválaszolta őket: a ledger
+`fx_rate_id`-je listát vesz át és hangosan elutasít egynél többet (#41); a
+`feat/m3-fx` figyelmeztetés elavult (#43); a hivatkozás nélküli terhelés söprése
+az M2.4 rekonciliációja (#24) — ott egy pontatlanságot is javítottunk, a metaadat
+neve `ventpay_operation`.
+
+**Kilenc kapu egyetlen csomaggá állt össze.** A #10, #12, #14, #15, #47, #48,
+#50, #53 mind ugyanarról szólt: mi a törlési út, és mit tart vissza a nyolcéves
+megőrzés. A döntés: **anonimizálás, a bizonylat marad** — és a törlési út **az
+első valós adat előtt** épül meg, nem az első kérés harminc napos határideje
+alatt, éles adaton. A #54 mellé került: a token-mozgások tömörítése
+nyitóegyenleggel.
+
+**A számlatükör öt kérdése is eldőlt** (#1), és kettő közülük kódot mozdít:
+
+- **halasztott bevétel nem lesz** — a token és az előfizetés közti
+  inkonzisztencia tudatos: a token meg nem szolgált egység, egy kifizetett
+  előfizetési időszak megkötött szerződés
+- **az ÁFA nem fordul vissza automatikusan behajthatatlanságkor.** A `2100
+  tartozik` sor kikerül a leírás leképzéséből, és a visszafordítás külön, ember
+  által jóváhagyott esemény lesz — az Áfa tv. 77. § (7) feltételei után. A
+  helyesbítőnél ugyanaz a sor HELYES marad; a két eset szándékosan válik szét
+- a lejárt token bevétel marad, a PSP-díj ÁFA-sor nélkül marad (a könyvelő
+  kezeli a zárásban, kimondva, hogy a főkönyv ezen a ponton nem teljes), és a
+  spec 14.3 mozdul, nem a leképzés
+
+**Egy döntés, aminél kikötést tettem.** A #52-nél a token-lánc kezeli az ÁFÁ-t —
+de a token-modul NEM számolhat adót. A bontást a Tax modul határozza meg, és az
+esemény már kész nettót és ÁFÁ-t hordoz. Egy adókulcsot ismerő token-modul a
+tizenegyedik tiltás felé vezető első lépés lenne.
+
+**És egy teszt, ami eddig hiányzott.** A sávhatár-értelmezés (#13) a
+property-teszt referencia-implementációjában élt, tehát a szabály megvolt, csak
+nem mondta ki senki. *Egy üzleti megállapodás, ami csak egy másik teszt
+belsejéből olvasható ki, nem megállapodás.*
+
+### Ami ebből munka lett
+
+| Packet | Mi |
+|---|---|
+| **M6.3** | #20 rövidített ablak arányosítása · #1/b ÁFA-visszafordítás külön eseményként · #55 helyesbítő kibocsátó · #52 token-ÁFA · #33 `ventpay:reopen-period` |
+| **M6.4** | Törlési út: anonimizálás + token-tömörítés (#10, #12, #14, #15, #47, #48, #50, #53, #54) |
+| **Tulajdonosi** | #56 privát registry — ezzel az M5.1 és az SDK azonnal indulhat |
