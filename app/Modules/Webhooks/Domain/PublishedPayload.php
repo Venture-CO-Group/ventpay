@@ -22,6 +22,14 @@ namespace App\Modules\Webhooks\Domain;
  * listed goes out. It fails toward publishing, which is why a new event on the
  * deliverable list is a decision somebody makes on purpose, and why the names
  * below are the ones a person can type into.
+ *
+ * THAT WEAKNESS HAS NOW COST SOMETHING ONCE. A credit note's two
+ * counter-account amounts went out because nobody had named them, and the
+ * contract test beside this class did not catch it — it only checked that
+ * every deliverable event HAD a recorded field list, never that the list
+ * matched a real payload. An allow-list driven by those lists is the right
+ * shape, and it is a `/v1` decision rather than a refactor, because it would
+ * stop fields that go out today. HUMAN-QUEUE #64 carries it.
  */
 final readonly class PublishedPayload
 {
@@ -31,6 +39,24 @@ final readonly class PublishedPayload
      * @var list<string>
      */
     private const PROSE = ['reason', 'note', 'notes', 'explanation', 'comment', 'description', 'detail'];
+
+    /**
+     * Bookkeeping internals, which therefore do not leave either.
+     *
+     * A credit note's payload carries the split between the two
+     * counter-accounts — how much of it releases a claim and how much becomes
+     * money to give back. The ledger needs both; a consumer app needs neither,
+     * and publishing them puts our chart of accounts on the other side of a
+     * trust boundary as a `/v1` addition nobody decided on.
+     *
+     * DROPPED, not marked. `[not published]` is right for prose, where a
+     * consumer should know a note existed and that we are not sending it.
+     * Here there is nothing for them to know: the fields are an artefact of
+     * how we book it.
+     *
+     * @var list<string>
+     */
+    private const INTERNAL = ['receivable_relief_minor', 'refund_due_minor'];
 
     public const REDACTED = '[not published]';
 
@@ -43,6 +69,10 @@ final readonly class PublishedPayload
         $published = [];
 
         foreach ($payload as $key => $value) {
+            if (in_array(strtolower((string) $key), self::INTERNAL, true)) {
+                continue;
+            }
+
             if (in_array(strtolower((string) $key), self::PROSE, true)) {
                 // Present, and marked. Dropping the key entirely would make a
                 // consumer think the event never had one, and the next person

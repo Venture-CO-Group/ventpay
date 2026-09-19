@@ -71,7 +71,25 @@ final readonly class RunDunning
 
     private function attempt(DunningProcess $process): bool
     {
-        $status = $this->documents->find($process->billingDocumentId)->status;
+        $document = $this->documents->find($process->billingDocumentId);
+        $status = $document->status;
+
+        if ($status === DocumentStatus::Open && ! $document->outstanding()->isPositive()) {
+            // Credited in full while the chase was running. Nothing is owed,
+            // and the status has not moved because a credit note is not a
+            // void — so without this the charge below would be refused for
+            // exactly that reason, the refusal would be caught as "our side
+            // broke", and twelve deferrals later the process would stop with
+            // an operational alarm saying to go and fix a deployment that is
+            // working perfectly.
+            //
+            // Told apart from a payment, like the three statuses below are: a
+            // credit note is not money we won back, and a recovery rate built
+            // on `dunning.recovered` would count it as if it were.
+            $this->processes->recordNoLongerOwed($process->billingDocumentId, 'credited');
+
+            return false;
+        }
 
         if ($status !== DocumentStatus::Open) {
             // Paid by hand, voided, or already written off between the failure
@@ -302,12 +320,34 @@ final readonly class RunDunning
      * and a written-off one has been given up on — chasing either is chasing
      * money nobody expects.
      */
+    /**
+     * Whether there is anything left to chase.
+     *
+     * TWO QUESTIONS, and for a while this asked only the first. A terminal
+     * status settles a document — paid, voided, written off. But a document
+     * CREDITED IN FULL is none of those: the credit note does not move the
+     * status, deliberately, because a credit note is not a void. Nothing is
+     * owed on it all the same.
+     *
+     * Asking only the status left such a document being chased for ever: the
+     * ladder walked it down to cancelled — taking a customer's access away
+     * over an invoice they owed nothing on — and the write-off at the bottom
+     * refused it every hour, logging an error about a document with nothing
+     * wrong with it. The second reviewer reproduced the whole sequence.
+     *
+     * So the question the ladder asks is the one it actually means: is
+     * anything still owed.
+     */
     private function isSettled(string $billingDocumentId): bool
     {
-        $status = $this->documents->find($billingDocumentId)->status;
+        $document = $this->documents->find($billingDocumentId);
+
+        if (! $document->outstanding()->isPositive()) {
+            return true;
+        }
 
         return in_array(
-            $status,
+            $document->status,
             [DocumentStatus::Paid, DocumentStatus::Void, DocumentStatus::Uncollectible],
             true
         );

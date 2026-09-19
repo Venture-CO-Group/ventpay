@@ -326,8 +326,12 @@ final class DatabaseBillingDocuments implements BillingDocuments
             // the same receivable out twice. The second reviewer reproduced
             // that: 12 700 written off after a 5 000 credit note, leaving the
             // receivable at −5 000.
-            $outstanding = (int) $row->total_minor - (int) $row->credited_total_minor;
-            $outstandingTax = (int) $row->tax_minor - (int) $row->credited_tax_minor;
+            // The document's own arithmetic, from the document's own object.
+            // Repeating the subtraction here was two copies of one rule, and
+            // the day one of them changes the other silently does not.
+            $ref = $this->toRef($row);
+            $outstanding = $ref->outstanding()->amountMinor;
+            $outstandingTax = $ref->outstandingTax()->amountMinor;
 
             if ($outstanding === 0 && (int) $row->credited_total_minor > 0) {
                 // Credited in full. There is nothing left to give up on.
@@ -431,6 +435,34 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 ->first();
 
             if ($existing !== null) {
+                // THE SAME KEY HAS TO MEAN THE SAME OPERATION. Returning
+                // quietly whatever the caller asked for the second time is a
+                // false success: an operator who mistypes 9 999, notices, and
+                // resubmits the corrected form — same form, same key — is told
+                // it worked while the first, wrong figure stands.
+                //
+                // This is the house rule, not a new one. `RequireIdempotencyKey`
+                // fingerprints the request and answers 422 when the same key
+                // arrives with a different one; the only reason the kernel does
+                // not cover this path is that it guards HTTP and a credit note
+                // can be issued from a command. The second reviewer reproduced
+                // the swallow.
+                //
+                // The AMOUNT and its currency are the fingerprint. The reason
+                // is prose about the same operation, and refusing a retry
+                // because somebody tidied the wording would make the key
+                // useless for the thing it is for.
+                if ((int) $existing->amount_minor !== $amount->amountMinor
+                    || (string) $existing->currency !== $amount->currency->code) {
+                    throw new InvalidArgumentException(sprintf(
+                        'Credit note key %s was already used on billing document %s for %s, not %s.',
+                        $idempotencyKey,
+                        $documentId,
+                        Money::of((int) $existing->amount_minor, $this->currencies->get((string) $existing->currency))->formatted(),
+                        $amount->formatted(),
+                    ));
+                }
+
                 return;
             }
 
@@ -549,6 +581,10 @@ final class DatabaseBillingDocuments implements BillingDocuments
                     'tax_minor' => $creditedTax->amountMinor,
                     'currency' => $amount->currency->code,
                     'credited_total_minor' => $creditedSoFar->plus($amount)->amountMinor,
+                    // So an audit reader can find the `billing_document_credits`
+                    // row this entry belongs to — and so a swallowed retry is
+                    // traceable to the operation it repeated.
+                    'idempotency_key' => $idempotencyKey,
                 ],
             );
 
@@ -626,7 +662,7 @@ final class DatabaseBillingDocuments implements BillingDocuments
             // through its own `2100 debit` line; reversing the original would
             // reduce the same tax twice. The second reviewer reproduced that
             // too: 2 700 reversed after a credit note had already taken 1 063.
-            $tax = (int) $row->tax_minor - (int) $row->credited_tax_minor;
+            $tax = $this->toRef($row)->outstandingTax()->amountMinor;
 
             if ($tax === 0) {
                 // Reverse charge, a zero-rated supply, or a document whose tax

@@ -1605,6 +1605,44 @@ final class DatabasePayments implements Payments
                 // for ever, and every later call returns this same row without
                 // trying again.
                 $this->recordSettlement($payment);
+
+                return $payment;
+            }
+
+            if (! $payment->state->isSettled() && $payment->amount->isGreaterThan($document->outstanding())) {
+                // A CREDIT NOTE LANDED WHILE THIS PAYMENT WAS IN FLIGHT. The
+                // collection below already charges what is outstanding, but
+                // this branch returns earlier — so a payment still waiting on
+                // strong authentication would have been handed back at its
+                // original figure, the customer would have completed it, and
+                // they would have paid the full invoice while holding a credit
+                // note for part of it.
+                //
+                // Not silently reduced: the instruction is already at the
+                // provider, and an amount cannot be lowered from here. Not
+                // silently allowed either. Whoever issued the credit note has
+                // to cancel this payment first, and the alarm is how they find
+                // out — the same shape as every other "the two sides disagree
+                // and a person must look" event in this module.
+                $this->outbox->record(
+                    new OutboxEvent('payment.exceeds_outstanding', [
+                        'payment_id' => $payment->id,
+                        'billing_document_id' => $billingDocumentId,
+                        'customer_id' => $document->customerId,
+                        'amount_minor' => $payment->amount->amountMinor,
+                        'outstanding_minor' => $document->outstanding()->amountMinor,
+                        'currency' => $payment->amount->currency->code,
+                    ])
+                );
+
+                throw new InvalidArgumentException(sprintf(
+                    'Payment %s is in flight for %s, but only %s is still owed on billing document %s '
+                    .'after a credit note. Cancel the payment before collecting again.',
+                    $payment->id,
+                    $payment->amount->formatted(),
+                    $document->outstanding()->formatted(),
+                    $billingDocumentId,
+                ));
             }
 
             return $payment;

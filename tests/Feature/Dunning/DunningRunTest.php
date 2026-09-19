@@ -52,6 +52,14 @@ beforeEach(function () {
     DB::table('billing_documents')->where('id', $this->documentId)->update([
         'status' => 'open',
         'finalized_at' => now(),
+        // ÖSSZEGEKKEL, és ez nem díszítés. A létra mostantól azt kérdezi, hogy
+        // TARTOZIK-E MÉG valamivel a bizonylat, nem azt, hogy milyen a
+        // státusza — egy nulla végösszegű bizonylat pedig semmivel nem
+        // tartozik, tehát nincs mit behajtani rajta. A korábbi fixtúra
+        // nullákon állt, ami egy behajtási teszthez amúgy is fikció volt.
+        'subtotal_minor' => 10_000,
+        'tax_minor' => 2_700,
+        'total_minor' => 12_700,
     ]);
 
     $this->customerId = (string) DB::table('billing_documents')->where('id', $this->documentId)->value('customer_id');
@@ -323,6 +331,11 @@ it('EGY beragadt ügyfél nem állítja meg a többit', function () {
     DB::table('billing_documents')->where('id', $secondDocument)->update([
         'status' => 'open',
         'finalized_at' => now(),
+        // Összegekkel, mint a `beforeEach` bizonylata: a létra azt kérdezi,
+        // tartozik-e még valamivel, és egy nulla végösszegű bizonylat nem.
+        'subtotal_minor' => 10_000,
+        'tax_minor' => 2_700,
+        'total_minor' => 12_700,
     ]);
     $secondCustomer = (string) DB::table('billing_documents')->where('id', $secondDocument)->value('customer_id');
     $secondSubscription = (string) DB::table('billing_documents')->where('id', $secondDocument)->value('subscription_id');
@@ -410,6 +423,65 @@ it('a bizonylat a leíráskor UNCOLLECTIBLE lesz — nem marad nyitva', function
         ->toBe('uncollectible');
 });
 
+it('a TELJESEN HELYESBÍTETT bizonylat kiszáll a behajtásból — nem mondja le az előfizetést', function () {
+    // A második reviewer új blokkolója, végig reprodukálva. A javítókör
+    // megtiltotta a teljesen helyesbített bizonylat leírását — helyesen, mert
+    // nincs mit ráfordításba vinni —, csak épp SEMMI MÁS nem zárta le: a
+    // helyesbítő szándékosan nem mozdítja a státuszt, tehát a bizonylat
+    // `open` maradt, és a létra csak a `paid`/`void`/`uncollectible` hármat
+    // ismerte lezártként.
+    //
+    // A következmény nem könyvelési: a létra végigsétált a fokozatokon és
+    // LEMONDTA A VEVŐ ELŐFIZETÉSÉT egy olyan számla miatt, amiből nem
+    // tartozott semmivel — miközben a leírás minden órában elhasalt, és minden
+    // órában `Log::error`-t írt egy bizonylatról, amivel nincs baj.
+    //
+    // A kérdés, amit a létra feltesz, mostantól az, amit tényleg ért alatta:
+    // tartozik-e még valamivel.
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    dunning_start($this->documentId, $this->customerId);
+
+    app(BillingDocuments::class)->credit(
+        $this->documentId,
+        Money::of(12_700, new Currency('HUF', 0)),
+        'Teljes helyesbítő',
+        'k-teljes',
+    );
+
+    foreach ([
+        '2026-05-18T11:00:00+02:00',
+        '2026-06-03T11:00:00+02:00',
+        '2026-06-20T11:00:00+02:00',
+    ] as $moment) {
+        Carbon::setTestNow(Carbon::parse($moment));
+        $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    }
+
+    // Az előfizetés ÉL. Ez az állítás a tét.
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))
+        ->not->toBe(SubscriptionState::Canceled->value);
+
+    // A bizonylat nem lett leírva — nincs mit ráfordításba vinni.
+    expect(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))
+        ->toBe('open')
+        ->and(DB::table('outbox_events')->where('name', 'billing_document.uncollectible')->count())->toBe(0);
+
+    // És a folyamat lezárult, a MAGA okával. A `stopped` itt a helyes állapot —
+    // ugyanaz, amit egy sztornózott vagy leírt bizonylat kap —, de az OK
+    // számít: `document_credited`, nem `deferred_exhausted`. Az utóbbi az,
+    // amit a reviewer reprodukált: tizenkét halasztás után a folyamat megállt
+    // egy `Log::error`-ral, ami azt üzente az üzemeltetésnek, hogy javítsák meg
+    // a deploymentet, miközben semmi nem romlott el.
+    //
+    // És nem `recovered`: a helyesbítő nem visszaszerzett pénz, egy
+    // `dunning.recovered`-re épülő behajtási arány pedig annak számolná.
+    $process = DB::table('dunning_processes')->where('billing_document_id', $this->documentId)->first();
+
+    expect($process->state)->toBe('stopped')
+        ->and($process->ended_reason)->toBe('document_credited')
+        ->and($process->ended_at)->not->toBeNull();
+});
+
 it('a leírás pontosan EGYSZER történik, hányszor is fut a passz', function () {
     fake_payments(fn (): PaymentRef => charged('failed'));
 
@@ -484,6 +556,11 @@ it('BÁRMI menjen félre egy folyamatnál, a többi akkor is lefut', function ()
     DB::table('billing_documents')->where('id', $secondDocument)->update([
         'status' => 'open',
         'finalized_at' => now(),
+        // Összegekkel, mint a `beforeEach` bizonylata: a létra azt kérdezi,
+        // tartozik-e még valamivel, és egy nulla végösszegű bizonylat nem.
+        'subtotal_minor' => 10_000,
+        'tax_minor' => 2_700,
+        'total_minor' => 12_700,
     ]);
     $secondCustomer = (string) DB::table('billing_documents')->where('id', $secondDocument)->value('customer_id');
     $secondSubscription = (string) DB::table('billing_documents')->where('id', $secondDocument)->value('subscription_id');

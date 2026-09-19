@@ -3833,4 +3833,53 @@ Amit a reviewer ezen felül talált, és ami szintén javult:
 A javítás után hat új mutáció, mind piros. `make check`: 2619 passed,
 55 494 assertions.
 
+### A MÁSODIK review-kör — és a javítás két ÚJ hibát csinált
+
+A reviewer megerősítette, hogy B1–B3 a főkönyv szintjén zárva van (a hat
+mutációmat függetlenül megismételte, plusz kettőt talált, mind piros). **De a
+javítás maga is termelt kettőt**, és mindkettő ugyanabból a gyökérből, amiről
+egy bekezdéssel feljebb azt írtam, hogy megértettem:
+
+- **B4 — a teljesen helyesbített bizonylatnak nincs végállapota.** A `writeOff()`
+  mostantól elutasítja (helyesen: nincs mit ráfordításba vinni), csak épp SEMMI
+  MÁS nem zárja le. A helyesbítő szándékosan nem mozdítja a státuszt, tehát
+  `open` marad, és a `RunDunning::isSettled()` csak a `paid`/`void`/`uncollectible`
+  hármat ismerte. A létra emiatt végigsétált a fokozatokon és **lemondta a vevő
+  előfizetését egy olyan számla miatt, amiből nem tartozott semmivel** — miközben
+  a leírás óránként elhasalt egy `Log::error`-ral egy bizonylatról, amivel nincs
+  baj. A létra mostantól azt kérdezi, amit tényleg ért alatta: *tartozik-e még
+  valamivel*
+- **B5 — ugyanaz a kulcs más összeggel csendes siker volt.** Az operátor
+  elgépeli az összeget, észreveszi, javítja, újraküldi ugyanazt az űrlapot —
+  sikert lát, és az ELSŐ, rossz összeg áll. A ház saját szabványa ennek az
+  ellenkezője: a `RequireIdempotencyKey` ujjlenyomatot tárol, és ugyanaz a kulcs
+  más kéréssel 422. Most a `billing_document_credits` sor összege az ujjlenyomat
+
+**A tanulság, másodszor ugyanabban a packetben:** egy új fogalom nem ott van
+kész, ahol bevezettem. A *kintlévőség* bevezetése a `writeOff()`-ban új
+ÁLLAPOTOT hozott létre — „kiállított, de nem tartozik semmivel" —, és a
+`DocumentStatus` gráfja azt az állapotot nem ismeri. Ez most a **#65**-ös kapu.
+
+Amit a második kör még hozott:
+
+- **S-a**: a `collect()` az élő fizetést a kintlévőség kiszámítása ELŐTT adta
+  vissza, tehát egy erős hitelesítésre váró fizetés a helyesbítés utáni napon is
+  az eredeti összegen jött volna vissza. Nem csökkentjük némán (az utasítás már
+  a szolgáltatónál van) és nem is engedjük át: `payment.exceeds_outstanding`
+  riadó és elutasítás
+- **S-b**: a `PublishedPayload` tiltólista, és ez most került valamibe — a
+  helyesbítő két ellenszámla-összege kiment a fogyasztónak, mert senki nem
+  nevezte meg őket. A mellette álló szerződéses teszt sem fogta: **az csak azt
+  mérte, hogy minden kimenő eseményhez VAN-E mezőlista, azt soha, hogy a lista
+  egy valódi payloaddal egyezik.** A két mező most nevesítve van, a valódi úton
+  keletkezett payload mérve — az engedélyező listára átállás viszont `/v1`
+  döntés, nem refaktor (#64)
+- **S-c**: semmi nem mondta ki, hogy a denormalizált futó összegnek egyeznie kell
+  a sorok összegével. *A reviewer szerint ez volt az egyetlen osztály, amit
+  egyik mutáció sem fogott.* Most fogja
+- a dunning-tesztek fixtúrái **nulla végösszegű bizonylatokon álltak** — egy
+  behajtási teszthez amúgy is fikció. Most összegekkel
+
+Hat új mutáció, mind piros. `make check`: 2625 passed, 55 509 assertions.
+
 

@@ -95,6 +95,44 @@ function stripe_body(string $name): array
     return $decoded;
 }
 
+it('az ÚTON LÉVŐ fizetés nem szedi be a helyesbítés előtti összeget', function () {
+    // A második reviewer S-a-ja. A `collect()` a MEGLÉVŐ élő fizetést a
+    // kintlévőség kiszámítása ELŐTT adja vissza — tehát egy erős
+    // hitelesítésre váró fizetés a helyesbítő után is az EREDETI összegen
+    // jött volna vissza, a vevő befejezte volna a 3DS-t, és kifizette volna a
+    // teljes számlát, miközben jóváírás van a kezében.
+    //
+    // Nem csökkentjük némán: az utasítás már a szolgáltatónál van, onnan nem
+    // vehető lejjebb. De nem is engedjük át. Aki a helyesbítőt kiadta, annak
+    // előbb le kell mondania ezt a fizetést — és a riadó az, amiből megtudja.
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_body('payment_intent_requires_action'))]);
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect($payment->state)->toBe(PaymentState::RequiresAction);
+
+    app(BillingDocuments::class)->credit(
+        $this->documentId,
+        Money::of(5_000, new Currency('HUF', 0)),
+        'Reklamáció',
+        'k-utkozes',
+    );
+
+    expect(fn () => $this->payments->payDocument($this->documentId, $this->method->id))
+        ->toThrow(InvalidArgumentException::class, 'Cancel the payment before collecting again');
+
+    // A riadó a nyom: a `ventpay.outbox.alarms` listán van, tehát valaki
+    // ránéz — vagy ránéz majd, amint a ventMail él (HUMAN-QUEUE #26).
+    $alarm = DB::table('outbox_events')->where('name', 'payment.exceeds_outstanding')->first();
+
+    expect($alarm)->not->toBeNull();
+
+    /** @var array<string, mixed> $payload */
+    $payload = json_decode((string) $alarm->payload, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($payload['outstanding_minor'])->toBe($payload['amount_minor'] - 5_000);
+});
+
 it('a 3DS-t kérő első fizetés átirányítási adatot ad, nem hibát', function () {
     // On-session: a fogyasztó app elviszi a vevőt a kihíváshoz. A fizetés nem
     // bukott — várakozik.

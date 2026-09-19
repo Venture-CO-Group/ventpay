@@ -68,31 +68,34 @@ final class VentpayCreditDocumentCommand extends Command
 
         $amount = (string) $this->argument('amount');
 
-        if (preg_match('/^-?\d+$/', $amount) !== 1) {
+        if (preg_match('/^\d+$/', $amount) !== 1) {
             // Refused rather than cast. `(int) "127.00"` is 127, which in
             // forints is a hundredth of what the operator meant.
-            $this->error('The amount has to be a whole number of minor units.');
+            // Positive, whole, and refused rather than cast. `(int) "127.00"`
+            // is 127, which in forints is a hundredth of what was meant; and a
+            // negative credit note is an invoice wearing the wrong name.
+            $this->error('The amount has to be a positive whole number of minor units.');
 
             return self::FAILURE;
         }
 
         $documentId = (string) $this->argument('document');
 
-        $context->runFor((string) $this->argument('tenant'), function () use (
+        $outstanding = $context->runFor((string) $this->argument('tenant'), function () use (
             $documents, $currencies, $documentId, $amount, $reason, $key
-        ): void {
+        ): string {
             // The currency comes from the document, never from the command
             // line: a credit note is in the currency of the thing it corrects,
             // and a mistyped code would be a silently wrong amount.
             $currency = $currencies->get($documents->find($documentId)->total->currency->code);
 
-            $documents->credit($documentId, Money::of((int) $amount, $currency), $reason, $key);
+            return $documents->credit($documentId, Money::of((int) $amount, $currency), $reason, $key)
+                ->outstanding()
+                ->formatted();
         });
 
-        $after = $context->runFor((string) $this->argument('tenant'), fn () => $documents->find($documentId));
-
         $this->line("Billing document {$documentId} is credited.");
-        $this->line('Still outstanding: '.$after->outstanding()->formatted());
+        $this->line('Still outstanding: '.$outstanding);
         $this->line('The entry reaches the ledger through the outbox, and only while LEDGER_AUTHORITATIVE is on.');
         $this->warn('No fiscal credit note was issued — the invoicer cannot correct yet (HUMAN-QUEUE #51).');
 

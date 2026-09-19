@@ -800,6 +800,10 @@ return [
             'dispute.exceeds_payment',
             // Money arrived for a payment that is already over.
             'payment.money_after_close',
+            // A credit note landed while a payment was in flight, so the
+            // instruction at the provider is for more than is now owed. Only a
+            // person can decide: cancel and re-collect, or refund afterwards.
+            'payment.exceeds_outstanding',
             // Differences between the provider's books and ours.
             'reconciliation.items_open',
             // A gauge reading arrived for a period that is already invoiced.

@@ -9,6 +9,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Webhooks\Domain\PublishedPayload;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -366,7 +367,7 @@ it('MÁSIK KULCS viszont második helyesbítőt ad', function () {
 it('KULCS nélkül nem lehet helyesbíteni', function () {
     $documentId = finalized_document();
 
-    expect(fn () => test()->documents->credit($documentId, Money::of(100, test()->huf), 'Indok', '  ', 'k-'.Str::random(10)))
+    expect(fn () => test()->documents->credit($documentId, Money::of(100, test()->huf), 'Indok', '  '))
         ->toThrow(InvalidArgumentException::class, 'idempotency');
 });
 
@@ -438,4 +439,85 @@ it('a PARANCS a TIZEDES összeget elutasítja, nem csonkolja', function () {
     ])->assertFailed();
 
     expect(DB::table('billing_document_credits')->count())->toBe(0);
+});
+
+it('UGYANAZ A KULCS MÁS ÖSSZEGGEL nem csendes siker, hanem elutasítás', function () {
+    // A második reviewer új blokkolója. Az első alakom a kulcs láttán szó
+    // nélkül visszatért — tehát az operátor, aki elgépeli az összeget,
+    // észreveszi, javítja és újraküldi UGYANAZT az űrlapot (ugyanazzal a
+    // kulccsal), sikert lát, miközben az ELSŐ, rossz összeg áll.
+    //
+    // A ház saját szabványa ennek az ellenkezője: a `RequireIdempotencyKey` a
+    // kérés ujjlenyomatát is tárolja, és ugyanaz a kulcs más kéréssel 422. Ez
+    // csak azért nincs lefedve ott, mert az a kernel HTTP-t őriz, a
+    // helyesbítőt pedig egy parancs is kiállíthatja.
+    $documentId = finalized_document();
+
+    test()->documents->credit($documentId, Money::of(5_000, test()->huf), 'Első', 'k-egy');
+
+    expect(fn () => test()->documents->credit($documentId, Money::of(9_999, test()->huf), 'Elírás', 'k-egy'))
+        ->toThrow(InvalidArgumentException::class, 'was already used');
+
+    expect((int) DB::table('billing_documents')->where('id', $documentId)->value('credited_total_minor'))
+        ->toBe(5_000);
+});
+
+it('a FUTÓ ÖSSZEG és a SOROK összege soha nem csúszik el', function () {
+    // A denormalizált akkumulátor és a valódi sorok. A régi feltételes UPDATE,
+    // ami egy elszaladást elkapott volna, a javítókörben kikerült (a zár
+    // tartja) — de semmi nem mondta ki, hogy a kettőnek egyeznie KELL. A
+    // második reviewer szerint ez az egyetlen osztály, amit egyik mutáció sem
+    // fogott. Most fogja.
+    $documentId = finalized_document(100_000, 21_260);
+
+    foreach ([1, 999, 33_000, 66_000] as $index => $amount) {
+        test()->documents->credit($documentId, Money::of($amount, test()->huf), 'Részlet', "k-{$index}");
+    }
+
+    $row = DB::table('billing_documents')->where('id', $documentId)->first();
+    $sums = DB::table('billing_document_credits')
+        ->where('billing_document_id', $documentId)
+        ->selectRaw('sum(amount_minor) as total, sum(tax_minor) as tax')
+        ->first();
+
+    expect((int) $sums->total)->toBe((int) $row->credited_total_minor)
+        ->and((int) $sums->tax)->toBe((int) $row->credited_tax_minor);
+});
+
+it('a KÖNYVELÉSI BELSŐSÉGEK nem lépik át a bizalmi határot', function () {
+    // A `PublishedPayload` TILTÓLISTA, és ez most került valamibe: a két
+    // ellenszámla összege — mennyit engedünk el követelésből, mennyi a
+    // visszajáró — kiment a fogyasztó appnak, mert senki nem nevezte meg őket.
+    // A mellette álló szerződéses teszt sem fogta: az csak azt mérte, hogy
+    // minden kimenő eseményhez VAN-E mezőlista, azt soha, hogy a lista egy
+    // VALÓDI payloaddal egyezik-e.
+    //
+    // Ez a teszt a valódi úton keletkezett payloadot méri.
+    $documentId = finalized_document();
+    test()->documents->credit($documentId, Money::of(5_000, test()->huf), 'Reklamáció', 'k-belso');
+
+    $published = (new PublishedPayload)->of(last_credit_event($documentId));
+
+    expect($published)->not->toHaveKey('receivable_relief_minor')
+        ->and($published)->not->toHaveKey('refund_due_minor')
+        // A szabad szöveg jelölve megy ki, nem eldobva: a fogyasztónak tudnia
+        // kell, hogy volt indok, és hogy nem küldjük el.
+        ->and($published['reason'])->toBe(PublishedPayload::REDACTED)
+        // És ami a fogyasztót érdekli, az kimegy.
+        ->and($published['total_minor'])->toBe(5_000)
+        ->and($published['tax_minor'])->toBe(1_063);
+});
+
+it('a helyesbítés AUDITSORA megnevezi a kulcsot', function () {
+    // Enélkül egy auditot olvasó nem tudja összekötni a bejegyzést a
+    // `billing_document_credits` sorral.
+    $documentId = finalized_document();
+    test()->documents->credit($documentId, Money::of(5_000, test()->huf), 'Reklamáció', 'op-2026-114');
+
+    $row = DB::table('audit_logs')->where('action', 'billing_document.credited')->first();
+
+    /** @var array<string, mixed> $changes */
+    $changes = json_decode((string) $row->changes, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($changes['idempotency_key'])->toBe('op-2026-114');
 });
