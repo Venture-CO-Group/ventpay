@@ -202,3 +202,32 @@ it('az ár devizája végig ugyanaz marad', function () {
 
     expect($this->calculator->total($price, 50)->currency->code)->toBe('EUR');
 });
+
+it('a FELSŐ SÁVHATÁR INKLUZÍV — tulajdonosi döntés, 2026-09-19', function () {
+    // HUMAN-QUEUE #13. Ez eddig a tesztek MELLÉKHATÁSA volt: a property-teszt
+    // referencia-implementációja inkluzív határral számol, tehát a szabály
+    // benne volt, csak nem mondta ki senki. Egy üzleti megállapodás, ami csak
+    // egy másik teszt belsejéből olvasható ki, nem megállapodás.
+    //
+    // Amiben az ügyféllel megállapodunk: egy `1–10` sáv a TIZEDIK egységet még
+    // tartalmazza; a tizenegyedik esik a következőbe. Ez az, amit egy `1–10`
+    // alakban leírt ártábla jelent.
+    $graduated = PriceDefinition::tiered(PricingModel::TieredGraduated, $this->huf, tiers());
+
+    // Tíz egység: mind az első sávban, 10 × 100.
+    expect($this->calculator->total($graduated, 10)->amountMinor)->toBe(1_000);
+
+    // A tizenegyedik az első, ami a második sávba esik: 10 × 100 + 1 × 80.
+    expect($this->calculator->total($graduated, 11)->amountMinor)->toBe(1_080);
+
+    // És a másik határon ugyanígy: a századik még 80-as, a százegyedik már 50-es.
+    expect($this->calculator->total($graduated, 100)->amountMinor)->toBe(1_000 + 90 * 80)
+        ->and($this->calculator->total($graduated, 101)->amountMinor)->toBe(1_000 + 90 * 80 + 50);
+
+    // A volume-árazásnál a határ ugyanazt jelenti, csak az EGÉSZ mennyiség
+    // kerül a befogó sáv egységárára.
+    $volume = PriceDefinition::tiered(PricingModel::TieredVolume, $this->huf, tiers());
+
+    expect($this->calculator->total($volume, 10)->amountMinor)->toBe(10 * 100)
+        ->and($this->calculator->total($volume, 11)->amountMinor)->toBe(11 * 80);
+});
