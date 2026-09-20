@@ -385,6 +385,13 @@ it('a HELYESBÍTŐ SORA a felosztást is tárolja, nem csak az összeget', funct
 
     $row = DB::table('billing_document_credits')->where('billing_document_id', $documentId)->first();
 
+    // ÉS AZ ESEMÉNY EZT A SORT NEVEZI MEG. A számlázás a `credit_id`-re köti a
+    // fiskális helyesbítőt (#62) — egy bizonylatot többször lehet helyesbíteni,
+    // tehát egy esemény, ami csak a bizonylatot mondja meg, nem tudná
+    // megmondani, MELYIK helyesbítőt korrigálja. Null értékkel a hallgató
+    // némán visszatér, és a ledger visszaveszi az ÁFÁ-t okirat nélkül.
+    expect(last_credit_event($documentId)['credit_id'])->toBe((string) $row->id);
+
     expect((int) $row->amount_minor)->toBe(5_000)
         ->and((int) $row->tax_minor)->toBe(1_063)
         ->and((int) $row->receivable_relief_minor)->toBe(0)
@@ -565,4 +572,57 @@ it('a NULLA VÉGÖSSZEGŰ bizonylat leírható marad — az nem helyesbítés', 
     $after = test()->documents->writeOff($documentId, 'Dunning kimerült');
 
     expect($after->status)->toBe(DocumentStatus::Uncollectible);
+});
+
+it('a KIFIZETÉS eseménye megmondja, MENNYIT fizettek — nem csak a végösszeget', function () {
+    // HUMAN-QUEUE #66, tulajdonosi döntés 2026-09-20: ÚJ mező, nem átírt.
+    // A `total_minor` mindig a bizonylat befagyott végösszegét jelentette (a
+    // `finalized` és a `voided` is így viszi), és a `/v1` bővíthető, de nem
+    // változtatható. Amit a helyesbítő létrehozott, az egy olyan eset, ahol a
+    // kettő eltér: részleges helyesbítő után a vevő a KINTLÉVŐSÉGET fizeti, és
+    // egy fogyasztó app, ami a `total_minor`-t olvassa „ennyit fizetett"-ként,
+    // többet mutat a valóságnál.
+    $documentId = finalized_document();
+
+    test()->documents->credit($documentId, Money::of(5_000, test()->huf), 'Reklamáció', 'k-66');
+    test()->documents->markPaid($documentId, 'pi_teszt');
+
+    $row = DB::table('outbox_events')->where('name', 'billing_document.paid')->orderByDesc('sequence')->first();
+
+    /** @var array<string, mixed> $payload */
+    $payload = json_decode((string) $row->payload, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($payload['total_minor'])->toBe(12_700, 'A befagyott végösszeg jelentése nem mozdulhat.')
+        ->and($payload['outstanding_minor'])->toBe(7_700);
+});
+
+it('a SZOLGÁLTATÓI hivatkozás nem lépi át a bizalmi határt', function () {
+    // A hetedik tiltás: PSP-specifikus mező a publikus API-ban vagy a
+    // fogyasztó appban nincs. A `pi_3Oq1aB…` annyira szolgáltató-specifikus,
+    // amennyire egy érték csak lehet — megnevezi a Stripe-ot, és egy rá épülő
+    // fogyasztó azon a napon törik el, amikor egy bérlő szolgáltatót vált.
+    //
+    // A tiltólista eddig átengedte, miközben a rögzített mezőlista soha nem
+    // említette: az eldobás tehát azt hozza összhangba, ami KIMEGY, azzal,
+    // amit valaha ígértünk — nem vesz el dokumentált `/v1` mezőt.
+    $documentId = finalized_document();
+    test()->documents->markPaid($documentId, 'pi_titkos_hivatkozas');
+
+    $row = DB::table('outbox_events')->where('name', 'billing_document.paid')->orderByDesc('sequence')->first();
+
+    /** @var array<string, mixed> $payload */
+    $payload = json_decode((string) $row->payload, true, flags: JSON_THROW_ON_ERROR);
+
+    // A payloadban BENNE van — a rekonciliáció a mi dolgunk, és ahhoz kell.
+    expect($payload['payment_reference'])->toBe('pi_titkos_hivatkozas');
+
+    // A publikált alakból viszont eltűnik.
+    $published = (new PublishedPayload)->of($payload);
+
+    expect($published)->not->toHaveKey('payment_reference');
+
+    /** @var array<string, list<string>> $contract */
+    $contract = config('ventpay.webhooks.published_fields');
+
+    expect(array_keys($published))->toEqualCanonicalizing($contract['billing_document.paid']);
 });

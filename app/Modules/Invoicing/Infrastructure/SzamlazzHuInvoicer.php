@@ -57,6 +57,16 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
 
     private const CONNECT_TIMEOUT_SECONDS = 10;
 
+    /**
+     * How long a line item's description may be.
+     *
+     * The provider's own limit is what this stands in for, and checking it is
+     * part of HUMAN-QUEUE #3. Until then a conservative bound is better than
+     * a rejection: too short costs a truncated sentence, too long costs a
+     * document that never gets issued.
+     */
+    private const MAX_DESCRIPTION_CHARS = 200;
+
     /** An invoice with its PDF is a few hundred kilobytes. */
     private const MAX_BODY_BYTES = 8_388_608;
 
@@ -66,8 +76,10 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
     {
         // What it can actually do today. Advertising a capability that
         // refuses when called makes the list a promise broken at the worst
-        // moment — on a refund.
-        return new InvoicerCapabilities(['storno', 'proforma', 'pdf_download', 'nav_reporting']);
+        // moment — on a refund. `correction` joined the list when `correct()`
+        // stopped refusing (HUMAN-QUEUE #62): the capability and the method
+        // move together, or the list is a lie in one direction or the other.
+        return new InvoicerCapabilities(['storno', 'correction', 'proforma', 'pdf_download', 'nav_reporting']);
     }
 
     public function issue(IssueInvoiceRequest $request): FiscalDocumentResult
@@ -77,21 +89,21 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
 
     public function storno(StornoRequest $request): FiscalDocumentResult
     {
-        return $this->send(FiscalDocumentKind::Storno, $this->referenceBody('xmlszamlast', $request->number));
+        return $this->send(FiscalDocumentKind::Storno, $this->stornoBody($request));
     }
 
     public function correct(CorrectionRequest $request): FiscalDocumentResult
     {
-        // Refused rather than sent incomplete. A correction has to say what it
-        // corrects to, and this body cannot express it: the corrected total
-        // and the reason are both dropped, so what would arrive at the
-        // provider is a document claiming a change it does not describe.
-        // HUMAN-QUEUE #51 — meaning work that is not written, not a
-        // documentation check that is not done.
-        throw new LogicException(
-            'This adapter cannot yet build a correction carrying the corrected total and the reason; '
-            .'see HUMAN-QUEUE #51. An incomplete correction is a false document, so this refuses instead.'
-        );
+        // Written, on the owner's instruction of 2026-09-20 (HUMAN-QUEUE #62):
+        // build it as though the service answers, so that the credit-note path
+        // exists end to end and #51 is a VERIFICATION gate rather than missing
+        // work. What stays open is whether these element names are the ones
+        // the live Agent API uses — that is #3 and #51, and it is why
+        // `INVOICING_LIVE` is still off.
+        //
+        // Refusing was the honest answer while the body could not carry the
+        // amount or the reason. It can now.
+        return $this->send(FiscalDocumentKind::Correction, $this->correctionBody($request));
     }
 
     public function proforma(ProformaRequest $request): FiscalDocumentResult
@@ -288,6 +300,134 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
               <vevo><nev>{$buyer}</nev></vevo>
               <tetelek><tetel><brutto>{$gross}</brutto></tetel></tetelek>
             </xmlszamla>
+            XML;
+    }
+
+    /**
+     * A corrective invoice — helyesbítő számla.
+     *
+     * The provider's own shape: an ordinary `xmlszamla` marked as a
+     * correction and pointing at the number it corrects. Its LINE IS
+     * NEGATIVE, and that is the whole document — a correction says "this much
+     * comes off", not "the invoice now reads this".
+     *
+     * A storno is a different root element and a different statement; the
+     * choice between them is made before this, in `StornoOrCorrection`, and
+     * never by eye here.
+     *
+     * THE SIGN IS THE RISK. A positive line would be a second invoice for the
+     * same supply, numbered and reported to the tax authority, and the refusal
+     * path never retries to catch it — so the request carries a positive
+     * amount to give back and the negation happens once, here, where the
+     * provider's dictionary lives.
+     */
+    private function correctionBody(CorrectionRequest $request): string
+    {
+        $key = $this->agentKey();
+        $buyer = $this->escape($request->buyerName);
+        $reference = $this->escape($request->documentReference);
+        $corrected = $this->escape($request->number);
+        $date = $this->escape($request->fulfilmentDate);
+        // THE OPERATOR'S OWN WORDS, ON A NUMBERED DOCUMENT. `reason` is
+        // unbounded text internally, and the published-payload guard treats it
+        // as prose for exactly the reason that matters here: somebody typed
+        // it, and it can carry a ticket number, a name, an email address. This
+        // one is not crossing a trust boundary into a log — it is being
+        // PRINTED on a tax document the customer receives and the authority is
+        // told about.
+        //
+        // Trimmed to a line, because that is what the field is for, and
+        // because a provider's length limit answers with a rejection — and a
+        // rejection is never retried, so the ledger would keep a VAT reversal
+        // with no document behind it while somebody works out why.
+        $reason = $this->escape($this->oneLine($request->reason));
+        $gross = $this->amount($request->correctedAmount->negate());
+        $currency = $this->escape($request->correctedAmount->currency->code);
+        $idempotency = $this->escape($request->idempotencyKey);
+
+        return <<<XML
+            <?xml version="1.0" encoding="UTF-8"?>
+            <xmlszamla>
+              <beallitasok>
+                <szamlaagentkulcs>{$key}</szamlaagentkulcs>
+                <eszamla>true</eszamla>
+                <szamlaLetoltes>true</szamlaLetoltes>
+              </beallitasok>
+              <fejlec>
+                <teljesitesDatum>{$date}</teljesitesDatum>
+                <penznem>{$currency}</penznem>
+                <rendelesSzam>{$reference}</rendelesSzam>
+                <helyesbitoszamla>true</helyesbitoszamla>
+                <helyesbitettSzamlaszam>{$corrected}</helyesbitettSzamlaszam>
+                <szamlaIdempotenciaKulcs>{$idempotency}</szamlaIdempotenciaKulcs>
+              </fejlec>
+              <elado></elado>
+              <vevo><nev>{$buyer}</nev></vevo>
+              <tetelek><tetel><megnevezes>{$reason}</megnevezes><brutto>{$gross}</brutto></tetel></tetelek>
+            </xmlszamla>
+            XML;
+    }
+
+    /**
+     * A description a provider will accept, from whatever a person typed.
+     *
+     * Not a sanitiser — the XML escape does that — but a shape: one line, and
+     * short enough that a length limit cannot turn an operator's paragraph
+     * into a rejected, never-retried document.
+     */
+    private function oneLine(string $text): string
+    {
+        $collapsed = trim((string) preg_replace('/\s+/u', ' ', $text));
+
+        return mb_strimwidth($collapsed, 0, self::MAX_DESCRIPTION_CHARS, '…');
+    }
+
+    /**
+     * A storno — the invoice cancelled outright.
+     *
+     * IT CARRIES OUR OWN NAME FOR THE OPERATION, and that is what this method
+     * exists for. The first version reused `referenceBody()`, which sends the
+     * agent key and the invoice number and nothing else — no `rendelesSzam`,
+     * no `szamlaIdempotenciaKulcs`. The issuance path then asked
+     * `findByReference()` after a timeout, searching on a reference the
+     * provider had never been given: the query-back could not find anything,
+     * ever, and the retry went straight to a SECOND storno on an invoice that
+     * may already have been cancelled. The second reviewer traced the whole
+     * path, and noted when it would start biting — the day HUMAN-QUEUE #3
+     * fills in the not-found codes, which is a precondition of going live.
+     *
+     * TWO ELEMENTS, and no more. The fix needs `rendelesSzam` and
+     * `szamlaIdempotenciaKulcs`; my first version also added `eszamla` and
+     * `szamlaLetoltes` by copying the invoice body, and neither earns its
+     * place — the storno's PDF is fetched separately by `archivePdf()`, so
+     * `szamlaLetoltes` buys nothing but a larger response. These endpoints are
+     * schema-validated, an unknown element is a REJECTION, and a rejection is
+     * never retried: padding this body risks breaking a call that worked.
+     *
+     * Whether the provider accepts even these two on `xmlszamlast` is #3's to
+     * confirm, and #3 names all of them. Sending them is the best this side
+     * can do; the issuance path does not TRUST them, and refuses to re-send a
+     * storno whose outcome it could not establish.
+     */
+    private function stornoBody(StornoRequest $request): string
+    {
+        $key = $this->agentKey();
+        $number = $this->escape($request->number);
+        $reference = $this->escape($request->documentReference);
+        $idempotency = $this->escape($request->idempotencyKey);
+
+        return <<<XML
+            <?xml version="1.0" encoding="UTF-8"?>
+            <xmlszamlast>
+              <beallitasok>
+                <szamlaagentkulcs>{$key}</szamlaagentkulcs>
+              </beallitasok>
+              <fejlec>
+                <szamlaszam>{$number}</szamlaszam>
+                <rendelesSzam>{$reference}</rendelesSzam>
+                <szamlaIdempotenciaKulcs>{$idempotency}</szamlaIdempotenciaKulcs>
+              </fejlec>
+            </xmlszamlast>
             XML;
     }
 

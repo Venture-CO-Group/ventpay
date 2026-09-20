@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M6.3 — a helyesbítő ága (`feat/m6-credit-note-ledger`)
+**Aktuális packet:** M6.4 — `ventpay:reopen-period` (#33) és token-ÁFA (#52)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -3689,6 +3689,372 @@ A felosztás 2026-09-20-án lett négy packet: az eredeti öt tétel egy PR-ban
 nagyobb lett volna, mint amit egy második reviewer végig tud olvasni.
 
 ---
+
+---
+
+## M6.3b packet — három tulajdonosi döntés becsatornázása (2026-09-20)
+
+Ág: `feat/m6-owner-decisions`. A tulajdonos a merge után válaszolt arra a
+három kérdésre, amit az M6.3 nyitva hagyott.
+
+### #1/b — a NETTÓ kivezetés
+
+A tulajdonos a (B) olvasatot választotta: a leírás a **nettót** viszi az
+5300-ra, és a követelés ÁFA-része a bizonylaton **marad** a visszafordításig;
+a `vat_reversed` a fizetendő adót és a maradék követelést egyszerre vezeti ki
+(`2100 tartozik / 1200 követel`).
+
+*Az indok, amit a döntés hordoz:* **egy követelés, aminek az adóját még nem
+szereztük vissza, továbbra is követelés — nem veszteség.** A két olvasat
+végállapota azonos volt; a KÖZTES nem, és a köztes az, amit egy havi zárás
+lát.
+
+Három aranyminta változott (10, 14, 15), külön indoklással a `source`
+mezőkben — a tizennegyedik tiltás szerint ez üzleti szabály, nem kódhoz
+igazítás. Új mapper-teszt mondja ki, hogy a két tétel EGYÜTT vezeti ki a
+teljes követelést: ez az az állítás, ami a két olvasatot megkülönbözteti.
+
+### #66 — új mező, nem átírt
+
+`billing_document.paid` mostantól `outstanding_minor`-t is visz. A
+`total_minor` jelentése nem mozdul — a `/v1` bővíthető, nem változtatható —,
+és a fogyasztó app így meg tudja mondani, mennyit fizettek, nem csak azt, mit
+mondott a bizonylat.
+
+**És egy hetedik-tiltás-javítás útközben:** a `payment_reference`, vagyis a
+PSP saját hivatkozása (`pi_3Oq1aB…`), eddig kiment a publikált alakban —
+miközben a rögzített mezőlista soha nem említette. A `PublishedPayload` most
+eldobja: ez azt hozza összhangba, ami KIMEGY, azzal, amit valaha ígértünk,
+nem vesz el dokumentált mezőt.
+
+### #62 — a fiskális helyesbítő, megírva
+
+A tulajdonos utasítása: *„csinálj fiskális bizonylatot a Számlázz.hu
+segítségével, ha most nem is működik, így írd meg a programot."*
+
+A `correct()` eddig `LogicException`-t dobott, tehát a helyesbítő útja nem
+hogy nem működött — **nem is létezett**, miközben a `credit()` leképzése az
+adóalapot és a fizetendő adót is visszavitte. Élesben ez egy ÁFA-bevallási
+tétel okirat nélkül.
+
+Ami megépült:
+
+- **valódi helyesbítő kérés** (`helyesbitoszamla`, `helyesbitettSzamlaszam`,
+  a javítandó szám, a vevő, a teljesítés napja) és **NEGATÍV tétel**. Az
+  előjel a tét: pozitív sorral ez egy MÁSODIK számla lenne ugyanarra a
+  teljesítésre — megszámozva, a NAV felé bejelentve —, és a visszautasítási
+  út soha nem próbálkozik újra, hogy elkapja. A kérő pozitív, visszaadandó
+  összeget mond; a negálás egyszer történik, az adapterben
+- a `correction` **képesség és a metódus együtt mozdult** — egy lista, ami
+  olyat hirdet, ami híváskor elutasít, a legrosszabb pillanatban megszegett
+  ígéret
+- **`FiscalIssuance::correctFor()`**, ugyanazzal a gépezettel, mint a
+  kiállítás: igénylés, lease, kísérletszámláló, kimaradás utáni újrapróbálás,
+  „kérdezz vissza, mielőtt újra kérsz". Egy helyesbítő éppolyan valódi,
+  megszámozott, bejelentett okirat, mint egy számla
+- **egy hallgató a `billing_document.credited`-re**, ami jobot indít — a
+  fiskális kiállítás soha nem blokkolja a műveletet, és fordítva
+- **kiállított számla nélkül megtagadja magát**: fiskális sorszámot nem
+  gyártunk (hatodik tiltás), tehát ha a szolgáltató még nem adott egyet,
+  nincs őszinte okirat, amit el lehetne küldeni
+
+**Amibe a bekötés belefutott, és amit érdemes kimondani:** a
+`fiscal_documents` egyedisége `(bérlő, bizonylat, fajta)` volt, ami
+**bizonylatonként EGY helyesbítőt** engedett — egy bizonylatot viszont
+többször lehet helyesbíteni. A második ütközött volna, és az ütközés **egy
+már elküldött szolgáltatói hívás után** érkezett volna meg. A migráció
+kettévágja: négy fajta a bizonylathoz tartozik, a `correction` a
+HELYESBÍTŐHÖZ.
+
+*Ez pontosan az a kérdés, amit az M6.3 szabálya előír — „ki más olvassa ezt a
+mezőt, és ugyanazt érti-e alatta?" —, csak most az INDEX volt az, ami mást
+értett.*
+
+Ettől a **#51 és a #3 ellenőrzési kapuvá vált**, nem meg nem írt munkává: az
+elemneveket az élő Agent API ellen kell megnézni, mielőtt az `INVOICING_LIVE`
+billen.
+
+Hat ültetett defekt, mind piros. `make check`: 2652 passed, 55 602
+assertions.
+
+### Az M6.3b review-ja — két blokkoló, és EGYIK SEM a döntések tartalmában
+
+A reviewer külön kiemelte, hogy a három döntés aritmetikája helyes: a nettó
+kivezetés stimmel, az additív mező helyes, az előjel egyszer fordul. **A
+blokkolók abban voltak, amit a bekötés MEGKERÜLT** — egy kimondott fiskális
+szabály és egy modulhatár.
+
+- **B1 — a teljes helyesbítő is helyesbítőt adott volna, nem sztornót.** A
+  spec 13.3, a `.claude/rules/invoicing.md` és **az adapter saját kommentje**
+  is azt mondja, hogy a választás a `StornoOrCorrection`-ben él — „and never
+  by eye here". A `StornoOrCorrection` ott is volt, tesztelve, **nulla éles
+  hívóval**, a `storno()` metódus és a `storno` képesség pedig holt kódként
+  mellette. Egy teljes visszatérítésre kiadott helyesbítő megszámozott, NAV
+  felé bejelentett, **jogilag más állítást** tevő okirat: a helyesbítő azt
+  mondja, „másképp történt", a sztornó azt, hogy „nem történt meg"
+- **B2 — a tizedik tiltás.** Az Invoicing közvetlenül olvasta a
+  `billing_document_credits` táblát. Ugyanaz a hiba, amit **ez az osztály a
+  saját kommentjében** ír le megjavítottként — és a `ModuleBoundariesTest`
+  nem tudta elkapni, mert névtereket néz, **egy nyers táblanévnek pedig nincs
+  névtere**
+
+*A második pont a fontosabb, mert másodszor fordult elő ugyanott.* Ezért nem
+csak a hívás javult: lett egy őr, ami a HASZNÁLATBÓL származtatja a
+tulajdonost — egy tábla az első olvasójáé, és a MÁSODIK olvasó az, ami
+megszólal. A kivétellista ma **üres**, és ez a lista legerősebb állapota.
+
+A SHOULD-okból, amik szintén valódiak voltak:
+
+- a `correctionRequest()` nem nézte az `is_fiscal`-t, tehát egy null driveres
+  `NULL-INV-…` szám mehetett volna ki javítandó számként — elutasítás, amit
+  **soha nem próbálunk újra**, és marad egy ÁFÁ-t visszavevő tétel okirat
+  nélkül, tartósan
+- a helyesbítő **visszakérdezésének nem volt tesztje** — pont a duplikátumot
+  megakadályozó mechanizmusnak; a dubló most azt is feljegyzi, MILYEN
+  hivatkozással kérdeztünk
+- a **negatív összeg tizedes ága** (EUR) sosem futott: számlát pozitívval
+  állítunk ki, tehát az előjelet visszarakó ág fedetlen volt. *Az előjel
+  elvesztése ott egy második számla ugyanarra a teljesítésre*
+- a `down()` **nem működik, amint a funkciót használták** — két helyesbítőnél
+  a tágabb index nem tehető vissza. Nem javítottam „működőre": törölni fiskális
+  történelmet azért, hogy egy rollback rendezett legyen, rosszabb. A `down()`
+  most KIMONDJA, hogy elhasal és miért
+- az operátor **szabadszövege NAV-os okiratra** került, korlát nélkül: egy
+  bekezdésnyi indok átlépi a szolgáltató hosszkorlátját → elutasítás → soha
+  nem próbáljuk újra
+
+**És két állításomat vissza kellett vennem.** A #62-t ✅-re tettem, miközben a
+benne feltett kérdés — előfeltétele-e a fiskális bizonylat a `credit()`-nek —
+eldöntetlen maradt, és az implementáció csendben választott helyette. A #51-et
+pedig „ellenőrzési kapunak" neveztem, holott a kérés egyetlen `<brutto>`-t
+küld `afakulcs` nélkül: a papír ÁFÁ-ja és a főkönyvé eltérhet. Mindkettő
+visszakerült 🟡-ra, a maradék kérdéssel kimondva.
+
+*Ez pontosan az a hibafajta, amit az M6.3 szabálya megfog, csak magamra
+alkalmazva: kimondtam egy szót — „ellenőrzési kapu" —, és nem néztem meg, hogy
+ugyanazt érti-e alatta, aki utánam olvassa.*
+
+Nyolc ültetett defekt, mind piros. `make check`: 2662 passed, 55 600
+assertions.
+
+### A HARMADIK kör — és a blokkoló megint a javításból jött
+
+- **B3 — a sztornó örökölte a helyesbítő visszakérdezését, üresen.** A sztornó
+  törzse `referenceBody()`-t használt, ami az agent kulcsot és a számlaszámot
+  küldi, **semmi mást**: se `rendelesSzam`, se idempotencia-kulcs. Az
+  időtúllépés utáni visszakérdezés tehát olyan hivatkozásra keresett, **amit a
+  szolgáltató soha nem látott** — nem talált semmit, és a `?? askFor()`
+  MÁSODSZOR sztornózott egy már érvénytelenített számlát.
+
+  *A reviewer az időzítést is megmondta:* ma a not-found kódok listája üres,
+  tehát minden elutasítás kimaradásnak olvasódik, és a hiba még nem éles. **Az
+  `INVOICING_LIVE` előfeltétele viszont pont az a lista** — a defektus akkor
+  kapcsolna be, amikor a kapu kinyílik.
+
+  A törzs mostantól viszi a hivatkozást és a kulcsot, **és a bizonytalan
+  kimenetelű sztornót nem küldjük el másodszor**: `storno_outcome_unknown`
+  kóddal `failed`, ember kell hozzá. „Nem tudom megmondani" és „nem történt
+  semmi" két különböző válasz — egy visszafordíthatatlan okiratnál a
+  másodiknak hinni nem opció.
+
+A SHOULD-okból:
+
+- **S11** — az újrapróbáláson az `openCorrection()` nem fut le, tehát a kérés
+  alakját a SOR fajtájának kell eldöntenie, nem egy friss számításnak.
+  Különben egy régi `correction` sorra sztornó menne ki `fiscal:correction:…`
+  kulccsal
+- **S12** — kézzel kiadott sztornó + teljes helyesbítő: az egyediségi index
+  elkapta volna, de nyers `QueryException`-ként, aminek a jobhoz csak az
+  OSZTÁLYNEVE jut el. Most beszédes elutasítás
+- **S14** — a null driveren minden számla nem-fiskális, tehát **minden**
+  helyesbítő a „nincs mit korrigálni" ágon fut: a sor `pending`, `attempts=0`
+  maradt volna, amit semmi nem visz tovább. A meg nem építhető kérés mostantól
+  lezárja a sort. *(Az első javításom a kérést a sor megnyitása ELÉ vitte —
+  ami viszont kivette az igénylés állapot-ellenőrzését a párhuzamos út alól.
+  A `try/catch` a jobb: nem mozdít semmit, amit nem kell.)*
+- **S13** — és egy kérdés, amit nem én oldok meg: a helyesbítő ÁFÁ-ja
+  szándékosan nem kulcsból származik, hanem a maradékból arányosítva. **A
+  szolgáltató ezt semmilyen `afakulcs`-ból nem tudja előállítani** — a
+  bevallás a bizonylatokból, a könyvelés a ledgerből áll össze, és a kettő
+  részleges helyesbítőnként eltérhet. A #62 hordozza
+- **S15/N9/N10** — a határőr regexe `DB::table(` és `join(` alakot is lát, a
+  doksija pedig kimondja, hogy a MÁSODIK olvasót méri (nem a tulajdonlást), és
+  hogy az `app/Console` kizárása szándékos
+
+Öt ültetett defekt, mind piros. `make check`: 2666 passed, 55 736 assertions.
+
+### A NEGYEDIK kör — a javításom szemetet cserélt VESZTESÉGRE
+
+- **B4 — a `request_not_buildable` VÉGLEG lezárt egy helyesbítőt egy ÁTMENETI
+  előfeltétel miatt.** Az S14-re adott javításom `failed`-re állította a sort,
+  ami visszafordíthatatlan: a `perform()` minden nem-`pending` állapotra korán
+  kilép, és **semmi nem visz egy fiskális bizonylatot vissza `pending`-be**.
+
+  És az előfeltétel — „legyen kiállított, fiskális számla" — nem állandó
+  tulajdonság, hanem **állapot, amibe a számla időben ér bele**. Egy egyetlen
+  időtúllépést elkapott számla `pending`, hatvan másodperces visszalépéssel; az
+  abban az ablakban érkező helyesbítő örökre lezáródott volna, **egy perccel az
+  előtt, hogy a számla kiáll**. Marad egy ledger-tétel, ami visszavette az
+  ÁFÁ-t, okirat nélkül, tartósan — pontosan az az alak, aminek a
+  megszüntetéséért ez a packet készült. A két job ráadásul **ugyanazon a soron
+  fut, négy munkással**, tehát a sorrend nincs garantálva.
+
+  *Amit a javításom valójában cserélt:* egy `pending`, `attempts=0` szemetet —
+  ami csúnya, de a job nyolcszor visszajön, és a visszalépés pont az az ablak,
+  amiben a számla kiáll — egy **első kísérleten végleges** lezárásra.
+
+  Most a kimaradás-ág alakját veszi fel: a kísérlet elég, a hiba a
+  `fiscal_document_attempts`-be kerül (az a tábla, amivel egy adóvita
+  megválaszolható), és a sor a rendes plafonig újrapróbálható. Új teszt
+  játssza végig a versenyt.
+
+- **S17 — a kör KÉT új utat csinált a `failed`-be, és nullát kifelé.** A
+  `retryOrRefuse()` saját üzenete azt ígéri, hogy „ember veszi kézbe" — és nem
+  volt mivel. Lett `ventpay:reopen-fiscal-document`: kötelező indok és
+  kimondott név, auditba írva, a kiállított bizonylatot elutasítva, és a
+  **kísérletszámláló megtartásával** — hogy hányszor kérdeztük meg a
+  szolgáltatót, az tény a bizonylatról, nem érdem. Az `InvoicerRejected` fix
+  üzenete pedig hazudott erre a kódra („asking again unchanged would be
+  refused again"), miközben a szolgáltató nem utasított el semmit: saját
+  üzenetet kapott.
+
+- **S18 — a sztornó törzse többet vitt, mint amennyi kellett.** A javításhoz
+  két elem kell; én az `eszamla`-t és a `szamlaLetoltes`-t is bemásoltam a
+  számla törzséből. Ezek a végpontok sémavalidáltak, **egy ismeretlen elem
+  elutasítás**, és az elutasítást soha nem próbáljuk újra — a „javítás" tehát
+  elronthatta volna azt, ami eddig működött. Vissza a minimumra, és a #3 most
+  **név szerint** sorolja fel, mit kell ellenőrizni.
+
+- **S19/S20** — a kérés alakja mindkét ágon a SOR fajtájából jön; a
+  build-bukás kísérlet-sort ír, és a frissítése állapotra van védve.
+
+Négy ültetett defekt piros, egy **szándékosan túléli**: az első kísérleten a
+fajta újraszámolása ma nem különböztethető meg — mindkét bemenet
+megváltoztathatatlan —, és ez a kommentben ki van mondva, nem lefedettségnek
+álcázva.
+
+`make check`: 2670 passed, 55 673 assertions.
+
+### Az ÖTÖDIK kör — a parancs sikert írt ki, és nem történt semmi
+
+- **B5 — a `reopen()` a SORT mozdította, a MUNKÁT nem.** A parancs azt írta ki,
+  hogy „a következő kiállítási futás megkérdezi a szolgáltatót" — **nincs ilyen
+  futás.** A két jobot egy-egy outbox-hallgató indítja, és azok az események
+  nem tüzelnek újra; ütemezett feladat sincs rájuk. Az operátor elvégezte volna
+  azt az ellenőrzést, amit a parancs megkövetel, **sikert kap**, és a bizonylat
+  áll, amíg valaki fel nem fedezi, hogy nem történt semmi.
+
+  *Külön súlyos, és a reviewer ezt mondta ki:* **az előző kör blokkolóját
+  ennek a parancsnak a LÉTEZÉSÉRE hivatkozva zártuk le.** Egy fiskális
+  helyreállítási úton a hamis sikerüzenet rosszabb a hiányánál — az elsőre
+  senki nem néz rá többet.
+
+- **S21** — a build-elutasítás kísérlet-sort írt az IGÉNYLÉS ELŐTT. Ez volt az
+  osztályban az egyetlen ilyen hely, és a `fiscal_document_attempts` egyedi a
+  (bizonylat, kísérletszám) páron: két munkás ugyanazon a `pending` soron
+  mindkettő N-et számol, a vesztő **a `catch`-en BELÜL** kap unique
+  violationt, ami felváltja az eredeti hibát. Pontosan az a nyers
+  `QueryException`, amit két körrel korábban kivettem. Most előbb az
+  igénylés, aztán a nyom
+- **S22** — és egy adatvédelmi: a `catch` bármilyen kivétel üzenetét a
+  `fiscal_document_attempts`-be írta, ami **nyolc évig áll**. Egy
+  `QueryException` üzenete a teljes SQL a behelyettesített kötésekkel — egy
+  vevő nevével. A fájl kétszer mondja ki, hogy ez nem mehet oda. Mostantól
+  csak a SZÁNDÉKOS elutasítás szavai maradnak meg (új típus:
+  `RequestNotBuildable`), minden más az osztálynevére csökken — a kettőt
+  ugyanis csak típus választja el, a `QueryException` maga is
+  `RuntimeException`
+- **S23** — a `pending` soron a `reopen()` némán tért vissza: egy ember
+  lefuttatott egy szándékos parancsot indokkal és névvel, és **nyom nem
+  keletkezett**. Most az is auditba kerül, `was: pending`-gel
+- **S24** — és egy teszt, ami egy fájlátrendezés közben kiesett: az, ami a
+  kérés alakjának MÉRHETŐ ágát fedte. Visszatéve
+
+Négy ültetett defekt piros; az S22 mindkét iránya (üzenet mindig / osztály
+mindig) külön mérve. `make check`: 2676 passed, 55 688 assertions.
+
+### A HATODIK kör — a visszanyitás pont arra nem működött, amiért megépült
+
+- **B6 — a `reopen()` a `storno_outcome_unknown`-t nem tudta feloldani.** Az
+  elutasítás üzenete szó szerint előírja az eljárást: *nézd meg a
+  szolgáltatónál, hogy van-e sztornó, aztán nyisd vissza*. Aki követte,
+  **hurokba futott**: a visszanyitás szándékosan megtartja az `attempts`-et,
+  tehát a visszanyitott kísérlet mindig legalább a második, mindig a
+  visszakérdezés ágára megy, mindig nem talál semmit — pontosan azt, amit az
+  operátor épp megállapított —, és ugyanazzal a kóddal utasít el újra. Az
+  egyetlen kimenet a plafon volt, ami nem feloldás, csak másik zsákutca.
+
+  **A fogalmi hiba, amit a reviewer kimondott:** a `fiscal_documents.attempts`
+  egy **újrapróbálkozási keret**, nem történet. A történet a
+  `fiscal_document_attempts`, soronként, digesttel, nyolc évig. A kettő
+  összekeverése tette a visszanyitást használhatatlanná.
+
+  Amit az ember hozzáad, az egy **tény, amit a rendszer nem tudott megszerezni
+  magának** — „megnéztem, a szolgáltatónál nincs semmi" —, és annak saját
+  helye lett (`outcome_established_at`). **Egyetlen küldésre szól:** az
+  igénylés elhasználja, mert miután egyszer kérdeztünk, az állapot megint
+  ismeretlen. Egy állandó engedély sztornót újraküldeni pont az, amit ez az
+  egész út megtiltani hivatott.
+
+- **S25** — a proforma/nyugta-ág az AUDIT és az ÁLLAPOTÍRÁS UTÁN utasított el,
+  tranzakció nélkül: az operátor hibát látott volna egy félig megtörtént
+  művelet után. Az osztály a saját szabályát mondja ki máshol — *built before
+  the claim, because building it can refuse* —, és most itt is követi
+- **N21** — a szerződések `InvalidArgumentException`-e visszakerült a megtartott
+  üzenetek közé: azok azonosítót és egy mondatot hordoznak, nem személyes
+  adatot, és ez a leggyakoribb valódi ok
+
+Négy ültetett defekt, mind piros. `make check`: 2678 passed, 55 719
+assertions.
+
+### A HETEDIK kör — tiszta, és amit a hét kör összességében mond
+
+A reviewer verdiktje: *„nem találtam olyat, ami megállítaná"*, és a záró
+képében végigment a PR egész biztonsági felületén — kripto (nincs), pénz (az
+előjel pontosan egyszer fordul, DB-szintű pozitivitás-kényszerrel a
+forráson), bérlői izoláció (a kompozit FK az, ami a bérlők közti hivatkozást
+lehetetlenné teszi), PII és megőrzés (a nyolcéves nyom már csak szándékos
+elutasítások szövegét tartja), audit és idempotencia.
+
+**Hét kör, hat blokkoló, és ötöt közülük a SAJÁT előző javításom széle
+termelt.** A reviewer zárómondata ezt így fogalmazta meg: *„nem a munka
+minősége, hanem annak a jele, hogy egy visszafordíthatatlan okiratot kezelő
+út minden javítása új élt csinál."*
+
+Ez a packet tanulsága, és általánosabb, mint az M6.3-é. Ott azt tanultuk meg,
+hogy egy új fogalom ott van kész, ahol a régit olvassák. Itt azt, hogy **egy
+visszafordíthatatlan művelet körül minden javítás egy új, meg nem vizsgált
+állapotot hoz létre** — mert a javítás maga is állapotot ír. A fiskális út
+tele van ilyennel: megszámozott, NAV felé bejelentett okiratok, amiknek
+nincs visszavonásuk, csak ellentételezésük.
+
+*Amit legközelebb máshogy csinálok:* egy ilyen úton nem a javítást írom meg
+először, hanem felsorolom, hány állapotot ismer a rendszer utána — és
+melyikből hova lehet eljutni. A hat blokkolóból négy egy hiányzó él volt egy
+állapotgráfban, amit senki nem rajzolt le.
+
+A merge-höz nem tartozó, de az `INVOICING_LIVE` billentéséhez igen: a #3
+(elemnevek, a not-found kódok kitöltése), a #51, a #62 (c) (melyik ÁFA-szám
+nyer) és a #1 köztes állapota.
+
+*És egy ismerős buktató: a két új teszt önmagában zöld volt, a teljes
+készletben piros — `created_at` szerint kerestem „a legutóbbi" kísérletet,
+miközben az óra áll. Ugyanaz a lecke, amit az outbox-eseményeknél már
+megtanultam, más táblán.*
+
+### BACKLOG az M6.3b-ből — a karbantartó parancsok modulhatárt olvasnak
+
+A `ModulesOnlyTouchTheirOwnTablesTest` szándékosan csak az `app/Modules`-t
+nézi. Az `app/Console` alatt viszont a `ventpay:prune-kernel` **hét modul
+tábláját** olvassa nyersen (`billing_runs`, `dunning_processes`,
+`subscription_events`, `reconciliation_items`, `entitlement_snapshots`,
+`usage_records`, `webhook_deliveries`), és a tax/gateway parancsok is
+hasonlóan.
+
+Hogy ez modulhatár-sértés-e, **döntés**: egy karbantartó parancs üzemeltetési
+eszköz, nem üzleti logika. De a hallgatás most kimondott kizárás a teszt
+doksijában, nem a bejárás mellékhatása — és ez a sor azért van, hogy a döntés
+egyszer megszülessen.
 
 ### BACKLOG az M6.3-ból — a készlet SORRENDFÜGGŐ
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Documents\CreditNoteRef;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
@@ -205,6 +206,20 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 'billing_document_id' => $documentId,
                 'customer_id' => (string) $row->customer_id,
                 'total_minor' => (int) $row->total_minor,
+                // HUMAN-QUEUE #66, owner decision of 2026-09-20: an ADDITIVE
+                // field rather than a changed one. `total_minor` has always
+                // meant the document's frozen total — `finalized` and `voided`
+                // use it the same way — and `/v1` may be extended but not
+                // changed. What credit notes created is a case where the two
+                // differ: after a partial credit the customer pays what is
+                // OUTSTANDING, not the total, and a consumer app reading
+                // `total_minor` as "this much was paid" would overstate it.
+                //
+                // Named for what it is. This is what was still owed at the
+                // moment the document was marked paid — which is exactly what
+                // the collection path charges — rather than a claim about a
+                // sum this module watched move.
+                'outstanding_minor' => $this->toRef($row)->outstanding()->amountMinor,
                 'currency' => (string) $row->currency,
                 'payment_reference' => $paymentReference,
             ]));
@@ -547,8 +562,10 @@ final class DatabaseBillingDocuments implements BillingDocuments
             // the accumulator the limit check reads under the lock; THIS is
             // the record, and the unique index on the key is what makes a
             // retry a retry.
+            $creditId = (string) Str::uuid();
+
             $this->credits()->insert([
-                'id' => (string) Str::uuid(),
+                'id' => $creditId,
                 'tenant_id' => (string) $row->tenant_id,
                 'billing_document_id' => $documentId,
                 'amount_minor' => $amount->amountMinor,
@@ -589,6 +606,11 @@ final class DatabaseBillingDocuments implements BillingDocuments
             );
 
             $this->outbox->record(new OutboxEvent('billing_document.credited', [
+                // The credit note's own id. Invoicing keys its fiscal
+                // correction on it (HUMAN-QUEUE #62) — a document can be
+                // credited many times, and a correction that named only the
+                // document could not say which credit note it corrects.
+                'credit_id' => $creditId,
                 'billing_document_id' => $documentId,
                 'subscription_id' => (string) $row->subscription_id,
                 'customer_id' => (string) $row->customer_id,
@@ -717,6 +739,31 @@ final class DatabaseBillingDocuments implements BillingDocuments
         });
 
         return $this->find($documentId);
+    }
+
+    public function creditNote(string $creditId): CreditNoteRef
+    {
+        $row = $this->credits()->where('id', $creditId)->first();
+
+        if ($row === null) {
+            // "Not in this tenant" reads the same as "does not exist", which
+            // is what row level security makes true rather than polite.
+            throw new InvalidArgumentException("No credit note {$creditId} in this tenant.");
+        }
+
+        $currency = $this->currencies->get((string) $row->currency);
+
+        return new CreditNoteRef(
+            id: (string) $row->id,
+            billingDocumentId: (string) $row->billing_document_id,
+            amount: Money::of((int) $row->amount_minor, $currency),
+            tax: Money::of((int) $row->tax_minor, $currency),
+            receivableRelief: Money::of((int) $row->receivable_relief_minor, $currency),
+            refundDue: Money::of((int) $row->refund_due_minor, $currency),
+            reason: (string) $row->reason,
+            idempotencyKey: (string) $row->idempotency_key,
+            issuedAt: Carbon::parse((string) $row->created_at),
+        );
     }
 
     private function row(string $documentId): object

@@ -30,6 +30,17 @@ final class ScriptedInvoicer implements Invoicer
 
     public int $lookups = 0;
 
+    public int $correctCalls = 0;
+
+    public ?CorrectionRequest $lastCorrection = null;
+
+    public int $stornoCalls = 0;
+
+    public ?StornoRequest $lastStorno = null;
+
+    /** @var list<string> Which reference the query-back was made with, in order. */
+    public array $lookedUpFor = [];
+
     /** @var list<string> Which identifier the PDF was asked for, in order. */
     public array $pdfRequestedFor = [];
 
@@ -47,6 +58,12 @@ final class ScriptedInvoicer implements Invoicer
     public function findByReference(string $documentReference): ?FiscalDocumentResult
     {
         $this->lookups++;
+        // WHICH reference, not just how many times. Without this a test could
+        // not tell a query-back that searches on the right name from one that
+        // searches on a name the provider never saw — and the second finds
+        // nothing, for ever, which means a second real document after every
+        // timeout.
+        $this->lookedUpFor[] = $documentReference;
 
         return $this->onLookup === null ? null : ($this->onLookup)($documentReference);
     }
@@ -65,11 +82,20 @@ final class ScriptedInvoicer implements Invoicer
 
     public function storno(StornoRequest $request): FiscalDocumentResult
     {
+        $this->stornoCalls++;
+        $this->lastStorno = $request;
+
         return ($this->onIssue)($request);
     }
 
     public function correct(CorrectionRequest $request): FiscalDocumentResult
     {
+        // Counted and kept separately from issuing, although both run the same
+        // script: a correction test that asserted on `issueCalls` would be
+        // green whichever method the code under test actually reached.
+        $this->correctCalls++;
+        $this->lastCorrection = $request;
+
         return ($this->onIssue)($request);
     }
 

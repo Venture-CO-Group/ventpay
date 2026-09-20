@@ -202,12 +202,28 @@ it('a sztornó és a helyesbítő a SZÁMLASZÁMRA hivatkozik', function () {
     $result = app(Invoicer::class)->storno(new StornoRequest(
         number: '2026-A-1',
         reason: 'teljes visszatérítés',
+        documentReference: 'credit:c1',
         idempotencyKey: 'st-1',
     ));
 
     expect($result->kind)->toBe(FiscalDocumentKind::Storno);
 
-    Http::assertSent(fn (Request $request): bool => str_contains($request->body(), '2026-A-1'));
+    $body = '';
+
+    Http::assertSent(function (Request $request) use (&$body): bool {
+        $body = $request->body();
+
+        return true;
+    });
+
+    // A SZÁMLASZÁM, amit sztornózunk…
+    expect($body)->toContain('<szamlaszam>2026-A-1</szamlaszam>')
+        // …ÉS a mi saját nevünk a műveletre. Ez utóbbi nélkül az időtúllépés
+        // utáni visszakérdezés olyan hivatkozásra keresne, amit a szolgáltató
+        // soha nem látott — nem találna semmit, és a rendszer MÁSODSZOR
+        // sztornózna egy már érvénytelenített számlát.
+        ->and($body)->toContain('<rendelesSzam>credit:c1</rendelesSzam>')
+        ->and($body)->toContain('<szamlaIdempotenciaKulcs>st-1</szamlaIdempotenciaKulcs>');
 });
 
 it('a PROFORMA nem hordoz teljesítési dátumot — nem is teljesítés', function () {
@@ -481,21 +497,159 @@ it('a TÚL NAGY, de érvényes XML-választ sem dolgozza fel', function () {
         ->toThrow(InvoicerUnavailable::class, 'larger');
 });
 
-it('a HELYESBÍTŐ nem megy ki hiányosan — inkább nem megy ki', function () {
-    // A kérés ma nem tudja kifejezni, MIRE helyesbít: a correctedTotal és az
-    // indok eldobódna. Egy hiányos helyesbítő rosszabb, mint a hiánya.
-    Http::fake();
+it('a HELYESBÍTŐ NEGATÍV tételt küld, a javítandó számla számával', function () {
+    // HUMAN-QUEUE #62, tulajdonosi döntés 2026-09-20: a helyesbítő megépül,
+    // akkor is, ha a #51 (a szolgáltatói elemnevek megerősítése) még nyitva
+    // van. Ami eddig `LogicException` volt, az most valódi kérés — és a #51
+    // ettől ELLENŐRZÉSI kapuvá vált, nem meg nem írt munkává.
+    //
+    // A TÉTEL ELŐJELE a tét. Pozitív sorral ez egy MÁSODIK számla lenne
+    // ugyanarra a teljesítésre: megszámozva, a NAV felé bejelentve, és a
+    // visszautasítási út soha nem próbálkozik újra, hogy elkapja. A kérő
+    // pozitív, visszaadandó összeget mond; a negálás egyszer történik, ott,
+    // ahol a szolgáltató szótára él.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok('2026-A-2'))]);
 
-    expect(fn () => app(Invoicer::class)->correct(new CorrectionRequest(
+    $result = app(Invoicer::class)->correct(new CorrectionRequest(
         number: '2026-A-1',
-        reason: 'elírt összeg',
-        correctedTotal: Money::of(10_000, new Currency('HUF', 0)),
+        reason: 'Részleges visszatérítés',
+        correctedAmount: Money::of(5_000, new Currency('HUF', 0)),
+        buyerName: 'Alpha Kft.',
+        fulfilmentDate: '2026-04-10',
+        documentReference: 'bd_1',
         idempotencyKey: 'corr-1',
-    )))->toThrow(LogicException::class);
+    ));
 
-    Http::assertNothingSent();
+    expect($result->kind)->toBe(FiscalDocumentKind::Correction)
+        ->and($result->externalId)->toBe('2026-A-2');
+
+    $body = '';
+
+    Http::assertSent(function (Request $request) use (&$body): bool {
+        $body = $request->body();
+
+        return true;
+    });
+
+    expect($body)->toContain('<helyesbitoszamla>true</helyesbitoszamla>')
+        ->and($body)->toContain('<helyesbitettSzamlaszam>2026-A-1</helyesbitettSzamlaszam>')
+        // NEGATÍV, és a devizának megfelelő alakban: a forint kitevője nulla.
+        ->and($body)->toContain('<brutto>-5000</brutto>')
+        ->and($body)->toContain('<megnevezes>Részleges visszatérítés</megnevezes>')
+        ->and($body)->toContain('<nev>Alpha Kft.</nev>')
+        ->and($body)->toContain('<rendelesSzam>bd_1</rendelesSzam>')
+        ->and($body)->toContain('<szamlaIdempotenciaKulcs>corr-1</szamlaIdempotenciaKulcs>');
+});
+
+it('a NEGATÍV összeg TIZEDES devizában is negatív marad', function () {
+    // A forint kitevője nulla, tehát ott az előjelet maga a szám hozza. Az
+    // EUR/USD/GBP a MÁSIK ágon megy, ahol a mínuszt egy külön változó rakja
+    // vissza a számjegyek levágása után — és azt az ágat soha semmi nem hívta
+    // negatív összeggel, mert számlát pozitívval állítunk ki.
+    //
+    // Az előjel elvesztése itt egy MÁSODIK számlát küldene ugyanarra a
+    // teljesítésre: megszámozva, a NAV felé bejelentve, és a visszautasítási
+    // út soha nem próbálkozik újra, hogy elkapja. A `correctionBody()`
+    // kommentje ezt „THE SIGN IS THE RISK"-ként nevezi meg; eddig csak a
+    // forint oldalon volt mérve.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok('2026-A-3'))]);
+
+    app(Invoicer::class)->correct(new CorrectionRequest(
+        number: '2026-A-1',
+        reason: 'Részleges visszatérítés',
+        correctedAmount: Money::of(12_700, new Currency('EUR', 2)),
+        buyerName: 'Alpha GmbH',
+        fulfilmentDate: '2026-04-10',
+        documentReference: 'credit:1',
+        idempotencyKey: 'corr-eur',
+    ));
+
+    $body = '';
+
+    Http::assertSent(function (Request $request) use (&$body): bool {
+        $body = $request->body();
+
+        return true;
+    });
+
+    expect($body)->toContain('<brutto>-127.00</brutto>')
+        ->and($body)->toContain('<penznem>EUR</penznem>');
+});
+
+it('az EGY EURÓNÁL KISEBB negatív összeg is megtartja az előjelét', function () {
+    // A határeset, ahol az egész rész nulla: `-0.50`. Az előjelet levágva
+    // `0.50` marad, ami nem hibás alak — csak épp az ellenkezőjét állítja.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok('2026-A-4'))]);
+
+    app(Invoicer::class)->correct(new CorrectionRequest(
+        number: '2026-A-1',
+        reason: 'Kerekítési különbözet',
+        correctedAmount: Money::of(50, new Currency('EUR', 2)),
+        buyerName: 'Alpha GmbH',
+        fulfilmentDate: '2026-04-10',
+        documentReference: 'credit:2',
+        idempotencyKey: 'corr-fillér',
+    ));
+
+    $body = '';
+
+    Http::assertSent(function (Request $request) use (&$body): bool {
+        $body = $request->body();
+
+        return true;
+    });
+
+    expect($body)->toContain('<brutto>-0.50</brutto>');
+});
+
+it('az OPERÁTOR szabadszövege EGY SORRA és korlátos hosszra vágódik', function () {
+    // A `reason` belül korlátlan `text`, és a publikált alak őre prózaként
+    // kezeli — „somebody's free text crossing a trust boundary". Itt viszont
+    // nem naplóba kerül, hanem RÁNYOMTATÓDIK egy megszámozott, a vevőnek
+    // kiküldött, a NAV felé bejelentett bizonylatra.
+    //
+    // Két baj egy mezőben: egy bekezdésnyi indok átlépi a szolgáltató
+    // hosszkorlátját → `InvoicerRejected` → `failed`, és az elutasítást SOHA
+    // nem próbáljuk újra; a ledger közben már mozdult. A sortörések pedig egy
+    // tételsor közepén nem tételsorok.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok('2026-A-5'))]);
+
+    app(Invoicer::class)->correct(new CorrectionRequest(
+        number: '2026-A-1',
+        reason: "Reklamáció\n\n  ld. ticket #123\t".str_repeat('nagyon hosszú indoklás ', 40),
+        correctedAmount: Money::of(5_000, new Currency('HUF', 0)),
+        buyerName: 'Alpha Kft.',
+        fulfilmentDate: '2026-04-10',
+        documentReference: 'credit:3',
+        idempotencyKey: 'corr-hosszu',
+    ));
+
+    $body = '';
+
+    Http::assertSent(function (Request $request) use (&$body): bool {
+        $body = $request->body();
+
+        return true;
+    });
+
+    preg_match('#<megnevezes>(.*)</megnevezes>#u', $body, $found);
+
+    expect($found[1] ?? '')->not->toContain("\n")
+        ->and($found[1] ?? '')->toStartWith('Reklamáció ld. ticket #123')
+        ->and(mb_strlen((string) ($found[1] ?? '')))->toBeLessThanOrEqual(200);
+});
+
+it('a HELYESBÍTŐ képessége és a metódusa EGYÜTT mozdul', function () {
+    // Egy képességlista, ami olyat hirdet, ami híváskor elutasít, a legrosszabb
+    // pillanatban megszegett ígéret — egy visszatérítésnél. A fordítottja is
+    // igaz: egy működő metódus, amit a lista nem hirdet, a hívó oldalán
+    // `UnsupportedCapability`-t ad valamire, ami menne.
+    expect(app(Invoicer::class)->capabilities()->supports('correction'))->toBeTrue();
 });
 
 it('és a képességlista sem ígéri, amit nem tud', function () {
-    expect(app(Invoicer::class)->capabilities()->supports('correction'))->toBeFalse();
+    // A `receipt()` továbbra is elutasít — a törzse nem tud összeget vinni —,
+    // és a lista ezt tükrözi. A `correction` 2026-09-20-án KIKERÜLT ebből az
+    // állításból, mert megépült: a lista és a metódusok együtt mozognak.
+    expect(app(Invoicer::class)->capabilities()->supports('receipt'))->toBeFalse();
 });

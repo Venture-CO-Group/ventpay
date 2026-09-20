@@ -6,17 +6,25 @@ namespace App\Modules\Invoicing\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Invoicing\Application\CorrectFiscalDocument;
+use App\Modules\Invoicing\Application\IssueFiscalDocument;
 use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\InvoicerRejected;
 use App\Modules\Invoicing\Domain\InvoicerUnavailable;
+use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
+use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Invoicing\Domain\IssuanceInFlight;
+use App\Modules\Invoicing\Domain\RequestNotBuildable;
+use App\Modules\Invoicing\Domain\StornoOrCorrection;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use Exception;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Config;
@@ -73,6 +81,84 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             ->where('kind', 'invoice')
             ->first();
 
+        return $this->perform(
+            $existing,
+            fn (): object => $this->open($billingDocumentId),
+            fn (object $row): object => $this->request($billingDocumentId, (string) $row->idempotency_key),
+            fn (object $request, int $attempt): FiscalDocumentResult => $attempt > 1
+                // On a retry, ask before asking again. The previous attempt
+                // ended without an answer, and "no answer" covers both "it
+                // never arrived" and "the invoice exists" — see
+                // Invoicer::findByReference.
+                ? $this->invoicer->findByReference($billingDocumentId) ?? $this->invoicer->issue($request)
+                : $this->invoicer->issue($request),
+        );
+    }
+
+    /**
+     * A fiscal correction for one credit note (HUMAN-QUEUE #62).
+     *
+     * The same machinery as issuing, and that is the point of it being shaped
+     * this way: the claim, the lease, the attempt counter, the retry after an
+     * outage, the "ask before asking again" — a correction is a real, numbered,
+     * tax-reported document just as an invoice is, and every reason those exist
+     * applies unchanged. Two of them for one credit note is the same failure as
+     * two invoices for one supply.
+     *
+     * What differs is three lines: which row it opens, what it builds, and
+     * which method of the provider it calls.
+     */
+    public function correctFor(string $creditId): string
+    {
+        $existing = $this->documents()
+            ->where('billing_document_credit_id', $creditId)
+            ->first();
+
+        return $this->perform(
+            $existing,
+            fn (): object => $this->openCorrection($creditId),
+            // The request's SHAPE follows THE ROW's kind — on the first
+            // attempt as well as on a retry, which is what taking the row
+            // rather than the key buys.
+            //
+            // On a retry `openCorrection()` does not run at all, so
+            // recomputing here could build a storno for a row the unique index
+            // and the idempotency key have already committed to a correction:
+            // the provider would receive a storno under a key saying
+            // correction. That branch is measured.
+            //
+            // On the FIRST attempt the two agree, and no test can separate
+            // them: both inputs are immutable — the credits table has no
+            // UPDATE grant and the document's total is frozen by a trigger —
+            // so a mutant that recomputes here stays green, and it is said
+            // here rather than dressed up as coverage. What it buys is that
+            // the row's kind is the single decision on both branches instead
+            // of two that happen to match, and the sentence above is then true
+            // rather than nearly true.
+            fn (object $row): object => $this->correctionRequest(
+                $creditId,
+                (string) $row->idempotency_key,
+                FiscalDocumentKind::from((string) $row->kind),
+            ),
+            fn (object $request, int $attempt): FiscalDocumentResult => $attempt > 1
+                ? $this->invoicer->findByReference($this->correctionReference($creditId))
+                    ?? $this->retryOrRefuse($request, $existing?->outcome_established_at !== null)
+                : $this->askFor($request),
+        );
+    }
+
+    /**
+     * The part issuing and correcting share, which is nearly all of it.
+     *
+     * @param  object|null  $existing  the row already on file, if any
+     * @param  callable(): object  $open  opens a new row when there is none
+     * @param  callable(object): object  $build  the provider request, from the ROW —
+     *                                           so its shape follows what the row
+     *                                           has already committed to
+     * @param  callable(object, int): FiscalDocumentResult  $call  asks the provider
+     */
+    private function perform(?object $existing, callable $open, callable $build, callable $call): string
+    {
         if ($existing !== null && (string) $existing->state !== 'pending') {
             // Issued, failed or abandoned: all three are answers, and none of
             // them is a reason to ask again. A failed one needs a person, not
@@ -87,15 +173,116 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             return (string) $existing->id;
         }
 
-        $document = $existing ?? $this->open($billingDocumentId);
+        $document = $existing ?? $open();
         $id = (string) $document->id;
         $attempt = (int) $document->attempts + 1;
 
         // Built BEFORE the claim, because building it can refuse — a customer
-        // with no name is the standing example — and a refusal thrown while
-        // holding the lease would leave the document claimed by an attempt
-        // that never happened. Nothing here talks to the provider.
-        $request = $this->request($billingDocumentId, (string) $document->idempotency_key);
+        // with no name, an invoice that is not fiscal yet — and a refusal
+        // thrown while holding the lease would leave the document claimed by
+        // an attempt that never happened. Nothing here talks to the provider.
+        //
+        // A REFUSAL SPENDS AN ATTEMPT; IT DOES NOT CLOSE THE DOCUMENT. That
+        // distinction is the whole of this block, and getting it wrong once
+        // was worse than the problem it fixed.
+        //
+        // The problem: left `pending` with `attempts = 0`, nothing would ever
+        // move the row on — the claim never ran, so the counter never moves
+        // and the abandonment threshold is never reached. My first fix marked
+        // it `failed`, which is FINAL: `perform()` returns early on every
+        // non-pending state, and nothing in this system puts a fiscal document
+        // back to pending.
+        //
+        // And the standing example is not permanent at all. A correction needs
+        // its invoice to be issued and fiscal — and an invoice that caught one
+        // transient timeout is `pending` with a sixty-second backoff. A credit
+        // note arriving inside that window would have been closed for ever,
+        // one minute before the invoice it was waiting for appeared: a ledger
+        // entry that took the VAT back with no fiscal document behind it,
+        // permanently. Which is the exact shape HUMAN-QUEUE #62 exists to
+        // remove. Both jobs share the `invoicing` queue and four workers, so
+        // the ordering is not even unlikely.
+        //
+        // So this behaves like the outage arm below, because it is the same
+        // kind of event: our side was not ready. The attempt is counted, the
+        // failure is recorded where a tax dispute can read it, and the row
+        // stays retryable until the ordinary ceiling abandons it loudly.
+        try {
+            $request = $build($document);
+        } catch (Exception $e) {
+            // `Exception`, not `Throwable`. A `ValueError` from a status the
+            // enum does not know, or a `TypeError`, is a programming fault or
+            // a schema that has drifted — those should come out loudly on the
+            // first run, not repeat quietly eight times and end as an
+            // abandoned document nobody can explain.
+            //
+            // THE CLAIM FIRST, then the record. Every other `recordAttempt()`
+            // in this class runs after `claim()`, and the claim is what makes
+            // an attempt number exclusive: `fiscal_document_attempts` is
+            // unique on (document, attempt), so two workers on one pending row
+            // both computing attempt N would have the loser hit a unique
+            // violation INSIDE this catch — replacing the real error with a
+            // raw QueryException, which is exactly the shape removed two
+            // rounds ago.
+            $exhausted = $attempt >= (int) Config::get('ventpay.invoicing.max_attempts', 8);
+
+            $taken = $this->documents()
+                ->where('id', $id)
+                ->where('state', 'pending')
+                ->where('attempts', (int) $document->attempts)
+                ->update([
+                    // `last_error_code` on a `pending` row now means "the last
+                    // attempt failed", not "this is closed". `recordIssued()`
+                    // clears it on success, so it heals itself.
+                    'state' => $exhausted ? 'abandoned' : 'pending',
+                    'attempts' => $attempt,
+                    'last_error_code' => 'request_not_buildable',
+                    'updated_at' => Date::now(),
+                ]) === 1;
+
+            if ($taken) {
+                $this->recordAttempt(
+                    $id,
+                    $attempt,
+                    // The digest of a request that does not exist. The column
+                    // is a sha256 by constraint, so it has to BE one, and the
+                    // empty string's hash says "there was no payload" without
+                    // ever colliding with a real request's digest.
+                    hash('sha256', ''),
+                    'unknown',
+                    'request_not_buildable',
+                    // Only a DELIBERATE refusal's words are kept. Those were
+                    // written to be read and name the missing precondition;
+                    // anything else could be a QueryException, whose message
+                    // is the statement with its bindings — a buyer's name in a
+                    // table that stands for eight years.
+                    //
+                    // The contracts' `InvalidArgumentException` counts as
+                    // deliberate: by convention in this repository those carry
+                    // an id and a sentence and never a person's details, and
+                    // they are the likeliest real cause here — a credit note
+                    // or a document not visible yet. Reducing them to a class
+                    // name would cost the trail its most useful line for
+                    // nothing.
+                    $e instanceof RequestNotBuildable || $e instanceof InvalidArgumentException
+                        ? $e->getMessage()
+                        : $e::class,
+                );
+            }
+
+            if ($exhausted && $taken) {
+                Log::error('A fiscal document was abandoned because its request could never be built.', [
+                    'fiscal_document_id' => $id,
+                    'billing_document_id' => (string) $document->billing_document_id,
+                    'billing_document_credit_id' => $document->billing_document_credit_id,
+                    'kind' => (string) $document->kind,
+                    'attempts' => $attempt,
+                ]);
+            }
+
+            throw $e;
+        }
+
         $digest = $this->digest($request);
 
         if (! $this->claim($id, (int) $document->attempts, $attempt)) {
@@ -115,12 +302,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         }
 
         try {
-            // On a retry, ask before asking again. The previous attempt ended
-            // without an answer, and "no answer" covers both "it never
-            // arrived" and "the invoice exists" — see Invoicer::findByReference.
-            $result = $attempt > 1
-                ? $this->invoicer->findByReference($billingDocumentId) ?? $this->invoicer->issue($request)
-                : $this->invoicer->issue($request);
+            $result = $call($request, $attempt);
         } catch (InvoicerUnavailable $e) {
             $this->recordAttempt($id, $attempt, $digest, 'unknown', null, $e->getMessage());
 
@@ -145,7 +327,13 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             if ($exhausted) {
                 Log::error('A fiscal document was abandoned after repeated failures.', [
                     'fiscal_document_id' => $id,
-                    'billing_document_id' => $billingDocumentId,
+                    // The billing document, under the name it has always had:
+                    // an alert or a dashboard built on this key must not go
+                    // quiet because a refactor renamed it. What a correction
+                    // adds is the credit note beside it, not instead of it.
+                    'billing_document_id' => (string) $document->billing_document_id,
+                    'billing_document_credit_id' => $document->billing_document_credit_id,
+                    'kind' => (string) $document->kind,
                     'attempts' => $attempt,
                 ]);
 
@@ -192,6 +380,127 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         return $id;
     }
 
+    public function reopen(string $fiscalDocumentId, string $reason, string $operator): void
+    {
+        if (trim($reason) === '') {
+            throw new InvalidArgumentException('Reopening a fiscal document needs a reason.');
+        }
+
+        if (trim($operator) === '') {
+            // A console run has no signed-in member, so the audit actor is the
+            // system. Without a stated name the trail would say why a document
+            // was reopened and not who established that it was safe.
+            throw new InvalidArgumentException('Reopening a fiscal document needs the name of the person deciding.');
+        }
+
+        $row = $this->documents()->where('id', $fiscalDocumentId)->first();
+
+        if ($row === null) {
+            throw new InvalidArgumentException("No fiscal document {$fiscalDocumentId} in this tenant.");
+        }
+
+        $state = (string) $row->state;
+
+        if ($state === 'issued') {
+            // There is a real, numbered document. Reopening would ask the
+            // provider for a second one, which is the failure every guard in
+            // this class exists to prevent.
+            throw new InvalidArgumentException(
+                "Fiscal document {$fiscalDocumentId} is issued; there is nothing to ask for again."
+            );
+        }
+
+        if ((string) $row->kind !== 'invoice' && $row->billing_document_credit_id === null) {
+            // A proforma or a receipt: nothing in this system issues one, so
+            // there is no job to start — and saying so BEFORE anything is
+            // written is the point. The first version audited the reopening
+            // and moved the row to `pending` and only then raised, leaving the
+            // operator an error message after an operation that had half
+            // happened, with no transaction to roll it back. This class says
+            // the rule elsewhere in its own words: built before the claim,
+            // because building it can refuse.
+            // Not "nothing issues a storno" — the system does, from a full
+            // credit note. This row has no credit note behind it, so there is
+            // no job that would know what to ask for.
+            throw new InvalidArgumentException(sprintf(
+                'Fiscal document %s is a %s with no credit note behind it, so there is no work to restart.',
+                $fiscalDocumentId,
+                (string) $row->kind,
+            ));
+        }
+
+        // Not an error when it is already pending — an operator working a list
+        // of stuck documents should not have to check first — but it is not
+        // NOTHING either: a person ran a deliberate command with a reason and
+        // a name, and the trail records that they did, with `was` saying the
+        // row had not moved. The absence of a trace is the defect this whole
+        // family of commands exists to avoid.
+        $this->audit->record(
+            action: 'fiscal_document.reopened',
+            resourceType: 'fiscal_document',
+            resourceId: $fiscalDocumentId,
+            actor: $this->actors->actor(),
+            changes: [
+                'reason' => $reason,
+                // Stated, not authenticated — the same distinction the VAT
+                // reversal draws, and for the same reason.
+                'stated_operator' => $operator,
+                'was' => $state,
+                'last_error_code' => $row->last_error_code,
+                // Kept, deliberately: how many times the provider was asked is
+                // a fact about this document, and reopening does not unmake it.
+                'attempts' => (int) $row->attempts,
+                // Named, because on a storno this is the heaviest part of the
+                // operation: one send is authorised on the strength of what
+                // this person says they checked. The reason carries the words;
+                // this carries the fact, where a report can filter on it.
+                'outcome_established' => $state !== 'pending',
+            ],
+        );
+
+        if ($state !== 'pending') {
+            $this->documents()
+                ->where('id', $fiscalDocumentId)
+                ->whereIn('state', ['failed', 'abandoned'])
+                ->update([
+                    'state' => 'pending',
+                    'claimed_at' => null,
+                    // What the operator contributed, and the only thing that
+                    // makes a reopened storno any different from the attempt
+                    // before it: they went and looked.
+                    'outcome_established_at' => Date::now(),
+                    'updated_at' => Date::now(),
+                ]);
+        }
+
+        // AND THE WORK IS STARTED. Without this the row goes back to `pending`
+        // and nothing ever picks it up: the two jobs are dispatched from one
+        // place each — the outbox listeners on `billing_document.finalized`
+        // and `.credited` — and neither event fires again. The operator would
+        // have done the checking the command demands, seen it report success,
+        // and left a document that never moves.
+        //
+        // That was worth catching twice over, because the previous round's
+        // blocker was closed by citing this command's existence.
+        //
+        // Both jobs are `ShouldBeUnique` and both are harmless if they run
+        // twice: `perform()` returns early on a document that is no longer
+        // pending, and `claim()` decides between two live attempts. The job
+        // brings its own `tries`, so a document reopened at its ceiling gets a
+        // fresh run of attempts from the QUEUE while the row's own counter
+        // keeps counting up from where it was — the row is what abandons it,
+        // and it abandons on the next failure.
+        $tenantId = $this->tenants->id();
+
+        if ((string) $row->kind === 'invoice') {
+            IssueFiscalDocument::dispatch($tenantId, (string) $row->billing_document_id);
+
+            return;
+        }
+
+        CorrectFiscalDocument::dispatch($tenantId, (string) $row->billing_document_credit_id);
+    }
+
     /**
      * Take this attempt, or find that somebody else has.
      *
@@ -223,6 +532,11 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             ->update([
                 'attempts' => $to,
                 'claimed_at' => $now,
+                // SPENT. What a person established was true when they looked;
+                // once we have asked the provider again it is unknown once
+                // more, and a standing permission to re-send a storno is the
+                // thing this whole path exists to prevent.
+                'outcome_established_at' => null,
                 'updated_at' => $now,
             ]) === 1;
     }
@@ -240,6 +554,251 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             ->where('id', $id)
             ->whereNotNull('claimed_at')
             ->update(['claimed_at' => null, 'updated_at' => Date::now()]);
+    }
+
+    /**
+     * A retry after an outcome nobody could establish — and the storno's
+     * answer to it is NO.
+     *
+     * The query-back above is what makes retrying safe: it asks whether the
+     * document already exists before asking for it again. For a correction
+     * that holds, because the correction's body carries our reference and the
+     * provider can be searched on it.
+     *
+     * A STORNO CANNOT BE TRUSTED TO THAT YET. Its body now carries the same
+     * reference and key, but whether `xmlszamlast` accepts either is exactly
+     * what HUMAN-QUEUE #3 has not answered — and a query-back that silently
+     * finds nothing turns into "ask again", which on this path means
+     * cancelling an invoice that may already be cancelled. A second storno is
+     * either a rejection we never retry (leaving a row that says no storno
+     * exists while the invoice is void at the tax authority) or a second
+     * numbered, reported document. Neither is recoverable from here.
+     *
+     * So it refuses, and a person picks it up. "I cannot tell you" is not
+     * "nothing happened" — the same answer this system gives an unknown
+     * payment, one module over.
+     */
+    private function retryOrRefuse(
+        CorrectionRequest|StornoRequest $request,
+        bool $outcomeEstablished,
+    ): FiscalDocumentResult {
+        if ($request instanceof StornoRequest && ! $outcomeEstablished) {
+            // `InvoicerRejected` rather than `InvoicerUnavailable`, and the
+            // difference is the whole point: unavailable means retry, refused
+            // means a person. The row lands in `failed` with this code, which
+            // is what a report of stuck documents reads — and
+            // `ventpay:reopen-fiscal-document` is the way back once somebody
+            // has looked.
+            throw InvoicerRejected::withheld(
+                'storno_outcome_unknown',
+                'A storno was sent and no answer came back, so we stopped rather than risk cancelling the '
+                .'same invoice twice. Nothing was refused by the provider. Check at the provider whether a '
+                .'storno exists for this invoice, then reopen this document with ventpay:reopen-fiscal-document.'
+            );
+        }
+
+        // A PERSON HAS LOOKED, and said the provider has nothing. That is a
+        // fact this system could not obtain for itself, and it authorises one
+        // send — the claim clears the flag, so the next attempt is back to
+        // refusing. Without it the reopening this refusal RECOMMENDS was
+        // useless: the reopened attempt is always at least the second, always
+        // takes the query-back, always finds the nothing the operator had just
+        // confirmed, and refuses again with the same code. A loop whose only
+        // exit was the abandonment ceiling.
+        return $this->askFor($request);
+    }
+
+    /**
+     * Whichever document the kind decided on. One line, so the decision stays
+     * where the row's own `kind` put it rather than being re-made here.
+     */
+    private function askFor(CorrectionRequest|StornoRequest $request): FiscalDocumentResult
+    {
+        return $request instanceof StornoRequest
+            ? $this->invoicer->storno($request)
+            : $this->invoicer->correct($request);
+    }
+
+    /**
+     * Our own name for a credit note's fiscal document, as the provider will
+     * know it.
+     *
+     * The credit note's id rather than the billing document's: `rendelesSzam`
+     * is what `findByReference` searches on, and two corrections of one
+     * document sharing a reference would make the query-back answer with
+     * whichever came first — the query-back saying "already issued" about the
+     * wrong document.
+     */
+    private function correctionReference(string $creditId): string
+    {
+        return 'credit:'.$creditId;
+    }
+
+    private function openCorrection(string $creditId): object
+    {
+        $credit = $this->documentsRead->creditNote($creditId);
+        $kind = $this->kindForCredit($creditId);
+
+        if ($kind === FiscalDocumentKind::Storno && $this->documents()
+            ->where('billing_document_id', $credit->billingDocumentId)
+            ->where('kind', 'storno')
+            ->exists()) {
+            // Said here rather than left to the unique index. The index would
+            // refuse it too — and arrive at the queue as a raw QueryException
+            // whose class is all the failure log keeps, eight retries and a
+            // dead letter later, with nothing saying that the invoice was
+            // already cancelled.
+            //
+            // A check-then-insert, so two callers can still race past it. That
+            // is deliberate: this guard exists to make the ORDINARY case
+            // readable, and the unique index is what makes the rare one safe.
+            // Moving the guarantee here would mean a lock held across a
+            // provider round trip.
+            throw RequestNotBuildable::because(sprintf(
+                'Billing document %s has already been stornoed; a second full credit note has nothing left to cancel.',
+                $credit->billingDocumentId,
+            ));
+        }
+
+        $account = $this->database->connection()
+            ->table('invoicer_accounts')
+            ->where('active', true)
+            ->first();
+
+        if ($account === null) {
+            throw new RuntimeException(
+                'No active invoicer account is configured for this tenant; nothing can be issued.'
+            );
+        }
+
+        $id = (string) Str::uuid();
+        $now = Date::now();
+
+        $this->documents()->insert([
+            'id' => $id,
+            'tenant_id' => $this->tenants->id(),
+            'billing_document_id' => $credit->billingDocumentId,
+            'billing_document_credit_id' => $creditId,
+            'invoicer_account_id' => (string) $account->id,
+            'kind' => $kind->value,
+            'state' => 'pending',
+            // From the CREDIT NOTE, not the document: a second credit note is
+            // a second correction, and a key derived from the document would
+            // make the provider treat the two as one. The kind is in it too,
+            // so a storno and a correction can never collide on one key.
+            'idempotency_key' => 'fiscal:'.$kind->value.':'.$creditId,
+            'attempts' => 0,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        /** @var object $row */
+        $row = $this->documents()->where('id', $id)->first();
+
+        return $row;
+    }
+
+    private function correctionRequest(
+        string $creditId,
+        string $idempotencyKey,
+        FiscalDocumentKind $kind,
+    ): CorrectionRequest|StornoRequest {
+        $credit = $this->documentsRead->creditNote($creditId);
+        $document = $this->documentsRead->find($credit->billingDocumentId);
+        $customer = $this->customers->find($document->customerId);
+
+        if (trim($customer->name) === '') {
+            throw RequestNotBuildable::because(
+                "The customer on billing document {$document->id} has no name; a correction needs a buyer."
+            );
+        }
+
+        $invoice = $this->documents()
+            ->where('billing_document_id', $credit->billingDocumentId)
+            ->where('kind', 'invoice')
+            ->where('state', 'issued')
+            // FISCAL, and this column exists for exactly this reader. A null
+            // driver's `NULL-INV-…` number is `issued` too, and the migration
+            // that added `is_fiscal` says why: *without the column every later
+            // reader sees `issued` and believes it*. Sent to a live provider
+            // as the number being corrected, it is rejected — and a rejection
+            // is never retried, so the ledger would keep a VAT reversal with
+            // no document behind it, permanently.
+            ->where('is_fiscal', true)
+            ->first();
+
+        if ($invoice === null || $invoice->number === null) {
+            // A correction has to say WHAT it corrects, and the provider's
+            // answer is the only place that number exists — the sixth
+            // prohibition means we never made one up. Without it there is no
+            // honest document to send, and refusing here is what keeps the
+            // credit note's ledger entry from being backed by a fiscal
+            // document that names nothing.
+            throw RequestNotBuildable::because(sprintf(
+                'Billing document %s has no issued fiscal invoice, so there is nothing for a correction to correct.',
+                $credit->billingDocumentId,
+            ));
+        }
+
+        if ($kind === FiscalDocumentKind::Storno) {
+            // The whole invoice comes back. A storno needs nothing but the
+            // number it cancels — it makes no claim about amounts, because it
+            // says the supply did not happen at all.
+            return new StornoRequest(
+                number: (string) $invoice->number,
+                reason: $credit->reason,
+                documentReference: $this->correctionReference($creditId),
+                idempotencyKey: $idempotencyKey,
+            );
+        }
+
+        return new CorrectionRequest(
+            number: (string) $invoice->number,
+            reason: $credit->reason,
+            // POSITIVE, and the amount to give back. The adapter negates it
+            // once, where the provider's dictionary lives — a sign flipped
+            // twice, or not at all, is a second invoice for the same supply.
+            correctedAmount: $credit->amount,
+            buyerName: $customer->name,
+            // The ORIGINAL supply's date, not today. A correction belongs to
+            // the period the supply did; dating it to the day somebody noticed
+            // would move it into a month that has nothing to do with it.
+            fulfilmentDate: $document->periodEnd->toDateString(),
+            documentReference: $this->correctionReference($creditId),
+            idempotencyKey: $idempotencyKey,
+        );
+    }
+
+    /**
+     * Which document a credit note takes — the one decision this module must
+     * not make by eye.
+     *
+     * Specifikáció 13.3 and `.claude/rules/invoicing.md` both say it in one
+     * line: a refund of the WHOLE amount is a storno, anything less is a
+     * correction. They are legally different statements — a storno says the
+     * transaction did not happen, a correction says it happened differently —
+     * and `StornoOrCorrection` exists so the choice lives in one tested place.
+     *
+     * The first version of this method did not ask. Every credit note, whole
+     * or partial, produced a corrective invoice, and a full refund would have
+     * gone out as a numbered, tax-reported document making the wrong claim —
+     * with `StornoOrCorrection` sitting in the repository with no production
+     * caller at all, and `storno()` dead beside it. The second reviewer found
+     * it against the adapter's own comment, which promised that this choice
+     * "is made before this, in StornoOrCorrection, and never by eye here".
+     *
+     * PER CREDIT NOTE, not per document: two partial credit notes that happen
+     * to add up to the total are two corrections, because neither of them on
+     * its own says the sale did not happen.
+     */
+    private function kindForCredit(string $creditId): FiscalDocumentKind
+    {
+        $credit = $this->documentsRead->creditNote($creditId);
+
+        return StornoOrCorrection::forRefund(
+            $this->documentsRead->find($credit->billingDocumentId)->total,
+            $credit->amount,
+        );
     }
 
     private function open(string $billingDocumentId): object
@@ -294,7 +853,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // rejected by the provider, and a rejection is never retried — so
             // the document would sit failed with an error code pointing at
             // them instead of at us.
-            throw new RuntimeException(
+            throw RequestNotBuildable::because(
                 "The customer on billing document {$billingDocumentId} has no name; an invoice needs a buyer."
             );
         }
@@ -517,16 +1076,41 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      * digest answers — and it does not keep a buyer's name and address for the
      * eight years the document is kept.
      */
-    private function digest(IssueInvoiceRequest $request): string
+    private function digest(IssueInvoiceRequest|CorrectionRequest|StornoRequest $request): string
     {
-        return hash('sha256', implode('|', [
-            $request->documentReference,
-            $request->buyerName,
-            (string) $request->total->amountMinor,
-            $request->total->currency->code,
-            $request->fulfilmentDate,
-            $request->idempotencyKey,
-        ]));
+        // The two shapes, each hashed over its OWN fields rather than a
+        // lowest common denominator. A digest that skipped what makes a
+        // correction a correction — the number it corrects, the amount coming
+        // off — would answer "the same thing was asked again" about two
+        // different documents.
+        if ($request instanceof StornoRequest) {
+            // A storno makes no claim about amounts — it says the supply did
+            // not happen — so its identity is the number it cancels and the
+            // operation that asked for it.
+            return hash('sha256', implode('|', ['storno', $request->number, $request->idempotencyKey]));
+        }
+
+        $parts = $request instanceof CorrectionRequest
+            ? [
+                'correction',
+                $request->documentReference,
+                $request->number,
+                $request->buyerName,
+                (string) $request->correctedAmount->amountMinor,
+                $request->correctedAmount->currency->code,
+                $request->fulfilmentDate,
+                $request->idempotencyKey,
+            ]
+            : [
+                $request->documentReference,
+                $request->buyerName,
+                (string) $request->total->amountMinor,
+                $request->total->currency->code,
+                $request->fulfilmentDate,
+                $request->idempotencyKey,
+            ];
+
+        return hash('sha256', implode('|', $parts));
     }
 
     private function documents(): Builder

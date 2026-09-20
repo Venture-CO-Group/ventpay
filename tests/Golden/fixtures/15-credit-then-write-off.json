@@ -1,30 +1,129 @@
 {
   "name": "Részleges helyesbítő, majd leírás és ÁFA-visszafordítás",
-  "source": "A második reviewer hiányolta, és jogosan: nem volt egyetlen forgatókönyv sem, ami a helyesbítőt és a leírást EGY bizonylaton vezette volna végig — pontosan ott, ahol a két blokkoló lakott. A helyesbítő a maga részét visszaviszi (adóalap és ÁFA is); a leírás csak a MARADÉKOT viszi ráfordításba, bruttóban; a visszafordítás csak a maradék adót. A `net_zero` hamis: a teljesítés megtörtént, az árbevétel nettója a végén sem nulla. A végállapot ellenőrizhető: 1200 = 0, 2100 = 0, 4100 = 6063, 5300 = 6063.",
+  "source": "A második reviewer hiányolta, és jogosan: nem volt egyetlen forgatókönyv sem, ami a helyesbítőt és a leírást EGY bizonylaton vezette volna végig — pontosan ott, ahol a két blokkoló lakott. A helyesbítő a maga részét visszaviszi (adóalap és ÁFA is); a leírás a MARADÉK NETTÓT viszi ráfordításba; a visszafordítás a maradék adót és a maradék követelést egyszerre vezeti ki (#1/b, tulajdonosi döntés 2026-09-20). A `net_zero` hamis: a teljesítés megtörtént, az árbevétel nettója a végén sem nulla. A végállapot ellenőrizhető: 1200 = 0, 2100 = 0, 4100 = 6063, 5300 = 6063.",
   "events": [
-    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-15", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}},
-    {"name": "billing_document.credited", "payload": {"billing_document_id": "bd-15", "total_minor": 5000, "tax_minor": 1063, "currency": "HUF", "receivable_relief_minor": 5000, "refund_due_minor": 0}},
-    {"name": "billing_document.uncollectible", "payload": {"billing_document_id": "bd-15", "total_minor": 7700, "tax_minor": 1637, "currency": "HUF"}},
-    {"name": "billing_document.vat_reversed", "payload": {"billing_document_id": "bd-15", "tax_minor": 1637, "currency": "HUF"}}
+    {
+      "name": "billing_document.finalized",
+      "payload": {
+        "billing_document_id": "bd-15",
+        "total_minor": 12700,
+        "tax_minor": 2700,
+        "currency": "HUF"
+      }
+    },
+    {
+      "name": "billing_document.credited",
+      "payload": {
+        "billing_document_id": "bd-15",
+        "total_minor": 5000,
+        "tax_minor": 1063,
+        "currency": "HUF",
+        "receivable_relief_minor": 5000,
+        "refund_due_minor": 0
+      }
+    },
+    {
+      "name": "billing_document.uncollectible",
+      "payload": {
+        "billing_document_id": "bd-15",
+        "total_minor": 7700,
+        "tax_minor": 1637,
+        "currency": "HUF"
+      }
+    },
+    {
+      "name": "billing_document.vat_reversed",
+      "payload": {
+        "billing_document_id": "bd-15",
+        "tax_minor": 1637,
+        "currency": "HUF"
+      }
+    }
   ],
   "expected_entries": [
-    {"description": "Billing document finalised", "currency": "HUF", "lines": [
-      ["1200", "D", 12700, 12700],
-      ["4100", "C", 10000, 10000],
-      ["2100", "C", 2700, 2700]
-    ]},
-    {"description": "Credit note issued", "currency": "HUF", "lines": [
-      ["4100", "D", 3937, 3937],
-      ["2100", "D", 1063, 1063],
-      ["1200", "C", 5000, 5000]
-    ]},
-    {"description": "Billing document written off as uncollectible", "currency": "HUF", "lines": [
-      ["5300", "D", 7700, 7700],
-      ["1200", "C", 7700, 7700]
-    ]},
-    {"description": "VAT reversed on an uncollectible receivable", "currency": "HUF", "lines": [
-      ["2100", "D", 1637, 1637],
-      ["5300", "C", 1637, 1637]
-    ]}
+    {
+      "description": "Billing document finalised",
+      "currency": "HUF",
+      "lines": [
+        [
+          "1200",
+          "D",
+          12700,
+          12700
+        ],
+        [
+          "4100",
+          "C",
+          10000,
+          10000
+        ],
+        [
+          "2100",
+          "C",
+          2700,
+          2700
+        ]
+      ]
+    },
+    {
+      "description": "Credit note issued",
+      "currency": "HUF",
+      "lines": [
+        [
+          "4100",
+          "D",
+          3937,
+          3937
+        ],
+        [
+          "2100",
+          "D",
+          1063,
+          1063
+        ],
+        [
+          "1200",
+          "C",
+          5000,
+          5000
+        ]
+      ]
+    },
+    {
+      "description": "Billing document written off as uncollectible",
+      "currency": "HUF",
+      "lines": [
+        [
+          "5300",
+          "D",
+          6063,
+          6063
+        ],
+        [
+          "1200",
+          "C",
+          6063,
+          6063
+        ]
+      ]
+    },
+    {
+      "description": "VAT reversed on an uncollectible receivable",
+      "currency": "HUF",
+      "lines": [
+        [
+          "2100",
+          "D",
+          1637,
+          1637
+        ],
+        [
+          "1200",
+          "C",
+          1637,
+          1637
+        ]
+      ]
+    }
   ]
 }
