@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Http\Problem;
 
+use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Platform\Domain\Money\CurrencyMismatch;
 use App\Modules\Platform\Domain\Problem\Conflict;
 use App\Modules\Platform\Domain\Problem\Unprocessable;
@@ -88,6 +89,17 @@ final class ProblemRenderer
                 'currency-mismatch',
                 'Currency mismatch',
                 'Two amounts in different currencies cannot be combined.',
+            ),
+            // A conflict, not a fault. The type exists so the dunning ladder
+            // can tell "a person has to decide" from "we broke"; without this
+            // line the HTTP edge would make exactly the opposite mistake one
+            // layer up and answer 500 to something it can name.
+            $e instanceof PaymentExceedsOutstanding => Problem::response(
+                409,
+                'payment-exceeds-outstanding',
+                'Payment larger than the amount owed',
+                'A payment is already in flight for more than this document still owes. '
+                .'Cancel it before collecting again.',
             ),
             $e instanceof InvalidArgumentException => Problem::response(
                 400,

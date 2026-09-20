@@ -2008,23 +2008,51 @@ final class DatabasePayments implements Payments
         // invoice, is a conversation with a customer. What we can do is refuse
         // to let it pass unseen — the same answer this module already gives to
         // money arriving after a payment is closed.
-        $document = $this->documents->find($payment->billingDocumentId);
-
-        if ($payment->amount->isGreaterThan($document->outstanding())) {
-            $this->outbox->recordOnce(
-                new OutboxEvent('payment.money_exceeds_outstanding', [
-                    'payment_id' => $payment->id,
-                    'billing_document_id' => $payment->billingDocumentId,
-                    'customer_id' => $payment->customerId,
-                    'amount_minor' => $payment->amount->amountMinor,
-                    'outstanding_minor' => $document->outstanding()->amountMinor,
-                    'currency' => $payment->amount->currency->code,
-                ]),
-                'payment.money_exceeds_outstanding:'.$payment->id,
-            );
-        }
-
         $this->database->connection()->transaction(function () use ($payment): void {
+            // Read INSIDE the transaction, and only where the settlement
+            // actually moves the document. Both halves were wrong at first:
+            //
+            // Outside, a credit note committing between the read and the write
+            // left the overshoot unseen — narrow, but silent.
+            //
+            // And on every entry, the alarm fired on the ORDINARY case this
+            // method exists to tolerate: a settled payment reaching here twice
+            // — once from the call that made it, once from a replayed provider
+            // notification — after a perfectly normal partial refund. Nothing
+            // has arrived, the refund liability is already booked correctly,
+            // and a list whose whole value is that a person reads it gets a
+            // row for every customer who was ever part refunded. The second
+            // reviewer reproduced that.
+            //
+            // A document already `paid` is that replay. The overshoot can only
+            // happen where money is landing for the first time.
+            $document = $this->documents->find($payment->billingDocumentId);
+            $arriving = $document->status !== DocumentStatus::Paid;
+
+            if ($arriving && $payment->amount->isGreaterThan($document->outstanding())) {
+                $this->outbox->recordOnce(
+                    new OutboxEvent('payment.money_exceeds_outstanding', [
+                        'payment_id' => $payment->id,
+                        'billing_document_id' => $payment->billingDocumentId,
+                        'customer_id' => $payment->customerId,
+                        'amount_minor' => $payment->amount->amountMinor,
+                        'outstanding_minor' => $document->outstanding()->amountMinor,
+                        'currency' => $payment->amount->currency->code,
+                    ]),
+                    // `recordOnce` although the guard above already makes
+                    // this once-only: a replay finds the document `paid`, so
+                    // `$arriving` is false and this branch does not run at
+                    // all. Measured — breaking the key alone changes nothing,
+                    // and the comment says so rather than letting a reader
+                    // believe a test stands behind it. Kept because the
+                    // once-only property should not depend on one condition
+                    // two lines up staying true, and because its twin on the
+                    // collection side is load-bearing: that one IS reached
+                    // every pass of the dunning ladder.
+                    'payment.money_exceeds_outstanding:'.$payment->id,
+                );
+            }
+
             // Through the contract, not into Billing's table: the document is
             // Billing's row, and reaching into it from here is a boundary
             // crossing no import check would notice.

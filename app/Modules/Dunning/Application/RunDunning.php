@@ -135,17 +135,20 @@ final readonly class RunDunning
             // this packet removed one door away. The alarm that matters is
             // already on the outbox, recorded once.
             //
-            // SKIPPED rather than deferred or failed: nobody's card was asked,
-            // so no attempt was spent, and the remainder — which the customer
-            // does still owe — stays chaseable the moment the conflict is
-            // resolved.
+            // CONFLICTED, its own outcome. `skipped` would have been the
+            // obvious reuse — nobody's card was asked, so no rung is burned —
+            // but `skipped` is not a neutral word in this table: it parks the
+            // process on the customer and emails them `no_payment_method`,
+            // which would tell somebody with a perfect card to go and fix it,
+            // and publish that reason across the trust boundary. The customer
+            // has nothing to do here; we do.
             Log::warning('A dunning attempt found a payment larger than what is still owed.', [
                 'dunning_process_id' => $process->id,
                 'billing_document_id' => $process->billingDocumentId,
                 'payment_id' => $e->paymentId,
             ]);
 
-            $this->processes->recordAttempt($process->id, 'skipped');
+            $this->processes->recordAttempt($process->id, 'conflicted');
 
             return false;
         } catch (Throwable $e) {
@@ -221,6 +224,8 @@ final readonly class RunDunning
                 // off makes it settled, and re-reading afterwards would skip
                 // the access step that belongs to the same day — the customer
                 // would keep the subscription while the debt was written off.
+                $stillOpen = in_array((string) $row->state, ['active', 'awaiting_customer'], true);
+
                 if ($this->isSettled($documentId)) {
                     // And CLOSE it, not just skip it. `attempt()` closes a
                     // process it reaches, but it only ever reaches ACTIVE and
@@ -232,7 +237,19 @@ final readonly class RunDunning
                     //
                     // Idempotent on the repository's side: a process already
                     // ended is left alone.
-                    $this->processes->recordNoLongerOwed($documentId, $this->whySettled($documentId));
+                    // Only for a process that is still open. This loop walks
+                    // `stopped` and `exhausted` rows too — they are here for
+                    // the ENTITLEMENT ladder, which keeps running after the
+                    // chase ends — and calling the repository for every one of
+                    // them, every pass, for ever, is two queries of pure
+                    // nothing each: the repository returns on its first line
+                    // and `whySettled()` reads the document to compute an
+                    // argument nobody uses. Measured at five closed processes:
+                    // 22 queries a pass against 12. The row's own state is
+                    // already in hand.
+                    if ($stillOpen) {
+                        $this->processes->recordNoLongerOwed($documentId, $this->whySettled($documentId));
+                    }
 
                     continue;
                 }

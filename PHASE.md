@@ -3945,4 +3945,53 @@ Hét új mutáció, **kettő túlélte** és lett belőlük teszt (az S-g rendez
 55 544 assertions. Két új kapu: **#66** (a `paid` webhook végösszege eltérhet a
 befolyt pénztől) és a BACKLOG sorrendfüggőség-sora.
 
+### A NEGYEDIK kör — a negyedik hiba a VEVŐN csattant volna
+
+A reviewer előre megmondta, hogy a B6 javításának a szélén fogja keresni, és
+ott volt:
+
+- **B7 — a `skipped` kimenet ebben a táblában NEM semleges.** A saját ága
+  parkolja a folyamatot a vevőn, **e-mailt küld neki**, és kibocsátja a
+  `dunning.customer_action_required` kézbesíthető `/v1` webhookot
+  `failure_code: no_payment_method` értékkel. Egy helyesbítő-ütközésnél a vevő
+  kártyája tökéletes: **azt üzentük volna neki, hogy javítsa meg azt, amivel
+  semmi baj**, és egy hamis hibakódot vittünk volna át a bizalmi határon, ahol
+  egy fogyasztó app képernyőt épít belőle. Lett saját kimenet: `conflicted`
+
+**És amit a `conflicted` ezen felül megjavít (S-m):** a `skipped` parkolása
+után **semmi nem élesztette volna újra** a folyamatot — az `awaiting_customer`
+→ `active` átmenetet kizárólag egy új `payment.failed` váltja ki, egy fizetés
+lemondása pedig nem ad ilyet. A még fennálló VALÓDI tartozást tehát soha többé
+nem kértük volna. A `conflicted` aktívan hagyja, ütemezett újrapróbálással és
+korláttal — saját okkal (`conflict_unresolved`, nem `deferred_exhausted`).
+
+A többi ebből a körből:
+
+- **S-l — a riadó a SZABÁLYOS eseten is elsült volna.** A `recordSettlement()`
+  saját doc-blockja mondja ki, hogy a kétszeri belépés a normális eset; egy
+  utólagos, teljesen rendes részleges visszatérítés után a visszajátszott
+  szolgáltatói értesítés riadót adott volna. *Egy `alarms` sor, ami minden
+  részlegesen visszatérített vevőnél elsül, három hónap alatt megtanítja az
+  üzemeltetést, hogy ne nézze meg.* Az ellenőrzés most a tranzakción BELÜL van
+  (S-p), és csak ott, ahol a pénz TÉNYLEG leszáll
+- **S-n — mérhető lekérdezés-regresszió**: a létra minden passzban minden
+  LEZÁRT folyamatra is meghívta a lezárást, két üres lekérdezéssel. Ötezer
+  történelmi folyamatnál tízezer felesleges lekérdezés óránként
+- **N-i — a tipizált kivétel HTTP-n 500 lett volna.** Ironikusan ugyanaz a
+  hibaosztály, egy réteggel feljebb: „ember kell ide" → „elromlottunk". Most 409
+
+**És egy tanulság a tesztjeimről.** Két mutáció túlélt, mert *a mért kódsor le
+sem futott*: a riadó egyszeri voltát és a szabályos visszatérítés csendjét a
+`payDocument()`-tel mértem, miközben a `recordSettlement()` ismételt belépése
+csak a `syncFromProvider()`-en át jön. **Egy őr, ami nem éri el, amit őriz.**
+Átírva a valódi útra — és útközben megint elbuktam azon, hogy egy második
+`Http::fake()` nem cseréli le az elsőt ugyanarra az URL-mintára.
+
+Egy mutáció SZÁNDÉKOSAN túlél: a `money_exceeds_outstanding` `recordOnce`
+kulcsa. A fölötte lévő feltétel már egyszeri-vé teszi az ágat, tehát a kulcs
+rétegzett védelem — a komment ezt kimondja, teszt nem áll mögötte, és nem is
+állítom, hogy áll.
+
+`make check`: 2636 passed, 55 567 assertions.
+
 

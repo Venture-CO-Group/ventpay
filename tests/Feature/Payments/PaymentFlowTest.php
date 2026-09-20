@@ -165,6 +165,13 @@ it('a MEGÉRKEZETT pénz, ami több a kintlévőségnél, RIADÓT ad', function 
     // És a bizonylat attól még kifizetett lesz: a pénz a miénk, a kérdés csak
     // az, hogy mit adunk vissza belőle — és arról ember dönt.
     expect(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('paid');
+
+    // A riadó EGYSZERI voltát és a rendes visszatérítés csendjét NEM itt
+    // mérjük: a `recordSettlement()` ismételt belépése nem a `payDocument()`-ből
+    // jön — ott a gyógyító ág egy `paid` bizonylatnál már nem fut —, hanem egy
+    // visszajátszott szolgáltatói értesítésből. A `ScaAndMitTest` két tesztje
+    // az az út. (Az első alakom itt állította mindkettőt, és a reviewer
+    // mutációi túlélték: a teszt zöld volt, mert a mért sor le sem futott.)
 });
 
 it('ugyanaz a fizetés kétszer indítva egyszer terhel', function () {

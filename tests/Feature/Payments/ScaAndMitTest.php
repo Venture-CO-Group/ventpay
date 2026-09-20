@@ -11,6 +11,7 @@ use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
+use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Payments\Domain\Payment\ConcurrentPaymentChange;
 use App\Modules\Payments\Domain\Payment\ForbiddenPaymentTransition;
 use App\Modules\Payments\Domain\Payment\GatewayWouldNotCancel;
@@ -95,6 +96,100 @@ function stripe_body(string $name): array
 
     return $decoded;
 }
+
+it('a VISSZAJÁTSZOTT értesítés nem ad MÁSODIK riadót, és a rendes visszatérítés SEMMILYET', function () {
+    // A negyedik kör S-o-ja és S-l-je egyben, és mindkettő csak EZEN az úton
+    // mérhető: a `recordSettlement()` ismételt belépése nem a `payDocument()`-ből
+    // jön — ott a gyógyító ág a `paid` bizonylatnál már nem fut —, hanem egy
+    // visszajátszott szolgáltatói értesítésből a `syncFromProvider()`-en át.
+    //
+    // Az első alakom ezt a `payDocument()`-tel próbálta mérni, és a
+    // reviewer mutációi TÚLÉLTÉK: a teszt zöld volt, mert a mért kódsor le sem
+    // futott. Egy őr, ami nem éri el, amit őriz.
+    $intent = stripe_body('payment_intent_requires_action');
+    $reference = (string) $intent['id'];
+    $succeeded = ['status' => 'succeeded'] + $intent;
+
+    // EGY sorozat, nem két `Http::fake()` hívás. A második `fake()` nem
+    // cseréli le az elsőt ugyanarra az URL-mintára — az első találat nyer —,
+    // és az első alakom emiatt a visszakérdezésre is a `requires_action`
+    // választ kapta: a fizetés nem mozdult, és a teszt a rossz dolgon bukott.
+    // Ez a repóban már egyszer megtanult lecke volt.
+    Http::fake(['api.stripe.com/*' => Http::sequence()
+        ->push($intent)
+        ->whenEmpty(Http::response($succeeded)),
+    ]);
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect($payment->state)->toBe(PaymentState::RequiresAction);
+
+    // A vevő elvégzi a 3DS-t: a szolgáltató szerint a fizetés kész.
+    $this->payments->syncFromProvider($reference, GatewayObjectKind::PaymentIntent);
+
+    expect(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('paid')
+        // Semmi túllépés: a helyesbítő még nem létezik.
+        ->and(DB::table('outbox_events')->where('name', 'payment.money_exceeds_outstanding')->count())->toBe(0);
+
+    // MOST jön egy teljesen RENDES részleges visszatérítés.
+    app(BillingDocuments::class)->credit(
+        $this->documentId,
+        Money::of(5_000, new Currency('HUF', 0)),
+        'Rendes részleges visszatérítés',
+        'k-rendes',
+    );
+
+    // És a szolgáltató visszajátssza ugyanazt az értesítést — ez a
+    // `recordSettlement()` saját doc-blockja szerint a NORMÁLIS eset.
+    $this->payments->syncFromProvider($reference, GatewayObjectKind::PaymentIntent);
+
+    // Semmi nem érkezett, a visszajáró már helyesen ül a 2400-on. Egy riadó
+    // itt minden részlegesen visszatérített vevőnél elsülne — és egy lista,
+    // ami mindig szól, három hónap alatt megtanítja az üzemeltetést, hogy ne
+    // nézze meg.
+    expect(DB::table('outbox_events')->where('name', 'payment.money_exceeds_outstanding')->count())->toBe(0);
+});
+
+it('a TÚLLÉPŐ pénz riadója EGYSZER szól, visszajátszott értesítésre is', function () {
+    // Az S-o. Itt a helyesbítő a pénz megérkezése ELŐTT van — tehát a
+    // szolgáltatói visszaigazolás valóban túllépő összeget hoz —, és a
+    // szolgáltató kétszer mondja el ugyanazt.
+    $intent = stripe_body('payment_intent_requires_action');
+    $reference = (string) $intent['id'];
+    $succeeded = ['status' => 'succeeded'] + $intent;
+
+    Http::fake(['api.stripe.com/*' => Http::sequence()
+        ->push($intent)
+        ->whenEmpty(Http::response($succeeded)),
+    ]);
+
+    $this->payments->payDocument($this->documentId, $this->method->id);
+
+    // A helyesbítő MÉG az előtt, hogy a pénz leszállna.
+    app(BillingDocuments::class)->credit(
+        $this->documentId,
+        Money::of(5_000, new Currency('HUF', 0)),
+        'Reklamáció',
+        'k-elotte',
+    );
+
+    $this->payments->syncFromProvider($reference, GatewayObjectKind::PaymentIntent);
+    $this->payments->syncFromProvider($reference, GatewayObjectKind::PaymentIntent);
+
+    // Egy riadó, nem kettő. Egy listán, aminek az a rendeltetése, hogy ember
+    // nézi meg, az ismétlés zaj — és pont ez volt az, amiért a behajtási
+    // oldalon a tizenkétszeres riadó blokkoló lett.
+    expect(DB::table('outbox_events')->where('name', 'payment.money_exceeds_outstanding')->count())->toBe(1);
+
+    /** @var object{payload: string} $alarm */
+    $alarm = DB::table('outbox_events')->where('name', 'payment.money_exceeds_outstanding')->first();
+
+    /** @var array<string, mixed> $payload */
+    $payload = json_decode($alarm->payload, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($payload['amount_minor'])->toBe(31_000)
+        ->and($payload['outstanding_minor'])->toBe(26_000);
+});
 
 it('az ÚTON LÉVŐ fizetés nem szedi be a helyesbítés előtti összeget', function () {
     // A második reviewer S-a-ja. A `collect()` a MEGLÉVŐ élő fizetést a

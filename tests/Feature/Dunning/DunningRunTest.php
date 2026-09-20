@@ -534,7 +534,7 @@ it('a RÉSZLEGES helyesbítő és egy úton lévő fizetés ütközése NEM „e
         ->values()
         ->all();
 
-    expect($attempts)->toBe(['skipped']);
+    expect($attempts)->toBe(['conflicted']);
 
     // A riadó maga a `Payments` dolga, és ott is van mérve: ez a teszt a
     // `Payments`-t kicserélte, tehát a valódi `collect()` le sem fut benne.
@@ -555,14 +555,64 @@ it('a KIHAGYOTT ütközés nem éget el egy fokot az ütemtervből', function ()
 
     $process = DB::table('dunning_processes')->where('billing_document_id', $this->documentId)->first();
 
-    // Nulla elégetett fok, és a folyamat `awaiting_customer` — ugyanaz, mint
-    // amikor nincs mivel fizetni: nem a vevő bukott el, és nem is mi. A
-    // folyamat nem ragad bent: amint valaki feloldja az ütközést (lemondja a
-    // fizetést vagy kiegyenlíti a maradékot), a létra `isSettled()`-je vagy a
-    // következő kísérlet viszi tovább — az `awaiting_customer` lezárását a
-    // „VEVŐRE VÁRÓ folyamat is lezárul" teszt méri.
+    // Nulla elégetett fok — és a folyamat AKTÍV marad. Ez a `skipped`-től
+    // való eltérés lényege: parkolva a vevőn soha nem ébredne fel (az
+    // `awaiting_customer` → `active` átmenetet kizárólag egy új
+    // `payment.failed` váltja ki, egy fizetés lemondása pedig nem ad ilyet),
+    // tehát a még fennálló valódi tartozást soha többé nem kérnénk.
     expect((int) $process->attempts)->toBe(0)
-        ->and($process->state)->toBe('awaiting_customer');
+        ->and($process->state)->toBe('active')
+        ->and($process->next_attempt_at)->not->toBeNull();
+});
+
+it('az ÜTKÖZÉSRŐL a VEVŐ nem kap értesítést — nem az ő dolga', function () {
+    // A negyedik review-kör blokkolója. A `skipped` kimenet ebben a táblában
+    // NEM semleges: a saját ága parkolja a folyamatot a vevőn, e-mailt küld
+    // neki, és kibocsátja a `dunning.customer_action_required` KÉZBESÍTHETŐ
+    // `/v1` webhookot `failure_code: no_payment_method` értékkel.
+    //
+    // Egy helyesbítő-ütközésnél a vevő kártyája tökéletes. MI állítottunk ki
+    // helyesbítőt, miközben az ő fizetése úton volt — tehát neki nincs
+    // teendője, nekünk van. A `skipped` újrahasználata azt üzente volna, hogy
+    // javítsa meg azt, amivel semmi baj, és egy hamis hibakódot vitt volna át
+    // a bizalmi határon, ahol egy fogyasztó app képernyőt épít belőle.
+    fake_payments(function (): PaymentRef {
+        throw PaymentExceedsOutstanding::of('pay-1', test()->documentId, dunning_huf(12_700), dunning_huf(7_700));
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('outbox_events')->where('name', 'dunning.customer_action_required')->count())
+        ->toBe(0, 'A vevő értesítést kapott egy ütközésről, amiről nem ő tehet.');
+});
+
+it('a FEL NEM OLDOTT ütközés nem pörög örökre — saját okkal áll meg', function () {
+    // Az `active` maradás párja: korlát nélkül óránként új sort írna egy
+    // táblába, amiből semmi nem törli — pont az, amit a `deferred` ága a saját
+    // kommentjében kimond. A korlát ugyanaz, az OK viszont nem: nem
+    // `deferred_exhausted` („javítsd meg a deploymentet"), hanem
+    // `conflict_unresolved` („valaki oldja fel").
+    config()->set('ventpay.dunning.max_deferrals', 2);
+    config()->set('ventpay.dunning.deferred_retry_seconds', 1);
+
+    fake_payments(function (): PaymentRef {
+        throw PaymentExceedsOutstanding::of('pay-1', test()->documentId, dunning_huf(12_700), dunning_huf(7_700));
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+
+    foreach (range(0, 4) as $minute) {
+        Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00')->addMinutes($minute));
+        $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    }
+
+    $process = DB::table('dunning_processes')->where('billing_document_id', $this->documentId)->first();
+
+    expect($process->state)->toBe('stopped')
+        ->and($process->ended_reason)->toBe('conflict_unresolved');
 });
 
 it('a VEVŐRE VÁRÓ folyamat is lezárul, ha a bizonylat már nem tartozik', function () {

@@ -279,6 +279,50 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             return;
         }
 
+        if ($outcome === 'conflicted') {
+            // A credit note landed while a payment was in flight. Nobody's
+            // card was asked, so no rung is burned — the same as `skipped` —
+            // but the customer is NOT told, because the customer has nothing
+            // to do: we issued the credit note, and a person on our side has
+            // to cancel the payment or let it settle and refund the
+            // difference. Recording this as `skipped` emailed them
+            // `no_payment_method` while their card was perfect.
+            //
+            // STAYS ACTIVE, and that is the other half. Parked on the
+            // customer it would never wake: only a fresh `payment.failed`
+            // moves a process out of `awaiting_customer`, and cancelling a
+            // payment produces no such event — so the remainder the customer
+            // does still owe would never be asked for again.
+            $conflicts = $this->attempts()
+                ->where('dunning_process_id', $processId)
+                ->where('outcome', 'conflicted')
+                ->count();
+
+            if ($conflicts >= (int) Config::get('ventpay.dunning.max_deferrals', 12)) {
+                // Bounded like a deferral, with its OWN reason: a report of
+                // stopped processes asks who to chase, and this one answers
+                // "nobody — somebody has to resolve a payment that is larger
+                // than the debt". A warning rather than an error, because
+                // nothing is broken.
+                $this->end($processId, 'stopped', 'conflict_unresolved', null);
+
+                Log::warning('A dunning process was stopped because a credit-note conflict was never resolved.', [
+                    'dunning_process_id' => $processId,
+                    'conflicts' => $conflicts,
+                ]);
+
+                return;
+            }
+
+            $this->update($processId, [
+                'next_attempt_at' => $now->copy()->addSeconds(
+                    (int) Config::get('ventpay.dunning.deferred_retry_seconds', 3_600)
+                ),
+            ]);
+
+            return;
+        }
+
         if ($outcome === 'skipped') {
             // Nothing was asked, because there was nothing to ask with. The
             // schedule cannot help: tomorrow there will still be no card, and
