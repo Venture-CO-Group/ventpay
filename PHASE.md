@@ -3994,4 +3994,44 @@ rétegzett védelem — a komment ezt kimondja, teszt nem áll mögötte, és ne
 
 `make check`: 2636 passed, 55 567 assertions.
 
+### Az ÖTÖDIK kör — nincs blokkoló, és négy SHOULD
+
+A reviewer kimondta: *„a B7 zárva van, és nem találtam olyat, ami a merge-öt
+megállítaná."* Négy SHOULD maradt, és mind a négy megérte:
+
+- **S-q — az ötödik hiba, és üzemeltetési.** A migráció `down()`-ja törölt egy
+  **append-only** táblából (a `dunning_attempts` `select`+`insert`, és a
+  létrehozó migráció kommentje kimondja: *egy megtörtént kísérlet nem lehet
+  meg nem történt*), és **csak azért működött, mert a migrációs szerepünk
+  superuser.** A tábla FORCE RLS alatt áll, egy migráció nem köt bérlőt, tehát
+  egy közönséges tulajdonosi szerepen a `DELETE` **némán nulla sort töröl**,
+  aztán a szűkebb CHECK **hangosan elbukik** pont azokon a sorokon, amikért a
+  törlés íródott. A CI ezt soha nem foghatná meg: nálunk superuser fut, és a
+  `migrate:refresh` üres táblán. Most nem töröl semmit, a szűkebb kényszer
+  `NOT VALID`-ként jön vissza
+- **S-r — a türelem megosztása rossz időskála volt.** A halasztás
+  infrastruktúra-hiba: magától elmúlik, fél nap bőven elég. Az ütközést egy
+  EMBERNEK kell feloldania. *Péntek 18:00-kor kiállított helyesbítő mellé
+  szombat 06:00-ra `stopped` a folyamat, egy `stopped` folyamatot pedig semmi
+  nem éleszt újra — hétfőn az operátor feloldja az ütközést, és nem történik
+  semmi.* Saját kulcsok: hat óra, húszszor — öt nap, ami egy hosszú hétvégét
+  is átvisz
+- **S-s** — a lekérdezés-regresszió javítását semmi nem mérte. Most
+  query-count assert áll mögötte, **szorosan** a mai szám fölött: az első
+  küszöböm laza volt, és a mutáció zölden átsétált rajta
+- **S-t** — a 409-es ágat sem mérte semmi, **és a megoldás egy fájllal odébb
+  volt**: a `ProblemRenderer` az én javításom után importálta a `Payments`
+  modult, holott a `Conflict` jelölő doc-blockja szó szerint azért létezik,
+  hogy *a modulok ismerik a kernelt, a kernel nem ismeri a modulokat*. A
+  kivétel most `implements Conflict`, az import eltűnt, és egy teszt méri
+
+Nyolc mutáció, mind piros. `make check`: 2638 passed, 55 590 assertions.
+Egy új kapu: **#67** (egy fel nem oldott ütközés a vevő hozzáférésébe kerülhet).
+
+**Öt review-kör, négy blokkoló a javításokból, és egyetlen minta.** Minden kör
+új állapotot vagy új fogalmat vezetett be — kintlévőség, `conflicted` kimenet,
+tipizált kivétel —, és minden alkalommal volt egy réteg, ahol azt még senki nem
+ismerte: a leírás, a behajtás, a vevőnek küldött üzenet, a HTTP-él. *Egy új
+fogalom nem ott van kész, ahol bevezetik, hanem ott, ahol a régit olvassák.*
+
 

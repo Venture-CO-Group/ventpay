@@ -564,6 +564,27 @@ return [
         // pruned — a completely broken tenant looking exactly like a working
         // one. Half a day at the default retry interval.
         'max_deferrals' => (int) env('DUNNING_MAX_DEFERRALS', 12),
+        /*
+         * And the same two numbers for a CREDIT-NOTE CONFLICT, which is a
+         * different clock.
+         *
+         * A deferral is an infrastructure fault: it retries hourly and half a
+         * day is plenty, because nobody has to do anything for it to clear. A
+         * conflict clears when a PERSON cancels a payment at the provider —
+         * and half a day does not survive a Friday evening. Issue a credit
+         * note at 18:00 beside an in-flight payment and the process is stopped
+         * by six on Saturday morning; a stopped process is never revived (only
+         * a fresh failure moves one, and this one has nothing left to fail),
+         * so on Monday the operator resolves the conflict and nothing happens
+         * — while the ladder has gone on cancelling the subscription for a
+         * debt nobody will ask for again. The second reviewer walked that
+         * weekend through.
+         *
+         * Six hours apart, twenty times: five days, which covers a long
+         * weekend and a bank holiday behind it.
+         */
+        'conflict_retry_seconds' => (int) env('DUNNING_CONFLICT_RETRY_SECONDS', 21600),
+        'max_conflicts' => (int) env('DUNNING_MAX_CONFLICTS', 20),
     ],
 
     'tokens' => [

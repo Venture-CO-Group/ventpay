@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Domain\Payment;
 
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Problem\Conflict;
 use RuntimeException;
 
 /**
@@ -28,8 +29,22 @@ use RuntimeException;
  * asked. A person has to decide whether to cancel the payment and collect the
  * remainder, or let it settle and refund the difference.
  */
-final class PaymentExceedsOutstanding extends RuntimeException
+final class PaymentExceedsOutstanding extends RuntimeException implements Conflict
 {
+    /**
+     * The marker, not a branch in the renderer.
+     *
+     * The first version taught `ProblemRenderer` this class by name, which
+     * made the kernel import a module — exactly what `Conflict`'s own
+     * doc-block says the marker exists to prevent: *modules know the kernel,
+     * the kernel does not know the modules*. The answer is the same 409 with
+     * the same slug, on a branch other modules already measure.
+     */
+    public function problemType(): string
+    {
+        return 'payment-exceeds-outstanding';
+    }
+
     private function __construct(
         string $message,
         public readonly string $paymentId,

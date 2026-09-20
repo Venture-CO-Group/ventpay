@@ -595,8 +595,8 @@ it('a FEL NEM OLDOTT ütközés nem pörög örökre — saját okkal áll meg',
     // kommentjében kimond. A korlát ugyanaz, az OK viszont nem: nem
     // `deferred_exhausted` („javítsd meg a deploymentet"), hanem
     // `conflict_unresolved` („valaki oldja fel").
-    config()->set('ventpay.dunning.max_deferrals', 2);
-    config()->set('ventpay.dunning.deferred_retry_seconds', 1);
+    config()->set('ventpay.dunning.max_conflicts', 2);
+    config()->set('ventpay.dunning.conflict_retry_seconds', 1);
 
     fake_payments(function (): PaymentRef {
         throw PaymentExceedsOutstanding::of('pay-1', test()->documentId, dunning_huf(12_700), dunning_huf(7_700));
@@ -613,6 +613,51 @@ it('a FEL NEM OLDOTT ütközés nem pörög örökre — saját okkal áll meg',
 
     expect($process->state)->toBe('stopped')
         ->and($process->ended_reason)->toBe('conflict_unresolved');
+});
+
+it('a LEZÁRT folyamatokra a létra NEM dolgozik feleslegesen', function () {
+    // A létra a `stopped` és `exhausted` folyamatokat is végigjárja — ott a
+    // JOGOSULTSÁGI lépcsőnek dolga van, ami a chase vége után is fut. A
+    // lezárás meghívása viszont rájuk két üres lekérdezés passzonként: a
+    // repository az első sorában kilép, és a `whySettled()` közben elolvas egy
+    // bizonylatot egy argumentumhoz, amit senki nem használ.
+    //
+    // A reviewer mérte: öt lezárt folyamatnál 22 lekérdezés passzonként a 12
+    // helyett. Ötezer történelmi folyamatnál óránként tízezer felesleges
+    // lekérdezés — és a `laravel-module.md` erre ki van mondva: „N+1 tilos;
+    // ahol számít, query-count assert." Itt számít, és most a mérőszám is
+    // megvan hozzá.
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    dunning_start($this->documentId, $this->customerId);
+
+    // A folyamat lezárása a modul saját útján: a bizonylatot sztornózzuk.
+    app(BillingDocuments::class)->void($this->documentId, 'teszt');
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('dunning_processes')->value('state'))->toBe('stopped');
+
+    // A második passz már EGY lezárt folyamatot talál. Innen minden
+    // lekérdezés, ami a lezárásra megy, tiszta veszteség.
+    $queries = 0;
+    DB::listen(function () use (&$queries): void {
+        $queries++;
+    });
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T12:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    // A szám maga nem szent — a határ az, hogy egy LEZÁRT folyamat ne kerüljön
+    // semmibe. Az őr nélkül ez a passz kettővel többet futtat.
+    // NYOLC a mai szám, és TÍZ az őr nélkül: pontosan a két üres lekérdezés.
+    // A küszöb szorosan a mai érték fölött áll, mert egy laza küszöb pont azt
+    // engedné vissza, amit mérni akar — az első alakom 12-t mondott, és a
+    // mutáció zölden átsétált rajta.
+    //
+    // Ha egy jövőbeli változás jogosan visz többet, az ezt a sort is átírja,
+    // és akkor valaki elolvassa. Ez a szándék.
+    expect($queries)->toBeLessThanOrEqual(8, "Egy LEZÁRT folyamatot tartalmazó passz {$queries} lekérdezést futtatott.");
 });
 
 it('a VEVŐRE VÁRÓ folyamat is lezárul, ha a bizonylat már nem tartozik', function () {

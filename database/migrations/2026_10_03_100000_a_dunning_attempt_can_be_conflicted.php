@@ -43,18 +43,39 @@ return new class extends Migration
         );
     }
 
+    /**
+     * NOTHING IS DELETED, and the narrower constraint comes back NOT VALID.
+     *
+     * The first version of this deleted the `conflicted` rows before
+     * narrowing the check, and it was wrong twice over.
+     *
+     * It deleted from an APPEND-ONLY table. `dunning_attempts` is granted
+     * `select` and `insert` and nothing else, and the migration that created
+     * it says why in one line: *an attempt that was made cannot become an
+     * attempt that was not*. A rollback is not a reason to forget that
+     * somebody's card was not asked on a particular day.
+     *
+     * And it only worked because our migration role happens to be a
+     * superuser. The table carries FORCE row level security, a migration
+     * binds no tenant, and the policy's USING clause therefore matches
+     * nothing: on a deployment whose migration role is an ordinary owner the
+     * DELETE removes zero rows — silently — and the narrower CHECK then fails
+     * loudly on the very rows the DELETE was written to remove. CI could
+     * never catch it: our role is a superuser and `migrate:refresh` runs on an
+     * empty table, where the delete is a no-op either way. The second reviewer
+     * measured both halves against a non-superuser role.
+     *
+     * NOT VALID gives the honest rollback: no new attempt may be recorded as
+     * conflicted, and the ones that already were stay in the history where
+     * they belong.
+     */
     public function down(): void
     {
-        // The rows first, and only ours. A `down()` that left them would fail
-        // on the narrower constraint, and one that deleted everything would
-        // take the history with it.
-        DB::table('dunning_attempts')->where('outcome', 'conflicted')->delete();
-
         DB::statement('alter table dunning_attempts drop constraint dunning_attempts_outcome_allowed');
 
         DB::statement(
             "alter table dunning_attempts add constraint dunning_attempts_outcome_allowed
-             check (outcome in ('succeeded', 'failed', 'skipped', 'deferred'))"
+             check (outcome in ('succeeded', 'failed', 'skipped', 'deferred')) not valid"
         );
     }
 };

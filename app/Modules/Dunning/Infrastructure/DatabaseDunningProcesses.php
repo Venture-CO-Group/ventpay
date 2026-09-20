@@ -298,7 +298,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 ->where('outcome', 'conflicted')
                 ->count();
 
-            if ($conflicts >= (int) Config::get('ventpay.dunning.max_deferrals', 12)) {
+            if ($conflicts >= (int) Config::get('ventpay.dunning.max_conflicts', 20)) {
                 // Bounded like a deferral, with its OWN reason: a report of
                 // stopped processes asks who to chase, and this one answers
                 // "nobody — somebody has to resolve a payment that is larger
@@ -314,9 +314,12 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 return;
             }
 
+            // ITS OWN CLOCK, not the deferral's. A deferral clears by itself;
+            // a conflict clears when a person cancels a payment, and half a
+            // day of patience does not survive a Friday evening.
             $this->update($processId, [
                 'next_attempt_at' => $now->copy()->addSeconds(
-                    (int) Config::get('ventpay.dunning.deferred_retry_seconds', 3_600)
+                    (int) Config::get('ventpay.dunning.conflict_retry_seconds', 21_600)
                 ),
             ]);
 
