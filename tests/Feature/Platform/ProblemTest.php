@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -27,6 +28,18 @@ beforeEach(function () {
 
     Route::get('/_test/mismatch', function (): void {
         Money::of(100, new Currency('EUR', 2))->plus(Money::of(100, new Currency('HUF', 0)));
+    });
+
+    Route::get('/_test/conflict', function (): void {
+        // Egy modul saját ütközése, a `Conflict` jelölőn át. A jelölő egész
+        // értelme ez: a kernel NEM ismeri a modulokat, tehát a `ProblemRenderer`
+        // nem importálhatja ezt az osztályt — ahogy az első alakom tette.
+        throw PaymentExceedsOutstanding::of(
+            'pay-1',
+            'doc-1',
+            Money::of(12_700, new Currency('HUF', 0)),
+            Money::of(7_700, new Currency('HUF', 0)),
+        );
     });
 
     Route::get('/_test/exploding', function (): void {
@@ -60,6 +73,24 @@ it('a domain-kivétel saját problem típust kap', function () {
         ->assertStatus(422)
         ->assertJsonPath('title', 'Currency mismatch')
         ->assertJsonPath('type', 'https://ventpay.app/problems/currency-mismatch');
+});
+
+it('a modul ÜTKÖZÉSE 409, nem 500 — és a kernel nem ismeri a modult', function () {
+    // A negyedik kör N-i-je, és az ötödiké a javítás alakja. Tipizált
+    // kivétellel, `Conflict` jelölő nélkül ez az ág `default`-ra esett volna:
+    // **500**, „valami elromlott nálunk" — pont az a hibaosztály, ami miatt a
+    // típus egyáltalán létrejött, csak egy réteggel feljebb. Egy 500 azt
+    // üzeni a hívónak, hogy próbálja újra; itt az újrapróbálás soha nem
+    // működhet, amíg valaki le nem mondja azt a fizetést.
+    $response = $this->getJson('/_test/conflict');
+
+    $response->assertStatus(409)
+        ->assertHeader('Content-Type', 'application/problem+json')
+        ->assertJsonPath('type', 'https://ventpay.app/problems/payment-exceeds-outstanding');
+
+    // És a kivétel üzenete — ami azonosítókat visz — nem megy ki.
+    expect($response->getContent())->not->toContain('pay-1')
+        ->and($response->getContent())->not->toContain('doc-1');
 });
 
 it('az 500 is problem+json, trace_id-vel és belső részletek nélkül', function () {

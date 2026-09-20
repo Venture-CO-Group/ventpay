@@ -9,6 +9,7 @@ use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Dunning\Domain\DunningProcess;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
@@ -71,7 +72,25 @@ final readonly class RunDunning
 
     private function attempt(DunningProcess $process): bool
     {
-        $status = $this->documents->find($process->billingDocumentId)->status;
+        $document = $this->documents->find($process->billingDocumentId);
+        $status = $document->status;
+
+        if ($status === DocumentStatus::Open && ! $document->outstanding()->isPositive()) {
+            // Credited in full while the chase was running. Nothing is owed,
+            // and the status has not moved because a credit note is not a
+            // void — so without this the charge below would be refused for
+            // exactly that reason, the refusal would be caught as "our side
+            // broke", and twelve deferrals later the process would stop with
+            // an operational alarm saying to go and fix a deployment that is
+            // working perfectly.
+            //
+            // Told apart from a payment, like the three statuses below are: a
+            // credit note is not money we won back, and a recovery rate built
+            // on `dunning.recovered` would count it as if it were.
+            $this->processes->recordNoLongerOwed($process->billingDocumentId, $this->whySettled($process->billingDocumentId));
+
+            return false;
+        }
 
         if ($status !== DocumentStatus::Open) {
             // Paid by hand, voided, or already written off between the failure
@@ -104,6 +123,34 @@ final readonly class RunDunning
 
         try {
             $payment = $this->payments->chargeOffSession($process->billingDocumentId, $method);
+        } catch (PaymentExceedsOutstanding $e) {
+            // NOT our side breaking, and not the customer's card. A credit
+            // note landed while a payment was in flight, and until a person
+            // cancels that payment there is no amount we could ask for.
+            //
+            // Caught before the general clause on purpose. Read as "we broke",
+            // this deferred twelve times and then stopped the process with
+            // `deferred_exhausted` and an operations line telling somebody to
+            // go and fix a deployment that was working — the very false alarm
+            // this packet removed one door away. The alarm that matters is
+            // already on the outbox, recorded once.
+            //
+            // CONFLICTED, its own outcome. `skipped` would have been the
+            // obvious reuse — nobody's card was asked, so no rung is burned —
+            // but `skipped` is not a neutral word in this table: it parks the
+            // process on the customer and emails them `no_payment_method`,
+            // which would tell somebody with a perfect card to go and fix it,
+            // and publish that reason across the trust boundary. The customer
+            // has nothing to do here; we do.
+            Log::warning('A dunning attempt found a payment larger than what is still owed.', [
+                'dunning_process_id' => $process->id,
+                'billing_document_id' => $process->billingDocumentId,
+                'payment_id' => $e->paymentId,
+            ]);
+
+            $this->processes->recordAttempt($process->id, 'conflicted');
+
+            return false;
         } catch (Throwable $e) {
             // Our side broke, not the customer's card. A timeout, a database
             // hiccup, a revoked mandate: none of them is the issuer saying no,
@@ -177,7 +224,33 @@ final readonly class RunDunning
                 // off makes it settled, and re-reading afterwards would skip
                 // the access step that belongs to the same day — the customer
                 // would keep the subscription while the debt was written off.
+                $stillOpen = in_array((string) $row->state, ['active', 'awaiting_customer'], true);
+
                 if ($this->isSettled($documentId)) {
+                    // And CLOSE it, not just skip it. `attempt()` closes a
+                    // process it reaches, but it only ever reaches ACTIVE and
+                    // due ones: a process parked in `awaiting_customer` — the
+                    // state an `authentication_required` failure leaves — is
+                    // never attempted again, so a credit note settling its
+                    // document left it open for ever, in every report of
+                    // outstanding collections. The second reviewer found it.
+                    //
+                    // Idempotent on the repository's side: a process already
+                    // ended is left alone.
+                    // Only for a process that is still open. This loop walks
+                    // `stopped` and `exhausted` rows too — they are here for
+                    // the ENTITLEMENT ladder, which keeps running after the
+                    // chase ends — and calling the repository for every one of
+                    // them, every pass, for ever, is two queries of pure
+                    // nothing each: the repository returns on its first line
+                    // and `whySettled()` reads the document to compute an
+                    // argument nobody uses. Measured at five closed processes:
+                    // 22 queries a pass against 12. The row's own state is
+                    // already in hand.
+                    if ($stillOpen) {
+                        $this->processes->recordNoLongerOwed($documentId, $this->whySettled($documentId));
+                    }
+
                     continue;
                 }
 
@@ -302,12 +375,51 @@ final readonly class RunDunning
      * and a written-off one has been given up on — chasing either is chasing
      * money nobody expects.
      */
+    /**
+     * Whether there is anything left to chase.
+     *
+     * TWO QUESTIONS, and for a while this asked only the first. A terminal
+     * status settles a document — paid, voided, written off. But a document
+     * CREDITED IN FULL is none of those: the credit note does not move the
+     * status, deliberately, because a credit note is not a void. Nothing is
+     * owed on it all the same.
+     *
+     * Asking only the status left such a document being chased for ever: the
+     * ladder walked it down to cancelled — taking a customer's access away
+     * over an invoice they owed nothing on — and the write-off at the bottom
+     * refused it every hour, logging an error about a document with nothing
+     * wrong with it. The second reviewer reproduced the whole sequence.
+     *
+     * So the question the ladder asks is the one it actually means: is
+     * anything still owed.
+     */
+    /**
+     * Why a document owes nothing, in the ledger's own terms.
+     *
+     * Two different facts wear the same shape here. A document credited in
+     * full owes nothing because somebody took the claim back; a document whose
+     * total is zero — a hundred per cent coupon — owes nothing because there
+     * was never anything to owe. The first version called both `credited`,
+     * which put a word into the audit trail of a document nobody had ever
+     * corrected.
+     */
+    private function whySettled(string $billingDocumentId): string
+    {
+        return $this->documents->find($billingDocumentId)->credited->isPositive()
+            ? 'credited'
+            : 'nothing_outstanding';
+    }
+
     private function isSettled(string $billingDocumentId): bool
     {
-        $status = $this->documents->find($billingDocumentId)->status;
+        $document = $this->documents->find($billingDocumentId);
+
+        if (! $document->outstanding()->isPositive()) {
+            return true;
+        }
 
         return in_array(
-            $status,
+            $document->status,
             [DocumentStatus::Paid, DocumentStatus::Void, DocumentStatus::Uncollectible],
             true
         );

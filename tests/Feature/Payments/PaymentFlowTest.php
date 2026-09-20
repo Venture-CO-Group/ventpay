@@ -81,6 +81,99 @@ it('a nyitott bizonylatból fizetési kísérlet lesz, és rendezésre kerül', 
     expect(DB::table('payment_attempts')->where('payment_id', $payment->id)->count())->toBe(1);
 });
 
+it('a HELYESBÍTETT bizonylatból a MARADÉKOT szedi be, nem az eredetit', function () {
+    // A második reviewer harmadik blokkolója. A `DocumentRef` nem hordozta a
+    // helyesbített összeget, tehát a `Payments` nem is tudhatta: egy nyitott
+    // bizonylaton kiadott 5 000-es helyesbítő után a következő behajtás a
+    // TELJES 31 000-et vette volna le — olyan pénzt, amiről már kiadtunk egy
+    // jóváírást. Ez nem könyvelési kérdés, hanem vevőpénz.
+    app(BillingDocuments::class)->credit(
+        $this->documentId,
+        Money::of(5_000, new Currency('HUF', 0)),
+        'Reklamáció',
+        'k-reklamacio',
+    );
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect($payment->amount->amountMinor)->toBe(26_000);
+});
+
+it('a TELJESEN helyesbített bizonylatból nincs mit beszedni', function () {
+    app(BillingDocuments::class)->credit(
+        $this->documentId,
+        Money::of(31_000, new Currency('HUF', 0)),
+        'Elállás',
+        'k-elallas',
+    );
+
+    expect(fn () => $this->payments->payDocument($this->documentId, $this->method->id))
+        ->toThrow(InvalidArgumentException::class, 'Nothing is outstanding');
+
+    expect(DB::table('payments')->count())->toBe(0);
+});
+
+it('a MEGÉRKEZETT pénz, ami több a kintlévőségnél, RIADÓT ad', function () {
+    // A harmadik review-kör S-g-je, és a legfontosabb a három közül: az
+    // `exceeds_outstanding` elutasítás azt az ágat őrzi, ahol NEM TÖRTÉNIK
+    // SEMMI (egy úton lévő fizetést visszaadunk). A `recordSettlement()`-nek
+    // viszont három hívója van, és egyik sem nézte a kintlévőséget — tehát a
+    // 3DS-t befejező vevő kifizeti a teljes számlát egy részleges helyesbítő
+    // után, a követelés negatívba fordul, és nincs 2400-as visszajáró arra,
+    // ami tényleg jár neki. Riadó sem szólt, mert az a MÁSIK ágon volt.
+    //
+    // Itt a „rendezve nálunk, kifizetetlen ott" állapotot állítjuk elő — pont
+    // az, amit a gyógyító ág kezel —, és a helyesbítés után a gyógyítás
+    // futtatja a rendezést.
+    $paymentId = (string) Str::uuid();
+
+    DB::table('payments')->insert([
+        'id' => $paymentId,
+        'tenant_id' => $this->tenant->id,
+        'billing_document_id' => $this->documentId,
+        'customer_id' => $this->customer,
+        'payment_method_id' => $this->method->id,
+        'state' => 'succeeded',
+        'amount_minor' => 31_000,
+        'currency' => 'HUF',
+        'gateway_reference' => 'pi_kesz',
+        'settled_at' => now(),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    app(BillingDocuments::class)->credit(
+        $this->documentId,
+        Money::of(5_000, new Currency('HUF', 0)),
+        'Reklamáció',
+        'k-megerkezett',
+    );
+
+    // A gyógyító ág: a fizetés rendezve, a bizonylat nem kifizetett.
+    $this->payments->payDocument($this->documentId, $this->method->id);
+
+    $alarm = DB::table('outbox_events')->where('name', 'payment.money_exceeds_outstanding')->first();
+
+    expect($alarm)->not->toBeNull('A megérkezett többlet nyom nélkül maradt.');
+
+    /** @var array<string, mixed> $payload */
+    $payload = json_decode((string) $alarm->payload, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($payload['amount_minor'])->toBe(31_000)
+        ->and($payload['outstanding_minor'])->toBe(26_000);
+
+    // És a bizonylat attól még kifizetett lesz: a pénz a miénk, a kérdés csak
+    // az, hogy mit adunk vissza belőle — és arról ember dönt.
+    expect(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('paid');
+
+    // A riadó EGYSZERI voltát és a rendes visszatérítés csendjét NEM itt
+    // mérjük: a `recordSettlement()` ismételt belépése nem a `payDocument()`-ből
+    // jön — ott a gyógyító ág egy `paid` bizonylatnál már nem fut —, hanem egy
+    // visszajátszott szolgáltatói értesítésből. A `ScaAndMitTest` két tesztje
+    // az az út. (Az első alakom itt állította mindkettőt, és a reviewer
+    // mutációi túlélték: a teszt zöld volt, mert a mért sor le sem futott.)
+});
+
 it('ugyanaz a fizetés kétszer indítva egyszer terhel', function () {
     // Specifikáció 12.4. A második hívás a MEGLÉVŐ fizetést adja vissza, nem
     // nyit másodikat — és a szolgáltató felé sem megy második hívás.

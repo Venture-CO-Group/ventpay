@@ -77,4 +77,50 @@ trait CreatesBillingDocuments
 
         return $documentId;
     }
+
+    /**
+     * A draft that can actually be finalised: amounts on the head and one line
+     * that adds up to the subtotal.
+     *
+     * `createBillingDocument` leaves both at zero, which is all the Tax tests
+     * need. `finalize()` refuses a document whose lines do not match its head,
+     * so anything that drives the real Billing path needs this instead — and
+     * needs it in ONE place: the line table's column list is not the sort of
+     * thing two test files should each carry a copy of.
+     */
+    protected function createFinalizableDocument(
+        string $tenantId,
+        int $total,
+        int $tax,
+        string $currency = 'HUF',
+    ): string {
+        $documentId = $this->createBillingDocument($tenantId, $currency);
+        $now = now();
+
+        DB::table('billing_documents')->where('id', $documentId)->update([
+            'subtotal_minor' => $total - $tax,
+            'tax_minor' => $tax,
+            'total_minor' => $total,
+        ]);
+
+        DB::table('billing_document_lines')->insert([
+            'id' => (string) Str::uuid(),
+            'tenant_id' => $tenantId,
+            'billing_document_id' => $documentId,
+            'line_number' => 1,
+            'kind' => 'subscription',
+            'quantity' => 1,
+            'unit_amount_minor' => $total - $tax,
+            'amount_minor' => $total - $tax,
+            'currency' => $currency,
+            'tax_amount_minor' => $tax,
+            'period_start' => $now,
+            'period_end' => $now->copy()->addMonth(),
+            'tax_point_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        return $documentId;
+    }
 }

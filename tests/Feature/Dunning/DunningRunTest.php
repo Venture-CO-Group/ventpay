@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -52,6 +53,14 @@ beforeEach(function () {
     DB::table('billing_documents')->where('id', $this->documentId)->update([
         'status' => 'open',
         'finalized_at' => now(),
+        // ÖSSZEGEKKEL, és ez nem díszítés. A létra mostantól azt kérdezi, hogy
+        // TARTOZIK-E MÉG valamivel a bizonylat, nem azt, hogy milyen a
+        // státusza — egy nulla végösszegű bizonylat pedig semmivel nem
+        // tartozik, tehát nincs mit behajtani rajta. A korábbi fixtúra
+        // nullákon állt, ami egy behajtási teszthez amúgy is fikció volt.
+        'subtotal_minor' => 10_000,
+        'tax_minor' => 2_700,
+        'total_minor' => 12_700,
     ]);
 
     $this->customerId = (string) DB::table('billing_documents')->where('id', $this->documentId)->value('customer_id');
@@ -75,6 +84,17 @@ afterEach(function () {
     Carbon::setTestNow();
     Mockery::close();
 });
+
+/**
+ * Saját néven, nem `huf()`: a Pest minden tesztfájlt EGY folyamatba tölt,
+ * tehát egy globális függvény ütközik a `MoneyTest` sajátjával, és a készlet
+ * FATÁLIS hibával áll meg — nem egy piros teszttel. A repó máshol is kimondja
+ * ezt a szabályt; nekem most kellett megtanulnom.
+ */
+function dunning_huf(int $minor): Money
+{
+    return Money::of($minor, new Currency('HUF', 0));
+}
 
 function dunning_start(string $documentId, string $customerId, string $code = 'insufficient_funds'): void
 {
@@ -323,6 +343,11 @@ it('EGY beragadt ügyfél nem állítja meg a többit', function () {
     DB::table('billing_documents')->where('id', $secondDocument)->update([
         'status' => 'open',
         'finalized_at' => now(),
+        // Összegekkel, mint a `beforeEach` bizonylata: a létra azt kérdezi,
+        // tartozik-e még valamivel, és egy nulla végösszegű bizonylat nem.
+        'subtotal_minor' => 10_000,
+        'tax_minor' => 2_700,
+        'total_minor' => 12_700,
     ]);
     $secondCustomer = (string) DB::table('billing_documents')->where('id', $secondDocument)->value('customer_id');
     $secondSubscription = (string) DB::table('billing_documents')->where('id', $secondDocument)->value('subscription_id');
@@ -410,6 +435,291 @@ it('a bizonylat a leíráskor UNCOLLECTIBLE lesz — nem marad nyitva', function
         ->toBe('uncollectible');
 });
 
+it('a TELJESEN HELYESBÍTETT bizonylat kiszáll a behajtásból — nem mondja le az előfizetést', function () {
+    // A második reviewer új blokkolója, végig reprodukálva. A javítókör
+    // megtiltotta a teljesen helyesbített bizonylat leírását — helyesen, mert
+    // nincs mit ráfordításba vinni —, csak épp SEMMI MÁS nem zárta le: a
+    // helyesbítő szándékosan nem mozdítja a státuszt, tehát a bizonylat
+    // `open` maradt, és a létra csak a `paid`/`void`/`uncollectible` hármat
+    // ismerte lezártként.
+    //
+    // A következmény nem könyvelési: a létra végigsétált a fokozatokon és
+    // LEMONDTA A VEVŐ ELŐFIZETÉSÉT egy olyan számla miatt, amiből nem
+    // tartozott semmivel — miközben a leírás minden órában elhasalt, és minden
+    // órában `Log::error`-t írt egy bizonylatról, amivel nincs baj.
+    //
+    // A kérdés, amit a létra feltesz, mostantól az, amit tényleg ért alatta:
+    // tartozik-e még valamivel.
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    dunning_start($this->documentId, $this->customerId);
+
+    app(BillingDocuments::class)->credit(
+        $this->documentId,
+        Money::of(12_700, new Currency('HUF', 0)),
+        'Teljes helyesbítő',
+        'k-teljes',
+    );
+
+    foreach ([
+        '2026-05-18T11:00:00+02:00',
+        '2026-06-03T11:00:00+02:00',
+        '2026-06-20T11:00:00+02:00',
+    ] as $moment) {
+        Carbon::setTestNow(Carbon::parse($moment));
+        $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    }
+
+    // Az előfizetés ÉL. Ez az állítás a tét.
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))
+        ->not->toBe(SubscriptionState::Canceled->value);
+
+    // A bizonylat nem lett leírva — nincs mit ráfordításba vinni.
+    expect(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))
+        ->toBe('open')
+        ->and(DB::table('outbox_events')->where('name', 'billing_document.uncollectible')->count())->toBe(0);
+
+    // És a folyamat lezárult, a MAGA okával. A `stopped` itt a helyes állapot —
+    // ugyanaz, amit egy sztornózott vagy leírt bizonylat kap —, de az OK
+    // számít: `document_credited`, nem `deferred_exhausted`. Az utóbbi az,
+    // amit a reviewer reprodukált: tizenkét halasztás után a folyamat megállt
+    // egy `Log::error`-ral, ami azt üzente az üzemeltetésnek, hogy javítsák meg
+    // a deploymentet, miközben semmi nem romlott el.
+    //
+    // És nem `recovered`: a helyesbítő nem visszaszerzett pénz, egy
+    // `dunning.recovered`-re épülő behajtási arány pedig annak számolná.
+    $process = DB::table('dunning_processes')->where('billing_document_id', $this->documentId)->first();
+
+    expect($process->state)->toBe('stopped')
+        ->and($process->ended_reason)->toBe('document_credited')
+        ->and($process->ended_at)->not->toBeNull();
+});
+
+it('a RÉSZLEGES helyesbítő és egy úton lévő fizetés ütközése NEM „elromlottunk”', function () {
+    // A harmadik review-kör blokkolója, és pont abból, amivel a B4-et zártam.
+    // Részleges helyesbítőnél a kintlévőség POZITÍV marad, tehát a folyamat
+    // végigmegy a terhelésig — ott a `collect()` az úton lévő fizetés miatt
+    // elutasít, és a `catch (Throwable)` ezt „a mi oldalunk elromlott"-ként
+    // könyvelte el. Tizenkét halasztás, tizenkét azonos riadósor, majd
+    // `deferred_exhausted` és egy `Log::error`, ami azt mondja az
+    // üzemeltetésnek, hogy javítsa meg a deploymentet — miközben semmi nem
+    // romlott el, csak egy embernek kell döntenie.
+    //
+    // A kivétel mostantól SAJÁT TÍPUS, a létra megkülönbözteti, és a kísérlet
+    // KIHAGYOTT: senki kártyáját nem kérdeztük meg, tehát nem ég el egy fok,
+    // és a valódi maradék behajtható marad, amint valaki feloldja az ütközést.
+    fake_payments(function (): PaymentRef {
+        throw PaymentExceedsOutstanding::of('pay-1', test()->documentId, dunning_huf(12_700), dunning_huf(7_700));
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+
+    foreach ([
+        '2026-05-05T11:00:00+02:00',
+        '2026-05-08T11:00:00+02:00',
+        '2026-05-18T11:00:00+02:00',
+    ] as $moment) {
+        Carbon::setTestNow(Carbon::parse($moment));
+        $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    }
+
+    $process = DB::table('dunning_processes')->where('billing_document_id', $this->documentId)->first();
+
+    // Nem halasztás, tehát nem is „a mi oldalunk kimerült".
+    expect($process->ended_reason)->not->toBe('deferred_exhausted');
+
+    $attempts = DB::table('dunning_attempts')
+        ->where('dunning_process_id', $process->id)
+        ->pluck('outcome')
+        ->unique()
+        ->values()
+        ->all();
+
+    expect($attempts)->toBe(['conflicted']);
+
+    // A riadó maga a `Payments` dolga, és ott is van mérve: ez a teszt a
+    // `Payments`-t kicserélte, tehát a valódi `collect()` le sem fut benne.
+    // Amit itt mérni lehet és kell, az a LÉTRA viselkedése.
+});
+
+it('a KIHAGYOTT ütközés nem éget el egy fokot az ütemtervből', function () {
+    // A `skipped` párja: az ütemterv érintetlen marad, tehát az ütközés
+    // feloldása után a behajtás ott folytatódik, ahol tartott.
+    fake_payments(function (): PaymentRef {
+        throw PaymentExceedsOutstanding::of('pay-1', test()->documentId, dunning_huf(12_700), dunning_huf(7_700));
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    $process = DB::table('dunning_processes')->where('billing_document_id', $this->documentId)->first();
+
+    // Nulla elégetett fok — és a folyamat AKTÍV marad. Ez a `skipped`-től
+    // való eltérés lényege: parkolva a vevőn soha nem ébredne fel (az
+    // `awaiting_customer` → `active` átmenetet kizárólag egy új
+    // `payment.failed` váltja ki, egy fizetés lemondása pedig nem ad ilyet),
+    // tehát a még fennálló valódi tartozást soha többé nem kérnénk.
+    expect((int) $process->attempts)->toBe(0)
+        ->and($process->state)->toBe('active')
+        ->and($process->next_attempt_at)->not->toBeNull();
+});
+
+it('az ÜTKÖZÉSRŐL a VEVŐ nem kap értesítést — nem az ő dolga', function () {
+    // A negyedik review-kör blokkolója. A `skipped` kimenet ebben a táblában
+    // NEM semleges: a saját ága parkolja a folyamatot a vevőn, e-mailt küld
+    // neki, és kibocsátja a `dunning.customer_action_required` KÉZBESÍTHETŐ
+    // `/v1` webhookot `failure_code: no_payment_method` értékkel.
+    //
+    // Egy helyesbítő-ütközésnél a vevő kártyája tökéletes. MI állítottunk ki
+    // helyesbítőt, miközben az ő fizetése úton volt — tehát neki nincs
+    // teendője, nekünk van. A `skipped` újrahasználata azt üzente volna, hogy
+    // javítsa meg azt, amivel semmi baj, és egy hamis hibakódot vitt volna át
+    // a bizalmi határon, ahol egy fogyasztó app képernyőt épít belőle.
+    fake_payments(function (): PaymentRef {
+        throw PaymentExceedsOutstanding::of('pay-1', test()->documentId, dunning_huf(12_700), dunning_huf(7_700));
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('outbox_events')->where('name', 'dunning.customer_action_required')->count())
+        ->toBe(0, 'A vevő értesítést kapott egy ütközésről, amiről nem ő tehet.');
+});
+
+it('a FEL NEM OLDOTT ütközés nem pörög örökre — saját okkal áll meg', function () {
+    // Az `active` maradás párja: korlát nélkül óránként új sort írna egy
+    // táblába, amiből semmi nem törli — pont az, amit a `deferred` ága a saját
+    // kommentjében kimond. A korlát ugyanaz, az OK viszont nem: nem
+    // `deferred_exhausted` („javítsd meg a deploymentet"), hanem
+    // `conflict_unresolved` („valaki oldja fel").
+    config()->set('ventpay.dunning.max_conflicts', 2);
+    config()->set('ventpay.dunning.conflict_retry_seconds', 1);
+
+    fake_payments(function (): PaymentRef {
+        throw PaymentExceedsOutstanding::of('pay-1', test()->documentId, dunning_huf(12_700), dunning_huf(7_700));
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+
+    foreach (range(0, 4) as $minute) {
+        Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00')->addMinutes($minute));
+        $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    }
+
+    $process = DB::table('dunning_processes')->where('billing_document_id', $this->documentId)->first();
+
+    expect($process->state)->toBe('stopped')
+        ->and($process->ended_reason)->toBe('conflict_unresolved');
+});
+
+it('a LEZÁRT folyamatokra a létra NEM dolgozik feleslegesen', function () {
+    // A létra a `stopped` és `exhausted` folyamatokat is végigjárja — ott a
+    // JOGOSULTSÁGI lépcsőnek dolga van, ami a chase vége után is fut. A
+    // lezárás meghívása viszont rájuk két üres lekérdezés passzonként: a
+    // repository az első sorában kilép, és a `whySettled()` közben elolvas egy
+    // bizonylatot egy argumentumhoz, amit senki nem használ.
+    //
+    // A reviewer mérte: öt lezárt folyamatnál 22 lekérdezés passzonként a 12
+    // helyett. Ötezer történelmi folyamatnál óránként tízezer felesleges
+    // lekérdezés — és a `laravel-module.md` erre ki van mondva: „N+1 tilos;
+    // ahol számít, query-count assert." Itt számít, és most a mérőszám is
+    // megvan hozzá.
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    dunning_start($this->documentId, $this->customerId);
+
+    // A folyamat lezárása a modul saját útján: a bizonylatot sztornózzuk.
+    app(BillingDocuments::class)->void($this->documentId, 'teszt');
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('dunning_processes')->value('state'))->toBe('stopped');
+
+    // A második passz már EGY lezárt folyamatot talál. Innen minden
+    // lekérdezés, ami a lezárásra megy, tiszta veszteség.
+    $queries = 0;
+    DB::listen(function () use (&$queries): void {
+        $queries++;
+    });
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T12:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    // A szám maga nem szent — a határ az, hogy egy LEZÁRT folyamat ne kerüljön
+    // semmibe. Az őr nélkül ez a passz kettővel többet futtat.
+    // NYOLC a mai szám, és TÍZ az őr nélkül: pontosan a két üres lekérdezés.
+    // A küszöb szorosan a mai érték fölött áll, mert egy laza küszöb pont azt
+    // engedné vissza, amit mérni akar — az első alakom 12-t mondott, és a
+    // mutáció zölden átsétált rajta.
+    //
+    // Ha egy jövőbeli változás jogosan visz többet, az ezt a sort is átírja,
+    // és akkor valaki elolvassa. Ez a szándék.
+    expect($queries)->toBeLessThanOrEqual(8, "Egy LEZÁRT folyamatot tartalmazó passz {$queries} lekérdezést futtatott.");
+});
+
+it('a VEVŐRE VÁRÓ folyamat is lezárul, ha a bizonylat már nem tartozik', function () {
+    // A harmadik kör S-h-ja. Az `attempt()` új kilépője csak AKTÍV és esedékes
+    // folyamatokat ér el; egy `authentication_required` hibával induló
+    // folyamat `awaiting_customer`-be kerül, `next_attempt_at` nélkül — azt a
+    // létra soha nem hívja meg. Teljes helyesbítő után a bizonylat rendben
+    // volt, az előfizetés élt, de a FOLYAMAT örökre nyitva maradt, és ott lett
+    // volna minden „nyitott behajtási folyamat" riportban.
+    fake_payments(fn (): PaymentRef => charged('failed'));
+
+    dunning_start($this->documentId, $this->customerId, 'authentication_required');
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('dunning_processes')->where('billing_document_id', $this->documentId)->value('state'))
+        ->toBe('awaiting_customer');
+
+    app(BillingDocuments::class)->credit(
+        $this->documentId,
+        Money::of(12_700, new Currency('HUF', 0)),
+        'Teljes helyesbítő',
+        'k-varakozo',
+    );
+
+    Carbon::setTestNow(Carbon::parse('2026-05-18T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    $process = DB::table('dunning_processes')->where('billing_document_id', $this->documentId)->first();
+
+    expect($process->state)->toBe('stopped')
+        ->and($process->ended_reason)->toBe('document_credited')
+        ->and($process->ended_at)->not->toBeNull();
+});
+
+it('a NULLA VÉGÖSSZEGŰ bizonylat lezárása nem nevezi helyesbítésnek', function () {
+    // A száz százalékos kupon. Semmivel nem tartozik — tehát a létra jogosan
+    // lép ki —, de az OK számít: a `document_credited` egy olyan bizonylat
+    // auditnyomába írná, hogy valaki helyesbítette, amit soha senki nem
+    // helyesbített. A harmadik reviewer mérte, hogy a megkülönböztetést semmi
+    // nem fogja.
+    // Saját bizonylat, nullákkal: a `beforeEach`-é már véglegesített, és a
+    // fagyasztó trigger — helyesen — nem engedi az összegeit elmozdítani.
+    $zeroDocument = $this->createBillingDocument($this->tenant->id, 'HUF');
+    DB::table('billing_documents')->where('id', $zeroDocument)->update([
+        'status' => 'open',
+        'finalized_at' => now(),
+    ]);
+    $zeroCustomer = (string) DB::table('billing_documents')->where('id', $zeroDocument)->value('customer_id');
+
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    dunning_start($zeroDocument, $zeroCustomer);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    $process = DB::table('dunning_processes')->where('billing_document_id', $zeroDocument)->first();
+
+    expect($process->ended_reason)->toBe('document_nothing_outstanding');
+});
+
 it('a leírás pontosan EGYSZER történik, hányszor is fut a passz', function () {
     fake_payments(fn (): PaymentRef => charged('failed'));
 
@@ -484,6 +794,11 @@ it('BÁRMI menjen félre egy folyamatnál, a többi akkor is lefut', function ()
     DB::table('billing_documents')->where('id', $secondDocument)->update([
         'status' => 'open',
         'finalized_at' => now(),
+        // Összegekkel, mint a `beforeEach` bizonylata: a létra azt kérdezi,
+        // tartozik-e még valamivel, és egy nulla végösszegű bizonylat nem.
+        'subtotal_minor' => 10_000,
+        'tax_minor' => 2_700,
+        'total_minor' => 12_700,
     ]);
     $secondCustomer = (string) DB::table('billing_documents')->where('id', $secondDocument)->value('customer_id');
     $secondSubscription = (string) DB::table('billing_documents')->where('id', $secondDocument)->value('subscription_id');

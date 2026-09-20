@@ -28,6 +28,7 @@ use App\Modules\Payments\Domain\Payment\ForbiddenPaymentTransition;
 use App\Modules\Payments\Domain\Payment\GatewayWouldNotCancel;
 use App\Modules\Payments\Domain\Payment\MandateRef;
 use App\Modules\Payments\Domain\Payment\NoMandate;
+use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Payments\Domain\Payment\PaymentMethodRef;
 use App\Modules\Payments\Domain\Payment\PaymentNotSettled;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
@@ -1605,6 +1606,47 @@ final class DatabasePayments implements Payments
                 // for ever, and every later call returns this same row without
                 // trying again.
                 $this->recordSettlement($payment);
+
+                return $payment;
+            }
+
+            if (! $payment->state->isSettled() && $payment->amount->isGreaterThan($document->outstanding())) {
+                // A CREDIT NOTE LANDED WHILE THIS PAYMENT WAS IN FLIGHT. The
+                // collection below already charges what is outstanding, but
+                // this branch returns earlier — so a payment still waiting on
+                // strong authentication would have been handed back at its
+                // original figure, the customer would have completed it, and
+                // they would have paid the full invoice while holding a credit
+                // note for part of it.
+                //
+                // Not silently reduced: the instruction is already at the
+                // provider, and an amount cannot be lowered from here. Not
+                // silently allowed either. Whoever issued the credit note has
+                // to cancel this payment first, and the alarm is how they find
+                // out — the same shape as every other "the two sides disagree
+                // and a person must look" event in this module.
+                // ONCE, keyed on the payment. The dunning ladder reaches this
+                // on every pass until somebody resolves it, and twelve
+                // identical rows on a list whose whole purpose is that a
+                // person reads it are not an alarm, they are noise.
+                $this->outbox->recordOnce(
+                    new OutboxEvent('payment.exceeds_outstanding', [
+                        'payment_id' => $payment->id,
+                        'billing_document_id' => $billingDocumentId,
+                        'customer_id' => $document->customerId,
+                        'amount_minor' => $payment->amount->amountMinor,
+                        'outstanding_minor' => $document->outstanding()->amountMinor,
+                        'currency' => $payment->amount->currency->code,
+                    ]),
+                    'payment.exceeds_outstanding:'.$payment->id,
+                );
+
+                throw PaymentExceedsOutstanding::of(
+                    $payment->id,
+                    $billingDocumentId,
+                    $payment->amount,
+                    $document->outstanding(),
+                );
             }
 
             return $payment;
@@ -1621,9 +1663,27 @@ final class DatabasePayments implements Payments
             );
         }
 
-        // The document's own frozen total, not a figure recomputed here: the
-        // freeze exists so that what is collected is what was issued.
-        $amount = $document->total;
+        // WHAT IS STILL OWED, not the frozen total. The freeze exists so that
+        // what is collected is what was issued — but a credit note issued
+        // since is also something that was issued, and it says part of that
+        // claim is gone. Charging the original figure takes money from a
+        // customer holding a credit note for it.
+        //
+        // Still not recomputed here: `outstanding()` is the document's own
+        // arithmetic on its own frozen columns, and Billing owns both.
+        $amount = $document->outstanding();
+
+        if (! $amount->isPositive()) {
+            // Credited in full. Nothing is owed, and a zero or negative
+            // collection would reach the gateway as a charge for nothing.
+            // "Nothing outstanding", not "credited in full". Both a fully
+            // credited document and one whose total is zero — a hundred per
+            // cent coupon — arrive here, and telling the second one it was
+            // corrected is a message about something that never happened.
+            throw new InvalidArgumentException(
+                "Nothing is outstanding on billing document {$billingDocumentId}; there is nothing to collect."
+            );
+        }
 
         $paymentId = (string) Str::uuid();
         $now = Date::now();
@@ -1935,7 +1995,64 @@ final class DatabasePayments implements Payments
      */
     private function recordSettlement(PaymentRef $payment): void
     {
+        // MONEY HAS ACTUALLY LANDED, which is the half of this that matters.
+        // The refusal in `collect()` guards the branch where nothing happens —
+        // an in-flight payment being handed back — and the second reviewer's
+        // point is that the settlement path had no check at all: a customer
+        // completing strong authentication pays the pre-credit figure, this
+        // runs, and the ledger books the whole of it against a receivable a
+        // credit note has already partly released. The claim goes negative and
+        // nothing owes the customer the difference back.
+        //
+        // We cannot decide what to do about it: refund, or credit the next
+        // invoice, is a conversation with a customer. What we can do is refuse
+        // to let it pass unseen — the same answer this module already gives to
+        // money arriving after a payment is closed.
         $this->database->connection()->transaction(function () use ($payment): void {
+            // Read INSIDE the transaction, and only where the settlement
+            // actually moves the document. Both halves were wrong at first:
+            //
+            // Outside, a credit note committing between the read and the write
+            // left the overshoot unseen — narrow, but silent.
+            //
+            // And on every entry, the alarm fired on the ORDINARY case this
+            // method exists to tolerate: a settled payment reaching here twice
+            // — once from the call that made it, once from a replayed provider
+            // notification — after a perfectly normal partial refund. Nothing
+            // has arrived, the refund liability is already booked correctly,
+            // and a list whose whole value is that a person reads it gets a
+            // row for every customer who was ever part refunded. The second
+            // reviewer reproduced that.
+            //
+            // A document already `paid` is that replay. The overshoot can only
+            // happen where money is landing for the first time.
+            $document = $this->documents->find($payment->billingDocumentId);
+            $arriving = $document->status !== DocumentStatus::Paid;
+
+            if ($arriving && $payment->amount->isGreaterThan($document->outstanding())) {
+                $this->outbox->recordOnce(
+                    new OutboxEvent('payment.money_exceeds_outstanding', [
+                        'payment_id' => $payment->id,
+                        'billing_document_id' => $payment->billingDocumentId,
+                        'customer_id' => $payment->customerId,
+                        'amount_minor' => $payment->amount->amountMinor,
+                        'outstanding_minor' => $document->outstanding()->amountMinor,
+                        'currency' => $payment->amount->currency->code,
+                    ]),
+                    // `recordOnce` although the guard above already makes
+                    // this once-only: a replay finds the document `paid`, so
+                    // `$arriving` is false and this branch does not run at
+                    // all. Measured — breaking the key alone changes nothing,
+                    // and the comment says so rather than letting a reader
+                    // believe a test stands behind it. Kept because the
+                    // once-only property should not depend on one condition
+                    // two lines up staying true, and because its twin on the
+                    // collection side is load-bearing: that one IS reached
+                    // every pass of the dunning ladder.
+                    'payment.money_exceeds_outstanding:'.$payment->id,
+                );
+            }
+
             // Through the contract, not into Billing's table: the document is
             // Billing's row, and reaching into it from here is a boundary
             // crossing no import check would notice.

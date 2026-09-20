@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M6.2 — v2 séma-csontváz (`feat/m6-v2-stubs`)
+**Aktuális packet:** M6.3 — a helyesbítő ága (`feat/m6-credit-note-ledger`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -16,7 +16,7 @@
 | M3 — Adó + FX + Számlázz.hu (Track C) | ✅ kész | `m3` |
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | 🟡 részben kész (M5.1 és az SDK blokkolva, #56) | — |
-| M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0, M6.1 kész) | — |
+| M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3 kész) | — |
 
 ## M5.3 packet állapota — Kimenő webhook-kézbesítés (2026-09-17)
 
@@ -3679,6 +3679,375 @@ belsejéből olvasható ki, nem megállapodás.*
 
 | Packet | Mi |
 |---|---|
-| **M6.3** | #20 rövidített ablak arányosítása · #1/b ÁFA-visszafordítás külön eseményként · #55 helyesbítő kibocsátó · #52 token-ÁFA · #33 `ventpay:reopen-period` |
-| **M6.4** | Törlési út: anonimizálás + token-tömörítés (#10, #12, #14, #15, #47, #48, #50, #53, #54) |
+| **M6.3** ✅ | #1/b ÁFA-visszafordítás külön eseményként · #55 helyesbítő kibocsátó |
+| **M6.4** | #33 `ventpay:reopen-period` · #52 token-ÁFA (a Tax modul bontásával) |
+| **M6.5** | #20 rövidített ablak arányosítása |
+| **M6.6** | Törlési út: anonimizálás + token-tömörítés (#10, #12, #14, #15, #47, #48, #50, #53, #54) |
 | **Tulajdonosi** | #56 privát registry — ezzel az M5.1 és az SDK azonnal indulhat |
+
+A felosztás 2026-09-20-án lett négy packet: az eredeti öt tétel egy PR-ban
+nagyobb lett volna, mint amit egy második reviewer végig tud olvasni.
+
+---
+
+### BACKLOG az M6.3-ból — a készlet SORRENDFÜGGŐ
+
+A harmadik review-kör mellékes megfigyelése, és nem ehhez a packethez köthető:
+`pest tests/Feature/Dunning tests/Feature/Billing` sorrendben **209 teszt bukik**
+(`tenants_slug_unique`, „alpha already exists”), a bukások közvetlenül a
+`BillingRunPerformanceTest` (tízezer előfizetés, ~104 s) után indulnak.
+Önmagában mindkét könyvtár zöld, és a CI mai sorrendjében is zöld.
+
+Nincs megvizsgálva. Ha a CI valaha átrendezi a futást, ez egy napot el fog
+vinni — és a hibakép („egy másik teszt bérlője már létezik”) nem fogja
+megmondani, hogy a tranzakció-kezelés hol szakadt el.
+
+## M6.3 packet — A helyesbítő ága, és ami nem fordul vissza magától (2026-09-20)
+
+Ág: `feat/m6-credit-note-ledger`. HUMAN-QUEUE #55 és #1/b, tulajdonosi
+döntések 2026-09-19.
+
+**Két tétel, egy ok.** Mindkettő ugyanarról szól: az ÁFA és a bevétel útja
+visszafelé. Egy helyesbítőnél az adóalap is visszamegy; egy behajthatatlan
+követelésnél NEM megy vissza magától. A két esetet eddig ugyanaz a
+gondolkodásmód kezelte, és az egyik rossz volt.
+
+### #55 — a kibocsátó, aminek a hiánya NULLA volt
+
+A `billing_document.credited` leképzése az M4.1 óta a konfigurációban állt, és
+soha nem sült el. A `finalized`, a `paid`, a `voided` és az `uncollectible`
+mind ki van bocsátva — a `credited` az egyetlen, ami nem volt. **A bevétel
+tehát bement és nem jött ki:** a 4100 és a 2100 minden valaha kiállított
+helyesbítő összegével túl lett volna, és a `payment.refunded` leképzése egy
+olyan 2400-as kötelezettséget terhelt volna, amit semmi nem hozott létre.
+
+A `LedgerMappingsHaveProducersTest` mondta ki elsőként, és ez a packet az, ami
+leveszi a halasztási listáról.
+
+**Amit a gyártónak el kellett találnia:**
+
+- **az ADÓ ARÁNYOSÍTÁSA a MARADÉKBÓL.** Egy részleges helyesbítő adótartalmát
+  nem szabad adókulcsból újraszámolni: az a tizenegyedik tiltás felé vezet, és
+  rossz is, mert a bizonylat adója a véglegesítéskor FAGYOTT. Az arányosítás a
+  bizonylat saját befagyott számaiból megy, a platform largest-remainder
+  allokátorával — és nem az eredetiből, hanem abból, ami MÉG nincs
+  helyesbítve. Így a részek bitre kiadják az egészet, bárhogy vágják fel a
+  bizonylatot; két független kerekítés az eredetihez képest eltévedne
+- **a KÉT ELLENSZÁMLA.** Ami ki van fizetve, azt vissza kell adni (2400); ami
+  nincs, az egyszerűen megszűnik követelésnek lenni (1200). A kettő összege a
+  helyesbítő összege — és a mapper mérlegellenőrzése ezt ingyen megméri
+- **az ÖSSZEG-HATÁR**, több lépésen át is: többet helyesbíteni, mint amennyi a
+  bizonylaton áll, negatív követelést csinálna
+
+### #1/b — a leírás a BRUTTÓT viszi, és az ÁFA külön eseményben fordul vissza
+
+A `uncollectible` leképzéséből kikerült a `2100 tartozik` sor. Az Áfa tv.
+77. § (7) szerint a fizetendő adó csökkentése feltételekhez kötött, és azokat
+nem egy dunning-futás állapítja meg.
+
+**Amit a döntés mondata nem mond ki, és a kiegyenlítettség eldönt:** ha a
+`2100 tartozik` sor kimarad és a követelés egészében megszűnik, akkor a
+veszteség a BRUTTÓ. A vevő az adót sem fogja megfizetni, nekünk viszont be kell
+fizetnünk. Ez az egyetlen kiegyenlített olvasata a döntésnek, és számvitelileg
+is ez a helyes — a behajthatatlan követelés leírása a bruttó összegen történik.
+**Ha a tulajdonos vagy a könyvelő mást gondolt, ez az a sor, amit vissza kell
+írni.**
+
+A visszafordítás új esemény (`billing_document.vat_reversed`,
+`2100 tartozik / 5300 követel`), kibocsátója a `ventpay:reverse-vat` parancs:
+kötelező indokkal, auditba írva, bizonylatonként egyszer. Ugyanaz az érv, mint
+a #33 zárás-visszanyitásánál — *egy adójogi lépés, amiről csak egy `psql`
+history tud, ugyanaz a hiba, mint egy automatikus lépés, amiről senki nem
+döntött: a nyom hiánya.*
+
+**A 10-es aranyminta változott**, és ez a tizennegyedik tiltás esete: külön
+commit, kimondott indoklás a fixture `source` mezőjében és a fixture-README-ben,
+és a változás oka egy megváltozott ÜZLETI SZABÁLY, nem a kód. Új forgatókönyv:
+`14-vat-reversed.json`.
+
+### Amit a packet MELLÉKESEN talált — a fagyasztó trigger tiltólista volt
+
+A `billing_documents` fagyasztó triggere a FAGYOTT oszlopokat sorolta fel.
+Tehát **minden azóta hozzáadott oszlop némán mozgathatóvá vált** egy kiállított
+bizonylaton — és a következő migráció oszlopa is az lett volna.
+
+Ugyanaz a hibaosztály, amit az M6.2 review-ja talált egy adatvédelmi őrben:
+ott egy ÁTNEVEZÉS sétált el a tiltólista mellett, itt egy HOZZÁADÁS. A trigger
+mostantól ENGEDÉLYEZŐ lista (`to_jsonb(new) - movable`), és egy szerződéses
+teszt a SÉMÁBÓL olvassa ki, mely oszlopokra kell a triggernek megszólalnia —
+nem egy listát ismétel meg, tehát egy jövőbeli oszlop automatikusan mérve van.
+
+*A tiltólista kétszer volt rossz válasz két hét alatt, két egymástól független
+helyen. Ez már nem véletlen: alapértelmezésben engedélyező listát írunk.*
+
+### Az M6.3 mérése
+
+A mutációs futás nyolc defektet ültetett; hét azonnal elbukott, egy TÚLÉLT:
+az ÁFA-visszafordítás alkalmazásszintű „már megtörtént" ellenőrzését egyedül
+kivéve minden zöld maradt, mert a feltételes `UPDATE` és mögötte a trigger
+ugyanazt fogja meg. Nem kártékony — rétegzett védelem —, de kimondva: az a sor
+az OLVASHATÓ ELUTASÍTÁS, nem az őr. A komment ezt most megmondja.
+
+### Az M6.3 review-ja — három blokkoló, és MIND a `credit()`-en KÍVÜL
+
+A második reviewer verdiktje: *„a hiba nem a `credit()`-en BELÜL van, hanem a
+`credit()` KÖRÜL."* És igaza lett. Az arányosítás, a felosztás, a határ, a
+konkurencia, a trigger — mind kiállta a mérést. Amit egyikünk sem nézett meg:
+hogy a bizonylaton MEGJELENT egy új futó összeg, amiről **rajta kívül senki nem
+tudott**.
+
+- **B1 — leírt bizonylat helyesbíthető volt.** A `credit()` a `draft`-ot és a
+  `void`-ot utasította el, az `uncollectible`-t nem. Egy leírt bizonylat teljes
+  bruttója már kikerült a követelésből; a helyesbítő másodszor vezette volna ki,
+  az ÁFA-visszafordítással együtt pedig **másodszor csökkentette volna a
+  fizetendő adót.** Megint tiltólista, ahol engedélyező kellett — ugyanabban a
+  packetben, amelyik a triggert épp tiltólistáról engedélyezőre írta át
+- **B2 — a leírás és a visszafordítás nem tudott a helyesbítésről.** Részlegesen
+  helyesbített bizonylatot leírva a TELJES eredeti bruttó ment ráfordításba, a
+  visszafordítás pedig a TELJES adót vitte. „Vevő reklamál, kap egy részleges
+  helyesbítőt, a maradékot sosem fizeti ki, a dunning leírja" — a helyesbítő
+  legtipikusabb élete
+- **B3 — és a behajtás sem.** A `DocumentRef` nem hordozta a helyesbített
+  összeget, tehát a `Payments` nem is tudhatta: egy 5000-es helyesbítő után a
+  következő terhelés a teljes eredeti összeget vette volna le. Nem könyvelési
+  kérdés — **vevőpénz**
+
+**A közös gyökér egy mondatban:** bevezettem egy futó összeget, és nem néztem
+végig, ki olvassa a mellette lévő oszlopot. A javítás ezért nem három folt: a
+`DocumentRef` most maga mondja meg, mi a KINTLÉVŐSÉG, és mindhárom hívó azt
+kérdezi. *Egy új oszlop nem az oszlop helyén van kész, hanem ott, ahol a régit
+olvassák.*
+
+Amit a reviewer ezen felül talált, és ami szintén javult:
+
+- **a `credit()`-nek nem volt PRODUKCIÓS HÍVÓJA** — csak a saját tesztje. A
+  leképzés levétele a halasztási listáról így ugyanaz a hibaosztály lett volna,
+  amiért a lista létezik, egy réteggel feljebb: *a teszt abbahagyja a szólást, a
+  bevétel meg ugyanúgy bemegy és nem jön ki.* Lett parancs
+  (`ventpay:credit-document`)
+- **a harmadik tiltás** — a `credit()` idempotencia-kulcs nélkül írt állapotot.
+  Ebből lett a `billing_document_credits` tábla: a helyesbítő mostantól SOR, nem
+  növekmény, és a kulcs egyedi indexe a tábla dolga
+- **hiányzott az az aranyminta**, ami a helyesbítőt és a leírást EGY bizonylaton
+  vezeti végig — pontosan ott, ahol a két blokkoló lakott.
+  `15-credit-then-write-off.json`
+- **a #1/b nem lett volna szabad, hogy lezártnak látsszon.** A tulajdonos
+  mondatának van másik kiegyenlített olvasata is, csak más a KÖZTES állapota. A
+  kapu sora most kimondja mindkettőt és a kérdést is
+- két új kapu a reviewer nyomán: **#62** (a `credit()` ÁFÁ-t csökkent fiskális
+  bizonylat nélkül, amíg a #51 nyitva) és **#63** (a részfizetés felosztása ma
+  egy logikai értékből származik)
+- a `ventpay:reverse-vat` mostantól `--operator`-t kér: a konzolon az audit
+  aktora a rendszer, tehát kimondott név nélkül a nyom azt mondja meg, MIÉRT
+  csökkent a fizetendő adó, azt nem, hogy KI döntött így. A mező neve
+  `stated_operator`, mert állított és nem hitelesített
+
+A javítás után hat új mutáció, mind piros. `make check`: 2619 passed,
+55 494 assertions.
+
+### A MÁSODIK review-kör — és a javítás két ÚJ hibát csinált
+
+A reviewer megerősítette, hogy B1–B3 a főkönyv szintjén zárva van (a hat
+mutációmat függetlenül megismételte, plusz kettőt talált, mind piros). **De a
+javítás maga is termelt kettőt**, és mindkettő ugyanabból a gyökérből, amiről
+egy bekezdéssel feljebb azt írtam, hogy megértettem:
+
+- **B4 — a teljesen helyesbített bizonylatnak nincs végállapota.** A `writeOff()`
+  mostantól elutasítja (helyesen: nincs mit ráfordításba vinni), csak épp SEMMI
+  MÁS nem zárja le. A helyesbítő szándékosan nem mozdítja a státuszt, tehát
+  `open` marad, és a `RunDunning::isSettled()` csak a `paid`/`void`/`uncollectible`
+  hármat ismerte. A létra emiatt végigsétált a fokozatokon és **lemondta a vevő
+  előfizetését egy olyan számla miatt, amiből nem tartozott semmivel** — miközben
+  a leírás óránként elhasalt egy `Log::error`-ral egy bizonylatról, amivel nincs
+  baj. A létra mostantól azt kérdezi, amit tényleg ért alatta: *tartozik-e még
+  valamivel*
+- **B5 — ugyanaz a kulcs más összeggel csendes siker volt.** Az operátor
+  elgépeli az összeget, észreveszi, javítja, újraküldi ugyanazt az űrlapot —
+  sikert lát, és az ELSŐ, rossz összeg áll. A ház saját szabványa ennek az
+  ellenkezője: a `RequireIdempotencyKey` ujjlenyomatot tárol, és ugyanaz a kulcs
+  más kéréssel 422. Most a `billing_document_credits` sor összege az ujjlenyomat
+
+**A tanulság, másodszor ugyanabban a packetben:** egy új fogalom nem ott van
+kész, ahol bevezettem. A *kintlévőség* bevezetése a `writeOff()`-ban új
+ÁLLAPOTOT hozott létre — „kiállított, de nem tartozik semmivel" —, és a
+`DocumentStatus` gráfja azt az állapotot nem ismeri. Ez most a **#65**-ös kapu.
+
+Amit a második kör még hozott:
+
+- **S-a**: a `collect()` az élő fizetést a kintlévőség kiszámítása ELŐTT adta
+  vissza, tehát egy erős hitelesítésre váró fizetés a helyesbítés utáni napon is
+  az eredeti összegen jött volna vissza. Nem csökkentjük némán (az utasítás már
+  a szolgáltatónál van) és nem is engedjük át: `payment.exceeds_outstanding`
+  riadó és elutasítás
+- **S-b**: a `PublishedPayload` tiltólista, és ez most került valamibe — a
+  helyesbítő két ellenszámla-összege kiment a fogyasztónak, mert senki nem
+  nevezte meg őket. A mellette álló szerződéses teszt sem fogta: **az csak azt
+  mérte, hogy minden kimenő eseményhez VAN-E mezőlista, azt soha, hogy a lista
+  egy valódi payloaddal egyezik.** A két mező most nevesítve van, a valódi úton
+  keletkezett payload mérve — az engedélyező listára átállás viszont `/v1`
+  döntés, nem refaktor (#64)
+- **S-c**: semmi nem mondta ki, hogy a denormalizált futó összegnek egyeznie kell
+  a sorok összegével. *A reviewer szerint ez volt az egyetlen osztály, amit
+  egyik mutáció sem fogott.* Most fogja
+- a dunning-tesztek fixtúrái **nulla végösszegű bizonylatokon álltak** — egy
+  behajtási teszthez amúgy is fikció. Most összegekkel
+
+Hat új mutáció, mind piros. `make check`: 2625 passed, 55 509 assertions.
+
+### A HARMADIK review-kör — a minta harmadszor is tartotta magát
+
+A B4 és a B5 zárva; a reviewer mind a hat mutációmat megismételte. **És a
+harmadik javítókör csinálta a harmadik hibát**, megint pont ott, ahol az
+előzőt zártam:
+
+- **B6 — a `collect()` új kivétele a behajtási létrában „elromlottunk"-ká vált.**
+  RÉSZLEGES helyesbítőnél a kintlévőség pozitív marad, tehát a B4 új kilépője
+  nem fog: a folyamat elmegy a terhelésig, ott az úton lévő fizetés miatt
+  elutasítás jön, és a `catch (Throwable)` ezt halasztásnak könyveli. Tizenkét
+  halasztás, tizenkét azonos riadósor, `deferred_exhausted`, és egy `Log::error`
+  arról, hogy javítsuk meg a deploymentet — **szó szerint az a hamis riasztás,
+  aminek a megszüntetése a B4 fele volt, egy másik ajtón visszajőve.** A kivétel
+  most saját típus (`PaymentExceedsOutstanding`), a létra megkülönbözteti, a
+  kísérlet KIHAGYOTT (nem ég el fok, a maradék behajtható marad), és a riadó
+  `recordOnce`
+
+És a legfontosabb, amit a reviewer önállóan talált:
+
+- **S-g — az őr a rossz oldalon állt.** Az `exceeds_outstanding` azt az ágat
+  őrizte, ahol NEM TÖRTÉNIK SEMMI (egy úton lévő fizetést visszaadunk). A
+  `recordSettlement()`-nek három hívója van, és egyik sem nézte a
+  kintlévőséget — **ahol a pénz TÉNYLEG leszáll, ott nem volt ellenőrzés.**
+  A 3DS-t befejező vevő kifizeti a teljes számlát egy részleges helyesbítő
+  után, a követelés negatívba fordul, és nincs visszajáró arra, ami jár neki.
+  Most `payment.money_exceeds_outstanding` riadó szól — dönteni nem tudunk
+  helyette, észrevenni igen
+- **S-h — a B4 javítása feltételes volt.** Az `attempt()` új kilépője csak
+  AKTÍV és esedékes folyamatot ér el; egy `awaiting_customer` sor — amibe egy
+  `authentication_required` hiba teszi — soha nem záródott le. A létra most
+  zárja
+- **S-i — a fixtúra-átírásom megfelezte egy őr mérését**, és egy viselkedést
+  csendben megváltoztatott: a nulla végösszegű bizonylat (a száz százalékos
+  kupon) három helyen „teljesen helyesbítettként" jelent meg, holott soha senki
+  nem helyesbítette. Külön ok (`nothing_outstanding`), külön teszt, és egy
+  fixtúráktól független teszt a nullás leírásra
+- **S-j — az idempotencia-ujjlenyomat deviza-fele mérés nélkül állt**: a
+  reviewer kivette, és a teljes `Feature/Billing` zöld maradt
+- **S-k — a `PUBLISHED_FIELDS` továbbra sem egyezett a valódi payloaddal.** A
+  mezőlisták most a konfigurációban élnek, és a teszt a KULCSHALMAZ egyezését
+  méri, nem néhány mező meglétét
+
+**A három kör egy mondatban:** minden javítás új állapotot hozott létre, és
+minden alkalommal egy réteggel odébb nem volt senki, aki tudott volna róla.
+Harmadszorra a reviewer előre megmondta, hogy keresni fogja — és megtalálta.
+
+Hét új mutáció, **kettő túlélte** és lett belőlük teszt (az S-g rendezési ága
+és az S-i megkülönböztetése), majd mind piros. `make check`: 2632 passed,
+55 544 assertions. Két új kapu: **#66** (a `paid` webhook végösszege eltérhet a
+befolyt pénztől) és a BACKLOG sorrendfüggőség-sora.
+
+### A NEGYEDIK kör — a negyedik hiba a VEVŐN csattant volna
+
+A reviewer előre megmondta, hogy a B6 javításának a szélén fogja keresni, és
+ott volt:
+
+- **B7 — a `skipped` kimenet ebben a táblában NEM semleges.** A saját ága
+  parkolja a folyamatot a vevőn, **e-mailt küld neki**, és kibocsátja a
+  `dunning.customer_action_required` kézbesíthető `/v1` webhookot
+  `failure_code: no_payment_method` értékkel. Egy helyesbítő-ütközésnél a vevő
+  kártyája tökéletes: **azt üzentük volna neki, hogy javítsa meg azt, amivel
+  semmi baj**, és egy hamis hibakódot vittünk volna át a bizalmi határon, ahol
+  egy fogyasztó app képernyőt épít belőle. Lett saját kimenet: `conflicted`
+
+**És amit a `conflicted` ezen felül megjavít (S-m):** a `skipped` parkolása
+után **semmi nem élesztette volna újra** a folyamatot — az `awaiting_customer`
+→ `active` átmenetet kizárólag egy új `payment.failed` váltja ki, egy fizetés
+lemondása pedig nem ad ilyet. A még fennálló VALÓDI tartozást tehát soha többé
+nem kértük volna. A `conflicted` aktívan hagyja, ütemezett újrapróbálással és
+korláttal — saját okkal (`conflict_unresolved`, nem `deferred_exhausted`).
+
+A többi ebből a körből:
+
+- **S-l — a riadó a SZABÁLYOS eseten is elsült volna.** A `recordSettlement()`
+  saját doc-blockja mondja ki, hogy a kétszeri belépés a normális eset; egy
+  utólagos, teljesen rendes részleges visszatérítés után a visszajátszott
+  szolgáltatói értesítés riadót adott volna. *Egy `alarms` sor, ami minden
+  részlegesen visszatérített vevőnél elsül, három hónap alatt megtanítja az
+  üzemeltetést, hogy ne nézze meg.* Az ellenőrzés most a tranzakción BELÜL van
+  (S-p), és csak ott, ahol a pénz TÉNYLEG leszáll
+- **S-n — mérhető lekérdezés-regresszió**: a létra minden passzban minden
+  LEZÁRT folyamatra is meghívta a lezárást, két üres lekérdezéssel. Ötezer
+  történelmi folyamatnál tízezer felesleges lekérdezés óránként
+- **N-i — a tipizált kivétel HTTP-n 500 lett volna.** Ironikusan ugyanaz a
+  hibaosztály, egy réteggel feljebb: „ember kell ide" → „elromlottunk". Most 409
+
+**És egy tanulság a tesztjeimről.** Két mutáció túlélt, mert *a mért kódsor le
+sem futott*: a riadó egyszeri voltát és a szabályos visszatérítés csendjét a
+`payDocument()`-tel mértem, miközben a `recordSettlement()` ismételt belépése
+csak a `syncFromProvider()`-en át jön. **Egy őr, ami nem éri el, amit őriz.**
+Átírva a valódi útra — és útközben megint elbuktam azon, hogy egy második
+`Http::fake()` nem cseréli le az elsőt ugyanarra az URL-mintára.
+
+Egy mutáció SZÁNDÉKOSAN túlél: a `money_exceeds_outstanding` `recordOnce`
+kulcsa. A fölötte lévő feltétel már egyszeri-vé teszi az ágat, tehát a kulcs
+rétegzett védelem — a komment ezt kimondja, teszt nem áll mögötte, és nem is
+állítom, hogy áll.
+
+`make check`: 2636 passed, 55 567 assertions.
+
+### Az ÖTÖDIK kör — nincs blokkoló, és négy SHOULD
+
+A reviewer kimondta: *„a B7 zárva van, és nem találtam olyat, ami a merge-öt
+megállítaná."* Négy SHOULD maradt, és mind a négy megérte:
+
+- **S-q — az ötödik hiba, és üzemeltetési.** A migráció `down()`-ja törölt egy
+  **append-only** táblából (a `dunning_attempts` `select`+`insert`, és a
+  létrehozó migráció kommentje kimondja: *egy megtörtént kísérlet nem lehet
+  meg nem történt*), és **csak azért működött, mert a migrációs szerepünk
+  superuser.** A tábla FORCE RLS alatt áll, egy migráció nem köt bérlőt, tehát
+  egy közönséges tulajdonosi szerepen a `DELETE` **némán nulla sort töröl**,
+  aztán a szűkebb CHECK **hangosan elbukik** pont azokon a sorokon, amikért a
+  törlés íródott. A CI ezt soha nem foghatná meg: nálunk superuser fut, és a
+  `migrate:refresh` üres táblán. Most nem töröl semmit, a szűkebb kényszer
+  `NOT VALID`-ként jön vissza
+- **S-r — a türelem megosztása rossz időskála volt.** A halasztás
+  infrastruktúra-hiba: magától elmúlik, fél nap bőven elég. Az ütközést egy
+  EMBERNEK kell feloldania. *Péntek 18:00-kor kiállított helyesbítő mellé
+  szombat 06:00-ra `stopped` a folyamat, egy `stopped` folyamatot pedig semmi
+  nem éleszt újra — hétfőn az operátor feloldja az ütközést, és nem történik
+  semmi.* Saját kulcsok: hat óra, húszszor — öt nap, ami egy hosszú hétvégét
+  is átvisz
+- **S-s** — a lekérdezés-regresszió javítását semmi nem mérte. Most
+  query-count assert áll mögötte, **szorosan** a mai szám fölött: az első
+  küszöböm laza volt, és a mutáció zölden átsétált rajta
+- **S-t** — a 409-es ágat sem mérte semmi, **és a megoldás egy fájllal odébb
+  volt**: a `ProblemRenderer` az én javításom után importálta a `Payments`
+  modult, holott a `Conflict` jelölő doc-blockja szó szerint azért létezik,
+  hogy *a modulok ismerik a kernelt, a kernel nem ismeri a modulokat*. A
+  kivétel most `implements Conflict`, az import eltűnt, és egy teszt méri
+
+Nyolc mutáció, mind piros. `make check`: 2638 passed, 55 590 assertions.
+Egy új kapu: **#67** (egy fel nem oldott ütközés a vevő hozzáférésébe kerülhet).
+
+**Öt review-kör, négy blokkoló a javításokból, és egyetlen minta.** Minden kör
+új állapotot vagy új fogalmat vezetett be — kintlévőség, `conflicted` kimenet,
+tipizált kivétel —, és minden alkalommal volt egy réteg, ahol azt még senki nem
+ismerte: a leírás, a behajtás, a vevőnek küldött üzenet, a HTTP-él. *Egy új
+fogalom nem ott van kész, ahol bevezetik, hanem ott, ahol a régit olvassák.*
+
+### A SZABÁLY, ami ebből a packetből marad
+
+A négy blokkoló közül három **nem a kód meg nem értéséből** jött, hanem abból,
+hogy egy javítás az érintett fogalmat az egyik helyen megváltoztatta, a
+szomszédjában viszont nem. A `credit()` bevezette a „kintlévőség" fogalmát, de
+a leírás és a behajtás nem tudott róla. A `skipped` nem volt semleges szó abban
+a táblában — e-mailt küldött.
+
+Egyetlen kérdés fogta volna meg mind a hármat, és mostantól minden mezőt vagy
+állapotnevet bevezető packet ezzel kezd:
+
+> **Ki más olvassa ezt a mezőt vagy ezt a szót, és ugyanazt érti-e alatta?**
+
+Ennél a packetnél ezt ötször kellett feltenni, mindig utólag. A következőnél
+egyszer kell, az elején.
+
+

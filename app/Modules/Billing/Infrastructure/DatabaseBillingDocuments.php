@@ -17,6 +17,7 @@ use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 /**
@@ -318,6 +319,35 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 );
             }
 
+            // WHAT IS LEFT, not what the document said. A partly credited
+            // document has already given some of its claim back through a
+            // credit note's own entry; writing off the original gross would
+            // book a loss for money that was formally handed back, and take
+            // the same receivable out twice. The second reviewer reproduced
+            // that: 12 700 written off after a 5 000 credit note, leaving the
+            // receivable at −5 000.
+            // The document's own arithmetic, from the document's own object.
+            // Repeating the subtraction here was two copies of one rule, and
+            // the day one of them changes the other silently does not.
+            $ref = $this->toRef($row);
+            $outstanding = $ref->outstanding()->amountMinor;
+            $outstandingTax = $ref->outstandingTax()->amountMinor;
+
+            if ($outstanding === 0 && (int) $row->credited_total_minor > 0) {
+                // Credited in full. There is nothing left to give up on.
+                //
+                // Guarded on the CREDITED figure and not on the outstanding
+                // one alone: a document whose total is zero — a hundred per
+                // cent coupon — has always been written off silently, its
+                // event dropped by the mapper as entirely zero. Refusing that
+                // too would have failed the dunning pass on a document it had
+                // every right to close, which is what the first version of
+                // this check did.
+                throw new InvalidArgumentException(
+                    "Billing document {$documentId} has been credited in full, so there is nothing to write off."
+                );
+            }
+
             $now = Date::now();
 
             $moved = $this->documents()
@@ -353,9 +383,336 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 'reason' => $reason,
                 // The split the ledger mapping needs; without it the entry
                 // cannot be built and the relay retries for ever.
-                'total_minor' => (int) $row->total_minor,
-                'tax_minor' => (int) $row->tax_minor,
+                'total_minor' => $outstanding,
+                'tax_minor' => $outstandingTax,
                 'currency' => (string) $row->currency,
+                // What the document originally said, so a reader can see why
+                // the loss is smaller than the invoice. Not used by the
+                // mapping: the entry is about what was lost.
+                'document_total_minor' => (int) $row->total_minor,
+                'credited_total_minor' => (int) $row->credited_total_minor,
+                'occurred_at' => $now->toIso8601String(),
+            ]));
+        });
+
+        return $this->find($documentId);
+    }
+
+    public function credit(string $documentId, Money $amount, string $reason, string $idempotencyKey): DocumentRef
+    {
+        if (trim($reason) === '') {
+            throw new InvalidArgumentException('Issuing a credit note needs a reason.');
+        }
+
+        if (trim($idempotencyKey) === '') {
+            // The third prohibition. A credit note is exactly what a
+            // double-submitted form issues twice, and without a key the only
+            // thing between a mistake and a second one is the remainder.
+            throw new InvalidArgumentException('Issuing a credit note needs an idempotency key.');
+        }
+
+        if (! $amount->isPositive()) {
+            // A zero credit note claims a correction happened and corrects
+            // nothing; a negative one is an invoice wearing the wrong name.
+            throw new InvalidArgumentException('A credit note has to be for a positive amount.');
+        }
+
+        $this->database->connection()->transaction(function () use ($documentId, $amount, $reason, $idempotencyKey): void {
+            $row = $this->documents()->where('id', $documentId)->lockForUpdate()->first();
+
+            if ($row === null) {
+                throw new InvalidArgumentException("No billing document {$documentId} in this tenant.");
+            }
+
+            // Under the lock, so a concurrent retry with the same key waits
+            // here rather than racing to the unique index. Read before the
+            // status checks: a retry of a credit that succeeded must return
+            // the same answer it did then, even if the document has moved on
+            // since — that is what makes it a retry and not a new decision.
+            $existing = $this->credits()
+                ->where('billing_document_id', $documentId)
+                ->where('idempotency_key', $idempotencyKey)
+                ->first();
+
+            if ($existing !== null) {
+                // THE SAME KEY HAS TO MEAN THE SAME OPERATION. Returning
+                // quietly whatever the caller asked for the second time is a
+                // false success: an operator who mistypes 9 999, notices, and
+                // resubmits the corrected form — same form, same key — is told
+                // it worked while the first, wrong figure stands.
+                //
+                // This is the house rule, not a new one. `RequireIdempotencyKey`
+                // fingerprints the request and answers 422 when the same key
+                // arrives with a different one; the only reason the kernel does
+                // not cover this path is that it guards HTTP and a credit note
+                // can be issued from a command. The second reviewer reproduced
+                // the swallow.
+                //
+                // The AMOUNT and its currency are the fingerprint. The reason
+                // is prose about the same operation, and refusing a retry
+                // because somebody tidied the wording would make the key
+                // useless for the thing it is for.
+                if ((int) $existing->amount_minor !== $amount->amountMinor
+                    || (string) $existing->currency !== $amount->currency->code) {
+                    throw new InvalidArgumentException(sprintf(
+                        'Credit note key %s was already used on billing document %s for %s, not %s.',
+                        $idempotencyKey,
+                        $documentId,
+                        Money::of((int) $existing->amount_minor, $this->currencies->get((string) $existing->currency))->formatted(),
+                        $amount->formatted(),
+                    ));
+                }
+
+                return;
+            }
+
+            $status = DocumentStatus::from((string) $row->status);
+
+            // AN ALLOW-LIST, not a list of refusals. The first version of this
+            // named `draft` and `void` and let `uncollectible` through — and a
+            // written-off document has already had its full gross taken out of
+            // the receivable, so crediting it took the same claim out twice
+            // and, with the VAT reversal, reduced the same output tax twice.
+            // The second reviewer reproduced exactly that.
+            if ($status !== DocumentStatus::Open && $status !== DocumentStatus::Paid) {
+                throw new InvalidArgumentException(sprintf(
+                    'Billing document %s is %s; only an open or paid document can be credited. %s',
+                    $documentId,
+                    $status->value,
+                    match ($status) {
+                        DocumentStatus::Draft => 'A draft is corrected by editing it.',
+                        DocumentStatus::Void => 'A voided document has already been reversed in full.',
+                        default => 'A written-off document has already had its whole gross taken out of the receivable.',
+                    },
+                ));
+            }
+
+            if ((string) $row->currency !== $amount->currency->code) {
+                throw new InvalidArgumentException(sprintf(
+                    'Billing document %s is in %s, not %s.',
+                    $documentId,
+                    (string) $row->currency,
+                    $amount->currency->code,
+                ));
+            }
+
+            $currency = $this->currencies->get((string) $row->currency);
+            $creditedSoFar = Money::of((int) $row->credited_total_minor, $currency);
+            $remaining = Money::of((int) $row->total_minor, $currency)->minus($creditedSoFar);
+
+            if ($amount->isGreaterThan($remaining)) {
+                // Past this line the receivable would go negative: the
+                // customer would owe us less than nothing on a document they
+                // never overpaid.
+                throw new InvalidArgumentException(sprintf(
+                    'Cannot credit %s against billing document %s: that is more than the %s still uncredited.',
+                    $amount->formatted(),
+                    $documentId,
+                    $remaining->formatted(),
+                ));
+            }
+
+            // THE TAX, apportioned rather than computed. The document's tax
+            // was frozen when it was finalised, and the rate that produced it
+            // may have changed since — so the only honest source is the
+            // document itself.
+            //
+            // Apportioned out of what is LEFT, not out of the original: each
+            // credit splits the remaining tax between what it takes and what
+            // it leaves behind, using the platform's largest-remainder
+            // allocator. That makes the parts add up to the original exactly,
+            // however many credit notes the document is cut into — two
+            // independent roundings against the original total would not.
+            $remainingTax = Money::of((int) $row->tax_minor, $currency)
+                ->minus(Money::of((int) $row->credited_tax_minor, $currency));
+
+            [$creditedTax] = $remainingTax->allocate([
+                $amount->amountMinor,
+                $remaining->minus($amount)->amountMinor,
+            ]);
+
+            // WHICH COUNTER-ACCOUNT. Paid means the money is here and has to
+            // go back; unpaid means the claim simply stops existing. Stated as
+            // two amounts rather than a flag because the mapping takes two
+            // amounts — and because the day a document can be part paid, this
+            // is the line that changes and nothing else.
+            $paid = $status === DocumentStatus::Paid;
+            $zero = Money::zero($currency);
+
+            $now = Date::now();
+            $relief = $paid ? $zero : $amount;
+            $refundDue = $paid ? $amount : $zero;
+
+            // The credit note itself, as a row. The running totals below are
+            // the accumulator the limit check reads under the lock; THIS is
+            // the record, and the unique index on the key is what makes a
+            // retry a retry.
+            $this->credits()->insert([
+                'id' => (string) Str::uuid(),
+                'tenant_id' => (string) $row->tenant_id,
+                'billing_document_id' => $documentId,
+                'amount_minor' => $amount->amountMinor,
+                'tax_minor' => $creditedTax->amountMinor,
+                'receivable_relief_minor' => $relief->amountMinor,
+                'refund_due_minor' => $refundDue->amountMinor,
+                'currency' => $amount->currency->code,
+                'reason' => $reason,
+                'idempotency_key' => $idempotencyKey,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            $this->documents()
+                ->where('id', $documentId)
+                ->update([
+                    'credited_total_minor' => $creditedSoFar->plus($amount)->amountMinor,
+                    'credited_tax_minor' => (int) $row->credited_tax_minor + $creditedTax->amountMinor,
+                    'updated_at' => $now,
+                ]);
+
+            $this->audit->record(
+                action: 'billing_document.credited',
+                resourceType: 'billing_document',
+                resourceId: $documentId,
+                actor: $this->actors->actor(),
+                changes: [
+                    'reason' => $reason,
+                    'total_minor' => $amount->amountMinor,
+                    'tax_minor' => $creditedTax->amountMinor,
+                    'currency' => $amount->currency->code,
+                    'credited_total_minor' => $creditedSoFar->plus($amount)->amountMinor,
+                    // So an audit reader can find the `billing_document_credits`
+                    // row this entry belongs to — and so a swallowed retry is
+                    // traceable to the operation it repeated.
+                    'idempotency_key' => $idempotencyKey,
+                ],
+            );
+
+            $this->outbox->record(new OutboxEvent('billing_document.credited', [
+                'billing_document_id' => $documentId,
+                'subscription_id' => (string) $row->subscription_id,
+                'customer_id' => (string) $row->customer_id,
+                'reason' => $reason,
+                'total_minor' => $amount->amountMinor,
+                'tax_minor' => $creditedTax->amountMinor,
+                'currency' => $amount->currency->code,
+                // The two counter-accounts, as amounts. Their sum is the
+                // total, and the mapper's balance check is what proves this
+                // split right — for free, on every entry.
+                'receivable_relief_minor' => $relief->amountMinor,
+                'refund_due_minor' => $refundDue->amountMinor,
+                'occurred_at' => $now->toIso8601String(),
+            ]));
+        });
+
+        return $this->find($documentId);
+    }
+
+    public function reverseVat(string $documentId, string $reason, string $operator): DocumentRef
+    {
+        if (trim($operator) === '') {
+            // The audit actor on a console run is the system, so without this
+            // the trail would say why the output tax fell and not who decided
+            // it should. This is a stated name, not an authenticated identity
+            // — and the audit row says which it is.
+            throw new InvalidArgumentException('Reversing VAT needs the name of the person deciding.');
+        }
+
+        if (trim($reason) === '') {
+            // The reason IS the record. Áfa tv. 77. § (7) needs documentary
+            // proof, and a reversal with nothing written against it leaves the
+            // ledger holding a tax reduction nobody can account for.
+            throw new InvalidArgumentException('Reversing VAT needs a reason.');
+        }
+
+        $this->database->connection()->transaction(function () use ($documentId, $reason, $operator): void {
+            $row = $this->documents()->where('id', $documentId)->lockForUpdate()->first();
+
+            if ($row === null) {
+                throw new InvalidArgumentException("No billing document {$documentId} in this tenant.");
+            }
+
+            $status = DocumentStatus::from((string) $row->status);
+
+            if ($status !== DocumentStatus::Uncollectible) {
+                // On an open document the claim still stands, on a paid one
+                // the tax was actually collected, and a credit note takes its
+                // own tax base back through its own entry — doing both to one
+                // document would reduce the same output tax twice.
+                throw new InvalidArgumentException(sprintf(
+                    'Billing document %s is %s, and only an uncollectible one has VAT to reverse.',
+                    $documentId,
+                    $status->value,
+                ));
+            }
+
+            // Read under the lock, so this is the readable refusal rather
+            // than the guard. The guard is the conditional update below, and
+            // the trigger behind that — mutation-tested: removing this check
+            // alone changes nothing, removing this AND the `whereNull` is what
+            // the test catches.
+            if ($row->vat_reversed_at !== null) {
+                throw new InvalidArgumentException(
+                    "The VAT on billing document {$documentId} has already been reversed."
+                );
+            }
+
+            // THE OUTSTANDING TAX, not the document's frozen figure. Whatever
+            // a credit note took back has already reduced the output tax
+            // through its own `2100 debit` line; reversing the original would
+            // reduce the same tax twice. The second reviewer reproduced that
+            // too: 2 700 reversed after a credit note had already taken 1 063.
+            $tax = $this->toRef($row)->outstandingTax()->amountMinor;
+
+            if ($tax === 0) {
+                // Reverse charge, a zero-rated supply, or a document whose tax
+                // has already gone back with its credit notes. A zero event
+                // would reach the mapper, lose both its lines as zero, and
+                // arrive as "an entry needs at least two lines" — a message
+                // about the wrong thing, six retries later, in a dead letter.
+                throw new InvalidArgumentException(
+                    "Billing document {$documentId} has no VAT left to reverse."
+                );
+            }
+
+            $now = Date::now();
+
+            $moved = $this->documents()
+                ->where('id', $documentId)
+                ->whereNull('vat_reversed_at')
+                ->update(['vat_reversed_at' => $now, 'updated_at' => $now]);
+
+            if ($moved === 0) {
+                throw new InvalidArgumentException(
+                    "The VAT on billing document {$documentId} has already been reversed."
+                );
+            }
+
+            $this->audit->record(
+                action: 'billing_document.vat_reversed',
+                resourceType: 'billing_document',
+                resourceId: $documentId,
+                actor: $this->actors->actor(),
+                changes: [
+                    'reason' => $reason,
+                    // Stated, not authenticated: a console run has no signed-in
+                    // member, and an audit row that implied one would be worse
+                    // than one that says where the name came from.
+                    'stated_operator' => $operator,
+                    'tax_minor' => $tax,
+                    'document_tax_minor' => (int) $row->tax_minor,
+                    'currency' => (string) $row->currency,
+                ],
+            );
+
+            $this->outbox->record(new OutboxEvent('billing_document.vat_reversed', [
+                'billing_document_id' => $documentId,
+                'subscription_id' => (string) $row->subscription_id,
+                'reason' => $reason,
+                'stated_operator' => $operator,
+                'tax_minor' => $tax,
+                'currency' => (string) $row->currency,
+                'occurred_at' => $now->toIso8601String(),
             ]));
         });
 
@@ -390,9 +747,16 @@ final class DatabaseBillingDocuments implements BillingDocuments
             discount: Money::of((int) $row->discount_minor, $currency),
             tax: Money::of((int) $row->tax_minor, $currency),
             total: Money::of((int) $row->total_minor, $currency),
+            credited: Money::of((int) $row->credited_total_minor, $currency),
+            creditedTax: Money::of((int) $row->credited_tax_minor, $currency),
             finalizedAt: $row->finalized_at === null ? null : Carbon::parse((string) $row->finalized_at),
             voidedAt: $row->voided_at === null ? null : Carbon::parse((string) $row->voided_at),
         );
+    }
+
+    private function credits(): Builder
+    {
+        return $this->database->connection()->table('billing_document_credits');
     }
 
     private function documents(): Builder

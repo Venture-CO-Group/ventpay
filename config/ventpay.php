@@ -41,6 +41,7 @@ return [
             'workspace_members',
             'kyc_profiles',
             'payouts',
+            'billing_document_credits',
             'meters',
             'usage_records',
             'usage_reference_digests',
@@ -238,6 +239,53 @@ return [
          * A name here is a PROMISE. Removing one is a breaking change for the
          * consumer that subscribed to it.
          */
+
+        /*
+         * What each published event carries, by field name.
+         *
+         * Recorded here rather than in the contract test because two things
+         * need it: the test that refuses an undocumented deliverable event,
+         * and the tests that measure a REAL payload's key set against the
+         * contract. The second kind is what was missing when a credit note's
+         * two ledger-internal amounts crossed the trust boundary unnoticed —
+         * the contract test only ever checked that a list EXISTED.
+         *
+         * The list is not yet what the publisher enforces: `PublishedPayload`
+         * is still a deny-list, so a field nobody named goes out. Driving the
+         * publisher from this table is the right shape and a `/v1` decision
+         * rather than a refactor, because it would stop fields that go out
+         * today — HUMAN-QUEUE #64.
+         */
+        'published_fields' => [
+            'subscription.created' => ['subscription_id', 'customer_id', 'state', 'plan_version_id'],
+            'subscription.changed' => ['subscription_id', 'customer_id', 'state', 'plan_version_id'],
+            'subscription.canceled' => ['subscription_id', 'customer_id', 'state', 'plan_version_id'],
+            'entitlement.changed' => ['customer_id', 'etag'],
+            'billing_document.finalized' => ['billing_document_id', 'subscription_id', 'customer_id', 'total_minor', 'currency'],
+            'billing_document.paid' => ['billing_document_id', 'subscription_id', 'customer_id', 'total_minor', 'currency'],
+            'billing_document.voided' => ['billing_document_id', 'subscription_id', 'reason', 'total_minor', 'currency'],
+            // A credit note: the consumer app has to know something came off
+            // a document. The TWO COUNTER-ACCOUNT amounts are not here —
+            // those are bookkeeping internals, and `PublishedPayload` drops
+            // them by name.
+            'billing_document.credited' => ['billing_document_id', 'subscription_id', 'customer_id', 'reason', 'total_minor', 'tax_minor', 'currency', 'occurred_at'],
+            'payment.succeeded' => ['payment_id', 'billing_document_id', 'customer_id', 'amount_minor', 'currency'],
+            'payment.failed' => ['payment_id', 'billing_document_id', 'customer_id', 'failure_code'],
+            'payment.refunded' => ['payment_id', 'refund_id', 'amount_minor', 'currency'],
+            'payment.requires_action' => ['payment_id', 'billing_document_id', 'customer_id'],
+            'dispute.opened' => ['dispute_id', 'payment_id', 'amount_minor', 'currency'],
+            'dispute.lost' => ['dispute_id', 'payment_id', 'amount_minor', 'currency'],
+            'dispute.won' => ['dispute_id', 'payment_id', 'amount_minor', 'currency'],
+            'token.balance_low' => ['wallet_id', 'customer_id', 'balance', 'threshold'],
+            'token_wallet.credited' => ['wallet_id', 'customer_id', 'tokens', 'reference'],
+            'token_wallet.debited' => ['wallet_id', 'customer_id', 'tokens', 'consumption_key'],
+            'token_wallet.expired' => ['wallet_id', 'customer_id', 'tokens', 'lot_id'],
+            'dunning.started' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'failure_code'],
+            'dunning.recovered' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'reason'],
+            'dunning.exhausted' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'reason'],
+            'dunning.customer_action_required' => ['dunning_process_id', 'billing_document_id', 'customer_id'],
+        ],
+
         'deliverable' => [
             // Subscription lifecycle: what a consumer app gates its features
             // on, alongside the entitlement snapshot.
@@ -250,6 +298,10 @@ return [
             'billing_document.finalized',
             'billing_document.paid',
             'billing_document.voided',
+            // A credit note changes what the customer owes, so a consumer app
+            // showing an invoice has to hear about it — otherwise it shows a
+            // corrected document at its original amount.
+            'billing_document.credited',
             // Money. `payment.failed` is here because a consumer app usually
             // wants to say something to the customer before dunning does.
             'payment.succeeded',
@@ -512,6 +564,27 @@ return [
         // pruned — a completely broken tenant looking exactly like a working
         // one. Half a day at the default retry interval.
         'max_deferrals' => (int) env('DUNNING_MAX_DEFERRALS', 12),
+        /*
+         * And the same two numbers for a CREDIT-NOTE CONFLICT, which is a
+         * different clock.
+         *
+         * A deferral is an infrastructure fault: it retries hourly and half a
+         * day is plenty, because nobody has to do anything for it to clear. A
+         * conflict clears when a PERSON cancels a payment at the provider —
+         * and half a day does not survive a Friday evening. Issue a credit
+         * note at 18:00 beside an in-flight payment and the process is stopped
+         * by six on Saturday morning; a stopped process is never revived (only
+         * a fresh failure moves one, and this one has nothing left to fail),
+         * so on Monday the operator resolves the conflict and nothing happens
+         * — while the ladder has gone on cancelling the subscription for a
+         * debt nobody will ask for again. The second reviewer walked that
+         * weekend through.
+         *
+         * Six hours apart, twenty times: five days, which covers a long
+         * weekend and a bank holiday behind it.
+         */
+        'conflict_retry_seconds' => (int) env('DUNNING_CONFLICT_RETRY_SECONDS', 21600),
+        'max_conflicts' => (int) env('DUNNING_MAX_CONFLICTS', 20),
     ],
 
     'tokens' => [
@@ -632,15 +705,34 @@ return [
                         ['account' => '2400', 'side' => 'credit', 'amount' => 'refund_due'],
                     ],
                 ],
-                // Written off. The VAT reverses — it was never collected — and
-                // what is left is a loss, not a reduction of revenue: the
-                // supply happened and the invoice was real.
+                // Written off. The revenue stays earned — the supply happened
+                // and the invoice was real — so what is lost is the claim, and
+                // a claim is an expense rather than negative revenue.
+                //
+                // THE WHOLE GROSS, and the VAT does NOT reverse here. Owner
+                // decision of 2026-09-19 (HUMAN-QUEUE #1/b): reducing output
+                // tax under Áfa tv. 77. § (7) has conditions, and a dunning
+                // run does not establish them. So the customer will not pay
+                // the VAT either and we still owe it — which makes the loss
+                // the gross amount. When somebody has checked the conditions,
+                // `vat_reversed` below moves the tax, and only then.
                 'uncollectible' => [
                     'description' => 'Billing document written off as uncollectible',
                     'lines' => [
-                        ['account' => '2100', 'side' => 'debit', 'amount' => 'tax'],
-                        ['account' => '5300', 'side' => 'debit', 'amount' => 'net'],
+                        ['account' => '5300', 'side' => 'debit', 'amount' => 'total'],
                         ['account' => '1200', 'side' => 'credit', 'amount' => 'total'],
+                    ],
+                ],
+                // The other half of that decision: a human act, after the
+                // write-off, reducing the output tax and the loss booked with
+                // it. Deliberately NOT the credit note's lines, although 2100
+                // is debited in both — a credit note takes the tax BASE back
+                // as well (4100), and this does not. The supply happened.
+                'vat_reversed' => [
+                    'description' => 'VAT reversed on an uncollectible receivable',
+                    'lines' => [
+                        ['account' => '2100', 'side' => 'debit', 'amount' => 'tax'],
+                        ['account' => '5300', 'side' => 'credit', 'amount' => 'tax'],
                     ],
                 ],
             ],
@@ -776,6 +868,13 @@ return [
             'dispute.exceeds_payment',
             // Money arrived for a payment that is already over.
             'payment.money_after_close',
+            // A credit note landed while a payment was in flight, so the
+            // instruction at the provider is for more than is now owed. Only a
+            // person can decide: cancel and re-collect, or refund afterwards.
+            'payment.exceeds_outstanding',
+            // And the same conflict after the money has actually landed: the
+            // claim is now negative and somebody is owed the difference.
+            'payment.money_exceeds_outstanding',
             // Differences between the provider's books and ours.
             'reconciliation.items_open',
             // A gauge reading arrived for a period that is already invoiced.
