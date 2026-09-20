@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M6.3b — a három tulajdonosi döntés (`feat/m6-owner-decisions`)
+**Aktuális packet:** M6.4 — `ventpay:reopen-period` (#33) és token-ÁFA (#52)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -4006,6 +4006,36 @@ mindig) külön mérve. `make check`: 2676 passed, 55 688 assertions.
 
 Négy ültetett defekt, mind piros. `make check`: 2678 passed, 55 719
 assertions.
+
+### A HETEDIK kör — tiszta, és amit a hét kör összességében mond
+
+A reviewer verdiktje: *„nem találtam olyat, ami megállítaná"*, és a záró
+képében végigment a PR egész biztonsági felületén — kripto (nincs), pénz (az
+előjel pontosan egyszer fordul, DB-szintű pozitivitás-kényszerrel a
+forráson), bérlői izoláció (a kompozit FK az, ami a bérlők közti hivatkozást
+lehetetlenné teszi), PII és megőrzés (a nyolcéves nyom már csak szándékos
+elutasítások szövegét tartja), audit és idempotencia.
+
+**Hét kör, hat blokkoló, és ötöt közülük a SAJÁT előző javításom széle
+termelt.** A reviewer zárómondata ezt így fogalmazta meg: *„nem a munka
+minősége, hanem annak a jele, hogy egy visszafordíthatatlan okiratot kezelő
+út minden javítása új élt csinál."*
+
+Ez a packet tanulsága, és általánosabb, mint az M6.3-é. Ott azt tanultuk meg,
+hogy egy új fogalom ott van kész, ahol a régit olvassák. Itt azt, hogy **egy
+visszafordíthatatlan művelet körül minden javítás egy új, meg nem vizsgált
+állapotot hoz létre** — mert a javítás maga is állapotot ír. A fiskális út
+tele van ilyennel: megszámozott, NAV felé bejelentett okiratok, amiknek
+nincs visszavonásuk, csak ellentételezésük.
+
+*Amit legközelebb máshogy csinálok:* egy ilyen úton nem a javítást írom meg
+először, hanem felsorolom, hány állapotot ismer a rendszer utána — és
+melyikből hova lehet eljutni. A hat blokkolóból négy egy hiányzó él volt egy
+állapotgráfban, amit senki nem rajzolt le.
+
+A merge-höz nem tartozó, de az `INVOICING_LIVE` billentéséhez igen: a #3
+(elemnevek, a not-found kódok kitöltése), a #51, a #62 (c) (melyik ÁFA-szám
+nyer) és a #1 köztes állapota.
 
 *És egy ismerős buktató: a két új teszt önmagában zöld volt, a teljes
 készletben piros — `created_at` szerint kerestem „a legutóbbi" kísérletet,

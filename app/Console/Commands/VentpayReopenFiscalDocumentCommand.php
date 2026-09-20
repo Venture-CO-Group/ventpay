@@ -77,6 +77,8 @@ final class VentpayReopenFiscalDocumentCommand extends Command
         $this->line("Fiscal document {$documentId} is pending again, and its issuance job is queued.");
         $this->line('Its attempt count was kept: the provider was asked those times, and reopening does not unmake that.');
         $this->line('If a job for it is still in flight, this one stands down — run the command again in a minute.');
+        $this->line('And if the provider does not answer the next query either, what you established is used up:');
+        $this->line('check again and reopen again. It authorises one send, never a standing permission.');
 
         return self::SUCCESS;
     }

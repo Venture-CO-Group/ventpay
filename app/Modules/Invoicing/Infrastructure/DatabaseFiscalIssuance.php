@@ -419,8 +419,11 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // happened, with no transaction to roll it back. This class says
             // the rule elsewhere in its own words: built before the claim,
             // because building it can refuse.
+            // Not "nothing issues a storno" — the system does, from a full
+            // credit note. This row has no credit note behind it, so there is
+            // no job that would know what to ask for.
             throw new InvalidArgumentException(sprintf(
-                'Fiscal document %s is a %s, which nothing issues automatically; there is no work to reopen.',
+                'Fiscal document %s is a %s with no credit note behind it, so there is no work to restart.',
                 $fiscalDocumentId,
                 (string) $row->kind,
             ));
@@ -447,6 +450,11 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                 // Kept, deliberately: how many times the provider was asked is
                 // a fact about this document, and reopening does not unmake it.
                 'attempts' => (int) $row->attempts,
+                // Named, because on a storno this is the heaviest part of the
+                // operation: one send is authorised on the strength of what
+                // this person says they checked. The reason carries the words;
+                // this carries the fact, where a report can filter on it.
+                'outcome_established' => $state !== 'pending',
             ],
         );
 
