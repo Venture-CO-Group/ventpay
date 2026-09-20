@@ -56,7 +56,22 @@ final readonly class PublishedPayload
      *
      * @var list<string>
      */
-    private const INTERNAL = ['receivable_relief_minor', 'refund_due_minor'];
+    private const INTERNAL = [
+        'receivable_relief_minor',
+        'refund_due_minor',
+        // The PROVIDER'S own name for a charge. The seventh prohibition is
+        // explicit that a PSP-specific field has no place in the public API or
+        // in a consumer app, and `pi_3Oq1aB…` is as PSP-specific as a value
+        // gets: it names Stripe, and a consumer built on it breaks the day a
+        // tenant moves to another provider.
+        //
+        // It was going out — the deny-list let it — while the recorded field
+        // list for `billing_document.paid` never mentioned it. Dropping it
+        // therefore aligns what leaves with what was ever promised; it does
+        // not take away a documented `/v1` field. Reconciliation against the
+        // provider is ours to do, and `ventpay:reconcile` is where it happens.
+        'payment_reference',
+    ];
 
     public const REDACTED = '[not published]';
 

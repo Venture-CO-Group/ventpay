@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M6.3 — a helyesbítő ága (`feat/m6-credit-note-ledger`)
+**Aktuális packet:** M6.3b — a három tulajdonosi döntés (`feat/m6-owner-decisions`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -3689,6 +3689,93 @@ A felosztás 2026-09-20-án lett négy packet: az eredeti öt tétel egy PR-ban
 nagyobb lett volna, mint amit egy második reviewer végig tud olvasni.
 
 ---
+
+---
+
+## M6.3b packet — három tulajdonosi döntés becsatornázása (2026-09-20)
+
+Ág: `feat/m6-owner-decisions`. A tulajdonos a merge után válaszolt arra a
+három kérdésre, amit az M6.3 nyitva hagyott.
+
+### #1/b — a NETTÓ kivezetés
+
+A tulajdonos a (B) olvasatot választotta: a leírás a **nettót** viszi az
+5300-ra, és a követelés ÁFA-része a bizonylaton **marad** a visszafordításig;
+a `vat_reversed` a fizetendő adót és a maradék követelést egyszerre vezeti ki
+(`2100 tartozik / 1200 követel`).
+
+*Az indok, amit a döntés hordoz:* **egy követelés, aminek az adóját még nem
+szereztük vissza, továbbra is követelés — nem veszteség.** A két olvasat
+végállapota azonos volt; a KÖZTES nem, és a köztes az, amit egy havi zárás
+lát.
+
+Három aranyminta változott (10, 14, 15), külön indoklással a `source`
+mezőkben — a tizennegyedik tiltás szerint ez üzleti szabály, nem kódhoz
+igazítás. Új mapper-teszt mondja ki, hogy a két tétel EGYÜTT vezeti ki a
+teljes követelést: ez az az állítás, ami a két olvasatot megkülönbözteti.
+
+### #66 — új mező, nem átírt
+
+`billing_document.paid` mostantól `outstanding_minor`-t is visz. A
+`total_minor` jelentése nem mozdul — a `/v1` bővíthető, nem változtatható —,
+és a fogyasztó app így meg tudja mondani, mennyit fizettek, nem csak azt, mit
+mondott a bizonylat.
+
+**És egy hetedik-tiltás-javítás útközben:** a `payment_reference`, vagyis a
+PSP saját hivatkozása (`pi_3Oq1aB…`), eddig kiment a publikált alakban —
+miközben a rögzített mezőlista soha nem említette. A `PublishedPayload` most
+eldobja: ez azt hozza összhangba, ami KIMEGY, azzal, amit valaha ígértünk,
+nem vesz el dokumentált mezőt.
+
+### #62 — a fiskális helyesbítő, megírva
+
+A tulajdonos utasítása: *„csinálj fiskális bizonylatot a Számlázz.hu
+segítségével, ha most nem is működik, így írd meg a programot."*
+
+A `correct()` eddig `LogicException`-t dobott, tehát a helyesbítő útja nem
+hogy nem működött — **nem is létezett**, miközben a `credit()` leképzése az
+adóalapot és a fizetendő adót is visszavitte. Élesben ez egy ÁFA-bevallási
+tétel okirat nélkül.
+
+Ami megépült:
+
+- **valódi helyesbítő kérés** (`helyesbitoszamla`, `helyesbitettSzamlaszam`,
+  a javítandó szám, a vevő, a teljesítés napja) és **NEGATÍV tétel**. Az
+  előjel a tét: pozitív sorral ez egy MÁSODIK számla lenne ugyanarra a
+  teljesítésre — megszámozva, a NAV felé bejelentve —, és a visszautasítási
+  út soha nem próbálkozik újra, hogy elkapja. A kérő pozitív, visszaadandó
+  összeget mond; a negálás egyszer történik, az adapterben
+- a `correction` **képesség és a metódus együtt mozdult** — egy lista, ami
+  olyat hirdet, ami híváskor elutasít, a legrosszabb pillanatban megszegett
+  ígéret
+- **`FiscalIssuance::correctFor()`**, ugyanazzal a gépezettel, mint a
+  kiállítás: igénylés, lease, kísérletszámláló, kimaradás utáni újrapróbálás,
+  „kérdezz vissza, mielőtt újra kérsz". Egy helyesbítő éppolyan valódi,
+  megszámozott, bejelentett okirat, mint egy számla
+- **egy hallgató a `billing_document.credited`-re**, ami jobot indít — a
+  fiskális kiállítás soha nem blokkolja a műveletet, és fordítva
+- **kiállított számla nélkül megtagadja magát**: fiskális sorszámot nem
+  gyártunk (hatodik tiltás), tehát ha a szolgáltató még nem adott egyet,
+  nincs őszinte okirat, amit el lehetne küldeni
+
+**Amibe a bekötés belefutott, és amit érdemes kimondani:** a
+`fiscal_documents` egyedisége `(bérlő, bizonylat, fajta)` volt, ami
+**bizonylatonként EGY helyesbítőt** engedett — egy bizonylatot viszont
+többször lehet helyesbíteni. A második ütközött volna, és az ütközés **egy
+már elküldött szolgáltatói hívás után** érkezett volna meg. A migráció
+kettévágja: négy fajta a bizonylathoz tartozik, a `correction` a
+HELYESBÍTŐHÖZ.
+
+*Ez pontosan az a kérdés, amit az M6.3 szabálya előír — „ki más olvassa ezt a
+mezőt, és ugyanazt érti-e alatta?" —, csak most az INDEX volt az, ami mást
+értett.*
+
+Ettől a **#51 és a #3 ellenőrzési kapuvá vált**, nem meg nem írt munkává: az
+elemneveket az élő Agent API ellen kell megnézni, mielőtt az `INVOICING_LIVE`
+billen.
+
+Hat ültetett defekt, mind piros. `make check`: 2652 passed, 55 602
+assertions.
 
 ### BACKLOG az M6.3-ból — a készlet SORRENDFÜGGŐ
 

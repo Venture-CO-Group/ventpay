@@ -205,6 +205,20 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 'billing_document_id' => $documentId,
                 'customer_id' => (string) $row->customer_id,
                 'total_minor' => (int) $row->total_minor,
+                // HUMAN-QUEUE #66, owner decision of 2026-09-20: an ADDITIVE
+                // field rather than a changed one. `total_minor` has always
+                // meant the document's frozen total — `finalized` and `voided`
+                // use it the same way — and `/v1` may be extended but not
+                // changed. What credit notes created is a case where the two
+                // differ: after a partial credit the customer pays what is
+                // OUTSTANDING, not the total, and a consumer app reading
+                // `total_minor` as "this much was paid" would overstate it.
+                //
+                // Named for what it is. This is what was still owed at the
+                // moment the document was marked paid — which is exactly what
+                // the collection path charges — rather than a claim about a
+                // sum this module watched move.
+                'outstanding_minor' => $this->toRef($row)->outstanding()->amountMinor,
                 'currency' => (string) $row->currency,
                 'payment_reference' => $paymentReference,
             ]));
@@ -547,8 +561,10 @@ final class DatabaseBillingDocuments implements BillingDocuments
             // the accumulator the limit check reads under the lock; THIS is
             // the record, and the unique index on the key is what makes a
             // retry a retry.
+            $creditId = (string) Str::uuid();
+
             $this->credits()->insert([
-                'id' => (string) Str::uuid(),
+                'id' => $creditId,
                 'tenant_id' => (string) $row->tenant_id,
                 'billing_document_id' => $documentId,
                 'amount_minor' => $amount->amountMinor,
@@ -589,6 +605,11 @@ final class DatabaseBillingDocuments implements BillingDocuments
             );
 
             $this->outbox->record(new OutboxEvent('billing_document.credited', [
+                // The credit note's own id. Invoicing keys its fiscal
+                // correction on it (HUMAN-QUEUE #62) — a document can be
+                // credited many times, and a correction that named only the
+                // document could not say which credit note it corrects.
+                'credit_id' => $creditId,
                 'billing_document_id' => $documentId,
                 'subscription_id' => (string) $row->subscription_id,
                 'customer_id' => (string) $row->customer_id,

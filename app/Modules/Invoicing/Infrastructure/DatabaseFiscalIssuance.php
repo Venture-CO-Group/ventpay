@@ -11,12 +11,15 @@ use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\InvoicerRejected;
 use App\Modules\Invoicing\Domain\InvoicerUnavailable;
+use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\IssuanceInFlight;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Config;
@@ -64,6 +67,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         private TenantContext $tenants,
         private AuditLog $audit,
         private CurrentActor $actors,
+        private Currencies $currencies,
     ) {}
 
     public function issueFor(string $billingDocumentId): string
@@ -73,6 +77,63 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             ->where('kind', 'invoice')
             ->first();
 
+        return $this->perform(
+            $existing,
+            fn (): object => $this->open($billingDocumentId),
+            fn (string $key): object => $this->request($billingDocumentId, $key),
+            fn (object $request, int $attempt): FiscalDocumentResult => $attempt > 1
+                // On a retry, ask before asking again. The previous attempt
+                // ended without an answer, and "no answer" covers both "it
+                // never arrived" and "the invoice exists" — see
+                // Invoicer::findByReference.
+                ? $this->invoicer->findByReference($billingDocumentId) ?? $this->invoicer->issue($request)
+                : $this->invoicer->issue($request),
+            $billingDocumentId,
+        );
+    }
+
+    /**
+     * A fiscal correction for one credit note (HUMAN-QUEUE #62).
+     *
+     * The same machinery as issuing, and that is the point of it being shaped
+     * this way: the claim, the lease, the attempt counter, the retry after an
+     * outage, the "ask before asking again" — a correction is a real, numbered,
+     * tax-reported document just as an invoice is, and every reason those exist
+     * applies unchanged. Two of them for one credit note is the same failure as
+     * two invoices for one supply.
+     *
+     * What differs is three lines: which row it opens, what it builds, and
+     * which method of the provider it calls.
+     */
+    public function correctFor(string $creditId): string
+    {
+        $existing = $this->documents()
+            ->where('billing_document_credit_id', $creditId)
+            ->first();
+
+        return $this->perform(
+            $existing,
+            fn (): object => $this->openCorrection($creditId),
+            fn (string $key): object => $this->correctionRequest($creditId, $key),
+            fn (object $request, int $attempt): FiscalDocumentResult => $attempt > 1
+                ? $this->invoicer->findByReference($this->correctionReference($creditId))
+                    ?? $this->invoicer->correct($request)
+                : $this->invoicer->correct($request),
+            $creditId,
+        );
+    }
+
+    /**
+     * The part issuing and correcting share, which is nearly all of it.
+     *
+     * @param  object|null  $existing  the row already on file, if any
+     * @param  callable(): object  $open  opens a new row when there is none
+     * @param  callable(string): object  $build  the provider request, from the key
+     * @param  callable(object, int): FiscalDocumentResult  $call  asks the provider
+     * @param  string  $subject  what this is for, for the log lines only
+     */
+    private function perform(?object $existing, callable $open, callable $build, callable $call, string $subject): string
+    {
         if ($existing !== null && (string) $existing->state !== 'pending') {
             // Issued, failed or abandoned: all three are answers, and none of
             // them is a reason to ask again. A failed one needs a person, not
@@ -87,7 +148,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             return (string) $existing->id;
         }
 
-        $document = $existing ?? $this->open($billingDocumentId);
+        $document = $existing ?? $open();
         $id = (string) $document->id;
         $attempt = (int) $document->attempts + 1;
 
@@ -95,7 +156,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         // with no name is the standing example — and a refusal thrown while
         // holding the lease would leave the document claimed by an attempt
         // that never happened. Nothing here talks to the provider.
-        $request = $this->request($billingDocumentId, (string) $document->idempotency_key);
+        $request = $build((string) $document->idempotency_key);
         $digest = $this->digest($request);
 
         if (! $this->claim($id, (int) $document->attempts, $attempt)) {
@@ -115,12 +176,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         }
 
         try {
-            // On a retry, ask before asking again. The previous attempt ended
-            // without an answer, and "no answer" covers both "it never
-            // arrived" and "the invoice exists" — see Invoicer::findByReference.
-            $result = $attempt > 1
-                ? $this->invoicer->findByReference($billingDocumentId) ?? $this->invoicer->issue($request)
-                : $this->invoicer->issue($request);
+            $result = $call($request, $attempt);
         } catch (InvoicerUnavailable $e) {
             $this->recordAttempt($id, $attempt, $digest, 'unknown', null, $e->getMessage());
 
@@ -145,7 +201,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             if ($exhausted) {
                 Log::error('A fiscal document was abandoned after repeated failures.', [
                     'fiscal_document_id' => $id,
-                    'billing_document_id' => $billingDocumentId,
+                    'subject_id' => $subject,
                     'attempts' => $attempt,
                 ]);
 
@@ -240,6 +296,127 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             ->where('id', $id)
             ->whereNotNull('claimed_at')
             ->update(['claimed_at' => null, 'updated_at' => Date::now()]);
+    }
+
+    /**
+     * Our own name for a correction, as the provider will know it.
+     *
+     * The credit note's id rather than the billing document's: `rendelesSzam`
+     * is what `findByReference` searches on, and two corrections of one
+     * document sharing a reference would make the query-back answer with
+     * whichever came first — which is the query-back saying "already issued"
+     * about the wrong document.
+     */
+    private function correctionReference(string $creditId): string
+    {
+        return 'credit:'.$creditId;
+    }
+
+    private function openCorrection(string $creditId): object
+    {
+        $credit = $this->credit($creditId);
+
+        $account = $this->database->connection()
+            ->table('invoicer_accounts')
+            ->where('active', true)
+            ->first();
+
+        if ($account === null) {
+            throw new RuntimeException(
+                'No active invoicer account is configured for this tenant; nothing can be issued.'
+            );
+        }
+
+        $id = (string) Str::uuid();
+        $now = Date::now();
+
+        $this->documents()->insert([
+            'id' => $id,
+            'tenant_id' => $this->tenants->id(),
+            'billing_document_id' => (string) $credit->billing_document_id,
+            'billing_document_credit_id' => $creditId,
+            'invoicer_account_id' => (string) $account->id,
+            'kind' => 'correction',
+            'state' => 'pending',
+            // From the CREDIT NOTE, not the document: a second credit note is
+            // a second correction, and a key derived from the document would
+            // make the provider treat the two as one.
+            'idempotency_key' => 'fiscal:correction:'.$creditId,
+            'attempts' => 0,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        /** @var object $row */
+        $row = $this->documents()->where('id', $id)->first();
+
+        return $row;
+    }
+
+    private function correctionRequest(string $creditId, string $idempotencyKey): CorrectionRequest
+    {
+        $credit = $this->credit($creditId);
+        $document = $this->documentsRead->find((string) $credit->billing_document_id);
+        $customer = $this->customers->find($document->customerId);
+
+        if (trim($customer->name) === '') {
+            throw new RuntimeException(
+                "The customer on billing document {$document->id} has no name; a correction needs a buyer."
+            );
+        }
+
+        $invoice = $this->documents()
+            ->where('billing_document_id', (string) $credit->billing_document_id)
+            ->where('kind', 'invoice')
+            ->where('state', 'issued')
+            ->first();
+
+        if ($invoice === null || $invoice->number === null) {
+            // A correction has to say WHAT it corrects, and the provider's
+            // answer is the only place that number exists — the sixth
+            // prohibition means we never made one up. Without it there is no
+            // honest document to send, and refusing here is what keeps the
+            // credit note's ledger entry from being backed by a fiscal
+            // document that names nothing.
+            throw new RuntimeException(sprintf(
+                'Billing document %s has no issued invoice, so there is nothing for a correction to correct.',
+                (string) $credit->billing_document_id,
+            ));
+        }
+
+        $currency = $this->currencies->get((string) $credit->currency);
+
+        return new CorrectionRequest(
+            number: (string) $invoice->number,
+            reason: (string) $credit->reason,
+            // POSITIVE, and the amount to give back. The adapter negates it
+            // once, where the provider's dictionary lives — a sign flipped
+            // twice, or not at all, is a second invoice for the same supply.
+            correctedAmount: Money::of((int) $credit->amount_minor, $currency),
+            buyerName: $customer->name,
+            // The ORIGINAL supply's date, not today. A correction belongs to
+            // the period the supply did; dating it to the day somebody noticed
+            // would move it into a month that has nothing to do with it.
+            fulfilmentDate: $document->periodEnd->toDateString(),
+            documentReference: $this->correctionReference($creditId),
+            idempotencyKey: $idempotencyKey,
+        );
+    }
+
+    private function credit(string $creditId): object
+    {
+        $credit = $this->database->connection()
+            ->table('billing_document_credits')
+            ->where('id', $creditId)
+            ->first();
+
+        if ($credit === null) {
+            // Reads the same as "does not exist", which row level security
+            // makes true rather than polite.
+            throw new RuntimeException("No credit note {$creditId} in this tenant.");
+        }
+
+        return $credit;
     }
 
     private function open(string $billingDocumentId): object
@@ -517,16 +694,34 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      * digest answers — and it does not keep a buyer's name and address for the
      * eight years the document is kept.
      */
-    private function digest(IssueInvoiceRequest $request): string
+    private function digest(IssueInvoiceRequest|CorrectionRequest $request): string
     {
-        return hash('sha256', implode('|', [
-            $request->documentReference,
-            $request->buyerName,
-            (string) $request->total->amountMinor,
-            $request->total->currency->code,
-            $request->fulfilmentDate,
-            $request->idempotencyKey,
-        ]));
+        // The two shapes, each hashed over its OWN fields rather than a
+        // lowest common denominator. A digest that skipped what makes a
+        // correction a correction — the number it corrects, the amount coming
+        // off — would answer "the same thing was asked again" about two
+        // different documents.
+        $parts = $request instanceof CorrectionRequest
+            ? [
+                'correction',
+                $request->documentReference,
+                $request->number,
+                $request->buyerName,
+                (string) $request->correctedAmount->amountMinor,
+                $request->correctedAmount->currency->code,
+                $request->fulfilmentDate,
+                $request->idempotencyKey,
+            ]
+            : [
+                $request->documentReference,
+                $request->buyerName,
+                (string) $request->total->amountMinor,
+                $request->total->currency->code,
+                $request->fulfilmentDate,
+                $request->idempotencyKey,
+            ];
+
+        return hash('sha256', implode('|', $parts));
     }
 
     private function documents(): Builder

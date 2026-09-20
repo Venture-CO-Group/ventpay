@@ -262,13 +262,16 @@ return [
             'subscription.canceled' => ['subscription_id', 'customer_id', 'state', 'plan_version_id'],
             'entitlement.changed' => ['customer_id', 'etag'],
             'billing_document.finalized' => ['billing_document_id', 'subscription_id', 'customer_id', 'total_minor', 'currency'],
-            'billing_document.paid' => ['billing_document_id', 'subscription_id', 'customer_id', 'total_minor', 'currency'],
+            // `outstanding_minor` is the addition of HUMAN-QUEUE #66: after a
+            // partial credit note the amount paid is not the document's total,
+            // and `/v1` grows rather than changes.
+            'billing_document.paid' => ['billing_document_id', 'customer_id', 'total_minor', 'outstanding_minor', 'currency'],
             'billing_document.voided' => ['billing_document_id', 'subscription_id', 'reason', 'total_minor', 'currency'],
             // A credit note: the consumer app has to know something came off
             // a document. The TWO COUNTER-ACCOUNT amounts are not here —
             // those are bookkeeping internals, and `PublishedPayload` drops
             // them by name.
-            'billing_document.credited' => ['billing_document_id', 'subscription_id', 'customer_id', 'reason', 'total_minor', 'tax_minor', 'currency', 'occurred_at'],
+            'billing_document.credited' => ['credit_id', 'billing_document_id', 'subscription_id', 'customer_id', 'reason', 'total_minor', 'tax_minor', 'currency', 'occurred_at'],
             'payment.succeeded' => ['payment_id', 'billing_document_id', 'customer_id', 'amount_minor', 'currency'],
             'payment.failed' => ['payment_id', 'billing_document_id', 'customer_id', 'failure_code'],
             'payment.refunded' => ['payment_id', 'refund_id', 'amount_minor', 'currency'],
@@ -709,30 +712,41 @@ return [
                 // and the invoice was real — so what is lost is the claim, and
                 // a claim is an expense rather than negative revenue.
                 //
-                // THE WHOLE GROSS, and the VAT does NOT reverse here. Owner
-                // decision of 2026-09-19 (HUMAN-QUEUE #1/b): reducing output
-                // tax under Áfa tv. 77. § (7) has conditions, and a dunning
-                // run does not establish them. So the customer will not pay
-                // the VAT either and we still owe it — which makes the loss
-                // the gross amount. When somebody has checked the conditions,
-                // `vat_reversed` below moves the tax, and only then.
+                // THE NET, and the VAT does not reverse here. Owner decision of
+                // 2026-09-20 (HUMAN-QUEUE #1/b): reducing output tax under
+                // Áfa tv. 77. § (7) has conditions, and a dunning run does not
+                // establish them — so the loss booked now is the net, and the
+                // VAT portion of the claim STAYS ON THE RECEIVABLE until
+                // somebody has checked those conditions and `vat_reversed`
+                // below clears it.
+                //
+                // There is a second balancing reading, and the owner chose
+                // against it: booking the GROSS as a loss now and taking the
+                // tax back out of the loss later. The two end identically —
+                // 1200 at zero, 2100 at zero, the net in 5300 — and differ
+                // only in between: this one leaves a receivable standing on a
+                // document already written off, the other overstates the loss
+                // by the VAT until the reversal. The owner's answer is that a
+                // claim whose tax we have not yet recovered is still a claim.
                 'uncollectible' => [
                     'description' => 'Billing document written off as uncollectible',
                     'lines' => [
-                        ['account' => '5300', 'side' => 'debit', 'amount' => 'total'],
-                        ['account' => '1200', 'side' => 'credit', 'amount' => 'total'],
+                        ['account' => '5300', 'side' => 'debit', 'amount' => 'net'],
+                        ['account' => '1200', 'side' => 'credit', 'amount' => 'net'],
                     ],
                 ],
-                // The other half of that decision: a human act, after the
-                // write-off, reducing the output tax and the loss booked with
-                // it. Deliberately NOT the credit note's lines, although 2100
-                // is debited in both — a credit note takes the tax BASE back
-                // as well (4100), and this does not. The supply happened.
+                // The other half: a human act, after the write-off, reducing
+                // the output tax and clearing what was left of the claim.
+                //
+                // Deliberately NOT the credit note's lines, although 2100 is
+                // debited in both — a credit note takes the tax BASE back as
+                // well (4100), and this does not. The supply happened, and the
+                // revenue stays.
                 'vat_reversed' => [
                     'description' => 'VAT reversed on an uncollectible receivable',
                     'lines' => [
                         ['account' => '2100', 'side' => 'debit', 'amount' => 'tax'],
-                        ['account' => '5300', 'side' => 'credit', 'amount' => 'tax'],
+                        ['account' => '1200', 'side' => 'credit', 'amount' => 'tax'],
                     ],
                 ],
             ],

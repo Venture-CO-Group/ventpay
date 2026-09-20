@@ -194,20 +194,21 @@ it('a lejárt token is bevétel — a kötelezettség megszűnt', function () {
     ]);
 });
 
-it('a behajthatatlan követelés leírása a bevételt nem érinti, és az ÁFÁ-t SEM', function () {
-    // TULAJDONOSI DÖNTÉS, 2026-09-19 (HUMAN-QUEUE #1/b). Korábban ez a
+it('a behajthatatlan követelés leírása a NETTÓT viszi, a bevételt nem érinti', function () {
+    // TULAJDONOSI DÖNTÉS, 2026-09-20 (HUMAN-QUEUE #1/b). Korábban ez a
     // leképzés `2100 tartozik` sorral fordította vissza az ÁFÁ-t — automatikusan,
     // a leírás pillanatában. Az Áfa tv. 77. § (7) szerint viszont a fizetendő
     // adó csökkentése FELTÉTELEKHEZ kötött, és azokat nem egy futás állapítja
     // meg, hanem ember. A visszafordítás ezért külön esemény lett
     // (`billing_document.vat_reversed`), amit a `ventpay:reverse-vat` bocsát ki.
     //
-    // Ami ebből következik, és ami a döntés mondatában nincs kimondva: ha a
-    // `2100 tartozik` sor kimarad, a veszteség a BRUTTÓ. A követelés egészében
-    // megszűnik — a vevő a 2700 forint ÁFÁ-t sem fogja megfizetni —, az adót
-    // viszont továbbra is be kell fizetni. Ez az EGYETLEN kiegyenlített
-    // olvasata a döntésnek, és számvitelileg is ez a helyes: a behajthatatlan
-    // követelés leírása a bruttó összegen történik.
+    // A DÖNTÉSNEK KÉT KIEGYENLÍTETT OLVASATA VOLT, és a tulajdonos választott:
+    // a leírás a NETTÓT viszi ráfordításba, a követelés ÁFA-része pedig a
+    // bizonylaton MARAD, amíg a visszafordítás ki nem vezeti. A másik olvasat
+    // a bruttót vitte volna veszteségbe, és a visszafordítás vette volna ki
+    // belőle az adót. A két végállapot AZONOS (1200 = 0, 2100 = 0, a nettó az
+    // 5300-on); a köztes nem — és a tulajdonos indoka az, hogy egy követelés,
+    // aminek az adóját még nem szereztük vissza, továbbra is követelés.
     $draft = mapper()->map(mapper_event('billing_document.uncollectible', [
         'billing_document_id' => 'bd-9',
         'total_minor' => 12_700,
@@ -220,8 +221,8 @@ it('a behajthatatlan követelés leírása a bevételt nem érinti, és az ÁFÁ
     ])->all();
 
     expect($lines)->toBe([
-        ['5300', 'D', 12_700],
-        ['1200', 'C', 12_700],
+        ['5300', 'D', 10_000],
+        ['1200', 'C', 10_000],
     ]);
 });
 
@@ -239,10 +240,11 @@ it('a leírás leképzése NEM nyúl a 2100-hoz — ez a #1/b döntés egész ta
     expect(collect($draft->lines)->pluck('accountCode')->all())->not->toContain('2100');
 });
 
-it('az ÁFA VISSZAFORDÍTÁSA külön tétel, és csak az adót mozdítja', function () {
+it('az ÁFA VISSZAFORDÍTÁSA az adót ÉS a maradék követelést vezeti ki', function () {
     // A #1/b döntés másik fele. Ez a tétel a leírás UTÁN keletkezik, amikor
     // valaki ellenőrizte az Áfa tv. 77. § (7) feltételeit: a fizetendő adó
-    // csökken, és ugyanennyivel csökken a korábban elszámolt veszteség.
+    // csökken, és ugyanennyivel szűnik meg a követelés maradéka — az a rész,
+    // amit a leírás szándékosan ott hagyott.
     //
     // Nem a `credited` sorait használja újra, pedig a 2100 mindkettőben
     // tartozik oldalon áll. A helyesbítő az adóALAPOT is visszaviszi (4100),
@@ -259,8 +261,32 @@ it('az ÁFA VISSZAFORDÍTÁSA külön tétel, és csak az adót mozdítja', func
 
     expect($lines)->toBe([
         ['2100', 'D', 2_700],
-        ['5300', 'C', 2_700],
+        ['1200', 'C', 2_700],
     ]);
+});
+
+it('a leírás ÉS a visszafordítás EGYÜTT vezeti ki a teljes követelést', function () {
+    // A két tétel egy párt alkot, és külön-külön egyik sem mondja el, hogy a
+    // bizonylat követelése megszűnt. Ez az állítás az, ami a tulajdonos
+    // olvasatát a MÁSIKTÓL megkülönbözteti: a 1200 mindkét tételben szerepel,
+    // és a kettő összege a bruttó.
+    $writeOff = mapper()->map(mapper_event('billing_document.uncollectible', [
+        'billing_document_id' => 'bd-9', 'total_minor' => 12_700, 'tax_minor' => 2_700, 'currency' => 'HUF',
+    ]));
+
+    $reversal = mapper()->map(mapper_event('billing_document.vat_reversed', [
+        'billing_document_id' => 'bd-9', 'tax_minor' => 2_700, 'currency' => 'HUF',
+    ]));
+
+    $receivable = 0;
+
+    foreach ([...$writeOff->lines, ...$reversal->lines] as $line) {
+        if ($line->accountCode === '1200') {
+            $receivable += $line->isDebit ? $line->amount->amountMinor : -$line->amount->amountMinor;
+        }
+    }
+
+    expect($receivable)->toBe(-12_700);
 });
 
 it('az ismeretlen eseményt nem találja ki, hanem átengedi', function () {

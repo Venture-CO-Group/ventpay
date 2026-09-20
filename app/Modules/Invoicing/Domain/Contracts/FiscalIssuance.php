@@ -22,4 +22,16 @@ interface FiscalIssuance
      * @return string the fiscal document's id, whatever state it ended in
      */
     public function issueFor(string $billingDocumentId): string;
+
+    /**
+     * A fiscal correction for one credit note (specifikáció 13.3).
+     *
+     * Keyed on the CREDIT NOTE, not the billing document: a document can be
+     * credited more than once, and each credit note is its own real, numbered,
+     * tax-reported document. Asking twice for the same one returns the same
+     * row and calls nobody, exactly as issuing does.
+     *
+     * @return string the fiscal document's id, whatever state it ended in
+     */
+    public function correctFor(string $creditId): string;
 }

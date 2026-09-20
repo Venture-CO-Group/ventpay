@@ -481,21 +481,61 @@ it('a TÚL NAGY, de érvényes XML-választ sem dolgozza fel', function () {
         ->toThrow(InvoicerUnavailable::class, 'larger');
 });
 
-it('a HELYESBÍTŐ nem megy ki hiányosan — inkább nem megy ki', function () {
-    // A kérés ma nem tudja kifejezni, MIRE helyesbít: a correctedTotal és az
-    // indok eldobódna. Egy hiányos helyesbítő rosszabb, mint a hiánya.
-    Http::fake();
+it('a HELYESBÍTŐ NEGATÍV tételt küld, a javítandó számla számával', function () {
+    // HUMAN-QUEUE #62, tulajdonosi döntés 2026-09-20: a helyesbítő megépül,
+    // akkor is, ha a #51 (a szolgáltatói elemnevek megerősítése) még nyitva
+    // van. Ami eddig `LogicException` volt, az most valódi kérés — és a #51
+    // ettől ELLENŐRZÉSI kapuvá vált, nem meg nem írt munkává.
+    //
+    // A TÉTEL ELŐJELE a tét. Pozitív sorral ez egy MÁSODIK számla lenne
+    // ugyanarra a teljesítésre: megszámozva, a NAV felé bejelentve, és a
+    // visszautasítási út soha nem próbálkozik újra, hogy elkapja. A kérő
+    // pozitív, visszaadandó összeget mond; a negálás egyszer történik, ott,
+    // ahol a szolgáltató szótára él.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok('2026-A-2'))]);
 
-    expect(fn () => app(Invoicer::class)->correct(new CorrectionRequest(
+    $result = app(Invoicer::class)->correct(new CorrectionRequest(
         number: '2026-A-1',
-        reason: 'elírt összeg',
-        correctedTotal: Money::of(10_000, new Currency('HUF', 0)),
+        reason: 'Részleges visszatérítés',
+        correctedAmount: Money::of(5_000, new Currency('HUF', 0)),
+        buyerName: 'Alpha Kft.',
+        fulfilmentDate: '2026-04-10',
+        documentReference: 'bd_1',
         idempotencyKey: 'corr-1',
-    )))->toThrow(LogicException::class);
+    ));
 
-    Http::assertNothingSent();
+    expect($result->kind)->toBe(FiscalDocumentKind::Correction)
+        ->and($result->externalId)->toBe('2026-A-2');
+
+    $body = '';
+
+    Http::assertSent(function (Request $request) use (&$body): bool {
+        $body = $request->body();
+
+        return true;
+    });
+
+    expect($body)->toContain('<helyesbitoszamla>true</helyesbitoszamla>')
+        ->and($body)->toContain('<helyesbitettSzamlaszam>2026-A-1</helyesbitettSzamlaszam>')
+        // NEGATÍV, és a devizának megfelelő alakban: a forint kitevője nulla.
+        ->and($body)->toContain('<brutto>-5000</brutto>')
+        ->and($body)->toContain('<megnevezes>Részleges visszatérítés</megnevezes>')
+        ->and($body)->toContain('<nev>Alpha Kft.</nev>')
+        ->and($body)->toContain('<rendelesSzam>bd_1</rendelesSzam>')
+        ->and($body)->toContain('<szamlaIdempotenciaKulcs>corr-1</szamlaIdempotenciaKulcs>');
+});
+
+it('a HELYESBÍTŐ képessége és a metódusa EGYÜTT mozdul', function () {
+    // Egy képességlista, ami olyat hirdet, ami híváskor elutasít, a legrosszabb
+    // pillanatban megszegett ígéret — egy visszatérítésnél. A fordítottja is
+    // igaz: egy működő metódus, amit a lista nem hirdet, a hívó oldalán
+    // `UnsupportedCapability`-t ad valamire, ami menne.
+    expect(app(Invoicer::class)->capabilities()->supports('correction'))->toBeTrue();
 });
 
 it('és a képességlista sem ígéri, amit nem tud', function () {
-    expect(app(Invoicer::class)->capabilities()->supports('correction'))->toBeFalse();
+    // A `receipt()` továbbra is elutasít — a törzse nem tud összeget vinni —,
+    // és a lista ezt tükrözi. A `correction` 2026-09-20-án KIKERÜLT ebből az
+    // állításból, mert megépült: a lista és a metódusok együtt mozognak.
+    expect(app(Invoicer::class)->capabilities()->supports('receipt'))->toBeFalse();
 });

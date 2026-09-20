@@ -123,7 +123,7 @@ it('a sztornó, a helyesbítő, a díjbekérő és a nyugta saját fajtát kap',
 
     expect($this->invoicer->storno(new StornoRequest('NULL-INV-0001', 'teljes', 'k1'))->kind)
         ->toBe(FiscalDocumentKind::Storno)
-        ->and($this->invoicer->correct(new CorrectionRequest('NULL-INV-0001', 'javítás', $total, 'k2'))->kind)
+        ->and($this->invoicer->correct(new CorrectionRequest('NULL-INV-0001', 'javítás', $total, 'Alpha Kft.', '2026-04-10', 'bd_1', 'k2'))->kind)
         ->toBe(FiscalDocumentKind::Correction)
         ->and($this->invoicer->proforma(new ProformaRequest('bd_1', 'Alpha Kft.', $total, 'k3'))->kind)
         ->toBe(FiscalDocumentKind::Proforma)

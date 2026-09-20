@@ -66,8 +66,10 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
     {
         // What it can actually do today. Advertising a capability that
         // refuses when called makes the list a promise broken at the worst
-        // moment — on a refund.
-        return new InvoicerCapabilities(['storno', 'proforma', 'pdf_download', 'nav_reporting']);
+        // moment — on a refund. `correction` joined the list when `correct()`
+        // stopped refusing (HUMAN-QUEUE #62): the capability and the method
+        // move together, or the list is a lie in one direction or the other.
+        return new InvoicerCapabilities(['storno', 'correction', 'proforma', 'pdf_download', 'nav_reporting']);
     }
 
     public function issue(IssueInvoiceRequest $request): FiscalDocumentResult
@@ -82,16 +84,16 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
 
     public function correct(CorrectionRequest $request): FiscalDocumentResult
     {
-        // Refused rather than sent incomplete. A correction has to say what it
-        // corrects to, and this body cannot express it: the corrected total
-        // and the reason are both dropped, so what would arrive at the
-        // provider is a document claiming a change it does not describe.
-        // HUMAN-QUEUE #51 — meaning work that is not written, not a
-        // documentation check that is not done.
-        throw new LogicException(
-            'This adapter cannot yet build a correction carrying the corrected total and the reason; '
-            .'see HUMAN-QUEUE #51. An incomplete correction is a false document, so this refuses instead.'
-        );
+        // Written, on the owner's instruction of 2026-09-20 (HUMAN-QUEUE #62):
+        // build it as though the service answers, so that the credit-note path
+        // exists end to end and #51 is a VERIFICATION gate rather than missing
+        // work. What stays open is whether these element names are the ones
+        // the live Agent API uses — that is #3 and #51, and it is why
+        // `INVOICING_LIVE` is still off.
+        //
+        // Refusing was the honest answer while the body could not carry the
+        // amount or the reason. It can now.
+        return $this->send(FiscalDocumentKind::Correction, $this->correctionBody($request));
     }
 
     public function proforma(ProformaRequest $request): FiscalDocumentResult
@@ -287,6 +289,59 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
               <elado></elado>
               <vevo><nev>{$buyer}</nev></vevo>
               <tetelek><tetel><brutto>{$gross}</brutto></tetel></tetelek>
+            </xmlszamla>
+            XML;
+    }
+
+    /**
+     * A corrective invoice — helyesbítő számla.
+     *
+     * The provider's own shape: an ordinary `xmlszamla` marked as a
+     * correction and pointing at the number it corrects. Its LINE IS
+     * NEGATIVE, and that is the whole document — a correction says "this much
+     * comes off", not "the invoice now reads this".
+     *
+     * A storno is a different root element and a different statement; the
+     * choice between them is made before this, in `StornoOrCorrection`, and
+     * never by eye here.
+     *
+     * THE SIGN IS THE RISK. A positive line would be a second invoice for the
+     * same supply, numbered and reported to the tax authority, and the refusal
+     * path never retries to catch it — so the request carries a positive
+     * amount to give back and the negation happens once, here, where the
+     * provider's dictionary lives.
+     */
+    private function correctionBody(CorrectionRequest $request): string
+    {
+        $key = $this->agentKey();
+        $buyer = $this->escape($request->buyerName);
+        $reference = $this->escape($request->documentReference);
+        $corrected = $this->escape($request->number);
+        $date = $this->escape($request->fulfilmentDate);
+        $reason = $this->escape($request->reason);
+        $gross = $this->amount($request->correctedAmount->negate());
+        $currency = $this->escape($request->correctedAmount->currency->code);
+        $idempotency = $this->escape($request->idempotencyKey);
+
+        return <<<XML
+            <?xml version="1.0" encoding="UTF-8"?>
+            <xmlszamla>
+              <beallitasok>
+                <szamlaagentkulcs>{$key}</szamlaagentkulcs>
+                <eszamla>true</eszamla>
+                <szamlaLetoltes>true</szamlaLetoltes>
+              </beallitasok>
+              <fejlec>
+                <teljesitesDatum>{$date}</teljesitesDatum>
+                <penznem>{$currency}</penznem>
+                <rendelesSzam>{$reference}</rendelesSzam>
+                <helyesbitoszamla>true</helyesbitoszamla>
+                <helyesbitettSzamlaszam>{$corrected}</helyesbitettSzamlaszam>
+                <szamlaIdempotenciaKulcs>{$idempotency}</szamlaIdempotenciaKulcs>
+              </fejlec>
+              <elado></elado>
+              <vevo><nev>{$buyer}</nev></vevo>
+              <tetelek><tetel><megnevezes>{$reason}</megnevezes><brutto>{$gross}</brutto></tetel></tetelek>
             </xmlszamla>
             XML;
     }

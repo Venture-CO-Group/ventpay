@@ -30,6 +30,10 @@ final class ScriptedInvoicer implements Invoicer
 
     public int $lookups = 0;
 
+    public int $correctCalls = 0;
+
+    public ?CorrectionRequest $lastCorrection = null;
+
     /** @var list<string> Which identifier the PDF was asked for, in order. */
     public array $pdfRequestedFor = [];
 
@@ -70,6 +74,12 @@ final class ScriptedInvoicer implements Invoicer
 
     public function correct(CorrectionRequest $request): FiscalDocumentResult
     {
+        // Counted and kept separately from issuing, although both run the same
+        // script: a correction test that asserted on `issueCalls` would be
+        // green whichever method the code under test actually reached.
+        $this->correctCalls++;
+        $this->lastCorrection = $request;
+
         return ($this->onIssue)($request);
     }
 

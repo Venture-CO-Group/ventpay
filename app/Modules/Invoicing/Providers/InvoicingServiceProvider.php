@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Invoicing\Providers;
 
+use App\Modules\Invoicing\Application\CorrectFiscalDocument;
 use App\Modules\Invoicing\Application\IssueFiscalDocument;
 use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
@@ -46,6 +47,7 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
         parent::boot();
 
         $this->issueOnFinalisation();
+        $this->correctOnCreditNote();
     }
 
     /**
@@ -80,6 +82,37 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
             }
 
             IssueFiscalDocument::dispatch($tenantId, $documentId);
+        });
+    }
+
+    /**
+     * And a fiscal correction for every credit note (HUMAN-QUEUE #62).
+     *
+     * A separate listener rather than a branch in the one above, for the same
+     * reason the jobs are separate: these two events name different things —
+     * one a billing document, the other a credit note — and a single listener
+     * would have to know which id it was holding.
+     *
+     * `.claude/rules/invoicing.md` is what makes this non-optional now that
+     * the credit note exists: *partial refund or data fix → corrective
+     * invoice*. Until this listener there was a ledger entry taking VAT back
+     * with no document behind it, which is the shape HUMAN-QUEUE #62 named.
+     */
+    private function correctOnCreditNote(): void
+    {
+        Event::listen(function (OutboxEvent $event): void {
+            if ($event->name !== 'billing_document.credited') {
+                return;
+            }
+
+            $creditId = $event->payload['credit_id'] ?? null;
+            $tenantId = $event->tenantId;
+
+            if (! is_string($creditId) || ! is_string($tenantId)) {
+                return;
+            }
+
+            CorrectFiscalDocument::dispatch($tenantId, $creditId);
         });
     }
 }
