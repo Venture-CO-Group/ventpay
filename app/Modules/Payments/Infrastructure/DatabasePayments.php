@@ -28,6 +28,7 @@ use App\Modules\Payments\Domain\Payment\ForbiddenPaymentTransition;
 use App\Modules\Payments\Domain\Payment\GatewayWouldNotCancel;
 use App\Modules\Payments\Domain\Payment\MandateRef;
 use App\Modules\Payments\Domain\Payment\NoMandate;
+use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Payments\Domain\Payment\PaymentMethodRef;
 use App\Modules\Payments\Domain\Payment\PaymentNotSettled;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
@@ -1624,7 +1625,11 @@ final class DatabasePayments implements Payments
                 // to cancel this payment first, and the alarm is how they find
                 // out — the same shape as every other "the two sides disagree
                 // and a person must look" event in this module.
-                $this->outbox->record(
+                // ONCE, keyed on the payment. The dunning ladder reaches this
+                // on every pass until somebody resolves it, and twelve
+                // identical rows on a list whose whole purpose is that a
+                // person reads it are not an alarm, they are noise.
+                $this->outbox->recordOnce(
                     new OutboxEvent('payment.exceeds_outstanding', [
                         'payment_id' => $payment->id,
                         'billing_document_id' => $billingDocumentId,
@@ -1632,17 +1637,16 @@ final class DatabasePayments implements Payments
                         'amount_minor' => $payment->amount->amountMinor,
                         'outstanding_minor' => $document->outstanding()->amountMinor,
                         'currency' => $payment->amount->currency->code,
-                    ])
+                    ]),
+                    'payment.exceeds_outstanding:'.$payment->id,
                 );
 
-                throw new InvalidArgumentException(sprintf(
-                    'Payment %s is in flight for %s, but only %s is still owed on billing document %s '
-                    .'after a credit note. Cancel the payment before collecting again.',
+                throw PaymentExceedsOutstanding::of(
                     $payment->id,
-                    $payment->amount->formatted(),
-                    $document->outstanding()->formatted(),
                     $billingDocumentId,
-                ));
+                    $payment->amount,
+                    $document->outstanding(),
+                );
             }
 
             return $payment;
@@ -1672,8 +1676,12 @@ final class DatabasePayments implements Payments
         if (! $amount->isPositive()) {
             // Credited in full. Nothing is owed, and a zero or negative
             // collection would reach the gateway as a charge for nothing.
+            // "Nothing outstanding", not "credited in full". Both a fully
+            // credited document and one whose total is zero — a hundred per
+            // cent coupon — arrive here, and telling the second one it was
+            // corrected is a message about something that never happened.
             throw new InvalidArgumentException(
-                "Billing document {$billingDocumentId} has been credited in full; there is nothing to collect."
+                "Nothing is outstanding on billing document {$billingDocumentId}; there is nothing to collect."
             );
         }
 
@@ -1987,6 +1995,35 @@ final class DatabasePayments implements Payments
      */
     private function recordSettlement(PaymentRef $payment): void
     {
+        // MONEY HAS ACTUALLY LANDED, which is the half of this that matters.
+        // The refusal in `collect()` guards the branch where nothing happens —
+        // an in-flight payment being handed back — and the second reviewer's
+        // point is that the settlement path had no check at all: a customer
+        // completing strong authentication pays the pre-credit figure, this
+        // runs, and the ledger books the whole of it against a receivable a
+        // credit note has already partly released. The claim goes negative and
+        // nothing owes the customer the difference back.
+        //
+        // We cannot decide what to do about it: refund, or credit the next
+        // invoice, is a conversation with a customer. What we can do is refuse
+        // to let it pass unseen — the same answer this module already gives to
+        // money arriving after a payment is closed.
+        $document = $this->documents->find($payment->billingDocumentId);
+
+        if ($payment->amount->isGreaterThan($document->outstanding())) {
+            $this->outbox->recordOnce(
+                new OutboxEvent('payment.money_exceeds_outstanding', [
+                    'payment_id' => $payment->id,
+                    'billing_document_id' => $payment->billingDocumentId,
+                    'customer_id' => $payment->customerId,
+                    'amount_minor' => $payment->amount->amountMinor,
+                    'outstanding_minor' => $document->outstanding()->amountMinor,
+                    'currency' => $payment->amount->currency->code,
+                ]),
+                'payment.money_exceeds_outstanding:'.$payment->id,
+            );
+        }
+
         $this->database->connection()->transaction(function () use ($payment): void {
             // Through the contract, not into Billing's table: the document is
             // Billing's row, and reaching into it from here is a boundary

@@ -498,6 +498,19 @@ it('a KÖNYVELÉSI BELSŐSÉGEK nem lépik át a bizalmi határot', function () 
 
     $published = (new PublishedPayload)->of(last_credit_event($documentId));
 
+    // A KULCSHALMAZ EGYEZÉSE, nem csak a két belsőség hiánya. A reviewer
+    // szerint az első alakom pont abban az eseményben hagyta nyitva a rést,
+    // amin a hiba bebizonyosodott: néhány mező meglétét állította és a két
+    // belsőség hiányát, a halmazt soha. Így egy HARMADIK új mező ugyanúgy
+    // kicsúszna, mint az első kettő.
+    /** @var array<string, list<string>> $contract */
+    $contract = config('ventpay.webhooks.published_fields');
+
+    expect(array_keys($published))->toEqualCanonicalizing(
+        $contract['billing_document.credited'],
+        'A publikált alak mezőhalmaza eltér a rögzített szerződéstől.'
+    );
+
     expect($published)->not->toHaveKey('receivable_relief_minor')
         ->and($published)->not->toHaveKey('refund_due_minor')
         // A szabad szöveg jelölve megy ki, nem eldobva: a fogyasztónak tudnia
@@ -520,4 +533,36 @@ it('a helyesbítés AUDITSORA megnevezi a kulcsot', function () {
     $changes = json_decode((string) $row->changes, true, flags: JSON_THROW_ON_ERROR);
 
     expect($changes['idempotency_key'])->toBe('op-2026-114');
+});
+
+it('UGYANAZ A KULCS MÁS DEVIZÁBAN sem csendes siker', function () {
+    // Az ujjlenyomat deviza-fele mérés nélkül állt: a reviewer kivette, és a
+    // teljes `Feature/Billing` zöld maradt. Egy pénz-összehasonlítás mért ág
+    // nélkül nem összehasonlítás, csak egy sor.
+    //
+    // A deviza-ellenőrzés a korai visszatérés UTÁN áll, tehát ezen az úton az
+    // ujjlenyomat az EGYETLEN, ami fog.
+    $documentId = finalized_document();
+
+    test()->documents->credit($documentId, Money::of(5_000, test()->huf), 'Első', 'k-deviza');
+
+    expect(fn () => test()->documents->credit($documentId, Money::of(5_000, euro()), 'Ugyanannyi, más deviza', 'k-deviza'))
+        ->toThrow(InvalidArgumentException::class, 'was already used');
+});
+
+it('a NULLA VÉGÖSSZEGŰ bizonylat leírható marad — az nem helyesbítés', function () {
+    // A száz százalékos kupon. A leírás nullás kivétele a HELYESBÍTÉSRE szól,
+    // nem a nulla kintlévőségre: egy nulla végösszegű bizonylat mindig is
+    // csendben leíródott (a mapper a teljesen nulla eseményt elejti), és ezt
+    // a viselkedést a javítókör nem változtathatja meg.
+    //
+    // A reviewer mérte, hogy a nullás kivétel MÁSODIK feltételének mutációja
+    // a dunning-fixtúrák átírása után négy tesztből egyet hagyott — és az az
+    // egy egy másik fájlban van, amit véletlenül nem írtam át. Ez a teszt a
+    // szabályt magát méri, fixtúráktól függetlenül.
+    $documentId = finalized_document(0, 0);
+
+    $after = test()->documents->writeOff($documentId, 'Dunning kimerült');
+
+    expect($after->status)->toBe(DocumentStatus::Uncollectible);
 });

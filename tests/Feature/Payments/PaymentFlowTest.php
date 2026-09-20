@@ -108,9 +108,63 @@ it('a TELJESEN helyesbített bizonylatból nincs mit beszedni', function () {
     );
 
     expect(fn () => $this->payments->payDocument($this->documentId, $this->method->id))
-        ->toThrow(InvalidArgumentException::class, 'credited in full');
+        ->toThrow(InvalidArgumentException::class, 'Nothing is outstanding');
 
     expect(DB::table('payments')->count())->toBe(0);
+});
+
+it('a MEGÉRKEZETT pénz, ami több a kintlévőségnél, RIADÓT ad', function () {
+    // A harmadik review-kör S-g-je, és a legfontosabb a három közül: az
+    // `exceeds_outstanding` elutasítás azt az ágat őrzi, ahol NEM TÖRTÉNIK
+    // SEMMI (egy úton lévő fizetést visszaadunk). A `recordSettlement()`-nek
+    // viszont három hívója van, és egyik sem nézte a kintlévőséget — tehát a
+    // 3DS-t befejező vevő kifizeti a teljes számlát egy részleges helyesbítő
+    // után, a követelés negatívba fordul, és nincs 2400-as visszajáró arra,
+    // ami tényleg jár neki. Riadó sem szólt, mert az a MÁSIK ágon volt.
+    //
+    // Itt a „rendezve nálunk, kifizetetlen ott" állapotot állítjuk elő — pont
+    // az, amit a gyógyító ág kezel —, és a helyesbítés után a gyógyítás
+    // futtatja a rendezést.
+    $paymentId = (string) Str::uuid();
+
+    DB::table('payments')->insert([
+        'id' => $paymentId,
+        'tenant_id' => $this->tenant->id,
+        'billing_document_id' => $this->documentId,
+        'customer_id' => $this->customer,
+        'payment_method_id' => $this->method->id,
+        'state' => 'succeeded',
+        'amount_minor' => 31_000,
+        'currency' => 'HUF',
+        'gateway_reference' => 'pi_kesz',
+        'settled_at' => now(),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    app(BillingDocuments::class)->credit(
+        $this->documentId,
+        Money::of(5_000, new Currency('HUF', 0)),
+        'Reklamáció',
+        'k-megerkezett',
+    );
+
+    // A gyógyító ág: a fizetés rendezve, a bizonylat nem kifizetett.
+    $this->payments->payDocument($this->documentId, $this->method->id);
+
+    $alarm = DB::table('outbox_events')->where('name', 'payment.money_exceeds_outstanding')->first();
+
+    expect($alarm)->not->toBeNull('A megérkezett többlet nyom nélkül maradt.');
+
+    /** @var array<string, mixed> $payload */
+    $payload = json_decode((string) $alarm->payload, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($payload['amount_minor'])->toBe(31_000)
+        ->and($payload['outstanding_minor'])->toBe(26_000);
+
+    // És a bizonylat attól még kifizetett lesz: a pénz a miénk, a kérdés csak
+    // az, hogy mit adunk vissza belőle — és arról ember dönt.
+    expect(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('paid');
 });
 
 it('ugyanaz a fizetés kétszer indítva egyszer terhel', function () {

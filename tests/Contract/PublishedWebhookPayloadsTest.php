@@ -18,43 +18,27 @@ use Illuminate\Support\Facades\Config;
  * mező nem hiba — de döntés, és ez a teszt kényszeríti ki, hogy valaki
  * meghozza.
  *
- * @var array<string, list<string>>
+ * A listák a KONFIGURÁCIÓBAN élnek (`ventpay.webhooks.published_fields`),
+ * mert két helyen kellenek: itt, és azokban a tesztekben, amik egy VALÓDI
+ * payload kulcshalmazát vetik össze a szerződéssel. A második fajta hiányzott,
+ * amikor egy helyesbítő két könyvelési belsősége szó nélkül átlépte a bizalmi
+ * határt.
+ *
+ * @return array<string, list<string>>
  */
-const PUBLISHED_FIELDS = [
-    'subscription.created' => ['subscription_id', 'customer_id', 'state', 'plan_version_id'],
-    'subscription.changed' => ['subscription_id', 'customer_id', 'state', 'plan_version_id'],
-    'subscription.canceled' => ['subscription_id', 'customer_id', 'state', 'plan_version_id'],
-    'entitlement.changed' => ['customer_id', 'etag'],
-    'billing_document.finalized' => ['billing_document_id', 'subscription_id', 'customer_id', 'total_minor', 'currency'],
-    'billing_document.paid' => ['billing_document_id', 'subscription_id', 'customer_id', 'total_minor', 'currency'],
-    'billing_document.voided' => ['billing_document_id', 'subscription_id', 'reason', 'total_minor', 'currency'],
-    // A helyesbítő: a fogyasztó appnak tudnia kell, hogy egy bizonylatból
-    // levettek. A KÉT ELLENSZÁMLA összegei NINCSENEK itt — azok könyvelési
-    // belsőségek (mi engedünk el követelést és mit adunk vissza), a
-    // fogyasztót a `total_minor` és a maradék érdekli.
-    'billing_document.credited' => ['billing_document_id', 'subscription_id', 'customer_id', 'reason', 'total_minor', 'tax_minor', 'currency'],
-    'payment.succeeded' => ['payment_id', 'billing_document_id', 'customer_id', 'amount_minor', 'currency'],
-    'payment.failed' => ['payment_id', 'billing_document_id', 'customer_id', 'failure_code'],
-    'payment.refunded' => ['payment_id', 'refund_id', 'amount_minor', 'currency'],
-    'payment.requires_action' => ['payment_id', 'billing_document_id', 'customer_id'],
-    'dispute.opened' => ['dispute_id', 'payment_id', 'amount_minor', 'currency'],
-    'dispute.lost' => ['dispute_id', 'payment_id', 'amount_minor', 'currency'],
-    'dispute.won' => ['dispute_id', 'payment_id', 'amount_minor', 'currency'],
-    'token.balance_low' => ['wallet_id', 'customer_id', 'balance', 'threshold'],
-    'token_wallet.credited' => ['wallet_id', 'customer_id', 'tokens', 'reference'],
-    'token_wallet.debited' => ['wallet_id', 'customer_id', 'tokens', 'consumption_key'],
-    'token_wallet.expired' => ['wallet_id', 'customer_id', 'tokens', 'lot_id'],
-    'dunning.started' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'failure_code'],
-    'dunning.recovered' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'reason'],
-    'dunning.exhausted' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'reason'],
-    'dunning.customer_action_required' => ['dunning_process_id', 'billing_document_id', 'customer_id'],
-];
+function published_fields(): array
+{
+    /** @var array<string, list<string>> $fields */
+    $fields = Config::get('ventpay.webhooks.published_fields', []);
+
+    return $fields;
+}
 
 it('minden publikálható eseménynek van rögzített mezőlistája', function () {
     /** @var list<string> $deliverable */
     $deliverable = Config::get('ventpay.webhooks.deliverable', []);
 
-    $undocumented = array_values(array_diff($deliverable, array_keys(PUBLISHED_FIELDS)));
+    $undocumented = array_values(array_diff($deliverable, array_keys(published_fields())));
 
     expect($undocumented)->toBe([], implode("\n", [
         'Publikálható esemény rögzített mezőlista nélkül: '.implode(', ', $undocumented),
@@ -67,7 +51,7 @@ it('a lista nem hivatkozik nem publikálható eseményre', function () {
     /** @var list<string> $deliverable */
     $deliverable = Config::get('ventpay.webhooks.deliverable', []);
 
-    $stale = array_values(array_diff(array_keys(PUBLISHED_FIELDS), $deliverable));
+    $stale = array_values(array_diff(array_keys(published_fields()), $deliverable));
 
     expect($stale)->toBe([], 'Rögzített mezőlista olyan eseményre, ami nem megy ki: '.implode(', ', $stale));
 });

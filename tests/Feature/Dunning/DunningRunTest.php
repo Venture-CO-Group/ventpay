@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -83,6 +84,17 @@ afterEach(function () {
     Carbon::setTestNow();
     Mockery::close();
 });
+
+/**
+ * Saját néven, nem `huf()`: a Pest minden tesztfájlt EGY folyamatba tölt,
+ * tehát egy globális függvény ütközik a `MoneyTest` sajátjával, és a készlet
+ * FATÁLIS hibával áll meg — nem egy piros teszttel. A repó máshol is kimondja
+ * ezt a szabályt; nekem most kellett megtanulnom.
+ */
+function dunning_huf(int $minor): Money
+{
+    return Money::of($minor, new Currency('HUF', 0));
+}
 
 function dunning_start(string $documentId, string $customerId, string $code = 'insufficient_funds'): void
 {
@@ -480,6 +492,137 @@ it('a TELJESEN HELYESBÍTETT bizonylat kiszáll a behajtásból — nem mondja l
     expect($process->state)->toBe('stopped')
         ->and($process->ended_reason)->toBe('document_credited')
         ->and($process->ended_at)->not->toBeNull();
+});
+
+it('a RÉSZLEGES helyesbítő és egy úton lévő fizetés ütközése NEM „elromlottunk”', function () {
+    // A harmadik review-kör blokkolója, és pont abból, amivel a B4-et zártam.
+    // Részleges helyesbítőnél a kintlévőség POZITÍV marad, tehát a folyamat
+    // végigmegy a terhelésig — ott a `collect()` az úton lévő fizetés miatt
+    // elutasít, és a `catch (Throwable)` ezt „a mi oldalunk elromlott"-ként
+    // könyvelte el. Tizenkét halasztás, tizenkét azonos riadósor, majd
+    // `deferred_exhausted` és egy `Log::error`, ami azt mondja az
+    // üzemeltetésnek, hogy javítsa meg a deploymentet — miközben semmi nem
+    // romlott el, csak egy embernek kell döntenie.
+    //
+    // A kivétel mostantól SAJÁT TÍPUS, a létra megkülönbözteti, és a kísérlet
+    // KIHAGYOTT: senki kártyáját nem kérdeztük meg, tehát nem ég el egy fok,
+    // és a valódi maradék behajtható marad, amint valaki feloldja az ütközést.
+    fake_payments(function (): PaymentRef {
+        throw PaymentExceedsOutstanding::of('pay-1', test()->documentId, dunning_huf(12_700), dunning_huf(7_700));
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+
+    foreach ([
+        '2026-05-05T11:00:00+02:00',
+        '2026-05-08T11:00:00+02:00',
+        '2026-05-18T11:00:00+02:00',
+    ] as $moment) {
+        Carbon::setTestNow(Carbon::parse($moment));
+        $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    }
+
+    $process = DB::table('dunning_processes')->where('billing_document_id', $this->documentId)->first();
+
+    // Nem halasztás, tehát nem is „a mi oldalunk kimerült".
+    expect($process->ended_reason)->not->toBe('deferred_exhausted');
+
+    $attempts = DB::table('dunning_attempts')
+        ->where('dunning_process_id', $process->id)
+        ->pluck('outcome')
+        ->unique()
+        ->values()
+        ->all();
+
+    expect($attempts)->toBe(['skipped']);
+
+    // A riadó maga a `Payments` dolga, és ott is van mérve: ez a teszt a
+    // `Payments`-t kicserélte, tehát a valódi `collect()` le sem fut benne.
+    // Amit itt mérni lehet és kell, az a LÉTRA viselkedése.
+});
+
+it('a KIHAGYOTT ütközés nem éget el egy fokot az ütemtervből', function () {
+    // A `skipped` párja: az ütemterv érintetlen marad, tehát az ütközés
+    // feloldása után a behajtás ott folytatódik, ahol tartott.
+    fake_payments(function (): PaymentRef {
+        throw PaymentExceedsOutstanding::of('pay-1', test()->documentId, dunning_huf(12_700), dunning_huf(7_700));
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    $process = DB::table('dunning_processes')->where('billing_document_id', $this->documentId)->first();
+
+    // Nulla elégetett fok, és a folyamat `awaiting_customer` — ugyanaz, mint
+    // amikor nincs mivel fizetni: nem a vevő bukott el, és nem is mi. A
+    // folyamat nem ragad bent: amint valaki feloldja az ütközést (lemondja a
+    // fizetést vagy kiegyenlíti a maradékot), a létra `isSettled()`-je vagy a
+    // következő kísérlet viszi tovább — az `awaiting_customer` lezárását a
+    // „VEVŐRE VÁRÓ folyamat is lezárul" teszt méri.
+    expect((int) $process->attempts)->toBe(0)
+        ->and($process->state)->toBe('awaiting_customer');
+});
+
+it('a VEVŐRE VÁRÓ folyamat is lezárul, ha a bizonylat már nem tartozik', function () {
+    // A harmadik kör S-h-ja. Az `attempt()` új kilépője csak AKTÍV és esedékes
+    // folyamatokat ér el; egy `authentication_required` hibával induló
+    // folyamat `awaiting_customer`-be kerül, `next_attempt_at` nélkül — azt a
+    // létra soha nem hívja meg. Teljes helyesbítő után a bizonylat rendben
+    // volt, az előfizetés élt, de a FOLYAMAT örökre nyitva maradt, és ott lett
+    // volna minden „nyitott behajtási folyamat" riportban.
+    fake_payments(fn (): PaymentRef => charged('failed'));
+
+    dunning_start($this->documentId, $this->customerId, 'authentication_required');
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('dunning_processes')->where('billing_document_id', $this->documentId)->value('state'))
+        ->toBe('awaiting_customer');
+
+    app(BillingDocuments::class)->credit(
+        $this->documentId,
+        Money::of(12_700, new Currency('HUF', 0)),
+        'Teljes helyesbítő',
+        'k-varakozo',
+    );
+
+    Carbon::setTestNow(Carbon::parse('2026-05-18T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    $process = DB::table('dunning_processes')->where('billing_document_id', $this->documentId)->first();
+
+    expect($process->state)->toBe('stopped')
+        ->and($process->ended_reason)->toBe('document_credited')
+        ->and($process->ended_at)->not->toBeNull();
+});
+
+it('a NULLA VÉGÖSSZEGŰ bizonylat lezárása nem nevezi helyesbítésnek', function () {
+    // A száz százalékos kupon. Semmivel nem tartozik — tehát a létra jogosan
+    // lép ki —, de az OK számít: a `document_credited` egy olyan bizonylat
+    // auditnyomába írná, hogy valaki helyesbítette, amit soha senki nem
+    // helyesbített. A harmadik reviewer mérte, hogy a megkülönböztetést semmi
+    // nem fogja.
+    // Saját bizonylat, nullákkal: a `beforeEach`-é már véglegesített, és a
+    // fagyasztó trigger — helyesen — nem engedi az összegeit elmozdítani.
+    $zeroDocument = $this->createBillingDocument($this->tenant->id, 'HUF');
+    DB::table('billing_documents')->where('id', $zeroDocument)->update([
+        'status' => 'open',
+        'finalized_at' => now(),
+    ]);
+    $zeroCustomer = (string) DB::table('billing_documents')->where('id', $zeroDocument)->value('customer_id');
+
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    dunning_start($zeroDocument, $zeroCustomer);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    $process = DB::table('dunning_processes')->where('billing_document_id', $zeroDocument)->first();
+
+    expect($process->ended_reason)->toBe('document_nothing_outstanding');
 });
 
 it('a leírás pontosan EGYSZER történik, hányszor is fut a passz', function () {

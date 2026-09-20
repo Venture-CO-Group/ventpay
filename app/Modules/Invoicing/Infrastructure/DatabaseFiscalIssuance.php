@@ -302,6 +302,10 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         return new IssueInvoiceRequest(
             documentReference: $billingDocumentId,
             buyerName: $customer->name,
+            // The document's TOTAL, deliberately, not what is still
+            // outstanding: an invoice states what was invoiced. A credit note
+            // is corrected by a fiscal credit note of its own, never by
+            // issuing the original for a smaller figure.
             total: $document->total,
             // The period's end is the supply, not today: a document finalised
             // in August for a July period was supplied in July, and the

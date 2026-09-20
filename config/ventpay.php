@@ -239,6 +239,53 @@ return [
          * A name here is a PROMISE. Removing one is a breaking change for the
          * consumer that subscribed to it.
          */
+
+        /*
+         * What each published event carries, by field name.
+         *
+         * Recorded here rather than in the contract test because two things
+         * need it: the test that refuses an undocumented deliverable event,
+         * and the tests that measure a REAL payload's key set against the
+         * contract. The second kind is what was missing when a credit note's
+         * two ledger-internal amounts crossed the trust boundary unnoticed —
+         * the contract test only ever checked that a list EXISTED.
+         *
+         * The list is not yet what the publisher enforces: `PublishedPayload`
+         * is still a deny-list, so a field nobody named goes out. Driving the
+         * publisher from this table is the right shape and a `/v1` decision
+         * rather than a refactor, because it would stop fields that go out
+         * today — HUMAN-QUEUE #64.
+         */
+        'published_fields' => [
+            'subscription.created' => ['subscription_id', 'customer_id', 'state', 'plan_version_id'],
+            'subscription.changed' => ['subscription_id', 'customer_id', 'state', 'plan_version_id'],
+            'subscription.canceled' => ['subscription_id', 'customer_id', 'state', 'plan_version_id'],
+            'entitlement.changed' => ['customer_id', 'etag'],
+            'billing_document.finalized' => ['billing_document_id', 'subscription_id', 'customer_id', 'total_minor', 'currency'],
+            'billing_document.paid' => ['billing_document_id', 'subscription_id', 'customer_id', 'total_minor', 'currency'],
+            'billing_document.voided' => ['billing_document_id', 'subscription_id', 'reason', 'total_minor', 'currency'],
+            // A credit note: the consumer app has to know something came off
+            // a document. The TWO COUNTER-ACCOUNT amounts are not here —
+            // those are bookkeeping internals, and `PublishedPayload` drops
+            // them by name.
+            'billing_document.credited' => ['billing_document_id', 'subscription_id', 'customer_id', 'reason', 'total_minor', 'tax_minor', 'currency', 'occurred_at'],
+            'payment.succeeded' => ['payment_id', 'billing_document_id', 'customer_id', 'amount_minor', 'currency'],
+            'payment.failed' => ['payment_id', 'billing_document_id', 'customer_id', 'failure_code'],
+            'payment.refunded' => ['payment_id', 'refund_id', 'amount_minor', 'currency'],
+            'payment.requires_action' => ['payment_id', 'billing_document_id', 'customer_id'],
+            'dispute.opened' => ['dispute_id', 'payment_id', 'amount_minor', 'currency'],
+            'dispute.lost' => ['dispute_id', 'payment_id', 'amount_minor', 'currency'],
+            'dispute.won' => ['dispute_id', 'payment_id', 'amount_minor', 'currency'],
+            'token.balance_low' => ['wallet_id', 'customer_id', 'balance', 'threshold'],
+            'token_wallet.credited' => ['wallet_id', 'customer_id', 'tokens', 'reference'],
+            'token_wallet.debited' => ['wallet_id', 'customer_id', 'tokens', 'consumption_key'],
+            'token_wallet.expired' => ['wallet_id', 'customer_id', 'tokens', 'lot_id'],
+            'dunning.started' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'failure_code'],
+            'dunning.recovered' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'reason'],
+            'dunning.exhausted' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'reason'],
+            'dunning.customer_action_required' => ['dunning_process_id', 'billing_document_id', 'customer_id'],
+        ],
+
         'deliverable' => [
             // Subscription lifecycle: what a consumer app gates its features
             // on, alongside the entitlement snapshot.
@@ -804,6 +851,9 @@ return [
             // instruction at the provider is for more than is now owed. Only a
             // person can decide: cancel and re-collect, or refund afterwards.
             'payment.exceeds_outstanding',
+            // And the same conflict after the money has actually landed: the
+            // claim is now negative and somebody is owed the difference.
+            'payment.money_exceeds_outstanding',
             // Differences between the provider's books and ours.
             'reconciliation.items_open',
             // A gauge reading arrived for a period that is already invoiced.

@@ -9,6 +9,7 @@ use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Dunning\Domain\DunningProcess;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
@@ -86,7 +87,7 @@ final readonly class RunDunning
             // Told apart from a payment, like the three statuses below are: a
             // credit note is not money we won back, and a recovery rate built
             // on `dunning.recovered` would count it as if it were.
-            $this->processes->recordNoLongerOwed($process->billingDocumentId, 'credited');
+            $this->processes->recordNoLongerOwed($process->billingDocumentId, $this->whySettled($process->billingDocumentId));
 
             return false;
         }
@@ -122,6 +123,31 @@ final readonly class RunDunning
 
         try {
             $payment = $this->payments->chargeOffSession($process->billingDocumentId, $method);
+        } catch (PaymentExceedsOutstanding $e) {
+            // NOT our side breaking, and not the customer's card. A credit
+            // note landed while a payment was in flight, and until a person
+            // cancels that payment there is no amount we could ask for.
+            //
+            // Caught before the general clause on purpose. Read as "we broke",
+            // this deferred twelve times and then stopped the process with
+            // `deferred_exhausted` and an operations line telling somebody to
+            // go and fix a deployment that was working — the very false alarm
+            // this packet removed one door away. The alarm that matters is
+            // already on the outbox, recorded once.
+            //
+            // SKIPPED rather than deferred or failed: nobody's card was asked,
+            // so no attempt was spent, and the remainder — which the customer
+            // does still owe — stays chaseable the moment the conflict is
+            // resolved.
+            Log::warning('A dunning attempt found a payment larger than what is still owed.', [
+                'dunning_process_id' => $process->id,
+                'billing_document_id' => $process->billingDocumentId,
+                'payment_id' => $e->paymentId,
+            ]);
+
+            $this->processes->recordAttempt($process->id, 'skipped');
+
+            return false;
         } catch (Throwable $e) {
             // Our side broke, not the customer's card. A timeout, a database
             // hiccup, a revoked mandate: none of them is the issuer saying no,
@@ -196,6 +222,18 @@ final readonly class RunDunning
                 // the access step that belongs to the same day — the customer
                 // would keep the subscription while the debt was written off.
                 if ($this->isSettled($documentId)) {
+                    // And CLOSE it, not just skip it. `attempt()` closes a
+                    // process it reaches, but it only ever reaches ACTIVE and
+                    // due ones: a process parked in `awaiting_customer` — the
+                    // state an `authentication_required` failure leaves — is
+                    // never attempted again, so a credit note settling its
+                    // document left it open for ever, in every report of
+                    // outstanding collections. The second reviewer found it.
+                    //
+                    // Idempotent on the repository's side: a process already
+                    // ended is left alone.
+                    $this->processes->recordNoLongerOwed($documentId, $this->whySettled($documentId));
+
                     continue;
                 }
 
@@ -338,6 +376,23 @@ final readonly class RunDunning
      * So the question the ladder asks is the one it actually means: is
      * anything still owed.
      */
+    /**
+     * Why a document owes nothing, in the ledger's own terms.
+     *
+     * Two different facts wear the same shape here. A document credited in
+     * full owes nothing because somebody took the claim back; a document whose
+     * total is zero — a hundred per cent coupon — owes nothing because there
+     * was never anything to owe. The first version called both `credited`,
+     * which put a word into the audit trail of a document nobody had ever
+     * corrected.
+     */
+    private function whySettled(string $billingDocumentId): string
+    {
+        return $this->documents->find($billingDocumentId)->credited->isPositive()
+            ? 'credited'
+            : 'nothing_outstanding';
+    }
+
     private function isSettled(string $billingDocumentId): bool
     {
         $document = $this->documents->find($billingDocumentId);

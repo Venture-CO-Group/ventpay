@@ -14,6 +14,7 @@ use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Payment\ConcurrentPaymentChange;
 use App\Modules\Payments\Domain\Payment\ForbiddenPaymentTransition;
 use App\Modules\Payments\Domain\Payment\GatewayWouldNotCancel;
+use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Payments\Domain\Payment\RefundTooLarge;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -119,7 +120,11 @@ it('az ÚTON LÉVŐ fizetés nem szedi be a helyesbítés előtti összeget', fu
     );
 
     expect(fn () => $this->payments->payDocument($this->documentId, $this->method->id))
-        ->toThrow(InvalidArgumentException::class, 'Cancel the payment before collecting again');
+        // SAJÁT TÍPUS, és ezt az állítás is kimondja. Egy sima
+        // `InvalidArgumentException` a behajtási létrában „a mi oldalunk
+        // elromlott"-ként olvasódott, tizenkét halasztással és egy hamis
+        // üzemeltetési riadóval — a típus az, ami megkülönbözteti.
+        ->toThrow(PaymentExceedsOutstanding::class, 'Cancel the payment before collecting again');
 
     // A riadó a nyom: a `ventpay.outbox.alarms` listán van, tehát valaki
     // ránéz — vagy ránéz majd, amint a ventMail él (HUMAN-QUEUE #26).
@@ -131,6 +136,14 @@ it('az ÚTON LÉVŐ fizetés nem szedi be a helyesbítés előtti összeget', fu
     $payload = json_decode((string) $alarm->payload, true, flags: JSON_THROW_ON_ERROR);
 
     expect($payload['outstanding_minor'])->toBe($payload['amount_minor'] - 5_000);
+
+    // ÉS EGYSZER SZÓL. A behajtási létra minden passzban ideér, amíg valaki
+    // fel nem oldja az ütközést — egy olyan listán, aminek az a rendeltetése,
+    // hogy ember nézi meg, tizenkét azonos bejegyzés nem riadó, hanem zaj.
+    expect(fn () => $this->payments->payDocument($this->documentId, $this->method->id))
+        ->toThrow(PaymentExceedsOutstanding::class);
+
+    expect(DB::table('outbox_events')->where('name', 'payment.exceeds_outstanding')->count())->toBe(1);
 });
 
 it('a 3DS-t kérő első fizetés átirányítási adatot ad, nem hibát', function () {

@@ -3690,6 +3690,18 @@ nagyobb lett volna, mint amit egy második reviewer végig tud olvasni.
 
 ---
 
+### BACKLOG az M6.3-ból — a készlet SORRENDFÜGGŐ
+
+A harmadik review-kör mellékes megfigyelése, és nem ehhez a packethez köthető:
+`pest tests/Feature/Dunning tests/Feature/Billing` sorrendben **209 teszt bukik**
+(`tenants_slug_unique`, „alpha already exists”), a bukások közvetlenül a
+`BillingRunPerformanceTest` (tízezer előfizetés, ~104 s) után indulnak.
+Önmagában mindkét könyvtár zöld, és a CI mai sorrendjében is zöld.
+
+Nincs megvizsgálva. Ha a CI valaha átrendezi a futást, ez egy napot el fog
+vinni — és a hibakép („egy másik teszt bérlője már létezik”) nem fogja
+megmondani, hogy a tranzakció-kezelés hol szakadt el.
+
 ## M6.3 packet — A helyesbítő ága, és ami nem fordul vissza magától (2026-09-20)
 
 Ág: `feat/m6-credit-note-ledger`. HUMAN-QUEUE #55 és #1/b, tulajdonosi
@@ -3881,5 +3893,56 @@ Amit a második kör még hozott:
   behajtási teszthez amúgy is fikció. Most összegekkel
 
 Hat új mutáció, mind piros. `make check`: 2625 passed, 55 509 assertions.
+
+### A HARMADIK review-kör — a minta harmadszor is tartotta magát
+
+A B4 és a B5 zárva; a reviewer mind a hat mutációmat megismételte. **És a
+harmadik javítókör csinálta a harmadik hibát**, megint pont ott, ahol az
+előzőt zártam:
+
+- **B6 — a `collect()` új kivétele a behajtási létrában „elromlottunk"-ká vált.**
+  RÉSZLEGES helyesbítőnél a kintlévőség pozitív marad, tehát a B4 új kilépője
+  nem fog: a folyamat elmegy a terhelésig, ott az úton lévő fizetés miatt
+  elutasítás jön, és a `catch (Throwable)` ezt halasztásnak könyveli. Tizenkét
+  halasztás, tizenkét azonos riadósor, `deferred_exhausted`, és egy `Log::error`
+  arról, hogy javítsuk meg a deploymentet — **szó szerint az a hamis riasztás,
+  aminek a megszüntetése a B4 fele volt, egy másik ajtón visszajőve.** A kivétel
+  most saját típus (`PaymentExceedsOutstanding`), a létra megkülönbözteti, a
+  kísérlet KIHAGYOTT (nem ég el fok, a maradék behajtható marad), és a riadó
+  `recordOnce`
+
+És a legfontosabb, amit a reviewer önállóan talált:
+
+- **S-g — az őr a rossz oldalon állt.** Az `exceeds_outstanding` azt az ágat
+  őrizte, ahol NEM TÖRTÉNIK SEMMI (egy úton lévő fizetést visszaadunk). A
+  `recordSettlement()`-nek három hívója van, és egyik sem nézte a
+  kintlévőséget — **ahol a pénz TÉNYLEG leszáll, ott nem volt ellenőrzés.**
+  A 3DS-t befejező vevő kifizeti a teljes számlát egy részleges helyesbítő
+  után, a követelés negatívba fordul, és nincs visszajáró arra, ami jár neki.
+  Most `payment.money_exceeds_outstanding` riadó szól — dönteni nem tudunk
+  helyette, észrevenni igen
+- **S-h — a B4 javítása feltételes volt.** Az `attempt()` új kilépője csak
+  AKTÍV és esedékes folyamatot ér el; egy `awaiting_customer` sor — amibe egy
+  `authentication_required` hiba teszi — soha nem záródott le. A létra most
+  zárja
+- **S-i — a fixtúra-átírásom megfelezte egy őr mérését**, és egy viselkedést
+  csendben megváltoztatott: a nulla végösszegű bizonylat (a száz százalékos
+  kupon) három helyen „teljesen helyesbítettként" jelent meg, holott soha senki
+  nem helyesbítette. Külön ok (`nothing_outstanding`), külön teszt, és egy
+  fixtúráktól független teszt a nullás leírásra
+- **S-j — az idempotencia-ujjlenyomat deviza-fele mérés nélkül állt**: a
+  reviewer kivette, és a teljes `Feature/Billing` zöld maradt
+- **S-k — a `PUBLISHED_FIELDS` továbbra sem egyezett a valódi payloaddal.** A
+  mezőlisták most a konfigurációban élnek, és a teszt a KULCSHALMAZ egyezését
+  méri, nem néhány mező meglétét
+
+**A három kör egy mondatban:** minden javítás új állapotot hozott létre, és
+minden alkalommal egy réteggel odébb nem volt senki, aki tudott volna róla.
+Harmadszorra a reviewer előre megmondta, hogy keresni fogja — és megtalálta.
+
+Hét új mutáció, **kettő túlélte** és lett belőlük teszt (az S-g rendezési ága
+és az S-i megkülönböztetése), majd mind piros. `make check`: 2632 passed,
+55 544 assertions. Két új kapu: **#66** (a `paid` webhook végösszege eltérhet a
+befolyt pénztől) és a BACKLOG sorrendfüggőség-sora.
 
 
