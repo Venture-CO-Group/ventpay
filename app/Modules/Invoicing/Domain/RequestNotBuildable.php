@@ -25,6 +25,13 @@ use RuntimeException;
  * `RuntimeException` rather than a marker on the existing ones, because
  * `QueryException` is itself a `RuntimeException`: only a distinct class
  * actually separates the two.
+ *
+ * WHERE IT IS SEEN, and where it is not: only refusals raised while BUILDING
+ * a request reach the handler that reads this type. The ones raised while
+ * OPENING the row — no active invoicer account, a document already stornoed —
+ * happen before any row exists to write a code onto, so they travel straight
+ * out to the queue. They carry this type anyway, because what they say about
+ * themselves should not depend on which side of one line they are thrown from.
  */
 final class RequestNotBuildable extends RuntimeException
 {

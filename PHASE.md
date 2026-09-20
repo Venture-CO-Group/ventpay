@@ -3973,6 +3973,40 @@ megváltoztathatatlan —, és ez a kommentben ki van mondva, nem lefedettségne
 Négy ültetett defekt piros; az S22 mindkét iránya (üzenet mindig / osztály
 mindig) külön mérve. `make check`: 2676 passed, 55 688 assertions.
 
+### A HATODIK kör — a visszanyitás pont arra nem működött, amiért megépült
+
+- **B6 — a `reopen()` a `storno_outcome_unknown`-t nem tudta feloldani.** Az
+  elutasítás üzenete szó szerint előírja az eljárást: *nézd meg a
+  szolgáltatónál, hogy van-e sztornó, aztán nyisd vissza*. Aki követte,
+  **hurokba futott**: a visszanyitás szándékosan megtartja az `attempts`-et,
+  tehát a visszanyitott kísérlet mindig legalább a második, mindig a
+  visszakérdezés ágára megy, mindig nem talál semmit — pontosan azt, amit az
+  operátor épp megállapított —, és ugyanazzal a kóddal utasít el újra. Az
+  egyetlen kimenet a plafon volt, ami nem feloldás, csak másik zsákutca.
+
+  **A fogalmi hiba, amit a reviewer kimondott:** a `fiscal_documents.attempts`
+  egy **újrapróbálkozási keret**, nem történet. A történet a
+  `fiscal_document_attempts`, soronként, digesttel, nyolc évig. A kettő
+  összekeverése tette a visszanyitást használhatatlanná.
+
+  Amit az ember hozzáad, az egy **tény, amit a rendszer nem tudott megszerezni
+  magának** — „megnéztem, a szolgáltatónál nincs semmi" —, és annak saját
+  helye lett (`outcome_established_at`). **Egyetlen küldésre szól:** az
+  igénylés elhasználja, mert miután egyszer kérdeztünk, az állapot megint
+  ismeretlen. Egy állandó engedély sztornót újraküldeni pont az, amit ez az
+  egész út megtiltani hivatott.
+
+- **S25** — a proforma/nyugta-ág az AUDIT és az ÁLLAPOTÍRÁS UTÁN utasított el,
+  tranzakció nélkül: az operátor hibát látott volna egy félig megtörtént
+  művelet után. Az osztály a saját szabályát mondja ki máshol — *built before
+  the claim, because building it can refuse* —, és most itt is követi
+- **N21** — a szerződések `InvalidArgumentException`-e visszakerült a megtartott
+  üzenetek közé: azok azonosítót és egy mondatot hordoznak, nem személyes
+  adatot, és ez a leggyakoribb valódi ok
+
+Négy ültetett defekt, mind piros. `make check`: 2678 passed, 55 719
+assertions.
+
 *És egy ismerős buktató: a két új teszt önmagában zöld volt, a teljes
 készletben piros — `created_at` szerint kerestem „a legutóbbi" kísérletet,
 miközben az óra áll. Ugyanaz a lecke, amit az outbox-eseményeknél már

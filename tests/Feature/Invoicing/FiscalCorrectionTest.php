@@ -898,3 +898,112 @@ it('egy SZÁNDÉKOS elutasítás üzenete VISZONT megmarad — az olvasásra ír
     expect((string) $attempt->error_message)->toContain('no issued fiscal invoice')
         ->and((string) $attempt->error_code)->toBe('request_not_buildable');
 });
+
+it('a VISSZANYITOTT sztornó VÉGIG megy — ez az egész parancs értelme', function () {
+    // A hatodik kör blokkolója, végigjátszva. Az elutasítás üzenete szó
+    // szerint ezt az eljárást írja elő: nézd meg a szolgáltatónál, hogy van-e
+    // sztornó, aztán nyisd vissza. Aki követte, hurokba futott.
+    //
+    // A visszanyitás szándékosan MEGTARTJA az `attempts`-et, tehát a
+    // visszanyitott kísérlet mindig legalább a második — a visszakérdezés
+    // ágára megy, nem talál semmit (pontosan azt, amit az operátor
+    // megállapított), és UGYANAZZAL a kóddal utasít el újra. Az egyetlen
+    // kimenet a plafon volt, ami nem feloldás, csak másik zsákutca.
+    //
+    // A fogalmi hiba: az `attempts` egy ÚJRAPRÓBÁLKOZÁSI KERET, nem a
+    // történet. A történet a `fiscal_document_attempts`. Amit az ember
+    // hozzáad, az egy TÉNY, amit a rendszer nem tudott megszerezni magának —
+    // és annak saját helye lett.
+    // A `reopen()` munkát is indít, és a sync driver azonnal lefuttatná —
+    // itt viszont a LÉPÉSEKET akarjuk mérni, egyenként. A dispatch tényét a
+    // „VISSZANYITÁS MUNKÁT is indít" teszt méri.
+    Queue::fake();
+
+    $stornoAttempts = 0;
+
+    correcting_invoicer(function (object $request) use (&$stornoAttempts): FiscalDocumentResult {
+        if ($request instanceof StornoRequest) {
+            $stornoAttempts++;
+
+            if ($stornoAttempts === 1) {
+                throw InvoicerUnavailable::because('a szolgáltató nem válaszolt');
+            }
+
+            return new FiscalDocumentResult(
+                kind: FiscalDocumentKind::Storno,
+                externalId: 'EXT-ST', number: '2026-S-1', isFiscal: true, navStatus: 'not_reported',
+            );
+        }
+
+        return new FiscalDocumentResult(
+            kind: FiscalDocumentKind::Invoice,
+            externalId: 'EXT-1', number: '2026-A-1', isFiscal: true, navStatus: 'not_reported',
+        );
+    });
+
+    $documentId = invoiced_document();
+    $creditId = credit_of($documentId, 12_700);
+
+    // 1. Az első sztornó időtúllépést kap.
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))->toThrow(InvoicerUnavailable::class);
+
+    // 2. A második kísérlet visszakérdez, nem talál, és MEGÁLL — helyesen.
+    app(FiscalIssuance::class)->correctFor($creditId);
+
+    $fiscalId = (string) DB::table('fiscal_documents')->where('billing_document_credit_id', $creditId)->value('id');
+
+    expect(DB::table('fiscal_documents')->where('id', $fiscalId)->value('last_error_code'))
+        ->toBe('storno_outcome_unknown');
+
+    // 3. Az operátor megnézi a szolgáltatónál: NINCS sztornó. Visszanyitja.
+    app(FiscalIssuance::class)->reopen($fiscalId, 'A szolgáltatónál nincs sztornó, ellenőrizve', 'Kovács Anna');
+
+    // 4. És a job MOST már elküldi. Ez az az állítás, ami az előző alakban
+    //    hamis volt.
+    app(FiscalIssuance::class)->correctFor($creditId);
+
+    $row = DB::table('fiscal_documents')->where('id', $fiscalId)->first();
+
+    expect($row->state)->toBe('issued')
+        ->and($row->number)->toBe('2026-S-1')
+        // A felhatalmazás ELFOGYOTT: egy küldésre szólt, nem állandó
+        // engedélyre, hogy sztornót újraküldjünk.
+        ->and($row->outcome_established_at)->toBeNull();
+});
+
+it('az EMBERI MEGÁLLAPÍTÁS egyetlen küldésre szól, nem állandó engedélyre', function () {
+    // Ha a küldés után is állna, minden későbbi bizonytalanság újraküldést
+    // engedne — pontosan az, amit a sztornó-ág megtiltani hivatott.
+    Queue::fake();
+
+    correcting_invoicer(function (object $request): FiscalDocumentResult {
+        if ($request instanceof StornoRequest) {
+            throw InvoicerUnavailable::because('a szolgáltató nem válaszolt');
+        }
+
+        return new FiscalDocumentResult(
+            kind: FiscalDocumentKind::Invoice,
+            externalId: 'EXT-1', number: '2026-A-1', isFiscal: true, navStatus: 'not_reported',
+        );
+    });
+
+    $documentId = invoiced_document();
+    $creditId = credit_of($documentId, 12_700);
+
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))->toThrow(InvoicerUnavailable::class);
+    app(FiscalIssuance::class)->correctFor($creditId);
+
+    $fiscalId = (string) DB::table('fiscal_documents')->where('billing_document_credit_id', $creditId)->value('id');
+
+    app(FiscalIssuance::class)->reopen($fiscalId, 'Ellenőrizve', 'Kovács Anna');
+
+    // A felhatalmazott küldés megtörténik — és megint nincs válasz.
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))->toThrow(InvoicerUnavailable::class);
+
+    // A KÖVETKEZŐ kísérlet már megint megáll: a rendszer ismét nem tudja,
+    // mi van a szolgáltatónál.
+    app(FiscalIssuance::class)->correctFor($creditId);
+
+    expect(DB::table('fiscal_documents')->where('id', $fiscalId)->value('last_error_code'))
+        ->toBe('storno_outcome_unknown');
+});

@@ -142,7 +142,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             ),
             fn (object $request, int $attempt): FiscalDocumentResult => $attempt > 1
                 ? $this->invoicer->findByReference($this->correctionReference($creditId))
-                    ?? $this->retryOrRefuse($request)
+                    ?? $this->retryOrRefuse($request, $existing?->outcome_established_at !== null)
                 : $this->askFor($request),
         );
     }
@@ -251,12 +251,22 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                     hash('sha256', ''),
                     'unknown',
                     'request_not_buildable',
-                    // Only a DELIBERATE refusal's words are kept. Its message
-                    // was written to be read and names the missing
-                    // precondition; anything else could be a QueryException,
-                    // whose message is the statement with its bindings — a
-                    // buyer's name in a table that stands for eight years.
-                    $e instanceof RequestNotBuildable ? $e->getMessage() : $e::class,
+                    // Only a DELIBERATE refusal's words are kept. Those were
+                    // written to be read and name the missing precondition;
+                    // anything else could be a QueryException, whose message
+                    // is the statement with its bindings — a buyer's name in a
+                    // table that stands for eight years.
+                    //
+                    // The contracts' `InvalidArgumentException` counts as
+                    // deliberate: by convention in this repository those carry
+                    // an id and a sentence and never a person's details, and
+                    // they are the likeliest real cause here — a credit note
+                    // or a document not visible yet. Reducing them to a class
+                    // name would cost the trail its most useful line for
+                    // nothing.
+                    $e instanceof RequestNotBuildable || $e instanceof InvalidArgumentException
+                        ? $e->getMessage()
+                        : $e::class,
                 );
             }
 
@@ -400,6 +410,22 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             );
         }
 
+        if ((string) $row->kind !== 'invoice' && $row->billing_document_credit_id === null) {
+            // A proforma or a receipt: nothing in this system issues one, so
+            // there is no job to start — and saying so BEFORE anything is
+            // written is the point. The first version audited the reopening
+            // and moved the row to `pending` and only then raised, leaving the
+            // operator an error message after an operation that had half
+            // happened, with no transaction to roll it back. This class says
+            // the rule elsewhere in its own words: built before the claim,
+            // because building it can refuse.
+            throw new InvalidArgumentException(sprintf(
+                'Fiscal document %s is a %s, which nothing issues automatically; there is no work to reopen.',
+                $fiscalDocumentId,
+                (string) $row->kind,
+            ));
+        }
+
         // Not an error when it is already pending — an operator working a list
         // of stuck documents should not have to check first — but it is not
         // NOTHING either: a person ran a deliberate command with a reason and
@@ -431,6 +457,10 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                 ->update([
                     'state' => 'pending',
                     'claimed_at' => null,
+                    // What the operator contributed, and the only thing that
+                    // makes a reopened storno any different from the attempt
+                    // before it: they went and looked.
+                    'outcome_established_at' => Date::now(),
                     'updated_at' => Date::now(),
                 ]);
         }
@@ -458,16 +488,6 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             IssueFiscalDocument::dispatch($tenantId, (string) $row->billing_document_id);
 
             return;
-        }
-
-        if ($row->billing_document_credit_id === null) {
-            // A proforma or a receipt: nothing in this system issues one yet,
-            // so there is no job to start. Said rather than silently skipped.
-            throw new InvalidArgumentException(sprintf(
-                'Fiscal document %s is a %s, which nothing issues automatically; it is reopened but not queued.',
-                $fiscalDocumentId,
-                (string) $row->kind,
-            ));
         }
 
         CorrectFiscalDocument::dispatch($tenantId, (string) $row->billing_document_credit_id);
@@ -504,6 +524,11 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             ->update([
                 'attempts' => $to,
                 'claimed_at' => $now,
+                // SPENT. What a person established was true when they looked;
+                // once we have asked the provider again it is unknown once
+                // more, and a standing permission to re-send a storno is the
+                // thing this whole path exists to prevent.
+                'outcome_established_at' => null,
                 'updated_at' => $now,
             ]) === 1;
     }
@@ -545,9 +570,11 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      * "nothing happened" — the same answer this system gives an unknown
      * payment, one module over.
      */
-    private function retryOrRefuse(CorrectionRequest|StornoRequest $request): FiscalDocumentResult
-    {
-        if ($request instanceof StornoRequest) {
+    private function retryOrRefuse(
+        CorrectionRequest|StornoRequest $request,
+        bool $outcomeEstablished,
+    ): FiscalDocumentResult {
+        if ($request instanceof StornoRequest && ! $outcomeEstablished) {
             // `InvoicerRejected` rather than `InvoicerUnavailable`, and the
             // difference is the whole point: unavailable means retry, refused
             // means a person. The row lands in `failed` with this code, which
@@ -562,6 +589,14 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             );
         }
 
+        // A PERSON HAS LOOKED, and said the provider has nothing. That is a
+        // fact this system could not obtain for itself, and it authorises one
+        // send — the claim clears the flag, so the next attempt is back to
+        // refusing. Without it the reopening this refusal RECOMMENDS was
+        // useless: the reopened attempt is always at least the second, always
+        // takes the query-back, always finds the nothing the operator had just
+        // confirmed, and refuses again with the same code. A loop whose only
+        // exit was the abandonment ceiling.
         return $this->askFor($request);
     }
 
