@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Invoicing\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
-use App\Modules\Billing\Domain\Documents\CreditNoteRef;
-use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
@@ -115,10 +113,22 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         return $this->perform(
             $existing,
             fn (): object => $this->openCorrection($creditId),
-            fn (string $key): object => $this->correctionRequest($creditId, $key),
+            // S11: the request's SHAPE follows the row's `kind`, not a fresh
+            // decision. On a retry `openCorrection()` does not run, so
+            // recomputing here could build a storno for a row the unique index
+            // and the idempotency key have already committed to a correction —
+            // the provider would then receive a storno under a key that says
+            // correction.
+            fn (string $key): object => $this->correctionRequest(
+                $creditId,
+                $key,
+                $existing === null
+                    ? $this->kindForCredit($creditId)
+                    : FiscalDocumentKind::from((string) $existing->kind),
+            ),
             fn (object $request, int $attempt): FiscalDocumentResult => $attempt > 1
                 ? $this->invoicer->findByReference($this->correctionReference($creditId))
-                    ?? $this->askFor($request)
+                    ?? $this->retryOrRefuse($request)
                 : $this->askFor($request),
         );
     }
@@ -152,10 +162,34 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         $attempt = (int) $document->attempts + 1;
 
         // Built BEFORE the claim, because building it can refuse — a customer
-        // with no name is the standing example — and a refusal thrown while
-        // holding the lease would leave the document claimed by an attempt
-        // that never happened. Nothing here talks to the provider.
-        $request = $build((string) $document->idempotency_key);
+        // with no name, an invoice that is not fiscal — and a refusal thrown
+        // while holding the lease would leave the document claimed by an
+        // attempt that never happened. Nothing here talks to the provider.
+        //
+        // AND A REFUSAL CLOSES THE ROW. Left `pending` with `attempts = 0`,
+        // nothing would ever move it on: the claim never ran, so the counter
+        // never moves and the abandonment threshold is never reached — this
+        // class's own remark about a week-old pending row looking exactly like
+        // a minute-old one, come true. With a null invoicer that is not an
+        // edge case but the ordinary development path: every credit note would
+        // leave one behind, plus a dead letter.
+        //
+        // Closed rather than built earlier, deliberately. Moving the build
+        // before `$open()` would take the state check in `claim()` out of the
+        // path a concurrent issuance runs through, and a unique-index
+        // violation is a worse answer than a clean stand-down.
+        try {
+            $request = $build((string) $document->idempotency_key);
+        } catch (Throwable $e) {
+            $this->documents()->where('id', $id)->update([
+                'state' => 'failed',
+                'last_error_code' => 'request_not_buildable',
+                'updated_at' => Date::now(),
+            ]);
+
+            throw $e;
+        }
+
         $digest = $this->digest($request);
 
         if (! $this->claim($id, (int) $document->attempts, $attempt)) {
@@ -304,17 +338,43 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
     }
 
     /**
-     * Our own name for a correction, as the provider will know it.
+     * A retry after an outcome nobody could establish — and the storno's
+     * answer to it is NO.
      *
-     * The credit note's id rather than the billing document's: `rendelesSzam`
-     * is what `findByReference` searches on, and two corrections of one
-     * document sharing a reference would make the query-back answer with
-     * whichever came first — which is the query-back saying "already issued"
-     * about the wrong document.
+     * The query-back above is what makes retrying safe: it asks whether the
+     * document already exists before asking for it again. For a correction
+     * that holds, because the correction's body carries our reference and the
+     * provider can be searched on it.
+     *
+     * A STORNO CANNOT BE TRUSTED TO THAT YET. Its body now carries the same
+     * reference and key, but whether `xmlszamlast` accepts either is exactly
+     * what HUMAN-QUEUE #3 has not answered — and a query-back that silently
+     * finds nothing turns into "ask again", which on this path means
+     * cancelling an invoice that may already be cancelled. A second storno is
+     * either a rejection we never retry (leaving a row that says no storno
+     * exists while the invoice is void at the tax authority) or a second
+     * numbered, reported document. Neither is recoverable from here.
+     *
+     * So it refuses, and a person picks it up. "I cannot tell you" is not
+     * "nothing happened" — the same answer this system gives an unknown
+     * payment, one module over.
      */
+    private function retryOrRefuse(CorrectionRequest|StornoRequest $request): FiscalDocumentResult
+    {
+        if ($request instanceof StornoRequest) {
+            // `InvoicerRejected` rather than `InvoicerUnavailable`, and the
+            // difference is the whole point: unavailable means retry, refused
+            // means a person. The row lands in `failed` with this code, which
+            // is what a report of stuck documents reads.
+            throw InvoicerRejected::withCode('storno_outcome_unknown');
+        }
+
+        return $this->askFor($request);
+    }
+
     /**
      * Whichever document the kind decided on. One line, so the decision stays
-     * where `kindFor()` made it rather than being re-made here.
+     * where the row's own `kind` put it rather than being re-made here.
      */
     private function askFor(CorrectionRequest|StornoRequest $request): FiscalDocumentResult
     {
@@ -323,6 +383,16 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             : $this->invoicer->correct($request);
     }
 
+    /**
+     * Our own name for a credit note's fiscal document, as the provider will
+     * know it.
+     *
+     * The credit note's id rather than the billing document's: `rendelesSzam`
+     * is what `findByReference` searches on, and two corrections of one
+     * document sharing a reference would make the query-back answer with
+     * whichever came first — the query-back saying "already issued" about the
+     * wrong document.
+     */
     private function correctionReference(string $creditId): string
     {
         return 'credit:'.$creditId;
@@ -331,8 +401,22 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
     private function openCorrection(string $creditId): object
     {
         $credit = $this->documentsRead->creditNote($creditId);
-        $document = $this->documentsRead->find($credit->billingDocumentId);
-        $kind = $this->kindFor($credit, $document);
+        $kind = $this->kindForCredit($creditId);
+
+        if ($kind === FiscalDocumentKind::Storno && $this->documents()
+            ->where('billing_document_id', $credit->billingDocumentId)
+            ->where('kind', 'storno')
+            ->exists()) {
+            // Said here rather than left to the unique index. The index would
+            // refuse it too — and arrive at the queue as a raw QueryException
+            // whose class is all the failure log keeps, eight retries and a
+            // dead letter later, with nothing saying that the invoice was
+            // already cancelled.
+            throw new RuntimeException(sprintf(
+                'Billing document %s has already been stornoed; a second full credit note has nothing left to cancel.',
+                $credit->billingDocumentId,
+            ));
+        }
 
         $account = $this->database->connection()
             ->table('invoicer_accounts')
@@ -372,8 +456,11 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         return $row;
     }
 
-    private function correctionRequest(string $creditId, string $idempotencyKey): CorrectionRequest|StornoRequest
-    {
+    private function correctionRequest(
+        string $creditId,
+        string $idempotencyKey,
+        FiscalDocumentKind $kind,
+    ): CorrectionRequest|StornoRequest {
         $credit = $this->documentsRead->creditNote($creditId);
         $document = $this->documentsRead->find($credit->billingDocumentId);
         $customer = $this->customers->find($document->customerId);
@@ -411,13 +498,14 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             ));
         }
 
-        if ($this->kindFor($credit, $document) === FiscalDocumentKind::Storno) {
+        if ($kind === FiscalDocumentKind::Storno) {
             // The whole invoice comes back. A storno needs nothing but the
             // number it cancels — it makes no claim about amounts, because it
             // says the supply did not happen at all.
             return new StornoRequest(
                 number: (string) $invoice->number,
                 reason: $credit->reason,
+                documentReference: $this->correctionReference($creditId),
                 idempotencyKey: $idempotencyKey,
             );
         }
@@ -461,9 +549,14 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      * to add up to the total are two corrections, because neither of them on
      * its own says the sale did not happen.
      */
-    private function kindFor(CreditNoteRef $credit, DocumentRef $document): FiscalDocumentKind
+    private function kindForCredit(string $creditId): FiscalDocumentKind
     {
-        return StornoOrCorrection::forRefund($document->total, $credit->amount);
+        $credit = $this->documentsRead->creditNote($creditId);
+
+        return StornoOrCorrection::forRefund(
+            $this->documentsRead->find($credit->billingDocumentId)->total,
+            $credit->amount,
+        );
     }
 
     private function open(string $billingDocumentId): object

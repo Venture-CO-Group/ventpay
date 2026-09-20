@@ -87,7 +87,7 @@ it('másik bizonylat másik sorszámot kap', function () {
 
 it('a fajta is beleszámít — ugyanabból a kulcsból nem lesz két azonos dokumentum', function () {
     $issued = $this->invoicer->issue($this->request);
-    $storno = $this->invoicer->storno(new StornoRequest('NULL-INV-0001', 'teljes', 'issue:bd_1'));
+    $storno = $this->invoicer->storno(new StornoRequest('NULL-INV-0001', 'teljes', 'credit:c1', 'issue:bd_1'));
 
     expect($issued->externalId)->not->toBe($storno->externalId);
 });
@@ -121,7 +121,7 @@ it('nem hív NAV-ot, és nem állít NAV-státuszt', function () {
 it('a sztornó, a helyesbítő, a díjbekérő és a nyugta saját fajtát kap', function () {
     $total = Money::of(12_700, $this->huf);
 
-    expect($this->invoicer->storno(new StornoRequest('NULL-INV-0001', 'teljes', 'k1'))->kind)
+    expect($this->invoicer->storno(new StornoRequest('NULL-INV-0001', 'teljes', 'credit:c1', 'k1'))->kind)
         ->toBe(FiscalDocumentKind::Storno)
         ->and($this->invoicer->correct(new CorrectionRequest('NULL-INV-0001', 'javítás', $total, 'Alpha Kft.', '2026-04-10', 'bd_1', 'k2'))->kind)
         ->toBe(FiscalDocumentKind::Correction)

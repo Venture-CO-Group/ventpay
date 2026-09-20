@@ -3837,6 +3837,66 @@ ugyanazt érti-e alatta, aki utánam olvassa.*
 Nyolc ültetett defekt, mind piros. `make check`: 2662 passed, 55 600
 assertions.
 
+### A HARMADIK kör — és a blokkoló megint a javításból jött
+
+- **B3 — a sztornó örökölte a helyesbítő visszakérdezését, üresen.** A sztornó
+  törzse `referenceBody()`-t használt, ami az agent kulcsot és a számlaszámot
+  küldi, **semmi mást**: se `rendelesSzam`, se idempotencia-kulcs. Az
+  időtúllépés utáni visszakérdezés tehát olyan hivatkozásra keresett, **amit a
+  szolgáltató soha nem látott** — nem talált semmit, és a `?? askFor()`
+  MÁSODSZOR sztornózott egy már érvénytelenített számlát.
+
+  *A reviewer az időzítést is megmondta:* ma a not-found kódok listája üres,
+  tehát minden elutasítás kimaradásnak olvasódik, és a hiba még nem éles. **Az
+  `INVOICING_LIVE` előfeltétele viszont pont az a lista** — a defektus akkor
+  kapcsolna be, amikor a kapu kinyílik.
+
+  A törzs mostantól viszi a hivatkozást és a kulcsot, **és a bizonytalan
+  kimenetelű sztornót nem küldjük el másodszor**: `storno_outcome_unknown`
+  kóddal `failed`, ember kell hozzá. „Nem tudom megmondani" és „nem történt
+  semmi" két különböző válasz — egy visszafordíthatatlan okiratnál a
+  másodiknak hinni nem opció.
+
+A SHOULD-okból:
+
+- **S11** — az újrapróbáláson az `openCorrection()` nem fut le, tehát a kérés
+  alakját a SOR fajtájának kell eldöntenie, nem egy friss számításnak.
+  Különben egy régi `correction` sorra sztornó menne ki `fiscal:correction:…`
+  kulccsal
+- **S12** — kézzel kiadott sztornó + teljes helyesbítő: az egyediségi index
+  elkapta volna, de nyers `QueryException`-ként, aminek a jobhoz csak az
+  OSZTÁLYNEVE jut el. Most beszédes elutasítás
+- **S14** — a null driveren minden számla nem-fiskális, tehát **minden**
+  helyesbítő a „nincs mit korrigálni" ágon fut: a sor `pending`, `attempts=0`
+  maradt volna, amit semmi nem visz tovább. A meg nem építhető kérés mostantól
+  lezárja a sort. *(Az első javításom a kérést a sor megnyitása ELÉ vitte —
+  ami viszont kivette az igénylés állapot-ellenőrzését a párhuzamos út alól.
+  A `try/catch` a jobb: nem mozdít semmit, amit nem kell.)*
+- **S13** — és egy kérdés, amit nem én oldok meg: a helyesbítő ÁFÁ-ja
+  szándékosan nem kulcsból származik, hanem a maradékból arányosítva. **A
+  szolgáltató ezt semmilyen `afakulcs`-ból nem tudja előállítani** — a
+  bevallás a bizonylatokból, a könyvelés a ledgerből áll össze, és a kettő
+  részleges helyesbítőnként eltérhet. A #62 hordozza
+- **S15/N9/N10** — a határőr regexe `DB::table(` és `join(` alakot is lát, a
+  doksija pedig kimondja, hogy a MÁSODIK olvasót méri (nem a tulajdonlást), és
+  hogy az `app/Console` kizárása szándékos
+
+Öt ültetett defekt, mind piros. `make check`: 2666 passed, 55 736 assertions.
+
+### BACKLOG az M6.3b-ből — a karbantartó parancsok modulhatárt olvasnak
+
+A `ModulesOnlyTouchTheirOwnTablesTest` szándékosan csak az `app/Modules`-t
+nézi. Az `app/Console` alatt viszont a `ventpay:prune-kernel` **hét modul
+tábláját** olvassa nyersen (`billing_runs`, `dunning_processes`,
+`subscription_events`, `reconciliation_items`, `entitlement_snapshots`,
+`usage_records`, `webhook_deliveries`), és a tax/gateway parancsok is
+hasonlóan.
+
+Hogy ez modulhatár-sértés-e, **döntés**: egy karbantartó parancs üzemeltetési
+eszköz, nem üzleti logika. De a hallgatás most kimondott kizárás a teszt
+doksijában, nem a bejárás mellékhatása — és ez a sor azért van, hogy a döntés
+egyszer megszülessen.
+
 ### BACKLOG az M6.3-ból — a készlet SORRENDFÜGGŐ
 
 A harmadik review-kör mellékes megfigyelése, és nem ehhez a packethez köthető:

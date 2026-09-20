@@ -11,6 +11,7 @@ use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
+use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
@@ -434,4 +435,144 @@ it('a NULL DRIVER számára kiállított bizonylatot nem helyesbítjük élesben
 
     expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))
         ->toThrow(RuntimeException::class, 'no issued fiscal invoice');
+});
+
+it('a BIZONYTALAN KIMENETELŰ sztornót NEM küldjük el másodszor', function () {
+    // A harmadik kör blokkolója. A sztornó-ág örökölte a helyesbítő
+    // visszakérdezését — csak épp a sztornó törzse SEMMILYEN saját
+    // hivatkozást nem vitt ki, tehát a visszakérdezés olyasmire keresett,
+    // amit a szolgáltató soha nem látott: nem talált semmit, és a
+    // `?? askFor()` MÁSODSZOR sztornózott egy már érvénytelenített számlát.
+    //
+    // A törzs mostantól viszi a hivatkozást és a kulcsot — de hogy az
+    // `xmlszamlast` elfogadja-e, az a #3 kérdése. Amíg nincs válasz, a
+    // bizonytalan kimenetel NEM újrapróbálás: „nem tudom megmondani" és „nem
+    // történt semmi" két különböző válasz, és a sztornónál a másodiknak
+    // hinni egy visszafordíthatatlan okirat.
+    $invoicer = correcting_invoicer(function (object $request): FiscalDocumentResult {
+        if ($request instanceof StornoRequest) {
+            throw InvoicerUnavailable::because('a szolgáltató nem válaszolt');
+        }
+
+        return new FiscalDocumentResult(
+            kind: FiscalDocumentKind::Invoice,
+            externalId: 'EXT-1',
+            number: '2026-A-1',
+            isFiscal: true,
+            navStatus: 'not_reported',
+        );
+    });
+
+    $documentId = invoiced_document();
+    $creditId = credit_of($documentId, 12_700);
+
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))->toThrow(InvoicerUnavailable::class);
+    expect($invoicer->stornoCalls)->toBe(1);
+
+    // A második kísérlet visszakérdez, nem talál — és MEGÁLL.
+    app(FiscalIssuance::class)->correctFor($creditId);
+
+    expect($invoicer->stornoCalls)->toBe(1, 'A sztornó másodszor is elment.')
+        ->and($invoicer->lookedUpFor)->toBe(['credit:'.$creditId]);
+
+    $row = DB::table('fiscal_documents')->where('billing_document_credit_id', $creditId)->first();
+
+    // `failed`, nem `pending`: az elutasítás azt jelenti, hogy EMBER kell ide,
+    // és a kód megmondja, melyik ember melyik számlát nézze meg.
+    expect($row->state)->toBe('failed')
+        ->and($row->last_error_code)->toBe('storno_outcome_unknown');
+});
+
+it('a MÁR SZTORNÓZOTT bizonylat teljes helyesbítése BESZÉDESEN áll meg', function () {
+    // A kényszer is elkapná — de nyers `QueryException`-ként, aminek a jobbra
+    // csak az OSZTÁLYNEVE jut el: nyolc újrapróbálás és egy dead letter, és az
+    // operátor sehonnan nem tudja meg, hogy a számlának MÁR van sztornója.
+    correcting_invoicer();
+    $documentId = invoiced_document();
+    $row = DB::table('fiscal_documents')->where('kind', 'invoice')->first();
+
+    DB::table('fiscal_documents')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'billing_document_id' => $documentId,
+        'invoicer_account_id' => (string) $row->invoicer_account_id,
+        'kind' => 'storno',
+        'state' => 'issued',
+        'external_id' => 'EXT-ST',
+        'number' => '2026-S-1',
+        'is_fiscal' => true,
+        'issued_at' => now(),
+        'idempotency_key' => 'kezi-sztorno',
+        'attempts' => 1,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $creditId = credit_of($documentId, 12_700);
+
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))
+        ->toThrow(RuntimeException::class, 'already been stornoed');
+});
+
+it('a MEG NEM ÉPÍTHETŐ kérés nem hagy örök PENDING sort maga után', function () {
+    // A null driveren MINDEN számla nem-fiskális, tehát minden helyesbítő
+    // ezen az ágon fut — ez nem határeset, hanem a fejlesztői/staging NORMÁL
+    // útja. Nyitva hagyott sorral minden helyesbítő egy `pending`,
+    // `attempts=0` szemetet hagyna, amit semmi nem visz `abandoned`-be: az
+    // igénylés le sem fut, tehát a számláló sosem mozdul.
+    correcting_invoicer(fn (object $request): FiscalDocumentResult => new FiscalDocumentResult(
+        kind: FiscalDocumentKind::Invoice,
+        externalId: 'NULL-EXT-1',
+        number: 'NULL-INV-0001',
+        isFiscal: false,
+        navStatus: 'not_reported',
+    ));
+
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+    $this->documents->finalize($documentId);
+    app(FiscalIssuance::class)->issueFor($documentId);
+
+    $creditId = credit_of($documentId, 5_000);
+
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))->toThrow(RuntimeException::class);
+
+    $row = DB::table('fiscal_documents')->where('billing_document_credit_id', $creditId)->first();
+
+    expect($row->state)->toBe('failed')
+        ->and($row->last_error_code)->toBe('request_not_buildable');
+});
+
+it('az ÚJRAPRÓBÁLÁS a SOR fajtáját követi, nem egy friss döntést', function () {
+    // Az `openCorrection()` az újrapróbáláson NEM fut le — a sor már megvan.
+    // Ha a kérés alakját mégis frissen számolnánk, egy régebbi, `correction`
+    // fajtájú sorra SZTORNÓ menne ki, `fiscal:correction:…` kulccsal: a
+    // szolgáltató egy sztornót kapna egy olyan kulcs alatt, ami helyesbítőt
+    // mond, miközben az egyediségi index és a kulcs már elkötelezte magát.
+    //
+    // Pontosan ilyen sorok léteznek: minden teljes helyesbítő, ami az előző
+    // commit alatt keletkezett.
+    $invoicer = correcting_invoicer();
+    $documentId = invoiced_document();
+    $creditId = credit_of($documentId, 12_700);
+    $row = DB::table('fiscal_documents')->where('kind', 'invoice')->first();
+
+    // Egy RÉGI alakú sor: teljes helyesbítő, mégis `correction`.
+    DB::table('fiscal_documents')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'billing_document_id' => $documentId,
+        'billing_document_credit_id' => $creditId,
+        'invoicer_account_id' => (string) $row->invoicer_account_id,
+        'kind' => 'correction',
+        'state' => 'pending',
+        'idempotency_key' => 'fiscal:correction:'.$creditId,
+        'attempts' => 0,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    app(FiscalIssuance::class)->correctFor($creditId);
+
+    expect($invoicer->correctCalls)->toBe(1, 'A sor helyesbítőt mond; sztornó ment ki.')
+        ->and($invoicer->stornoCalls)->toBe(0);
 });

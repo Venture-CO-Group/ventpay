@@ -89,7 +89,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
 
     public function storno(StornoRequest $request): FiscalDocumentResult
     {
-        return $this->send(FiscalDocumentKind::Storno, $this->referenceBody('xmlszamlast', $request->number));
+        return $this->send(FiscalDocumentKind::Storno, $this->stornoBody($request));
     }
 
     public function correct(CorrectionRequest $request): FiscalDocumentResult
@@ -380,6 +380,49 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         $collapsed = trim((string) preg_replace('/\s+/u', ' ', $text));
 
         return mb_strimwidth($collapsed, 0, self::MAX_DESCRIPTION_CHARS, '…');
+    }
+
+    /**
+     * A storno — the invoice cancelled outright.
+     *
+     * IT CARRIES OUR OWN NAME FOR THE OPERATION, and that is what this method
+     * exists for. The first version reused `referenceBody()`, which sends the
+     * agent key and the invoice number and nothing else — no `rendelesSzam`,
+     * no `szamlaIdempotenciaKulcs`. The issuance path then asked
+     * `findByReference()` after a timeout, searching on a reference the
+     * provider had never been given: the query-back could not find anything,
+     * ever, and the retry went straight to a SECOND storno on an invoice that
+     * may already have been cancelled. The second reviewer traced the whole
+     * path, and noted when it would start biting — the day HUMAN-QUEUE #3
+     * fills in the not-found codes, which is a precondition of going live.
+     *
+     * Whether this provider actually accepts these two elements on
+     * `xmlszamlast` is #3's to confirm. Sending them is the best this side can
+     * do; the issuance path does not TRUST them, and refuses to re-send a
+     * storno whose outcome it could not establish.
+     */
+    private function stornoBody(StornoRequest $request): string
+    {
+        $key = $this->agentKey();
+        $number = $this->escape($request->number);
+        $reference = $this->escape($request->documentReference);
+        $idempotency = $this->escape($request->idempotencyKey);
+
+        return <<<XML
+            <?xml version="1.0" encoding="UTF-8"?>
+            <xmlszamlast>
+              <beallitasok>
+                <szamlaagentkulcs>{$key}</szamlaagentkulcs>
+                <eszamla>true</eszamla>
+                <szamlaLetoltes>true</szamlaLetoltes>
+              </beallitasok>
+              <fejlec>
+                <szamlaszam>{$number}</szamlaszam>
+                <rendelesSzam>{$reference}</rendelesSzam>
+                <szamlaIdempotenciaKulcs>{$idempotency}</szamlaIdempotenciaKulcs>
+              </fejlec>
+            </xmlszamlast>
+            XML;
     }
 
     private function referenceBody(string $root, string $externalId, string $field = 'szamlaszam'): string

@@ -29,7 +29,13 @@ use Illuminate\Console\Command;
  * have to parse it, and every parse of a money string is a place a float can
  * get in.
  *
- * WHAT THIS DOES NOT DO: it issues no fiscal document. A credit note that
+ * THE REASON IS PRINTED, not filed. It becomes the line description on the
+ * fiscal credit note — a numbered document the customer receives and the tax
+ * authority is told about. The adapter collapses it to one line and bounds its
+ * length so a paragraph cannot get the document rejected, but what survives is
+ * read by the customer. A ticket number is fine; a colleague's opinion is not.
+ *
+ * WHAT THIS DOES NOT DO: it issues no fiscal document itself. A credit note that
  * reduces output tax needs one, and the Számlázz.hu adapter cannot correct an
  * invoice yet (HUMAN-QUEUE #51). Until it can, the entry this produces is a
  * VAT return item with no supporting document — which is why the ledger switch
@@ -41,7 +47,7 @@ final class VentpayCreditDocumentCommand extends Command
         {tenant : The tenant id}
         {document : The billing document to credit}
         {amount : The gross amount in MINOR UNITS — 12700 is 12 700 HUF, or 127.00 EUR}
-        {--reason= : Why the document is being corrected}
+        {--reason= : Why — PRINTED on the fiscal credit note the customer receives}
         {--key= : Idempotency key, derived from the operation this credit belongs to}';
 
     protected $description = 'Issue a credit note against a finalised billing document.';

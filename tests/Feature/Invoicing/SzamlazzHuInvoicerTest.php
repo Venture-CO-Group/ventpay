@@ -202,12 +202,28 @@ it('a sztornó és a helyesbítő a SZÁMLASZÁMRA hivatkozik', function () {
     $result = app(Invoicer::class)->storno(new StornoRequest(
         number: '2026-A-1',
         reason: 'teljes visszatérítés',
+        documentReference: 'credit:c1',
         idempotencyKey: 'st-1',
     ));
 
     expect($result->kind)->toBe(FiscalDocumentKind::Storno);
 
-    Http::assertSent(fn (Request $request): bool => str_contains($request->body(), '2026-A-1'));
+    $body = '';
+
+    Http::assertSent(function (Request $request) use (&$body): bool {
+        $body = $request->body();
+
+        return true;
+    });
+
+    // A SZÁMLASZÁM, amit sztornózunk…
+    expect($body)->toContain('<szamlaszam>2026-A-1</szamlaszam>')
+        // …ÉS a mi saját nevünk a műveletre. Ez utóbbi nélkül az időtúllépés
+        // utáni visszakérdezés olyan hivatkozásra keresne, amit a szolgáltató
+        // soha nem látott — nem találna semmit, és a rendszer MÁSODSZOR
+        // sztornózna egy már érvénytelenített számlát.
+        ->and($body)->toContain('<rendelesSzam>credit:c1</rendelesSzam>')
+        ->and($body)->toContain('<szamlaIdempotenciaKulcs>st-1</szamlaIdempotenciaKulcs>');
 });
 
 it('a PROFORMA nem hordoz teljesítési dátumot — nem is teljesítés', function () {

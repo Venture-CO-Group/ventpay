@@ -21,9 +21,23 @@ declare(strict_types=1);
  * néma. Így viszont a szabály önmagát tartja karban — egy új tábla az első
  * olvasójáé, és a MÁSODIK olvasó az, ami megszólal.
  *
- * Amit ez a teszt NEM lát: a más modul tábláját nevező string, ha változóban
- * áll össze. A hibairány viszont biztonságos — a kereszthivatkozás VALÓDI
- * hivatkozásra épül, tehát ami átcsúszik, az a ritka eset, nem a tipikus.
+ * AMIT EZ A TESZT MÉR, pontosan: a MÁSODIK olvasót. Nem a tulajdonlást — egy
+ * tábla, amihez pontosan egy, de NEM a gazdája nyúl, átmegy rajta. Ha a
+ * Billingben nem volna saját `credits()` helper, ez a teszt zöld lett volna
+ * pont azon a sértésen, amiért megíródott. A tulajdonlás kimondása egy kézi
+ * térkép volna, ami némán rohad; a második olvasó viszont mindig jel.
+ *
+ * AMIT NEM LÁT: változóból összerakott táblanevet, és nyers `DB::select`/
+ * `DB::statement` SQL-t. Az Eloquent `protected $table` lyukat viszont nem
+ * kell befoltoznia — más modul MODELLJÉT használni névtér-import, tehát azt a
+ * `ModuleBoundariesTest` fogja. A kettő így egészíti ki egymást, és ezt
+ * érdemes tudni, mielőtt valaki harmadszor javítja meg ugyanazt.
+ *
+ * ÉS AMIT SZÁNDÉKOSAN NEM NÉZ: az `app/Console`-t. A karbantartó parancsok
+ * (`ventpay:prune-kernel` és társai) hét modul tábláját olvassák nyersen, és
+ * ez ÜZEMELTETÉSI eszköz, nem üzleti logika — de a hallgatás legyen kimondott
+ * kizárás, ne a bejárás mellékhatása. Hogy ezek a parancsok a modulok
+ * szerződésein át dolgozzanak-e, külön kérdés; a PHASE.md BACKLOG-ja hordozza.
  */
 
 /**
@@ -50,7 +64,7 @@ function tables_by_module(): array
         }
 
         preg_match_all(
-            "/->(?:table|from)\(\s*'([a-z_][a-z0-9_]*)'/",
+            "/(?:->|::)(?:table|from|join|leftJoin|rightJoin)\(\s*'([a-z_][a-z0-9_]*)'/",
             (string) file_get_contents($path),
             $matches,
         );
