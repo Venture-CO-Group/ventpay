@@ -4034,4 +4034,20 @@ tipizált kivétel —, és minden alkalommal volt egy réteg, ahol azt még sen
 ismerte: a leírás, a behajtás, a vevőnek küldött üzenet, a HTTP-él. *Egy új
 fogalom nem ott van kész, ahol bevezetik, hanem ott, ahol a régit olvassák.*
 
+### A SZABÁLY, ami ebből a packetből marad
+
+A négy blokkoló közül három **nem a kód meg nem értéséből** jött, hanem abból,
+hogy egy javítás az érintett fogalmat az egyik helyen megváltoztatta, a
+szomszédjában viszont nem. A `credit()` bevezette a „kintlévőség" fogalmát, de
+a leírás és a behajtás nem tudott róla. A `skipped` nem volt semleges szó abban
+a táblában — e-mailt küldött.
+
+Egyetlen kérdés fogta volna meg mind a hármat, és mostantól minden mezőt vagy
+állapotnevet bevezető packet ezzel kezd:
+
+> **Ki más olvassa ezt a mezőt vagy ezt a szót, és ugyanazt érti-e alatta?**
+
+Ennél a packetnél ezt ötször kellett feltenni, mindig utólag. A következőnél
+egyszer kell, az elején.
+
 

@@ -67,7 +67,10 @@ return new class extends Migration
      *
      * NOT VALID gives the honest rollback: no new attempt may be recorded as
      * conflicted, and the ones that already were stay in the history where
-     * they belong.
+     * they belong. (While rolled back, updating one of those existing rows
+     * would fail the unvalidated check — Postgres tests the new row version
+     * either way. This table is insert-only, so only a future migration doing
+     * a bulk UPDATE could meet it, and it would meet it loudly.)
      */
     public function down(): void
     {
