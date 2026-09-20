@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Invoicing\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Documents\CreditNoteRef;
+use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
@@ -12,14 +14,15 @@ use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\InvoicerRejected;
 use App\Modules\Invoicing\Domain\InvoicerUnavailable;
 use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
+use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Invoicing\Domain\IssuanceInFlight;
+use App\Modules\Invoicing\Domain\StornoOrCorrection;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
-use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
-use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Config;
@@ -67,7 +70,6 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         private TenantContext $tenants,
         private AuditLog $audit,
         private CurrentActor $actors,
-        private Currencies $currencies,
     ) {}
 
     public function issueFor(string $billingDocumentId): string
@@ -88,7 +90,6 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                 // Invoicer::findByReference.
                 ? $this->invoicer->findByReference($billingDocumentId) ?? $this->invoicer->issue($request)
                 : $this->invoicer->issue($request),
-            $billingDocumentId,
         );
     }
 
@@ -117,9 +118,8 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             fn (string $key): object => $this->correctionRequest($creditId, $key),
             fn (object $request, int $attempt): FiscalDocumentResult => $attempt > 1
                 ? $this->invoicer->findByReference($this->correctionReference($creditId))
-                    ?? $this->invoicer->correct($request)
-                : $this->invoicer->correct($request),
-            $creditId,
+                    ?? $this->askFor($request)
+                : $this->askFor($request),
         );
     }
 
@@ -130,9 +130,8 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      * @param  callable(): object  $open  opens a new row when there is none
      * @param  callable(string): object  $build  the provider request, from the key
      * @param  callable(object, int): FiscalDocumentResult  $call  asks the provider
-     * @param  string  $subject  what this is for, for the log lines only
      */
-    private function perform(?object $existing, callable $open, callable $build, callable $call, string $subject): string
+    private function perform(?object $existing, callable $open, callable $build, callable $call): string
     {
         if ($existing !== null && (string) $existing->state !== 'pending') {
             // Issued, failed or abandoned: all three are answers, and none of
@@ -201,7 +200,13 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             if ($exhausted) {
                 Log::error('A fiscal document was abandoned after repeated failures.', [
                     'fiscal_document_id' => $id,
-                    'subject_id' => $subject,
+                    // The billing document, under the name it has always had:
+                    // an alert or a dashboard built on this key must not go
+                    // quiet because a refactor renamed it. What a correction
+                    // adds is the credit note beside it, not instead of it.
+                    'billing_document_id' => (string) $document->billing_document_id,
+                    'billing_document_credit_id' => $document->billing_document_credit_id,
+                    'kind' => (string) $document->kind,
                     'attempts' => $attempt,
                 ]);
 
@@ -307,6 +312,17 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      * whichever came first — which is the query-back saying "already issued"
      * about the wrong document.
      */
+    /**
+     * Whichever document the kind decided on. One line, so the decision stays
+     * where `kindFor()` made it rather than being re-made here.
+     */
+    private function askFor(CorrectionRequest|StornoRequest $request): FiscalDocumentResult
+    {
+        return $request instanceof StornoRequest
+            ? $this->invoicer->storno($request)
+            : $this->invoicer->correct($request);
+    }
+
     private function correctionReference(string $creditId): string
     {
         return 'credit:'.$creditId;
@@ -314,7 +330,9 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
 
     private function openCorrection(string $creditId): object
     {
-        $credit = $this->credit($creditId);
+        $credit = $this->documentsRead->creditNote($creditId);
+        $document = $this->documentsRead->find($credit->billingDocumentId);
+        $kind = $this->kindFor($credit, $document);
 
         $account = $this->database->connection()
             ->table('invoicer_accounts')
@@ -333,15 +351,16 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         $this->documents()->insert([
             'id' => $id,
             'tenant_id' => $this->tenants->id(),
-            'billing_document_id' => (string) $credit->billing_document_id,
+            'billing_document_id' => $credit->billingDocumentId,
             'billing_document_credit_id' => $creditId,
             'invoicer_account_id' => (string) $account->id,
-            'kind' => 'correction',
+            'kind' => $kind->value,
             'state' => 'pending',
             // From the CREDIT NOTE, not the document: a second credit note is
             // a second correction, and a key derived from the document would
-            // make the provider treat the two as one.
-            'idempotency_key' => 'fiscal:correction:'.$creditId,
+            // make the provider treat the two as one. The kind is in it too,
+            // so a storno and a correction can never collide on one key.
+            'idempotency_key' => 'fiscal:'.$kind->value.':'.$creditId,
             'attempts' => 0,
             'created_at' => $now,
             'updated_at' => $now,
@@ -353,10 +372,10 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         return $row;
     }
 
-    private function correctionRequest(string $creditId, string $idempotencyKey): CorrectionRequest
+    private function correctionRequest(string $creditId, string $idempotencyKey): CorrectionRequest|StornoRequest
     {
-        $credit = $this->credit($creditId);
-        $document = $this->documentsRead->find((string) $credit->billing_document_id);
+        $credit = $this->documentsRead->creditNote($creditId);
+        $document = $this->documentsRead->find($credit->billingDocumentId);
         $customer = $this->customers->find($document->customerId);
 
         if (trim($customer->name) === '') {
@@ -366,9 +385,17 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         }
 
         $invoice = $this->documents()
-            ->where('billing_document_id', (string) $credit->billing_document_id)
+            ->where('billing_document_id', $credit->billingDocumentId)
             ->where('kind', 'invoice')
             ->where('state', 'issued')
+            // FISCAL, and this column exists for exactly this reader. A null
+            // driver's `NULL-INV-…` number is `issued` too, and the migration
+            // that added `is_fiscal` says why: *without the column every later
+            // reader sees `issued` and believes it*. Sent to a live provider
+            // as the number being corrected, it is rejected — and a rejection
+            // is never retried, so the ledger would keep a VAT reversal with
+            // no document behind it, permanently.
+            ->where('is_fiscal', true)
             ->first();
 
         if ($invoice === null || $invoice->number === null) {
@@ -379,20 +406,29 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // credit note's ledger entry from being backed by a fiscal
             // document that names nothing.
             throw new RuntimeException(sprintf(
-                'Billing document %s has no issued invoice, so there is nothing for a correction to correct.',
-                (string) $credit->billing_document_id,
+                'Billing document %s has no issued fiscal invoice, so there is nothing for a correction to correct.',
+                $credit->billingDocumentId,
             ));
         }
 
-        $currency = $this->currencies->get((string) $credit->currency);
+        if ($this->kindFor($credit, $document) === FiscalDocumentKind::Storno) {
+            // The whole invoice comes back. A storno needs nothing but the
+            // number it cancels — it makes no claim about amounts, because it
+            // says the supply did not happen at all.
+            return new StornoRequest(
+                number: (string) $invoice->number,
+                reason: $credit->reason,
+                idempotencyKey: $idempotencyKey,
+            );
+        }
 
         return new CorrectionRequest(
             number: (string) $invoice->number,
-            reason: (string) $credit->reason,
+            reason: $credit->reason,
             // POSITIVE, and the amount to give back. The adapter negates it
             // once, where the provider's dictionary lives — a sign flipped
             // twice, or not at all, is a second invoice for the same supply.
-            correctedAmount: Money::of((int) $credit->amount_minor, $currency),
+            correctedAmount: $credit->amount,
             buyerName: $customer->name,
             // The ORIGINAL supply's date, not today. A correction belongs to
             // the period the supply did; dating it to the day somebody noticed
@@ -403,20 +439,31 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         );
     }
 
-    private function credit(string $creditId): object
+    /**
+     * Which document a credit note takes — the one decision this module must
+     * not make by eye.
+     *
+     * Specifikáció 13.3 and `.claude/rules/invoicing.md` both say it in one
+     * line: a refund of the WHOLE amount is a storno, anything less is a
+     * correction. They are legally different statements — a storno says the
+     * transaction did not happen, a correction says it happened differently —
+     * and `StornoOrCorrection` exists so the choice lives in one tested place.
+     *
+     * The first version of this method did not ask. Every credit note, whole
+     * or partial, produced a corrective invoice, and a full refund would have
+     * gone out as a numbered, tax-reported document making the wrong claim —
+     * with `StornoOrCorrection` sitting in the repository with no production
+     * caller at all, and `storno()` dead beside it. The second reviewer found
+     * it against the adapter's own comment, which promised that this choice
+     * "is made before this, in StornoOrCorrection, and never by eye here".
+     *
+     * PER CREDIT NOTE, not per document: two partial credit notes that happen
+     * to add up to the total are two corrections, because neither of them on
+     * its own says the sale did not happen.
+     */
+    private function kindFor(CreditNoteRef $credit, DocumentRef $document): FiscalDocumentKind
     {
-        $credit = $this->database->connection()
-            ->table('billing_document_credits')
-            ->where('id', $creditId)
-            ->first();
-
-        if ($credit === null) {
-            // Reads the same as "does not exist", which row level security
-            // makes true rather than polite.
-            throw new RuntimeException("No credit note {$creditId} in this tenant.");
-        }
-
-        return $credit;
+        return StornoOrCorrection::forRefund($document->total, $credit->amount);
     }
 
     private function open(string $billingDocumentId): object
@@ -694,13 +741,20 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      * digest answers — and it does not keep a buyer's name and address for the
      * eight years the document is kept.
      */
-    private function digest(IssueInvoiceRequest|CorrectionRequest $request): string
+    private function digest(IssueInvoiceRequest|CorrectionRequest|StornoRequest $request): string
     {
         // The two shapes, each hashed over its OWN fields rather than a
         // lowest common denominator. A digest that skipped what makes a
         // correction a correction — the number it corrects, the amount coming
         // off — would answer "the same thing was asked again" about two
         // different documents.
+        if ($request instanceof StornoRequest) {
+            // A storno makes no claim about amounts — it says the supply did
+            // not happen — so its identity is the number it cancels and the
+            // operation that asked for it.
+            return hash('sha256', implode('|', ['storno', $request->number, $request->idempotencyKey]));
+        }
+
         $parts = $request instanceof CorrectionRequest
             ? [
                 'correction',

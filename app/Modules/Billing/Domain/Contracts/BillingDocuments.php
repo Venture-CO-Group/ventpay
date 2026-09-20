@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Domain\Contracts;
 
+use App\Modules\Billing\Domain\Documents\CreditNoteRef;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Platform\Domain\Money\Money;
 
@@ -123,4 +124,14 @@ interface BillingDocuments
      *                            tax fell and not who decided it should.
      */
     public function reverseVat(string $documentId, string $reason, string $operator): DocumentRef;
+
+    /**
+     * One credit note, by its id.
+     *
+     * Here because Invoicing needs it: a fiscal correction corrects a credit
+     * note, and reading `billing_document_credits` from another module is the
+     * tenth prohibition — the crossing no import check can see, because a raw
+     * table name has no namespace.
+     */
+    public function creditNote(string $creditId): CreditNoteRef;
 }

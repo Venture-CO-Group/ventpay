@@ -6,6 +6,7 @@ use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Invoicing\Application\CorrectFiscalDocument;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
+use App\Modules\Invoicing\Domain\InvoicerUnavailable;
 use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
@@ -20,7 +21,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
-use RuntimeException;
 use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RefreshesSchema;
 use Tests\Doubles\ScriptedInvoicer;
@@ -232,9 +232,11 @@ it('a HELYESBÍTŐ nélküli fajták továbbra is bizonylatonként EGYEK', funct
     ]))->toThrow(QueryException::class);
 });
 
-it('egy KORREKCIÓ csak helyesbítőre hivatkozhat, és minden más fajta EGYIKRE SEM', function () {
-    // A két tény egy kényszerben: a séma nem sodródhat el úgy, hogy egy
-    // korrekció ne mondja meg, mit korrigál — vagy hogy egy SZÁMLA azt mondja.
+it('egy KORREKCIÓ csak helyesbítőre hivatkozhat, és egy SZÁMLA egyikre sem', function () {
+    // A kényszer három tényt tart együtt: egy korrekciónak MEG KELL mondania,
+    // mit korrigál; egy sztornó MONDHATJA (mert az is származhat teljes
+    // helyesbítőből); és minden más fajta — számla, díjbekérő, nyugta — NEM,
+    // mert azokat nem helyesbítő szüli.
     correcting_invoicer();
     $documentId = invoiced_document();
     $creditId = credit_of($documentId, 5_000);
@@ -255,7 +257,11 @@ it('egy KORREKCIÓ csak helyesbítőre hivatkozhat, és minden más fajta EGYIKR
     ]);
 
     expect(fn () => DB::transaction(fn () => $insert('correction', null)))->toThrow(QueryException::class)
-        ->and(fn () => DB::transaction(fn () => $insert('storno', $creditId)))->toThrow(QueryException::class);
+        ->and(fn () => DB::transaction(fn () => $insert('proforma', $creditId)))->toThrow(QueryException::class);
+
+    // A sztornó viszont mehet helyesbítővel: egy TELJES helyesbítő sztornót
+    // szül (spec 13.3), és annak meg kell mondania, melyikből származik.
+    expect($insert('storno', $creditId))->toBeTrue();
 });
 
 it('a HELYESBÍTŐ ESEMÉNYE FÜGGETLEN munkát indít, nem a hívó szálán dolgozik', function () {
@@ -316,4 +322,116 @@ it('a HELYESBÍTŐ azonosítója NÉLKÜL a hallgató nem talál ki egyet', func
     ));
 
     Queue::assertNotPushed(CorrectFiscalDocument::class);
+});
+
+it('a TELJES helyesbítő SZTORNÓT szül, nem helyesbítőt', function () {
+    // A második reviewer blokkolója, és a repó SAJÁT kimondott szabálya:
+    // spec 13.3 és `.claude/rules/invoicing.md` egyaránt azt mondja, hogy
+    // teljes visszatérítés → sztornó, részleges → helyesbítő, és hogy „a
+    // döntés EGY HELYEN él, tesztelve". A `StornoOrCorrection` ott is volt,
+    // tesztelve — **nulla éles hívóval**, miközben a `storno()` metódus és a
+    // `storno` képesség mellette holt kód volt.
+    //
+    // A két okirat JOGILAG MÁST ÁLLÍT: a helyesbítő azt mondja, „másképp
+    // történt", a sztornó azt, hogy „nem történt meg". Egy teljes
+    // visszatérítésre kiadott helyesbítő megszámozott, NAV felé bejelentett,
+    // rossz állítást tevő bizonylat, aminek a visszaútja egy újabb sztornó.
+    $invoicer = correcting_invoicer();
+    $documentId = invoiced_document();
+    $number = (string) DB::table('fiscal_documents')->where('kind', 'invoice')->value('number');
+
+    $creditId = credit_of($documentId, 12_700);
+
+    app(FiscalIssuance::class)->correctFor($creditId);
+
+    expect($invoicer->stornoCalls)->toBe(1)
+        ->and($invoicer->correctCalls)->toBe(0)
+        ->and($invoicer->lastStorno->number)->toBe($number)
+        ->and(DB::table('fiscal_documents')->where('kind', 'storno')->count())->toBe(1);
+});
+
+it('KÉT RÉSZLEGES helyesbítő a teljes összegre KÉT helyesbítő, nem sztornó', function () {
+    // A döntés helyesbítőnként dől el, nem a futó összegre. Két részlet, ami
+    // véletlenül kiadja a végösszeget, nem mondja azt, hogy az eladás nem
+    // történt meg — egyikük sem.
+    $invoicer = correcting_invoicer();
+    $documentId = invoiced_document();
+
+    $first = credit_of($documentId, 7_000, 'k-1');
+    $second = credit_of($documentId, 5_700, 'k-2');
+
+    app(FiscalIssuance::class)->correctFor($first);
+    app(FiscalIssuance::class)->correctFor($second);
+
+    expect($invoicer->correctCalls)->toBe(2)
+        ->and($invoicer->stornoCalls)->toBe(0);
+});
+
+it('a KIMARADÁS utáni újrapróbálás VISSZAKÉRDEZ, a helyesbítő saját nevén', function () {
+    // A számlára három teszt őrzi ezt; a helyesbítőre egy sem volt. A
+    // hivatkozás a `credit:<uuid>` — a bizonylaté nem elég, mert két
+    // helyesbítő ugyanazt a `rendelesSzam`-ot vinné, és a visszakérdezés
+    // azzal válaszolna, amelyik előbb volt: „már kiállítva", a ROSSZ
+    // bizonylatról.
+    //
+    // Prefix nélkül keresve a visszakérdezés SOHA nem találna semmit — és egy
+    // időtúllépés után minden újrapróbálás MÁSODIK valódi helyesbítőt kérne.
+    // A SZÁMLA kiállítása sikerül, a helyesbítő nem: a script a kérés
+    // alakjából dönt, mert ugyanaz a dubló szolgálja ki mindkettőt.
+    $invoicer = correcting_invoicer(function (object $request): FiscalDocumentResult {
+        if ($request instanceof CorrectionRequest) {
+            throw InvoicerUnavailable::because('a szolgáltató nem válaszolt');
+        }
+
+        return new FiscalDocumentResult(
+            kind: FiscalDocumentKind::Invoice,
+            externalId: 'EXT-1',
+            number: '2026-A-1',
+            isFiscal: true,
+            navStatus: 'not_reported',
+        );
+    });
+
+    $documentId = invoiced_document();
+    $creditId = credit_of($documentId, 5_000);
+
+    // Az első kérdezés elhasal — a `correctFor()` elnyeli és a sorban hagyja.
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))->toThrow(InvoicerUnavailable::class);
+
+    expect($invoicer->lookups)->toBe(0, 'Az ELSŐ kérés előtt nincs mit visszakérdezni.');
+
+    // A MÁSODIK kísérlet előbb VISSZAKÉRDEZ. A dubló továbbra sem válaszol,
+    // tehát ez is elhasal — de a visszakérdezés megtörtént, és ez a mérendő.
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))->toThrow(InvoicerUnavailable::class);
+
+    expect($invoicer->lookups)->toBe(1)
+        ->and($invoicer->lookedUpFor)->toBe(['credit:'.$creditId]);
+});
+
+it('a NULL DRIVER számára kiállított bizonylatot nem helyesbítjük élesben', function () {
+    // A `NULL-INV-…` szám `issued`, de nem FISKÁLIS — és az `is_fiscal` oszlop
+    // pontosan ezért létezik: a saját migrációja mondja, hogy nélküle „minden
+    // későbbi olvasó `issued`-ot lát és elhiszi". A `correctionRequest()` most
+    // ilyen olvasó lett.
+    //
+    // Élő szolgáltatónak elküldve a `NULL-INV-…` javítandó számként
+    // elutasítást hoz — és az elutasítást SOHA nem próbáljuk újra: maradna egy
+    // ledger-tétel, ami visszavette az ÁFÁ-t, okirat nélkül, tartósan.
+    correcting_invoicer(fn (object $request): FiscalDocumentResult => new FiscalDocumentResult(
+        kind: FiscalDocumentKind::Invoice,
+        externalId: 'NULL-EXT-1',
+        number: 'NULL-INV-0001',
+        // Nem fiskális: a null driver sosem az.
+        isFiscal: false,
+        navStatus: 'not_reported',
+    ));
+
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+    $this->documents->finalize($documentId);
+    app(FiscalIssuance::class)->issueFor($documentId);
+
+    $creditId = credit_of($documentId, 5_000);
+
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))
+        ->toThrow(RuntimeException::class, 'no issued fiscal invoice');
 });

@@ -385,6 +385,13 @@ it('a HELYESBÍTŐ SORA a felosztást is tárolja, nem csak az összeget', funct
 
     $row = DB::table('billing_document_credits')->where('billing_document_id', $documentId)->first();
 
+    // ÉS AZ ESEMÉNY EZT A SORT NEVEZI MEG. A számlázás a `credit_id`-re köti a
+    // fiskális helyesbítőt (#62) — egy bizonylatot többször lehet helyesbíteni,
+    // tehát egy esemény, ami csak a bizonylatot mondja meg, nem tudná
+    // megmondani, MELYIK helyesbítőt korrigálja. Null értékkel a hallgató
+    // némán visszatér, és a ledger visszaveszi az ÁFÁ-t okirat nélkül.
+    expect(last_credit_event($documentId)['credit_id'])->toBe((string) $row->id);
+
     expect((int) $row->amount_minor)->toBe(5_000)
         ->and((int) $row->tax_minor)->toBe(1_063)
         ->and((int) $row->receivable_relief_minor)->toBe(0)

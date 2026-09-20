@@ -57,6 +57,16 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
 
     private const CONNECT_TIMEOUT_SECONDS = 10;
 
+    /**
+     * How long a line item's description may be.
+     *
+     * The provider's own limit is what this stands in for, and checking it is
+     * part of HUMAN-QUEUE #3. Until then a conservative bound is better than
+     * a rejection: too short costs a truncated sentence, too long costs a
+     * document that never gets issued.
+     */
+    private const MAX_DESCRIPTION_CHARS = 200;
+
     /** An invoice with its PDF is a few hundred kilobytes. */
     private const MAX_BODY_BYTES = 8_388_608;
 
@@ -318,7 +328,19 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         $reference = $this->escape($request->documentReference);
         $corrected = $this->escape($request->number);
         $date = $this->escape($request->fulfilmentDate);
-        $reason = $this->escape($request->reason);
+        // THE OPERATOR'S OWN WORDS, ON A NUMBERED DOCUMENT. `reason` is
+        // unbounded text internally, and the published-payload guard treats it
+        // as prose for exactly the reason that matters here: somebody typed
+        // it, and it can carry a ticket number, a name, an email address. This
+        // one is not crossing a trust boundary into a log — it is being
+        // PRINTED on a tax document the customer receives and the authority is
+        // told about.
+        //
+        // Trimmed to a line, because that is what the field is for, and
+        // because a provider's length limit answers with a rejection — and a
+        // rejection is never retried, so the ledger would keep a VAT reversal
+        // with no document behind it while somebody works out why.
+        $reason = $this->escape($this->oneLine($request->reason));
         $gross = $this->amount($request->correctedAmount->negate());
         $currency = $this->escape($request->correctedAmount->currency->code);
         $idempotency = $this->escape($request->idempotencyKey);
@@ -344,6 +366,20 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
               <tetelek><tetel><megnevezes>{$reason}</megnevezes><brutto>{$gross}</brutto></tetel></tetelek>
             </xmlszamla>
             XML;
+    }
+
+    /**
+     * A description a provider will accept, from whatever a person typed.
+     *
+     * Not a sanitiser — the XML escape does that — but a shape: one line, and
+     * short enough that a length limit cannot turn an operator's paragraph
+     * into a rejected, never-retried document.
+     */
+    private function oneLine(string $text): string
+    {
+        $collapsed = trim((string) preg_replace('/\s+/u', ' ', $text));
+
+        return mb_strimwidth($collapsed, 0, self::MAX_DESCRIPTION_CHARS, '…');
     }
 
     private function referenceBody(string $root, string $externalId, string $field = 'szamlaszam'): string

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Documents\CreditNoteRef;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
@@ -738,6 +739,31 @@ final class DatabaseBillingDocuments implements BillingDocuments
         });
 
         return $this->find($documentId);
+    }
+
+    public function creditNote(string $creditId): CreditNoteRef
+    {
+        $row = $this->credits()->where('id', $creditId)->first();
+
+        if ($row === null) {
+            // "Not in this tenant" reads the same as "does not exist", which
+            // is what row level security makes true rather than polite.
+            throw new InvalidArgumentException("No credit note {$creditId} in this tenant.");
+        }
+
+        $currency = $this->currencies->get((string) $row->currency);
+
+        return new CreditNoteRef(
+            id: (string) $row->id,
+            billingDocumentId: (string) $row->billing_document_id,
+            amount: Money::of((int) $row->amount_minor, $currency),
+            tax: Money::of((int) $row->tax_minor, $currency),
+            receivableRelief: Money::of((int) $row->receivable_relief_minor, $currency),
+            refundDue: Money::of((int) $row->refund_due_minor, $currency),
+            reason: (string) $row->reason,
+            idempotencyKey: (string) $row->idempotency_key,
+            issuedAt: Carbon::parse((string) $row->created_at),
+        );
     }
 
     private function row(string $documentId): object

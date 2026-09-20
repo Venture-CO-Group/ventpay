@@ -3777,6 +3777,66 @@ billen.
 Hat ültetett defekt, mind piros. `make check`: 2652 passed, 55 602
 assertions.
 
+### Az M6.3b review-ja — két blokkoló, és EGYIK SEM a döntések tartalmában
+
+A reviewer külön kiemelte, hogy a három döntés aritmetikája helyes: a nettó
+kivezetés stimmel, az additív mező helyes, az előjel egyszer fordul. **A
+blokkolók abban voltak, amit a bekötés MEGKERÜLT** — egy kimondott fiskális
+szabály és egy modulhatár.
+
+- **B1 — a teljes helyesbítő is helyesbítőt adott volna, nem sztornót.** A
+  spec 13.3, a `.claude/rules/invoicing.md` és **az adapter saját kommentje**
+  is azt mondja, hogy a választás a `StornoOrCorrection`-ben él — „and never
+  by eye here". A `StornoOrCorrection` ott is volt, tesztelve, **nulla éles
+  hívóval**, a `storno()` metódus és a `storno` képesség pedig holt kódként
+  mellette. Egy teljes visszatérítésre kiadott helyesbítő megszámozott, NAV
+  felé bejelentett, **jogilag más állítást** tevő okirat: a helyesbítő azt
+  mondja, „másképp történt", a sztornó azt, hogy „nem történt meg"
+- **B2 — a tizedik tiltás.** Az Invoicing közvetlenül olvasta a
+  `billing_document_credits` táblát. Ugyanaz a hiba, amit **ez az osztály a
+  saját kommentjében** ír le megjavítottként — és a `ModuleBoundariesTest`
+  nem tudta elkapni, mert névtereket néz, **egy nyers táblanévnek pedig nincs
+  névtere**
+
+*A második pont a fontosabb, mert másodszor fordult elő ugyanott.* Ezért nem
+csak a hívás javult: lett egy őr, ami a HASZNÁLATBÓL származtatja a
+tulajdonost — egy tábla az első olvasójáé, és a MÁSODIK olvasó az, ami
+megszólal. A kivétellista ma **üres**, és ez a lista legerősebb állapota.
+
+A SHOULD-okból, amik szintén valódiak voltak:
+
+- a `correctionRequest()` nem nézte az `is_fiscal`-t, tehát egy null driveres
+  `NULL-INV-…` szám mehetett volna ki javítandó számként — elutasítás, amit
+  **soha nem próbálunk újra**, és marad egy ÁFÁ-t visszavevő tétel okirat
+  nélkül, tartósan
+- a helyesbítő **visszakérdezésének nem volt tesztje** — pont a duplikátumot
+  megakadályozó mechanizmusnak; a dubló most azt is feljegyzi, MILYEN
+  hivatkozással kérdeztünk
+- a **negatív összeg tizedes ága** (EUR) sosem futott: számlát pozitívval
+  állítunk ki, tehát az előjelet visszarakó ág fedetlen volt. *Az előjel
+  elvesztése ott egy második számla ugyanarra a teljesítésre*
+- a `down()` **nem működik, amint a funkciót használták** — két helyesbítőnél
+  a tágabb index nem tehető vissza. Nem javítottam „működőre": törölni fiskális
+  történelmet azért, hogy egy rollback rendezett legyen, rosszabb. A `down()`
+  most KIMONDJA, hogy elhasal és miért
+- az operátor **szabadszövege NAV-os okiratra** került, korlát nélkül: egy
+  bekezdésnyi indok átlépi a szolgáltató hosszkorlátját → elutasítás → soha
+  nem próbáljuk újra
+
+**És két állításomat vissza kellett vennem.** A #62-t ✅-re tettem, miközben a
+benne feltett kérdés — előfeltétele-e a fiskális bizonylat a `credit()`-nek —
+eldöntetlen maradt, és az implementáció csendben választott helyette. A #51-et
+pedig „ellenőrzési kapunak" neveztem, holott a kérés egyetlen `<brutto>`-t
+küld `afakulcs` nélkül: a papír ÁFÁ-ja és a főkönyvé eltérhet. Mindkettő
+visszakerült 🟡-ra, a maradék kérdéssel kimondva.
+
+*Ez pontosan az a hibafajta, amit az M6.3 szabálya megfog, csak magamra
+alkalmazva: kimondtam egy szót — „ellenőrzési kapu" —, és nem néztem meg, hogy
+ugyanazt érti-e alatta, aki utánam olvassa.*
+
+Nyolc ültetett defekt, mind piros. `make check`: 2662 passed, 55 600
+assertions.
+
 ### BACKLOG az M6.3-ból — a készlet SORRENDFÜGGŐ
 
 A harmadik review-kör mellékes megfigyelése, és nem ehhez a packethez köthető:
