@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RefreshesSchema;
 use Tests\Doubles\ScriptedInvoicer;
@@ -514,12 +515,20 @@ it('a MÁR SZTORNÓZOTT bizonylat teljes helyesbítése BESZÉDESEN áll meg', f
         ->toThrow(RuntimeException::class, 'already been stornoed');
 });
 
-it('a MEG NEM ÉPÍTHETŐ kérés nem hagy örök PENDING sort maga után', function () {
+it('a MEG NEM ÉPÍTHETŐ kérés KÍSÉRLETET éget el, nem zárja le a bizonylatot', function () {
     // A null driveren MINDEN számla nem-fiskális, tehát minden helyesbítő
     // ezen az ágon fut — ez nem határeset, hanem a fejlesztői/staging NORMÁL
     // útja. Nyitva hagyott sorral minden helyesbítő egy `pending`,
-    // `attempts=0` szemetet hagyna, amit semmi nem visz `abandoned`-be: az
-    // igénylés le sem fut, tehát a számláló sosem mozdul.
+    // `attempts=0` szemetet hagyna, amit semmi nem visz `abandoned`-be.
+    //
+    // DE LEZÁRNI SEM SZABAD. Az első javításom `failed`-re állította, ami
+    // VÉGLEGES — és a „nincs kiállított fiskális számla" előfeltétel nem
+    // állandó: egy egyetlen időtúllépést elkapott számla `pending`, hatvan
+    // másodperces visszalépéssel. Az abban az ablakban érkező helyesbítő
+    // örökre lezáródott volna, egy perccel az előtt, hogy a számla kiáll.
+    //
+    // Ezért a kimaradás-ág alakját veszi fel: a kísérlet elég, a hiba
+    // rögzítve, a sor újrapróbálható a rendes plafonig.
     correcting_invoicer(fn (object $request): FiscalDocumentResult => new FiscalDocumentResult(
         kind: FiscalDocumentKind::Invoice,
         externalId: 'NULL-EXT-1',
@@ -538,41 +547,166 @@ it('a MEG NEM ÉPÍTHETŐ kérés nem hagy örök PENDING sort maga után', func
 
     $row = DB::table('fiscal_documents')->where('billing_document_credit_id', $creditId)->first();
 
-    expect($row->state)->toBe('failed')
-        ->and($row->last_error_code)->toBe('request_not_buildable');
+    expect($row->state)->toBe('pending', 'A bizonylat véglegesen lezáródott egy átmeneti előfeltétel miatt.')
+        ->and((int) $row->attempts)->toBe(1)
+        ->and($row->last_error_code)->toBe('request_not_buildable')
+        // És a kísérlet NYOMOT hagy: a `fiscal_document_attempts` az, amivel
+        // egy adóvita megválaszolható, és egy `failed` bizonylat nulla
+        // kísérlettel nem válaszol meg semmit.
+        ->and(DB::table('fiscal_document_attempts')->where('fiscal_document_id', $row->id)->count())->toBe(1);
 });
 
-it('az ÚJRAPRÓBÁLÁS a SOR fajtáját követi, nem egy friss döntést', function () {
-    // Az `openCorrection()` az újrapróbáláson NEM fut le — a sor már megvan.
-    // Ha a kérés alakját mégis frissen számolnánk, egy régebbi, `correction`
-    // fajtájú sorra SZTORNÓ menne ki, `fiscal:correction:…` kulccsal: a
-    // szolgáltató egy sztornót kapna egy olyan kulcs alatt, ami helyesbítőt
-    // mond, miközben az egyediségi index és a kulcs már elkötelezte magát.
-    //
-    // Pontosan ilyen sorok léteznek: minden teljes helyesbítő, ami az előző
-    // commit alatt keletkezett.
-    $invoicer = correcting_invoicer();
-    $documentId = invoiced_document();
-    $creditId = credit_of($documentId, 12_700);
-    $row = DB::table('fiscal_documents')->where('kind', 'invoice')->first();
+it('a MEG NEM ÉPÍTHETŐ kérés a PLAFONON adja fel, hangosan', function () {
+    // A szemét elkerülésének másik fele: nyolc kísérlet után `abandoned`, nem
+    // örök `pending`. Egy hetes pending sor pontosan úgy néz ki, mint egy
+    // perces.
+    config()->set('ventpay.invoicing.max_attempts', 2);
 
-    // Egy RÉGI alakú sor: teljes helyesbítő, mégis `correction`.
-    DB::table('fiscal_documents')->insert([
-        'id' => (string) Str::uuid(),
-        'tenant_id' => $this->tenant->id,
-        'billing_document_id' => $documentId,
-        'billing_document_credit_id' => $creditId,
-        'invoicer_account_id' => (string) $row->invoicer_account_id,
-        'kind' => 'correction',
-        'state' => 'pending',
-        'idempotency_key' => 'fiscal:correction:'.$creditId,
-        'attempts' => 0,
-        'created_at' => now(),
-        'updated_at' => now(),
-    ]);
+    correcting_invoicer(fn (object $request): FiscalDocumentResult => new FiscalDocumentResult(
+        kind: FiscalDocumentKind::Invoice,
+        externalId: 'NULL-EXT-1',
+        number: 'NULL-INV-0001',
+        isFiscal: false,
+        navStatus: 'not_reported',
+    ));
 
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+    $this->documents->finalize($documentId);
+    app(FiscalIssuance::class)->issueFor($documentId);
+
+    $creditId = credit_of($documentId, 5_000);
+
+    foreach (range(1, 2) as $ignored) {
+        expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))->toThrow(RuntimeException::class);
+    }
+
+    expect(DB::table('fiscal_documents')->where('billing_document_credit_id', $creditId)->value('state'))
+        ->toBe('abandoned');
+});
+
+it('a SZÁMLA ELŐTT érkező helyesbítő MEGVÁRJA a számlát', function () {
+    // A B4 forgatókönyve, végigjátszva. A két job ugyanazon a soron fut, négy
+    // munkással — a sorrendjük nincs garantálva, és egy relay-utolérés a
+    // `finalized`-et és a `credited`-et egy ürítésben publikálja.
+    $issued = false;
+
+    correcting_invoicer(function (object $request) use (&$issued): FiscalDocumentResult {
+        if ($request instanceof CorrectionRequest) {
+            return new FiscalDocumentResult(
+                kind: FiscalDocumentKind::Correction,
+                externalId: 'EXT-C', number: '2026-A-2', isFiscal: true, navStatus: 'not_reported',
+            );
+        }
+
+        if (! $issued) {
+            // Az ELSŐ kiállítási kísérlet időtúllépést kap.
+            $issued = true;
+
+            throw InvoicerUnavailable::because('a szolgáltató nem válaszolt');
+        }
+
+        return new FiscalDocumentResult(
+            kind: FiscalDocumentKind::Invoice,
+            externalId: 'EXT-I', number: '2026-A-1', isFiscal: true, navStatus: 'not_reported',
+        );
+    });
+
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+    $this->documents->finalize($documentId);
+
+    // A számla elakad — `pending`, visszalépéssel.
+    expect(fn () => app(FiscalIssuance::class)->issueFor($documentId))->toThrow(InvoicerUnavailable::class);
+
+    // A helyesbítő ebben az ablakban érkezik, és nem talál kiállított számlát.
+    $creditId = credit_of($documentId, 5_000);
+
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))->toThrow(RuntimeException::class);
+
+    // A számla a következő körben kiáll…
+    app(FiscalIssuance::class)->issueFor($documentId);
+
+    // …és a helyesbítő MOST már meg tud születni. Ez az az állítás, ami az
+    // előző alakomban hamis volt: ott a sor `failed` volt, örökre.
     app(FiscalIssuance::class)->correctFor($creditId);
 
-    expect($invoicer->correctCalls)->toBe(1, 'A sor helyesbítőt mond; sztornó ment ki.')
-        ->and($invoicer->stornoCalls)->toBe(0);
+    $row = DB::table('fiscal_documents')->where('billing_document_credit_id', $creditId)->first();
+
+    expect($row->state)->toBe('issued')
+        ->and($row->number)->toBe('2026-A-2');
+});
+
+it('a MEGÁLLT bizonylat VISSZANYITHATÓ — és csak ember nyithatja', function () {
+    // A kör két új utat csinált a `failed`-be, és nullát kifelé. A
+    // `retryOrRefuse()` saját üzenete azt ígéri, hogy „ember veszi kézbe" —
+    // eddig nem volt mivel.
+    //
+    // Nem újrapróbálás: az operátor megnézte a szolgáltatónál, hogy mi van
+    // ott, és az indok ezt rögzíti. A kísérletszámláló NEM nullázódik — hogy
+    // hányszor kérdeztük meg a szolgáltatót, az tény a bizonylatról.
+    $invoicer = correcting_invoicer(function (object $request): FiscalDocumentResult {
+        if ($request instanceof StornoRequest) {
+            throw InvoicerUnavailable::because('a szolgáltató nem válaszolt');
+        }
+
+        return new FiscalDocumentResult(
+            kind: FiscalDocumentKind::Invoice,
+            externalId: 'EXT-1', number: '2026-A-1', isFiscal: true, navStatus: 'not_reported',
+        );
+    });
+
+    $documentId = invoiced_document();
+    $creditId = credit_of($documentId, 12_700);
+
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))->toThrow(InvoicerUnavailable::class);
+    app(FiscalIssuance::class)->correctFor($creditId);
+
+    $fiscalId = (string) DB::table('fiscal_documents')->where('billing_document_credit_id', $creditId)->value('id');
+
+    expect(DB::table('fiscal_documents')->where('id', $fiscalId)->value('state'))->toBe('failed');
+
+    $this->artisan('ventpay:reopen-fiscal-document', [
+        'tenant' => $this->tenant->id,
+        'document' => $fiscalId,
+        '--reason' => 'A szolgáltatónál nincs sztornó erre a számlára, ellenőrizve 2026-04-11',
+        '--operator' => 'Kovács Anna, pénzügy',
+    ])->assertSuccessful();
+
+    $row = DB::table('fiscal_documents')->where('id', $fiscalId)->first();
+
+    expect($row->state)->toBe('pending')
+        // A számláló MARAD: a kérdezés megtörtént.
+        ->and((int) $row->attempts)->toBe(2);
+
+    // És nyomot hagy, az indokkal és a KIMONDOTT névvel.
+    $audit = DB::table('audit_logs')->where('action', 'fiscal_document.reopened')->first();
+
+    /** @var array<string, mixed> $changes */
+    $changes = json_decode((string) $audit->changes, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($changes['stated_operator'])->toBe('Kovács Anna, pénzügy')
+        ->and($changes['was'])->toBe('failed')
+        ->and($changes['last_error_code'])->toBe('storno_outcome_unknown');
+});
+
+it('a KIÁLLÍTOTT bizonylatot nem lehet visszanyitni', function () {
+    // Ott valódi, megszámozott okirat van. Visszanyitva a szolgáltatót egy
+    // MÁSODIKÉRT kérdeznénk meg — az a hiba, amit ennek az osztálynak minden
+    // őre megelőzni hivatott.
+    correcting_invoicer();
+    $documentId = invoiced_document();
+    $fiscalId = (string) DB::table('fiscal_documents')->where('kind', 'invoice')->value('id');
+
+    expect(fn () => app(FiscalIssuance::class)->reopen($fiscalId, 'indok', 'Teszt Operátor'))
+        ->toThrow(InvalidArgumentException::class, 'is issued');
+});
+
+it('INDOK vagy NÉV nélkül nincs visszanyitás', function () {
+    correcting_invoicer();
+    $documentId = invoiced_document();
+    $fiscalId = (string) DB::table('fiscal_documents')->where('kind', 'invoice')->value('id');
+
+    expect(fn () => app(FiscalIssuance::class)->reopen($fiscalId, '  ', 'Teszt'))
+        ->toThrow(InvalidArgumentException::class, 'reason')
+        ->and(fn () => app(FiscalIssuance::class)->reopen($fiscalId, 'indok', ' '))
+        ->toThrow(InvalidArgumentException::class, 'the person deciding');
 });

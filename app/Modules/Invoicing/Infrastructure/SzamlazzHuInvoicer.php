@@ -396,9 +396,17 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
      * path, and noted when it would start biting — the day HUMAN-QUEUE #3
      * fills in the not-found codes, which is a precondition of going live.
      *
-     * Whether this provider actually accepts these two elements on
-     * `xmlszamlast` is #3's to confirm. Sending them is the best this side can
-     * do; the issuance path does not TRUST them, and refuses to re-send a
+     * TWO ELEMENTS, and no more. The fix needs `rendelesSzam` and
+     * `szamlaIdempotenciaKulcs`; my first version also added `eszamla` and
+     * `szamlaLetoltes` by copying the invoice body, and neither earns its
+     * place — the storno's PDF is fetched separately by `archivePdf()`, so
+     * `szamlaLetoltes` buys nothing but a larger response. These endpoints are
+     * schema-validated, an unknown element is a REJECTION, and a rejection is
+     * never retried: padding this body risks breaking a call that worked.
+     *
+     * Whether the provider accepts even these two on `xmlszamlast` is #3's to
+     * confirm, and #3 names all of them. Sending them is the best this side
+     * can do; the issuance path does not TRUST them, and refuses to re-send a
      * storno whose outcome it could not establish.
      */
     private function stornoBody(StornoRequest $request): string
@@ -413,8 +421,6 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             <xmlszamlast>
               <beallitasok>
                 <szamlaagentkulcs>{$key}</szamlaagentkulcs>
-                <eszamla>true</eszamla>
-                <szamlaLetoltes>true</szamlaLetoltes>
               </beallitasok>
               <fejlec>
                 <szamlaszam>{$number}</szamlaszam>

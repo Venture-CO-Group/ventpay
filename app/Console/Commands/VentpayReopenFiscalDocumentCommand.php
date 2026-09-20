@@ -1,0 +1,74 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Console\Commands;
+
+use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use Illuminate\Console\Command;
+
+/**
+ * Put a stuck fiscal document back within the queue's reach.
+ *
+ * THE WAY OUT, and until now there was none. Two paths close a document: the
+ * provider refusing, and a storno whose outcome could not be established —
+ * and the second one's own message says it is waiting for a person. It was
+ * waiting with nothing to wait for. The second reviewer put it plainly: this
+ * round built two new roads into `failed` and none out of it.
+ *
+ * A COMMAND RATHER THAN A SCREEN because the admin interface is blocked on
+ * packages that do not exist yet (HUMAN-QUEUE #56). A command rather than
+ * hand-written SQL for good, and the argument is `ventpay:reverse-vat`'s: a
+ * step that only a `psql` history knows about is the same defect as an
+ * automatic one nobody decided — the absence of a trace.
+ *
+ * WHAT THE OPERATOR HAS TO HAVE DONE FIRST, and what the reason records: gone
+ * to the provider and established what actually exists there. For a storno
+ * that means checking whether the invoice is already cancelled. Reopening
+ * without looking asks the provider for a second real, numbered,
+ * tax-reported document.
+ *
+ * The attempt counter is not reset. How many times the provider was asked is
+ * a fact about this document, and a reopening does not unmake it — so a
+ * document reopened at its ceiling gets one more attempt, not eight.
+ */
+final class VentpayReopenFiscalDocumentCommand extends Command
+{
+    protected $signature = 'ventpay:reopen-fiscal-document
+        {tenant : The tenant id}
+        {document : The fiscal document id — not the billing document}
+        {--reason= : What was established at the provider, and how}
+        {--operator= : Who is deciding this — recorded in the audit trail as a stated name}';
+
+    protected $description = 'Return a failed or abandoned fiscal document to the queue after a person has checked it.';
+
+    public function handle(TenantContext $context, FiscalIssuance $issuance): int
+    {
+        $reason = trim((string) $this->option('reason'));
+        $operator = trim((string) $this->option('operator'));
+
+        if ($reason === '') {
+            $this->error('--reason is required: say what you checked at the provider and what you found.');
+
+            return self::FAILURE;
+        }
+
+        if ($operator === '') {
+            $this->error('--operator is required: the audit trail has to say who decided this.');
+
+            return self::FAILURE;
+        }
+
+        $documentId = (string) $this->argument('document');
+
+        $context->runFor((string) $this->argument('tenant'), function () use ($issuance, $documentId, $reason, $operator): void {
+            $issuance->reopen($documentId, $reason, $operator);
+        });
+
+        $this->line("Fiscal document {$documentId} is pending again.");
+        $this->line('The next issuance run will ask the provider. Its attempt count was kept.');
+
+        return self::SUCCESS;
+    }
+}

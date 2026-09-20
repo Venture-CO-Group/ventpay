@@ -3883,6 +3883,58 @@ A SHOULD-okból:
 
 Öt ültetett defekt, mind piros. `make check`: 2666 passed, 55 736 assertions.
 
+### A NEGYEDIK kör — a javításom szemetet cserélt VESZTESÉGRE
+
+- **B4 — a `request_not_buildable` VÉGLEG lezárt egy helyesbítőt egy ÁTMENETI
+  előfeltétel miatt.** Az S14-re adott javításom `failed`-re állította a sort,
+  ami visszafordíthatatlan: a `perform()` minden nem-`pending` állapotra korán
+  kilép, és **semmi nem visz egy fiskális bizonylatot vissza `pending`-be**.
+
+  És az előfeltétel — „legyen kiállított, fiskális számla" — nem állandó
+  tulajdonság, hanem **állapot, amibe a számla időben ér bele**. Egy egyetlen
+  időtúllépést elkapott számla `pending`, hatvan másodperces visszalépéssel; az
+  abban az ablakban érkező helyesbítő örökre lezáródott volna, **egy perccel az
+  előtt, hogy a számla kiáll**. Marad egy ledger-tétel, ami visszavette az
+  ÁFÁ-t, okirat nélkül, tartósan — pontosan az az alak, aminek a
+  megszüntetéséért ez a packet készült. A két job ráadásul **ugyanazon a soron
+  fut, négy munkással**, tehát a sorrend nincs garantálva.
+
+  *Amit a javításom valójában cserélt:* egy `pending`, `attempts=0` szemetet —
+  ami csúnya, de a job nyolcszor visszajön, és a visszalépés pont az az ablak,
+  amiben a számla kiáll — egy **első kísérleten végleges** lezárásra.
+
+  Most a kimaradás-ág alakját veszi fel: a kísérlet elég, a hiba a
+  `fiscal_document_attempts`-be kerül (az a tábla, amivel egy adóvita
+  megválaszolható), és a sor a rendes plafonig újrapróbálható. Új teszt
+  játssza végig a versenyt.
+
+- **S17 — a kör KÉT új utat csinált a `failed`-be, és nullát kifelé.** A
+  `retryOrRefuse()` saját üzenete azt ígéri, hogy „ember veszi kézbe" — és nem
+  volt mivel. Lett `ventpay:reopen-fiscal-document`: kötelező indok és
+  kimondott név, auditba írva, a kiállított bizonylatot elutasítva, és a
+  **kísérletszámláló megtartásával** — hogy hányszor kérdeztük meg a
+  szolgáltatót, az tény a bizonylatról, nem érdem. Az `InvoicerRejected` fix
+  üzenete pedig hazudott erre a kódra („asking again unchanged would be
+  refused again"), miközben a szolgáltató nem utasított el semmit: saját
+  üzenetet kapott.
+
+- **S18 — a sztornó törzse többet vitt, mint amennyi kellett.** A javításhoz
+  két elem kell; én az `eszamla`-t és a `szamlaLetoltes`-t is bemásoltam a
+  számla törzséből. Ezek a végpontok sémavalidáltak, **egy ismeretlen elem
+  elutasítás**, és az elutasítást soha nem próbáljuk újra — a „javítás" tehát
+  elronthatta volna azt, ami eddig működött. Vissza a minimumra, és a #3 most
+  **név szerint** sorolja fel, mit kell ellenőrizni.
+
+- **S19/S20** — a kérés alakja mindkét ágon a SOR fajtájából jön; a
+  build-bukás kísérlet-sort ír, és a frissítése állapotra van védve.
+
+Négy ültetett defekt piros, egy **szándékosan túléli**: az első kísérleten a
+fajta újraszámolása ma nem különböztethető meg — mindkét bemenet
+megváltoztathatatlan —, és ez a kommentben ki van mondva, nem lefedettségnek
+álcázva.
+
+`make check`: 2670 passed, 55 673 assertions.
+
 ### BACKLOG az M6.3b-ből — a karbantartó parancsok modulhatárt olvasnak
 
 A `ModulesOnlyTouchTheirOwnTablesTest` szándékosan csak az `app/Modules`-t

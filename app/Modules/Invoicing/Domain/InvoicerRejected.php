@@ -27,6 +27,21 @@ final class InvoicerRejected extends RuntimeException
         parent::__construct($message);
     }
 
+    /**
+     * We stopped, and the provider did not refuse anything.
+     *
+     * A separate factory because the message below would be false here: the
+     * provider was never asked a second time, so "asking again unchanged would
+     * be refused again" says the opposite of what happened. The text lands in
+     * `fiscal_document_attempts.error_message` — the table a tax dispute is
+     * answered with — and a document that will be read years later deserves a
+     * sentence that is true.
+     */
+    public static function withheld(string $code, string $message): self
+    {
+        return new self($code, $message);
+    }
+
     public static function withCode(string $code): self
     {
         return new self(

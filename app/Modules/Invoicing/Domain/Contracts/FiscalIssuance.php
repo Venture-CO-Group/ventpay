@@ -34,4 +34,24 @@ interface FiscalIssuance
      * @return string the fiscal document's id, whatever state it ended in
      */
     public function correctFor(string $creditId): string;
+
+    /**
+     * Put a `failed` or `abandoned` fiscal document back in the queue's reach.
+     *
+     * THE WAY OUT, and it did not exist. Two paths close a document without
+     * one: a provider's refusal, and a storno whose outcome could not be
+     * established — and the second says in its own message that it is waiting
+     * for a person. It was waiting with nothing to wait for: `perform()`
+     * returns early on every non-pending state, and no command in this system
+     * moved one back. What the second reviewer named is what
+     * `ventpay:reverse-vat` says about tax steps generally — a step only a
+     * `psql` history knows about is the same defect as an automatic one
+     * nobody decided.
+     *
+     * Not a retry, and the difference matters: a person has established
+     * something the system could not, and the reason records what. The
+     * attempt counter is NOT reset — how many times the provider was asked is
+     * a fact about the document, and a reopening does not unmake it.
+     */
+    public function reopen(string $fiscalDocumentId, string $reason, string $operator): void;
 }

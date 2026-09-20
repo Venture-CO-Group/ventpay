@@ -80,7 +80,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         return $this->perform(
             $existing,
             fn (): object => $this->open($billingDocumentId),
-            fn (string $key): object => $this->request($billingDocumentId, $key),
+            fn (object $row): object => $this->request($billingDocumentId, (string) $row->idempotency_key),
             fn (object $request, int $attempt): FiscalDocumentResult => $attempt > 1
                 // On a retry, ask before asking again. The previous attempt
                 // ended without an answer, and "no answer" covers both "it
@@ -113,18 +113,28 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         return $this->perform(
             $existing,
             fn (): object => $this->openCorrection($creditId),
-            // S11: the request's SHAPE follows the row's `kind`, not a fresh
-            // decision. On a retry `openCorrection()` does not run, so
+            // The request's SHAPE follows THE ROW's kind — on the first
+            // attempt as well as on a retry, which is what taking the row
+            // rather than the key buys.
+            //
+            // On a retry `openCorrection()` does not run at all, so
             // recomputing here could build a storno for a row the unique index
-            // and the idempotency key have already committed to a correction —
-            // the provider would then receive a storno under a key that says
-            // correction.
-            fn (string $key): object => $this->correctionRequest(
+            // and the idempotency key have already committed to a correction:
+            // the provider would receive a storno under a key saying
+            // correction. That branch is measured.
+            //
+            // On the FIRST attempt the two agree, and no test can separate
+            // them: both inputs are immutable — the credits table has no
+            // UPDATE grant and the document's total is frozen by a trigger —
+            // so a mutant that recomputes here stays green, and it is said
+            // here rather than dressed up as coverage. What it buys is that
+            // the row's kind is the single decision on both branches instead
+            // of two that happen to match, and the sentence above is then true
+            // rather than nearly true.
+            fn (object $row): object => $this->correctionRequest(
                 $creditId,
-                $key,
-                $existing === null
-                    ? $this->kindForCredit($creditId)
-                    : FiscalDocumentKind::from((string) $existing->kind),
+                (string) $row->idempotency_key,
+                FiscalDocumentKind::from((string) $row->kind),
             ),
             fn (object $request, int $attempt): FiscalDocumentResult => $attempt > 1
                 ? $this->invoicer->findByReference($this->correctionReference($creditId))
@@ -138,7 +148,9 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      *
      * @param  object|null  $existing  the row already on file, if any
      * @param  callable(): object  $open  opens a new row when there is none
-     * @param  callable(string): object  $build  the provider request, from the key
+     * @param  callable(object): object  $build  the provider request, from the ROW —
+     *                                           so its shape follows what the row
+     *                                           has already committed to
      * @param  callable(object, int): FiscalDocumentResult  $call  asks the provider
      */
     private function perform(?object $existing, callable $open, callable $build, callable $call): string
@@ -162,30 +174,68 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         $attempt = (int) $document->attempts + 1;
 
         // Built BEFORE the claim, because building it can refuse — a customer
-        // with no name, an invoice that is not fiscal — and a refusal thrown
-        // while holding the lease would leave the document claimed by an
-        // attempt that never happened. Nothing here talks to the provider.
+        // with no name, an invoice that is not fiscal yet — and a refusal
+        // thrown while holding the lease would leave the document claimed by
+        // an attempt that never happened. Nothing here talks to the provider.
         //
-        // AND A REFUSAL CLOSES THE ROW. Left `pending` with `attempts = 0`,
-        // nothing would ever move it on: the claim never ran, so the counter
-        // never moves and the abandonment threshold is never reached — this
-        // class's own remark about a week-old pending row looking exactly like
-        // a minute-old one, come true. With a null invoicer that is not an
-        // edge case but the ordinary development path: every credit note would
-        // leave one behind, plus a dead letter.
+        // A REFUSAL SPENDS AN ATTEMPT; IT DOES NOT CLOSE THE DOCUMENT. That
+        // distinction is the whole of this block, and getting it wrong once
+        // was worse than the problem it fixed.
         //
-        // Closed rather than built earlier, deliberately. Moving the build
-        // before `$open()` would take the state check in `claim()` out of the
-        // path a concurrent issuance runs through, and a unique-index
-        // violation is a worse answer than a clean stand-down.
+        // The problem: left `pending` with `attempts = 0`, nothing would ever
+        // move the row on — the claim never ran, so the counter never moves
+        // and the abandonment threshold is never reached. My first fix marked
+        // it `failed`, which is FINAL: `perform()` returns early on every
+        // non-pending state, and nothing in this system puts a fiscal document
+        // back to pending.
+        //
+        // And the standing example is not permanent at all. A correction needs
+        // its invoice to be issued and fiscal — and an invoice that caught one
+        // transient timeout is `pending` with a sixty-second backoff. A credit
+        // note arriving inside that window would have been closed for ever,
+        // one minute before the invoice it was waiting for appeared: a ledger
+        // entry that took the VAT back with no fiscal document behind it,
+        // permanently. Which is the exact shape HUMAN-QUEUE #62 exists to
+        // remove. Both jobs share the `invoicing` queue and four workers, so
+        // the ordering is not even unlikely.
+        //
+        // So this behaves like the outage arm below, because it is the same
+        // kind of event: our side was not ready. The attempt is counted, the
+        // failure is recorded where a tax dispute can read it, and the row
+        // stays retryable until the ordinary ceiling abandons it loudly.
         try {
-            $request = $build((string) $document->idempotency_key);
+            $request = $build($document);
         } catch (Throwable $e) {
-            $this->documents()->where('id', $id)->update([
-                'state' => 'failed',
-                'last_error_code' => 'request_not_buildable',
-                'updated_at' => Date::now(),
-            ]);
+            // The digest of a request that does not exist is the digest of
+            // nothing — and the column is a sha256 by constraint, so it has to
+            // BE one. Hashing the empty string says "there was no payload"
+            // truthfully and never collides with a real request's digest.
+            $this->recordAttempt($id, $attempt, hash('sha256', ''), 'unknown', null, $e->getMessage());
+
+            $exhausted = $attempt >= (int) Config::get('ventpay.invoicing.max_attempts', 8);
+
+            // Compare-and-set on the counter, like `claim()`: a concurrent
+            // worker that has moved this row on must not be written back.
+            $this->documents()
+                ->where('id', $id)
+                ->where('state', 'pending')
+                ->where('attempts', (int) $document->attempts)
+                ->update([
+                    'state' => $exhausted ? 'abandoned' : 'pending',
+                    'attempts' => $attempt,
+                    'last_error_code' => 'request_not_buildable',
+                    'updated_at' => Date::now(),
+                ]);
+
+            if ($exhausted) {
+                Log::error('A fiscal document was abandoned because its request could never be built.', [
+                    'fiscal_document_id' => $id,
+                    'billing_document_id' => (string) $document->billing_document_id,
+                    'billing_document_credit_id' => $document->billing_document_credit_id,
+                    'kind' => (string) $document->kind,
+                    'attempts' => $attempt,
+                ]);
+            }
 
             throw $e;
         }
@@ -287,6 +337,70 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         return $id;
     }
 
+    public function reopen(string $fiscalDocumentId, string $reason, string $operator): void
+    {
+        if (trim($reason) === '') {
+            throw new InvalidArgumentException('Reopening a fiscal document needs a reason.');
+        }
+
+        if (trim($operator) === '') {
+            // A console run has no signed-in member, so the audit actor is the
+            // system. Without a stated name the trail would say why a document
+            // was reopened and not who established that it was safe.
+            throw new InvalidArgumentException('Reopening a fiscal document needs the name of the person deciding.');
+        }
+
+        $row = $this->documents()->where('id', $fiscalDocumentId)->first();
+
+        if ($row === null) {
+            throw new InvalidArgumentException("No fiscal document {$fiscalDocumentId} in this tenant.");
+        }
+
+        $state = (string) $row->state;
+
+        if ($state === 'issued') {
+            // There is a real, numbered document. Reopening would ask the
+            // provider for a second one, which is the failure every guard in
+            // this class exists to prevent.
+            throw new InvalidArgumentException(
+                "Fiscal document {$fiscalDocumentId} is issued; there is nothing to ask for again."
+            );
+        }
+
+        if ($state === 'pending') {
+            // Already reachable. Not an error — an operator working a list of
+            // stuck documents should not have to check first.
+            return;
+        }
+
+        $this->audit->record(
+            action: 'fiscal_document.reopened',
+            resourceType: 'fiscal_document',
+            resourceId: $fiscalDocumentId,
+            actor: $this->actors->actor(),
+            changes: [
+                'reason' => $reason,
+                // Stated, not authenticated — the same distinction the VAT
+                // reversal draws, and for the same reason.
+                'stated_operator' => $operator,
+                'was' => $state,
+                'last_error_code' => $row->last_error_code,
+                // Kept, deliberately: how many times the provider was asked is
+                // a fact about this document, and reopening does not unmake it.
+                'attempts' => (int) $row->attempts,
+            ],
+        );
+
+        $this->documents()
+            ->where('id', $fiscalDocumentId)
+            ->whereIn('state', ['failed', 'abandoned'])
+            ->update([
+                'state' => 'pending',
+                'claimed_at' => null,
+                'updated_at' => Date::now(),
+            ]);
+    }
+
     /**
      * Take this attempt, or find that somebody else has.
      *
@@ -365,8 +479,15 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // `InvoicerRejected` rather than `InvoicerUnavailable`, and the
             // difference is the whole point: unavailable means retry, refused
             // means a person. The row lands in `failed` with this code, which
-            // is what a report of stuck documents reads.
-            throw InvoicerRejected::withCode('storno_outcome_unknown');
+            // is what a report of stuck documents reads — and
+            // `ventpay:reopen-fiscal-document` is the way back once somebody
+            // has looked.
+            throw InvoicerRejected::withheld(
+                'storno_outcome_unknown',
+                'A storno was sent and no answer came back, so we stopped rather than risk cancelling the '
+                .'same invoice twice. Nothing was refused by the provider. Check at the provider whether a '
+                .'storno exists for this invoice, then reopen this document with ventpay:reopen-fiscal-document.'
+            );
         }
 
         return $this->askFor($request);
@@ -412,6 +533,12 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // whose class is all the failure log keeps, eight retries and a
             // dead letter later, with nothing saying that the invoice was
             // already cancelled.
+            //
+            // A check-then-insert, so two callers can still race past it. That
+            // is deliberate: this guard exists to make the ORDINARY case
+            // readable, and the unique index is what makes the rare one safe.
+            // Moving the guarantee here would mean a lock held across a
+            // provider round trip.
             throw new RuntimeException(sprintf(
                 'Billing document %s has already been stornoed; a second full credit note has nothing left to cancel.',
                 $credit->billingDocumentId,
