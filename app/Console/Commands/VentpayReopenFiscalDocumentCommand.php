@@ -32,6 +32,14 @@ use Illuminate\Console\Command;
  * The attempt counter is not reset. How many times the provider was asked is
  * a fact about this document, and a reopening does not unmake it — so a
  * document reopened at its ceiling gets one more attempt, not eight.
+ *
+ * AND IT QUEUES THE WORK. Putting the row back to `pending` on its own does
+ * nothing at all: the two issuance jobs are each dispatched from exactly one
+ * place — an outbox listener on an event that will not fire again — so the
+ * operator would have done the checking this command demands, been told it
+ * succeeded, and left a document that never moves. A recovery path that
+ * reports success without recovering anything is worse than no path: nobody
+ * looks at it twice.
  */
 final class VentpayReopenFiscalDocumentCommand extends Command
 {
@@ -66,8 +74,8 @@ final class VentpayReopenFiscalDocumentCommand extends Command
             $issuance->reopen($documentId, $reason, $operator);
         });
 
-        $this->line("Fiscal document {$documentId} is pending again.");
-        $this->line('The next issuance run will ask the provider. Its attempt count was kept.');
+        $this->line("Fiscal document {$documentId} is pending again, and its issuance job is queued.");
+        $this->line('Its attempt count was kept: the provider was asked those times, and reopening does not unmake that.');
 
         return self::SUCCESS;
     }

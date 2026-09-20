@@ -3935,6 +3935,49 @@ megváltoztathatatlan —, és ez a kommentben ki van mondva, nem lefedettségne
 
 `make check`: 2670 passed, 55 673 assertions.
 
+### Az ÖTÖDIK kör — a parancs sikert írt ki, és nem történt semmi
+
+- **B5 — a `reopen()` a SORT mozdította, a MUNKÁT nem.** A parancs azt írta ki,
+  hogy „a következő kiállítási futás megkérdezi a szolgáltatót" — **nincs ilyen
+  futás.** A két jobot egy-egy outbox-hallgató indítja, és azok az események
+  nem tüzelnek újra; ütemezett feladat sincs rájuk. Az operátor elvégezte volna
+  azt az ellenőrzést, amit a parancs megkövetel, **sikert kap**, és a bizonylat
+  áll, amíg valaki fel nem fedezi, hogy nem történt semmi.
+
+  *Külön súlyos, és a reviewer ezt mondta ki:* **az előző kör blokkolóját
+  ennek a parancsnak a LÉTEZÉSÉRE hivatkozva zártuk le.** Egy fiskális
+  helyreállítási úton a hamis sikerüzenet rosszabb a hiányánál — az elsőre
+  senki nem néz rá többet.
+
+- **S21** — a build-elutasítás kísérlet-sort írt az IGÉNYLÉS ELŐTT. Ez volt az
+  osztályban az egyetlen ilyen hely, és a `fiscal_document_attempts` egyedi a
+  (bizonylat, kísérletszám) páron: két munkás ugyanazon a `pending` soron
+  mindkettő N-et számol, a vesztő **a `catch`-en BELÜL** kap unique
+  violationt, ami felváltja az eredeti hibát. Pontosan az a nyers
+  `QueryException`, amit két körrel korábban kivettem. Most előbb az
+  igénylés, aztán a nyom
+- **S22** — és egy adatvédelmi: a `catch` bármilyen kivétel üzenetét a
+  `fiscal_document_attempts`-be írta, ami **nyolc évig áll**. Egy
+  `QueryException` üzenete a teljes SQL a behelyettesített kötésekkel — egy
+  vevő nevével. A fájl kétszer mondja ki, hogy ez nem mehet oda. Mostantól
+  csak a SZÁNDÉKOS elutasítás szavai maradnak meg (új típus:
+  `RequestNotBuildable`), minden más az osztálynevére csökken — a kettőt
+  ugyanis csak típus választja el, a `QueryException` maga is
+  `RuntimeException`
+- **S23** — a `pending` soron a `reopen()` némán tért vissza: egy ember
+  lefuttatott egy szándékos parancsot indokkal és névvel, és **nyom nem
+  keletkezett**. Most az is auditba kerül, `was: pending`-gel
+- **S24** — és egy teszt, ami egy fájlátrendezés közben kiesett: az, ami a
+  kérés alakjának MÉRHETŐ ágát fedte. Visszatéve
+
+Négy ültetett defekt piros; az S22 mindkét iránya (üzenet mindig / osztály
+mindig) külön mérve. `make check`: 2676 passed, 55 688 assertions.
+
+*És egy ismerős buktató: a két új teszt önmagában zöld volt, a teljes
+készletben piros — `created_at` szerint kerestem „a legutóbbi" kísérletet,
+miközben az óra áll. Ugyanaz a lecke, amit az outbox-eseményeknél már
+megtanultam, más táblán.*
+
 ### BACKLOG az M6.3b-ből — a karbantartó parancsok modulhatárt olvasnak
 
 A `ModulesOnlyTouchTheirOwnTablesTest` szándékosan csak az `app/Modules`-t

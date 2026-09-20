@@ -6,6 +6,8 @@ namespace App\Modules\Invoicing\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Invoicing\Application\CorrectFiscalDocument;
+use App\Modules\Invoicing\Application\IssueFiscalDocument;
 use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
@@ -17,10 +19,12 @@ use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Invoicing\Domain\IssuanceInFlight;
+use App\Modules\Invoicing\Domain\RequestNotBuildable;
 use App\Modules\Invoicing\Domain\StornoOrCorrection;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use Exception;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Config;
@@ -205,29 +209,58 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         // stays retryable until the ordinary ceiling abandons it loudly.
         try {
             $request = $build($document);
-        } catch (Throwable $e) {
-            // The digest of a request that does not exist is the digest of
-            // nothing — and the column is a sha256 by constraint, so it has to
-            // BE one. Hashing the empty string says "there was no payload"
-            // truthfully and never collides with a real request's digest.
-            $this->recordAttempt($id, $attempt, hash('sha256', ''), 'unknown', null, $e->getMessage());
-
+        } catch (Exception $e) {
+            // `Exception`, not `Throwable`. A `ValueError` from a status the
+            // enum does not know, or a `TypeError`, is a programming fault or
+            // a schema that has drifted — those should come out loudly on the
+            // first run, not repeat quietly eight times and end as an
+            // abandoned document nobody can explain.
+            //
+            // THE CLAIM FIRST, then the record. Every other `recordAttempt()`
+            // in this class runs after `claim()`, and the claim is what makes
+            // an attempt number exclusive: `fiscal_document_attempts` is
+            // unique on (document, attempt), so two workers on one pending row
+            // both computing attempt N would have the loser hit a unique
+            // violation INSIDE this catch — replacing the real error with a
+            // raw QueryException, which is exactly the shape removed two
+            // rounds ago.
             $exhausted = $attempt >= (int) Config::get('ventpay.invoicing.max_attempts', 8);
 
-            // Compare-and-set on the counter, like `claim()`: a concurrent
-            // worker that has moved this row on must not be written back.
-            $this->documents()
+            $taken = $this->documents()
                 ->where('id', $id)
                 ->where('state', 'pending')
                 ->where('attempts', (int) $document->attempts)
                 ->update([
+                    // `last_error_code` on a `pending` row now means "the last
+                    // attempt failed", not "this is closed". `recordIssued()`
+                    // clears it on success, so it heals itself.
                     'state' => $exhausted ? 'abandoned' : 'pending',
                     'attempts' => $attempt,
                     'last_error_code' => 'request_not_buildable',
                     'updated_at' => Date::now(),
-                ]);
+                ]) === 1;
 
-            if ($exhausted) {
+            if ($taken) {
+                $this->recordAttempt(
+                    $id,
+                    $attempt,
+                    // The digest of a request that does not exist. The column
+                    // is a sha256 by constraint, so it has to BE one, and the
+                    // empty string's hash says "there was no payload" without
+                    // ever colliding with a real request's digest.
+                    hash('sha256', ''),
+                    'unknown',
+                    'request_not_buildable',
+                    // Only a DELIBERATE refusal's words are kept. Its message
+                    // was written to be read and names the missing
+                    // precondition; anything else could be a QueryException,
+                    // whose message is the statement with its bindings — a
+                    // buyer's name in a table that stands for eight years.
+                    $e instanceof RequestNotBuildable ? $e->getMessage() : $e::class,
+                );
+            }
+
+            if ($exhausted && $taken) {
                 Log::error('A fiscal document was abandoned because its request could never be built.', [
                     'fiscal_document_id' => $id,
                     'billing_document_id' => (string) $document->billing_document_id,
@@ -367,12 +400,12 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             );
         }
 
-        if ($state === 'pending') {
-            // Already reachable. Not an error — an operator working a list of
-            // stuck documents should not have to check first.
-            return;
-        }
-
+        // Not an error when it is already pending — an operator working a list
+        // of stuck documents should not have to check first — but it is not
+        // NOTHING either: a person ran a deliberate command with a reason and
+        // a name, and the trail records that they did, with `was` saying the
+        // row had not moved. The absence of a trace is the defect this whole
+        // family of commands exists to avoid.
         $this->audit->record(
             action: 'fiscal_document.reopened',
             resourceType: 'fiscal_document',
@@ -391,14 +424,53 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             ],
         );
 
-        $this->documents()
-            ->where('id', $fiscalDocumentId)
-            ->whereIn('state', ['failed', 'abandoned'])
-            ->update([
-                'state' => 'pending',
-                'claimed_at' => null,
-                'updated_at' => Date::now(),
-            ]);
+        if ($state !== 'pending') {
+            $this->documents()
+                ->where('id', $fiscalDocumentId)
+                ->whereIn('state', ['failed', 'abandoned'])
+                ->update([
+                    'state' => 'pending',
+                    'claimed_at' => null,
+                    'updated_at' => Date::now(),
+                ]);
+        }
+
+        // AND THE WORK IS STARTED. Without this the row goes back to `pending`
+        // and nothing ever picks it up: the two jobs are dispatched from one
+        // place each — the outbox listeners on `billing_document.finalized`
+        // and `.credited` — and neither event fires again. The operator would
+        // have done the checking the command demands, seen it report success,
+        // and left a document that never moves.
+        //
+        // That was worth catching twice over, because the previous round's
+        // blocker was closed by citing this command's existence.
+        //
+        // Both jobs are `ShouldBeUnique` and both are harmless if they run
+        // twice: `perform()` returns early on a document that is no longer
+        // pending, and `claim()` decides between two live attempts. The job
+        // brings its own `tries`, so a document reopened at its ceiling gets a
+        // fresh run of attempts from the QUEUE while the row's own counter
+        // keeps counting up from where it was — the row is what abandons it,
+        // and it abandons on the next failure.
+        $tenantId = $this->tenants->id();
+
+        if ((string) $row->kind === 'invoice') {
+            IssueFiscalDocument::dispatch($tenantId, (string) $row->billing_document_id);
+
+            return;
+        }
+
+        if ($row->billing_document_credit_id === null) {
+            // A proforma or a receipt: nothing in this system issues one yet,
+            // so there is no job to start. Said rather than silently skipped.
+            throw new InvalidArgumentException(sprintf(
+                'Fiscal document %s is a %s, which nothing issues automatically; it is reopened but not queued.',
+                $fiscalDocumentId,
+                (string) $row->kind,
+            ));
+        }
+
+        CorrectFiscalDocument::dispatch($tenantId, (string) $row->billing_document_credit_id);
     }
 
     /**
@@ -539,7 +611,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // readable, and the unique index is what makes the rare one safe.
             // Moving the guarantee here would mean a lock held across a
             // provider round trip.
-            throw new RuntimeException(sprintf(
+            throw RequestNotBuildable::because(sprintf(
                 'Billing document %s has already been stornoed; a second full credit note has nothing left to cancel.',
                 $credit->billingDocumentId,
             ));
@@ -593,7 +665,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         $customer = $this->customers->find($document->customerId);
 
         if (trim($customer->name) === '') {
-            throw new RuntimeException(
+            throw RequestNotBuildable::because(
                 "The customer on billing document {$document->id} has no name; a correction needs a buyer."
             );
         }
@@ -619,7 +691,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // honest document to send, and refusing here is what keeps the
             // credit note's ledger entry from being backed by a fiscal
             // document that names nothing.
-            throw new RuntimeException(sprintf(
+            throw RequestNotBuildable::because(sprintf(
                 'Billing document %s has no issued fiscal invoice, so there is nothing for a correction to correct.',
                 $credit->billingDocumentId,
             ));
@@ -738,7 +810,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // rejected by the provider, and a rejection is never retried — so
             // the document would sit failed with an error code pointing at
             // them instead of at us.
-            throw new RuntimeException(
+            throw RequestNotBuildable::because(
                 "The customer on billing document {$billingDocumentId} has no name; an invoice needs a buyer."
             );
         }
