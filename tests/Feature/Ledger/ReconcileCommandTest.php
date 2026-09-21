@@ -106,6 +106,8 @@ function recording_reconciliation(array &$seen, array $failFor = []): void
 
         public function close(int $year, int $month, string $closedBy): void {}
 
+        public function reopen(int $year, int $month, string $reason, string $reopenedBy): void {}
+
         public function isClosed(int $year, int $month): bool
         {
             return false;

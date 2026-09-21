@@ -44,5 +44,27 @@ interface Reconciliation
      */
     public function close(int $year, int $month, string $closedBy): void;
 
+    /**
+     * Opens a month that was closed, with a reason and a name.
+     *
+     * A close is a statement that a month's figures are final, and the
+     * statement can be wrong: a mistyped month, a report read the wrong way
+     * round. Without a way back, every later month rests on an endpoint that
+     * was never true.
+     *
+     * What this is NOT is an editable close. The close stays on record and
+     * the reopening is written beside it, so a reader sees both. Refused when
+     * the month is not closed, when it has already been reopened, and — the
+     * one that is easy to miss — when a LATER month is closed: that close
+     * asserted this month was final, and pulling the ground out from under it
+     * would leave nothing anywhere saying the later month needs looking at
+     * again.
+     *
+     * After it, the month is exactly as open as it was before the close: runs
+     * may write into it once more, and closing it again needs full coverage
+     * again, from scratch.
+     */
+    public function reopen(int $year, int $month, string $reason, string $reopenedBy): void;
+
     public function isClosed(int $year, int $month): bool;
 }

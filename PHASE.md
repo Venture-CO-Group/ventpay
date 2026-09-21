@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M6.3c — a Számlázz.hu sémája (`feat/m6-szamlazz-schema`)
+**Aktuális packet:** M6.4 — a zárás visszanyitása (`feat/m6-reopen-period`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -16,7 +16,7 @@
 | M3 — Adó + FX + Számlázz.hu (Track C) | ✅ kész | `m3` |
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | 🟡 részben kész (M5.1 és az SDK blokkolva, #56) | — |
-| M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3 kész) | — |
+| M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész) | — |
 
 ## M5.3 packet állapota — Kimenő webhook-kézbesítés (2026-09-17)
 
@@ -4605,3 +4605,75 @@ Ennél a packetnél ezt ötször kellett feltenni, mindig utólag. A következő
 egyszer kell, az elején.
 
 
+
+
+---
+
+## M6.4 packet — a zárás visszanyitása (2026-09-21)
+
+Ág: `feat/m6-reopen-period`. HUMAN-QUEUE #33, tulajdonosi döntés 2026-09-19.
+
+### Amit a zárás eddig nem tudott
+
+Semmit visszavenni. Az `accounting_periods` táblán az alkalmazás-szerepnek
+nincs `update` és nincs `delete` joga — szándékosan, mert egy UPDATE-tel
+visszanyitható zárás nem zárás. Csakhogy ettől egy elgépelt hónapszámmal vagy
+egy félreértett riporttal lezárt hónap **örökre** zárva maradt, és minden
+későbbi hónap rekonciliációja egy végponton állt, ami soha nem volt igaz.
+
+A fegyelem helyes volt. A kijárat hiánya nem.
+
+### Amit a tulajdonos megadott — és amit nem
+
+Nem szerkeszthető zárást. **A zárás sora marad**: nem törlődik, nem íródik
+felül, és a visszanyitás három új oszlopba kerül mellé, indokkal és névvel.
+Aki a könyvet olvassa, azt látja, hogy a hónapot lezárták, majd valaki,
+valamiért, visszanyitotta. *Egy eltüntetett zárás egy meg nem történt döntés.*
+
+**Oszlopszintű `grant update`.** A `grant update (reopened_at, reopened_by,
+reopen_reason)` pontosan azt a három oszlopot nevezi meg, amit egy visszanyitás
+mozdít — a `closed_at`, a `closed_by`, az év és a hónap az alkalmazás-szerep
+számára elérhetetlen marad. „A zárás maga nem szerkeszthető" így adatbázis-tény
+maradt, nem a szolgáltatás fegyelme: egy alkalmazáshiba sem tudja elmozdítani
+őket. A kézenfekvő alternatíva — a visszanyitás futtatása a tulajdonosi
+kapcsolaton, ahogy a sémaműveletek mennek — kivitte volna az egészet a
+row level security alól és abból a tranzakcióból, ami az auditsort írja.
+
+**Részleges egyediségi index** (`where reopened_at is null`). Egy visszanyitott
+hónapnak újra zárhatónak kell lennie, a zárás pedig `insert`. Az index így
+tovább mondja azt, amit érdemes — egy hónap egyszerre legfeljebb egyszer zárt
+—, miközben a zárások és visszanyitások története alatta gyűlik.
+
+### A szabály, ami a döntésben nem szerepelt
+
+Egy korábbi hónap **nem nyitható vissza, amíg egy későbbi zárva van**. Április
+zárása azt állítja, hogy március végleges; márciust alóla kihúzva április egy
+elmozdult végponton állna, és a rendszerben **semmi nem mondaná meg, hogy
+áprilist újra kell nézni**. A könyvek egyeznének önmagukkal, ok nélkül — pont
+az a hiba, ami ellen ez az egész osztály létezik. A későbbi hónap jön vissza
+előbb, sorban, mindegyik a saját indokával és nevével.
+
+### A parancs kimondja a döntés MÁSODIK felét is
+
+Visszanyitni könnyű anélkül végiggondolni, mi jár vele. A parancs kiírja:
+
+- a hónap a zárás **előtti** állapotára áll vissza — a futások megint
+  beleírhatnak, tehát **új nyitott tételek jelenhetnek meg** ott, ahol a könyv
+  azt mondta, nincs egy sem;
+- a következő zárás **megint teljes lefedettséget kíván**, nulláról. Nem „a
+  futások, amik akkor ott voltak": befejezett futások a hónap minden
+  pillanatára, újra ellenőrizve. Egy visszanyitott és nyitva hagyott hónap
+  olyan hónap, ami csendben soha nem zárul le.
+
+### Mérés
+
+Öt ültetett defekt, mind piros: a teljes `update` jog az oszlopszintű helyett,
+a hiányzó „egyszer nyitható vissza" trigger, a három oszlop együttmozgását őrző
+kényszer, a későbbi zárt hónap figyelmen kívül hagyása, és az `isClosed()`, ami
+nem nézi a visszanyitást. `make check`: 2736 passed, 55 931 assertions.
+
+Egy meglévő teszt is javult közben: a `MigrationsRunOnADatabaseThatHasDataTest`
+`--step=1`-gyel gördült vissza, tehát mindig a LEGUTOLSÓ migrációt mérte —
+ennek a packetnek az első migrációja észrevétlenül átvette volna a helyét, és
+a teszt zöld maradt volna anélkül, hogy azt méri, amiért megírtuk. A célja most
+néven van nevezve. *Egy teszt, ami „a legutolsót" méri, holnap mást mér.*

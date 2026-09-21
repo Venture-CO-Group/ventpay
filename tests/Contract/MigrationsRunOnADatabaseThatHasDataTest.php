@@ -28,12 +28,28 @@ uses(RebuildsSchemaWithoutTransaction::class, CreatesBillingDocuments::class);
  * *Egy migrációnak nem az üres adatbázison kell működnie.*
  */
 it('a leírás-oszlop migrációja LEFUT egy olyan bázison, amin már van leírt követelés', function () {
-    // Vissza egy lépést: az oszlop és a kényszer eltűnik, a trigger a régi
-    // alakjára áll vissza — pontosan az az állapot, amiben egy éles bázis van
-    // közvetlenül a deploy előtt.
-    Artisan::call('migrate:rollback', ['--step' => 1, '--database' => 'pgsql_owner', '--force' => true]);
-
     $owner = DB::connection('pgsql_owner');
+
+    // ANNYI LÉPÉST, AMENNYI EZT A MIGRÁCIÓT IS VISSZAVONJA — nem egyet. Az
+    // első alakom `--step=1`-et mondott, tehát a teszt a LEGUTOLSÓ migrációt
+    // mérte, bármi legyen is az: a következő packet első migrációja
+    // észrevétlenül átvette a helyét, és ez a teszt zöld maradt anélkül, hogy
+    // azt mérte volna, amiért megírtuk. A cél nevesítve van.
+    $target = '2026_10_06_100000_a_write_off_records_when';
+
+    // A NÉV SZERINT, nem a batch szerint: a `migrate:fresh` mindent egyetlen
+    // batchbe tesz, tehát a batch-re számolva ez a teszt az egész sémát
+    // visszabontotta volna. A migrációk nevei időbélyeggel kezdődnek, tehát a
+    // lexikografikus rendezés az alkalmazási sorrend.
+    expect($owner->table('migrations')->where('migration', $target)->exists())
+        ->toBeTrue("Nincs ilyen migráció: {$target}");
+
+    $steps = $owner->table('migrations')->where('migration', '>=', $target)->count();
+
+    // Vissza: az oszlop és a kényszer eltűnik, a trigger a régi alakjára áll
+    // vissza — pontosan az az állapot, amiben egy éles bázis van közvetlenül
+    // a deploy előtt.
+    Artisan::call('migrate:rollback', ['--step' => $steps, '--database' => 'pgsql_owner', '--force' => true]);
 
     expect($owner->getSchemaBuilder()->hasColumn('billing_documents', 'written_off_at'))->toBeFalse();
 

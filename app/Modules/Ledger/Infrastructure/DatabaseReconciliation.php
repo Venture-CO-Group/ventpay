@@ -316,12 +316,120 @@ final readonly class DatabaseReconciliation implements Reconciliation
         });
     }
 
+    public function reopen(int $year, int $month, string $reason, string $reopenedBy): void
+    {
+        $this->assertMonth($year, $month);
+
+        if (trim($reason) === '') {
+            throw new InvalidArgumentException(
+                'Reopening a closed month needs a reason: the trail has to say why the close was wrong.'
+            );
+        }
+
+        if (trim($reopenedBy) === '') {
+            throw new InvalidArgumentException(
+                'Reopening a closed month needs to say who decided it.'
+            );
+        }
+
+        $standing = $this->standingClose($year, $month);
+
+        if ($standing === null) {
+            throw new InvalidArgumentException(
+                sprintf('Accounting month %04d-%02d is not closed, so there is nothing to reopen.', $year, $month)
+            );
+        }
+
+        $this->assertNothingLaterIsClosed($year, $month);
+
+        $now = Date::now();
+
+        $this->database->connection()->transaction(function () use ($standing, $year, $month, $reason, $reopenedBy, $now): void {
+            // Conditional on the row still standing. Two operators reaching
+            // here at once is unlikely and cheap to rule out, and the trigger
+            // behind it turns the loser into an error rather than a second
+            // reopening that overwrites the first one's moment.
+            $moved = $this->table('accounting_periods')
+                ->where('id', $standing)
+                ->whereNull('reopened_at')
+                ->update([
+                    'reopened_at' => $now,
+                    'reopened_by' => $reopenedBy,
+                    'reopen_reason' => $reason,
+                ]);
+
+            if ($moved === 0) {
+                throw new InvalidArgumentException(
+                    sprintf('Accounting month %04d-%02d was reopened by somebody else first.', $year, $month)
+                );
+            }
+
+            $this->audit->record(
+                action: 'accounting_period.reopened',
+                resourceType: 'accounting_period',
+                resourceId: sprintf('%04d-%02d', $year, $month),
+                actor: $this->actors->actor(),
+                // The reason IS the record here. Everywhere else in this
+                // system an audit line names a resource and leaves the prose
+                // out; a reopening has no other artefact, and "the close was
+                // wrong" is the whole of what happened.
+                changes: ['reopened_by' => $reopenedBy, 'reason' => $reason],
+            );
+        });
+    }
+
     public function isClosed(int $year, int $month): bool
     {
-        return $this->table('accounting_periods')
+        return $this->standingClose($year, $month) !== null;
+    }
+
+    /**
+     * The close that still stands for this month, if there is one.
+     *
+     * Reopened rows are history: they say the month WAS closed, which is a
+     * different statement from the month BEING closed, and every guard in
+     * this class means the second one.
+     */
+    private function standingClose(int $year, int $month): ?string
+    {
+        $id = $this->table('accounting_periods')
             ->where('year', $year)
             ->where('month', $month)
-            ->exists();
+            ->whereNull('reopened_at')
+            ->value('id');
+
+        return $id === null ? null : (string) $id;
+    }
+
+    /**
+     * No later month may be closed.
+     *
+     * April's close says March was final. Reopening March under it leaves
+     * April standing on an endpoint that has moved, and nothing anywhere
+     * saying April has to be looked at again — the books would agree with
+     * themselves for no reason, which is the exact failure this whole class
+     * exists to prevent. So the later month comes back first, in order, each
+     * one with its own reason and its own name.
+     */
+    private function assertNothingLaterIsClosed(int $year, int $month): void
+    {
+        $later = $this->table('accounting_periods')
+            ->whereNull('reopened_at')
+            ->whereRaw('(year * 12 + month) > ?', [$year * 12 + $month])
+            ->orderBy('year')
+            ->orderBy('month')
+            ->first();
+
+        if ($later !== null) {
+            throw new InvalidArgumentException(sprintf(
+                'Accounting month %04d-%02d is closed, and its close rests on %04d-%02d being final. '
+                .'Reopen the later month first.',
+                (int) $later->year,
+                (int) $later->month,
+                $year,
+                $month,
+            ));
+        }
     }
 
     /**
