@@ -35,6 +35,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -293,11 +294,15 @@ final readonly class DatabaseReconciliation implements Reconciliation
 
         $this->assertCovered($year, $month, $start, $end);
 
-        $this->assertNothingEarlierIsReopened($year, $month);
+        $this->database->connection()->transaction(function () use ($year, $month, $closedBy): void {
+            // INSIDE the transaction, and behind the lock. Outside it this is
+            // a check-then-act: the guard reads, a concurrent reopening of an
+            // earlier month commits, and the insert lands anyway.
+            $this->serialiseOnPeriods($this->database->connection());
 
-        $now = Date::now();
+            $this->assertNothingEarlierIsReopened($year, $month);
 
-        $this->database->connection()->transaction(function () use ($year, $month, $closedBy, $now): void {
+            $now = Date::now();
             $this->table('accounting_periods')->insert([
                 'id' => (string) Str::uuid(),
                 'tenant_id' => $this->tenants->id(),
@@ -332,6 +337,19 @@ final readonly class DatabaseReconciliation implements Reconciliation
         if (trim($reopenedBy) === '') {
             throw new InvalidArgumentException(
                 'Reopening a closed month needs to say who decided it.'
+            );
+        }
+
+        if ($this->database->connection()->transactionLevel() > 0) {
+            // This method commits on a SECOND connection. Called from inside
+            // a caller's transaction, a rollback would take back the audit
+            // line and leave the reopening standing — a month open with no
+            // trail, which is the one outcome this whole feature exists to
+            // prevent. The tests had to be moved to a committing file for the
+            // same reason; a future admin controller or job will not know
+            // that, so it is said here instead of discovered there.
+            throw new RuntimeException(
+                'reopen() commits on the owner connection and cannot take part in a caller\'s transaction.'
             );
         }
 
@@ -372,10 +390,20 @@ final readonly class DatabaseReconciliation implements Reconciliation
                     [(string) Config::get('ventpay.tenancy.session_variable'), $tenantId],
                 );
 
-                // Read under a lock on THIS connection, so the checks below
-                // and the write see the same row. Held to the end of the
-                // transaction, which is what stops a concurrent close of a
-                // later month slipping in between the check and the write.
+                $this->serialiseOnPeriods($owner);
+
+                // Read under a lock on this row, so nothing edits it between
+                // the checks and the write.
+                //
+                // NOT a defence against the close/reopen race — that is what
+                // the advisory lock above is for, and the difference is worth
+                // stating because the first version of this claimed it was.
+                // A row lock on MARCH stops nothing that a close of APRIL
+                // does: April touches a different row, reads March with a
+                // plain SELECT, which never queues behind a row lock, and
+                // inserts. The second reviewer reproduced the end state —
+                // April final over an open March, both commands succeeding,
+                // and March with no standing close left to reopen.
                 //
                 // The `tenant_id` predicate is deliberate and load-bearing,
                 // not belt-and-braces: see above — on this connection row
@@ -411,6 +439,9 @@ final readonly class DatabaseReconciliation implements Reconciliation
         );
 
         if ($moved === 0) {
+            // Belt after the braces. Under the row lock taken above this is
+            // effectively unreachable — and it is left in rather than dressed
+            // up as the concurrency guard, which it is not.
             throw new InvalidArgumentException(
                 sprintf('Accounting month %04d-%02d was reopened by somebody else first.', $year, $month)
             );
@@ -437,7 +468,39 @@ final readonly class DatabaseReconciliation implements Reconciliation
     }
 
     /**
+     * One tenant's period table, one writer at a time.
+     *
+     * Closing and reopening contend over a rule neither of their writes can
+     * express: a close INSERTS one row while a reopening UPDATES a different
+     * one, so the database sees two operations on disjoint rows and has no
+     * reason to order them. Each checks the other's side and then acts, and
+     * under READ COMMITTED both checks can pass on snapshots taken before the
+     * other committed.
+     *
+     * An advisory lock is the only thing that reaches across this, because
+     * the two run on DIFFERENT CONNECTIONS — the close on the application's,
+     * the reopening on the owner's — and it is held to the end of whichever
+     * transaction took it.
+     *
+     * Scoped to the tenant: two tenants closing their own months at the same
+     * moment is the ordinary case and must not queue.
+     */
+    private function serialiseOnPeriods(ConnectionInterface $connection): void
+    {
+        $connection->statement(
+            'select pg_advisory_xact_lock(hashtext(?))',
+            ['ventpay:accounting_periods:'.$this->tenants->id()],
+        );
+    }
+
+    /**
      * The close that still stands for this month, if there is one.
+     *
+     * On the APPLICATION connection, where row level security does the tenant
+     * filtering — `ventpay_app` is neither a superuser nor `bypassrls`, so
+     * the policy applies. The owner-side checks below write the predicate out
+     * by hand instead, and the two shapes are not interchangeable: copied onto
+     * the owner connection, this one would read every tenant's rows.
      *
      * Reopened rows are history: they say the month WAS closed, which is a
      * different statement from the month BEING closed, and every guard in
@@ -517,24 +580,30 @@ final readonly class DatabaseReconciliation implements Reconciliation
      */
     private function assertNothingEarlierIsReopened(int $year, int $month): void
     {
-        $reopened = $this->table('accounting_periods')
-            ->whereNotNull('reopened_at')
-            ->whereRaw('(year * 12 + month) < ?', [$year * 12 + $month])
-            ->orderByDesc('year')
-            ->orderByDesc('month')
-            ->get(['year', 'month']);
+        // One query, not one per reopening. The list of reopened months only
+        // ever grows — every reopening there has ever been leaves a row — and
+        // a check that walks it with a round trip each gets slower for ever.
+        $unfinished = $this->table('accounting_periods as reopened')
+            ->whereNotNull('reopened.reopened_at')
+            ->whereRaw('(reopened.year * 12 + reopened.month) < ?', [$year * 12 + $month])
+            ->whereNotExists(fn (Builder $query): Builder => $query
+                ->from('accounting_periods as standing')
+                ->whereColumn('standing.year', 'reopened.year')
+                ->whereColumn('standing.month', 'reopened.month')
+                ->whereNull('standing.reopened_at'))
+            ->orderByDesc('reopened.year')
+            ->orderByDesc('reopened.month')
+            ->first(['reopened.year', 'reopened.month']);
 
-        foreach ($reopened as $row) {
-            if ($this->standingClose((int) $row->year, (int) $row->month) === null) {
-                throw new InvalidArgumentException(sprintf(
-                    'Accounting month %04d-%02d is open after being reopened, and closing %04d-%02d '
-                    .'would make it final over an unfinished month. Close the earlier month first.',
-                    (int) $row->year,
-                    (int) $row->month,
-                    $year,
-                    $month,
-                ));
-            }
+        if ($unfinished !== null) {
+            throw new InvalidArgumentException(sprintf(
+                'Accounting month %04d-%02d is open after being reopened, and closing %04d-%02d '
+                .'would make it final over an unfinished month. Close the earlier month first.',
+                (int) $unfinished->year,
+                (int) $unfinished->month,
+                $year,
+                $month,
+            ));
         }
     }
 

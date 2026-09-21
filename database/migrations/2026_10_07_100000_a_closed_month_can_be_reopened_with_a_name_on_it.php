@@ -140,7 +140,27 @@ return new class extends Migration
             drop function if exists ventpay_accounting_period_reopened_once();
         SQL);
 
+        // AND THE POLICY HAS TO BE LIFTED FOR IT. `force row level security`
+        // binds the table's OWNER too, and a migration runs on the owner
+        // connection where nothing sets the tenant variable — so this DELETE
+        // matches no rows and reports success, and the unique constraint
+        // below then fails on the duplicates it was supposed to remove.
+        //
+        // Invisible in development, because the owner role there is a
+        // superuser and superusers bypass row level security entirely. That
+        // is the second time in this one packet that a write on the owner
+        // connection was silently correct only because of a development
+        // privilege; the first was the reopening's own tenant scoping. The
+        // second reviewer measured both.
+        //
+        // `no force` is the table owner's right without being a superuser,
+        // and it lifts exactly the owner's own exemption for these two
+        // statements.
+        DB::statement('alter table accounting_periods no force row level security');
+
         DB::statement('delete from accounting_periods where reopened_at is not null');
+
+        DB::statement('alter table accounting_periods force row level security');
 
         DB::statement('drop index accounting_periods_one_standing_close');
 

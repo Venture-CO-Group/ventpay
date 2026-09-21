@@ -8,6 +8,7 @@ use App\Modules\Payments\Domain\Payment\SettledMovement;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\Connection;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -473,6 +474,151 @@ it('a MÁSIK BÉRLŐ zárása nem akadály, és a hónapját sem lehet visszanyi
 
     // Alfáé viszont érintetlen.
     $this->context->bind($this->tenant->id);
+
+    expect(reopening_reconciler()->isClosed(2026, 3))->toBeTrue();
+});
+
+/**
+ * A zárás és a visszanyitás ugyanazon a záron megy át.
+ *
+ * Amit a mérés mondott meg, és amit egy komment állított helyette: a
+ * `lockForUpdate` MÁRCIUS sorára kerül, a `close(április)` viszont márciushoz
+ * hozzá sem ér — sima `SELECT`-tel olvassa (ami Postgresben soha nem torlódik
+ * egy sorzáron), és egy MÁSIK sorba szúr be. A két tranzakció diszjunkt
+ * sorokat fog, tehát semmi nem sorosítja őket, és READ COMMITTED alatt
+ * mindkettő ellenőrzése átmegy a másik commitja előtt felvett snapshoton.
+ *
+ * A második reviewer reprodukálta a végállapotot: április végleges egy nyitott
+ * március fölött, mindkét parancs sikeres, hibaüzenet sehol — és onnan
+ * márciust visszanyitni sem lehet.
+ *
+ * Egy advisory lock az egyetlen, ami ezen átér, mert a két művelet KÉT KÜLÖN
+ * KAPCSOLATON fut: a zárás az alkalmazásén, a visszanyitás a tulajdonosién.
+ *
+ * Ez a két teszt nem versenyt játszik le — az nem determinisztikus —, hanem
+ * azt méri, hogy a zárat tényleg megfogják: a záron kívülről tartva mindkét
+ * művelet `lock_timeout`-ba fut.
+ */
+/**
+ * Egy KÜLÖN adatbázis-session, a tulajdonos hitelesítő adataival.
+ *
+ * A `DB::connection('pgsql_owner')` ugyanaz a példány, amit a visszanyitás
+ * használ — egy session a saját advisory lockját mindig megkapja, tehát azzal
+ * nem lehet kívülről zárat tartani. Ez a klón viszont valódi második session.
+ */
+function probe_connection(): Connection
+{
+    config()->set('database.connections.owner_probe', config('database.connections.pgsql_owner'));
+
+    DB::purge('owner_probe');
+
+    return DB::connection('owner_probe');
+}
+
+function period_lock_key(string $tenantId): int
+{
+    return (int) DB::selectOne(
+        'select hashtext(?) as key',
+        ['ventpay:accounting_periods:'.$tenantId],
+    )->key;
+}
+
+it('a ZÁRÁS megfogja a bérlő periódus-zárját', function () {
+    reconciled_month($this->from, $this->until, $this->huf);
+
+    $holder = DB::connection('pgsql_owner');
+
+    $holder->beginTransaction();
+    $holder->statement('select pg_advisory_xact_lock(?)', [period_lock_key($this->tenant->id)]);
+
+    try {
+        // `statement_timeout`, nem `lock_timeout`, és nem `set local`: a zárás
+        // a SAJÁT tranzakcióját nyitja, tehát egy `set local` a tesztéből nem
+        // érne el odáig — az első alakom emiatt nem elhasalt, hanem ÁLLT. A
+        // `statement_timeout` session-szintű, és a várakozó utasítást
+        // megszakítja, bármilyen zárra vár.
+        DB::statement("set statement_timeout = '500ms'");
+
+        expect(fn () => reopening_reconciler()->close(2026, 3, 'sso-anna'))
+            ->toThrow(QueryException::class);
+    } finally {
+        DB::statement('set statement_timeout = 0');
+        $holder->rollBack();
+    }
+
+    // És a hónap nem zárult le: a zárás a záron megállt, nem mellette ment el.
+    expect(reopening_reconciler()->isClosed(2026, 3))->toBeFalse();
+});
+
+it('a VISSZANYITÁS is ugyanazt a zárat fogja meg', function () {
+    reconciled_month($this->from, $this->until, $this->huf);
+
+    reopening_reconciler()->close(2026, 3, 'sso-anna');
+
+    // EGY HARMADIK kapcsolat tartja a zárat. Nem az alkalmazásé, mert a
+    // visszanyitás visszautasítja, ha a hívónak nyitott tranzakciója van
+    // (és jó, hogy visszautasítja) — és nem is az, amelyiken a visszanyitás
+    // fut, mert egy session a saját zárát megkapja.
+    $holder = probe_connection();
+
+    $holder->beginTransaction();
+    $holder->statement('select pg_advisory_xact_lock(?)', [period_lock_key($this->tenant->id)]);
+
+    try {
+        DB::connection('pgsql_owner')->statement("set statement_timeout = '500ms'");
+
+        expect(fn () => reopening_reconciler()->reopen(2026, 3, 'Téves', 'sso-bela'))
+            ->toThrow(QueryException::class);
+    } finally {
+        DB::connection('pgsql_owner')->statement('set statement_timeout = 0');
+        $holder->rollBack();
+        $holder->disconnect();
+    }
+
+    // És a hónap érintetlen maradt.
+    expect(reopening_reconciler()->isClosed(2026, 3))->toBeTrue();
+});
+
+it('a MÁSIK bérlő zárja nem áll az útban', function () {
+    // A zár bérlőre szól. Két bérlő egyidejű hó végi zárása a szokásos eset,
+    // és nem sorban állhat egymás mögött.
+    reconciled_month($this->from, $this->until, $this->huf);
+
+    $beta = Tenant::create(['slug' => 'lock-'.Str::random(6), 'name' => 'Beta', 'timezone' => 'Europe/Budapest']);
+
+    $holder = DB::connection('pgsql_owner');
+    $holder->beginTransaction();
+    $holder->statement('select pg_advisory_xact_lock(?)', [period_lock_key($beta->id)]);
+
+    try {
+        DB::statement("set statement_timeout = '2s'");
+
+        reopening_reconciler()->close(2026, 3, 'sso-anna');
+    } finally {
+        DB::statement('set statement_timeout = 0');
+        $holder->rollBack();
+    }
+
+    expect(reopening_reconciler()->isClosed(2026, 3))->toBeTrue();
+});
+
+it('a VISSZANYITÁS nem vehet részt a hívó tranzakciójában', function () {
+    // A visszanyitás a tulajdonosi kapcsolaton COMMITOL, az auditsor az
+    // alkalmazásén. Egy hívó tranzakciójából indítva annak a visszagördülése
+    // CSAK az auditsort venné vissza — a hónap nyitva maradna, nyom nélkül.
+    // Pont az az eredmény, ami ellen ez az egész funkció létezik.
+    reconciled_month($this->from, $this->until, $this->huf);
+
+    reopening_reconciler()->close(2026, 3, 'sso-anna');
+
+    DB::beginTransaction();
+
+    try {
+        expect(fn () => reopening_reconciler()->reopen(2026, 3, 'Téves', 'sso-bela'))
+            ->toThrow(RuntimeException::class, 'cannot take part');
+    } finally {
+        DB::rollBack();
+    }
 
     expect(reopening_reconciler()->isClosed(2026, 3))->toBeTrue();
 });

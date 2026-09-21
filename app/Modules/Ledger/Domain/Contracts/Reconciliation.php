@@ -61,8 +61,17 @@ interface Reconciliation
      * again.
      *
      * After it, the month is exactly as open as it was before the close: runs
-     * may write into it once more, and closing it again needs full coverage
-     * again, from scratch.
+     * may write into it once more, and closing it again re-runs the coverage
+     * check — against the runs that exist, INCLUDING the ones from before the
+     * close. Reopening does not invalidate them (owner decision, 2026-09-21):
+     * when only the month NUMBER was wrong there is nothing to re-run, and
+     * demanding a fresh one would strand the month until the daily job came
+     * round. When the FIGURES were wrong, reconciling again is the operator's
+     * job and this does not do it for them.
+     *
+     * Commits on the owner connection, so it cannot be called from inside a
+     * transaction: a caller's rollback would take back the audit line and
+     * leave the reopening standing.
      */
     public function reopen(int $year, int $month, string $reason, string $reopenedBy): void;
 

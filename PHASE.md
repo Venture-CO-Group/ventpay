@@ -4706,6 +4706,44 @@ Visszanyitni könnyű anélkül végiggondolni, mi jár vele. A parancs kiírja:
   mért.*
 - és amíg ez a hónap nincs újra lezárva, **semelyik későbbi nem zárható**.
 
+### A verseny, ami nem záródott be — és a komment, ami azt mondta, hogy be
+
+A második kör egy dolgot talált, amit én **állítottam** a kódban, és nem volt
+igaz. A visszanyitás `lockForUpdate`-tel olvassa a márciusi sort, és a komment
+azt mondta, ez tartja távol a párhuzamos áprilisi zárást. Nem tartja: a
+`close(április)` márciushoz **hozzá sem ér** — sima `SELECT`-tel olvassa (ami
+Postgresben soha nem torlódik egy sorzáron), és egy MÁSIK sorba szúr be. Két
+diszjunkt sor, semmi nem sorosítja őket, READ COMMITTED alatt mindkét
+ellenőrzés átmegy a másik commitja előtt felvett snapshoton. A reviewer
+reprodukálta: **április végleges egy nyitott március fölött, mindkét parancs
+sikeres, hibaüzenet sehol.**
+
+A javítás egy `pg_advisory_xact_lock` a bérlőre, mindkét oldalon — és ez az
+egyetlen eszköz, ami ideér, mert a két művelet **két külön kapcsolaton** fut.
+A `close()` őre egyben a tranzakcióján BELÜLRE került; kívül maradva a zár nem
+fedett volna semmit.
+
+*Egy hamis konkurencia-állítás egy komment mellett, egy visszafordíthatatlan
+invariáns fölött, pont az, amiért második reviewer van.*
+
+### És ugyanaz a vakfolt, másodszor
+
+A `down()` javítása — „töröld a felülírt sorokat, mielőtt visszateszed a teljes
+unique-ot" — **csak superuser ownerrel működik.** A táblán `force row level
+security` van, ami a tulajdonosra is vonatkozik, a migráció pedig az owner
+kapcsolaton fut, ahol semmi nem állítja be a tenant-változót. Egy nem-superuser
+ownerrel a `DELETE` **némán nulla sort érint**, és a unique ugyanazzal a
+duplakulcs-hibával hasal el, mint javítás előtt. A kézi mérésem azért volt
+zöld, mert a fejlesztői owner superuser.
+
+Ez **ugyanaz a vakfolt, mint a `set_config`-nál**, egy réteggel lejjebb, és
+ugyanabban a packetben másodszor. A javítás egy `no force row level security`
+a törlés köré. A tanulság a packet másik szabálya:
+
+**Az owner kapcsolaton futó írást soha nem szabad úgy megírni, hogy a
+fejlesztői owner superuser voltára támaszkodik.** Amit ott a fejlesztői gép
+zöldre fut, az élesben némán nulla sort érinthet.
+
 ### A packet szabálya
 
 **Egy mérnöki érv nem bírálja felül a tulajdonos írásba adott döntését.** Az
@@ -4729,9 +4767,19 @@ visszanyitást · a kézzel kiírt `tenant_id` predikátum a tulajdonosi
 kapcsolaton · és a `down()`, ami egy visszanyitott + újra lezárt hónapon
 duplakulcs-hibával elhasalt.
 
-`make check`: 2741 passed, 55 965 assertions. `migrate:refresh` zöld, és a
+A második körből még négy: a `close()` és a `reopen()` zárja külön-külön, a
+zár bérlőre szólása (globálisra cserélve két bérlő egymás mögött állna), és a
+„nem vehet részt a hívó tranzakciójában" őr.
+
+`make check`: 2745 passed, 55 998 assertions. `migrate:refresh` zöld, és a
 `down()` egy visszanyitott-újrazárt hónapot hordozó bázison is lefut — kézzel
 megmérve, mert ezt üres adatbázison semmi nem mutatja meg.
+
+A zárat két teszt méri, és egyik sem versenyt játszik le — az nem
+determinisztikus. Egy harmadik session megfogja a zárat, a művelet
+`statement_timeout`-ba fut, és a hónap érintetlen marad. Ez annyit bizonyít,
+hogy a zárat tényleg megfogják; hogy a zár elég-e, azt a reviewer mérése
+mondja meg.
 
 Egy meglévő teszt is javult közben: a `MigrationsRunOnADatabaseThatHasDataTest`
 `--step=1`-gyel gördült vissza, tehát mindig a LEGUTOLSÓ migrációt mérte —
