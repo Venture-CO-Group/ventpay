@@ -26,6 +26,17 @@ uses(RefreshesSchema::class);
  * (2026-09-21): **képernyőnkénti szerepkör**.
  */
 beforeEach(function () {
+    // A SZERVER VISELKEDÉSE A TÁRGY, nem az asset-pipeline. A `@vite`
+    // direktíva épített manifestet keres, ami a CI-ban nincs — ott nem fut
+    // frontend-build, mert a privát csomagokhoz `NPM_TOKEN` kell, és az a
+    // tulajdonos lépése (HUMAN-QUEUE #56). Enélkül minden ilyen teszt
+    // 500-at kapna, és azt mérné, hogy lefutott-e a `npm run build`.
+    //
+    // A képernyők valódi renderelését a Playwright fogja mérni, a
+    // képernyők packetjével együtt — ott a build a teszt előfeltétele, nem
+    // a mellékhatása.
+    $this->withoutVite();
+
     config()->set('ventpay.family.ventsso_issuer', 'https://sso.example');
 
     $this->tenant = Tenant::create([
