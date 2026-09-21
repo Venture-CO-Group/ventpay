@@ -27,6 +27,7 @@ use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
+use App\Modules\Tax\Domain\RecordedDetermination;
 use App\Modules\Tax\Domain\TaxTreatment;
 use Exception;
 use Illuminate\Database\DatabaseManager;
@@ -147,7 +148,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                 FiscalDocumentKind::from((string) $row->kind),
             ),
             fn (object $request, int $attempt): FiscalDocumentResult => $attempt > 1
-                ? $this->invoicer->findByReference($this->correctionReference($creditId))
+                ? $this->lookUp($request, $this->correctionReference($creditId))
                     ?? $this->retryOrRefuse($request, $existing?->outcome_established_at !== null)
                 : $this->askFor($request),
         );
@@ -626,6 +627,33 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
     }
 
     /**
+     * The query-back, on the name THIS kind of document actually carries.
+     *
+     * One reference, two fields. A correction goes out with our reference in
+     * `rendelesSzam`; a storno's schema has no such element, and its only
+     * self-given name is the external identifier in the settings block. Both
+     * hold the same string — `credit:<uuid>` — so what differs is purely
+     * which field the provider is asked to match it against.
+     *
+     * Asking the wrong one is not a harmless miss. The answer comes back
+     * empty, empty reads as "it never happened", and at a storno that
+     * conclusion sends a second cancellation to a real numbered invoice. The
+     * refusal downstream was catching it — but it was refusing every timed-out
+     * storno, including the ones the provider could have confirmed in a
+     * single question, and each of those cost a person an afternoon in
+     * somebody else's admin screen.
+     *
+     * Keyed off the request's own class, like `askFor` beside it, so the row's
+     * kind stays the single decision rather than a second one made here.
+     */
+    private function lookUp(CorrectionRequest|StornoRequest $request, string $reference): ?FiscalDocumentResult
+    {
+        return $request instanceof StornoRequest
+            ? $this->invoicer->findByExternalKey($reference)
+            : $this->invoicer->findByReference($reference);
+    }
+
+    /**
      * Our own name for a credit note's fiscal document, as the provider will
      * know it.
      *
@@ -778,7 +806,8 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             language: (string) Config::get('ventpay.invoicing.szamlazz.language', 'hu'),
             documentReference: $this->correctionReference($creditId),
             idempotencyKey: $idempotencyKey,
-            taxReference: $this->taxReference($credit->billingDocumentId),
+            taxReference: $this->taxNote($credit->billingDocumentId),
+            outsideHungarianVat: $this->outsideHungarianVat($credit->billingDocumentId),
         );
     }
 
@@ -892,7 +921,8 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             paymentMethod: (string) Config::get('ventpay.invoicing.szamlazz.payment_method', 'Bankkártya'),
             language: (string) Config::get('ventpay.invoicing.szamlazz.language', 'hu'),
             idempotencyKey: $idempotencyKey,
-            taxReference: $this->taxReference($billingDocumentId),
+            taxReference: $this->taxNote($billingDocumentId),
+            outsideHungarianVat: $this->outsideHungarianVat($billingDocumentId),
         );
     }
 
@@ -940,8 +970,87 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      * answer at all where the rate is zero: a reverse-charge supply and a
      * genuinely zero-rated one are both "0" by division and are different
      * statements on paper.
+     *
+     * And the words for the not-taxed-here cases come from CONFIGURATION, not
+     * from a map written here. They are tax rules, an accountant owns them,
+     * and the first version of this method had me choosing provider codes I
+     * had no way to verify — see the table in `config/ventpay.php` and
+     * HUMAN-QUEUE #3.
      */
     private function rateFor(string $billingDocumentId): string
+    {
+        $determination = $this->determination($billingDocumentId);
+
+        if ($determination->treatment === TaxTreatment::ManualReview) {
+            // A determination that says "I could not decide, a person must
+            // look" — and nothing stopped a document being issued on it. The
+            // rate would have come out "0" from the default branch below,
+            // which is a POSITIVE claim to the tax authority: supplied here,
+            // taxed at nothing. False data on a numbered document, undoable
+            // only by a storno. The second reviewer found there was no guard
+            // anywhere in Billing or Invoicing.
+            throw RequestNotBuildable::because(sprintf(
+                'The tax treatment of billing document %s is still awaiting human review; '
+                .'no fiscal document may state a rate it does not have.',
+                $billingDocumentId,
+            ));
+        }
+
+        $configured = Config::get('ventpay.invoicing.szamlazz.vat_codes.'.$determination->treatment->value);
+
+        if (is_string($configured) && $configured !== '') {
+            return $configured;
+        }
+
+        if ($determination->rateBps % 100 !== 0) {
+            // `intdiv` truncated silently: Ireland's 13.5% is 1350 basis
+            // points and came out as "13", on a document whose VAT amount is
+            // 13.5% — and since the provider calculates nothing, it would
+            // print both and contradict itself to a tax authority. A rate
+            // that cannot be stated as whole percent needs the provider's own
+            // word for it, which is a configuration entry nobody has written.
+            throw RequestNotBuildable::because(sprintf(
+                'Billing document %s is taxed at %s per cent, which this adapter cannot state: '
+                .'the provider takes a whole-percent code, and a fractional rate needs its own entry.',
+                $billingDocumentId,
+                number_format($determination->rateBps / 100, 2),
+            ));
+        }
+
+        return (string) intdiv($determination->rateBps, 100);
+    }
+
+    /**
+     * The legal basis a zero-rated document has to quote.
+     *
+     * From configuration, and never from `TaxTreatment::reference()`, which
+     * returns an internal English label — "domestic vat", "reverse charge".
+     * That label was being printed on the invoice: on every Hungarian
+     * document, in English, where Áfa tv. 169. § n) wants the words "fordított
+     * adózás". A developer's word on a document a customer reads and the
+     * authority is told about.
+     */
+    private function taxNote(string $billingDocumentId): ?string
+    {
+        $treatment = $this->determination($billingDocumentId)->treatment;
+        $note = Config::get('ventpay.invoicing.szamlazz.vat_notes.'.$treatment->value);
+
+        return is_string($note) && trim($note) !== '' ? $note : null;
+    }
+
+    /**
+     * Whether the document carries no Hungarian VAT.
+     *
+     * A domestic supply does; everything else — reverse charge, OSS, outside
+     * the scope — does not, and the provider has an element saying so whose
+     * effect is that the document is not filed with the Hungarian authority.
+     */
+    private function outsideHungarianVat(string $billingDocumentId): bool
+    {
+        return $this->determination($billingDocumentId)->treatment !== TaxTreatment::Domestic;
+    }
+
+    private function determination(string $billingDocumentId): RecordedDetermination
     {
         $determination = $this->determinations->forDocument($billingDocumentId);
 
@@ -952,25 +1061,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             ));
         }
 
-        return match ($determination->treatment) {
-            // The provider's codes for a supply not taxed here. `EU` is the
-            // intra-community reverse charge; `TAM` covers a supply outside
-            // the scope of Hungarian VAT. Both print the legal basis beside
-            // them, which is why the reference travels as well.
-            TaxTreatment::ReverseCharge => 'EU',
-            TaxTreatment::OutsideScope => 'TAM',
-            // A percentage, as a whole number: 2700 basis points is "27".
-            default => (string) intdiv($determination->rateBps, 100),
-        };
-    }
-
-    private function taxReference(string $billingDocumentId): ?string
-    {
-        $determination = $this->determinations->forDocument($billingDocumentId);
-
-        return $determination === null || trim($determination->reference) === ''
-            ? null
-            : $determination->reference;
+        return $determination;
     }
 
     /**
@@ -1221,8 +1312,20 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             (string) $request->amounts->gross->amountMinor,
             $request->amounts->gross->currency->code,
             $request->amounts->rate,
+            $request->buyer->country,
+            (string) $request->buyer->taxNumber,
             $request->fulfilmentDate,
             $request->dueDate,
+            // The three that come from CONFIGURATION, and therefore the three
+            // that can change between an attempt and its retry without
+            // anything in the document moving. Left out, a deployment that
+            // switched the language would let a retry send a materially
+            // different document under the same idempotency key while the
+            // reissue guard said "the same thing was asked again".
+            $request->paymentMethod,
+            $request->language,
+            (string) $request->taxReference,
+            $request->outsideHungarianVat ? 'no-hu-vat' : 'hu-vat',
             $request->idempotencyKey,
         ];
 

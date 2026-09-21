@@ -56,5 +56,26 @@ interface Invoicer
      */
     public function findByReference(string $documentReference): ?FiscalDocumentResult;
 
+    /**
+     * The same question, asked on the other handle.
+     *
+     * Two of them because a document carries two names at the provider and not
+     * every kind carries both. An invoice and a correction go out with our own
+     * reference on them, which is what `findByReference` searches; a STORNO's
+     * body has no field for one — its only self-given name is the external
+     * identifier in the settings block. Searching a storno by reference is a
+     * valid request that always comes back empty, and empty means "it never
+     * happened", which is the one conclusion that sends a second cancellation
+     * to a real, numbered document.
+     *
+     * So: whichever name the kind actually wrote, that is the name it is found
+     * by. Same guarantee as the other lookup — null is an answer, an outage is
+     * an exception, and the two are never confused.
+     *
+     * @return FiscalDocumentResult|null null when the provider has nothing
+     *                                   under this identifier
+     */
+    public function findByExternalKey(string $externalKey): ?FiscalDocumentResult;
+
     public function fetchPdf(string $externalId): PdfResult;
 }

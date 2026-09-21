@@ -22,6 +22,18 @@ use Illuminate\Support\Str;
 trait CreatesBillingDocuments
 {
     /**
+     * The rate fixture below writes on the OWNER connection, which is outside
+     * the transaction the suite rolls back — so the row survived into every
+     * later test in the run. `LoadsTaxRates` had already solved exactly this,
+     * including the part that is not obvious: clearing on the way IN, never on
+     * the way out, because a DELETE from the owner session waits on the still
+     * open test transaction that references these rates, and neither side
+     * moves. Using that trait instead of a second copy of the insert means the
+     * fix is in one place and the deadlock cannot be re-invented here.
+     */
+    use LoadsTaxRates;
+
+    /**
      * @param  string|null  $connection  which connection to write on
      *
      * The connection matters for the prune tests: that command runs in its own
@@ -145,13 +157,7 @@ trait CreatesBillingDocuments
                 ->where('country', 'HU')->where('kind', 'standard')->value('id');
 
             if ($rateId === null) {
-                $rateId = (string) Str::uuid();
-
-                DB::connection('pgsql_owner')->table('tax_rates')->insert([
-                    'id' => $rateId, 'country' => 'HU', 'kind' => 'standard', 'rate_bps' => 2_700,
-                    'valid_from' => '2020-01-01', 'source' => 'teszt',
-                    'created_at' => $now, 'updated_at' => $now,
-                ]);
+                $rateId = $this->loadTaxRate('HU', 'standard', 2_700);
             }
 
             $on->table('tax_determinations')->insert([

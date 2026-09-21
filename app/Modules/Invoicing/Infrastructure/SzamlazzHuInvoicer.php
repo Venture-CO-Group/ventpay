@@ -71,6 +71,37 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
     /** An invoice with its PDF is a few hundred kilobytes. */
     private const MAX_BODY_BYTES = 8_388_608;
 
+    /**
+     * The languages the provider's schema names, and no others.
+     *
+     * `szamlaNyelve` is an enumerated type in `xmlszamla.xsd`, so a value
+     * outside this set is not a document in the wrong language — it is a
+     * document the provider REJECTS, and a rejection is never retried. The
+     * value comes from `SZAMLAZZ_LANGUAGE`, which means one character in one
+     * env file can stop every invoice in a tenant, at issuing time, with a
+     * schema error as the only clue.
+     *
+     * Two of these will catch somebody out, and they are worth naming: Czech
+     * is `cz` here and Slovenian `si`, not the ISO 639-1 `cs` and `sl` our own
+     * localisation uses. Every other language ventPay ships — hu, en, de, fr,
+     * it, es, ru — is spelled the same in both.
+     *
+     * A constant and not config: this is the provider's own value set, read
+     * out of the schema beside it in `tests/Fixtures/szamlazz-xsd`, and a
+     * contract test holds the two together. Making it configurable would let
+     * somebody "fix" a rejection by widening the list, which fixes nothing.
+     *
+     * The schema and the prose documentation DISAGREE — the page lists eight
+     * (de, en, it, hu, fr, ro, sk, hr), the XSD these fifteen. We follow the
+     * XSD, because that is what validates the request, and HUMAN-QUEUE #3
+     * carries the question of which one is current.
+     *
+     * @var list<string>
+     */
+    private const LANGUAGES = [
+        'hu', 'en', 'de', 'it', 'ro', 'sk', 'hr', 'fr', 'es', 'cz', 'pl', 'bg', 'nl', 'ru', 'si',
+    ];
+
     public function __construct(private Http $http, private Currencies $currencies) {}
 
     public function capabilities(): InvoicerCapabilities
@@ -142,11 +173,33 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
 
     public function findByReference(string $documentReference): ?FiscalDocumentResult
     {
+        return $this->lookup($this->queryBody(
+            '<rendelesSzam>'.$this->escape($documentReference).'</rendelesSzam>'
+        ));
+    }
+
+    public function findByExternalKey(string $externalKey): ?FiscalDocumentResult
+    {
+        // `szamlaKulsoAzon`, which the query schema names as its own element —
+        // and which is the ONLY name a storno leaves behind, because
+        // `xmlszamlast` has no `rendelesSzam` at all.
+        return $this->lookup($this->queryBody(
+            '<szamlaKulsoAzon>'.$this->escape($externalKey).'</szamlaKulsoAzon>'
+        ));
+    }
+
+    /**
+     * The part the two lookups share, which is all of it but the field name.
+     *
+     * Kept as one method on purpose: the reading of a refusal — which codes
+     * mean "no such document" and what every other code means — is the
+     * dangerous half, and two copies of it would eventually disagree about the
+     * one thing that must not be guessed.
+     */
+    private function lookup(string $body): ?FiscalDocumentResult
+    {
         try {
-            return $this->send(
-                FiscalDocumentKind::Invoice,
-                $this->referenceBody('xmlszamlaxml', $documentReference, 'rendelesSzam'),
-            );
+            return $this->send(FiscalDocumentKind::Invoice, $body);
         } catch (InvoicerRejected $e) {
             $notFound = array_map(
                 'strval',
@@ -174,7 +227,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
 
     public function fetchPdf(string $externalId): PdfResult
     {
-        $result = $this->send(FiscalDocumentKind::Invoice, $this->referenceBody('xmlszamlapdf', $externalId));
+        $result = $this->send(FiscalDocumentKind::Invoice, $this->pdfBody($externalId));
 
         return $result->pdf ?? throw InvoicerUnavailable::because('the answer carried no document');
     }
@@ -312,8 +365,9 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             language: $request->language,
             idempotencyKey: $request->idempotencyKey,
             note: $request->taxReference,
-            description: 'Szolgáltatás',
+            description: $this->lineDescription(),
             negate: false,
+            withoutHungarianVat: $request->outsideHungarianVat,
         );
     }
 
@@ -349,6 +403,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             note: $request->taxReference,
             description: $this->oneLine($request->reason),
             negate: true,
+            withoutHungarianVat: $request->outsideHungarianVat,
             corrects: $request->number,
         );
     }
@@ -370,10 +425,12 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         ?string $note,
         string $description,
         bool $negate,
+        bool $withoutHungarianVat,
         ?string $corrects = null,
     ): string {
         $key = $this->agentKey();
         $currency = $this->escape($amounts->gross->currency->code);
+        $language = $this->language($language);
 
         $net = $this->amount($negate ? $amounts->net->negate() : $amounts->net);
         $vat = $this->amount($negate ? $amounts->vat->negate() : $amounts->vat);
@@ -386,6 +443,12 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             ? ''
             : '    <megjegyzes>'.$this->escape($this->oneLine($note))."</megjegyzes>\n";
 
+        // "The invoice does not contain Hungarian VAT; Online Számla
+        // reporting is not required" — the schema's own words. Without it an
+        // OSS document goes up to the tax authority as a Hungarian-VAT
+        // invoice bearing a rate that is not a Hungarian one.
+        $eusAfaLine = $withoutHungarianVat ? "    <eusAfa>true</eusAfa>\n" : '';
+
         $correctionLines = $corrects === null ? '' : sprintf(
             "    <helyesbitoszamla>true</helyesbitoszamla>\n    <helyesbitettSzamlaszam>%s</helyesbitettSzamlaszam>\n",
             $this->escape($corrects),
@@ -397,7 +460,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
 
         return <<<XML
             <?xml version="1.0" encoding="UTF-8"?>
-            <xmlszamla>
+            <xmlszamla xmlns="http://www.szamlazz.hu/xmlszamla">
               <beallitasok>
                 <szamlaagentkulcs>{$key}</szamlaagentkulcs>
                 <eszamla>true</eszamla>
@@ -411,11 +474,11 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
                 <penznem>{$currency}</penznem>
                 <szamlaNyelve>{$this->escape($language)}</szamlaNyelve>
             {$noteLine}    <rendelesSzam>{$this->escape($reference)}</rendelesSzam>
-            {$correctionLines}  </fejlec>
+            {$correctionLines}{$eusAfaLine}  </fejlec>
               <elado></elado>
               <vevo>
                 <nev>{$this->escape($buyer->name)}</nev>
-                <orszag>{$this->escape($buyer->country)}</orszag>
+                {$this->countryLine($buyer->country)}
                 <irsz>{$this->escape($buyer->postalCode)}</irsz>
                 <telepules>{$this->escape($buyer->city)}</telepules>
                 <cim>{$this->escape($buyer->street)}</cim>
@@ -457,8 +520,11 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
      * schema (HUMAN-QUEUE #3) corrected two guesses in a row. It has no
      * `rendelesSzam` and no idempotency element at all; what it has is
      * `szamlaKulsoAzon` in `beallitasok`, the same external identifier the
-     * invoice carries, which is what a query-back after a timeout can search
-     * on. And `eszamla` and `szamlaLetoltes` are REQUIRED here — the previous
+     * invoice carries — and it is the storno's ONLY self-given name, so it is
+     * the name the query-back has to search on. `findByExternalKey` is that
+     * query; the ordinary `findByReference` would look for a `rendelesSzam`
+     * this body cannot send, come back empty, and have "empty" read as "the
+     * cancellation never happened". And `eszamla` and `szamlaLetoltes` are REQUIRED here — the previous
      * round removed them on the reasoning that a minimal body is safer, which
      * was sound reasoning about the wrong facts.
      *
@@ -475,7 +541,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
 
         return <<<XML
             <?xml version="1.0" encoding="UTF-8"?>
-            <xmlszamlast>
+            <xmlszamlast xmlns="http://www.szamlazz.hu/xmlszamlast">
               <beallitasok>
                 <szamlaagentkulcs>{$key}</szamlaagentkulcs>
                 <eszamla>true</eszamla>
@@ -489,17 +555,125 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             XML;
     }
 
-    private function referenceBody(string $root, string $externalId, string $field = 'szamlaszam'): string
+    /**
+     * The query-back, and the PDF fetch — two roots that look like the
+     * others and are not.
+     *
+     * READ, not assumed, after the second reviewer validated the generated
+     * bodies against the real schemas and these two failed. `xmlszamlaxml`
+     * and `xmlszamlapdf` are FLAT: no `beallitasok`, no `fejlec`, the
+     * elements sit directly under the root. The old shared body wrapped them
+     * in both, so every lookup would have been rejected — and `findByReference`
+     * is the one thing standing between a timeout and a second real invoice.
+     * A rejection there is not a duplicate (it reads as "we could not find
+     * out", which stops issuing), but it never resolves either.
+     *
+     * `xmlszamlapdf` additionally requires `valaszVerzio`, which we never
+     * sent: the PDF fetch would have failed permanently, and the eight-year
+     * retention obligation would have had no document behind it.
+     *
+     * AND THEY HAVE THEIR OWN NAMESPACES. Each root declares a different
+     * `targetNamespace` with `elementFormDefault="qualified"`, so one shared
+     * constant would not do — the namespace goes on each root by name.
+     */
+    /**
+     * The one line every ventPay invoice carries.
+     *
+     * Configuration beside the language, because the two have to move
+     * together: a switch that renders the document in English and leaves its
+     * only line saying "Szolgáltatás" is half a switch.
+     */
+    private function lineDescription(): string
+    {
+        return (string) Config::get('ventpay.invoicing.szamlazz.line_description', 'Szolgáltatás');
+    }
+
+    /**
+     * @param  'rendelesSzam'|'szamlaKulsoAzon'  $field  which of the document's
+     *                                                   two names to search on
+     *
+     * The element name is a literal from that union and never a caller's
+     * string: an element name cannot be escaped the way a value can, and the
+     * one place a name could arrive from outside is the one place this body
+     * would stop being XML.
+     */
+    /**
+     * The document's language, checked against the schema's own value set.
+     *
+     * Refused here rather than sent: an enumerated element the provider does
+     * not recognise comes back as a rejection, and this adapter never retries
+     * one — so a mistyped `SZAMLAZZ_LANGUAGE` would silently stop invoicing
+     * for the tenant until somebody read a schema error out of a failed row.
+     * The same class of fault as a mistyped endpoint, and refused the same
+     * way, in words that name the fix.
+     */
+    /**
+     * The buyer's country, as an ISO alpha-2 code — provisionally.
+     *
+     * The schema takes free text here and marks it optional; the published
+     * documentation gives no example. So whether `orszag` wants "HU" or
+     * "Hungary" is genuinely not settled by anything we can read, and
+     * HUMAN-QUEUE #3 carries it to whoever runs the sandbox.
+     *
+     * Sending the code rather than omitting the element, and rather than
+     * guessing a name: the tax facts do not ride on this field — `afakulcs`
+     * states the rate and `eusAfa` states that the document carries no
+     * Hungarian VAT — so the worst case is a printed line reading "HU" where
+     * a reader expects "Magyarország". An omitted country on a cross-border
+     * invoice is a worse document than an ugly one.
+     */
+    private function countryLine(string $country): string
+    {
+        return '<orszag>'.$this->escape($country).'</orszag>';
+    }
+
+    private function language(string $language): string
+    {
+        if (! in_array($language, self::LANGUAGES, true)) {
+            throw new InvalidArgumentException(sprintf(
+                "'%s' is not a document language this provider accepts; it takes one of: %s.",
+                $language,
+                implode(', ', self::LANGUAGES),
+            ));
+        }
+
+        return $language;
+    }
+
+    /**
+     * @param  string  $search  the ONE already-escaped element naming what is
+     *                          looked for, written as a literal by the two
+     *                          callers above and by nothing else
+     *
+     * The element arrives whole rather than being assembled from a name here:
+     * a tag name cannot be escaped the way a value can, so the only safe shape
+     * is one where no caller ever supplies one.
+     */
+    private function queryBody(string $search): string
     {
         $key = $this->agentKey();
-        $reference = $this->escape($externalId);
 
         return <<<XML
             <?xml version="1.0" encoding="UTF-8"?>
-            <{$root}>
-              <beallitasok><szamlaagentkulcs>{$key}</szamlaagentkulcs></beallitasok>
-              <fejlec><{$field}>{$reference}</{$field}></fejlec>
-            </{$root}>
+            <xmlszamlaxml xmlns="http://www.szamlazz.hu/xmlszamlaxml">
+              <szamlaagentkulcs>{$key}</szamlaagentkulcs>
+              {$search}
+            </xmlszamlaxml>
+            XML;
+    }
+
+    private function pdfBody(string $externalId): string
+    {
+        $key = $this->agentKey();
+        $escaped = $this->escape($externalId);
+
+        return <<<XML
+            <?xml version="1.0" encoding="UTF-8"?>
+            <xmlszamlapdf xmlns="http://www.szamlazz.hu/xmlszamlapdf">
+              <szamlaagentkulcs>{$key}</szamlaagentkulcs>
+              <szamlaszam>{$escaped}</szamlaszam>
+              <valaszVerzio>1</valaszVerzio>
+            </xmlszamlapdf>
             XML;
     }
 

@@ -316,6 +316,14 @@ it('a LISTA a LEGRÉGEBBIVEL kezd — annak zárul először az ablaka', functio
     Carbon::setTestNow(Carbon::parse('2026-06-10T09:00:00Z'));
     $second = written_off_document();
 
+    // És AZUTÁN hozzáérünk a régebbihez. Bármi lehet: egy behajtási kör, egy
+    // fizetési kísérlet, egy adminisztrátor megjegyzése — mind mozdítja az
+    // `updated_at`-et anélkül, hogy a leírás pillanatán változtatna. Ez a sor
+    // teszi a tesztet mérővé: enélkül a két időbélyeg egybeesik, és a lista
+    // a ROSSZ oszlop szerint rendezve is zöld.
+    Carbon::setTestNow(Carbon::parse('2026-07-01T09:00:00Z'));
+    DB::table('billing_documents')->where('id', $first)->update(['updated_at' => Carbon::now()]);
+
     $waiting = app(BillingDocuments::class)->awaitingVatReversal();
 
     expect($waiting[0]->id)->toBe($first)

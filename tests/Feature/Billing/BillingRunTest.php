@@ -443,6 +443,11 @@ it('a státuszgráfot az adatbázis őrzi, nem csak a szolgáltatás', function 
         DB::table('billing_documents')->where('id', $document->id)->update([
             'status' => $from,
             'voided_at' => $from === 'void' ? Carbon::now() : null,
+            // A `written_off_at` a `voided_at` párja: a
+            // `billing_documents_written_off_consistently` kényszer köti a
+            // státuszhoz, és előbb szólal meg, mint a trigger. Nélküle nem a
+            // gráfot mérnénk, hanem a kényszert.
+            'written_off_at' => $from === 'uncollectible' ? Carbon::now() : null,
         ]);
     }
 
@@ -455,6 +460,7 @@ it('a státuszgráfot az adatbázis őrzi, nem csak a szolgáltatás', function 
         'status' => $to,
         'finalized_at' => $to === 'draft' ? null : Carbon::now(),
         'voided_at' => $to === 'void' ? Carbon::now() : null,
+        'written_off_at' => $to === 'uncollectible' ? Carbon::now() : null,
     ]);
 
     if ($allowed) {
@@ -1241,7 +1247,11 @@ it('a fagyasztás ENGEDÉLYEZŐ lista: amit nem nevez meg, az nem mozdulhat', fu
     // SAJÁT üzenetével kell elhasalnia. Egy jövőbeli migráció oszlopa így
     // automatikusan mérve van — és ha valaki szándékosan mozdíthatóvá teszi,
     // ezt a sort is át kell írnia, ami pont a kívánt hatás.
-    $movable = ['status', 'voided_at', 'updated_at', 'credited_total_minor', 'credited_tax_minor', 'vat_reversed_at', 'billing_run_id'];
+    // A `written_off_at` 2026-09-21-én került ide, és a hozzáírása pont az a
+    // szándékos mozdulat, amit ez a teszt kikényszerít: a leírás pillanata
+    // mozdul egyszer, a leíráskor. Hogy CSAK egyszer, azt a következő teszt
+    // méri — egy engedélyező listára tett oszlop nem szabadon írható oszlop.
+    $movable = ['status', 'voided_at', 'written_off_at', 'updated_at', 'credited_total_minor', 'credited_tax_minor', 'vat_reversed_at', 'billing_run_id'];
 
     expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
 
@@ -1289,6 +1299,48 @@ it('a fagyasztás ENGEDÉLYEZŐ lista: amit nem nevez meg, az nem mozdulhat', fu
             DB::statement('rollback to savepoint allowlist_probe');
         }
     }
+});
+
+it('a leírás pillanata egyszer mozdul, és soha nem a státusza nélkül', function () {
+    // A `written_off_at` a visszafordítási sor RENDEZÉSE — a legrégebbi
+    // követelés az, amelyiknek az Áfa tv. 77. § (7) szerinti ablaka előbb
+    // zárul. Egy átírható időpont a sor elejét írná át, és pont azt a tételt
+    // tolná hátra, amiért a lista létezik; egy státusz nélkül beírt időpont
+    // pedig egy soha le nem írt követelést tenne a sorba.
+    expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
+
+    $document = DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->first();
+    $this->documents->finalize($document->id);
+
+    DB::statement('savepoint before_write_off');
+
+    // Időpont a státusza nélkül: a kényszer utasítja vissza.
+    expect(fn () => DB::table('billing_documents')->where('id', $document->id)->update([
+        'written_off_at' => Carbon::now(),
+    ]))->toThrow(QueryException::class);
+
+    DB::statement('rollback to savepoint before_write_off');
+
+    $this->documents->writeOff($document->id, 'behajthatatlan');
+
+    $first = DB::table('billing_documents')->where('id', $document->id)->value('written_off_at');
+
+    expect($first)->not->toBeNull();
+
+    // És másodszor nem. A trigger saját üzenetével, nem akármilyen hibával.
+    try {
+        DB::table('billing_documents')->where('id', $document->id)->update([
+            'written_off_at' => Carbon::now()->addDay(),
+        ]);
+
+        throw new RuntimeException('A leírás pillanata MÁSODSZOR is mozdult.');
+    } catch (QueryException $exception) {
+        expect(str_contains($exception->getMessage(), 'already been written off'))->toBeTrue(
+            'Nem a fagyasztás utasította vissza: '.$exception->getMessage()
+        );
+    }
+
+    DB::statement('rollback to savepoint before_write_off');
 });
 
 it('amit a fagyasztás MEGNEVEZ, az mozdul', function () {

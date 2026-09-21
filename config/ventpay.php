@@ -414,6 +414,49 @@ return [
             'payment_method' => env('SZAMLAZZ_PAYMENT_METHOD', 'Bankkártya'),
             'payment_terms_days' => (int) env('SZAMLAZZ_PAYMENT_TERMS_DAYS', 0),
             'language' => env('SZAMLAZZ_LANGUAGE', 'hu'),
+            // The line description. Hungarian by default because the language
+            // is; the two have to move together, and a translated invoice
+            // whose only line says "Szolgáltatás" is a half-finished switch.
+            'line_description' => env('SZAMLAZZ_LINE_DESCRIPTION', 'Szolgáltatás'),
+
+            /*
+             * WHAT A ZERO-RATED DOCUMENT SAYS, AND UNDER WHICH CODE.
+             *
+             * Two tables rather than a `match` in the adapter, and the reason
+             * is the eleventh prohibition read the other way round: these are
+             * TAX RULES, and a tax rule belongs in configuration where an
+             * accountant can correct it without a release.
+             *
+             * It matters because the first version got both halves wrong. The
+             * VAT rate code came from a hand-written map (`EU`, `TAM`) that
+             * nobody could check — the provider publishes no enumeration and
+             * its documentation refuses anonymous readers — and the legal
+             * basis printed on the invoice came from `TaxTreatment::reference()`,
+             * which returns an INTERNAL ENGLISH LABEL: every Hungarian invoice
+             * would have carried the words "domestic vat", and every
+             * reverse-charge one "reverse charge", where Áfa tv. 169. § n)
+             * requires "fordított adózás". A developer's label on a numbered
+             * document sent to a customer and reported to the tax authority.
+             *
+             * The defaults below are the best reading available and are NOT
+             * confirmed. HUMAN-QUEUE #3 carries both tables as their own item,
+             * to be checked by an accountant and against the live service —
+             * and closing it cannot be "the schema validates", because a
+             * schema has nothing to say about which statement is true.
+             */
+            'vat_codes' => [
+                'domestic' => null,
+                'oss' => null,
+                'reverse_charge' => env('SZAMLAZZ_VAT_CODE_REVERSE_CHARGE', 'EUFAD37'),
+                'outside_scope' => env('SZAMLAZZ_VAT_CODE_OUTSIDE_SCOPE', 'ATK'),
+            ],
+
+            'vat_notes' => [
+                'domestic' => null,
+                'oss' => null,
+                'reverse_charge' => env('SZAMLAZZ_VAT_NOTE_REVERSE_CHARGE', 'Fordított adózás — Áfa tv. 142. §'),
+                'outside_scope' => env('SZAMLAZZ_VAT_NOTE_OUTSIDE_SCOPE', 'Áfa területi hatályán kívüli'),
+            ],
 
             // Where this adapter is allowed to send the agent key. The
             // endpoint itself is configurable so a move does not need a

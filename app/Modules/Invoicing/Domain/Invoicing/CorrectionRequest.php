@@ -42,5 +42,14 @@ final readonly class CorrectionRequest
          */
         public string $idempotencyKey,
         public ?string $taxReference = null,
+        /**
+         * Whether this document carries no Hungarian VAT at all.
+         *
+         * The provider has an element for it, and its purpose is that the
+         * document is NOT reported to the Hungarian tax authority. Sending an
+         * OSS or reverse-charge document without it files it as a domestic
+         * VAT invoice bearing a rate that is not a domestic one.
+         */
+        public bool $outsideHungarianVat = false,
     ) {}
 }

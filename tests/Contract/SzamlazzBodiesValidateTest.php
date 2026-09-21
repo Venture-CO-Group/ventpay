@@ -1,0 +1,270 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Invoicing\Domain\Contracts\Invoicer;
+use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
+use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
+use App\Modules\Invoicing\Infrastructure\SzamlazzHuInvoicer;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use Tests\Concerns\BuildsFiscalRequests;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class, BuildsFiscalRequests::class);
+
+/**
+ * Amit a szolgáltatónak küldünk, az ÉRVÉNYES a szolgáltató sémája szerint.
+ *
+ * Ez a teszt egy konkrét kudarcból született, és a kudarc az enyém volt. Az
+ * előző kör elolvasta az XSD-t és az elemeket helyesen írta át — **de
+ * névtér nélkül**, és a négy séma mindegyike `targetNamespace`-szel és
+ * `elementFormDefault="qualified"`-del van deklarálva. A generált törzsek így
+ * egyetlen sémának sem feleltek meg. A második reviewer `xmllint`-tel mérte
+ * meg, én nem.
+ *
+ * Ugyanez fogta meg a két LEKÉRDEZŐ törzset is: az `xmlszamlaxml` és az
+ * `xmlszamlapdf` LAPOS — nincs bennük `beallitasok` és `fejlec` —, a
+ * megosztott törzs pedig mindkettőbe becsomagolta őket. A visszakérdezés az
+ * egyetlen dolog, ami egy időtúllépés után megakadályozza a második valódi
+ * számlát.
+ *
+ * *Egy séma elolvasása nem ugyanaz, mint a séma szerint mérni.* A négy XSD
+ * ezért fixtúra a repóban, és ezért validál ez a teszt igaziból — nem azért,
+ * mert nem hiszek az olvasásnak, hanem mert az olvasás egyszer már átsiklott
+ * afölött, ami minden számlát elutasított volna.
+ *
+ * A fixtúrák a szolgáltató közzétett sémái, ahogy 2026-09-21-én álltak. Hogy
+ * MA is ezek-e, az a HUMAN-QUEUE #3 dolga; hogy amit küldünk, EZEKNEK
+ * megfelel, az ezé a tesztté.
+ */
+beforeEach(function () {
+    config()->set('ventpay.invoicing.driver', 'szamlazz');
+    config()->set('ventpay.live.invoicing', true);
+    config()->set('ventpay.invoicing.szamlazz.endpoint', 'https://szamlazz.example/szamla/');
+    config()->set('ventpay.invoicing.szamlazz.allowed_hosts', ['szamlazz.example']);
+    config()->set('ventpay.invoicing.szamlazz.agent_key', 'teszt-agent-kulcs');
+
+    $this->context = app(TenantContext::class);
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id);
+});
+
+/**
+ * A törzs, ahogy a dróton ment.
+ */
+function sent_body(): string
+{
+    $body = '';
+
+    Http::assertSent(function (Request $request) use (&$body): bool {
+        $body = (string) $request->body();
+
+        return true;
+    });
+
+    // A multipart burok nem a mi dolgunk: az XML a részek között áll.
+    $start = strpos($body, '<?xml');
+    $end = strrpos($body, '>');
+
+    expect($start)->not->toBeFalse('Nincs XML a kérésben.');
+
+    return substr($body, (int) $start, ((int) $end) - ((int) $start) + 1);
+}
+
+/**
+ * Validálás a szolgáltató SAJÁT sémája ellen, `xmllint`-tel.
+ */
+function validates_against(string $xml, string $schema): bool
+{
+    $xmlFile = tempnam(sys_get_temp_dir(), 'szlahu').'.xml';
+    file_put_contents($xmlFile, $xml);
+
+    $xsd = base_path("tests/Fixtures/szamlazz-xsd/{$schema}.xsd");
+
+    exec(sprintf('xmllint --noout --schema %s %s 2>&1', escapeshellarg($xsd), escapeshellarg($xmlFile)), $output, $code);
+
+    unlink($xmlFile);
+
+    if ($code !== 0) {
+        // A hibaüzenet a teszt legértékesebb része: megmondja, MELYIK elem
+        // hol nem várt, ami a séma szerinti sorrendnél az egyetlen használható
+        // nyom.
+        expect(false)->toBeTrue(implode("\n", $output));
+    }
+
+    return true;
+}
+
+it('a SZÁMLA törzse érvényes az xmlszamla séma szerint', function () {
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+
+    app(Invoicer::class)->issue($this->fiscalInvoiceRequest());
+
+    expect(validates_against(sent_body(), 'xmlszamla'))->toBeTrue();
+});
+
+it('a HELYESBÍTŐ törzse is érvényes — a negatív tételekkel együtt', function () {
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+
+    app(Invoicer::class)->correct(new CorrectionRequest(
+        number: '2026-A-1',
+        reason: 'Részleges visszatérítés',
+        amounts: $this->fiscalAmounts(5_000, 1_063),
+        buyer: $this->fiscalBuyer(),
+        fulfilmentDate: '2026-04-10',
+        dueDate: '2026-04-10',
+        paymentMethod: 'Bankkártya',
+        language: 'hu',
+        documentReference: 'credit:c1',
+        idempotencyKey: 'corr-1',
+    ));
+
+    expect(validates_against(sent_body(), 'xmlszamla'))->toBeTrue();
+});
+
+it('a FORDÍTOTT ADÓZÁSÚ számla is érvényes — az eusAfa a helyén van', function () {
+    // Ez az elem a `fejlec` sorrendjének a végén áll, és egy rossz helyre
+    // tett elem ugyanúgy elutasítás, mint egy hiányzó.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+
+    app(Invoicer::class)->issue($this->fiscalInvoiceRequest([
+        'amounts' => $this->fiscalAmounts(10_000, 0),
+        'taxReference' => 'Fordított adózás — Áfa tv. 142. §',
+        'outsideHungarianVat' => true,
+    ]));
+
+    $body = sent_body();
+
+    expect(validates_against($body, 'xmlszamla'))->toBeTrue()
+        ->and($body)->toContain('<eusAfa>true</eusAfa>');
+});
+
+it('a SZTORNÓ törzse érvényes az xmlszamlast séma szerint', function () {
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+
+    app(Invoicer::class)->storno(new StornoRequest(
+        number: '2026-A-1',
+        reason: 'teljes visszatérítés',
+        documentReference: 'credit:c1',
+        idempotencyKey: 'st-1',
+    ));
+
+    expect(validates_against(sent_body(), 'xmlszamlast'))->toBeTrue();
+});
+
+it('a VISSZAKÉRDEZÉS törzse érvényes — és LAPOS, nem beallitasok/fejlec', function () {
+    // A duplikátum-védelem egyetlen mechanizmusa. Sémahibával elutasítva a
+    // kibocsátás soha nem zárul le, mert a hibakód nem a „nincs ilyen"
+    // kódok között van.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+
+    app(Invoicer::class)->findByReference('BD-1');
+
+    $body = sent_body();
+
+    expect(validates_against($body, 'xmlszamlaxml'))->toBeTrue()
+        ->and($body)->not->toContain('<beallitasok>')
+        ->and($body)->not->toContain('<fejlec>');
+});
+
+it('a PDF-LEKÉRÉS törzse érvényes — a kötelező valaszVerzio-val', function () {
+    // Enélkül a PDF-archiválás véglegesen bukna, és a nyolcéves megőrzési
+    // kötelezettség mögött nem állna dokumentum.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+
+    app(Invoicer::class)->fetchPdf('2026-A-1');
+
+    $body = sent_body();
+
+    expect(validates_against($body, 'xmlszamlapdf'))->toBeTrue()
+        ->and($body)->toContain('<valaszVerzio>1</valaszVerzio>');
+});
+
+it('a SZTORNÓ visszakérdezése a KÜLSŐ AZONOSÍTÓRA keres, nem a rendelésszámra', function () {
+    // Ez a séma két ténye egymás mellett, és külön-külön mindkettőt jól
+    // olvastam: az `xmlszamlast`-nak NINCS `rendelesSzam` eleme — a sztornó
+    // egyetlen saját hivatkozása a `beallitasok/szamlaKulsoAzon` —, az
+    // `xmlszamlaxml` viszont KERESHET rá, saját elemként. A visszakérdezés
+    // mégis a `rendelesSzam`-ot töltötte ki, amit a sztornó soha nem küldött
+    // ki: a lekérdezés érvényes, elmegy, és üres kézzel jön vissza — MINDIG.
+    //
+    // Ez a legrosszabb fajta hiba ezen a ponton, mert úgy néz ki, mint egy
+    // válasz. „Nincs ilyen bizonylat" a sztornónál azt jelenti, hogy nem
+    // történt meg, tehát mehet még egyszer — egy már érvénytelenített számlára.
+    // A mostani kód ezért állt meg emberre várva minden időtúllépés után; a
+    // megállás helyes volt, de a visszakérdezés volt vak, nem a helyzet
+    // megismerhetetlen.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+
+    app(Invoicer::class)->findByExternalKey('credit:c1');
+
+    $body = sent_body();
+
+    expect(validates_against($body, 'xmlszamlaxml'))->toBeTrue()
+        ->and($body)->toContain('<szamlaKulsoAzon>credit:c1</szamlaKulsoAzon>')
+        ->and($body)->not->toContain('<rendelesSzam>');
+});
+
+it('a NYELVEK listája a SÉMA értékkészlete — nem egy másolat, ami elcsúszhat', function () {
+    // A `szamlaNyelve` felsorolt típus. Az adapter azért tart egy listát, hogy
+    // egy elgépelt `SZAMLAZZ_LANGUAGE` ITT álljon meg, ne a szolgáltatónál egy
+    // sorszámozandó bizonylat közben — de egy kézzel másolt lista pont attól
+    // veszít értéket, hogy a séma változhat alatta. Ezért a sémából olvassuk
+    // ki, és a kettőt egymáshoz mérjük.
+    $xsd = new SimpleXMLElement((string) file_get_contents(base_path('tests/Fixtures/szamlazz-xsd/xmlszamla.xsd')));
+    $xsd->registerXPathNamespace('xs', 'http://www.w3.org/2001/XMLSchema');
+
+    /** @var array<int, SimpleXMLElement> $values */
+    $values = $xsd->xpath('//xs:simpleType[@name="szamlaNyelveTipus"]//xs:enumeration');
+
+    $fromSchema = array_map(fn (SimpleXMLElement $e): string => (string) $e['value'], $values);
+
+    expect($fromSchema)->not->toBeEmpty();
+
+    $reflection = new ReflectionClass(SzamlazzHuInvoicer::class);
+
+    expect($reflection->getConstant('LANGUAGES'))->toBe($fromSchema);
+});
+
+it('a séma által NEM ismert nyelvre nem állít ki — a rendszer áll meg, nem a szolgáltató', function () {
+    // `cs`, nem `cz`: a cseh ISO 639-1 kódja, amit a saját lokalizációnk
+    // használ, és amit a szolgáltató NEM ismer. Pont az a fajta érték, ami
+    // egy env-fájlban helyesnek látszik.
+    config()->set('ventpay.invoicing.szamlazz.language', 'cs');
+
+    expect(fn () => app(Invoicer::class)->issue($this->fiscalInvoiceRequest(['language' => 'cs'])))
+        ->toThrow(InvalidArgumentException::class, 'cs');
+
+    Http::assertNothingSent();
+});
+
+it('MIND A NÉGY törzs megnevezi a SAJÁT névterét', function () {
+    // Három különböző névtér, tehát egy közös konstans nem elég — és pont ez
+    // volt az a részlet, ami fölött az olvasás átsiklott.
+    $namespaces = [
+        'xmlszamla' => 'http://www.szamlazz.hu/xmlszamla',
+        'xmlszamlast' => 'http://www.szamlazz.hu/xmlszamlast',
+        'xmlszamlaxml' => 'http://www.szamlazz.hu/xmlszamlaxml',
+        'xmlszamlapdf' => 'http://www.szamlazz.hu/xmlszamlapdf',
+    ];
+
+    foreach ($namespaces as $root => $namespace) {
+        $xsd = (string) file_get_contents(base_path("tests/Fixtures/szamlazz-xsd/{$root}.xsd"));
+
+        expect($xsd)->toContain('targetNamespace="'.$namespace.'"')
+            ->and($xsd)->toContain('elementFormDefault="qualified"');
+    }
+});
+
+function szamlazz_response(string $number = '2026-A-1'): string
+{
+    return '<?xml version="1.0" encoding="UTF-8"?>'
+        .'<xmlszamlavalasz><sikeres>true</sikeres>'
+        ."<szamlaszam>{$number}</szamlaszam>"
+        .'<szamlanetto>10000</szamlanetto><szamlabrutto>12700</szamlabrutto>'
+        .'<pdf>JVBERi0xLjQK</pdf>'
+        .'</xmlszamlavalasz>';
+}

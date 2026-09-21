@@ -370,6 +370,10 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 ->where('status', $status->value)
                 ->update([
                     'status' => DocumentStatus::Uncollectible->value,
+                    // The moment, not just the state. The reversal queue is
+                    // ordered by it, and `updated_at` — which moves on any
+                    // write at all — sorted the oldest claim to the bottom.
+                    'written_off_at' => $now,
                     'updated_at' => $now,
                 ]);
 
@@ -775,7 +779,11 @@ final class DatabaseBillingDocuments implements BillingDocuments
             // charge, or one whose tax has already gone back with its credit
             // notes. Listing those would be a queue that can never empty.
             ->whereRaw('tax_minor > credited_tax_minor')
-            ->orderBy('updated_at')
+            // By WHEN IT WAS WRITTEN OFF. `updated_at` moves on any write —
+            // a dunning pass, a credit note — so a claim given up on a year
+            // ago and touched last week sorted to the bottom of a list whose
+            // whole purpose is to surface exactly that one.
+            ->orderBy('written_off_at')
             ->get()
             ->map(fn (object $row): DocumentRef => $this->toRef($row))
             ->all();
@@ -813,6 +821,7 @@ final class DatabaseBillingDocuments implements BillingDocuments
             creditedTax: Money::of((int) $row->credited_tax_minor, $currency),
             finalizedAt: $row->finalized_at === null ? null : Carbon::parse((string) $row->finalized_at),
             voidedAt: $row->voided_at === null ? null : Carbon::parse((string) $row->voided_at),
+            writtenOffAt: $row->written_off_at === null ? null : Carbon::parse((string) $row->written_off_at),
         );
     }
 

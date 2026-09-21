@@ -113,7 +113,9 @@ final class VentpayReverseVatCommand extends Command
             array_map(fn ($document): array => [
                 $document->id,
                 $document->outstandingTax()->formatted(),
-                $document->periodEnd->toDateString(),
+                // The date the claim was given up on — not the period's end,
+                // which is a different fact and was under this heading.
+                $document->writtenOffAt?->toDateString() ?? '—',
             ], $waiting),
         );
 
