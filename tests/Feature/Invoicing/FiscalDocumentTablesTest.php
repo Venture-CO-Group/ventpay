@@ -85,7 +85,7 @@ it('inaktív fiókból viszont lehet több — a váltás nyoma', function () {
 
 it('egy bizonylatra egy fiskális kiállítás áll — a sztornó és a helyesbítő külön sor', function () {
     $this->accountId = invoicer_account();
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     fiscal_document($documentId);
 
@@ -102,7 +102,7 @@ it('a kiállított dokumentum sorszám és külső azonosító NÉLKÜL nem lehe
     // tehát „kiállítva" állapot csak úgy létezhet, hogy a szolgáltató adott
     // egyet. Enélkül a sor azt állítaná, hogy van számla — és nincs.
     $this->accountId = invoicer_account();
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     expect(fn () => fiscal_document($documentId, ['state' => 'issued']))
         ->toThrow(QueryException::class, 'fiscal_documents_issued_has_number');
@@ -110,7 +110,7 @@ it('a kiállított dokumentum sorszám és külső azonosító NÉLKÜL nem lehe
 
 it('a MEGHIÚSULT kiállítás nem hordozhat sorszámot', function () {
     $this->accountId = invoicer_account();
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     expect(fn () => fiscal_document($documentId, [
         'state' => 'failed',
@@ -124,7 +124,7 @@ it('MINDEN kísérlet sort hagy, a payload HASH-ével — nem a payloaddal', fun
     // kérdés, hogy UGYANAZT küldtük-e újra — arra a hash válaszol, és nem
     // tartja meg a személyes adatot nyolc évig.
     $this->accountId = invoicer_account();
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $fiscalId = fiscal_document($documentId);
 
     DB::table('fiscal_document_attempts')->insert([
@@ -156,7 +156,7 @@ it('MINDEN kísérlet sort hagy, a payload HASH-ével — nem a payloaddal', fun
 it('a kísérlet-sort nem lehet módosítani vagy törölni', function () {
     // Ez az, ami egy adóhatósági vitában megvédhető — ha átírható, nem az.
     $this->accountId = invoicer_account();
-    $fiscalId = fiscal_document($this->createBillingDocument($this->tenant->id));
+    $fiscalId = fiscal_document($this->createBillingDocument($this->tenant->id, withTaxDetermination: true));
 
     DB::table('fiscal_document_attempts')->insert([
         'id' => (string) Str::uuid(),
@@ -178,7 +178,7 @@ it('a kísérlet-sort nem lehet módosítani vagy törölni', function () {
 
 it('ugyanaz a kísérletszám kétszer nem létezhet egy dokumentumon', function () {
     $this->accountId = invoicer_account();
-    $fiscalId = fiscal_document($this->createBillingDocument($this->tenant->id));
+    $fiscalId = fiscal_document($this->createBillingDocument($this->tenant->id, withTaxDetermination: true));
 
     $attempt = [
         'tenant_id' => $this->tenant->id,
@@ -203,7 +203,7 @@ it('a fiskális dokumentum a BIZONYLATHOZ és a FIÓKHOZ is horgonyzott, bérlő
     expect(fn () => fiscal_document((string) Str::uuid()))
         ->toThrow(QueryException::class, 'fiscal_documents_document_same_tenant');
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     expect(fn () => fiscal_document($documentId, ['invoicer_account_id' => (string) Str::uuid()]))
         ->toThrow(QueryException::class, 'fiscal_documents_account_same_tenant');
@@ -213,8 +213,8 @@ it('az idempotencia-kulcs kötelező és egyedi a bérlőn belül', function () 
     // Spec 13.2: a kiállítás elé retry-hurok kerül. Kulcs nélkül egy
     // megismételt job MÁSODIK VALÓDI SZÁMLÁT kér a szolgáltatótól.
     $this->accountId = invoicer_account();
-    $first = $this->createBillingDocument($this->tenant->id);
-    $second = $this->createBillingDocument($this->tenant->id);
+    $first = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
+    $second = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     fiscal_document($first, ['idempotency_key' => 'ugyanaz']);
 

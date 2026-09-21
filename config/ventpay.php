@@ -388,6 +388,33 @@ return [
         'retry_ceiling_seconds' => (int) env('INVOICING_RETRY_CEILING_SECONDS', 3600),
 
         'szamlazz' => [
+            /*
+             * Three things a fiscal document must say that this system does
+             * not know, and cannot work out (HUMAN-QUEUE #3, 2026-09-21).
+             *
+             * The provider's schema makes all three required, and none of
+             * them is an engineering fact:
+             *
+             * - `payment_method` is printed verbatim on the invoice. The
+             *   default says what actually happens — collection by card — but
+             *   what a Hungarian invoice should call it is a decision an
+             *   accountant makes once.
+             * - `payment_terms_days` becomes `fizetesiHataridoDatum`. Nothing
+             *   in a billing document says when payment is due, because
+             *   collection is automatic; zero means "on issue", which is
+             *   truthful for an automatic charge and may not be what the
+             *   business wants printed.
+             * - `language` decides which language the customer's document is
+             *   in. Per-tenant would be better and is not modelled yet.
+             *
+             * Configuration rather than constants, for the same reason the
+             * chart of accounts and the tax rates are: when the answer comes,
+             * it should be a deployment and not a release.
+             */
+            'payment_method' => env('SZAMLAZZ_PAYMENT_METHOD', 'Bankkártya'),
+            'payment_terms_days' => (int) env('SZAMLAZZ_PAYMENT_TERMS_DAYS', 0),
+            'language' => env('SZAMLAZZ_LANGUAGE', 'hu'),
+
             // Where this adapter is allowed to send the agent key. The
             // endpoint itself is configurable so a move does not need a
             // deployment; this is the list that makes a typo in it a refusal

@@ -28,8 +28,12 @@ trait CreatesBillingDocuments
      * owner session and cannot see rows written inside a test's transaction —
      * so its fixtures have to go in the same way, and be cleaned up by hand.
      */
-    protected function createBillingDocument(string $tenantId, string $currency = 'EUR', ?string $connection = null): string
-    {
+    protected function createBillingDocument(
+        string $tenantId,
+        string $currency = 'EUR',
+        ?string $connection = null,
+        bool $withTaxDetermination = false,
+    ): string {
         $now = now();
         $on = DB::connection($connection);
 
@@ -58,6 +62,24 @@ trait CreatesBillingDocuments
             'name' => 'Teszt Ügyfél', 'created_at' => $now, 'updated_at' => $now,
         ]);
 
+        // WITH AN ADDRESS, and a billing profile pointing at it. Not
+        // decoration: the provider's invoice schema makes the postcode, the
+        // city and the street required, so a customer without them cannot be
+        // invoiced at all — and a fixture that cannot be invoiced would have
+        // let every fiscal test pass on a document no provider would accept.
+        $addressId = (string) Str::uuid();
+        $on->table('addresses')->insert([
+            'id' => $addressId, 'tenant_id' => $tenantId, 'customer_id' => $customerId,
+            'country' => 'HU', 'postal_code' => '1114', 'city' => 'Budapest',
+            'line1' => 'Bartók Béla út 1.', 'created_at' => $now, 'updated_at' => $now,
+        ]);
+
+        $on->table('customer_billing_profiles')->insert([
+            'id' => (string) Str::uuid(), 'tenant_id' => $tenantId, 'customer_id' => $customerId,
+            'currency' => $currency, 'billing_address_id' => $addressId,
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+
         $subscriptionId = (string) Str::uuid();
         $on->table('subscriptions')->insert([
             'id' => $subscriptionId, 'tenant_id' => $tenantId, 'customer_id' => $customerId,
@@ -75,7 +97,79 @@ trait CreatesBillingDocuments
             'created_at' => $now, 'updated_at' => $now,
         ]);
 
+        if ($withTaxDetermination) {
+            $this->recordTestDetermination($tenantId, $documentId, $connection);
+        }
+
         return $documentId;
+    }
+
+    /**
+     * A recorded tax determination for a document, the short way.
+     *
+     * NOT part of `createBillingDocument()`, and that is the point: the Tax
+     * tests use these fixtures precisely to record their OWN determination,
+     * and the table allows one per document — a fixture that wrote one first
+     * would make every Tax test fail on a unique index instead of on what it
+     * measures.
+     *
+     * Everything that issues a fiscal document needs one, though, because the
+     * provider's schema makes the rate required on every line and this system
+     * refuses to derive one from the amounts.
+     */
+    protected function recordTestDetermination(string $tenantId, string $documentId, ?string $connection = null): void
+    {
+        // rate required on every line and this system refuses to derive one
+        // from the amounts. Recorded here rather than per test for the same
+        // reason the address is: a document with no determination is a
+        // document no invoice can be built from.
+        //
+        // Skipped when one already exists — the Tax tests record their own,
+        // and the index is one per document.
+        $on = DB::connection($connection);
+        $now = now();
+
+        if (! $on->table('tax_determinations')->where('billing_document_id', $documentId)->exists()) {
+            // A rate row to cite, because the determination's own constraint
+            // requires one for any non-zero rate — and correctly: a document
+            // that stores a percentage instead of the row it came from cannot
+            // be reconstructed years later, which is what a tax audit asks
+            // for. Reused across fixtures, since the rates table has an
+            // exclusion constraint on overlapping windows.
+            // Through the OWNER connection, because the application role has
+            // no insert on `tax_rates` and should not: one row there changes
+            // every tenant's VAT. The `LoadsTaxRates` trait says the same in
+            // more detail, and a test that uses both gets the rate from
+            // whichever ran first.
+            $rateId = DB::table('tax_rates')
+                ->where('country', 'HU')->where('kind', 'standard')->value('id');
+
+            if ($rateId === null) {
+                $rateId = (string) Str::uuid();
+
+                DB::connection('pgsql_owner')->table('tax_rates')->insert([
+                    'id' => $rateId, 'country' => 'HU', 'kind' => 'standard', 'rate_bps' => 2_700,
+                    'valid_from' => '2020-01-01', 'source' => 'teszt',
+                    'created_at' => $now, 'updated_at' => $now,
+                ]);
+            }
+
+            $on->table('tax_determinations')->insert([
+                'tax_rate_id' => $rateId,
+                'id' => (string) Str::uuid(),
+                'tenant_id' => $tenantId,
+                'billing_document_id' => $documentId,
+                'treatment' => 'domestic',
+                'place_of_supply' => 'HU',
+                'rate_bps' => 2_700,
+                'reference' => '',
+                'grounds' => 'customer_declaration',
+                'decided_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        }
+
     }
 
     /**
@@ -93,8 +187,9 @@ trait CreatesBillingDocuments
         int $total,
         int $tax,
         string $currency = 'HUF',
+        bool $withTaxDetermination = true,
     ): string {
-        $documentId = $this->createBillingDocument($tenantId, $currency);
+        $documentId = $this->createBillingDocument($tenantId, $currency, withTaxDetermination: $withTaxDetermination);
         $now = now();
 
         DB::table('billing_documents')->where('id', $documentId)->update([

@@ -134,9 +134,15 @@ it('a HELYESBÍTŐ a javítandó számla SZÁMÁT viszi, és a visszaadandó ös
         ->and($sent->number)->toBe($number)
         // POZITÍV, visszaadandó összeg. Az adapter negálja, egyszer, ott, ahol
         // a szolgáltató szótára él.
-        ->and($sent->correctedAmount->amountMinor)->toBe(5_000)
+        ->and($sent->amounts->gross->amountMinor)->toBe(5_000)
+        // A NETTÓ és az ÁFA külön, mert a szolgáltató egyiket sem számolja
+        // ki — ez az, ami a #62 (c)-t eldönti: az arányosított adó, amit
+        // semmilyen kulcs nem adna vissza, egyszerűen az, amit elküldünk.
+        ->and($sent->amounts->vat->amountMinor)->toBe(1_063)
+        ->and($sent->amounts->net->amountMinor)->toBe(3_937)
+        ->and($sent->buyer->postalCode)->toBe('1114')
         ->and($sent->reason)->toBe('Részleges visszatérítés')
-        ->and($sent->buyerName)->toBe('Teszt Ügyfél');
+        ->and($sent->buyer->name)->toBe('Teszt Ügyfél');
 });
 
 it('a HELYESBÍTŐ az eredeti TELJESÍTÉS napjára szól, nem a maira', function () {
@@ -1006,4 +1012,79 @@ it('az EMBERI MEGÁLLAPÍTÁS egyetlen küldésre szól, nem állandó engedély
 
     expect(DB::table('fiscal_documents')->where('id', $fiscalId)->value('last_error_code'))
         ->toBe('storno_outcome_unknown');
+});
+
+it('CÍM NÉLKÜLI vevőre nem állítunk ki — a séma követeli, az elutasítás végleges', function () {
+    // A szolgáltató XSD-je az irányítószámot, a települést és az utcát
+    // KÖTELEZŐVÉ teszi, és egy elutasítást soha nem próbálunk újra. Enélkül a
+    // hiba a szolgáltatónál derülne ki, egy hibakóddal, ami a vevőre mutat —
+    // ahelyett, hogy arra, hogy senki nem rögzítette, hol van.
+    correcting_invoicer();
+
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+
+    // A cím elvétele: a profil marad, a hivatkozott sor tűnik el.
+    DB::table('customer_billing_profiles')
+        ->where('customer_id', DB::table('billing_documents')->where('id', $documentId)->value('customer_id'))
+        ->update(['billing_address_id' => null]);
+
+    $this->documents->finalize($documentId);
+
+    expect(fn () => app(FiscalIssuance::class)->issueFor($documentId))
+        ->toThrow(RequestNotBuildable::class, 'no complete billing address');
+});
+
+it('a HIÁNYOS cím ugyanúgy nem elég, mint a hiányzó', function () {
+    // Egy ország önmagában elég az adódöntéshez, és nem elég egy bizonylathoz.
+    // A kettőt külön kell tudni.
+    correcting_invoicer();
+
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+    $customerId = DB::table('billing_documents')->where('id', $documentId)->value('customer_id');
+
+    DB::table('addresses')->where('customer_id', $customerId)->update([
+        'postal_code' => null, 'city' => null, 'line1' => null,
+    ]);
+
+    $this->documents->finalize($documentId);
+
+    expect(fn () => app(FiscalIssuance::class)->issueFor($documentId))
+        ->toThrow(RequestNotBuildable::class, 'no complete billing address');
+});
+
+it('a FORDÍTOTT ADÓZÁS saját kódot kap, nem nulla százalékot', function () {
+    // `0` azt állítaná, hogy a teljesítés itt adózik, nulla kulccsal. A
+    // fordított adózás azt mondja, hogy nem itt adózik — két különböző
+    // állítás egy adóhatóságnak, és a különbséget az összegekből nem lehet
+    // visszafejteni: mindkettő nulla ÁFA.
+    $invoicer = correcting_invoicer();
+
+    // Saját determináció, mert a tábla APPEND-ONLY: egy meghozott
+    // adódöntést nem lehet átírni, és ez helyes — amit egy bizonylat mondott,
+    // az nem változhat utólag.
+    $documentId = test()->createFinalizableDocument(
+        test()->tenant->id, 10_000, 0, withTaxDetermination: false,
+    );
+
+    DB::table('tax_determinations')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'billing_document_id' => $documentId,
+        'treatment' => 'reverse_charge',
+        'place_of_supply' => 'DE',
+        'rate_bps' => 0,
+        'tax_rate_id' => null,
+        'reference' => 'Áfa tv. 37. §',
+        'grounds' => 'verified_vat_number',
+        'decided_at' => now(),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $this->documents->finalize($documentId);
+    app(FiscalIssuance::class)->issueFor($documentId);
+
+    expect($invoicer->lastInvoice?->amounts->rate)->toBe('EU')
+        // És a jogalap is kimegy, mert egy nulla kulcs önmagában nem magyaráz.
+        ->and($invoicer->lastInvoice?->taxReference)->toBe('Áfa tv. 37. §');
 });

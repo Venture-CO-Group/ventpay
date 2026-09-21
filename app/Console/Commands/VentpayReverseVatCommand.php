@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Console\Command;
 
@@ -31,7 +32,7 @@ final class VentpayReverseVatCommand extends Command
 {
     protected $signature = 'ventpay:reverse-vat
         {tenant : The tenant id}
-        {document : The written-off billing document}
+        {document? : The written-off billing document — omit to LIST what is waiting}
         {--reason= : Why the conditions of Áfa tv. 77. § (7) are met, and what proves it}
         {--operator= : Who is deciding this — recorded in the audit trail as a stated name}';
 
@@ -39,6 +40,19 @@ final class VentpayReverseVatCommand extends Command
 
     public function handle(TenantContext $context, BillingDocuments $documents): int
     {
+        $tenantId = (string) $this->argument('tenant');
+
+        if ($this->argument('document') === null) {
+            // WITHOUT A DOCUMENT, IT LISTS. The owner's decision of
+            // 2026-09-20 leaves the VAT of a written-off receivable standing
+            // on the claim until a person establishes that Áfa tv. 77. § (7)
+            // applies — which is the right treatment and has one consequence:
+            // the reversal waits on somebody REMEMBERING. Nothing in this
+            // system showed which documents were waiting, and what is not
+            // listed is not done.
+            return $this->listWaiting($context, $documents, $tenantId);
+        }
+
         $reason = trim((string) $this->option('reason'));
         $operator = trim((string) $this->option('operator'));
 
@@ -63,12 +77,49 @@ final class VentpayReverseVatCommand extends Command
 
         $documentId = (string) $this->argument('document');
 
-        $context->runFor((string) $this->argument('tenant'), function () use ($documents, $documentId, $reason, $operator): void {
+        $context->runFor($tenantId, function () use ($documents, $documentId, $reason, $operator): void {
             $documents->reverseVat($documentId, $reason, $operator);
         });
 
         $this->line("The VAT on billing document {$documentId} is reversed.");
         $this->line('The entry reaches the ledger through the outbox, and only while LEDGER_AUTHORITATIVE is on.');
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * What is waiting, oldest first.
+     *
+     * Oldest first because the oldest is the one whose window is closing: the
+     * right to reduce output tax is not open for ever, and a list ordered by
+     * anything else buries the urgent item.
+     */
+    private function listWaiting(TenantContext $context, BillingDocuments $documents, string $tenantId): int
+    {
+        /** @var list<DocumentRef> $waiting */
+        $waiting = $context->runFor($tenantId, fn (): array => $documents->awaitingVatReversal());
+
+        if ($waiting === []) {
+            $this->line('No written-off document is waiting for a VAT reversal.');
+
+            return self::SUCCESS;
+        }
+
+        $this->line('Written off, with output tax not yet reversed — oldest first:');
+        $this->newLine();
+
+        $this->table(
+            ['Billing document', 'VAT still standing', 'Written off'],
+            array_map(fn ($document): array => [
+                $document->id,
+                $document->outstandingTax()->formatted(),
+                $document->periodEnd->toDateString(),
+            ], $waiting),
+        );
+
+        $this->newLine();
+        $this->line('Each one needs somebody to check Áfa tv. 77. § (7) before it is reversed.');
+        $this->line('Then: ventpay:reverse-vat '.$tenantId.' <document> --reason=... --operator=...');
 
         return self::SUCCESS;
     }

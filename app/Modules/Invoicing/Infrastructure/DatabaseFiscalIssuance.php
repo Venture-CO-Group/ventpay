@@ -14,8 +14,10 @@ use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\InvoicerRejected;
 use App\Modules\Invoicing\Domain\InvoicerUnavailable;
 use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalAmounts;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalParty;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Invoicing\Domain\IssuanceInFlight;
@@ -24,9 +26,12 @@ use App\Modules\Invoicing\Domain\StornoOrCorrection;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
+use App\Modules\Tax\Domain\TaxTreatment;
 use Exception;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
@@ -72,6 +77,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         private TenantContext $tenants,
         private AuditLog $audit,
         private CurrentActor $actors,
+        private TaxDeterminations $determinations,
     ) {}
 
     public function issueFor(string $billingDocumentId): string
@@ -707,12 +713,6 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         $document = $this->documentsRead->find($credit->billingDocumentId);
         $customer = $this->customers->find($document->customerId);
 
-        if (trim($customer->name) === '') {
-            throw RequestNotBuildable::because(
-                "The customer on billing document {$document->id} has no name; a correction needs a buyer."
-            );
-        }
-
         $invoice = $this->documents()
             ->where('billing_document_id', $credit->billingDocumentId)
             ->where('kind', 'invoice')
@@ -755,17 +755,30 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         return new CorrectionRequest(
             number: (string) $invoice->number,
             reason: $credit->reason,
-            // POSITIVE, and the amount to give back. The adapter negates it
-            // once, where the provider's dictionary lives — a sign flipped
-            // twice, or not at all, is a second invoice for the same supply.
-            correctedAmount: $credit->amount,
-            buyerName: $customer->name,
+            // POSITIVE, and with its net and VAT stated. The provider derives
+            // nothing — *"Számlázz.hu does not calculate amounts from item
+            // data"* — which is what settles HUMAN-QUEUE #62 (c): the
+            // apportioned VAT no rate could reproduce is simply the figure we
+            // send, so the return built from the documents and the books
+            // built from the ledger say the same number.
+            amounts: new FiscalAmounts(
+                net: $credit->amount->minus($credit->tax),
+                vat: $credit->tax,
+                gross: $credit->amount,
+                rate: $this->rateFor($credit->billingDocumentId),
+            ),
+            buyer: $this->party($customer->name, $document->customerId, $credit->billingDocumentId),
             // The ORIGINAL supply's date, not today. A correction belongs to
-            // the period the supply did; dating it to the day somebody noticed
-            // would move it into a month that has nothing to do with it.
+            // the period the supply did; dating it to the day somebody
+            // noticed would move it into a month that has nothing to do
+            // with it.
             fulfilmentDate: $document->periodEnd->toDateString(),
+            dueDate: $this->dueDate($document->periodEnd->toDateString()),
+            paymentMethod: (string) Config::get('ventpay.invoicing.szamlazz.payment_method', 'Bankkártya'),
+            language: (string) Config::get('ventpay.invoicing.szamlazz.language', 'hu'),
             documentReference: $this->correctionReference($creditId),
             idempotencyKey: $idempotencyKey,
+            taxReference: $this->taxReference($credit->billingDocumentId),
         );
     }
 
@@ -860,18 +873,120 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
 
         return new IssueInvoiceRequest(
             documentReference: $billingDocumentId,
-            buyerName: $customer->name,
+            buyer: $this->party($customer->name, $document->customerId, $billingDocumentId),
             // The document's TOTAL, deliberately, not what is still
             // outstanding: an invoice states what was invoiced. A credit note
             // is corrected by a fiscal credit note of its own, never by
             // issuing the original for a smaller figure.
-            total: $document->total,
+            amounts: new FiscalAmounts(
+                net: $document->total->minus($document->tax),
+                vat: $document->tax,
+                gross: $document->total,
+                rate: $this->rateFor($billingDocumentId),
+            ),
             // The period's end is the supply, not today: a document finalised
             // in August for a July period was supplied in July, and the
             // fulfilment date is a tax statement.
             fulfilmentDate: $document->periodEnd->toDateString(),
+            dueDate: $this->dueDate($document->periodEnd->toDateString()),
+            paymentMethod: (string) Config::get('ventpay.invoicing.szamlazz.payment_method', 'Bankkártya'),
+            language: (string) Config::get('ventpay.invoicing.szamlazz.language', 'hu'),
             idempotencyKey: $idempotencyKey,
+            taxReference: $this->taxReference($billingDocumentId),
         );
+    }
+
+    /**
+     * The buyer, complete enough for a fiscal document.
+     *
+     * Refused HERE, before anything is sent, when it is not. The provider's
+     * schema makes the postcode, the city and the street required, and a
+     * rejection is never retried: a document missing an address would fail
+     * permanently with an error code pointing at the customer instead of at
+     * the fact that nobody had recorded where they are.
+     */
+    private function party(string $name, string $customerId, string $billingDocumentId): FiscalParty
+    {
+        if (trim($name) === '') {
+            throw RequestNotBuildable::because(
+                "The customer on billing document {$billingDocumentId} has no name; an invoice needs a buyer."
+            );
+        }
+
+        $address = $this->customers->billingAddress($customerId);
+
+        if ($address === null || ! $address->isInvoiceable()) {
+            throw RequestNotBuildable::because(sprintf(
+                'The customer on billing document %s has no complete billing address; a fiscal document '
+                .'needs a postcode, a city and a street.',
+                $billingDocumentId,
+            ));
+        }
+
+        return new FiscalParty(
+            name: $name,
+            postalCode: (string) $address->postalCode,
+            city: (string) $address->city,
+            street: $address->street(),
+            country: $address->country,
+        );
+    }
+
+    /**
+     * The rate, in the provider's own word for it.
+     *
+     * From the DETERMINATION, never from the amounts. Dividing the tax by the
+     * net would be arithmetic standing in for a decision, and it has no
+     * answer at all where the rate is zero: a reverse-charge supply and a
+     * genuinely zero-rated one are both "0" by division and are different
+     * statements on paper.
+     */
+    private function rateFor(string $billingDocumentId): string
+    {
+        $determination = $this->determinations->forDocument($billingDocumentId);
+
+        if ($determination === null) {
+            throw RequestNotBuildable::because(sprintf(
+                'Billing document %s has no recorded tax determination, so there is no rate to state.',
+                $billingDocumentId,
+            ));
+        }
+
+        return match ($determination->treatment) {
+            // The provider's codes for a supply not taxed here. `EU` is the
+            // intra-community reverse charge; `TAM` covers a supply outside
+            // the scope of Hungarian VAT. Both print the legal basis beside
+            // them, which is why the reference travels as well.
+            TaxTreatment::ReverseCharge => 'EU',
+            TaxTreatment::OutsideScope => 'TAM',
+            // A percentage, as a whole number: 2700 basis points is "27".
+            default => (string) intdiv($determination->rateBps, 100),
+        };
+    }
+
+    private function taxReference(string $billingDocumentId): ?string
+    {
+        $determination = $this->determinations->forDocument($billingDocumentId);
+
+        return $determination === null || trim($determination->reference) === ''
+            ? null
+            : $determination->reference;
+    }
+
+    /**
+     * When the document says payment is due.
+     *
+     * Configuration, because nothing here knows: collection is automatic and
+     * no billing document carries a payment term. Zero days means "on the
+     * day of supply", which is truthful for a card charge — and whether that
+     * is what a Hungarian invoice should print is an accountant's call, named
+     * in HUMAN-QUEUE #3 alongside the schema itself.
+     */
+    private function dueDate(string $fulfilmentDate): string
+    {
+        $days = (int) Config::get('ventpay.invoicing.szamlazz.payment_terms_days', 0);
+
+        return Carbon::parse($fulfilmentDate)->addDays(max($days, 0))->toDateString();
     }
 
     private function recordIssued(string $id, int $attempt, string $digest, FiscalDocumentResult $result): void
@@ -1090,25 +1205,26 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             return hash('sha256', implode('|', ['storno', $request->number, $request->idempotencyKey]));
         }
 
-        $parts = $request instanceof CorrectionRequest
-            ? [
-                'correction',
-                $request->documentReference,
-                $request->number,
-                $request->buyerName,
-                (string) $request->correctedAmount->amountMinor,
-                $request->correctedAmount->currency->code,
-                $request->fulfilmentDate,
-                $request->idempotencyKey,
-            ]
-            : [
-                $request->documentReference,
-                $request->buyerName,
-                (string) $request->total->amountMinor,
-                $request->total->currency->code,
-                $request->fulfilmentDate,
-                $request->idempotencyKey,
-            ];
+        // Everything that makes the document what it is — the buyer, the
+        // three amounts, the rate, the dates — so "the same thing was asked
+        // again" is answered about the whole request and not a summary of it.
+        $parts = [
+            $request instanceof CorrectionRequest ? 'correction' : 'invoice',
+            $request->documentReference,
+            $request instanceof CorrectionRequest ? $request->number : '',
+            $request->buyer->name,
+            $request->buyer->postalCode,
+            $request->buyer->city,
+            $request->buyer->street,
+            (string) $request->amounts->net->amountMinor,
+            (string) $request->amounts->vat->amountMinor,
+            (string) $request->amounts->gross->amountMinor,
+            $request->amounts->gross->currency->code,
+            $request->amounts->rate,
+            $request->fulfilmentDate,
+            $request->dueDate,
+            $request->idempotencyKey,
+        ];
 
         return hash('sha256', implode('|', $parts));
     }

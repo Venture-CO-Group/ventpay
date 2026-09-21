@@ -38,6 +38,8 @@ final class ScriptedInvoicer implements Invoicer
 
     public ?StornoRequest $lastStorno = null;
 
+    public ?IssueInvoiceRequest $lastInvoice = null;
+
     /** @var list<string> Which reference the query-back was made with, in order. */
     public array $lookedUpFor = [];
 
@@ -75,6 +77,8 @@ final class ScriptedInvoicer implements Invoicer
 
     public function issue(IssueInvoiceRequest $request): FiscalDocumentResult
     {
+        $this->lastInvoice = $request;
+
         $this->issueCalls++;
 
         return ($this->onIssue)($request);

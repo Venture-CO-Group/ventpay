@@ -134,4 +134,25 @@ interface BillingDocuments
      * table name has no namespace.
      */
     public function creditNote(string $creditId): CreditNoteRef;
+
+    /**
+     * Written off, and still holding VAT nobody has reversed.
+     *
+     * The other half of the owner's decision of 2026-09-20 (HUMAN-QUEUE #1):
+     * a write-off books the NET as a loss and leaves the VAT portion of the
+     * claim standing until somebody establishes that Áfa tv. 77. § (7)
+     * applies. That is the right treatment — a claim whose tax we have not
+     * recovered is still a claim — and it has one consequence nobody had a
+     * way to see.
+     *
+     * The receivable now carries VAT on documents already given up on. There
+     * is no aging report in this system, the reconciliation looks at the bank
+     * account rather than the claim, and `ventpay:reverse-vat` takes a
+     * document id — so the reversal waited on somebody REMEMBERING. What is
+     * not listed is not done.
+     *
+     * @return list<DocumentRef> oldest first, because the oldest is the one
+     *                           whose window is closing
+     */
+    public function awaitingVatReversal(): array;
 }

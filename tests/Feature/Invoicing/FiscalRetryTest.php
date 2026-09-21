@@ -86,7 +86,7 @@ it('a kimaradás a KÜSZÖBIG próbálkozik, aztán FELADJA — hangosan', funct
     Log::spy();
     always_unavailable();
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     $max = (int) config('ventpay.invoicing.max_attempts');
 
@@ -107,7 +107,7 @@ it('a kimaradás a KÜSZÖBIG próbálkozik, aztán FELADJA — hangosan', funct
 it('a feladott dokumentumot nem próbálja tovább', function () {
     always_unavailable();
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $max = (int) config('ventpay.invoicing.max_attempts');
 
     retry_until_quiet($this->tenant->id, $documentId, $max + 3);
@@ -119,7 +119,7 @@ it('a feladott dokumentumot nem próbálja tovább', function () {
 it('minden kísérlet külön sor, növekvő sorszámmal', function () {
     always_unavailable();
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     retry_until_quiet($this->tenant->id, $documentId, 2);
 
@@ -145,7 +145,7 @@ it('az ELUTASÍTÁST nem érinti a küszöb — az egy kísérlet után áll', f
 
     app()->forgetInstance(FiscalIssuance::class);
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     app(FiscalIssuance::class)->issueFor($documentId);
     app(FiscalIssuance::class)->issueFor($documentId);

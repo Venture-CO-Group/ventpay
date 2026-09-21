@@ -766,6 +766,21 @@ final class DatabaseBillingDocuments implements BillingDocuments
         );
     }
 
+    public function awaitingVatReversal(): array
+    {
+        return $this->documents()
+            ->where('status', DocumentStatus::Uncollectible->value)
+            ->whereNull('vat_reversed_at')
+            // Nothing to reverse on a document that carried no VAT — reverse
+            // charge, or one whose tax has already gone back with its credit
+            // notes. Listing those would be a queue that can never empty.
+            ->whereRaw('tax_minor > credited_tax_minor')
+            ->orderBy('updated_at')
+            ->get()
+            ->map(fn (object $row): DocumentRef => $this->toRef($row))
+            ->all();
+    }
+
     private function row(string $documentId): object
     {
         $row = $this->documents()->where('id', $documentId)->first();

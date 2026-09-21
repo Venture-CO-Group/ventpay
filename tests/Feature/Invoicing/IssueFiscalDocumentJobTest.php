@@ -48,7 +48,7 @@ beforeEach(function () {
 it('a véglegesített bizonylat kiállítást INDÍT, de nem vár rá', function () {
     Queue::fake();
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     Event::dispatch(new OutboxEvent(
         name: 'billing_document.finalized',
@@ -108,7 +108,7 @@ it('a bérlőt a munka viszi magával', function () {
     ));
     app()->forgetInstance(FiscalIssuance::class);
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     // Ahogy a workerben: semmi nincs bekötve.
     $this->context->forget();
@@ -133,7 +133,7 @@ it('és utána NEM hagyja bekötve', function () {
     ));
     app()->forgetInstance(FiscalIssuance::class);
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $this->context->forget();
 
     try {

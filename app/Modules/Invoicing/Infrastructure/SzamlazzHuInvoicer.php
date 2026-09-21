@@ -8,8 +8,10 @@ use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\InvoicerRejected;
 use App\Modules\Invoicing\Domain\InvoicerUnavailable;
 use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalAmounts;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalParty;
 use App\Modules\Invoicing\Domain\Invoicing\InvoicerCapabilities;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
@@ -21,7 +23,6 @@ use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as Http;
 use Illuminate\Support\Facades\Config;
-use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
 use LogicException;
 use SimpleXMLElement;
@@ -79,7 +80,13 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         // moment — on a refund. `correction` joined the list when `correct()`
         // stopped refusing (HUMAN-QUEUE #62): the capability and the method
         // move together, or the list is a lie in one direction or the other.
-        return new InvoicerCapabilities(['storno', 'correction', 'proforma', 'pdf_download', 'nav_reporting']);
+        //
+        // `proforma` LEFT it for the same rule. Reading the schema showed the
+        // body it shared with an invoice needs a buyer address and a tax
+        // breakdown that `ProformaRequest` does not carry, so the method now
+        // refuses — and a capability outliving its method is the same lie
+        // pointing the other way.
+        return new InvoicerCapabilities(['storno', 'correction', 'pdf_download', 'nav_reporting']);
     }
 
     public function issue(IssueInvoiceRequest $request): FiscalDocumentResult
@@ -108,18 +115,19 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
 
     public function proforma(ProformaRequest $request): FiscalDocumentResult
     {
-        // A proforma carries the same fields as an invoice; only the provider's
-        // root element differs, and that difference stops here.
-        return $this->send(FiscalDocumentKind::Proforma, $this->invoiceBody(new IssueInvoiceRequest(
-            documentReference: $request->documentReference,
-            buyerName: $request->buyerName,
-            total: $request->total,
-            // A proforma has no fulfilment date of its own — it is a request
-            // for payment, not a record of a supply. The provider's field is
-            // required, so the day it is asked for is what goes in.
-            fulfilmentDate: Date::now()->toDateString(),
-            idempotencyKey: $request->idempotencyKey,
-        )));
+        // Refused, and for the reason the receipt is: reading the schema
+        // (HUMAN-QUEUE #3) turned what looked like a shared body into four
+        // required facts a `ProformaRequest` does not carry — the buyer's
+        // postcode, city and street, and the line's net, VAT and rate. A
+        // proforma built from a name and a gross total would be rejected, and
+        // a rejection is never retried.
+        //
+        // The capability list says so too, which is the point: a list that
+        // promised this would break at the worst moment.
+        throw new LogicException(
+            'A proforma needs the same buyer address and tax breakdown an invoice does, and '
+            .'ProformaRequest carries neither; see HUMAN-QUEUE #51.'
+        );
     }
 
     public function receipt(ReceiptRequest $request): FiscalDocumentResult
@@ -266,84 +274,126 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             : throw InvoicerUnavailable::because('the answer is not XML this adapter can read');
     }
 
+    /**
+     * An invoice, in the shape the Agent API's XSD actually describes.
+     *
+     * REWRITTEN AGAINST THE PUBLISHED SCHEMA (HUMAN-QUEUE #3, 2026-09-21),
+     * and what the check found was not a detail: the previous body would have
+     * been rejected outright. It sent `<szamlaIdempotenciaKulcs>`, which does
+     * not exist anywhere in the schema; it sent `<brutto>`, where the element
+     * is `bruttoErtek`; and it omitted eleven elements the XSD marks
+     * required, among them the buyer's postcode, city and street, the payment
+     * deadline, the payment method, the document language, and every one of
+     * the line's amounts.
+     *
+     * These endpoints validate against the XSD and a rejection is never
+     * retried, so every invoice would have failed permanently the moment
+     * `INVOICING_LIVE` was flipped — silently, in the sense that nothing here
+     * could have told us first. The gate was right to exist and right to be
+     * closed by reading rather than by guessing.
+     *
+     * ORDER MATTERS. An XSD sequence is ordered, so these elements are laid
+     * out in the schema's order and not in a reader's preferred one.
+     *
+     * The key lives in `szamlaKulsoAzon`, which the documentation describes as
+     * the third-party system's own identifier — *"later the invoice can be
+     * queried with this key"* — which is precisely what the outage path needs
+     * it for.
+     */
     private function invoiceBody(IssueInvoiceRequest $request): string
     {
-        $key = $this->agentKey();
-        $buyer = $this->escape($request->buyerName);
-        $reference = $this->escape($request->documentReference);
-        $date = $this->escape($request->fulfilmentDate);
-        $gross = $this->amount($request->total);
-        $currency = $this->escape($request->total->currency->code);
-        // The key goes out with the request. Everything the outage path
-        // promises — that asking again is safe — rests on the provider seeing
-        // it; kept on this side it is a local unique index and nothing more.
-        // Whether this provider deduplicates on it is HUMAN-QUEUE #3, and
-        // until that is answered the query-back in DatabaseFiscalIssuance is
-        // what actually prevents a second invoice.
-        $idempotency = $this->escape($request->idempotencyKey);
-
-        return <<<XML
-            <?xml version="1.0" encoding="UTF-8"?>
-            <xmlszamla>
-              <beallitasok>
-                <szamlaagentkulcs>{$key}</szamlaagentkulcs>
-                <eszamla>true</eszamla>
-                <szamlaLetoltes>true</szamlaLetoltes>
-              </beallitasok>
-              <fejlec>
-                <teljesitesDatum>{$date}</teljesitesDatum>
-                <penznem>{$currency}</penznem>
-                <rendelesSzam>{$reference}</rendelesSzam>
-                <szamlaIdempotenciaKulcs>{$idempotency}</szamlaIdempotenciaKulcs>
-              </fejlec>
-              <elado></elado>
-              <vevo><nev>{$buyer}</nev></vevo>
-              <tetelek><tetel><brutto>{$gross}</brutto></tetel></tetelek>
-            </xmlszamla>
-            XML;
+        return $this->documentBody(
+            reference: $request->documentReference,
+            buyer: $request->buyer,
+            amounts: $request->amounts,
+            fulfilmentDate: $request->fulfilmentDate,
+            dueDate: $request->dueDate,
+            paymentMethod: $request->paymentMethod,
+            language: $request->language,
+            idempotencyKey: $request->idempotencyKey,
+            note: $request->taxReference,
+            description: 'Szolgáltatás',
+            negate: false,
+        );
     }
 
     /**
      * A corrective invoice — helyesbítő számla.
      *
      * The provider's own shape: an ordinary `xmlszamla` marked as a
-     * correction and pointing at the number it corrects. Its LINE IS
-     * NEGATIVE, and that is the whole document — a correction says "this much
-     * comes off", not "the invoice now reads this".
+     * correction and pointing at the number it corrects, with the line
+     * NEGATIVE. A correction says "this much comes off", not "the invoice now
+     * reads this".
      *
      * A storno is a different root element and a different statement; the
      * choice between them is made before this, in `StornoOrCorrection`, and
      * never by eye here.
      *
      * THE SIGN IS THE RISK. A positive line would be a second invoice for the
-     * same supply, numbered and reported to the tax authority, and the refusal
-     * path never retries to catch it — so the request carries a positive
-     * amount to give back and the negation happens once, here, where the
-     * provider's dictionary lives.
+     * same supply, numbered and reported to the tax authority, and the
+     * refusal path never retries to catch it — so the request carries a
+     * positive amount to give back and the negation happens once, here, where
+     * the provider's dictionary lives.
      */
     private function correctionBody(CorrectionRequest $request): string
     {
+        return $this->documentBody(
+            reference: $request->documentReference,
+            buyer: $request->buyer,
+            amounts: $request->amounts,
+            fulfilmentDate: $request->fulfilmentDate,
+            dueDate: $request->dueDate,
+            paymentMethod: $request->paymentMethod,
+            language: $request->language,
+            idempotencyKey: $request->idempotencyKey,
+            note: $request->taxReference,
+            description: $this->oneLine($request->reason),
+            negate: true,
+            corrects: $request->number,
+        );
+    }
+
+    /**
+     * The one body both an invoice and a correction have, because in this
+     * provider's dictionary they are the same document with two elements
+     * added.
+     */
+    private function documentBody(
+        string $reference,
+        FiscalParty $buyer,
+        FiscalAmounts $amounts,
+        string $fulfilmentDate,
+        string $dueDate,
+        string $paymentMethod,
+        string $language,
+        string $idempotencyKey,
+        ?string $note,
+        string $description,
+        bool $negate,
+        ?string $corrects = null,
+    ): string {
         $key = $this->agentKey();
-        $buyer = $this->escape($request->buyerName);
-        $reference = $this->escape($request->documentReference);
-        $corrected = $this->escape($request->number);
-        $date = $this->escape($request->fulfilmentDate);
-        // THE OPERATOR'S OWN WORDS, ON A NUMBERED DOCUMENT. `reason` is
-        // unbounded text internally, and the published-payload guard treats it
-        // as prose for exactly the reason that matters here: somebody typed
-        // it, and it can carry a ticket number, a name, an email address. This
-        // one is not crossing a trust boundary into a log — it is being
-        // PRINTED on a tax document the customer receives and the authority is
-        // told about.
-        //
-        // Trimmed to a line, because that is what the field is for, and
-        // because a provider's length limit answers with a rejection — and a
-        // rejection is never retried, so the ledger would keep a VAT reversal
-        // with no document behind it while somebody works out why.
-        $reason = $this->escape($this->oneLine($request->reason));
-        $gross = $this->amount($request->correctedAmount->negate());
-        $currency = $this->escape($request->correctedAmount->currency->code);
-        $idempotency = $this->escape($request->idempotencyKey);
+        $currency = $this->escape($amounts->gross->currency->code);
+
+        $net = $this->amount($negate ? $amounts->net->negate() : $amounts->net);
+        $vat = $this->amount($negate ? $amounts->vat->negate() : $amounts->vat);
+        $gross = $this->amount($negate ? $amounts->gross->negate() : $amounts->gross);
+
+        // Optional elements, each in its own place in the sequence. Built as
+        // strings rather than interpolated conditionals so the order stays
+        // readable against the XSD.
+        $noteLine = $note === null || trim($note) === ''
+            ? ''
+            : '    <megjegyzes>'.$this->escape($this->oneLine($note))."</megjegyzes>\n";
+
+        $correctionLines = $corrects === null ? '' : sprintf(
+            "    <helyesbitoszamla>true</helyesbitoszamla>\n    <helyesbitettSzamlaszam>%s</helyesbitettSzamlaszam>\n",
+            $this->escape($corrects),
+        );
+
+        $taxNumberLine = $buyer->taxNumber === null || trim($buyer->taxNumber) === ''
+            ? ''
+            : '    <adoszam>'.$this->escape($buyer->taxNumber)."</adoszam>\n";
 
         return <<<XML
             <?xml version="1.0" encoding="UTF-8"?>
@@ -352,18 +402,36 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
                 <szamlaagentkulcs>{$key}</szamlaagentkulcs>
                 <eszamla>true</eszamla>
                 <szamlaLetoltes>true</szamlaLetoltes>
+                <szamlaKulsoAzon>{$this->escape($idempotencyKey)}</szamlaKulsoAzon>
               </beallitasok>
               <fejlec>
-                <teljesitesDatum>{$date}</teljesitesDatum>
+                <teljesitesDatum>{$this->escape($fulfilmentDate)}</teljesitesDatum>
+                <fizetesiHataridoDatum>{$this->escape($dueDate)}</fizetesiHataridoDatum>
+                <fizmod>{$this->escape($paymentMethod)}</fizmod>
                 <penznem>{$currency}</penznem>
-                <rendelesSzam>{$reference}</rendelesSzam>
-                <helyesbitoszamla>true</helyesbitoszamla>
-                <helyesbitettSzamlaszam>{$corrected}</helyesbitettSzamlaszam>
-                <szamlaIdempotenciaKulcs>{$idempotency}</szamlaIdempotenciaKulcs>
-              </fejlec>
+                <szamlaNyelve>{$this->escape($language)}</szamlaNyelve>
+            {$noteLine}    <rendelesSzam>{$this->escape($reference)}</rendelesSzam>
+            {$correctionLines}  </fejlec>
               <elado></elado>
-              <vevo><nev>{$buyer}</nev></vevo>
-              <tetelek><tetel><megnevezes>{$reason}</megnevezes><brutto>{$gross}</brutto></tetel></tetelek>
+              <vevo>
+                <nev>{$this->escape($buyer->name)}</nev>
+                <orszag>{$this->escape($buyer->country)}</orszag>
+                <irsz>{$this->escape($buyer->postalCode)}</irsz>
+                <telepules>{$this->escape($buyer->city)}</telepules>
+                <cim>{$this->escape($buyer->street)}</cim>
+            {$taxNumberLine}  </vevo>
+              <tetelek>
+                <tetel>
+                  <megnevezes>{$this->escape($description)}</megnevezes>
+                  <mennyiseg>1</mennyiseg>
+                  <mennyisegiEgyseg>db</mennyisegiEgyseg>
+                  <nettoEgysegar>{$net}</nettoEgysegar>
+                  <afakulcs>{$this->escape($amounts->rate)}</afakulcs>
+                  <nettoErtek>{$net}</nettoErtek>
+                  <afaErtek>{$vat}</afaErtek>
+                  <bruttoErtek>{$gross}</bruttoErtek>
+                </tetel>
+              </tetelek>
             </xmlszamla>
             XML;
     }
@@ -385,47 +453,37 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
     /**
      * A storno — the invoice cancelled outright.
      *
-     * IT CARRIES OUR OWN NAME FOR THE OPERATION, and that is what this method
-     * exists for. The first version reused `referenceBody()`, which sends the
-     * agent key and the invoice number and nothing else — no `rendelesSzam`,
-     * no `szamlaIdempotenciaKulcs`. The issuance path then asked
-     * `findByReference()` after a timeout, searching on a reference the
-     * provider had never been given: the query-back could not find anything,
-     * ever, and the retry went straight to a SECOND storno on an invoice that
-     * may already have been cancelled. The second reviewer traced the whole
-     * path, and noted when it would start biting — the day HUMAN-QUEUE #3
-     * fills in the not-found codes, which is a precondition of going live.
+     * Its own root, `xmlszamlast`, with its own schema — and reading that
+     * schema (HUMAN-QUEUE #3) corrected two guesses in a row. It has no
+     * `rendelesSzam` and no idempotency element at all; what it has is
+     * `szamlaKulsoAzon` in `beallitasok`, the same external identifier the
+     * invoice carries, which is what a query-back after a timeout can search
+     * on. And `eszamla` and `szamlaLetoltes` are REQUIRED here — the previous
+     * round removed them on the reasoning that a minimal body is safer, which
+     * was sound reasoning about the wrong facts.
      *
-     * TWO ELEMENTS, and no more. The fix needs `rendelesSzam` and
-     * `szamlaIdempotenciaKulcs`; my first version also added `eszamla` and
-     * `szamlaLetoltes` by copying the invoice body, and neither earns its
-     * place — the storno's PDF is fetched separately by `archivePdf()`, so
-     * `szamlaLetoltes` buys nothing but a larger response. These endpoints are
-     * schema-validated, an unknown element is a REJECTION, and a rejection is
-     * never retried: padding this body risks breaking a call that worked.
-     *
-     * Whether the provider accepts even these two on `xmlszamlast` is #3's to
-     * confirm, and #3 names all of them. Sending them is the best this side
-     * can do; the issuance path does not TRUST them, and refuses to re-send a
-     * storno whose outcome it could not establish.
+     * The reason does not travel: this schema's `megjegyzes` is a note on the
+     * storno, not a line description, and nothing in it is required to
+     * explain the cancellation. We keep the operator's words in our own
+     * records instead.
      */
     private function stornoBody(StornoRequest $request): string
     {
         $key = $this->agentKey();
         $number = $this->escape($request->number);
         $reference = $this->escape($request->documentReference);
-        $idempotency = $this->escape($request->idempotencyKey);
 
         return <<<XML
             <?xml version="1.0" encoding="UTF-8"?>
             <xmlszamlast>
               <beallitasok>
                 <szamlaagentkulcs>{$key}</szamlaagentkulcs>
+                <eszamla>true</eszamla>
+                <szamlaLetoltes>true</szamlaLetoltes>
+                <szamlaKulsoAzon>{$reference}</szamlaKulsoAzon>
               </beallitasok>
               <fejlec>
                 <szamlaszam>{$number}</szamlaszam>
-                <rendelesSzam>{$reference}</rendelesSzam>
-                <szamlaIdempotenciaKulcs>{$idempotency}</szamlaIdempotenciaKulcs>
               </fejlec>
             </xmlszamlast>
             XML;

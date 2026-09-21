@@ -6,6 +6,7 @@ use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\InvoicerRejected;
 use App\Modules\Invoicing\Domain\InvoicerUnavailable;
 use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalAmounts;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\Invoicing\ProformaRequest;
@@ -18,9 +19,11 @@ use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Support\Drivers\LiveDriverDisabled;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use LogicException;
+use Tests\Concerns\BuildsFiscalRequests;
 use Tests\Concerns\RefreshesSchema;
 
-uses(RefreshesSchema::class);
+uses(RefreshesSchema::class, BuildsFiscalRequests::class);
 
 /**
  * Specifikáció 13.3. Az adapter felelőssége, ami NEM szivároghat ki: az XML,
@@ -46,13 +49,7 @@ beforeEach(function () {
 
 function szamlazz_request(array $overrides = []): IssueInvoiceRequest
 {
-    return new IssueInvoiceRequest(
-        documentReference: $overrides['documentReference'] ?? 'BD-1',
-        buyerName: $overrides['buyerName'] ?? 'Teszt Kft.',
-        total: $overrides['total'] ?? Money::of(31_000, new Currency('HUF', 0)),
-        fulfilmentDate: $overrides['fulfilmentDate'] ?? '2026-04-10',
-        idempotencyKey: $overrides['idempotencyKey'] ?? 'inv-abc123',
-    );
+    return test()->fiscalInvoiceRequest($overrides);
 }
 
 function szamlazz_ok(string $number = '2026-A-1', string $pdf = 'JVBERi0xLjQK'): string
@@ -222,28 +219,37 @@ it('a sztornó és a helyesbítő a SZÁMLASZÁMRA hivatkozik', function () {
         // utáni visszakérdezés olyan hivatkozásra keresne, amit a szolgáltató
         // soha nem látott — nem találna semmit, és a rendszer MÁSODSZOR
         // sztornózna egy már érvénytelenített számlát.
-        ->and($body)->toContain('<rendelesSzam>credit:c1</rendelesSzam>')
-        ->and($body)->toContain('<szamlaIdempotenciaKulcs>st-1</szamlaIdempotenciaKulcs>');
+        // …ÉS a mi saját nevünk a műveletre, a szolgáltató SAJÁT mezőjében.
+        // A sztornó sémájában nincs `rendelesSzam` és nincs
+        // idempotencia-elem — `szamlaKulsoAzon` van, amit a dokumentáció úgy
+        // ír le, hogy a külső rendszer ezzel tudja később megkeresni a
+        // bizonylatot. Pontosan erre kell a kimaradás utáni visszakérdezésnek.
+        ->and($body)->toContain('<szamlaKulsoAzon>credit:c1</szamlaKulsoAzon>')
+        // És a két KÖTELEZŐ logikai érték, amit az előző kör — jó okfejtéssel,
+        // rossz tényeken — kivett innen.
+        ->and($body)->toContain('<eszamla>true</eszamla>')
+        ->and($body)->toContain('<szamlaLetoltes>true</szamlaLetoltes>');
 });
 
-it('a PROFORMA nem hordoz teljesítési dátumot — nem is teljesítés', function () {
-    // Díjbekérő: fizetési felhívás, nem a teljesítés rögzítése. A szolgáltató
-    // mezője kötelező, tehát a kérés napja megy bele — de nem egy kitalált
-    // teljesítési dátum, ami egy adóügyi állítás lenne.
-    Carbon\Carbon::setTestNow(Carbon\Carbon::parse('2026-05-20T10:00:00Z'));
+it('a PROFORMA nem állítható ki — a kérője nem hordoz címet és adóbontást', function () {
+    // Az XSD elolvasása (HUMAN-QUEUE #3) egy megosztott törzsből négy hiányzó
+    // KÖTELEZŐ tényt csinált: a vevő irányítószáma, települése, utcája, és a
+    // tétel nettója, ÁFÁ-ja, kulcsa. A `ProformaRequest` egyiket sem hordozza,
+    // és egy hiányos díjbekérőt a szolgáltató elutasít — amit soha nem
+    // próbálunk újra.
+    //
+    // A képességlista ezért is mozdult vele együtt: egy lista, ami ezt
+    // ígérné, a legrosszabb pillanatban szegné meg.
+    Http::preventStrayRequests();
 
-    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok('2026-D-1'))]);
-
-    app(Invoicer::class)->proforma(new ProformaRequest(
+    expect(fn () => app(Invoicer::class)->proforma(new ProformaRequest(
         documentReference: 'BD-9',
         buyerName: 'Teszt Kft.',
         total: Money::of(10_000, new Currency('HUF', 0)),
         idempotencyKey: 'pf-1',
-    ));
+    )))->toThrow(LogicException::class);
 
-    Http::assertSent(fn (Request $request): bool => str_contains($request->body(), '2026-05-20'));
-
-    Carbon\Carbon::setTestNow();
+    expect(app(Invoicer::class)->capabilities()->supports('proforma'))->toBeFalse();
 });
 
 it('a vevő nevében lévő & nem teszi olvashatatlanná a kérést', function () {
@@ -252,7 +258,7 @@ it('a vevő nevében lévő & nem teszi olvashatatlanná a kérést', function (
     // ami sosem kerül újra próbálásra, tehát a számla végleg kiállítatlan.
     Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok())]);
 
-    app(Invoicer::class)->issue(szamlazz_request(['buyerName' => 'Kiss & Társa <Kft.>']));
+    app(Invoicer::class)->issue(szamlazz_request(['buyer' => test()->fiscalBuyer('Kiss & Társa <Kft.>')]));
 
     Http::assertSent(function (Request $request): bool {
         expect($request->body())->toContain('Kiss &amp; T')
@@ -311,14 +317,14 @@ it('a devizás összeg a szolgáltató ábrázolásában megy ki — NEM minor u
     Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok())]);
 
     app(Invoicer::class)->issue(szamlazz_request([
-        'total' => Money::of(12_700, new Currency('EUR', 2)),
+        'amounts' => test()->fiscalAmounts(12_700, 2_700, 'EUR'),
     ]));
 
     Http::assertSent(function (Request $request): bool {
         $body = (string) $request->body();
 
-        return str_contains($body, '<brutto>127.00</brutto>')
-            && ! str_contains($body, '<brutto>12700</brutto>');
+        return str_contains($body, '<bruttoErtek>127.00</bruttoErtek>')
+            && ! str_contains($body, '<bruttoErtek>12700</bruttoErtek>');
     });
 });
 
@@ -327,9 +333,12 @@ it('a forint viszont egészben megy — a kitevője nulla', function () {
     // a Money hordozza, és a nyilvántartás mondja meg, mennyi lehet.
     Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok())]);
 
-    app(Invoicer::class)->issue(szamlazz_request(['total' => Money::of(31_000, new Currency('HUF', 0))]));
+    app(Invoicer::class)->issue(szamlazz_request(['amounts' => test()->fiscalAmounts(31_000, 6_591)]));
 
-    Http::assertSent(fn (Request $request): bool => str_contains((string) $request->body(), '<brutto>31000</brutto>'));
+    // `bruttoErtek`, and the schema's name for it — the element was `brutto`
+    // here until the XSD said otherwise, which is the sort of thing only
+    // reading it catches.
+    Http::assertSent(fn (Request $request): bool => str_contains((string) $request->body(), '<bruttoErtek>31000</bruttoErtek>'));
 });
 
 it('a nyilvántartástól eltérő kitevőre NEM állít ki', function () {
@@ -338,7 +347,12 @@ it('a nyilvántartástól eltérő kitevőre NEM állít ki', function () {
     Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok())]);
 
     expect(fn () => app(Invoicer::class)->issue(szamlazz_request([
-        'total' => Money::of(31_000, new Currency('HUF', 2)),
+        'amounts' => new FiscalAmounts(
+            net: Money::of(24_409, new Currency('HUF', 2)),
+            vat: Money::of(6_591, new Currency('HUF', 2)),
+            gross: Money::of(31_000, new Currency('HUF', 2)),
+            rate: '27',
+        ),
     ])))->toThrow(InvalidArgumentException::class);
 
     Http::assertNothingSent();
@@ -479,9 +493,9 @@ it('a váltópénz NEM csúszik el — 0,05 EUR nem 0,50', function () {
     // összeg tízszerese menne ki.
     Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok())]);
 
-    app(Invoicer::class)->issue(szamlazz_request(['total' => Money::of(5, new Currency('EUR', 2))]));
+    app(Invoicer::class)->issue(szamlazz_request(['amounts' => test()->fiscalAmounts(5, 0, 'EUR')]));
 
-    Http::assertSent(fn (Request $request): bool => str_contains((string) $request->body(), '<brutto>0.05</brutto>'));
+    Http::assertSent(fn (Request $request): bool => str_contains((string) $request->body(), '<bruttoErtek>0.05</bruttoErtek>'));
 });
 
 it('a TÚL NAGY, de érvényes XML-választ sem dolgozza fel', function () {
@@ -513,9 +527,12 @@ it('a HELYESBÍTŐ NEGATÍV tételt küld, a javítandó számla számával', fu
     $result = app(Invoicer::class)->correct(new CorrectionRequest(
         number: '2026-A-1',
         reason: 'Részleges visszatérítés',
-        correctedAmount: Money::of(5_000, new Currency('HUF', 0)),
-        buyerName: 'Alpha Kft.',
+        amounts: test()->fiscalAmounts(5_000, 1_063, 'HUF'),
+        buyer: test()->fiscalBuyer('Alpha Kft.'),
         fulfilmentDate: '2026-04-10',
+        dueDate: '2026-04-10',
+        paymentMethod: 'Bankkártya',
+        language: 'hu',
         documentReference: 'bd_1',
         idempotencyKey: 'corr-1',
     ));
@@ -534,11 +551,24 @@ it('a HELYESBÍTŐ NEGATÍV tételt küld, a javítandó számla számával', fu
     expect($body)->toContain('<helyesbitoszamla>true</helyesbitoszamla>')
         ->and($body)->toContain('<helyesbitettSzamlaszam>2026-A-1</helyesbitettSzamlaszam>')
         // NEGATÍV, és a devizának megfelelő alakban: a forint kitevője nulla.
-        ->and($body)->toContain('<brutto>-5000</brutto>')
+        ->and($body)->toContain('<bruttoErtek>-5000</bruttoErtek>')
         ->and($body)->toContain('<megnevezes>Részleges visszatérítés</megnevezes>')
         ->and($body)->toContain('<nev>Alpha Kft.</nev>')
         ->and($body)->toContain('<rendelesSzam>bd_1</rendelesSzam>')
-        ->and($body)->toContain('<szamlaIdempotenciaKulcs>corr-1</szamlaIdempotenciaKulcs>');
+        // `szamlaKulsoAzon`, és NEM `szamlaIdempotenciaKulcs`: az utóbbi
+        // elem sehol nem szerepel a szolgáltató sémájában. Ezt találtam a
+        // dokumentáció elolvasásakor, és ettől a mostani törzs nem javítás,
+        // hanem az első, ami egyáltalán átmenne a validáláson.
+        ->and($body)->toContain('<szamlaKulsoAzon>corr-1</szamlaKulsoAzon>')
+        ->and($body)->not->toContain('szamlaIdempotenciaKulcs')
+        // És a KÖTELEZŐ elemek, amiket a régi törzs mind kihagyott.
+        ->and($body)->toContain('<nettoErtek>-3937</nettoErtek>')
+        ->and($body)->toContain('<afaErtek>-1063</afaErtek>')
+        ->and($body)->toContain('<afakulcs>27</afakulcs>')
+        ->and($body)->toContain('<irsz>1114</irsz>')
+        ->and($body)->toContain('<telepules>Budapest</telepules>')
+        ->and($body)->toContain('<fizetesiHataridoDatum>2026-04-10</fizetesiHataridoDatum>')
+        ->and($body)->toContain('<szamlaNyelve>hu</szamlaNyelve>');
 });
 
 it('a NEGATÍV összeg TIZEDES devizában is negatív marad', function () {
@@ -557,9 +587,12 @@ it('a NEGATÍV összeg TIZEDES devizában is negatív marad', function () {
     app(Invoicer::class)->correct(new CorrectionRequest(
         number: '2026-A-1',
         reason: 'Részleges visszatérítés',
-        correctedAmount: Money::of(12_700, new Currency('EUR', 2)),
-        buyerName: 'Alpha GmbH',
+        amounts: test()->fiscalAmounts(12_700, 2_700, 'EUR'),
+        buyer: test()->fiscalBuyer('Alpha GmbH'),
         fulfilmentDate: '2026-04-10',
+        dueDate: '2026-04-10',
+        paymentMethod: 'Bankkártya',
+        language: 'hu',
         documentReference: 'credit:1',
         idempotencyKey: 'corr-eur',
     ));
@@ -572,7 +605,7 @@ it('a NEGATÍV összeg TIZEDES devizában is negatív marad', function () {
         return true;
     });
 
-    expect($body)->toContain('<brutto>-127.00</brutto>')
+    expect($body)->toContain('<bruttoErtek>-127.00</bruttoErtek>')
         ->and($body)->toContain('<penznem>EUR</penznem>');
 });
 
@@ -584,9 +617,12 @@ it('az EGY EURÓNÁL KISEBB negatív összeg is megtartja az előjelét', functi
     app(Invoicer::class)->correct(new CorrectionRequest(
         number: '2026-A-1',
         reason: 'Kerekítési különbözet',
-        correctedAmount: Money::of(50, new Currency('EUR', 2)),
-        buyerName: 'Alpha GmbH',
+        amounts: test()->fiscalAmounts(50, 11, 'EUR'),
+        buyer: test()->fiscalBuyer('Alpha GmbH'),
         fulfilmentDate: '2026-04-10',
+        dueDate: '2026-04-10',
+        paymentMethod: 'Bankkártya',
+        language: 'hu',
         documentReference: 'credit:2',
         idempotencyKey: 'corr-fillér',
     ));
@@ -599,7 +635,7 @@ it('az EGY EURÓNÁL KISEBB negatív összeg is megtartja az előjelét', functi
         return true;
     });
 
-    expect($body)->toContain('<brutto>-0.50</brutto>');
+    expect($body)->toContain('<bruttoErtek>-0.50</bruttoErtek>');
 });
 
 it('az OPERÁTOR szabadszövege EGY SORRA és korlátos hosszra vágódik', function () {
@@ -617,9 +653,12 @@ it('az OPERÁTOR szabadszövege EGY SORRA és korlátos hosszra vágódik', func
     app(Invoicer::class)->correct(new CorrectionRequest(
         number: '2026-A-1',
         reason: "Reklamáció\n\n  ld. ticket #123\t".str_repeat('nagyon hosszú indoklás ', 40),
-        correctedAmount: Money::of(5_000, new Currency('HUF', 0)),
-        buyerName: 'Alpha Kft.',
+        amounts: test()->fiscalAmounts(5_000, 1_063, 'HUF'),
+        buyer: test()->fiscalBuyer('Alpha Kft.'),
         fulfilmentDate: '2026-04-10',
+        dueDate: '2026-04-10',
+        paymentMethod: 'Bankkártya',
+        language: 'hu',
         documentReference: 'credit:3',
         idempotencyKey: 'corr-hosszu',
     ));

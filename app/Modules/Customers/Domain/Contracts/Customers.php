@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Customers\Domain\Contracts;
 
+use App\Modules\Customers\Domain\BillingAddressRef;
 use App\Modules\Customers\Domain\CustomerRef;
 
 /**
@@ -61,4 +62,19 @@ interface Customers
      * no address has been recorded yet.
      */
     public function billingCountry(string $customerId): ?string;
+
+    /**
+     * The billing address, whole, for the one caller that needs all of it.
+     *
+     * `billingCountry()` answers the tax question and stops there, which is
+     * right for every caller but one: the provider's invoice schema makes the
+     * postcode, the city and the street REQUIRED, so a fiscal document cannot
+     * be built without them. Read through here rather than out of the
+     * `addresses` table, because that table is this module's.
+     *
+     * @return BillingAddressRef|null null when the customer has no billing
+     *                                address at all — which a caller must be
+     *                                able to tell from one that is incomplete
+     */
+    public function billingAddress(string $customerId): ?BillingAddressRef;
 }

@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M6.4 — `ventpay:reopen-period` (#33) és token-ÁFA (#52)
+**Aktuális packet:** M6.3c — a Számlázz.hu sémája (`feat/m6-szamlazz-schema`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -4041,6 +4041,88 @@ nyer) és a #1 köztes állapota.
 készletben piros — `created_at` szerint kerestem „a legutóbbi" kísérletet,
 miközben az óra áll. Ugyanaz a lecke, amit az outbox-eseményeknél már
 megtanultam, más táblán.*
+
+---
+
+## M6.3c packet — a Számlázz.hu SÉMÁJA, olvasva (2026-09-21)
+
+Ág: `feat/m6-szamlazz-schema`. Tulajdonosi utasítás: *„3 és 51: nézd meg a
+számlázz.hu api dokumentációját hozzá · 62: a bevallás a bizonylatokból · 1:
+ezt orvosold ahogy a legjobbnak látod."*
+
+### #3 — és amit az olvasás talált, az nem részlet volt
+
+A közzétett XSD szerint **a korábbi törzs minden számlát elutasított volna**:
+
+- `<szamlaIdempotenciaKulcs>` néven **nincs elem a sémában**. Kitaláltuk. A
+  külső azonosító `szamlaKulsoAzon`, a `beallitasok`-ban — amit a
+  dokumentáció úgy ír le, hogy *a külső rendszer ezzel tudja később
+  megkeresni a bizonylatot*, vagyis pontosan az, amire a kimaradás utáni
+  visszakérdezésnek kell
+- a tétel bruttója **`bruttoErtek`**, nem `brutto`
+- és **hiányzott tizenegy kötelező elem**: a vevő irányítószáma, települése,
+  utcája; a fizetési határidő, a fizetési mód, a bizonylat nyelve; a tétel
+  mennyisége, egysége, nettója, ÁFÁ-ja és kulcsa
+
+A sztornó saját sémája (`xmlszamlast`) pedig **nem ismer `rendelesSzam`-ot** —
+`szamlaKulsoAzon` van benne —, viszont az `eszamla` és a `szamlaLetoltes`
+**kötelező**: azt a kettőt az előző packet ötödik köre vette ki, jó
+okfejtéssel a rossz tényeken.
+
+*Ezek az endpointok XSD-validáltak, és egy elutasítást soha nem próbálunk
+újra.* Vagyis minden számla véglegesen elhasalt volna, abban a pillanatban,
+amikor az `INVOICING_LIVE` billen — és semmi nem tudott volna előre szólni.
+**A kapu jogosan létezett, és jogosan olvasással dőlt el, nem találgatással.**
+
+Mindhárom törzs újraírva, séma szerinti **elemsorrendben** (egy XSD sequence
+rendezett). A `proforma` **kikerült a képességlistából**, mert a kérője nem
+hordoz címet és adóbontást — a lista és a metódus együtt mozog.
+
+Ehhez két új szerződés-olvasás kellett, mert az adat megvolt és nem volt
+elérhető: `Customers::billingAddress()` és `TaxDeterminations::forDocument()`.
+A rátát **nem** az összegekből vezetjük le: az arányszám-osztás egy döntést
+helyettesítene, és a nulla kulcsra nincs is válasza — egy fordított adózású és
+egy valóban nulla kulcsos teljesítés osztással ugyanaz, papíron két különböző
+állítás.
+
+### #62 (c) — a tulajdonos döntött, és kiderült, hogy nincs is ütközés
+
+A bevallás a bizonylatokból áll össze. A dokumentáció viszont kimondja:
+*„Számlázz.hu does not calculate amounts from item data, so all amounts shown
+on the invoice must be provided explicitly."*
+
+A szolgáltató tehát **semmit nem számol**: a `nettoErtek`, az `afaErtek` és a
+`bruttoErtek` mind kötelező elem. A largest-remainder módszerrel arányosított
+adó — amit semmilyen kulcs nem adna vissza — egyszerűen az, amit elküldünk. A
+papír és a főkönyv **konstrukció szerint** egyezik. Az aggály valós volt, a
+válasz jobb, mint amire számítottunk.
+
+### #1 — a köztes állapot, orvosolva
+
+A nettó kivezetés a követelésen hagyja a vissza nem fordított ÁFÁ-t, és semmi
+nem mutatta meg, MELYIK bizonylatokon: nincs korosítási riport, a
+rekonciliáció a bankszámlát nézi, és a parancs bizonylat-azonosítót kért.
+**A visszafordítás arra várt, hogy valakinek eszébe jusson.**
+
+A `ventpay:reverse-vat` bizonylat nélkül mostantól kilistázza a várakozókat,
+**legrégebbivel kezdve** — annak zárul először az ablaka —, a még álló adóval
+és a leírás dátumával. A nulla ÁFÁ-s és a már visszafordított bizonylatok nem
+kerülnek rá: egy sor, ami soha nem ürül ki, nem lista.
+
+*Ami nincs kilistázva, az nincs megcsinálva.*
+
+### Mérés
+
+Hat ültetett defekt, mind piros — köztük három, ami az első körben túlélt és
+tesztet kapott (a cím kötelezősége, a fordított adózás saját kódja, és a már
+visszafordított bizonylatok kiszűrése). `make check`: 2685 passed, 55 737
+assertions.
+
+**Amit a #3 nyitva hagy, és emberi döntés:** a fizetési mód szövege, a
+fizetési határidő napszáma és a bizonylat nyelve konfigurációban áll,
+alapértelmezéssel; a `megnevezes` hosszkorlátja tipp; a not-found kódok
+listája üres; és **devizás bizonylat nem állítható ki**, mert az árfolyam
+float lenne és a bizonylat nem hordozza az `fx_rate_id`-t.
 
 ### BACKLOG az M6.3b-ből — a karbantartó parancsok modulhatárt olvasnak
 

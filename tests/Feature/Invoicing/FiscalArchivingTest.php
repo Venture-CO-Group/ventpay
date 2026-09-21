@@ -70,7 +70,7 @@ it('a kiállított számla PDF-je archiválódik, és a hivatkozás a sorhoz ker
         fn () => new PdfResult('%PDF-1.4 számla'),
     );
 
-    $id = app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id));
+    $id = app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id, withTaxDetermination: true));
 
     /** @var object{state: string, pdf_reference: ?string} $row */
     $row = DB::table('fiscal_documents')->where('id', $id)->first();
@@ -90,7 +90,7 @@ it('a PDF letöltésének hibája NEM vonja vissza a kiállítást', function ()
         fn () => throw InvoicerUnavailable::because('a PDF-végpont nem válaszol'),
     );
 
-    $id = app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id));
+    $id = app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id, withTaxDetermination: true));
 
     /** @var object{state: string, number: string, pdf_reference: ?string} $row */
     $row = DB::table('fiscal_documents')->where('id', $id)->first();
@@ -108,7 +108,7 @@ it('a hiányzó PDF nyomot hagy — nem csendben marad el', function () {
         fn () => throw InvoicerUnavailable::because('nincs PDF'),
     );
 
-    app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id));
+    app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id, withTaxDetermination: true));
 
     Log::shouldHaveReceived('warning')->withArgs(
         fn (string $message): bool => str_contains($message, 'PDF')
@@ -123,7 +123,7 @@ it('a szolgáltató hibaoldala nem kerül be számlaként', function () {
         fn () => new PdfResult('<html>Hiba</html>'),
     );
 
-    $id = app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id));
+    $id = app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id, withTaxDetermination: true));
 
     /** @var object{state: string, pdf_reference: ?string} $row */
     $row = DB::table('fiscal_documents')->where('id', $id)->first();
@@ -141,7 +141,7 @@ it('a már archivált PDF-et nem tölti le újra', function () {
         fn () => new PdfResult('%PDF-1.4'),
     );
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     app(FiscalIssuance::class)->issueFor($documentId);
     app(FiscalIssuance::class)->issueFor($documentId);
@@ -166,7 +166,7 @@ it('a hiányzó PDF-et a következő kör felveszi', function () {
         },
     );
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $id = app(FiscalIssuance::class)->issueFor($documentId);
 
     expect(DB::table('fiscal_documents')->where('id', $id)->value('pdf_reference'))->toBeNull();
@@ -197,7 +197,7 @@ it('a bekötetlen ventVault HANGOSABB hiba — nem a szolgáltatóé', function 
 
     config()->set('ventpay.family.ventvault_enabled', true);
 
-    $id = app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id));
+    $id = app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id, withTaxDetermination: true));
 
     /** @var object{state: string, pdf_reference: ?string} $row */
     $row = DB::table('fiscal_documents')->where('id', $id)->first();
@@ -221,7 +221,7 @@ it('a PDF-et a SZOLGÁLTATÓ azonosítójával kéri, nem a mi UUID-nkkel', func
         fn () => new PdfResult('%PDF-1.4'),
     );
 
-    $id = app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id));
+    $id = app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id, withTaxDetermination: true));
 
     expect($invoicer->pdfRequestedFor)->toBe(['2026-A-8'])
         ->and($invoicer->pdfRequestedFor)->not->toContain($id);
@@ -235,7 +235,7 @@ it('az archiválás hibája a SORON is látszik, nem csak a naplóban', function
         fn () => throw InvoicerUnavailable::because('a PDF-végpont nem válaszol'),
     );
 
-    $id = app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id));
+    $id = app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id, withTaxDetermination: true));
 
     /** @var object{pdf_reference: ?string, last_archive_error: ?string} $row */
     $row = DB::table('fiscal_documents')->where('id', $id)->first();
@@ -258,7 +258,7 @@ it('a sikeres archiválás TÖRLI a korábbi hibát', function () {
         },
     );
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $id = app(FiscalIssuance::class)->issueFor($documentId);
 
     $failing = false;
