@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Reporting\Domain\Contracts\RevenueReport;
+use App\Modules\Reporting\Domain\UnreportableCharge;
 use Illuminate\Support\Facades\Date;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -35,33 +37,60 @@ use Inertia\Response;
  */
 final class PlatformDashboardController
 {
+    public function __construct(private readonly Currencies $currencies) {}
+
     public function __invoke(AdminScope $scope, RevenueReport $revenue): Response
     {
         $now = Date::now();
 
-        $perTenant = $scope->acrossTenants(
-            fn (): array => [
-                'monthly' => $revenue->asOf($now)->monthlyHuf,
-                'annual' => $revenue->asOf($now)->annualHuf,
-            ],
-        );
+        $failed = [];
+
+        $perTenant = $scope->acrossTenants(function (string $tenantId) use ($revenue, $now, &$failed): ?array {
+            try {
+                // ONCE per tenant, not once per figure. The first version
+                // called `asOf()` twice — two full reporting passes for the
+                // same moment — while the class beside it described the cost
+                // as "one pass per tenant". Now that sentence is true.
+                $snapshot = $revenue->asOf($now);
+
+                return ['monthly' => $snapshot->monthlyHuf, 'annual' => $snapshot->annualHuf];
+            } catch (UnreportableCharge $e) {
+                // ONE TENANT'S BAD ROW DOES NOT TAKE THE SCREEN. A single
+                // subscription with an interval the report cannot read would
+                // otherwise blank the owner's whole platform view — and not
+                // say which tenant caused it. Named instead, the way the
+                // snapshot already names currencies it could not convert:
+                // an incomplete total that says what is missing beats a
+                // screen that shows nothing.
+                $failed[] = $tenantId;
+
+                return null;
+            }
+        });
 
         // THE SUM IS MONEY ARITHMETIC, and it is done in the Money value
         // object rather than on integers — same currency, same exponent,
         // checked by the type. The first prohibition applies here as much as
         // anywhere: there is no float in this, and no minor unit added by
         // hand.
-        $huf = app('App\Modules\Platform\Domain\Contracts\Currencies')->get('HUF');
+        $huf = $this->currencies->get('HUF');
         $monthly = Money::of(0, $huf);
         $annual = Money::of(0, $huf);
 
         foreach ($perTenant as $figures) {
+            if ($figures === null) {
+                continue;
+            }
+
             $monthly = $monthly->plus($figures['monthly']);
             $annual = $annual->plus($figures['annual']);
         }
 
         return Inertia::render('PlatformDashboard', [
             'tenantCount' => count($perTenant),
+            // Said out loud, not swallowed. A total that quietly omits a
+            // tenant is worse than one that names the omission.
+            'unreadable' => $failed,
             'monthly' => ['formatted' => $monthly->formatted(), 'minor' => $monthly->amountMinor],
             'annual' => ['formatted' => $annual->formatted(), 'minor' => $annual->amountMinor],
             'asOf' => $now->toIso8601String(),

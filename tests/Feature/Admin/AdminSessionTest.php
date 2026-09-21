@@ -6,6 +6,8 @@ use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
@@ -150,7 +152,15 @@ it('NINCS olyan útvonal, ami identitást ÍRNA a munkamenetbe', function () {
 
         $contents = (string) file_get_contents($file->getPathname());
 
-        if (preg_match('/put\(\s*RequireAdminSession::SESSION_KEY/', $contents) === 1) {
+        // HÁROM ALAK, mert a kulcsot háromféleképp lehet írni, és a
+        // szűkebb minta pont a legkényelmesebbet engedte át: a
+        // `put(KONSTANS, …)`, a `session(['ventpay.admin.identity' => …])`
+        // tömbös alak, és a literál a konstans helyett.
+        $writes = '/(?:put|session)\s*\(\s*\[?\s*(?:RequireAdminSession::SESSION_KEY|'
+            .preg_quote("'ventpay.admin.identity'", '/').'|'
+            .preg_quote('"ventpay.admin.identity"', '/').')/';
+
+        if (preg_match($writes, $contents) === 1) {
             $writers[] = $file->getFilename();
         }
     }
@@ -223,4 +233,77 @@ it('az ÉLES KAPCSOLÓK látszanak — itt veszi észre valaki, hogy a számláz
             ->where('switches.invoicing', false)
             ->where('provisional', true)
         );
+});
+
+it('mindhárom admin útvonal ÜTEMKORLÁTOZOTT — a két drága GET is', function () {
+    // A meglévő gyökér-útvonal teszt csak az ÍRHATÓ metódusokra szűkít, tehát
+    // a `POST /admin/tenant` fedve volt, a két GET viszont nem — pedig épp
+    // azok futtatják a teljes táblás riport-olvasásokat. Egy kiesés itt ma
+    // észrevétlen maradna.
+    $routes = collect(app('router')->getRoutes())
+        ->filter(fn ($route): bool => str_starts_with($route->uri(), 'admin'))
+        ->values();
+
+    expect($routes)->toHaveCount(3);
+
+    foreach ($routes as $route) {
+        $throttles = collect($route->gatherMiddleware())
+            ->filter(fn (string $m): bool => str_starts_with($m, 'throttle:'))
+            ->values()
+            ->all();
+
+        expect($throttles)->toBe(
+            ['throttle:ventpay-admin'],
+            $route->methods()[0].' '.$route->uri().' nincs ütemkorlátozva.'
+        );
+    }
+});
+
+it('az admin kerete SZŰKEBB, mint a riporté — mert bérlőnként futtat riportot', function () {
+    // A riport-keret EGY riportra volt méretezve kérésenként. A platform
+    // nézet bérlőnként futtat egyet — ez az ára annak, hogy az összesítés nem
+    // kerüli meg a row level securityt —, tehát ugyanaz a szám N-szeres
+    // terhelést engedne ugyanarra az adatbázisra, amivel a spec 22 szerint a
+    // fizetési út nem versenyezhet.
+    expect((int) config('ventpay.api.admin_rate_limit_per_minute'))
+        ->toBeLessThan((int) config('ventpay.api.reporting_rate_limit_per_minute'));
+});
+
+it('a MÁR NEM LÉTEZŐ bérlő nem visz tovább egy nyitott munkamenetet', function () {
+    // A választó íráskor a listához méri az azonosítót — de egy bérlőt
+    // törölni vagy felfüggeszteni lehet, miközben egy munkamenet nyitva van,
+    // és a munkamenet tovább vinné. A row level security ilyenkor semmit nem
+    // ad, és a képernyő PONTOSAN azt a magabiztos nullát renderelné, aminek a
+    // megszüntetéséért az egész bérlő-kötés született — csak most egy
+    // bérlő-azonosítóval mellette.
+    //
+    // A munkamenetbe írt, listán kívüli azonosító ugyanazt az állapotot adja,
+    // mint egy időközben megszűnt bérlő, és nem kell hozzá commitolni: a
+    // `tenants` törlése amúgy sem kérés-úti művelet — az alkalmazás-szerepnek
+    // nincs is rá joga.
+    $gone = (string) Str::uuid();
+
+    $this->withSession(signed_in(tenantId: $gone))
+        ->get('/admin')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->where('tenant', null)
+            ->has('tenants')
+            ->missing('revenue')
+        );
+});
+
+it('az admin limiter TÉNYLEG a saját keretét használja, nem a riportét', function () {
+    // A config két értéke önmagában nem bizonyít semmit: a limiter attól még
+    // olvashatja a másikat. Ez a teszt magát a vödröt kérdezi meg.
+    config()->set('ventpay.api.admin_rate_limit_per_minute', 7);
+    config()->set('ventpay.api.reporting_rate_limit_per_minute', 99);
+
+    $limiter = RateLimiter::limiter('ventpay-admin');
+
+    expect($limiter)->not->toBeNull();
+
+    $limit = $limiter(request());
+
+    expect($limit->maxAttempts)->toBe(7);
 });

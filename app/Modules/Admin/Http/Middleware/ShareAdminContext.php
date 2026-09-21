@@ -63,9 +63,12 @@ final class ShareAdminContext extends Middleware
         }
 
         return array_merge(parent::share($request), [
-            // The subject and a display name — never the token, never the
-            // claims. The screen greets a person; it does not carry their
-            // credential around.
+            // The subject, the name and the email — and nothing else. The
+            // email IS a claim and IS personal data; it is here because the
+            // layout falls back to it when ventSSO sent no display name, and
+            // a greeting that says nothing is worse than one that says an
+            // address. What never travels is the TOKEN: the screen greets a
+            // person, it does not carry their credential around.
             'identity' => $identity === null ? null : [
                 'subject' => $identity->subject,
                 'name' => $identity->name,

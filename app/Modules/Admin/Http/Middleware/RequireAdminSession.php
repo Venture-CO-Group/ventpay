@@ -59,20 +59,20 @@ final class RequireAdminSession
         // ever sign in, sending somebody to look for a login form with
         // nothing behind it. The two messages exist precisely to prevent that.
         if (! is_string($issuer) || trim($issuer) === '') {
-            return $this->refuse('noSso', 503);
+            return $this->refuse($request, 'noSso', 503);
         }
 
         $identity = $request->session()->get(self::SESSION_KEY);
 
         if (! $identity instanceof SsoIdentity) {
-            return $this->refuse('signedOut', 401);
+            return $this->refuse($request, 'signedOut', 401);
         }
 
         if (! AdminRole::named($role)->satisfiedBy($identity)) {
             // 403 and not 404: the person is known, and hiding the screen's
             // existence from somebody who is signed in buys nothing while
             // costing them the ability to ask for the right role.
-            return $this->refuse('forbidden', 403);
+            return $this->refuse($request, 'forbidden', 403);
         }
 
         $request->attributes->set('admin_identity', $identity);
@@ -85,10 +85,14 @@ final class RequireAdminSession
      *
      * @param  'noSso'|'signedOut'|'forbidden'  $reason  the i18n key the page renders
      */
-    private function refuse(string $reason, int $status): Response
+    private function refuse(Request $request, string $reason, int $status): Response
     {
+        // The request in hand, not the one in the container. The same object
+        // under ordinary HTTP, and not guaranteed to be under Octane or
+        // anything else that clones a request — and there was never a reason
+        // to look it up when it is a parameter.
         return Inertia::render('Unavailable', ['reason' => $reason])
-            ->toResponse(request())
+            ->toResponse($request)
             ->setStatusCode($status);
     }
 }

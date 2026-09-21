@@ -184,3 +184,52 @@ it('a token-fixtúra még EGYEZIK a telepített csomaggal', function () {
         .'ami hivatkozik rá.'
     );
 });
+
+it('a SABLONBAN sincs beégetett stílus — se inline, se kötésben', function () use ($vueFiles) {
+    // A rés, amit a második reviewer mért meg: a fenti három teszt CSAK a
+    // `<style>` blokkokat nézte. Átment rajta az `style="color:#ff0000"`, a
+    // `:style="{ color: … }"` kötés, és a felsorolásomon kívüli nevesített
+    // színek is.
+    //
+    // A jelenlegi öt képernyő tiszta — de a másik tíz most jön, és egy rés,
+    // amiről tudunk, a következő sürgős képernyőn fog kinyílni. *Egy szabály,
+    // amit a sablon meg tud kerülni, a sablonban fog elfogyni.*
+    $offences = [];
+
+    foreach ($vueFiles() as $file) {
+        $source = (string) file_get_contents($file);
+
+        // A `<style>` blokkokat kivesszük: azokat a fenti három teszt méri,
+        // és ott a `var(--vt-…)` szabályos.
+        $template = (string) preg_replace('/<style[^>]*>.*?<\/style>/s', '', $source);
+
+        // Bármilyen `style` attribútum, statikus vagy kötött. Nincs
+        // „elfogadható" alakja: ami stílus, az tokenből jön, és ami tokenből
+        // jön, az egy osztályban van.
+        if (preg_match_all('/(?<![\w-])(?::|v-bind:)?style\s*=/', $template, $found) > 0) {
+            foreach ($found[0] as $hit) {
+                $offences[] = basename($file).': '.trim($hit);
+            }
+        }
+    }
+
+    expect($offences)->toBe(
+        [],
+        "Inline stílus a sablonban — tokenből jöjjön, osztályon át:\n".implode("\n", $offences)
+    );
+});
+
+it('a teszt MÉR is: egy ültetett inline stílus megbukna rajta', function () use ($vueFiles) {
+    // Enélkül az előző állítás vákuumban igaz volna — öt fájl, amiben
+    // véletlenül nincs `style=`. A minta itt fut le azon, amit tilt.
+    $planted = '<template><div style="color:#ff0000">x</div></template>';
+
+    expect(preg_match('/(?<![\w-])(?::|v-bind:)?style\s*=/', $planted))->toBe(1);
+
+    $bound = '<template><div :style="{ color: accent }">x</div></template>';
+
+    expect(preg_match('/(?<![\w-])(?::|v-bind:)?style\s*=/', $bound))->toBe(1);
+
+    // És van mit mérnie: a képernyők tényleg léteznek.
+    expect(count($vueFiles()))->toBeGreaterThan(0);
+});

@@ -81,7 +81,9 @@ CONFIG='\.(yml|yaml)$|(^|/)\.env\.example$'
 #
 # The committed form is `${NPM_TOKEN}`, which this does not match: only a
 # value that looks like a credential does.
-scan "npm registry token" '_authToken[[:space:]]*=[[:space:]]*[^$[:space:]]'
+# Az idézőjel sem kezdet: az `_authToken="${NPM_TOKEN}"` behelyettesítés, nem
+# hitelesítő.
+scan "npm registry token" '_authToken[[:space:]]*=[[:space:]]*["'"'"']?[^$"'"'"'[:space:]]'
 
 # Live gateway and invoicer credentials, anywhere.
 scan "live provider keys" "(sk|rk|pk)${LIVE}[A-Za-z0-9]{6,}"

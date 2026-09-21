@@ -5017,7 +5017,45 @@ bérlőnkénti kötés nélkül. Az utolsó az első körben TÚLÉLTE — nem v
 a packet központi biztonsági tulajdonságára —, és a négy `AdminScopeTest` ezért
 született.
 
-`make check`: 2766 passed, 56 064 assertions. `npm run typecheck` zöld,
+### A második kör: jóváhagyva, öt követő tétellel
+
+A blokkoló és mind az öt SHOULD érdemben zárult, és a reviewer a három
+kérdésemre méréssel válaszolt: a throttle kulcsa nem ad friss keretet
+bérlőváltáskor, az `acrossTenants` hibára sem hagy kötést hátra (megmérve
+PHP- és adatbázis-oldalon is), és a `refuse()` nem esik szét egy Inertia
+partial reload alatt.
+
+Amit a második kör még hozott:
+
+- **a platform-nézet bérlőnként KÉTSZER futtatta a riportot** — az osztály
+  saját docblockja „egy futás bérlőnként"-et ígért, és ez most igaz is
+- **egy bérlő rossz sora elvitte volna az egész owner-képernyőt.** Egy
+  `UnreportableCharge` — amit a riport egy hibás `billing_interval`-on
+  ténylegesen dob — az összesítést blankolta volna, és nem mondta volna meg,
+  melyik bérlő miatt. Most bérlőnként izolált, a hibás bérlő nevesítve —
+  ugyanaz a fegyelem, amivel a snapshot az `unconvertible` devizákat kimondja
+- **a választott bérlőt csak íráskor mértük a listához.** Egy időközben
+  megszűnt bérlő tovább élt volna a munkamenetben, és a képernyő pontosan azt
+  a magabiztos nullát renderelte volna, aminek a megszüntetéséért az egész
+  bérlő-kötés született — csak most egy bérlő-azonosítóval mellette
+- **az admin ütemkorlátja a riport keretét vette át**, ami EGY riportra volt
+  méretezve kérésenként. A platform-nézet bérlőnként futtat egyet, tehát
+  ugyanaz a szám N-szeres terhelést engedett volna arra az adatbázisra,
+  amivel a spec 22 szerint a fizetési út nem versenyezhet. Saját, szűkebb
+  keret
+- **a token-szerződéses teszt csak a `<style>` blokkokat nézte.** Átment rajta
+  az inline `style="color:#ff0000"` és a `:style` kötés is. A mostani öt
+  képernyő tiszta — de a másik tíz most jön, és *egy rés, amiről tudunk, a
+  következő sürgős képernyőn fog kinyílni*
+
+### Mérés
+
+Az első körből három mutáció piros. A második körben kettő ELŐSZÖR TÚLÉLTE —
+az olvasáskori bérlő-ellenőrzés és a saját ütemkorlát-keret —, mert a
+konfigurációt mértem, nem a viselkedést. A limiter-teszt ezért magát a vödröt
+kérdezi meg, nem a config két értékét hasonlítja össze.
+
+`make check`: 2773 passed, 56 087 assertions. `npm run typecheck` zöld,
 `npm run build` zöld. A három meglévő szerződéses teszt, ami erre a packetre
 szólalt meg — új gyökér-útvonal, nem létező konfigurációs kulcs (`tenancy`
 helyett `family`), és a publikálással eltűnt Inertia DevTools alapérték — mind
