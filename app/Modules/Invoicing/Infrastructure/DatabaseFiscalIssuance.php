@@ -60,7 +60,17 @@ use Throwable;
  *
  * Unavailable — the document stays `pending` with the SAME idempotency key, so
  * the retry asks the same question. The provider may well have issued it while
- * the connection died; the key is what stops that becoming a second invoice.
+ * the connection died, and WHAT STOPS THAT BECOMING A SECOND INVOICE IS THE
+ * QUERY-BACK, not the key.
+ *
+ * That correction is worth stating, because the key looks like it does the
+ * job and does not. `szamlaKulsoAzon` is an external identifier the provider
+ * stores and can be searched on; it is not an idempotency key there — two
+ * documents may carry the same one, and nothing warns. So the key is what
+ * makes the QUESTION the same across attempts ("is the document for this
+ * reference there?"), and the answer to that question is the protection. The
+ * provider's own duplicate guard is the ORDER NUMBER, and only when the
+ * account has order-number repetition disabled (HUMAN-QUEUE #3).
  *
  * Rejected — `failed`, and never retried. The provider understood and refused;
  * the same request gets the same answer, and a loop around it is a document
@@ -380,7 +390,10 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // refusal, and stop as loudly.
             $exhausted = $attempt >= (int) Config::get('ventpay.invoicing.max_attempts', 8);
 
-            $this->recordAttempt($id, $attempt, $digest, 'failed', 'request_not_buildable', $e->getMessage());
+            // `unknown`, the same word the build path uses for this same
+            // event. Two names for one thing would split any query written
+            // over this table, and this table is the eight-year trail.
+            $this->recordAttempt($id, $attempt, $digest, 'unknown', 'request_not_buildable', $e->getMessage());
 
             $this->documents()->where('id', $id)->update([
                 'state' => $exhausted ? 'abandoned' : 'pending',
@@ -395,6 +408,23 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                 'outcome_established_at' => $document->outcome_established_at,
                 'updated_at' => Date::now(),
             ]);
+
+            if ($exhausted) {
+                // OUT LOUD. The comment above promises this stops as loudly
+                // as a refusal, and without this line it did not: a mistyped
+                // `SZAMLAZZ_LANGUAGE` would abandon the document in silence
+                // after eight attempts, its only trace a code on a row nobody
+                // reads until they go looking. The other two exhaustion paths
+                // log; so does this one, under the same keys, so one alert
+                // covers all three.
+                Log::error('A fiscal document was abandoned because its request could never be built.', [
+                    'fiscal_document_id' => $id,
+                    'billing_document_id' => (string) $document->billing_document_id,
+                    'billing_document_credit_id' => $document->billing_document_credit_id,
+                    'kind' => (string) $document->kind,
+                    'attempts' => $attempt,
+                ]);
+            }
 
             throw $e;
         } catch (Throwable $e) {
@@ -703,9 +733,28 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      */
     private function lookUp(CorrectionRequest|StornoRequest $request, string $reference): ?FiscalDocumentResult
     {
-        return $request instanceof StornoRequest
-            ? $this->invoicer->findByExternalKey($reference)
-            : $this->invoicer->findByReference($reference);
+        if (! $request instanceof StornoRequest) {
+            return $this->invoicer->findByReference($reference);
+        }
+
+        $found = $this->invoicer->findByExternalKey($reference);
+
+        // AND IT HAS TO BE A CANCELLATION. A lookup answers with the most
+        // recent document holding the identifier, and an identifier can end
+        // up on both an invoice and the storno of it. Accepting whatever came
+        // back would let the invoice itself answer "your cancellation was
+        // issued" — the invoice stays live at the provider while the ledger
+        // and the credit note say it was cancelled, and nothing ever
+        // disagrees out loud.
+        //
+        // An answer that does not say what it is counts as not confirmed, and
+        // not confirmed falls through to the refusal below: a person goes and
+        // looks, which is what happened before this lookup existed. That is
+        // the cost of the strict reading and it is the right way round —
+        // the alternative is a cancellation nobody can find.
+        $type = Config::get('ventpay.invoicing.szamlazz.storno_type', 'SS');
+
+        return $found !== null && $found->providerType === $type ? $found : null;
     }
 
     /**
@@ -925,7 +974,10 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             'kind' => 'invoice',
             'state' => 'pending',
             // Derived from the document, never random: a repeated job has to
-            // send the same key, or the provider issues a second real invoice.
+            // send the same key, or the query-back after an outage searches
+            // for something the first attempt never wrote. The key does not
+            // make the provider refuse a duplicate — it makes the question
+            // askable. See the class docblock.
             'idempotency_key' => 'fiscal:invoice:'.$billingDocumentId,
             'attempts' => 0,
             'created_at' => $now,

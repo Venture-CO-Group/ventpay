@@ -74,22 +74,30 @@ it('a leírás-oszlop migrációja LEFUT egy olyan bázison, amin már van leír
         'updated_at' => $now->copy()->subDays(30),
     ]);
 
-    Artisan::call('migrate', ['--database' => 'pgsql_owner', '--force' => true]);
+    try {
+        Artisan::call('migrate', ['--database' => 'pgsql_owner', '--force' => true]);
 
-    // Lefutott — és a sor meg is kapta a pillanatot, nem maradt nullon, amit a
-    // kényszernek amúgy is vissza kellene utasítania.
-    expect($owner->getSchemaBuilder()->hasColumn('billing_documents', 'written_off_at'))->toBeTrue()
-        ->and($owner->table('billing_documents')->where('id', $documentId)->value('written_off_at'))
-        ->not->toBeNull();
+        // Lefutott — és a sor meg is kapta a pillanatot, nem maradt nullon,
+        // amit a kényszernek amúgy is vissza kellene utasítania.
+        expect($owner->getSchemaBuilder()->hasColumn('billing_documents', 'written_off_at'))->toBeTrue()
+            ->and($owner->table('billing_documents')->where('id', $documentId)->value('written_off_at'))
+            ->not->toBeNull();
+    } finally {
+        // `finally`, mert ez a teszt SZÁNDÉKOSAN tranzakción kívül fut: egy
+        // elhasalt asszerció után a sorok bennmaradnának a megosztott
+        // tesztbázisban, a séma pedig egy migrációval elmaradva — és a
+        // következő teszt hibája egy egészen más fájlban jelenne meg.
+        $owner->table('billing_documents')->whereIn('id', [$documentId, $draftId])->delete();
+        $owner->table('subscriptions')->where('tenant_id', $tenantId)->delete();
+        $owner->table('customer_billing_profiles')->where('tenant_id', $tenantId)->delete();
+        $owner->table('addresses')->where('tenant_id', $tenantId)->delete();
+        $owner->table('customers')->where('tenant_id', $tenantId)->delete();
+        $owner->table('plan_versions')->where('tenant_id', $tenantId)->delete();
+        $owner->table('plans')->where('tenant_id', $tenantId)->delete();
+        $owner->table('products')->where('tenant_id', $tenantId)->delete();
+        $owner->table('tenants')->where('id', $tenantId)->delete();
 
-    // Kézzel, mert ez a teszt szándékosan tranzakción kívül fut.
-    $owner->table('billing_documents')->whereIn('id', [$documentId, $draftId])->delete();
-    $owner->table('subscriptions')->where('tenant_id', $tenantId)->delete();
-    $owner->table('customer_billing_profiles')->where('tenant_id', $tenantId)->delete();
-    $owner->table('addresses')->where('tenant_id', $tenantId)->delete();
-    $owner->table('customers')->where('tenant_id', $tenantId)->delete();
-    $owner->table('plan_versions')->where('tenant_id', $tenantId)->delete();
-    $owner->table('plans')->where('tenant_id', $tenantId)->delete();
-    $owner->table('products')->where('tenant_id', $tenantId)->delete();
-    $owner->table('tenants')->where('id', $tenantId)->delete();
+        // És a séma előre, akkor is, ha a migráció fent elhasalt.
+        Artisan::call('migrate', ['--database' => 'pgsql_owner', '--force' => true]);
+    }
 });

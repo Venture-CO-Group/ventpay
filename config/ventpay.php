@@ -489,6 +489,38 @@ return [
                 explode(',', (string) env('SZAMLAZZ_NOT_FOUND_CODES', '7'))
             ))),
 
+            // Which refusal means "you already issued this".
+            //
+            // `152` — "Már létező rendelésszám" — is the provider's own
+            // duplicate protection on the order number, and it is the one
+            // refusal that means the request SUCCEEDED. Read as an ordinary
+            // refusal it would leave a real numbered invoice at the provider
+            // and a `failed` row here, permanently out of step. The adapter
+            // queries back on it instead.
+            //
+            // It only fires when the account has "Disable order number
+            // repetition" switched on — which is a go-live condition in its
+            // own right, because it is the only server-side duplicate
+            // protection there is (HUMAN-QUEUE #3).
+            'already_issued_codes' => array_values(array_filter(array_map(
+                'trim',
+                explode(',', (string) env('SZAMLAZZ_ALREADY_ISSUED_CODES', '152'))
+            ))),
+
+            // What the provider calls a cancellation in a query answer.
+            //
+            // The query-back after a timed-out storno accepts an answer ONLY
+            // when it says this, because the same identifier can sit on both
+            // an invoice and the cancellation of it and the answer is the
+            // most recent holder. Anything else — including an answer that
+            // does not say — is read as "not confirmed", and a person goes
+            // and looks.
+            //
+            // Configurable because it is a provider's vocabulary, measured
+            // rather than published (HUMAN-QUEUE #3 (iii)): if the sandbox
+            // shows a different word, this must not need a deployment.
+            'storno_type' => env('SZAMLAZZ_STORNO_TYPE', 'SS'),
+
             // The published Agent API endpoint. In configuration rather than in
             // the adapter so a move does not need a deployment — and checked
             // against the live service before INVOICING_LIVE is flipped

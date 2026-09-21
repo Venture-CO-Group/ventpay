@@ -415,6 +415,30 @@ it('a VEZÉRLŐKARAKTER nem jut ki a törzsbe — az ügyfél attól még száml
         ->and($body)->not->toContain("\x0B");
 });
 
+it('a ROSSZUL KÓDOLT név nem ÜRESEN megy ki — láthatóan rossz, nem láthatatlanul hiányzó', function () {
+    // `\xE9` egy latin-1 „é", nem érvényes UTF-8. Ilyenkor a
+    // `htmlspecialchars` `ENT_SUBSTITUTE` nélkül ÜRES stringet ad, a `/u`
+    // módosítós `preg_replace` pedig `null`-t — vagyis egy latin-1-ből
+    // importált vagy csonkolt vevőnév ÜRES `<nev>`-ként kerülne egy
+    // sorszámozott, adóhatóságnak bejelentett bizonylatra.
+    //
+    // Ez rosszabb, mint az elutasítás: az elutasítás megáll és szól. Egy üres
+    // név sikerül. A csere-karakter láthatóan rossz — arra egy ember rá tud
+    // nézni.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+
+    app(Invoicer::class)->issue($this->fiscalInvoiceRequest([
+        'buyer' => $this->fiscalBuyer("Vez\xE9r Kft"),
+    ]));
+
+    $body = sent_body();
+
+    expect(validates_against($body, 'xmlszamla'))->toBeTrue()
+        ->and($body)->not->toContain('<nev></nev>')
+        // A jó bájtok megmaradnak: nem az egész nevet dobtuk el.
+        ->and($body)->toContain('Vez');
+});
+
 it('MIND A NÉGY törzs megnevezi a SAJÁT névterét', function () {
     // Három különböző névtér, tehát egy közös konstans nem elég — és pont ez
     // volt az a részlet, ami fölött az olvasás átsiklott.
@@ -445,17 +469,23 @@ it('MIND A NÉGY törzs megnevezi a SAJÁT névterét', function () {
  */
 function szamlazz_query_response(string $number = '2026-A-1'): string
 {
+    // A NÉVTÉRREL, amit a dróton is visz. A SimpleXML property-elérése
+    // alapértelmezett névtér mellett is működik, tehát ez nem defektet fed
+    // el — de egy fixtúra, ami nem úgy néz ki, mint a valóság, előbb-utóbb
+    // azt méri, amit mi találtunk ki, és ennek a packetnek pont ez volt a
+    // három legsúlyosabb hibája.
     return '<?xml version="1.0" encoding="UTF-8"?>'
-        .'<szamla><alap>'
+        .'<szamla xmlns="http://www.szamlazz.hu/szamla"><alap>'
         ."<szamlaszam>{$number}</szamlaszam>"
         .'<kelt>2026-04-10</kelt>'
+        .'<tipus>SZ</tipus>'
         .'</alap></szamla>';
 }
 
 function szamlazz_response(string $number = '2026-A-1'): string
 {
     return '<?xml version="1.0" encoding="UTF-8"?>'
-        .'<xmlszamlavalasz><sikeres>true</sikeres>'
+        .'<xmlszamlavalasz xmlns="http://www.szamlazz.hu/xmlszamlavalasz"><sikeres>true</sikeres>'
         ."<szamlaszam>{$number}</szamlaszam>"
         .'<szamlanetto>10000</szamlanetto><szamlabrutto>12700</szamlabrutto>'
         .'<pdf>JVBERi0xLjQK</pdf>'

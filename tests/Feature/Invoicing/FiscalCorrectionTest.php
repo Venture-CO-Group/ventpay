@@ -500,11 +500,12 @@ it('a BIZONYTALAN KIMENETELŰ sztornót NEM küldjük el másodszor', function (
         ->and($row->last_error_code)->toBe('storno_outcome_unknown');
 });
 
-it('a sztornó visszakérdezése a KÜLSŐ AZONOSÍTÓRA megy — a helyesbítőé a rendelésszámra', function () {
-    // Az előző teszt párja, és az, ami a megállást megismerhetővé teszi. A
-    // két bizonylatfajta más elemen kereshető vissza, mert más elemet visznek
-    // ki: a helyesbítő `rendelesSzam`-ot, a sztornó `szamlaKulsoAzon`-t. Egy
-    // közös keresés az egyiküknek mindig vak.
+it('az ELSŐ kísérlet EGYIK ágon sem kérdez vissza — nincs mit keresni', function () {
+    // A cím korábban azt ígérte, hogy a két ág MÁS néven keres; csak épp
+    // egyik ág sem újrapróbálás, tehát mindkét számláló üres, és a teszt a
+    // saját címét nem mérte. A mérés a szomszédos két tesztben van; ez itt a
+    // párjuk: az első kérés előtt nincs mit visszakérdezni, se a
+    // helyesbítőnek, se a sztornónak.
     $invoicer = correcting_invoicer(fn (object $request): FiscalDocumentResult => new FiscalDocumentResult(
         kind: FiscalDocumentKind::Invoice,
         externalId: 'EXT-1',
@@ -555,6 +556,10 @@ it('a KIMARADT sztornót a visszakérdezés MEGTALÁLJA — és nem kell hozzá 
         number: '2026-A-2',
         isFiscal: true,
         navStatus: 'not_reported',
+        // És KIMONDJA, hogy érvénytelenítés. A visszakérdezés a legfrissebb
+        // dokumentumot adja, ami az azonosítót hordozza, és ez a mező az
+        // egyetlen, ami megkülönbözteti a sztornót magától a számlától.
+        providerType: 'SS',
     );
 
     $documentId = invoiced_document();
@@ -597,11 +602,8 @@ it('a MEGÉPÍTHETETLEN kérés a HÍVÁS közben is kísérletsort ír, nem né
     $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
     $this->documents->finalize($documentId);
 
-    try {
-        app(FiscalIssuance::class)->issueFor($documentId);
-    } catch (Throwable $e) {
-        dump(get_class($e).': '.$e->getMessage().' @ '.$e->getFile().':'.$e->getLine());
-    }
+    expect(fn () => app(FiscalIssuance::class)->issueFor($documentId))
+        ->toThrow(RequestNotBuildable::class);
 
     $row = DB::table('fiscal_documents')->where('billing_document_id', $documentId)->first();
 
@@ -617,7 +619,10 @@ it('a MEGÉPÍTHETETLEN kérés a HÍVÁS közben is kísérletsort ír, nem né
         ->first();
 
     expect($attempt)->not->toBeNull()
-        ->and($attempt->outcome)->toBe('failed')
+        // `unknown`, ugyanazzal a szóval, amit az építési ág használ erre az
+        // eseményre — a nyolcéves nyom fölé írt lekérdezés nem hasadhat ketté
+        // aszerint, hogy a hiba az építés közben vagy a hívás közben derült ki.
+        ->and($attempt->outcome)->toBe('unknown')
         ->and($attempt->error_message)->toContain('cs');
 });
 
@@ -655,6 +660,92 @@ it('az EMBERI MEGÁLLAPÍTÁS megmarad, ha a szolgáltatót meg sem kérdeztük'
 
     expect(DB::table('fiscal_documents')->where('id', $row->id)->value('outcome_established_at'))
         ->not->toBeNull('Az ember megállapítása elveszett egy olyan kísérleten, ami el sem ment.');
+});
+
+it('a visszakérdezés NEM fogadja el a SZÁMLÁT a sztornó helyett', function () {
+    // A legrosszabb elérhető kimenetel: a lekérdezés a legfrissebb
+    // dokumentumot adja vissza, ami az azonosítót hordozza, és ugyanaz az
+    // azonosító a számlán és az érvénytelenítésén is ott lehet. Ha a számla
+    // maga válaszol arra, hogy „megtörtént-e a sztornó", akkor a szolgáltatónál
+    // a számla ÉLVE marad, miközben a ledger és a jóváírás azt mondja, hogy
+    // érvénytelenítettük — és soha semmi nem mond ellent hangosan.
+    $invoicer = correcting_invoicer(function (object $request): FiscalDocumentResult {
+        if ($request instanceof StornoRequest) {
+            throw InvoicerUnavailable::because('a szolgáltató nem válaszolt');
+        }
+
+        return new FiscalDocumentResult(
+            kind: FiscalDocumentKind::Invoice,
+            externalId: 'EXT-1',
+            number: '2026-A-1',
+            isFiscal: true,
+            navStatus: 'not_reported',
+        );
+    });
+
+    // A szolgáltató válaszol — csak épp a SZÁMLÁVAL.
+    $invoicer->onLookupByKey = fn (string $key): FiscalDocumentResult => new FiscalDocumentResult(
+        kind: FiscalDocumentKind::Invoice,
+        externalId: 'EXT-1',
+        number: '2026-A-1',
+        isFiscal: true,
+        navStatus: 'not_reported',
+        providerType: 'SZ',
+    );
+
+    $documentId = invoiced_document();
+    $creditId = credit_of($documentId, 12_700);
+
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))->toThrow(InvoicerUnavailable::class);
+
+    app(FiscalIssuance::class)->correctFor($creditId);
+
+    $row = DB::table('fiscal_documents')->where('billing_document_credit_id', $creditId)->first();
+
+    // Nem „kiállítva 2026-A-1 néven": megáll, és embert kér.
+    expect($row->state)->toBe('failed')
+        ->and($row->last_error_code)->toBe('storno_outcome_unknown')
+        ->and($row->number)->toBeNull()
+        ->and($invoicer->stornoCalls)->toBe(1);
+});
+
+it('a MEG NEM NEVEZETT fajta sem elég — a hallgatás nem megerősítés', function () {
+    // Ha a válasz nem mondja meg, mi ez a dokumentum, akkor nem tudjuk, hogy
+    // az érvénytelenítés megtörtént-e. A szigorú olvasat ára az, hogy ilyenkor
+    // egy ember megy el megnézni — pontosan úgy, ahogy a visszakérdezés előtt
+    // is tette. Ez a jó irányba tévedés.
+    $invoicer = correcting_invoicer(function (object $request): FiscalDocumentResult {
+        if ($request instanceof StornoRequest) {
+            throw InvoicerUnavailable::because('a szolgáltató nem válaszolt');
+        }
+
+        return new FiscalDocumentResult(
+            kind: FiscalDocumentKind::Invoice,
+            externalId: 'EXT-1',
+            number: '2026-A-1',
+            isFiscal: true,
+            navStatus: 'not_reported',
+        );
+    });
+
+    $invoicer->onLookupByKey = fn (string $key): FiscalDocumentResult => new FiscalDocumentResult(
+        kind: FiscalDocumentKind::Storno,
+        externalId: 'EXT-ST-1',
+        number: '2026-A-2',
+        isFiscal: true,
+        navStatus: 'not_reported',
+        // Nincs `providerType`.
+    );
+
+    $documentId = invoiced_document();
+    $creditId = credit_of($documentId, 12_700);
+
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))->toThrow(InvoicerUnavailable::class);
+
+    app(FiscalIssuance::class)->correctFor($creditId);
+
+    expect(DB::table('fiscal_documents')->where('billing_document_credit_id', $creditId)->value('state'))
+        ->toBe('failed');
 });
 
 it('a MÁR SZTORNÓZOTT bizonylat teljes helyesbítése BESZÉDESEN áll meg', function () {

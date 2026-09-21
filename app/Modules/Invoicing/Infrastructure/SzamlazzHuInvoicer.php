@@ -120,6 +120,24 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
     private const RESPONSE_VERSION = 2;
 
     /**
+     * Every ventPay document is an ELECTRONIC invoice.
+     *
+     * `eszamla` is not a formatting preference: it decides whether the
+     * document is an e-invoice or paper, and with it which serial range the
+     * number comes from. A storno takes the storno request's value rather
+     * than the original's, and a mismatch is accepted silently — so the two
+     * places that send this have to agree, which is why it is one constant
+     * and not two literals.
+     *
+     * True everywhere, deliberately: ventPay has no way to post paper, and a
+     * tenant's account must be able to issue e-invoices before
+     * `INVOICING_LIVE` goes on (HUMAN-QUEUE #3). Not configurable, because a
+     * switch here would let somebody change the legal form of a document by
+     * editing an env file.
+     */
+    private const ELECTRONIC = 'true';
+
+    /**
      * The languages the provider's schema names, and no others.
      *
      * `szamlaNyelve` is an enumerated type in `xmlszamla.xsd`, so a value
@@ -170,7 +188,57 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
 
     public function issue(IssueInvoiceRequest $request): FiscalDocumentResult
     {
-        return $this->send(self::ACTION_INVOICE, FiscalDocumentKind::Invoice, $this->invoiceBody($request));
+        return $this->orTheOneAlreadyThere(
+            fn (): FiscalDocumentResult => $this->send(
+                self::ACTION_INVOICE, FiscalDocumentKind::Invoice, $this->invoiceBody($request),
+            ),
+            $request->documentReference,
+        );
+    }
+
+    /**
+     * "That order number already exists" means THE INVOICE EXISTS.
+     *
+     * The provider's own duplicate protection is the order number, refused
+     * with a code of its own — and this class treats every refusal as final,
+     * because a refusal usually means the request was wrong and repeating it
+     * would be wrong twice. This one is the opposite: it means the request
+     * was right and already succeeded, most likely on an attempt whose answer
+     * we never saw. Left as a plain refusal, the document ends `failed` with
+     * a real numbered invoice standing at the provider that nothing here
+     * knows about — the exact split the query-back exists to close, arriving
+     * through a door it was not watching.
+     *
+     * So: ask. If the invoice is there, that is the answer, and issuing is
+     * over. If it is not, then the code meant something else and the refusal
+     * stands, unchanged.
+     *
+     * Only issuing and correcting go through here. A repeated storno is not
+     * refused at all — the provider answers with the cancellation that
+     * already exists — so there is no code to read.
+     *
+     * @param  callable(): FiscalDocumentResult  $send
+     */
+    private function orTheOneAlreadyThere(callable $send, string $reference): FiscalDocumentResult
+    {
+        try {
+            return $send();
+        } catch (InvoicerRejected $e) {
+            $duplicate = array_map(
+                'strval',
+                (array) Config::get('ventpay.invoicing.szamlazz.already_issued_codes', [])
+            );
+
+            if (! in_array($e->errorCode, $duplicate, true)) {
+                throw $e;
+            }
+
+            // `?? throw $e`: "the order number exists" and "there is no such
+            // order number" cannot both be true, so an empty answer here is
+            // not a no — it is two statements that do not fit together, and
+            // the refusal is the one that came from the provider.
+            return $this->findByReference($reference) ?? throw $e;
+        }
     }
 
     public function storno(StornoRequest $request): FiscalDocumentResult
@@ -189,7 +257,12 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         //
         // Refusing was the honest answer while the body could not carry the
         // amount or the reason. It can now.
-        return $this->send(self::ACTION_INVOICE, FiscalDocumentKind::Correction, $this->correctionBody($request));
+        return $this->orTheOneAlreadyThere(
+            fn (): FiscalDocumentResult => $this->send(
+                self::ACTION_INVOICE, FiscalDocumentKind::Correction, $this->correctionBody($request),
+            ),
+            $request->documentReference,
+        );
     }
 
     public function proforma(ProformaRequest $request): FiscalDocumentResult
@@ -355,7 +428,17 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
                 // No PDF on this root: it has one of its own, and inventing an
                 // empty archive entry is worse than having none.
                 pdf: null,
-                navStatus: 'not_reported',
+                // And no claim about the tax authority. This answer carries no
+                // reporting status, and `not_reported` is a STATEMENT — on a
+                // document found by a query-back it would say the invoice has
+                // not been reported, which is the opposite of what is likely
+                // true. "We did not learn it here" is the honest value.
+                navStatus: 'unknown',
+                // What the provider calls it — `SZ` an invoice, `SS` a
+                // cancellation. Carried rather than interpreted: the caller
+                // knows which question it asked, and this adapter would have
+                // to guess at a mapping it has not confirmed.
+                providerType: trim((string) ($parsed->alap->tipus ?? '')) ?: null,
             );
         }
 
@@ -528,6 +611,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
     ): string {
         $key = $this->agentKey();
         $version = self::RESPONSE_VERSION;
+        $electronic = self::ELECTRONIC;
         $currency = $this->escape($amounts->gross->currency->code);
         $language = $this->language($language);
 
@@ -562,7 +646,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             <xmlszamla xmlns="http://www.szamlazz.hu/xmlszamla">
               <beallitasok>
                 <szamlaagentkulcs>{$key}</szamlaagentkulcs>
-                <eszamla>true</eszamla>
+                <eszamla>{$electronic}</eszamla>
                 <szamlaLetoltes>true</szamlaLetoltes>
                 <valaszVerzio>{$version}</valaszVerzio>
                 <szamlaKulsoAzon>{$this->escape($idempotencyKey)}</szamlaKulsoAzon>
@@ -637,11 +721,18 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
      *
      * Collapsed to one line and trimmed like any other printed text, because
      * that is what it becomes.
+     *
+     * No `teljesitesDatum` and no `keltDatum`. The first the provider takes
+     * from the invoice being cancelled, which is the right answer and one a
+     * `StornoRequest` does not carry — stating it here would mean inventing
+     * it. The second the provider refuses unless it is today, so sending it
+     * buys a rejection on the one day a retry crosses midnight.
      */
     private function stornoBody(StornoRequest $request): string
     {
         $key = $this->agentKey();
         $version = self::RESPONSE_VERSION;
+        $electronic = self::ELECTRONIC;
         $number = $this->escape($request->number);
         $reference = $this->escape($request->documentReference);
 
@@ -654,7 +745,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             <xmlszamlast xmlns="http://www.szamlazz.hu/xmlszamlast">
               <beallitasok>
                 <szamlaagentkulcs>{$key}</szamlaagentkulcs>
-                <eszamla>true</eszamla>
+                <eszamla>{$electronic}</eszamla>
                 <szamlaLetoltes>false</szamlaLetoltes>
                 <valaszVerzio>{$version}</valaszVerzio>
                 <szamlaKulsoAzon>{$reference}</szamlaKulsoAzon>
@@ -868,9 +959,19 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
      */
     private function escape(string $value): string
     {
-        $stripped = (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $value);
+        // BYTE-WISE, no `/u`. On invalid UTF-8 a `/u` pattern returns null,
+        // the cast turns that into an empty string, and a customer whose name
+        // came out of a latin-1 import would appear on a numbered invoice as
+        // nothing at all — worse than a refusal, because it succeeds. The
+        // characters being removed are all single bytes below 0x80, so a byte
+        // pass cannot touch a multi-byte sequence.
+        $stripped = (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $value);
 
-        return htmlspecialchars($stripped, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+        // ENT_SUBSTITUTE for the same reason: without it `htmlspecialchars`
+        // answers invalid UTF-8 with an empty string. With it, the bad byte
+        // becomes U+FFFD — visibly wrong on the document, which is what a
+        // person can act on, instead of invisibly absent.
+        return htmlspecialchars($stripped, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
     private function agentKey(): string

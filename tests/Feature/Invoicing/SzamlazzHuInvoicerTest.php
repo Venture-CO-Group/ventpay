@@ -517,6 +517,38 @@ it('a hibafejléc ÜZENETE nem kerül a kivételbe — csak a kódja', function 
     }
 });
 
+it('a „MÁR LÉTEZŐ RENDELÉSSZÁM" nem bukás — a számla LÉTEZIK, és vissza is kérdezünk', function () {
+    // Ez az osztály minden elutasítást véglegesnek vesz, mert egy elutasítás
+    // általában azt jelenti, hogy a kérés rossz volt. A 152 az egyetlen, ami
+    // az ellenkezőjét jelenti: a kérés JÓ volt, és már sikerült is — jó
+    // eséllyel egy olyan kísérleten, aminek a válaszát nem láttuk. Véglegesen
+    // bukásnak olvasva marad egy valódi, sorszámozott számla a
+    // szolgáltatónál, és egy `failed` sor nálunk, tartósan ellentmondásban.
+    Http::fake(['szamlazz.example/*' => Http::sequence()
+        ->push('<?xml version="1.0"?><xmlszamlavalasz><sikeres>false</sikeres><hibakod>152</hibakod></xmlszamlavalasz>')
+        ->push('<?xml version="1.0"?><szamla xmlns="http://www.szamlazz.hu/szamla"><alap>'
+            .'<szamlaszam>2026-A-7</szamlaszam><tipus>SZ</tipus></alap></szamla>'),
+    ]);
+
+    $result = app(Invoicer::class)->issue($this->fiscalInvoiceRequest());
+
+    expect($result->number)->toBe('2026-A-7')
+        ->and($result->isFiscal)->toBeTrue();
+});
+
+it('de ha a szolgáltatónál MÉGSINCS, akkor az elutasítás marad', function () {
+    // „A rendelésszám létezik" és „nincs ilyen rendelésszám" nem lehet
+    // egyszerre igaz. Egy ilyen párosra nem találunk ki harmadik választ: a
+    // szolgáltatótól jött állítás marad érvényben, és a bizonylat megáll.
+    Http::fake(['szamlazz.example/*' => Http::sequence()
+        ->push('<?xml version="1.0"?><xmlszamlavalasz><sikeres>false</sikeres><hibakod>152</hibakod></xmlszamlavalasz>')
+        ->push('<?xml version="1.0"?><xmlszamlavalasz><sikeres>false</sikeres><hibakod>7</hibakod></xmlszamlavalasz>'),
+    ]);
+
+    expect(fn () => app(Invoicer::class)->issue($this->fiscalInvoiceRequest()))
+        ->toThrow(InvoicerRejected::class);
+});
+
 it('a SZINTETIKUS „unknown" kódot NEM lehet „nincs ilyen"-nek konfigurálni', function () {
     // Az `unknown` nem a szolgáltatótól jön: az adapter gyártja, ha a választ
     // nem tudja értelmezni. Not-found-nak minősítve BÁRMELY olvashatatlan

@@ -4188,7 +4188,35 @@ Tizenhét ültetett defekt, mind piros — hat az első körből, négy a harmad
 mozdulása, és a státuszához kötöttsége), hét a negyedikből (a művelet
 mezőneve, a válaszverzió, a hibafejléc, a lekérdezés válaszalakja, a
 vezérlőkarakterek, a szintetikus hibakód, és a migráció sorrendje éles adaton).
-`make check`: 2715 passed, 55 851 assertions.
+Az ötödik körből még öt (a sztornó fajtájának ellenőrzése, a meg nem nevezett
+fajta, a 152-es kód feloldása, és az escapelés két fele: az `ENT_SUBSTITUTE`
+és a bájtszintű szűrés). `make check`: 2720 passed, 55 880 assertions.
+
+### Az ötödik kör: a kérdés, ami a legrosszabb választ adhatta
+
+A jóváhagyó kör egy olyan rést nevezett meg, amit a sémából nem lehetett
+kiolvasni, csak egy éles fiókon mért viselkedésleírásból: **a lekérdezés a
+legfrissebb dokumentumot adja vissza, ami az azonosítót hordozza** — és
+ugyanaz az azonosító ott lehet a számlán ÉS az érvénytelenítésén. Ha a számla
+maga válaszol arra, hogy „megtörtént-e a sztornó", akkor a szolgáltatónál a
+számla ÉLVE marad, miközben a ledger és a jóváírás azt mondja, hogy
+érvénytelenítettük — **és soha semmi nem mond ellent hangosan.** A
+visszakérdezés ezért mostantól csak akkor fogad el választ, ha az kimondja,
+hogy érvénytelenítés (`alap/tipus = SS`); a hallgatás nem megerősítés, és a
+szigorú olvasat ára az, hogy ilyenkor egy ember megy el megnézni — pontosan
+úgy, ahogy a visszakérdezés előtt is tette.
+
+Ugyanez a forrás cáfolt egy mondatot, ami három packeten át a kódban állt:
+**a `szamlaKulsoAzon` nem idempotencia-kulcs a szolgáltatónál** — két
+bizonylat viselheti ugyanazt, figyelmeztetés nélkül. A kulcs nem azt csinálja,
+hogy a szolgáltató visszautasítja a duplikátumot; azt csinálja, hogy a
+KÉRDÉS ugyanaz marad két kísérlet között. A védelem a válasz, nem a kulcs. A
+szolgáltató saját duplikátum-őre a rendelésszám, és a hozzá tartozó `152`-es
+elutasítás az EGYETLEN, ami azt jelenti, hogy a kérés SIKERÜLT — az adapter
+mostantól visszakérdezéssel oldja fel, nem végleges bukással.
+
+*Egy komment, ami erősebb garanciát állít, mint ami áll mögötte, rosszabb,
+mint ha nem állna ott semmi: a következő olvasó rá fog támaszkodni.*
 
 Egy teszt külön nevet érdemel: a `MigrationsRunOnADatabaseThatHasDataTest`
 visszagördül egy lépést, betesz EGY leírt követelést, és újra előre migrál. A

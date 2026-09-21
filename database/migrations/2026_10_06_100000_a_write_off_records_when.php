@@ -122,12 +122,17 @@ return new class extends Migration
             "update billing_documents set written_off_at = updated_at where status = 'uncollectible'"
         );
 
-        // NOT VALID, then VALIDATE: the repo's own expand → backfill →
-        // constrain rule. Added the other way it takes an ACCESS EXCLUSIVE
-        // lock for a full scan of a table every billing run writes to, and a
-        // deploy holds it for as long as the scan takes. NOT VALID checks new
-        // rows immediately and takes the lock for an instant; VALIDATE walks
-        // the existing ones behind a share lock that lets writes through.
+        // NOT VALID, then VALIDATE — and said plainly: INSIDE ONE
+        // TRANSACTION this buys nothing. Laravel wraps a migration in a
+        // transaction wherever the grammar supports it, Postgres does, and
+        // `ADD CONSTRAINT ... NOT VALID` takes the ACCESS EXCLUSIVE lock at
+        // that point and holds it to commit — so the `VALIDATE` walks the
+        // table behind the same lock, not the weaker one it would take on its
+        // own. The two-step shape is kept because it is the repo's rule and
+        // because the day this migration runs outside a transaction it starts
+        // paying off; what is NOT kept is the sentence claiming a shorter
+        // lock, which measured nothing. `billing_documents` is small enough
+        // today that the scan is not worth splitting the migration for.
         DB::statement(
             "alter table billing_documents add constraint billing_documents_written_off_consistently
              check ((status = 'uncollectible') = (written_off_at is not null)) not valid"
