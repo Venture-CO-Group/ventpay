@@ -4111,12 +4111,51 @@ kerülnek rá: egy sor, ami soha nem ürül ki, nem lista.
 
 *Ami nincs kilistázva, az nincs megcsinálva.*
 
+### A második review-kör — és a packet szabálya
+
+A reviewer **letöltötte az XSD-ket és `xmllint`-tel mért**. Én elolvastam
+őket. A kettő nem ugyanaz, és a különbség négy blokkoló volt:
+
+- **a névtér.** Mind a négy gyökér `targetNamespace`-szel és
+  `elementFormDefault="qualified"`-del van deklarálva, **három különböző**
+  névtérrel. Az elemneveket helyesen írtam át, a törzsek mégis egyetlen
+  sémának sem feleltek meg
+- **a két lekérdező gyökér LAPOS.** Az `xmlszamlaxml` és az `xmlszamlapdf`
+  nem ismer `beallitasok`-at és `fejlec`-et; a megosztott törzs mindkettőbe
+  becsomagolta őket. Az utóbbi ráadásul kötelező `valaszVerzio`-t kér — a
+  PDF-archiválás tartósan bukott volna, a nyolcéves megőrzés mögött okirat
+  nélkül
+- **a belső enum-címke a bizonylatra ment.** A `TaxTreatment::reference()`
+  szövege („reverse charge") a vevőnek kiküldött, NAV felé bejelentett
+  okiraton jelent volna meg jogszabályhely helyett
+- **a tört százalék némán csonkult.** Írország 13,5%-ából `intdiv`-vel „13"
+  lett — egy olyan bizonylaton, aminek az ÁFA-összege 13,5%. És mivel a
+  szolgáltató semmit nem számol, mindkettőt kiállította volna: **önmagával
+  ellentmondó, adóhatóságnak beküldött okirat**
+
+Ezért került a négy XSD **fixtúraként a repóba**, és ezért validál egy
+szerződéses teszt igaziból, `xmllint`-tel. *Egy séma elolvasása nem ugyanaz,
+mint a séma szerint mérni.*
+
+A harmadik kör ugyanezt hozta vissza még egyszer, kisebb tétellel: a
+**sztornó visszakérdezése** a `rendelesSzam`-ra keresett, amit az `xmlszamlast`
+törzse nem is tud kitölteni. A lekérdezés érvényes, elmegy, és **mindig** üres
+kézzel jön vissza — az „üres" pedig azt jelenti: nem történt meg. A lenti
+elutasítás elkapta, de minden időtúllépéses sztornót elkapott, azt is, amit a
+szolgáltatótól egy kérdéssel meg lehetett volna tudni. Két név, két mező:
+`findByExternalKey()`.
+
+**A packet szabálya: ami validálható, azt validálni kell, nem elolvasni.** Egy
+kontraktus, amihez a másik fél gépi leírást ad — XSD, JSON Schema, OpenAPI —,
+attól a pillanattól nem értelmezés kérdése. Az olvasás négyszer siklott át
+azon, amit egy `xmllint` másodpercek alatt megmond.
+
 ### Mérés
 
-Hat ültetett defekt, mind piros — köztük három, ami az első körben túlélt és
-tesztet kapott (a cím kötelezősége, a fordított adózás saját kódja, és a már
-visszafordított bizonylatok kiszűrése). `make check`: 2685 passed, 55 737
-assertions.
+Tíz ültetett defekt, mind piros — hat az első körből, négy a harmadikból (a
+nyelv-értékkészlet, a sztornó keresési neve, a leírás pillanatának
+egyszeri mozdulása, és a státuszához kötöttsége). `make check`: 2701 passed,
+55 769 assertions.
 
 **Amit a #3 nyitva hagy, és emberi döntés:** a fizetési mód szövege, a
 fizetési határidő napszáma és a bizonylat nyelve konfigurációban áll,

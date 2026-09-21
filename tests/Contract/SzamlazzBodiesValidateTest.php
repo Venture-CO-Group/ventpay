@@ -75,25 +75,44 @@ function sent_body(): string
 }
 
 /**
- * Validálás a szolgáltató SAJÁT sémája ellen, `xmllint`-tel.
+ * Validálás a szolgáltató SAJÁT sémája ellen.
+ *
+ * `DOMDocument::schemaValidate()`, nem `xmllint`: az első alakom egy KÜLSŐ
+ * PARANCSOT hívott, ami a fejlesztői gépen ott van, a CI konténerében nem —
+ * és `exec()` egy hiányzó binárisra nem hibázik, hanem nullát ad vissza
+ * kimenet nélkül. A teszt tehát nem „nem futott le"-t mondott, hanem
+ * ELBUKOTT, üres üzenettel; ha a visszatérés sorrendje fordított lett volna,
+ * NÉMÁN ZÖLD lett volna, és pont az a hét teszt nem mér semmit, amelyik
+ * azért íródott, mert az olvasás átsiklott valamin.
+ *
+ * A libxml a PHP-ban van, ugyanaz a könyvtár, mint amit az `xmllint` hív.
+ * Egy validátornak nem lehet telepítési feltétele.
  */
 function validates_against(string $xml, string $schema): bool
 {
-    $xmlFile = tempnam(sys_get_temp_dir(), 'szlahu').'.xml';
-    file_put_contents($xmlFile, $xml);
-
     $xsd = base_path("tests/Fixtures/szamlazz-xsd/{$schema}.xsd");
 
-    exec(sprintf('xmllint --noout --schema %s %s 2>&1', escapeshellarg($xsd), escapeshellarg($xmlFile)), $output, $code);
+    expect(is_file($xsd))->toBeTrue("Nincs séma-fixtúra: {$schema}.xsd");
 
-    unlink($xmlFile);
+    $previous = libxml_use_internal_errors(true);
+    libxml_clear_errors();
 
-    if ($code !== 0) {
-        // A hibaüzenet a teszt legértékesebb része: megmondja, MELYIK elem
-        // hol nem várt, ami a séma szerinti sorrendnél az egyetlen használható
-        // nyom.
-        expect(false)->toBeTrue(implode("\n", $output));
-    }
+    $document = new DOMDocument;
+    $document->loadXML($xml);
+
+    $valid = $document->schemaValidate($xsd);
+
+    // A hibaüzenet a teszt legértékesebb része: megmondja, MELYIK elem hol
+    // nem várt, ami a séma szerinti sorrendnél az egyetlen használható nyom.
+    $errors = array_map(
+        fn (LibXMLError $error): string => trim($error->message).' (sor '.$error->line.')',
+        libxml_get_errors(),
+    );
+
+    libxml_clear_errors();
+    libxml_use_internal_errors($previous);
+
+    expect($valid)->toBeTrue(implode("\n", $errors));
 
     return true;
 }
