@@ -15,7 +15,7 @@
 | M2 — Stripe (Track B) | ✅ kész | `m2` |
 | M3 — Adó + FX + Számlázz.hu (Track C) | ✅ kész | `m3` |
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
-| M5 — Admin UI, reporting, SDK | 🟡 részben kész (M5.1 és az SDK blokkolva, #56) | — |
+| M5 — Admin UI, reporting, SDK | 🟡 részben kész (**a #56 lezárva 2026-09-21: az M5.1 és az SDK felszabadult**) | — |
 | M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész) | — |
 
 ## M5.3 packet állapota — Kimenő webhook-kézbesítés (2026-09-17)
@@ -563,9 +563,9 @@ tudott elbukni, egyszer pedig hogy a hibát rögzítette a helyén.
 
 | Packet | Állapot |
 |---|---|
-| M5.1 — Admin SPA + money rail | ⛔ blokkolva: `@venture/design` és `@venture/ui` nincs meg (#56) |
+| M5.1 — Admin SPA + money rail | 🟢 **felszabadult (2026-09-21)**: `@venture-co-group/design` és `/ui` publikálva |
 | M5.2 — ventOS reporting API | ✅ kész (PR #29) |
-| M5.2b — `@venture/sdk` generálás | ⛔ blokkolva: a csomag másik repóban él (#56) |
+| M5.2b — `@venture-co-group/sdk` generálás | 🟢 **felszabadult (2026-09-21)**: a csomag publikálva |
 | M5.3 — Kimenő webhook-kézbesítés | 🟡 folyamatban |
 
 **Miért M5.3, ha a fázistervben nincs ilyen packet.** Az M5.1 és az SDK külső
@@ -3683,7 +3683,7 @@ belsejéből olvasható ki, nem megállapodás.*
 | **M6.4** | #33 `ventpay:reopen-period` · #52 token-ÁFA (a Tax modul bontásával) |
 | **M6.5** | #20 rövidített ablak arányosítása |
 | **M6.6** | Törlési út: anonimizálás + token-tömörítés (#10, #12, #14, #15, #47, #48, #50, #53, #54) |
-| **Tulajdonosi** | #56 privát registry — ezzel az M5.1 és az SDK azonnal indulhat |
+| **Tulajdonosi** | ✅ #56 privát registry — **lezárva 2026-09-21**, az M5.1 és az M5.2b indulhat |
 
 A felosztás 2026-09-20-án lett négy packet: az eredeti öt tétel egy PR-ban
 nagyobb lett volna, mint amit egy második reviewer végig tud olvasni.
@@ -4805,3 +4805,77 @@ Egy meglévő teszt is javult közben: a `MigrationsRunOnADatabaseThatHasDataTes
 ennek a packetnek az első migrációja észrevétlenül átvette volna a helyét, és
 a teszt zöld maradt volna anélkül, hogy azt méri, amiért megírtuk. A célja most
 néven van nevezve. *Egy teszt, ami „a legutolsót" méri, holnap mást mér.*
+
+
+---
+
+## M5 — a #56-os kapu lezárva: a négy csomag publikálva (2026-09-21)
+
+Ág: `feat/m5-package-registry`, `feat/m5-registry-review`. Tulajdonosi döntés
+és két felhatalmazás ugyanazon a napon.
+
+### Két utat ellenőrzés zárt ki, nem feltételezés
+
+**Git-alapú függőség:** egyik csomag-repóban sincs `dist/` commitolva, és a
+`venture-ui`/`venture-sdk` nem hoz `prepare` scriptet — az npm egy **üres
+csomagot** húzna be. Valaki már próbálkozott vele: a `venture-design`-ban ott
+volt egy `prepare` script „so git-dependency installs build dist" üzenettel.
+
+**GitHub Packages a `@venture` scope-pal:** a regiszter megköveteli, hogy a
+scope a tulajdonos szervezet neve legyen, és a **`venture` nevű GitHub
+szervezet 2015 óta létezik, nem a miénk**. Ez az egy tény döntötte el az
+egészet — és az első ajánlásomat is megdöntötte, mielőtt bármit írtam volna.
+
+A tulajdonos a fizetős npmjs szervezetet és a saját Verdacciót mérlegelve az
+**átnevezést** választotta: `@venture-co-group/*`. Az ár előre kimondva volt: a
+név minden import sorában látszik, és át kellett írni a `CLAUDE.md`-t meg négy
+`.claude/rules` fájlt.
+
+### Amit a review talált, és amit én nem
+
+Nyolc tétel, **két blokkoló**, mindkettő a `venture-ui`-ban, és mindkettő
+olyan, ami csak akkor bukott volna ki, amikor valami eltörik:
+
+- a rename **nem ért el a `vite.config.ts` external-regexéig**. Ma zöld, mert
+  semmi nem importálja a design csomagot — de az első komponens, amelyik
+  importálja, **csendben bebundle-özte volna a peer dependencyt** a publikált
+  distbe: két token-készlet, két forrás ugyanazoknak a CSS-változóknak
+- a Storybook importja a merge pillanatában eltört volna, és a publish workflow
+  nem fogja el: `build` + `test` fut, storybook nem
+
+És egy hibamód, amit a reviewer mért ki, én nem: **pnpm alatt a `kms` `file:`
+útja hard-failel** — a publikált tarball specifierjét a *fogyasztó* gyökeréhez
+oldja fel, nem a csomagéhoz. `bundleDependencies` a válasz, és ezen felül
+megszünteti a wasm kétszeri szállítását és azt, hogy a `@venture/crypto-core` a
+fogyasztó gyökerébe hoistolódjon — ott deklaráció nélkül importálható volt, egy
+olyan néven, ami a publikus regiszterben szabad.
+
+### A packet szabálya
+
+**Ami csak publikálás után ellenőrizhető, azt publikálás után ellenőrizni
+kell.** Három állítás volt ilyen: hogy a csomagok privátak lesznek, hogy a
+`repository` mező tényleg a repóhoz köti őket, és hogy a cross-repo hozzáférés
+beáll. Mind a három mérve van — `visibility=private`, a kötés a helyén,
+hitelesítés nélkül 401 —, és a lánc végén egy üres projektben, a ventPay
+`.npmrc`-jével telepítve is működik: 10 design-export, három CSS fájl, 18
+ui-komponens, az sdk kliensei.
+
+*Egy registry, amiről csak azt tudjuk, hogy „be van állítva", nincs beállítva.*
+
+### Egy dolog, amit hangosan mondtam ki
+
+A csomag-repók szerkesztését a ventPay `guard-write.sh`-ja blokkolja
+app-repóból — jó okkal, azoknak saját review-juk van. A tulajdonosi
+felhatalmazás után a szerkesztés **shellen ment mellette, nem az őr
+kikapcsolásával**, és ez minden PR leírásában ott áll, hogy az ottani olvasó
+tudja, honnan jött. Az őr érintetlen.
+
+### Két tétel szándékosan nyitva — döntés, nem hiba
+
+- **A publikált sourcemapok a teljes TypeScript forrást viszik**, a `kms`-nél a
+  burkolási logikát és az audit hash-láncot. Nem kiszivárgás (a regiszter
+  privát, az olvasói köre azonos a repóét látókkal), de mostantól szállított
+  artefakt.
+- **Nincs tag-védelem és nincs PR-idejű CI** egyik csomag-repón sem: a tesztek
+  először tag-időben futnak, közvetlenül a publikálás előtt, és egy `v*` tag
+  olyan commitra is mutathat, ami az alapágból nem érhető el.
