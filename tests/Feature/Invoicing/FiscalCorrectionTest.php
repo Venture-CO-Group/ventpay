@@ -24,6 +24,7 @@ use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -624,6 +625,38 @@ it('a MEGÉPÍTHETETLEN kérés a HÍVÁS közben is kísérletsort ír, nem né
         // aszerint, hogy a hiba az építés közben vagy a hívás közben derült ki.
         ->and($attempt->outcome)->toBe('unknown')
         ->and($attempt->error_message)->toContain('cs');
+});
+
+it('és a PLAFONON hangosan adja fel — nem némán', function () {
+    // A komment azt ígéri, hogy ez ugyanolyan hangosan áll meg, mint egy
+    // elutasítás. A másik két kimerülési ág `Log::error`-t ír; enélkül ez az
+    // ág nyolc kísérlet után CSENDBEN tenné `abandoned`-be a bizonylatot, és
+    // az egyetlen nyom egy hibakód lenne egy soron, amit senki nem néz, amíg
+    // nem keresi. Egy ígéret, amit a kód nem tart be, rosszabb, mint ha nem
+    // állna ott.
+    config()->set('ventpay.invoicing.max_attempts', 1);
+    config()->set('ventpay.invoicing.driver', 'szamlazz');
+    config()->set('ventpay.live.invoicing', true);
+    config()->set('ventpay.invoicing.szamlazz.endpoint', 'https://szamlazz.example/szamla/');
+    config()->set('ventpay.invoicing.szamlazz.allowed_hosts', ['szamlazz.example']);
+    config()->set('ventpay.invoicing.szamlazz.agent_key', 'kulcs');
+    config()->set('ventpay.invoicing.szamlazz.language', 'cs');
+
+    Log::spy();
+
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+    $this->documents->finalize($documentId);
+
+    expect(fn () => app(FiscalIssuance::class)->issueFor($documentId))
+        ->toThrow(RequestNotBuildable::class);
+
+    expect(DB::table('fiscal_documents')->where('billing_document_id', $documentId)->value('state'))
+        ->toBe('abandoned');
+
+    Log::shouldHaveReceived('error')
+        ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'could never be built')
+            && $context['billing_document_id'] === $documentId)
+        ->once();
 });
 
 it('az EMBERI MEGÁLLAPÍTÁS megmarad, ha a szolgáltatót meg sem kérdeztük', function () {

@@ -154,6 +154,17 @@ it('ismeretlen azonosítóra nem ad üres PDF-et, hanem hibázik', function () {
     expect(fn () => $this->invoicer->fetchPdf('nincs-ilyen'))->toThrow(InvalidArgumentException::class);
 });
 
+it('SEMMILYEN néven nem talál bizonylatot — se hivatkozásra, se külső azonosítóra', function () {
+    // Ez a driver nem állít ki semmit, tehát nincs mit megtalálnia. Nem
+    // kényelmi null: egy „igen, itt van" azt állítaná, hogy valahol létezik
+    // egy fiskális bizonylat, és ez az egyetlen állítás, amit egy hamisítvány
+    // soha nem tehet meg. A külső azonosítós keresés ugyanezért ad ugyanennyit.
+    $this->invoicer->issue($this->request);
+
+    expect($this->invoicer->findByReference('bd_1'))->toBeNull()
+        ->and($this->invoicer->findByExternalKey('issue:bd_1'))->toBeNull();
+});
+
 it('a képességeit kimondja', function () {
     expect($this->invoicer->capabilities()->supports('storno'))->toBeTrue()
         ->and($this->invoicer->capabilities()->supports('nav_reporting'))->toBeFalse();

@@ -549,6 +549,19 @@ it('de ha a szolgáltatónál MÉGSINCS, akkor az elutasítás marad', function 
         ->toThrow(InvoicerRejected::class);
 });
 
+it('a SORSZÁM NÉLKÜLI találat nem találat — és nem is „nincs ilyen"', function () {
+    // Egy `<szamla>` válasz sorszám nélkül egyik kérdésre sem válasz: nem
+    // mondhatjuk rá, hogy megtaláltuk (nincs mit rögzíteni), és azt sem, hogy
+    // nincs ilyen (a szolgáltató épp az ellenkezőjét mondta). Kimaradás,
+    // vagyis: kérdezzük meg még egyszer.
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0"?><szamla xmlns="http://www.szamlazz.hu/szamla"><alap><tipus>SZ</tipus></alap></szamla>'
+    )]);
+
+    expect(fn () => app(Invoicer::class)->findByReference('BD-1'))
+        ->toThrow(InvoicerUnavailable::class);
+});
+
 it('a SZINTETIKUS „unknown" kódot NEM lehet „nincs ilyen"-nek konfigurálni', function () {
     // Az `unknown` nem a szolgáltatótól jön: az adapter gyártja, ha a választ
     // nem tudja értelmezni. Not-found-nak minősítve BÁRMELY olvashatatlan
