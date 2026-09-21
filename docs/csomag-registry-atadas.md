@@ -9,17 +9,41 @@ oldala kész: `.npmrc`, és a dokumentumok átnevezve.
 
 ---
 
-## Állapot: a négy PR nyitva áll
+## Állapot: háromból három kint, a negyedik vár
 
-A tulajdonos 2026-09-21-én felhatalmazást adott, hogy a csomag-repókban is
-dolgozzak, és `@venture/kms`-t is a körbe vonta. A négy PR:
-
-| Csomag | PR |
+| Csomag | Állapot |
 |---|---|
-| `venture-design` | [#1](https://github.com/Venture-CO-Group/venture-design/pull/1) |
-| `venture-ui` | [#1](https://github.com/Venture-CO-Group/venture-ui/pull/1) |
-| `venture-sdk` | [#3](https://github.com/Venture-CO-Group/venture-sdk/pull/3) |
-| `venture-kms` | [#2](https://github.com/Venture-CO-Group/venture-kms/pull/2) |
+| `@venture-co-group/design` | ✅ **publikálva**, `v0.1.0` |
+| `@venture-co-group/sdk` | ✅ **publikálva**, `v0.1.0` |
+| `@venture-co-group/kms` | ✅ **publikálva**, `v0.1.0` |
+| `@venture-co-group/ui` | ⏸ [PR #1](https://github.com/Venture-CO-Group/venture-ui/pull/1) nyitva — **két tulajdonosi lépésre vár** |
+
+Hitelesítés nélkül mind a három `401`-et ad, tehát **kint vannak és védve
+vannak**. Ezt csak publikálás után lehetett ellenőrizni, és ellenőrizve lett.
+
+### Amire a `venture-ui` vár
+
+**1. A `design` csomag olvasási joga a `venture-ui` repónak.** A csomag
+beállításainál: Package settings → Manage Actions access → a `venture-ui` repó
+hozzáadása. Enélkül az `npm ci` **403**-at kap. Ezt csak a `design`
+publikálása UTÁN lehet megtenni — és most már megtehető.
+
+**2. A lockfile újragenerálása.** A lock még a régi, `github:` úton feloldott
+`@venture/design`-t rögzíti, tehát az `npm ci` kimenne a hálózatra egy olyan
+függőségért, amit a locknak rögzítenie kellene — a reprodukálható build lényege
+veszne el. Az újragenerálás `read:packages` jogú hitelesítést igényel, ami
+nekem nincs:
+
+```bash
+cd venture-ui && npm install     # NPM_TOKEN a környezetben
+git commit -am "chore: lockfile a publikált design csomagra" && git push
+```
+
+Vagy adj a munkamenetnek scope-ot, és megcsinálom:
+
+```bash
+gh auth refresh -h github.com -s read:packages,write:packages
+```
 
 **Egy dolog kimondva:** a ventPay őre (`.claude/scripts/guard-write.sh`)
 blokkolja a megosztott csomagok szerkesztését app-repóból, és jó okkal — azoknak
@@ -259,6 +283,34 @@ nincs frontend (az M5.1 ettől a kaputól függ):
 
 ---
 
+## 4b. Amit a review talált, és amit NEM javítottunk
+
+Két tétel szándékosan maradt nyitva, mert döntés, nem hiba:
+
+**A publikált sourcemapok a teljes TypeScript forrást tartalmazzák.** A
+`design`, `sdk` és `kms` `tsup` buildje `sourcemap: true`-val fut, és az
+esbuild alapértelmezésben `sourcesContent`-et is ír — a kms esetében ez a
+burkolási logika, az audit hash-lánc és az envelope-formátum teljes forrása.
+Amíg a csomagok `private: true` voltak, ez nem ment sehová; mostantól publikált
+artefakt. **Nem kiszivárgás** — a regiszter privát, az olvasói köre azonos
+azokkal, akik a repót is látják —, de tudatos döntés kellene hozzá:
+`sourcemap: false` a publikált buildben, vagy legalább `sourcesContent` nélkül.
+
+**Nincs tag-védelem és nincs PR-idejű CI.** Egyik csomag-repón sincs ruleset, a
+publish workflow az egyetlen workflow — vagyis a tesztek először tag-időben
+futnak, közvetlenül a publikálás előtt, és egy `v*` tag olyan commitra is
+mutathat, ami az alapágból nem érhető el. Egy kulcskezelő csomagnál ez a lánc
+leggyengébb pontja. Javaslat: tag-ruleset a `v*`-ra, plusz egy lépés, ami
+ellenőrzi, hogy a tagelt commit az alapág őse.
+
+**És egy defenzív lépés, ami a tulajdonosé:** a `@venture` és a
+`@venture-co-group` npm scope is szabad a publikus regiszterben. Ma ez
+fail-closed (a `.npmrc` scope-leképzése nélkül 404 jön), de egy idegen kézben
+lévő `@venture-co-group` scope mellett egy elfelejtett `.npmrc` csendes
+kompromittálódás lenne. Mindkettő bejegyzése olcsó.
+
+---
+
 ## 5. Ami még a régi nevet mondja
 
 - **`.claude/agents/*.md`** — ezek a `venture-kit` plugin repójából jönnek, nem
@@ -271,16 +323,15 @@ nincs frontend (az M5.1 ettől a kaputól függ):
 
 ---
 
-## 6. A sorrend
+## 6. A sorrend — hol tartunk
 
-1. `venture-design` PR → merge → `v0.1.0` tag → publikálva
-2. **A design csomag beállításainál** engedélyezd a `venture-ui` repó olvasását
-   (Package settings → Manage Actions access). Enélkül a `venture-ui` installja
-   403-at kap.
-3. `venture-ui` PR → merge → tag
-4. `venture-sdk` PR → merge → tag
-5. `venture-kms` PR → merge → tag
-6. `NPM_TOKEN` secret a ventPay repóban
+1. ✅ `venture-design` merge → `v0.1.0` → publikálva
+2. ⏸ **A design csomag beállításainál engedélyezd a `venture-ui` repó
+   olvasását.** Csak az 1. után lehetséges, és most már lehetséges.
+3. ⏸ A `venture-ui` lockfile-jának újragenerálása → merge → tag
+4. ✅ `venture-sdk` merge → `v0.1.0` → publikálva
+5. ✅ `venture-kms` merge → `v0.1.0` → publikálva
+6. ⏸ `NPM_TOKEN` secret a ventPay repóban
 5. **Ezután indulhat az M5.1** — és az első commitja az, ami a három
    függőséget beteszi a ventPay `package.json`-jába. Előbb nem: egy még nem
    publikált csomagra mutató függőség minden buildet azonnal eltörne.
