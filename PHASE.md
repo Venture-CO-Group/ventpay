@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M6.4 — a zárás visszanyitása (`feat/m6-reopen-period`)
+**Aktuális packet:** M5.1a — az admin felület váza (`feat/m5-admin`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -4879,3 +4879,78 @@ tudja, honnan jött. Az őr érintetlen.
 - **Nincs tag-védelem és nincs PR-idejű CI** egyik csomag-repón sem: a tesztek
   először tag-időben futnak, közvetlenül a publikálás előtt, és egy `v*` tag
   olyan commitra is mutathat, ami az alapágból nem érhető el.
+
+
+---
+
+## M5.1a packet — az admin felület váza (2026-09-21)
+
+Ág: `feat/m5-admin`. A #56 lezárása után az első packet, ami a felszabadult
+csomagokat használja.
+
+### Miért „a" és nem az egész M5.1
+
+A fázisterv tizenegy képernyőt ír elő. Egy PR-ban ez nagyobb volna, mint amit
+egy második reviewer végig tud olvasni — ugyanaz az érv, ami az M6-ot négy
+packetre osztotta 2026-09-20-án. Ez a packet a vázat építi meg és EGY
+képernyőt visz végig; a money rail és a többi képernyő külön jön.
+
+### A blokkoló, ami az első sor megírása előtt kiderült
+
+**Az admin felületre nem lehet belépni, és ez nem a ventPay hiánya.** A
+platform hetedik szabálya a ventSSO-t nevezi meg az identitás gazdájának, a
+`GuestGuard` pedig kódban is kimondja: egy szándékosan úgy megírt guard, ami
+soha nem tud felhasználót adni, épp azért, hogy egy lokális jelszóút véletlenül
+se kerüljön vissza.
+
+A böngészős munkamenethez OIDC folyamat kell a ventSSO ellen, ahhoz pedig egy
+regisztrált kliens — azonosító, titok, visszairányítási cím —, amit csak a
+tulajdonos tud létrehozni. **Új kapu: #68.**
+
+Amit ez a packet ebből csinál: a hiányt MEGNEVEZI, nem megkerüli. A
+`RequireAdminSession` elutasít, és két különböző hiányt külön tart — „nincs
+kibocsátó" a tulajdonost kéri, „nincs bejelentkezve" egy embert. Egy üzenetbe
+olvasztva valaki egy olyan telepítésen keresné a bejelentkezési űrlapot, ahol
+semmi nincs mögötte.
+
+*Egy fejlesztői kerülőút lett volna a legrosszabb megoldás.* Egy admin felület,
+ami beenged valakit, mert a környezet „nem éles", egyetlen környezeti változóra
+van attól, hogy élesben is beengedje — és amit őriz, az minden ügyfél
+számlázási adata. Egy szerződéses teszt őrzi, hogy bejelentkezési útvonal ne
+születhessen: a másik három teszt akkor is zöld maradna, ha megszületne.
+
+### A teszt, ami rögtön elkapott egy hibát — a sajátomat
+
+A `FrontendUsesOnlyTokensTest` négy dolgot mér, és a negyedik nem volt
+nyilvánvaló: hogy a hivatkozott tokenek LÉTEZNEK-e. A hármat megírni könnyű —
+szín, méret, betűcsalád nincs beégetve —, csakhogy egy tokent KITALÁLNI pont
+olyan könnyű, mint beégetni egy színt, és nem bukik el semmin. A
+`var(--vt-color-surface-base)` szabályos CSS, átmegy minden linten, és egy
+STÍLUSTALAN felületet ad, mert ilyen token nincs.
+
+Három kitalált tokent írtam le, és a teszt mind a hármat megfogta:
+`--vt-fw-semibold` (valójában `--vt-weight-semibold`), `--vt-color-warning-500`
+és `--vt-color-success-500` (a skála itt nem számozott).
+
+*Egy szabály, ami csak a rossz értéket tiltja, de a nem létezőt nem, félig
+szabály.*
+
+### Egy meglévő szivárgás, amit a sorrend eddig eltakart
+
+A `BillingRunPruneTest` `migrate:fresh`-sel indul és **nem takarít utána** —
+tehát önmaga ELŐTT tisztít, és amit ír, ott marad a következőnek. Ez addig
+láthatatlan, amíg a sorrend azokat a teszteket a végére teszi; az `Admin`
+könyvtár neve viszont ábécében előrébb van, és egy órákkal korábban commitolt
+`alpha` bérlő sluggal piros lett a teljes futás.
+
+A javítás a trait-ben van, nem a tesztben: `beforeApplicationDestroyed` egy
+`tenants` törléssel, ami végigkaszkádol. *Amit egy teszt commitol, azt neki
+kell eltakarítania — a következő teszt nem az ő takarítója.*
+
+### Mérés
+
+`make check`: 2757 passed, 56 003 assertions. `npm run typecheck` zöld,
+`npm run build` zöld. A három meglévő szerződéses teszt, ami erre a packetre
+szólalt meg — új gyökér-útvonal, nem létező konfigurációs kulcs (`tenancy`
+helyett `family`), és a publikálással eltűnt Inertia DevTools alapérték — mind
+valódi fogás volt, egyik sem zaj.

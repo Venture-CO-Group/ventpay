@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Http\Middleware\RequireAdminSession;
+use App\Modules\Admin\Http\Middleware\ShareAdminContext;
 use App\Modules\Identity\Http\Middleware\RequireScope;
 use App\Modules\Platform\Http\Middleware\RequireIdempotencyKey;
 use App\Modules\Platform\Http\Middleware\ScopeTenant;
@@ -13,6 +15,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -21,6 +24,12 @@ return Application::configure(basePath: dirname(__DIR__))
         apiPrefix: '',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
+        then: function (): void {
+            // Its own file, because the admin interface is a different
+            // contract from `/v1`: the API cannot break, the screens change
+            // whenever the screens change.
+            Route::group([], base_path('routes/admin.php'));
+        },
     )
     ->withMiddleware(function (Middleware $middleware): void {
         // Every request gets its own trace id, before anything else can fail.
@@ -38,7 +47,15 @@ return Application::configure(basePath: dirname(__DIR__))
             // Laravel's throttle runs ahead of route middleware by priority,
             // so a per-tenant limit needs one that does not.
             'throttle.tenant' => ThrottleByTenant::class,
+            // Who is looking at the admin interface — and the refusal when
+            // ventSSO cannot say. It does not authenticate; it reads what the
+            // OIDC callback put in the session.
+            'admin.session' => RequireAdminSession::class,
         ]);
+
+        // Inertia's shared props, on the web stack only. The API never
+        // renders a page and must not pay for this.
+        $middleware->web(append: [ShareAdminContext::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // One error shape for the whole API: RFC 7807, with the trace id that

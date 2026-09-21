@@ -135,6 +135,16 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
     expect($uris)->toBe([
         // A kezdőlap.
         'GET /',
+        // Az admin felület (spec 20). MI VÉDI: az `admin.session` middleware,
+        // ami ventSSO-identitást követel a munkamenetben, és annak hiányában
+        // NEM beenged, hanem elutasít. A ventPay senkit nem léptet be —
+        // `GuestGuard` —, tehát ez az útvonal ma minden telepítésen kimarad,
+        // amíg a tulajdonos OIDC klienst nem regisztrál.
+        //
+        // Nincs alatta lapozható API és nincs írás: egyetlen GET, ami egy
+        // képernyőt rendel. A `/v1` őrei tényleg nem látják, és nem is
+        // kell — ez nem az a szerződés.
+        'GET admin',
         // Az egészség-végpont: állapotot nem ír, adatot nem ad.
         'GET up',
         // Spec 12.5. Aláírás-ellenőrzés mögött, zárt szolgáltatói listával.

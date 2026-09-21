@@ -1,0 +1,148 @@
+<script setup lang="ts">
+import { Link, usePage } from '@inertiajs/vue3'
+import { VtGlassPanel } from '@venture-co-group/ui'
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+const page = usePage()
+
+const identity = computed(() => page.props.identity as { name?: string; email?: string } | null)
+
+// The eleven screens of specifikáció 20.1, in the order the chapter lists
+// them. The order is not decorative: it goes from what a person checks daily
+// to what they open when something has gone wrong.
+//
+// Every entry is here from the start, including the ones whose screens do not
+// exist yet — a navigation that grows as the screens land hides how much is
+// missing, and the point of the list is that somebody can see it.
+const screens = [
+  { key: 'dashboard', href: '/admin', built: true },
+  { key: 'subscriptions', href: '/admin/subscriptions', built: false },
+  { key: 'customers', href: '/admin/customers', built: false },
+  { key: 'catalog', href: '/admin/catalog', built: false },
+  { key: 'documents', href: '/admin/documents', built: false },
+  { key: 'payments', href: '/admin/payments', built: false },
+  { key: 'dunning', href: '/admin/dunning', built: false },
+  { key: 'ledger', href: '/admin/ledger', built: false },
+  { key: 'tokens', href: '/admin/tokens', built: false },
+  { key: 'connectors', href: '/admin/connectors', built: false },
+  { key: 'audit', href: '/admin/audit', built: false },
+] as const
+
+const current = computed(() => page.url.split('?')[0])
+</script>
+
+<template>
+  <div class="admin">
+    <VtGlassPanel as="nav" class="admin__nav" :aria-label="t('nav.dashboard')">
+      <p class="admin__brand">ventPay</p>
+
+      <ul class="admin__screens">
+        <li v-for="screen in screens" :key="screen.key">
+          <Link
+            v-if="screen.built"
+            :href="screen.href"
+            class="admin__screen"
+            :aria-current="current === screen.href ? 'page' : undefined"
+          >
+            {{ t(`nav.${screen.key}`) }}
+          </Link>
+          <!--
+            Not a link, and not hidden either. A disabled entry says the screen
+            is planned and not here; removing it would make the interface look
+            finished while nine elevenths of it is not.
+          -->
+          <span v-else class="admin__screen admin__screen--planned" aria-disabled="true">
+            {{ t(`nav.${screen.key}`) }}
+          </span>
+        </li>
+      </ul>
+
+      <p v-if="identity" class="admin__identity">
+        {{ identity.name ?? identity.email }}
+      </p>
+    </VtGlassPanel>
+
+    <main class="admin__main">
+      <slot />
+    </main>
+  </div>
+</template>
+
+<style scoped>
+/*
+ * EVERY VALUE IS A TOKEN. Not one colour, spacing step or font is written
+ * here as a literal, and a contract test fails the build if one appears —
+ * because the moment a screen owns a colour, the design system stops being
+ * the design system and becomes a suggestion.
+ */
+.admin {
+  display: grid;
+  grid-template-columns: minmax(0, var(--vt-space-32)) minmax(0, 1fr);
+  gap: var(--vt-space-6);
+  min-block-size: 100vh;
+  padding: var(--vt-space-6);
+  background: var(--vt-bg);
+  color: var(--vt-text);
+  font-family: var(--vt-font-body);
+}
+
+.admin__nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-5);
+  padding: var(--vt-space-5);
+}
+
+.admin__brand {
+  margin: 0;
+  font-size: var(--vt-fs-h5);
+  font-weight: var(--vt-weight-semibold);
+  letter-spacing: var(--vt-tracking-tight);
+}
+
+.admin__screens {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin__screen {
+  display: block;
+  padding: var(--vt-space-2) var(--vt-space-3);
+  border-radius: var(--vt-radius-md);
+  color: var(--vt-text-subtle);
+  text-decoration: none;
+}
+
+.admin__screen[aria-current='page'] {
+  background: var(--vt-surface);
+  color: var(--vt-text);
+}
+
+.admin__screen--planned {
+  color: var(--vt-text-muted);
+  cursor: not-allowed;
+}
+
+.admin__identity {
+  margin: auto 0 0;
+  color: var(--vt-text-muted);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.admin__main {
+  min-inline-size: 0;
+}
+
+/* The sidebar stops being a sidebar before it stops being usable. */
+@media (max-width: 60rem) {
+  .admin {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>
