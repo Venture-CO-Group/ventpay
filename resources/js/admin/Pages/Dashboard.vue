@@ -13,7 +13,13 @@ import AdminLayout from '../Layouts/AdminLayout.vue'
 type Amount = { formatted: string; minor: number; currency: string }
 
 const props = defineProps<{
-  revenue: {
+  // NULL amikor nincs bérlő kiválasztva. A képernyő ilyenkor NEM nullát
+  // mutat: minden szám a row level security mögül jön, ami kötetlen bérlő
+  // mellett semmivel válaszol — egy magabiztos nulla annak, akinek pont az a
+  // dolga, hogy észrevegye a nullát.
+  tenant: string | null
+  tenants?: { id: string; slug: string }[]
+  revenue?: {
     asOf: string
     monthly: Amount
     annual: Amount
@@ -24,7 +30,7 @@ const props = defineProps<{
     fxQuoteDate: string | null
     fxStale: boolean
   }
-  subscriptions: {
+  subscriptions?: {
     byState: Record<string, number>
     total: number
     started: number
@@ -33,18 +39,22 @@ const props = defineProps<{
     windowStart: string
     windowEnd: string
   }
-  switches: Record<string, boolean>
-  provisional: boolean
+  switches?: Record<string, boolean>
+  provisional?: boolean
 }>()
 
 const { t, te } = useI18n()
 
+// Read from the meta tag Laravel's own layouts use. Not a prop: a CSRF token
+// in the page payload would be carried in `history.state` along with it.
+const csrf = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? ''
+
 const currencyRows = computed(() =>
-  Object.entries(props.revenue.byCurrency).map(([currency, amount]) => ({
+  Object.entries(props.revenue?.byCurrency ?? {}).map(([currency, amount]) => ({
     currency,
     monthly: amount.formatted,
-    atRisk: props.revenue.atRisk[currency]?.formatted ?? '—',
-    ending: props.revenue.ending[currency]?.formatted ?? '—',
+    atRisk: props.revenue?.atRisk[currency]?.formatted ?? '—',
+    ending: props.revenue?.ending[currency]?.formatted ?? '—',
   })),
 )
 
@@ -67,18 +77,43 @@ const stateLabel = (state: string) => (te(`state.${state}`) ? t(`state.${state}`
     <h1 class="dash__title">{{ t('dashboard.title') }}</h1>
 
     <!--
+      NO TENANT, NO FIGURES. Everything below reads through row level
+      security, which answers with nothing when no tenant is bound — so
+      rendering the usual tiles here would show a confident, wrong zero.
+    -->
+    <form v-if="!tenant" method="post" action="/admin/tenant" class="dash__picker">
+      <!--
+        A plain form post, so this works without JavaScript and so the token
+        the `web` group validates actually travels. Inertia would send it too,
+        but a tenant switch that needs the SPA to be alive is a worse failure
+        mode than one that does not.
+      -->
+      <input type="hidden" name="_token" :value="csrf" />
+      <p class="dash__meta">{{ t('dashboard.pickTenant') }}</p>
+      <ul class="dash__tenants">
+        <li v-for="option in tenants ?? []" :key="option.id">
+          <button type="submit" name="tenant" :value="option.id" class="dash__tenant">
+            {{ option.slug }}
+          </button>
+        </li>
+      </ul>
+    </form>
+
+    <template v-else-if="revenue && subscriptions && switches">
+
+    <!--
       The notices come first, above every figure, because each one changes
       what the figures below mean. Underneath them they would be a footnote
       to a number somebody has already read.
     -->
-    <p v-if="provisional" class="dash__notice dash__notice--warn" role="status">
+    <p v-if="tenant && provisional" class="dash__notice dash__notice--warn" role="status">
       {{ t('notice.provisional') }}
     </p>
-    <p v-if="revenue.fxStale" class="dash__notice dash__notice--warn" role="status">
+    <p v-if="tenant && revenue?.fxStale" class="dash__notice dash__notice--warn" role="status">
       {{ t('notice.fxStale') }}
     </p>
-    <p v-if="revenue.unconvertible.length" class="dash__notice dash__notice--warn" role="status">
-      {{ t('notice.unconvertible', { currencies: revenue.unconvertible.join(', ') }) }}
+    <p v-if="tenant && revenue?.unconvertible.length" class="dash__notice dash__notice--warn" role="status">
+      {{ t('notice.unconvertible', { currencies: (revenue?.unconvertible ?? []).join(', ') }) }}
     </p>
 
     <div class="dash__grid">
@@ -139,6 +174,7 @@ const stateLabel = (state: string) => (te(`state.${state}`) ? t(`state.${state}`
         </li>
       </ul>
     </section>
+    </template>
   </AdminLayout>
 </template>
 

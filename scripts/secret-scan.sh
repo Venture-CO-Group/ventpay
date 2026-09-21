@@ -71,6 +71,18 @@ CODE='\.(php|ts|tsx|vue|js|mjs|json)$'
 FIXTURES='\.(md|sql|csv|txt|yml|yaml)$'
 CONFIG='\.(yml|yaml)$|(^|/)\.env\.example$'
 
+# A REGISTRY TOKEN IN A TRACKED .npmrc. Not covered by the extension filters
+# below — an `.npmrc` has no extension — and the one unfiltered pattern only
+# looks for VENTPAY-shaped env names. `npm login --scope=@venture-co-group`
+# writes a literal auth-token line into exactly the file this repository
+# tracks, and nothing would have said a word. (The pattern is not spelled out
+# in this comment, because this file is scanned too — the first version of
+# this line matched itself.)
+#
+# The committed form is `${NPM_TOKEN}`, which this does not match: only a
+# value that looks like a credential does.
+scan "npm registry token" '_authToken[[:space:]]*=[[:space:]]*[^$[:space:]]'
+
 # Live gateway and invoicer credentials, anywhere.
 scan "live provider keys" "(sk|rk|pk)${LIVE}[A-Za-z0-9]{6,}"
 scan "Számlázz.hu agent key" "${AGENT}[[:space:]]*=[[:space:]]*[A-Za-z0-9]{6,}"

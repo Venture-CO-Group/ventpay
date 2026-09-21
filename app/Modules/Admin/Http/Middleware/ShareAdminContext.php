@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Middleware;
 
 use App\Modules\Identity\Domain\SsoIdentity;
+use Closure;
 use Illuminate\Http\Request;
+use Inertia\Inertia;
 use Inertia\Middleware;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * What every admin screen gets without asking.
@@ -19,6 +22,26 @@ use Inertia\Middleware;
 final class ShareAdminContext extends Middleware
 {
     protected $rootView = 'admin';
+
+    /**
+     * Two things the browser must not keep.
+     *
+     * `no-store`, because the default `no-cache, private` still lets a page
+     * carrying revenue figures sit in the back/forward cache and on disk. And
+     * `encryptHistory`, because Inertia puts the whole page payload — every
+     * figure and the signed-in subject, name and email — into
+     * `history.state`, which survives the tab and outlives the session.
+     */
+    public function handle(Request $request, Closure $next): Response
+    {
+        Inertia::encryptHistory();
+
+        $response = parent::handle($request, $next);
+
+        $response->headers->set('Cache-Control', 'no-store, private');
+
+        return $response;
+    }
 
     /**
      * @return array<string, mixed>

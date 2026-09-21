@@ -4,62 +4,91 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Http\Middleware;
 
-use App\Modules\Admin\Domain\AdminSessionUnavailable;
+use App\Modules\Admin\Domain\AdminRole;
 use App\Modules\Identity\Domain\SsoIdentity;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
+use Inertia\Inertia;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Who is looking at the admin interface — and the refusal when nobody can be.
+ * Who is looking at the admin interface, what they may see — and the refusal.
  *
  * VENTPAY DOES NOT AUTHENTICATE. The seventh rule of the platform names
  * ventSSO as the owner of identity, login and tokens, and `GuestGuard` says
  * the same in code: a guard defined so that nothing can ever produce a user,
- * precisely so no local password path gets reintroduced by accident. That
- * guard is still there, and this middleware does not go around it.
+ * precisely so no local password path gets reintroduced by accident. This
+ * middleware does not go around it — it reads what the OIDC callback will put
+ * in the session, and refuses when there is nothing there.
  *
- * WHAT IS MISSING IS NOT VENTPAY'S TO BUILD. The admin interface needs a
- * browser session, which needs the OIDC authorisation-code flow against
- * ventSSO, which needs a registered client — an id, a secret and a redirect
- * URI that only the owner can create. Until that exists this middleware
- * REFUSES, in the same shape every other unconfigured integration in this
- * system refuses: loudly, naming what is missing, and without inventing a
- * stand-in.
+ * WHAT IS MISSING IS NOT VENTPAY'S TO BUILD. A browser session needs the OIDC
+ * authorisation-code flow against ventSSO, which needs a registered client —
+ * an id, a secret and a redirect URI that only the owner can create
+ * (HUMAN-QUEUE #68). Until then this refuses in the shape every other
+ * unconfigured integration refuses: naming what is missing, without inventing
+ * a stand-in. An admin interface that lets somebody in because the
+ * environment is not production is one variable away from doing it when it
+ * is, and what it guards is every customer's billing data.
  *
- * A DEVELOPMENT STAND-IN WOULD BE THE WORST OF THE OPTIONS. An admin
- * interface that lets somebody in because the environment is not production
- * is one environment variable away from letting them in when it is — and the
- * thing it guards is every customer's billing data. So the absence of an
- * identity provider is an outage of the admin interface, not a reason to
- * have no identity.
+ * AND AUTHENTICATION IS NOT AUTHORISATION. The first version of this asked
+ * one question — is there an identity — which would have given any ventSSO
+ * subject, with any role or none, the whole revenue picture and the state of
+ * the live switches. The second reviewer put it against the API, where the
+ * same figures sit behind `scope:reporting.read`. So the role is a parameter
+ * of the route: `admin.session:readonly` to look, `admin.session:owner` for
+ * the screens that exchange secrets.
  *
- * The session is populated by the OIDC callback when it exists; this reads
- * it and nothing else. Tests bind an identity directly, which is not a way in
- * — there is no route that does it.
+ * IT RETURNS A RESPONSE RATHER THAN THROWING. An exception here reports as a
+ * server error — every unauthenticated crawler writing an ERROR line, and an
+ * outage indistinguishable from a fault in the monitoring — and in debug mode
+ * renders a stack trace. A refusal is an answer, not a failure.
  */
 final class RequireAdminSession
 {
     public const SESSION_KEY = 'ventpay.admin.identity';
 
-    public function handle(Request $request, Closure $next): Response
+    public function handle(Request $request, Closure $next, string $role = 'readonly'): Response
     {
-        if (! is_string(Config::get('ventpay.family.ventsso_issuer'))) {
-            // Not "log in": there is nowhere to log in to. Saying that
-            // plainly is what stops somebody spending an afternoon looking
-            // for a login form that was never written.
-            throw AdminSessionUnavailable::becauseVentSsoIsNotConfigured();
+        $issuer = Config::get('ventpay.family.ventsso_issuer');
+
+        // `filled`, not `is_string`. `VENTSSO_ISSUER=` left in an env file —
+        // the likeliest shape of a half-finished deployment — reaches config
+        // as an empty STRING, and the first version read that as configured:
+        // it would have said "not signed in" on a deployment where nobody can
+        // ever sign in, sending somebody to look for a login form with
+        // nothing behind it. The two messages exist precisely to prevent that.
+        if (! is_string($issuer) || trim($issuer) === '') {
+            return $this->refuse('noSso', 503);
         }
 
         $identity = $request->session()->get(self::SESSION_KEY);
 
         if (! $identity instanceof SsoIdentity) {
-            throw AdminSessionUnavailable::becauseNobodyIsSignedIn();
+            return $this->refuse('signedOut', 401);
+        }
+
+        if (! AdminRole::named($role)->satisfiedBy($identity)) {
+            // 403 and not 404: the person is known, and hiding the screen's
+            // existence from somebody who is signed in buys nothing while
+            // costing them the ability to ask for the right role.
+            return $this->refuse('forbidden', 403);
         }
 
         $request->attributes->set('admin_identity', $identity);
 
         return $next($request);
+    }
+
+    /**
+     * The refusal, as a screen rather than as a crash.
+     *
+     * @param  'noSso'|'signedOut'|'forbidden'  $reason  the i18n key the page renders
+     */
+    private function refuse(string $reason, int $status): Response
+    {
+        return Inertia::render('Unavailable', ['reason' => $reason])
+            ->toResponse(request())
+            ->setStatusCode($status);
     }
 }

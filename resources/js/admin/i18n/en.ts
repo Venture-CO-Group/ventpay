@@ -24,6 +24,8 @@ export default {
         byCurrency: 'By currency',
         switches: 'Live switches',
         asOf: 'As of {moment}',
+        pickTenant: 'Choose a tenant — every figure below is that tenant’s.',
+        currency: 'Currency',
         window: '{from} to {to}',
     },
     state: {
@@ -51,7 +53,13 @@ export default {
         unconvertible:
             'No usable quotation for {currencies} — those amounts are missing from the forint total.',
     },
+    platform: {
+        title: 'Platform',
+        scope: 'Across {count} tenants — no tenant is named beside its figure.',
+    },
     error: {
+        title: 'Unavailable',
+        forbidden: 'This screen needs a role your ventSSO identity does not carry.',
         noSso: 'ventPay does not sign anyone in on its own. Identity belongs to ventSSO, and this deployment has no issuer configured.',
         signedOut: 'This session has no ventSSO identity.',
     },

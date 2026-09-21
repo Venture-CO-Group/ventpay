@@ -32,6 +32,23 @@ it('a bérlő-listát csak konzol-kód használja', function () {
                 continue;
             }
 
+            // AZ EGYETLEN KÉRÉS-ÚTI KIVÉTEL, néven nevezve — tulajdonosi
+            // döntés, 2026-09-21: az admin felület mindkét nézetet megkapja,
+            // bérlőit és platform-szintűt is.
+            //
+            // Egy több-bérlős admin felület nem tud működni anélkül, hogy egy
+            // adminisztrátor bérlőt VÁLASSZON, a választáshoz pedig lista
+            // kell. A platform-szintű ÖSSZESÍTÉS ettől külön áll: az `owner`
+            // szerepkörhöz kötött saját útvonal, és nem kerüli meg a row
+            // level securityt — bérlőnként köt és utólag ad össze.
+            //
+            // Azért EGY osztály, és azért ez: ha a felsorolás szétszóródik a
+            // kontrollerekbe, ez a teszt vagy elveszti az értelmét, vagy
+            // minden új képernyőnél újra kell tárgyalni.
+            if (str_contains($file->getPathname(), 'Admin/Application/AdminScope.php')) {
+                continue;
+            }
+
             if (str_contains($contents, 'TenantDirectory')) {
                 $offenders[] = $file->getRelativePathname();
             }

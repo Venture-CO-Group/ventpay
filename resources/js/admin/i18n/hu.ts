@@ -24,6 +24,8 @@ export default {
         byCurrency: 'Devizánként',
         switches: 'Éles kapcsolók',
         asOf: '{moment} állapot',
+        pickTenant: 'Válassz bérlőt — minden szám alább arra a bérlőre vonatkozik.',
+        currency: 'Deviza',
         window: '{from} — {to}',
     },
     state: {
@@ -48,7 +50,13 @@ export default {
         unconvertible:
             'Nincs használható árfolyam ehhez: {currencies} — ezek az összegek hiányoznak a forint végösszegből.',
     },
+    platform: {
+        title: 'Platform',
+        scope: '{count} bérlő együtt — egyetlen bérlő neve sem áll a száma mellett.',
+    },
     error: {
+        title: 'Nem elérhető',
+        forbidden: 'Ehhez a képernyőhöz olyan szerepkör kell, amit a ventSSO identitásod nem hordoz.',
         noSso: 'A ventPay senkit nem léptet be saját maga. Az identitás a ventSSO-é, és ezen a telepítésen nincs beállítva kibocsátó.',
         signedOut: 'Ennek a munkamenetnek nincs ventSSO identitása.',
     },

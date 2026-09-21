@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
-use App\Modules\Admin\Http\Middleware\ShareAdminContext;
 use App\Modules\Identity\Http\Middleware\RequireScope;
 use App\Modules\Platform\Http\Middleware\RequireIdempotencyKey;
 use App\Modules\Platform\Http\Middleware\ScopeTenant;
@@ -53,9 +52,6 @@ return Application::configure(basePath: dirname(__DIR__))
             'admin.session' => RequireAdminSession::class,
         ]);
 
-        // Inertia's shared props, on the web stack only. The API never
-        // renders a page and must not pay for this.
-        $middleware->web(append: [ShareAdminContext::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // One error shape for the whole API: RFC 7807, with the trace id that

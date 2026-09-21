@@ -145,8 +145,23 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // képernyőt rendel. A `/v1` őrei tényleg nem látják, és nem is
         // kell — ez nem az a szerződés.
         'GET admin',
+        // MI VÉDI, a másik kettővel együtt: az `admin.session:<szerepkör>`
+        // middleware ventSSO-identitást KÖVETEL a munkamenetben és
+        // szerepkört néz hozzá; a `throttle:ventpay-admin` ugyanazt a
+        // ceiling-et adja ezeknek a teljes táblás riport-olvasásoknak, amit a
+        // `/v1/reporting` kap; a `web` csoport CSRF-et ellenőriz az írásnál.
+        //
+        // A platform-nézet `owner`-t kér, és nem kerüli meg a row level
+        // securityt: bérlőnként köt és utólag ad össze.
+        'GET admin/platform',
         // Az egészség-végpont: állapotot nem ír, adatot nem ad.
         'GET up',
+        // A bérlőválasztás. ÍRÁS, de nem erőforrás-létrehozás: egy
+        // munkamenet-kulcsot állít, amit csak az a munkamenet olvas. CSRF
+        // mögött, és az azonosítót a bérlő-listához méri — ellenőrizetlenül
+        // egy bejelentkezett adminisztrátor bármilyen sztringet köthetne az
+        // adatbázis-munkamenetre.
+        'POST admin/tenant',
         // Spec 12.5. Aláírás-ellenőrzés mögött, zárt szolgáltatói listával.
         'POST webhooks/{provider}',
     ], 'Új gyökér-útvonal került a rendszerbe. Ha szándékos, vedd fel ide — és '

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Providers;
 
+use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -167,6 +168,28 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             $client = $actor->id === null ? '' : ':'.$actor->id;
 
             $key = $tenants->has() ? 'reporting:'.$tenants->id().$client : self::addressKey($request);
+
+            return Limit::perMinute((int) Config::get('ventpay.api.reporting_rate_limit_per_minute'))->by($key);
+        });
+
+        // A fifth, for the admin screens. They run the SAME whole-table
+        // reporting reads the bucket above exists for — a browser page is not
+        // a gentler caller than an API client — and they were unthrottled
+        // until the second reviewer put the two side by side.
+        //
+        // Keyed by the signed-in subject rather than the tenant: an
+        // administrator moves between tenants in one session, and a
+        // per-tenant key would hand them a fresh allowance with every switch.
+        // Falls back to the address, which is what an unauthenticated request
+        // has — and those are refused a moment later anyway.
+        RateLimiter::for('ventpay-admin', function (Request $request): Limit {
+            $identity = $request->hasSession()
+                ? $request->session()->get('ventpay.admin.identity')
+                : null;
+
+            $key = $identity instanceof SsoIdentity
+                ? 'admin:'.$identity->subject
+                : self::addressKey($request);
 
             return Limit::perMinute((int) Config::get('ventpay.api.reporting_rate_limit_per_minute'))->by($key);
         });

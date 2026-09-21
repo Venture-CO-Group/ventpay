@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Http\Controllers;
 
+use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Reporting\Domain\Contracts\RevenueReport;
 use App\Modules\Reporting\Domain\Contracts\SubscriptionsReport;
@@ -31,11 +32,50 @@ use Inertia\Response;
  * Reporting module's read-only contracts, which is also why the dashboard can
  * say "provisional" honestly: that flag is the ledger's own statement about
  * itself, not a guess made here.
+ *
+ * AND IT IS ABOUT ONE TENANT. Everything the Reporting module reads is behind
+ * row level security, which answers with nothing at all when no tenant is
+ * bound — so without this the screen would have shown 0 Ft and 0 subscriptions
+ * on every deployment, to the person whose job is to notice when something is
+ * zero. The second reviewer measured exactly that. With no tenant chosen it
+ * says so and offers the list instead of rendering a confident nothing.
  */
 final class DashboardController
 {
-    public function __invoke(RevenueReport $revenue, SubscriptionsReport $subscriptions): Response
-    {
+    public function __invoke(
+        AdminScope $scope,
+        RevenueReport $revenue,
+        SubscriptionsReport $subscriptions,
+    ): Response {
+        $tenantId = session(AdminScope::SESSION_KEY);
+
+        if (! is_string($tenantId)) {
+            // NOT ZEROES. A dashboard that renders an empty business because
+            // nobody told it whose business to render is the failure this
+            // whole screen exists to catch, performed by the screen itself.
+            return Inertia::render('Dashboard', [
+                'tenant' => null,
+                // A SLUG, not a display name: `TenantSummary` carries the
+                // id, the slug and the timezone, and the slug is the handle a
+                // person operating this system already knows a tenant by.
+                'tenants' => array_map(
+                    fn ($tenant): array => ['id' => $tenant->id, 'slug' => $tenant->slug],
+                    $scope->selectableTenants(),
+                ),
+            ]);
+        }
+
+        return $scope->forTenant(
+            $tenantId,
+            fn (): Response => $this->render($tenantId, $revenue, $subscriptions),
+        );
+    }
+
+    private function render(
+        string $tenantId,
+        RevenueReport $revenue,
+        SubscriptionsReport $subscriptions,
+    ): Response {
         $now = Date::now();
 
         $run = $revenue->asOf($now);
@@ -46,6 +86,7 @@ final class DashboardController
         $subs = $subscriptions->between($now->copy()->subDays(30), $now);
 
         return Inertia::render('Dashboard', [
+            'tenant' => $tenantId,
             'revenue' => [
                 'asOf' => $run->asOf,
                 'monthly' => $this->money($run->monthlyHuf),
@@ -71,7 +112,6 @@ final class DashboardController
                 // apart for the same reason.
                 'started' => $subs->started,
                 'ended' => $subs->ended,
-                'activeAtWindowStart' => $subs->activeAtWindowStart,
                 'windowStart' => $subs->windowStart,
                 'windowEnd' => $subs->windowEnd,
             ],

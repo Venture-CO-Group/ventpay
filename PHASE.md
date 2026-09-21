@@ -4947,9 +4947,77 @@ A javítás a trait-ben van, nem a tesztben: `beforeApplicationDestroyed` egy
 `tenants` törléssel, ami végigkaszkádol. *Amit egy teszt commitol, azt neki
 kell eltakarítania — a következő teszt nem az ő takarítója.*
 
+### A review, és a legfontosabb, amit talált
+
+Egy blokkoló, öt SHOULD, tíz nit — és a legfontosabb megállapítás nem is a
+blokkoló volt.
+
+**A képernyő minden telepítésen nullát mutatott volna.** Az admin útvonal nem
+kötött bérlőt, a Reporting modul minden olvasása viszont row level security
+mögül jön, ami kötetlen bérlő mellett SEMMIVEL válaszol. A reviewer lemérte:
+`subscriptions visible: 0`, `unbound MRR: 0 HUF`. Vagyis egy magabiztos nulla
+annak, akinek pont az a dolga, hogy a nullát észrevegye — és a tesztem csak
+azt állította, hogy a mező LÉTEZIK, értéket soha.
+
+*Egy képernyő, ami nem tudja, kiről szól, nem nullát mutat — hanem megkérdezi.*
+
+**A blokkoló: hitelesítés volt, jogosultság nem.** A middleware egyetlen
+kérdést tett fel — van-e identitás —, miközben ugyanaz az adat az API-n
+`scope:reporting.read` mögött van. Bármely ventSSO-alany, bármilyen
+szerepkörrel vagy szerepkör nélkül, megkapta volna a teljes bevételi képet.
+
+### A két tulajdonosi döntés, ami ebből lett
+
+**Mindkét nézet kell, biztonságosan** (2026-09-21). A platform-szintű
+összesítés kézenfekvő útja a veszélyes: egy adatbázis-szerep, ami megkerüli a
+row level securityt, és egy lekérdezés. Az egy elfelejtett `where` záradékra
+van attól, hogy egy ügyfélnek egy másik ügyfél bevételét mutassa — és semmi
+nem hasalna el előbb.
+
+Ezért az `AdminScope` **bérlőnként köt és utólag ad össze**. Az RLS végig
+érvényben marad, kényszerítve, minden egyes olvasásra. Egy hiba itt egy bérlőt
+kétszer számol vagy kihagy; **keresztbe olvasni nem tud.** Négy teszt méri, és
+a legélesebb az utolsó: ugyanaz a lekérdezés két bérlőre kötve két különböző
+választ ad — ha a policy nem élne, mindkettő mindent látna.
+
+**Képernyőnkénti szerepkör** (2026-09-21). A bérlői nézet `readonly`-tól
+felfelé, a platform-nézet **`owner`-től és semmi kevesebbtől** — ez az egyetlen
+képernyő a rendszerben, ami egynél több ügyfél számait teszi egy ember elé. A
+rangsor felfelé teljesít: egy `owner`, aki nincs külön `readonly`-nak is
+felsorolva, ugyanúgy olvas. Ezt senkinek nem kéne felsorolnia.
+
+### Amit a review még talált, és amiért érdemes volt
+
+- **Az SSR alapértéke `true`**, és a config publikálása kivette alóla a
+  csomag alapértékét. Élesben tétlen; fejlesztésben futó `npm run dev` mellett
+  a TELJES page payload — minden bevételi szám és a bejelentkezett alany neve,
+  e-mailje — kiment volna a `public/hot`-ban álló címre. Ugyanaz a kockázat,
+  amit a fájl a devtools-nál már megnevez, csak egy HIÁNYZÓ kulcson át.
+- **`is_string('')`** — egy `VENTSSO_ISSUER=` sor egy env fájlban üres
+  stringként érkezik, tehát a rendszer „nincs bejelentkezve"-t mondott volna
+  ott, ahol SENKI nem tud bejelentkezni. Pont az a tévedés, aminek a
+  megelőzésére a két üzenet született.
+- **A megosztott propok a teljes `web` stacken futottak**, leválasztva az
+  őrről: egyetlen `Inertia::render()` a `web.php`-ban elvitte volna a
+  bejelentkezett identitást, guard nélkül.
+- **A visszautasítás 500-as hiba volt** — minden hitelesítetlen crawler egy
+  ERROR sor, a kimaradás megkülönböztethetetlen a valódi hibától, és debug
+  módban stack trace. Most válasz, nem összeomlás, és használja azt a két
+  i18n kulcsot, ami addig halott volt.
+- **Nem volt rate limit** azon a képernyőn, ami ugyanazt a teljes táblás
+  riport-olvasást futtatja, amit az API pont ezért korlátoz.
+- **A titok-szkenner nem nézte az `.npmrc`-t** — egy `npm login` szó szerinti
+  tokent ír abba a követett fájlba, és semmi nem szólt volna. A minta most
+  elkapja; az első alakja a saját kommentemre is ráfutott.
+
 ### Mérés
 
-`make check`: 2757 passed, 56 003 assertions. `npm run typecheck` zöld,
+Három mutáció piros: szerepkör-ellenőrzés nélkül, üres kibocsátóval, és a
+bérlőnkénti kötés nélkül. Az utolsó az első körben TÚLÉLTE — nem volt tesztem
+a packet központi biztonsági tulajdonságára —, és a négy `AdminScopeTest` ezért
+született.
+
+`make check`: 2766 passed, 56 064 assertions. `npm run typecheck` zöld,
 `npm run build` zöld. A három meglévő szerződéses teszt, ami erre a packetre
 szólalt meg — új gyökér-útvonal, nem létező konfigurációs kulcs (`tenancy`
 helyett `family`), és a publikálással eltűnt Inertia DevTools alapérték — mind

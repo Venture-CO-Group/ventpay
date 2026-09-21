@@ -14,6 +14,25 @@ return [
         'enabled' => false,
     ],
 
+    /*
+     * OFF, EXPLICITLY — and the default is the reason this line exists.
+     * `config('inertia.ssr.enabled', true)` is what the package reads, so
+     * publishing this file WITHOUT the key turns server-side rendering on.
+     *
+     * In production that is inert: there is no SSR bundle, so the gateway
+     * returns null without a request. In development it is not. With
+     * `npm run dev` running, `public/hot` exists, the hot branch SKIPS the
+     * bundle check, and the ENTIRE page payload — every revenue figure and
+     * the signed-in subject, name and email — is POSTed to whatever address
+     * that file contains.
+     *
+     * The same risk this file already names for devtools, arriving through
+     * an absent key instead of a present one.
+     */
+    'ssr' => [
+        'enabled' => false,
+    ],
+
     'testing' => [
         /*
          * Where the page components live, so `assertInertia(...)->component()`
