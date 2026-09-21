@@ -4,7 +4,7 @@ paths: ["resources/js/**", "resources/css/**"]
 
 # Frontend szabályok
 
-- Vue 3 + TypeScript + Inertia. Kizárólag `@venture/design` tokenek és `@venture/ui` komponensek.
+- Vue 3 + TypeScript + Inertia. Kizárólag `@venture-co-group/design` tokenek és `@venture-co-group/ui` komponensek.
 - **Hardcode-olt szín, spacing, font tilos.** Hiányzó komponenst **jelenteni** kell,
   nem lokálisan legyártani.
 - Pénzt a frontend **nem számol**. Minden összeg a backendtől jön, formázva is.
