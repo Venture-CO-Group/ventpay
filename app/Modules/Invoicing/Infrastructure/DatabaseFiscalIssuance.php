@@ -365,13 +365,45 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             ]);
 
             return $id;
+        } catch (RequestNotBuildable $e) {
+            // A request the adapter refuses to build — a configured language
+            // its provider's schema does not name, say. The BUILD path already
+            // handles this class properly; it can also surface from inside the
+            // call, because some of what makes a request unbuildable is only
+            // known to the adapter, which sees it while writing the body.
+            //
+            // Recorded the same way, rather than falling into the `Throwable`
+            // arm below: that one releases and rethrows, which leaves a row
+            // `pending` with no attempt written, no error code, and no ceiling
+            // — the count climbing past the maximum while the only trace is a
+            // `failed_jobs` row. A misconfiguration should be as readable as a
+            // refusal, and stop as loudly.
+            $exhausted = $attempt >= (int) Config::get('ventpay.invoicing.max_attempts', 8);
+
+            $this->recordAttempt($id, $attempt, $digest, 'failed', 'request_not_buildable', $e->getMessage());
+
+            $this->documents()->where('id', $id)->update([
+                'state' => $exhausted ? 'abandoned' : 'pending',
+                'last_error_code' => 'request_not_buildable',
+                'attempts' => $attempt,
+                'claimed_at' => null,
+                // Given back, not spent. The person who established what the
+                // provider holds established a FACT, and a request we refused
+                // to build never reached the provider — so nothing about that
+                // fact has changed, and making them go and look again would be
+                // charging them for our own misconfiguration.
+                'outcome_established_at' => $document->outcome_established_at,
+                'updated_at' => Date::now(),
+            ]);
+
+            throw $e;
         } catch (Throwable $e) {
             // Neither an outage nor a refusal: a bug, a misconfiguration, a
             // currency the registry does not know. The document has to come
             // out of this reachable — a lease left behind on a `pending` row
             // is a document nobody can pick up again, and that is the silent
             // stall the retry exists to prevent.
-            $this->release($id);
+            $this->release($id, $document->outcome_established_at);
 
             throw $e;
         }
@@ -554,13 +586,27 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      * The counter stays where it is: the request was never sent, so this is
      * not an attempt at the provider — and moving it would spend one of the
      * document's chances on a bug of ours.
+     *
+     * AND THE HUMAN FINDING GOES BACK TOO. `claim()` clears
+     * `outcome_established_at` deliberately: it authorises exactly one send,
+     * because after we have asked once the state is unknown again. But if
+     * nothing was ever asked — anything at all throwing between the claim and
+     * the provider — then what a person went and established is still true,
+     * and spending it here means they have to go and look a second time to
+     * learn the same thing. It was our fault, not theirs.
+     *
+     * @param  string|null  $established  what the row held before the claim
      */
-    private function release(string $id): void
+    private function release(string $id, ?string $established = null): void
     {
         $this->documents()
             ->where('id', $id)
             ->whereNotNull('claimed_at')
-            ->update(['claimed_at' => null, 'updated_at' => Date::now()]);
+            ->update([
+                'claimed_at' => null,
+                'outcome_established_at' => $established,
+                'updated_at' => Date::now(),
+            ]);
     }
 
     /**
@@ -572,7 +618,16 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      * that holds, because the correction's body carries our reference and the
      * provider can be searched on it.
      *
-     * A STORNO CANNOT BE TRUSTED TO THAT YET. Its body now carries the same
+     * A STORNO NOW HAS A NAME TO BE FOUND BY — `szamlaKulsoAzon`, which
+     * `findByExternalKey()` searches — so the query-back above is no longer
+     * blind to it. What is still open is the sandbox confirmation that the
+     * provider matches a storno on that field (HUMAN-QUEUE #3 (iii)), and
+     * until that answer arrives an unresolved outcome stays a refusal: "I
+     * cannot tell" and "nothing happened" are two different answers, and
+     * believing the second at a storno is an irreversible document.
+     *
+     * (What follows was written before the schema was read; it names the old
+     * reason, which is no longer the reason.) Its body now carries the same
      * reference and key, but whether `xmlszamlast` accepts either is exactly
      * what HUMAN-QUEUE #3 has not answered — and a query-back that silently
      * finds nothing turns into "ask again", which on this path means

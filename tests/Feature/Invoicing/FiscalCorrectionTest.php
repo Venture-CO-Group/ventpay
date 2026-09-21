@@ -576,6 +576,87 @@ it('a KIMARADT sztornót a visszakérdezés MEGTALÁLJA — és nem kell hozzá 
         ->and($row->number)->toBe('2026-A-2');
 });
 
+it('a MEGÉPÍTHETETLEN kérés a HÍVÁS közben is kísérletsort ír, nem néma pendinget', function () {
+    // A nyelv-ellenőrzés az adapterben van — ott, ahol a szolgáltató szótára —,
+    // tehát a kérés ÉPÍTÉSE közben derül ki, ami a claim UTÁN történik. Az
+    // első alakom `InvalidArgumentException`-t dobott, ami a catch-all ágra
+    // esett: az elengedi a bérletet és újradob, tehát a sor `pending` maradt
+    // kísérletsor nélkül, hibakód nélkül és PLAFON nélkül — az `attempts` a
+    // maximum fölé mászott volna, az egyetlen nyom egy `failed_jobs` sor.
+    //
+    // Egy elgépelt konfigurációnak ugyanolyan olvashatónak kell lennie, mint
+    // egy elutasításnak.
+    config()->set('ventpay.invoicing.driver', 'szamlazz');
+    config()->set('ventpay.live.invoicing', true);
+    config()->set('ventpay.invoicing.szamlazz.endpoint', 'https://szamlazz.example/szamla/');
+    config()->set('ventpay.invoicing.szamlazz.allowed_hosts', ['szamlazz.example']);
+    config()->set('ventpay.invoicing.szamlazz.agent_key', 'kulcs');
+    // `cs`, nem `cz`: a cseh ISO-kódja, amit a saját lokalizációnk használ.
+    config()->set('ventpay.invoicing.szamlazz.language', 'cs');
+
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+    $this->documents->finalize($documentId);
+
+    try {
+        app(FiscalIssuance::class)->issueFor($documentId);
+    } catch (Throwable $e) {
+        dump(get_class($e).': '.$e->getMessage().' @ '.$e->getFile().':'.$e->getLine());
+    }
+
+    $row = DB::table('fiscal_documents')->where('billing_document_id', $documentId)->first();
+
+    expect($row->state)->toBe('pending')
+        ->and($row->last_error_code)->toBe('request_not_buildable')
+        ->and($row->claimed_at)->toBeNull()
+        ->and((int) $row->attempts)->toBe(1);
+
+    // És a kísérlet nyomot hagyott, a hibaüzenettel — ez mondja meg az
+    // operátornak, MIT kell átírnia.
+    $attempt = DB::table('fiscal_document_attempts')
+        ->where('fiscal_document_id', $row->id)
+        ->first();
+
+    expect($attempt)->not->toBeNull()
+        ->and($attempt->outcome)->toBe('failed')
+        ->and($attempt->error_message)->toContain('cs');
+});
+
+it('az EMBERI MEGÁLLAPÍTÁS megmarad, ha a szolgáltatót meg sem kérdeztük', function () {
+    // A `claim()` szándékosan elkölti az `outcome_established_at`-et: egyetlen
+    // küldésre szól, mert amint kérdeztünk, az állapot megint ismeretlen. De
+    // ha SEMMIT nem kérdeztünk — bármi dob a foglalás és a szolgáltató között
+    // —, akkor amit az ember megállapított, az még mindig igaz. Elköltve újra
+    // el kellene mennie megnézni ugyanazt, a mi hibánk miatt.
+    $invoicer = correcting_invoicer();
+
+    $documentId = invoiced_document();
+    $creditId = credit_of($documentId, 12_700);
+
+    // Egy sztornó-sor, megállapított kimenetellel — ahogy a visszanyitás
+    // parancsa hagyja.
+    app(FiscalIssuance::class)->correctFor($creditId);
+
+    $row = DB::table('fiscal_documents')->where('billing_document_credit_id', $creditId)->first();
+
+    DB::table('fiscal_documents')->where('id', $row->id)->update([
+        'state' => 'pending',
+        'outcome_established_at' => now(),
+        'claimed_at' => null,
+    ]);
+
+    // És most bármi dobjon, ami nem kimaradás és nem elutasítás.
+    correcting_invoicer(function (object $request): FiscalDocumentResult {
+        throw new RuntimeException('váratlan');
+    });
+
+    unset($invoicer);
+
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))->toThrow(RuntimeException::class);
+
+    expect(DB::table('fiscal_documents')->where('id', $row->id)->value('outcome_established_at'))
+        ->not->toBeNull('Az ember megállapítása elveszett egy olyan kísérleten, ami el sem ment.');
+});
+
 it('a MÁR SZTORNÓZOTT bizonylat teljes helyesbítése BESZÉDESEN áll meg', function () {
     // A kényszer is elkapná — de nyers `QueryException`-ként, aminek a jobbra
     // csak az OSZTÁLYNEVE jut el: nyolc újrapróbálás és egy dead letter, és az

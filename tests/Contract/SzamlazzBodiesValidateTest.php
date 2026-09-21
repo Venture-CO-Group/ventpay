@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
 use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
+use App\Modules\Invoicing\Domain\RequestNotBuildable;
 use App\Modules\Invoicing\Infrastructure\SzamlazzHuInvoicer;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -51,6 +52,29 @@ beforeEach(function () {
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
     $this->context->bind($this->tenant->id);
 });
+
+/**
+ * A MULTIPART MEZŐNÉV, amin a kérés kiment.
+ *
+ * Az Agent API műveletenként MÁS mezőnevet vár, és mindegy, mennyire szabályos
+ * a törzs, ha a számlakészítő művelethez érkezik be egy sztornó. Ez a teszt
+ * azért olvassa ki a burkot, amit a `sent_body()` szándékosan eldob: a burok
+ * is a kontraktus része.
+ */
+function sent_action(): string
+{
+    $body = '';
+
+    Http::assertSent(function (Request $request) use (&$body): bool {
+        $body = (string) $request->body();
+
+        return true;
+    });
+
+    preg_match('/name="(action-[a-z_]+)"/', $body, $matches);
+
+    return $matches[1] ?? '';
+}
 
 /**
  * A törzs, ahogy a dróton ment.
@@ -191,15 +215,13 @@ it('a VISSZAKÉRDEZÉS törzse érvényes — és LAPOS, nem beallitasok/fejlec'
 
 it('a PDF-LEKÉRÉS törzse érvényes — a kötelező valaszVerzio-val', function () {
     // Enélkül a PDF-archiválás véglegesen bukna, és a nyolcéves megőrzési
-    // kötelezettség mögött nem állna dokumentum.
+    // kötelezettség mögött nem állna dokumentum. Hogy MILYEN verzióval, az a
+    // következő teszt — a séma azt mondta meg, hogy KELL, nem azt, hogy mi.
     Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
 
     app(Invoicer::class)->fetchPdf('2026-A-1');
 
-    $body = sent_body();
-
-    expect(validates_against($body, 'xmlszamlapdf'))->toBeTrue()
-        ->and($body)->toContain('<valaszVerzio>1</valaszVerzio>');
+    expect(validates_against(sent_body(), 'xmlszamlapdf'))->toBeTrue();
 });
 
 it('a SZTORNÓ visszakérdezése a KÜLSŐ AZONOSÍTÓRA keres, nem a rendelésszámra', function () {
@@ -254,10 +276,143 @@ it('a séma által NEM ismert nyelvre nem állít ki — a rendszer áll meg, ne
     // egy env-fájlban helyesnek látszik.
     config()->set('ventpay.invoicing.szamlazz.language', 'cs');
 
+    // `RequestNotBuildable`: egy megépíthetetlen kérésnek saját útja van a
+    // kiállításban — kísérletsor, hibakód a soron, hangos feladás a plafonon.
+    // Egy `InvalidArgumentException` a catch-all ágra esne, ami elengedi a
+    // bérletet és újradob, tehát a sor némán `pending` maradna.
     expect(fn () => app(Invoicer::class)->issue($this->fiscalInvoiceRequest(['language' => 'cs'])))
-        ->toThrow(InvalidArgumentException::class, 'cs');
+        ->toThrow(RequestNotBuildable::class, 'cs');
 
     Http::assertNothingSent();
+});
+
+it('a SZTORNÓ OKA rákerül a bizonylatra — a séma erre való mezőt ad', function () {
+    // Az előző kör kihagyta, azzal az érveléssel, hogy semmi nem követeli
+    // meg. Igaz volt és lényegtelen: a séma saját kommentje azt mondja a
+    // `fejlec/megjegyzes`-ről, hogy „itt megadhatod szövegesen a sztornózás
+    // okát", egy érvénytelenítés indoka pedig a vevőnek szól, nem nekünk. Ami
+    // csak a mi adatbázisunkban áll, azt a vevő nem olvassa el.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+
+    app(Invoicer::class)->storno(new StornoRequest(
+        '2026-A-1',
+        "Téves\n kiállítás,   javítva",
+        'credit:c1',
+        'st-1',
+    ));
+
+    $body = sent_body();
+
+    expect(validates_against($body, 'xmlszamlast'))->toBeTrue()
+        // Egy sorba hajtva és vágva, mint minden más nyomtatott szöveg.
+        ->and($body)->toContain('<megjegyzes>Téves kiállítás, javítva</megjegyzes>');
+});
+
+it('a NEM KIMONDOTT ok nem tesz üres mezőt a bizonylatra', function () {
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+
+    app(Invoicer::class)->storno(new StornoRequest('2026-A-1', '  ', 'credit:c1', 'st-2'));
+
+    $body = sent_body();
+
+    expect(validates_against($body, 'xmlszamlast'))->toBeTrue()
+        ->and($body)->not->toContain('<megjegyzes>');
+});
+
+it('MINDEN MŰVELET a SAJÁT multipart mezőnevén megy ki', function () {
+    // A negyedik kör blokkolója, és ugyanaz a hibaosztály, mint a névtér: a
+    // törzs szabályos volt, a BUROK nem. Az Agent API a művelet fajtáját a
+    // multipart mező NEVÉBŐL olvassa ki, nem a gyökérelemből — egy sztornó,
+    // ami a számlakészítő mezőn érkezik, `xmlszamla`-ként validálódna és
+    // elutasítást kapna. Egy elutasítást pedig soha nem próbálunk újra: a
+    // sztornó véglegesen elakadna, és vele az egész visszakérdezés.
+    //
+    // A `send()` már kapott egy fajtát; csak nem használta erre.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+
+    app(Invoicer::class)->issue($this->fiscalInvoiceRequest());
+    expect(sent_action())->toBe('action-xmlagentxmlfile');
+
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+    app(Invoicer::class)->storno(new StornoRequest('2026-A-1', 'teljes', 'credit:c1', 'st-1'));
+    expect(sent_action())->toBe('action-szamla_agent_st');
+
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_query_response())]);
+    app(Invoicer::class)->findByReference('BD-1');
+    expect(sent_action())->toBe('action-szamla_agent_xml');
+
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+    app(Invoicer::class)->fetchPdf('2026-A-1');
+    expect(sent_action())->toBe('action-szamla_agent_pdf');
+});
+
+it('a SZÁMLA és a SZTORNÓ a XML VÁLASZT kéri — különben a törzs egy bináris PDF', function () {
+    // `valaszVerzio` nélkül (vagy 1-gyel) a szolgáltató a PDF-et adja vissza
+    // TÖRZSKÉNT, a számlaszámot pedig HTTP fejlécben. Az adapter `read()`-je
+    // `xmlszamlavalasz`-t vár, tehát minden számlára „a válasz nem olvasható
+    // XML"-t mondana — nyolc újrapróbálás, `abandoned` — MIKÖZBEN a
+    // szolgáltatónál valódi, sorszámozott számla keletkezett.
+    //
+    // A kettes verzió az, ami XML-t ad, base64 PDF-fel a `<pdf>` elemben.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+
+    app(Invoicer::class)->issue($this->fiscalInvoiceRequest());
+
+    $invoice = sent_body();
+
+    expect(validates_against($invoice, 'xmlszamla'))->toBeTrue()
+        ->and($invoice)->toContain('<valaszVerzio>2</valaszVerzio>');
+
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+
+    app(Invoicer::class)->storno(new StornoRequest('2026-A-1', 'teljes visszatérítés', 'credit:c1', 'st-1'));
+
+    $storno = sent_body();
+
+    // A sztornónál a `valaszVerzio` helye MÁS a sémában (a `guardian` után,
+    // nem a `szamlaLetoltesPld` után) — és egy rossz helyre tett elem ugyanúgy
+    // elutasítás, mint egy hiányzó.
+    expect(validates_against($storno, 'xmlszamlast'))->toBeTrue()
+        ->and($storno)->toContain('<valaszVerzio>2</valaszVerzio>')
+        // És NEM kéri a PDF-et a válaszba: a sztornó okirata külön, a saját
+        // gyökerén jön le. Egy bináris válasz egy érvénytelenítésre az, amit
+        // nem lehet elolvasni és nem lehet újrapróbálni.
+        ->and($storno)->toContain('<szamlaLetoltes>false</szamlaLetoltes>');
+});
+
+it('a PDF-LEKÉRÉS is a XML választ kéri, nem a bináris törzset', function () {
+    // Az előző kör ide `1`-et írt, és szerződéses teszttel meg is erősítette.
+    // A séma tényleg KÖTELEZŐVÉ teszi az elemet — csak épp az `1` az, aminek a
+    // törzse maga a PDF bájtsor. Az adapter XML-t olvas, tehát a lekérés
+    // determinisztikusan elhasalt volna, és a nyolcéves megőrzés mögött nem
+    // állt volna okirat. A séma elolvasása megválaszolta, hogy KELL; azt nem,
+    // hogy MI.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+
+    app(Invoicer::class)->fetchPdf('2026-A-1');
+
+    $body = sent_body();
+
+    expect(validates_against($body, 'xmlszamlapdf'))->toBeTrue()
+        ->and($body)->toContain('<valaszVerzio>2</valaszVerzio>');
+});
+
+it('a VEZÉRLŐKARAKTER nem jut ki a törzsbe — az ügyfél attól még számlázható', function () {
+    // A `htmlspecialchars` az XML 1.0-ban tiltott vezérlőkaraktereket
+    // ÉRINTETLENÜL hagyja, a vevő neve és címe pedig nem megy át a
+    // `oneLine()`-on. Egy ilyen karakter az ügyfél nevében értelmezhetetlen
+    // törzset ad → elutasítás → soha nem próbáljuk újra → az az ügyfél
+    // egyszerűen nem számlázható, és a hibakód rá mutat, nem ránk.
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+
+    app(Invoicer::class)->issue($this->fiscalInvoiceRequest([
+        'buyer' => $this->fiscalBuyer("Teszt\x0BKft"),
+    ]));
+
+    $body = sent_body();
+
+    expect(validates_against($body, 'xmlszamla'))->toBeTrue()
+        ->and($body)->not->toContain("\x0B");
 });
 
 it('MIND A NÉGY törzs megnevezi a SAJÁT névterét', function () {
@@ -277,6 +432,25 @@ it('MIND A NÉGY törzs megnevezi a SAJÁT névterét', function () {
             ->and($xsd)->toContain('elementFormDefault="qualified"');
     }
 });
+
+/**
+ * A LEKÉRDEZÉS válasza — ami NEM `xmlszamlavalasz`.
+ *
+ * A dokumentáció szerint egy talált bizonylatra a gyökér `<szamla>`, és a
+ * sorszám az `alap/szamlaszam` alatt áll; `xmlszamlavalasz` csak HIBÁRA jön,
+ * `sikeres=false`-szal. Az adapter mindenhol az utóbbit várta, tehát a
+ * visszakérdezés soha nem tudott „megtaláltam"-ot mondani — mindent
+ * „nem tudtam megkérdezni"-nek olvasott, és a védelem, ami miatt létezik,
+ * tétlen maradt.
+ */
+function szamlazz_query_response(string $number = '2026-A-1'): string
+{
+    return '<?xml version="1.0" encoding="UTF-8"?>'
+        .'<szamla><alap>'
+        ."<szamlaszam>{$number}</szamlaszam>"
+        .'<kelt>2026-04-10</kelt>'
+        .'</alap></szamla>';
+}
 
 function szamlazz_response(string $number = '2026-A-1'): string
 {

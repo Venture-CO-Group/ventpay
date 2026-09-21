@@ -37,17 +37,14 @@ return new class extends Migration
             $table->timestampTz('written_off_at')->nullable();
         });
 
-        DB::statement(
-            "update billing_documents set written_off_at = updated_at where status = 'uncollectible'"
-        );
-
-        DB::statement(
-            "alter table billing_documents add constraint billing_documents_written_off_consistently
-             check ((status = 'uncollectible') = (written_off_at is not null))"
-        );
-
-        // The freeze trigger is an allow-list, so a column it has not heard of
-        // is frozen — and this one has to move exactly once, when the document
+        // THE TRIGGER FIRST, then the backfill. In the other order the backfill
+        // is refused on any database that already holds a written-off document:
+        // the freeze trigger is an allow-list, the OLD function has never heard
+        // of this column, and `to_jsonb(new) - movable` sees a row that changed.
+        // Green on an empty test database, a stopped deploy on a real one — the
+        // second reviewer reproduced it with a single `uncollectible` row.
+        //
+        // The column this one has to let move exactly once, when the document
         // is written off.
         DB::unprepared(<<<'SQL'
             create or replace function ventpay_billing_document_frozen()
@@ -120,6 +117,25 @@ return new class extends Migration
             end;
             $$;
         SQL);
+
+        DB::statement(
+            "update billing_documents set written_off_at = updated_at where status = 'uncollectible'"
+        );
+
+        // NOT VALID, then VALIDATE: the repo's own expand → backfill →
+        // constrain rule. Added the other way it takes an ACCESS EXCLUSIVE
+        // lock for a full scan of a table every billing run writes to, and a
+        // deploy holds it for as long as the scan takes. NOT VALID checks new
+        // rows immediately and takes the lock for an instant; VALIDATE walks
+        // the existing ones behind a share lock that lets writes through.
+        DB::statement(
+            "alter table billing_documents add constraint billing_documents_written_off_consistently
+             check ((status = 'uncollectible') = (written_off_at is not null)) not valid"
+        );
+
+        DB::statement(
+            'alter table billing_documents validate constraint billing_documents_written_off_consistently'
+        );
     }
 
     public function down(): void

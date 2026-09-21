@@ -228,7 +228,12 @@ it('a sztornó és a helyesbítő a SZÁMLASZÁMRA hivatkozik', function () {
         // És a két KÖTELEZŐ logikai érték, amit az előző kör — jó okfejtéssel,
         // rossz tényeken — kivett innen.
         ->and($body)->toContain('<eszamla>true</eszamla>')
-        ->and($body)->toContain('<szamlaLetoltes>true</szamlaLetoltes>');
+        // `false`, és ez SZÁNDÉKOS változás az előző körhöz képest: a
+        // `szamlaLetoltes` kötelező elem, de igazra állítva a szolgáltató a
+        // PDF-et adja vissza a válasz TÖRZSEKÉNT. Egy bináris válasz egy
+        // érvénytelenítésre nem olvasható és nem újrapróbálható; a sztornó
+        // okirata a saját gyökerén jön le.
+        ->and($body)->toContain('<szamlaLetoltes>false</szamlaLetoltes>');
 });
 
 it('a PROFORMA nem állítható ki — a kérője nem hordoz címet és adóbontást', function () {
@@ -453,6 +458,84 @@ it('a végpont csak a szolgáltató HOSZTJA lehet', function () {
         ->toThrow(InvalidArgumentException::class);
 
     Http::assertNothingSent();
+});
+
+it('a MEGTALÁLT bizonylat válasza egy `szamla` dokumentum, nem `xmlszamlavalasz`', function () {
+    // A dokumentáció szerint egy TALÁLAT gyökere `<szamla>`, a sorszám az
+    // `alap/szamlaszam` alatt; `xmlszamlavalasz` csak HIBÁRA jön. Az adapter
+    // mindkét esetre az utóbbit várta, tehát a visszakérdezés soha nem tudott
+    // „megtaláltam"-ot mondani — mindent „nem tudtam megkérdezni"-nek olvasott.
+    //
+    // Bukásirányban ez biztonságos volt (második számla nem ment ki), de a
+    // védelem, ami miatt az egész visszakérdezés létezik, TÉTLEN maradt: egy
+    // időtúllépés után a kiállítás a kísérleteit a lekérdezésre égette el, és
+    // `abandoned` lett — számla nélkül, kézi munkaként. A #3 ezt „szolgáltatói
+    // döccenő" esetére jósolta; így a NORMÁL működés lett volna.
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0"?><szamla><alap><szamlaszam>2026-A-9</szamlaszam></alap></szamla>'
+    )]);
+
+    $found = app(Invoicer::class)->findByReference('BD-1');
+
+    expect($found)->not->toBeNull()
+        ->and($found->number)->toBe('2026-A-9')
+        ->and($found->isFiscal)->toBeTrue();
+});
+
+it('a HIBAFEJLÉC ELUTASÍTÁS, nem kimaradás — a törzs lehet akármi', function () {
+    // `valaszVerzio` nélkül a szolgáltató a hibát HTTP fejlécben adja, a törzs
+    // pedig egy `[ERR]`-rel kezdődő szöveg. XML-ként olvasva ez
+    // „értelmezhetetlen válasz" → KIMARADÁS → újrapróbálás. Csakhogy egy
+    // elutasítást újrapróbálni pont az, amit ez az osztály sehol nem tesz: a
+    // DOWN és a REFUSED két különböző esemény, és a kettő összekeverése itt
+    // fordítva sült el, mint bárhol máshol.
+    Http::fake(['szamlazz.example/*' => Http::response('[ERR] Hibás adat', 200, [
+        'szlahu_error_code' => '54',
+        'szlahu_error' => 'Rossz%20ad%C3%B3sz%C3%A1m',
+    ])]);
+
+    expect(fn () => app(Invoicer::class)->issue($this->fiscalInvoiceRequest()))
+        ->toThrow(InvoicerRejected::class);
+});
+
+it('a hibafejléc ÜZENETE nem kerül a kivételbe — csak a kódja', function () {
+    // A szolgáltató üzenete a kérést idézi vissza: a vevő nevét, az adószámát.
+    // Ez a szöveg egy `last_error_code` oszlopba és egy naplósorba menne.
+    Http::fake(['szamlazz.example/*' => Http::response('[ERR]', 200, [
+        'szlahu_error_code' => '54',
+        'szlahu_error' => 'Teszt%20Kft%20ad%C3%B3sz%C3%A1ma%20hib%C3%A1s',
+    ])]);
+
+    try {
+        app(Invoicer::class)->issue($this->fiscalInvoiceRequest());
+
+        throw new RuntimeException('A hibafejléc NEM állította meg a kiállítást.');
+    } catch (InvoicerRejected $e) {
+        expect($e->errorCode)->toBe('54')
+            ->and($e->getMessage())->not->toContain('Teszt')
+            ->and($e->getMessage())->not->toContain('adószáma');
+    }
+});
+
+it('a SZINTETIKUS „unknown" kódot NEM lehet „nincs ilyen"-nek konfigurálni', function () {
+    // Az `unknown` nem a szolgáltatótól jön: az adapter gyártja, ha a választ
+    // nem tudja értelmezni. Not-found-nak minősítve BÁRMELY olvashatatlan
+    // válasz azt jelentené, hogy „a bizonylat nem létezik" — és a sztornó
+    // ágon, egy emberi megállapítás után, ez MÁSODIK sztornó egy valódi,
+    // sorszámozott számlára. Egy hibakódlistát töltő embertől ez teljesen
+    // kézenfekvő félrelépés, tehát nem elég nem megtenni: tiltani kell.
+    config()->set('ventpay.invoicing.szamlazz.not_found_codes', ['unknown', '7']);
+
+    // ÉRVÉNYES XML, hibakód NÉLKÜL — így születik az `unknown`. Egy nem-XML
+    // válasz nem mérné ezt: az már a feldolgozás előtt kimaradásként áll meg,
+    // és a lenti ág meg sem szólal. (Az első alakom pont ezt csinálta, és a
+    // mutáció túlélte.)
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0"?><xmlszamlavalasz><sikeres>false</sikeres></xmlszamlavalasz>'
+    )]);
+
+    expect(fn () => app(Invoicer::class)->findByReference('BD-1'))
+        ->toThrow(InvoicerUnavailable::class);
 });
 
 it('a visszakérdezés csak a MEGNEVEZETT hibakódra mond „nincs ilyen"-t', function () {

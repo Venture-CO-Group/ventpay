@@ -4150,12 +4150,51 @@ kontraktus, amihez a másik fél gépi leírást ad — XSD, JSON Schema, OpenAP
 attól a pillanattól nem értelmezés kérdése. Az olvasás négyszer siklott át
 azon, amit egy `xmllint` másodpercek alatt megmond.
 
+### A negyedik kör: a séma nem az egész kontraktus
+
+És a szabálynak van egy folytatása, amit a következő kör tanított meg. **A négy
+XSD a KÉRÉS TÖRZSÉT írja le. A kontraktus ennél nagyobb**, és ami kimaradt
+belőle, az súlyosabb volt mindennél, amit a sémák megfogtak:
+
+- **a burok.** Az Agent API a művelet fajtáját a multipart MEZŐ NEVÉBŐL olvassa
+  ki, nem a gyökérelemből. Mind a négy tökéletesen érvényes törzs a
+  számlakészítő mezőn ment volna ki — a sztornó `xmlszamla`-ként validálódik,
+  elutasítás, és egy elutasítást soha nem próbálunk újra
+- **a válasz.** `valaszVerzio` nélkül a válasz TÖRZSE a PDF bájtsor, a
+  számlaszám HTTP fejlécben. Az adapter XML-t olvas: **minden egyes számla**
+  „olvashatatlan válasz" lett volna, vagyis kimaradás, nyolc újrapróbálás,
+  `abandoned` — miközben a szolgáltatónál valódi, sorszámozott, NAV felé
+  bejelentett számla áll, amiről a rendszer nem tud
+- **a lekérdezés válasza egy MÁSIK dokumentum.** Találatra `<szamla>` jön,
+  nem `xmlszamlavalasz`. A visszakérdezés így soha nem tudott „megtaláltam"-ot
+  mondani — jó irányban tévedett, de a védelem, ami miatt az egész létezik,
+  tétlen volt
+
+Ugyanaz az alakzat, egy szinttel feljebb: **a séma megválaszolta, hogy MI megy
+ki, és nem azt, hogy HOGYAN és mi jön vissza.** A válaszoldalnak ma sincs
+fixtúrája a repóban — a #3 (xi) ezt viszi tovább.
+
+És egy nyereség, ami nem javítás: a lekérdező dokumentáció kimondja a
+„nincs ilyen bizonylat" kódját — **`7`** —, amire a `SZAMLAZZ_NOT_FOUND_CODES`
+három packeten át üresen várt. *Üresen hagyva egyetlen időtúllépés a bizonylat
+mind a nyolc kísérletét egy lekérdezésre égette volna el, ami soha nem tud
+feloldódni.* A kapu nyitva marad a sandbox-megerősítésig; az nem marad nyitva,
+hogy senki nem tudja az értéket.
+
 ### Mérés
 
-Tíz ültetett defekt, mind piros — hat az első körből, négy a harmadikból (a
-nyelv-értékkészlet, a sztornó keresési neve, a leírás pillanatának
-egyszeri mozdulása, és a státuszához kötöttsége). `make check`: 2701 passed,
-55 769 assertions.
+Tizenhét ültetett defekt, mind piros — hat az első körből, négy a harmadikból
+(a nyelv-értékkészlet, a sztornó keresési neve, a leírás pillanatának egyszeri
+mozdulása, és a státuszához kötöttsége), hét a negyedikből (a művelet
+mezőneve, a válaszverzió, a hibafejléc, a lekérdezés válaszalakja, a
+vezérlőkarakterek, a szintetikus hibakód, és a migráció sorrendje éles adaton).
+`make check`: 2715 passed, 55 851 assertions.
+
+Egy teszt külön nevet érdemel: a `MigrationsRunOnADatabaseThatHasDataTest`
+visszagördül egy lépést, betesz EGY leírt követelést, és újra előre migrál. A
+`written_off_at` migrációja azért volt zöld, mert a tesztadatbázis üres —
+éles adaton a saját backfilljét utasította vissza a fagyasztó trigger. *Egy
+migrációnak nem az üres adatbázison kell működnie.*
 
 **Amit a #3 nyitva hagy, és emberi döntés:** a fizetési mód szövege, a
 fizetési határidő napszáma és a bizonylat nyelve konfigurációban áll,

@@ -465,19 +465,28 @@ return [
             'allowed_hosts' => ['szamlazz.hu'],
 
             // Which refusal to a lookup means "there is no such document".
-            // Empty on purpose, and it is not a placeholder: this list comes
-            // from the provider's published error codes and has to be filled
-            // in from HUMAN-QUEUE #3 before INVOICING_LIVE. Until then every
-            // refusal reads as "we could not find out", which stops issuing
-            // after an outage rather than risking a second invoice — the safe
-            // side of a trade that is not symmetric.
-            // Trimmed, because "13, 54" from an .env file would otherwise
+            //
+            // `7`, from the provider's own documentation of the query root:
+            // *"Missing data: invoice xml (unknown invoice number, order
+            // number or external identifier)"*. That sentence is the whole
+            // reason this key exists, and it stayed empty for three packets
+            // because nobody had read it. Empty, every refusal read as "we
+            // could not find out" — the safe side of an asymmetric trade, but
+            // it meant a single timeout burned a document's eight attempts on
+            // a lookup that could never resolve, and left it `abandoned`.
+            //
+            // Still overridable, because a published code can change and a
+            // deployment should not be the way to react. HUMAN-QUEUE #3 keeps
+            // the sandbox confirmation open; what is no longer open is whether
+            // anybody knows the value.
+            //
+            // Trimmed, because "7, 54" from an .env file would otherwise
             // carry a space into the comparison and the second code would
             // never match — a protection quietly weaker than the environment
             // says it is.
             'not_found_codes' => array_values(array_filter(array_map(
                 'trim',
-                explode(',', (string) env('SZAMLAZZ_NOT_FOUND_CODES', ''))
+                explode(',', (string) env('SZAMLAZZ_NOT_FOUND_CODES', '7'))
             ))),
 
             // The published Agent API endpoint. In configuration rather than in

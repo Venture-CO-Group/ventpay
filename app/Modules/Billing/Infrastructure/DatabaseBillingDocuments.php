@@ -784,6 +784,12 @@ final class DatabaseBillingDocuments implements BillingDocuments
             // ago and touched last week sorted to the bottom of a list whose
             // whole purpose is to surface exactly that one.
             ->orderBy('written_off_at')
+            // And then by id, because the column is second-resolution: two
+            // claims written off in the same second would otherwise come back
+            // in whatever order the plan happened to produce, and a worklist
+            // that reshuffles between two runs is one an operator cannot work
+            // down.
+            ->orderBy('id')
             ->get()
             ->map(fn (object $row): DocumentRef => $this->toRef($row))
             ->all();
