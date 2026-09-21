@@ -89,12 +89,18 @@ is tilos. Az `aikido` és a `nightvision` kivezetve (2026-09-10).
 
 A `venture-kit` plugin szállítja őket. **Ne generálj agentet, skillt vagy hookot ebbe a repóba.**
 Pénzügyi modul érintésekor a `venture-security` kötelező második reviewer.
-Publikus API érintésekor a `venture-contract-guard` fut (OpenAPI ↔ `@venture/sdk` szinkron,
+Publikus API érintésekor a `venture-contract-guard` fut (OpenAPI ↔ `@venture-co-group/sdk` szinkron,
 PSP-szivárgás, float-keresés).
 
 ## 11. Frontend
 
-Kizárólag `@venture/design` tokenek és `@venture/ui` komponensek. Hardcode-olt szín, spacing
+A scope `@venture-co-group`, nem `@venture` — és ez nem elírás. A csomagok a GitHub
+Packagesből jönnek, ami megköveteli, hogy a scope a tulajdonos szervezet neve legyen;
+a `venture` nevű GitHub szervezet 2015 óta máshoz tartozik. (Tulajdonosi döntés,
+2026-09-21, HUMAN-QUEUE #56. Az ár kimondva: a név hosszabb, és minden import sorában
+látszik.)
+
+Kizárólag `@venture-co-group/design` tokenek és `@venture-co-group/ui` komponensek. Hardcode-olt szín, spacing
 vagy font nincs. Hiányzó komponenst **jelenteni** kell, nem lokálisan legyártani.
 Pénzt a frontend nem számol — minden összeg a backendtől jön, formázva is.
 

@@ -13,7 +13,7 @@
 | Ticketing | ventSupport | saját ticket modell |
 | Malware scan, SIEM, backup verify | ventSec | saját ClamAV bekötés |
 | Link / QR + mérés | ventURL | saját rövidítő |
-| Design tokenek, UI komponensek | @venture/design, @venture/ui | beégetett szín, spacing, font |
+| Design tokenek, UI komponensek | @venture-co-group/design, @venture-co-group/ui | beégetett szín, spacing, font |
 | Kripto primitívek | @venture/crypto-core, @venture/kms | saját kripto |
 
 Ha a gazda még nem él: **log + `TODO ventX`**. Soha nem "ideiglenes saját megoldás".

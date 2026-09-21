@@ -4,9 +4,9 @@ paths: ["resources/**/*.vue", "resources/**/*.ts", "resources/**/*.css", "**/*.v
 
 # Frontend — design tokenek
 
-- Beégetett szín, spacing, font **tilos**. Minden `@venture/design` tokenből jön.
-- Új komponens előtt keress `@venture/ui`-ban. Ha hiányzik, jelentsd — ne gyárts csendben lokális párhuzamost.
-- `@venture/design` és `@venture/ui` app-repóból nem szerkeszthető.
+- Beégetett szín, spacing, font **tilos**. Minden `@venture-co-group/design` tokenből jön.
+- Új komponens előtt keress `@venture-co-group/ui`-ban. Ha hiányzik, jelentsd — ne gyárts csendben lokális párhuzamost.
+- `@venture-co-group/design` és `@venture-co-group/ui` app-repóból nem szerkeszthető.
 - Arculat: dark premium "liquid glass", accent `#5B7CFF`, háttér `#070A10` / `#0A0D13`,
   Space Grotesk (display), Inter (body), JetBrains Mono (kód/adat), 8pt rács.
   A glow-line az app saját variánsával jelenik meg. Ezek tokenként hivatkozandók, nem literálként.
