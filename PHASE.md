@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M6.3c — a Számlázz.hu sémája (`feat/m6-szamlazz-schema`)
+**Aktuális packet:** M6.4 — a zárás visszanyitása (`feat/m6-reopen-period`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -16,7 +16,7 @@
 | M3 — Adó + FX + Számlázz.hu (Track C) | ✅ kész | `m3` |
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | 🟡 részben kész (M5.1 és az SDK blokkolva, #56) | — |
-| M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3 kész) | — |
+| M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész) | — |
 
 ## M5.3 packet állapota — Kimenő webhook-kézbesítés (2026-09-17)
 
@@ -4605,3 +4605,203 @@ Ennél a packetnél ezt ötször kellett feltenni, mindig utólag. A következő
 egyszer kell, az elején.
 
 
+
+
+---
+
+## M6.4 packet — a zárás visszanyitása (2026-09-21)
+
+Ág: `feat/m6-reopen-period`. HUMAN-QUEUE #33, tulajdonosi döntés 2026-09-19.
+
+### Amit a zárás eddig nem tudott
+
+Semmit visszavenni. Az `accounting_periods` táblán az alkalmazás-szerepnek
+nincs `update` és nincs `delete` joga — szándékosan, mert egy UPDATE-tel
+visszanyitható zárás nem zárás. Csakhogy ettől egy elgépelt hónapszámmal vagy
+egy félreértett riporttal lezárt hónap **örökre** zárva maradt, és minden
+későbbi hónap rekonciliációja egy végponton állt, ami soha nem volt igaz.
+
+A fegyelem helyes volt. A kijárat hiánya nem.
+
+### Amit a tulajdonos megadott — és amit nem
+
+Nem szerkeszthető zárást. **A zárás sora marad**: nem törlődik, nem íródik
+felül, és a visszanyitás három új oszlopba kerül mellé, indokkal és névvel.
+Aki a könyvet olvassa, azt látja, hogy a hónapot lezárták, majd valaki,
+valamiért, visszanyitotta. *Egy eltüntetett zárás egy meg nem történt döntés.*
+
+**A TULAJDONOSI KAPCSOLATON — és ez egy javítás, nem az első alak.** Az első
+megoldásom oszlopszintű `grant update`-et adott az alkalmazás-szerepnek a három
+visszanyitás-oszlopra. Jó mérnöki érv volt mögötte: a write a row level security
+alatt marad, és egy tranzakcióban fut az auditsorral. Csak épp **egy írásban
+rögzített, ezzel ellentétes tulajdonosi döntés ellenében** — a #33 szó szerint
+azt mondja, hogy az `accounting_periods` az alkalmazás-szerep számára `select`
+és `insert` marad, és a parancs a tulajdonosi kapcsolaton fut.
+
+A második reviewer megállította. Jogosan: *egy éles adatbázis-szerep jogait nem
+mérnöki érv tágítja.* A tulajdonost megkérdeztem, és azt választotta, amit már
+leírt (2026-09-21).
+
+**Az ára kimondva.** Két kapcsolat, két tranzakció: a visszanyitás és az
+auditsor nem egy egységben mennek, tehát egy rosszkor megszakadó parancs
+hagyhat visszanyitást auditsor nélkül. A sorrend ezért az, hogy a **visszanyitás
+megy előre** — a periódus sora maga hordozza a kit/miért/mikort, tehát a nyom
+soha nem tűnik el, csak az index hozzá. A fordított sorrend auditsort hagyna
+egy meg nem történt eseményről, ami rosszabb.
+
+**És egy dolog, amit a mérés mondott meg, nem az olvasás.** A tulajdonosi
+kapcsolaton a row level security **nem feltétlenül alkalmazódik**: egy
+superuser a `force`-ot is megkerüli, a fejlesztői owner-szerep pedig superuser.
+Megmértem: a tenant-változó beállítását kitörölve minden teszt zöld marad.
+Tehát ami itt ténylegesen izolál, az a **kézzel kiírt `tenant_id` predikátum** —
+a `set_config` arra való, hogy a write egy olyan telepítésen is helyes legyen,
+ahol az owner nem superuser, és az a telepítés az, amit élesben akarunk.
+
+**Részleges egyediségi index** (`where reopened_at is null`). Egy visszanyitott
+hónapnak újra zárhatónak kell lennie, a zárás pedig `insert`. Az index így
+tovább mondja azt, amit érdemes — egy hónap egyszerre legfeljebb egyszer zárt
+—, miközben a zárások és visszanyitások története alatta gyűlik.
+
+### A szabály, ami a döntésben nem szerepelt — és a fele, amit elrontottam
+
+Egy korábbi hónap **nem nyitható vissza, amíg egy későbbi zárva van**. Április
+zárása azt állítja, hogy március végleges; márciust alóla kihúzva április egy
+elmozdult végponton állna, és a rendszerben **semmi nem mondaná meg, hogy
+áprilist újra kell nézni**. A könyvek egyeznének önmagukkal, ok nélkül — pont
+az a hiba, ami ellen ez az egész osztály létezik.
+
+Ezt megírtam. **A másik felét nem**, és a reviewer megtalálta: a `close()`
+semmit nem nézett a korábbi hónapokról, tehát ugyanaz az állapot két ártatlan
+paranccsal előállt:
+
+```
+close(március) → reopen(március) → close(április)
+```
+
+Április végleges egy nyitott március fölött, hibaüzenet sehol — és onnan
+márciust **visszanyitni sem lehet**, mert nincs álló zárása. Két lépés, és
+nincs kiút.
+
+*Egy egyoldalúan kikényszerített invariáns nem invariáns.* A megkülönböztetés,
+ami nélkül a szabály használhatatlan volna: csak egy **visszanyitott** hónap
+blokkol. Egy hónap, amit soha nem zártak le, minden első zárás előtt ott van —
+és arra hivatkozva a könyv el sem indulhatna.
+
+### A parancs kimondja a döntés MÁSODIK felét is
+
+Visszanyitni könnyű anélkül végiggondolni, mi jár vele. A parancs kiírja:
+
+- a hónap a zárás **előtti** állapotára áll vissza — a futások megint
+  beleírhatnak, tehát **új nyitott tételek jelenhetnek meg** ott, ahol a könyv
+  azt mondta, nincs egy sem;
+- a következő zárás **újra lefuttatja a lefedettség-ellenőrzést** — de a
+  meglévő futásokra, a zárás előttieket is beleértve. **Tulajdonosi döntés,
+  2026-09-21:** friss futás nem kell. Ha a hónap rendben volt és csak a
+  hónapszám volt rossz, nincs mit újrafuttatni; friss futást követelve a hónap
+  addig állna nyitva, amíg a napi job rá nem fut. Ha a SZÁMOK voltak rosszak, a
+  rekonciliáció újrafuttatása az operátor dolga — és a parancs ezt ki is
+  mondja, ahelyett hogy olyat ígérne, amit a kód nem tart be. *A reviewer ezt
+  is megtalálta: a parancs szövege „nulláról"-t ígért, a kód a régi futásokat
+  fogadta el, és a saját tesztem neve az ellenkezőjét állította annak, amit
+  mért.*
+- és amíg ez a hónap nincs újra lezárva, **semelyik későbbi nem zárható**.
+
+### A verseny, ami nem záródott be — és a komment, ami azt mondta, hogy be
+
+A második kör egy dolgot talált, amit én **állítottam** a kódban, és nem volt
+igaz. A visszanyitás `lockForUpdate`-tel olvassa a márciusi sort, és a komment
+azt mondta, ez tartja távol a párhuzamos áprilisi zárást. Nem tartja: a
+`close(április)` márciushoz **hozzá sem ér** — sima `SELECT`-tel olvassa (ami
+Postgresben soha nem torlódik egy sorzáron), és egy MÁSIK sorba szúr be. Két
+diszjunkt sor, semmi nem sorosítja őket, READ COMMITTED alatt mindkét
+ellenőrzés átmegy a másik commitja előtt felvett snapshoton. A reviewer
+reprodukálta: **április végleges egy nyitott március fölött, mindkét parancs
+sikeres, hibaüzenet sehol.**
+
+A javítás egy `pg_advisory_xact_lock` a bérlőre, mindkét oldalon — és ez az
+egyetlen eszköz, ami ideér, mert a két művelet **két külön kapcsolaton** fut.
+A `close()` őre egyben a tranzakcióján BELÜLRE került; kívül maradva a zár nem
+fedett volna semmit.
+
+*Egy hamis konkurencia-állítás egy komment mellett, egy visszafordíthatatlan
+invariáns fölött, pont az, amiért második reviewer van.*
+
+### És ugyanaz a vakfolt, másodszor
+
+A `down()` javítása — „töröld a felülírt sorokat, mielőtt visszateszed a teljes
+unique-ot" — **csak superuser ownerrel működik.** A táblán `force row level
+security` van, ami a tulajdonosra is vonatkozik, a migráció pedig az owner
+kapcsolaton fut, ahol semmi nem állítja be a tenant-változót. Egy nem-superuser
+ownerrel a `DELETE` **némán nulla sort érint**, és a unique ugyanazzal a
+duplakulcs-hibával hasal el, mint javítás előtt. A kézi mérésem azért volt
+zöld, mert a fejlesztői owner superuser.
+
+Ez **ugyanaz a vakfolt, mint a `set_config`-nál**, egy réteggel lejjebb, és
+ugyanabban a packetben másodszor. A javítás egy `no force row level security`
+a törlés köré. A tanulság a packet másik szabálya:
+
+**Az owner kapcsolaton futó írást soha nem szabad úgy megírni, hogy a
+fejlesztői owner superuser voltára támaszkodik.** Amit ott a fejlesztői gép
+zöldre fut, az élesben némán nulla sort érinthet.
+
+### A packet szabálya
+
+**Egy mérnöki érv nem bírálja felül a tulajdonos írásba adott döntését.** Az
+oszlopszintű grant tényleg szűkebb volt, mint egy teljes `update`, és tényleg
+jobb tulajdonságai voltak. Ettől még egy éles adatbázis-szerep jogait tágította
+volna egy olyan mondattal szemben, amit a tulajdonos leírt — és a javaslatot
+nem úgy tettem, hogy megkérdeztem volna, hanem úgy, hogy közben **átírtam a
+#33 sorát**, hogy az új megoldást írja le. A régi mondat ott maradt mellette,
+önmagának ellentmondva.
+
+*Ha egy döntést felül kell bírálni, a felülbírálat egy külön mondat, dátummal —
+nem az eredeti átírása.*
+
+### Mérés
+
+Nyolc ültetett defekt, mind piros: a hiányzó „egyszer nyitható vissza" trigger ·
+a három oszlop együttmozgásának kényszere · a visszanyitás, ami megelőzi a
+zárást · a későbbi zárt hónap figyelmen kívül hagyása · a korábbi visszanyitott
+hónap figyelmen kívül hagyása a záráskor · az `isClosed()`, ami nem nézi a
+visszanyitást · a kézzel kiírt `tenant_id` predikátum a tulajdonosi
+kapcsolaton · és a `down()`, ami egy visszanyitott + újra lezárt hónapon
+duplakulcs-hibával elhasalt.
+
+A második körből még négy: a `close()` és a `reopen()` zárja külön-külön, a
+zár bérlőre szólása (globálisra cserélve két bérlő egymás mögött állna), és a
+„nem vehet részt a hívó tranzakciójában" őr.
+
+`make check`: 2745 passed, 55 998 assertions. `migrate:refresh` zöld, és a
+`down()` egy visszanyitott-újrazárt hónapot hordozó bázison is lefut — kézzel
+megmérve, mert ezt üres adatbázison semmi nem mutatja meg.
+
+A zárat két teszt méri, és egyik sem versenyt játszik le — az nem
+determinisztikus. Egy harmadik session megfogja a zárat, a művelet
+`statement_timeout`-ba fut, és a hónap érintetlen marad. Ez annyit bizonyít,
+hogy a zárat tényleg megfogják; hogy a zár elég-e, azt a reviewer mérése
+mondja meg — és megmondta: a zár a KAPCSOLATHATÁRON ÁTÉR (owner tartja, app
+próbálkozik → sorosít; másik bérlő → nem áll sorba), holtpont nincs (egyik
+művelet sem szerez semmit az advisory lock előtt, és az auditsor beszúrása nem
+tart zárat), és a `no force` / `force` pár nem hagy ablakot (tranzakcionális,
+és `AccessExclusiveLock` alatt kívülről nem is olvasható).
+
+### Három korlát, amit nyitva hagytunk — kimondva
+
+A packet nem old meg mindent, és a #33 mostantól név szerint hordozza, mi
+maradt: a zárás **bizonyítéka** felülírható egy későbbi futással (a számok az
+auditból rekonstruálhatók, tehát nyom-részlegesség, nem nyomvesztés); az
+`--operator` **nem hitelesített név**, hanem annyit ér, amennyit a
+shell-hozzáférés — a helye a #56-os admin felület; és a `close()`
+nyitott-tétel-számlálása **a záron kívül** fut, ami ugyanaz a féloldalasság,
+amit a sorrendi invariánsnál most javítottunk, csak egy másik állításon. Ez
+utóbbi megelőzi ezt a packetet, a javítása viszont már készen áll: van egy zár,
+ami lefedné.
+
+*A packet fegyelme nem az, hogy mindent megold, hanem hogy amit nem old meg,
+azt megnevezi.*
+
+Egy meglévő teszt is javult közben: a `MigrationsRunOnADatabaseThatHasDataTest`
+`--step=1`-gyel gördült vissza, tehát mindig a LEGUTOLSÓ migrációt mérte —
+ennek a packetnek az első migrációja észrevétlenül átvette volna a helyét, és
+a teszt zöld maradt volna anélkül, hogy azt méri, amiért megírtuk. A célja most
+néven van nevezve. *Egy teszt, ami „a legutolsót" méri, holnap mást mér.*

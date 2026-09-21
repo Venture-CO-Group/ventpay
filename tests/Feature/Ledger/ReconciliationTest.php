@@ -691,8 +691,9 @@ it('a hónap nem zárható, amit soha nem rekonciliáltunk', function () {
     // Nulla nyitott tétel NEM ugyanaz az állítás, mint „a könyvek egyeznek" —
     // és egy szolgáltatói kimaradás mindkettőt előállítja. A napi job
     // szándékosan túléli a hibát és továbblép; enélkül az így kihagyott hónap
-    // a semmire zárulna, és az `accounting_periods` táblán nincs UPDATE jog,
-    // amivel vissza lehetne nyitni.
+    // a semmire zárulna. Visszanyitni azóta LEHET (#33), de az egy ember
+    // döntése, indokkal és névvel — nem az, amire egy kihagyott hónap
+    // csendben támaszkodhat.
     expect(fn () => reconciler()->close(2026, 3, 'sso-anna'))->toThrow(MonthNotReconciled::class);
 
     expect(reconciler()->isClosed(2026, 3))->toBeFalse();

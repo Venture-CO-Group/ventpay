@@ -725,6 +725,18 @@ return [
         // a month is part of the fiscal record the eight years above cover,
         // the same way the coded reason on a subscription event is. It ends
         // when the period does.
+        //
+        // `reopened_by` is the same fact about the same row and ends the same
+        // way. `reopen_reason` is different and worth its own sentence: it is
+        // FREE TEXT an operator types, so it can carry a customer's name, and
+        // it is deliberately kept anyway — a reopening whose reason has been
+        // pruned away is a month that opened for no recorded cause, which is
+        // the exact defect the column exists to prevent. It is part of the
+        // fiscal record for the same eight years, and it is the operator's
+        // job not to write a person into it. The same reason is copied into
+        // `audit_logs.changes`, which is append-only and has no prune of its
+        // own either — so the sentence lives in two places and ends in
+        // neither before the period does.
         'gateway_events_months' => 24,
         'webhook_log_days' => 90,
 
