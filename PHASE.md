@@ -4630,28 +4630,62 @@ felül, és a visszanyitás három új oszlopba kerül mellé, indokkal és név
 Aki a könyvet olvassa, azt látja, hogy a hónapot lezárták, majd valaki,
 valamiért, visszanyitotta. *Egy eltüntetett zárás egy meg nem történt döntés.*
 
-**Oszlopszintű `grant update`.** A `grant update (reopened_at, reopened_by,
-reopen_reason)` pontosan azt a három oszlopot nevezi meg, amit egy visszanyitás
-mozdít — a `closed_at`, a `closed_by`, az év és a hónap az alkalmazás-szerep
-számára elérhetetlen marad. „A zárás maga nem szerkeszthető" így adatbázis-tény
-maradt, nem a szolgáltatás fegyelme: egy alkalmazáshiba sem tudja elmozdítani
-őket. A kézenfekvő alternatíva — a visszanyitás futtatása a tulajdonosi
-kapcsolaton, ahogy a sémaműveletek mennek — kivitte volna az egészet a
-row level security alól és abból a tranzakcióból, ami az auditsort írja.
+**A TULAJDONOSI KAPCSOLATON — és ez egy javítás, nem az első alak.** Az első
+megoldásom oszlopszintű `grant update`-et adott az alkalmazás-szerepnek a három
+visszanyitás-oszlopra. Jó mérnöki érv volt mögötte: a write a row level security
+alatt marad, és egy tranzakcióban fut az auditsorral. Csak épp **egy írásban
+rögzített, ezzel ellentétes tulajdonosi döntés ellenében** — a #33 szó szerint
+azt mondja, hogy az `accounting_periods` az alkalmazás-szerep számára `select`
+és `insert` marad, és a parancs a tulajdonosi kapcsolaton fut.
+
+A második reviewer megállította. Jogosan: *egy éles adatbázis-szerep jogait nem
+mérnöki érv tágítja.* A tulajdonost megkérdeztem, és azt választotta, amit már
+leírt (2026-09-21).
+
+**Az ára kimondva.** Két kapcsolat, két tranzakció: a visszanyitás és az
+auditsor nem egy egységben mennek, tehát egy rosszkor megszakadó parancs
+hagyhat visszanyitást auditsor nélkül. A sorrend ezért az, hogy a **visszanyitás
+megy előre** — a periódus sora maga hordozza a kit/miért/mikort, tehát a nyom
+soha nem tűnik el, csak az index hozzá. A fordított sorrend auditsort hagyna
+egy meg nem történt eseményről, ami rosszabb.
+
+**És egy dolog, amit a mérés mondott meg, nem az olvasás.** A tulajdonosi
+kapcsolaton a row level security **nem feltétlenül alkalmazódik**: egy
+superuser a `force`-ot is megkerüli, a fejlesztői owner-szerep pedig superuser.
+Megmértem: a tenant-változó beállítását kitörölve minden teszt zöld marad.
+Tehát ami itt ténylegesen izolál, az a **kézzel kiírt `tenant_id` predikátum** —
+a `set_config` arra való, hogy a write egy olyan telepítésen is helyes legyen,
+ahol az owner nem superuser, és az a telepítés az, amit élesben akarunk.
 
 **Részleges egyediségi index** (`where reopened_at is null`). Egy visszanyitott
 hónapnak újra zárhatónak kell lennie, a zárás pedig `insert`. Az index így
 tovább mondja azt, amit érdemes — egy hónap egyszerre legfeljebb egyszer zárt
 —, miközben a zárások és visszanyitások története alatta gyűlik.
 
-### A szabály, ami a döntésben nem szerepelt
+### A szabály, ami a döntésben nem szerepelt — és a fele, amit elrontottam
 
 Egy korábbi hónap **nem nyitható vissza, amíg egy későbbi zárva van**. Április
 zárása azt állítja, hogy március végleges; márciust alóla kihúzva április egy
 elmozdult végponton állna, és a rendszerben **semmi nem mondaná meg, hogy
 áprilist újra kell nézni**. A könyvek egyeznének önmagukkal, ok nélkül — pont
-az a hiba, ami ellen ez az egész osztály létezik. A későbbi hónap jön vissza
-előbb, sorban, mindegyik a saját indokával és nevével.
+az a hiba, ami ellen ez az egész osztály létezik.
+
+Ezt megírtam. **A másik felét nem**, és a reviewer megtalálta: a `close()`
+semmit nem nézett a korábbi hónapokról, tehát ugyanaz az állapot két ártatlan
+paranccsal előállt:
+
+```
+close(március) → reopen(március) → close(április)
+```
+
+Április végleges egy nyitott március fölött, hibaüzenet sehol — és onnan
+márciust **visszanyitni sem lehet**, mert nincs álló zárása. Két lépés, és
+nincs kiút.
+
+*Egy egyoldalúan kikényszerített invariáns nem invariáns.* A megkülönböztetés,
+ami nélkül a szabály használhatatlan volna: csak egy **visszanyitott** hónap
+blokkol. Egy hónap, amit soha nem zártak le, minden első zárás előtt ott van —
+és arra hivatkozva a könyv el sem indulhatna.
 
 ### A parancs kimondja a döntés MÁSODIK felét is
 
@@ -4660,17 +4694,44 @@ Visszanyitni könnyű anélkül végiggondolni, mi jár vele. A parancs kiírja:
 - a hónap a zárás **előtti** állapotára áll vissza — a futások megint
   beleírhatnak, tehát **új nyitott tételek jelenhetnek meg** ott, ahol a könyv
   azt mondta, nincs egy sem;
-- a következő zárás **megint teljes lefedettséget kíván**, nulláról. Nem „a
-  futások, amik akkor ott voltak": befejezett futások a hónap minden
-  pillanatára, újra ellenőrizve. Egy visszanyitott és nyitva hagyott hónap
-  olyan hónap, ami csendben soha nem zárul le.
+- a következő zárás **újra lefuttatja a lefedettség-ellenőrzést** — de a
+  meglévő futásokra, a zárás előttieket is beleértve. **Tulajdonosi döntés,
+  2026-09-21:** friss futás nem kell. Ha a hónap rendben volt és csak a
+  hónapszám volt rossz, nincs mit újrafuttatni; friss futást követelve a hónap
+  addig állna nyitva, amíg a napi job rá nem fut. Ha a SZÁMOK voltak rosszak, a
+  rekonciliáció újrafuttatása az operátor dolga — és a parancs ezt ki is
+  mondja, ahelyett hogy olyat ígérne, amit a kód nem tart be. *A reviewer ezt
+  is megtalálta: a parancs szövege „nulláról"-t ígért, a kód a régi futásokat
+  fogadta el, és a saját tesztem neve az ellenkezőjét állította annak, amit
+  mért.*
+- és amíg ez a hónap nincs újra lezárva, **semelyik későbbi nem zárható**.
+
+### A packet szabálya
+
+**Egy mérnöki érv nem bírálja felül a tulajdonos írásba adott döntését.** Az
+oszlopszintű grant tényleg szűkebb volt, mint egy teljes `update`, és tényleg
+jobb tulajdonságai voltak. Ettől még egy éles adatbázis-szerep jogait tágította
+volna egy olyan mondattal szemben, amit a tulajdonos leírt — és a javaslatot
+nem úgy tettem, hogy megkérdeztem volna, hanem úgy, hogy közben **átírtam a
+#33 sorát**, hogy az új megoldást írja le. A régi mondat ott maradt mellette,
+önmagának ellentmondva.
+
+*Ha egy döntést felül kell bírálni, a felülbírálat egy külön mondat, dátummal —
+nem az eredeti átírása.*
 
 ### Mérés
 
-Öt ültetett defekt, mind piros: a teljes `update` jog az oszlopszintű helyett,
-a hiányzó „egyszer nyitható vissza" trigger, a három oszlop együttmozgását őrző
-kényszer, a későbbi zárt hónap figyelmen kívül hagyása, és az `isClosed()`, ami
-nem nézi a visszanyitást. `make check`: 2736 passed, 55 931 assertions.
+Nyolc ültetett defekt, mind piros: a hiányzó „egyszer nyitható vissza" trigger ·
+a három oszlop együttmozgásának kényszere · a visszanyitás, ami megelőzi a
+zárást · a későbbi zárt hónap figyelmen kívül hagyása · a korábbi visszanyitott
+hónap figyelmen kívül hagyása a záráskor · az `isClosed()`, ami nem nézi a
+visszanyitást · a kézzel kiírt `tenant_id` predikátum a tulajdonosi
+kapcsolaton · és a `down()`, ami egy visszanyitott + újra lezárt hónapon
+duplakulcs-hibával elhasalt.
+
+`make check`: 2741 passed, 55 965 assertions. `migrate:refresh` zöld, és a
+`down()` egy visszanyitott-újrazárt hónapot hordozó bázison is lefut — kézzel
+megmérve, mert ezt üres adatbázison semmi nem mutatja meg.
 
 Egy meglévő teszt is javult közben: a `MigrationsRunOnADatabaseThatHasDataTest`
 `--step=1`-gyel gördült vissza, tehát mindig a LEGUTOLSÓ migrációt mérte —

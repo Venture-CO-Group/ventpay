@@ -26,6 +26,7 @@ use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
@@ -292,6 +293,8 @@ final readonly class DatabaseReconciliation implements Reconciliation
 
         $this->assertCovered($year, $month, $start, $end);
 
+        $this->assertNothingEarlierIsReopened($year, $month);
+
         $now = Date::now();
 
         $this->database->connection()->transaction(function () use ($year, $month, $closedBy, $now): void {
@@ -332,50 +335,100 @@ final readonly class DatabaseReconciliation implements Reconciliation
             );
         }
 
-        $standing = $this->standingClose($year, $month);
+        $tenantId = $this->tenants->id();
 
-        if ($standing === null) {
+        // ON THE OWNER CONNECTION, because the application role has no
+        // `update` on this table and the owner decided it keeps none
+        // (HUMAN-QUEUE #33). The cost is that the write and the audit line are
+        // in two transactions on two connections, and it is paid in the safe
+        // direction: the reopening goes FIRST, so a process that dies in the
+        // gap leaves a month whose row already says who reopened it, why, and
+        // when — the columns ARE the record, and the audit line is the index
+        // into it. The other order would leave an audit line about something
+        // that did not happen.
+        $moved = $this->database->connection('pgsql_owner')->transaction(
+            function () use ($tenantId, $year, $month, $reason, $reopenedBy): int {
+                $owner = $this->database->connection('pgsql_owner');
+
+                // `force row level security` applies to a table's owner, and
+                // the tenant variable lives on the application connection —
+                // so without this the policy would compare against null and
+                // nothing would match.
+                //
+                // BUT IT IS NOT WHAT KEEPS THIS TENANT-SAFE, and the
+                // difference matters: a SUPERUSER bypasses row level security
+                // entirely, FORCE included, and the owner role is one in
+                // development. Measured — removing this line leaves every
+                // test green. So the tenant predicate below is written out by
+                // hand and is the actual isolation here; this line is what
+                // makes the write correct on a deployment where the owner is
+                // not a superuser, which is the one production should have.
+                //
+                // is_local = true: it lasts for this transaction and no
+                // longer, so a pooled owner connection does not carry one
+                // tenant's id into the next thing that borrows it.
+                $owner->statement(
+                    'select set_config(?, ?, true)',
+                    [(string) Config::get('ventpay.tenancy.session_variable'), $tenantId],
+                );
+
+                // Read under a lock on THIS connection, so the checks below
+                // and the write see the same row. Held to the end of the
+                // transaction, which is what stops a concurrent close of a
+                // later month slipping in between the check and the write.
+                //
+                // The `tenant_id` predicate is deliberate and load-bearing,
+                // not belt-and-braces: see above — on this connection row
+                // level security may not be applying at all.
+                $standing = $owner->table('accounting_periods')
+                    ->where('tenant_id', $tenantId)
+                    ->where('year', $year)
+                    ->where('month', $month)
+                    ->whereNull('reopened_at')
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($standing === null) {
+                    throw new InvalidArgumentException(sprintf(
+                        'Accounting month %04d-%02d is not closed, so there is nothing to reopen.', $year, $month,
+                    ));
+                }
+
+                $this->assertNothingLaterIsClosed($owner, $tenantId, $year, $month);
+
+                return $owner->table('accounting_periods')
+                    ->where('id', $standing->id)
+                    ->whereNull('reopened_at')
+                    ->update([
+                        // Inside the transaction, so the recorded moment is
+                        // when the month opened and not when the operator
+                        // pressed return.
+                        'reopened_at' => Date::now(),
+                        'reopened_by' => $reopenedBy,
+                        'reopen_reason' => $reason,
+                    ]);
+            },
+        );
+
+        if ($moved === 0) {
             throw new InvalidArgumentException(
-                sprintf('Accounting month %04d-%02d is not closed, so there is nothing to reopen.', $year, $month)
+                sprintf('Accounting month %04d-%02d was reopened by somebody else first.', $year, $month)
             );
         }
 
-        $this->assertNothingLaterIsClosed($year, $month);
-
-        $now = Date::now();
-
-        $this->database->connection()->transaction(function () use ($standing, $year, $month, $reason, $reopenedBy, $now): void {
-            // Conditional on the row still standing. Two operators reaching
-            // here at once is unlikely and cheap to rule out, and the trigger
-            // behind it turns the loser into an error rather than a second
-            // reopening that overwrites the first one's moment.
-            $moved = $this->table('accounting_periods')
-                ->where('id', $standing)
-                ->whereNull('reopened_at')
-                ->update([
-                    'reopened_at' => $now,
-                    'reopened_by' => $reopenedBy,
-                    'reopen_reason' => $reason,
-                ]);
-
-            if ($moved === 0) {
-                throw new InvalidArgumentException(
-                    sprintf('Accounting month %04d-%02d was reopened by somebody else first.', $year, $month)
-                );
-            }
-
-            $this->audit->record(
-                action: 'accounting_period.reopened',
-                resourceType: 'accounting_period',
-                resourceId: sprintf('%04d-%02d', $year, $month),
-                actor: $this->actors->actor(),
-                // The reason IS the record here. Everywhere else in this
-                // system an audit line names a resource and leaves the prose
-                // out; a reopening has no other artefact, and "the close was
-                // wrong" is the whole of what happened.
-                changes: ['reopened_by' => $reopenedBy, 'reason' => $reason],
-            );
-        });
+        $this->audit->record(
+            action: 'accounting_period.reopened',
+            resourceType: 'accounting_period',
+            resourceId: sprintf('%04d-%02d', $year, $month),
+            actor: $this->actors->actor(),
+            // The reason IS the record here. Everywhere else in this system an
+            // audit line names a resource and leaves the prose out; a
+            // reopening has no other artefact than its own row, and "the close
+            // was wrong, because…" is the whole of what happened. It is also
+            // operator-typed free text in an append-only table with no prune,
+            // which `config/ventpay.php` says out loud under `retention`.
+            changes: ['reopened_by' => $reopenedBy, 'reason' => $reason],
+        );
     }
 
     public function isClosed(int $year, int $month): bool
@@ -410,11 +463,24 @@ final readonly class DatabaseReconciliation implements Reconciliation
      * themselves for no reason, which is the exact failure this whole class
      * exists to prevent. So the later month comes back first, in order, each
      * one with its own reason and its own name.
+     *
+     * Takes the connection because the reopening runs on the owner's: the
+     * check has to see what the write will see, inside the same transaction
+     * and the same lock, or it is a check of a different database.
      */
-    private function assertNothingLaterIsClosed(int $year, int $month): void
-    {
-        $later = $this->table('accounting_periods')
+    private function assertNothingLaterIsClosed(
+        ConnectionInterface $connection,
+        string $tenantId,
+        int $year,
+        int $month,
+    ): void {
+        $later = $connection->table('accounting_periods')
+            ->where('tenant_id', $tenantId)
             ->whereNull('reopened_at')
+            // Months as a single ordered number, so a December close blocks
+            // reopening the previous November and a January close blocks the
+            // December before it. `year > ? or (year = ? and month > ?)` is
+            // the same statement spelled so it can be got wrong.
             ->whereRaw('(year * 12 + month) > ?', [$year * 12 + $month])
             ->orderBy('year')
             ->orderBy('month')
@@ -429,6 +495,46 @@ final readonly class DatabaseReconciliation implements Reconciliation
                 $year,
                 $month,
             ));
+        }
+    }
+
+    /**
+     * The mirror of the rule above, on the other side.
+     *
+     * `reopen()` refuses to pull a month out from under a later close. That
+     * alone leaves the hole open, because the same state can be reached from
+     * the other direction: reopen March while nothing later is closed, then
+     * close April. April would then be final over an open March — the exact
+     * arrangement the reopening guard exists to prevent — and March could no
+     * longer be reopened either, because it has no standing close to reopen.
+     * Two ordinary commands, no error anywhere, and no way back. The second
+     * reviewer found it; the guard was one-sided.
+     *
+     * Only a month that was CLOSED and now stands reopened blocks this. A
+     * month that was simply never closed does not: that is every month before
+     * the first close, and refusing there would mean the books could never
+     * start.
+     */
+    private function assertNothingEarlierIsReopened(int $year, int $month): void
+    {
+        $reopened = $this->table('accounting_periods')
+            ->whereNotNull('reopened_at')
+            ->whereRaw('(year * 12 + month) < ?', [$year * 12 + $month])
+            ->orderByDesc('year')
+            ->orderByDesc('month')
+            ->get(['year', 'month']);
+
+        foreach ($reopened as $row) {
+            if ($this->standingClose((int) $row->year, (int) $row->month) === null) {
+                throw new InvalidArgumentException(sprintf(
+                    'Accounting month %04d-%02d is open after being reopened, and closing %04d-%02d '
+                    .'would make it final over an unfinished month. Close the earlier month first.',
+                    (int) $row->year,
+                    (int) $row->month,
+                    $year,
+                    $month,
+                ));
+            }
         }
     }
 

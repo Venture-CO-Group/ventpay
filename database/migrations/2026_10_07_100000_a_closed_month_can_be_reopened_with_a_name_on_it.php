@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -24,13 +23,18 @@ use Illuminate\Support\Facades\Schema;
  * it again. A reopening only a `psql` history knows about is the same defect
  * as a close that an UPDATE can undo: the absence of a trace.
  *
- * THREE COLUMNS AND A COLUMN-LEVEL GRANT. `grant update (…)` names exactly
- * the three columns a reopening touches, so "a close cannot be edited" stays
- * literally true at the database — the year, the month, `closed_at` and
- * `closed_by` remain beyond the application role's reach, and no application
- * bug can move them. The alternative was running the reopening on the owner
- * connection, which would have put it outside row level security and outside
- * the transaction that writes the audit line.
+ * AND THE APPLICATION ROLE'S PRIVILEGES DO NOT MOVE. This migration adds
+ * columns and constraints and grants nothing: `accounting_periods` stays
+ * `select` and `insert` for the application role, exactly as the decision
+ * says. The reopening runs on the OWNER connection, from a command.
+ *
+ * The first version of this migration did the other thing — a column-level
+ * `grant update` on the three reopening columns — with a real argument behind
+ * it: it keeps the write under row level security and in the same transaction
+ * as the audit line. The second reviewer stopped it, and rightly: it widens a
+ * live database role's privileges against a written owner decision, and no
+ * reviewer and no engineering argument decides that. The owner was asked, and
+ * chose what they had already written (2026-09-21).
  *
  * AND THE UNIQUE INDEX BECOMES PARTIAL. A reopened month has to be closable
  * again, and closing inserts. Scoped to the rows that still stand
@@ -44,8 +48,10 @@ return new class extends Migration
     {
         Schema::table('accounting_periods', function (Blueprint $table): void {
             $table->timestampTz('reopened_at')->nullable();
-            // The ventSSO subject who reopened it. A reopening is a person's
-            // act just as a close is.
+            // The name the operator stated. Not an authenticated identity —
+            // a console command has no signed-in member, and this column is
+            // worth exactly as much as control of the shell that ran it. The
+            // close's own `closed_by` carries the same caveat.
             $table->string('reopened_by', 128)->nullable();
             // Why. Free text, and required by the service rather than by the
             // column, because a column cannot tell a reason from a full stop.
@@ -60,9 +66,19 @@ return new class extends Migration
              )'
         );
 
-        // The three columns move together or not at all, so the three-way
-        // check above can never be the only thing standing between a
-        // half-written reopening and a month that is neither open nor closed.
+        // The three columns move together or not at all, so a half-written
+        // reopening cannot leave a month that is neither open nor closed.
+
+        // And the reopening cannot predate the close it undoes. The moment is
+        // load-bearing — it is what says when the month became writable again
+        // — and one set before `closed_at`, or years ahead, would make the
+        // trail say something that did not happen while `isClosed()`, which
+        // only looks for null, answers "open" regardless.
+        DB::statement(
+            'alter table accounting_periods add constraint accounting_periods_reopened_after_closing
+             check (reopened_at is null or reopened_at >= closed_at)'
+        );
+
         DB::statement('alter table accounting_periods drop constraint accounting_periods_tenant_id_year_month_unique');
 
         DB::statement(
@@ -70,18 +86,15 @@ return new class extends Migration
              on accounting_periods (tenant_id, year, month) where reopened_at is null'
         );
 
-        $role = self::role();
-
-        // COLUMN-LEVEL. Everything else on this row stays unwritable by the
-        // application role, which is what makes "the close itself cannot be
-        // edited" a fact rather than a convention.
-        DB::statement(
-            "grant update (reopened_at, reopened_by, reopen_reason) on accounting_periods to {$role}"
-        );
-
-        // And once. A reopening that already happened does not happen again,
-        // and its moment does not move: the date is what says when the month
-        // became writable, and a later run's items depend on it.
+        // Once. A reopening that already happened does not happen again, and
+        // its moment does not move.
+        //
+        // The trigger fires for EVERY role, the owner included — which is the
+        // point, because the owner connection is the one that performs a
+        // reopening. A future migration that needs to backfill one of these
+        // columns on a reopened row will have to disable it deliberately, and
+        // that is the right amount of friction for a write that rewrites when
+        // a month became writable.
         DB::unprepared(<<<'SQL'
             create or replace function ventpay_accounting_period_reopened_once()
             returns trigger
@@ -105,6 +118,21 @@ return new class extends Migration
         SQL);
     }
 
+    /**
+     * DESTRUCTIVE, and it has to be said rather than discovered.
+     *
+     * Dropping the three columns destroys every record of every reopening —
+     * that much is unavoidable in any `down()` for this change. What is not
+     * obvious is the second half: the partial index allows two rows for one
+     * month (a superseded close and a standing one), and the full unique
+     * constraint this restores cannot hold them. So the superseded rows go
+     * too, and on a database where a month was reopened and closed again that
+     * is a close being deleted, not just a column.
+     *
+     * The first version of this method did not do it, and `migrate:rollback`
+     * simply failed on any such database with a duplicate-key error — which is
+     * a worse answer, because a `down()` that cannot run is not a way back.
+     */
     public function down(): void
     {
         DB::unprepared(<<<'SQL'
@@ -112,35 +140,16 @@ return new class extends Migration
             drop function if exists ventpay_accounting_period_reopened_once();
         SQL);
 
-        $role = self::role();
-
-        DB::statement("revoke update on accounting_periods from {$role}");
+        DB::statement('delete from accounting_periods where reopened_at is not null');
 
         DB::statement('drop index accounting_periods_one_standing_close');
 
+        DB::statement('alter table accounting_periods drop constraint accounting_periods_reopened_after_closing');
         DB::statement('alter table accounting_periods drop constraint accounting_periods_reopened_consistently');
 
         Schema::table('accounting_periods', function (Blueprint $table): void {
             $table->dropColumn(['reopened_at', 'reopened_by', 'reopen_reason']);
             $table->unique(['tenant_id', 'year', 'month']);
         });
-    }
-
-    /**
-     * The application role's name, checked before it reaches a `grant`.
-     *
-     * An identifier cannot be bound as a parameter, so nothing but the
-     * expected shape gets through — the same rule `TenantPolicy` applies, and
-     * for the same reason.
-     */
-    private static function role(): string
-    {
-        $role = (string) Config::get('ventpay.tenancy.app_role');
-
-        if (preg_match('/^[a-z_][a-z0-9_]*$/', $role) !== 1) {
-            throw new RuntimeException("Refusing to use '{$role}' as a SQL identifier.");
-        }
-
-        return $role;
     }
 };

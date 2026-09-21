@@ -46,51 +46,57 @@ it('a leírás-oszlop migrációja LEFUT egy olyan bázison, amin már van leír
 
     $steps = $owner->table('migrations')->where('migration', '>=', $target)->count();
 
-    // Vissza: az oszlop és a kényszer eltűnik, a trigger a régi alakjára áll
-    // vissza — pontosan az az állapot, amiben egy éles bázis van közvetlenül
-    // a deploy előtt.
-    Artisan::call('migrate:rollback', ['--step' => $steps, '--database' => 'pgsql_owner', '--force' => true]);
-
-    expect($owner->getSchemaBuilder()->hasColumn('billing_documents', 'written_off_at'))->toBeFalse();
-
     $tenantId = (string) Str::uuid();
     $documentId = (string) Str::uuid();
+    $draftId = null;
     $now = now();
 
-    $owner->table('tenants')->insert([
-        'id' => $tenantId, 'slug' => 'mig-'.Str::random(6), 'name' => 'Migrációs bérlő',
-        'timezone' => 'Europe/Budapest', 'default_currency' => 'HUF',
-        'created_at' => $now, 'updated_at' => $now,
-    ]);
-
-    // Egy teljes bizonylat a szokásos fixtúrából — az előfizetés és a vevő
-    // idegen kulcsai miatt.
-    $draftId = $this->createBillingDocument($tenantId, 'HUF', 'pgsql_owner');
-    $draft = $owner->table('billing_documents')->where('id', $draftId)->first();
-
-    // A LEÍRT követelés. INSERT és nem UPDATE: a státuszgráf `draft`-ból nem
-    // enged ide, és amit mérünk, az nem a gráf, hanem a backfill.
-    $owner->table('billing_documents')->insert([
-        'id' => $documentId,
-        'tenant_id' => $tenantId,
-        'subscription_id' => $draft->subscription_id,
-        'customer_id' => $draft->customer_id,
-        'status' => 'uncollectible',
-        'currency' => 'HUF',
-        'period_start' => $now->copy()->subMonths(2),
-        'period_end' => $now->copy()->subMonth(),
-        'subtotal_minor' => 10_000,
-        'discount_minor' => 0,
-        'tax_minor' => 2_700,
-        'total_minor' => 12_700,
-        'finalized_at' => $now->copy()->subDays(30),
-        'credited_total_minor' => 0,
-        'credited_tax_minor' => 0,
-        'created_at' => $now->copy()->subDays(40),
-        'updated_at' => $now->copy()->subDays(30),
-    ]);
-
+    // MINDEN a `finally` védelme alatt, a visszagörgetést is beleértve: ez a
+    // teszt szándékosan tranzakción kívül fut, tehát egy elhasalt `down()`
+    // vagy egy elbukott asszerció a MEGOSZTOTT tesztbázist hagyná egy
+    // migrációval elmaradva — és a következő teszt hibája egy egészen más
+    // fájlban jelenne meg.
     try {
+        // Vissza: az oszlop és a kényszer eltűnik, a trigger a régi alakjára
+        // áll vissza — pontosan az az állapot, amiben egy éles bázis van
+        // közvetlenül a deploy előtt.
+        Artisan::call('migrate:rollback', ['--step' => $steps, '--database' => 'pgsql_owner', '--force' => true]);
+
+        expect($owner->getSchemaBuilder()->hasColumn('billing_documents', 'written_off_at'))->toBeFalse();
+
+        $owner->table('tenants')->insert([
+            'id' => $tenantId, 'slug' => 'mig-'.Str::random(6), 'name' => 'Migrációs bérlő',
+            'timezone' => 'Europe/Budapest', 'default_currency' => 'HUF',
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+
+        // Egy teljes bizonylat a szokásos fixtúrából — az előfizetés és a
+        // vevő idegen kulcsai miatt.
+        $draftId = $this->createBillingDocument($tenantId, 'HUF', 'pgsql_owner');
+        $draft = $owner->table('billing_documents')->where('id', $draftId)->first();
+
+        // A LEÍRT követelés. INSERT és nem UPDATE: a státuszgráf `draft`-ból
+        // nem enged ide, és amit mérünk, az nem a gráf, hanem a backfill.
+        $owner->table('billing_documents')->insert([
+            'id' => $documentId,
+            'tenant_id' => $tenantId,
+            'subscription_id' => $draft->subscription_id,
+            'customer_id' => $draft->customer_id,
+            'status' => 'uncollectible',
+            'currency' => 'HUF',
+            'period_start' => $now->copy()->subMonths(2),
+            'period_end' => $now->copy()->subMonth(),
+            'subtotal_minor' => 10_000,
+            'discount_minor' => 0,
+            'tax_minor' => 2_700,
+            'total_minor' => 12_700,
+            'finalized_at' => $now->copy()->subDays(30),
+            'credited_total_minor' => 0,
+            'credited_tax_minor' => 0,
+            'created_at' => $now->copy()->subDays(40),
+            'updated_at' => $now->copy()->subDays(30),
+        ]);
+
         Artisan::call('migrate', ['--database' => 'pgsql_owner', '--force' => true]);
 
         // Lefutott — és a sor meg is kapta a pillanatot, nem maradt nullon,
@@ -99,11 +105,10 @@ it('a leírás-oszlop migrációja LEFUT egy olyan bázison, amin már van leír
             ->and($owner->table('billing_documents')->where('id', $documentId)->value('written_off_at'))
             ->not->toBeNull();
     } finally {
-        // `finally`, mert ez a teszt SZÁNDÉKOSAN tranzakción kívül fut: egy
-        // elhasalt asszerció után a sorok bennmaradnának a megosztott
-        // tesztbázisban, a séma pedig egy migrációval elmaradva — és a
-        // következő teszt hibája egy egészen más fájlban jelenne meg.
-        $owner->table('billing_documents')->whereIn('id', [$documentId, $draftId])->delete();
+        // A séma előre, akkor is — sőt főleg akkor —, ha fent bármi elhasalt.
+        Artisan::call('migrate', ['--database' => 'pgsql_owner', '--force' => true]);
+
+        $owner->table('billing_documents')->whereIn('id', array_filter([$documentId, $draftId]))->delete();
         $owner->table('subscriptions')->where('tenant_id', $tenantId)->delete();
         $owner->table('customer_billing_profiles')->where('tenant_id', $tenantId)->delete();
         $owner->table('addresses')->where('tenant_id', $tenantId)->delete();
@@ -112,8 +117,5 @@ it('a leírás-oszlop migrációja LEFUT egy olyan bázison, amin már van leír
         $owner->table('plans')->where('tenant_id', $tenantId)->delete();
         $owner->table('products')->where('tenant_id', $tenantId)->delete();
         $owner->table('tenants')->where('id', $tenantId)->delete();
-
-        // És a séma előre, akkor is, ha a migráció fent elhasalt.
-        Artisan::call('migrate', ['--database' => 'pgsql_owner', '--force' => true]);
     }
 });
