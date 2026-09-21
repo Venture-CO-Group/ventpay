@@ -9,19 +9,35 @@ oldala kész: `.npmrc`, és a dokumentumok átnevezve.
 
 ---
 
-## Állapot: háromból három kint, a negyedik vár
+## Állapot: MIND A NÉGY KINT VAN
 
 | Csomag | Állapot |
 |---|---|
-| `@venture-co-group/design` | ✅ **publikálva**, `v0.1.0` |
-| `@venture-co-group/sdk` | ✅ **publikálva**, `v0.1.0` |
-| `@venture-co-group/kms` | ✅ **publikálva**, `v0.1.0` |
-| `@venture-co-group/ui` | 🟡 **mergelve, tagelésre vár** — egy kattintás hiányzik |
+| `@venture-co-group/design` | ✅ `v0.1.0` |
+| `@venture-co-group/ui` | ✅ `v0.1.0` |
+| `@venture-co-group/sdk` | ✅ `v0.1.0` |
+| `@venture-co-group/kms` | ✅ `v0.1.0` |
 
-Hitelesítés nélkül mind a három `401`-et ad, tehát **kint vannak és védve
-vannak**. Ezt csak publikálás után lehetett ellenőrizni, és ellenőrizve lett.
+Mind a négy `visibility=private`, a saját repójához kötve, és hitelesítés
+nélkül mind a négy **401**-et ad. Ezt csak publikálás után lehetett
+ellenőrizni, és ellenőrizve lett.
 
-### Amire a `venture-ui` vár — EGY kattintás
+**És a fogyasztói oldal is, végigmérve.** Egy üres projektben, a ventPay
+`.npmrc`-jével, a ventPay módján:
+
+```
+npm install @venture-co-group/design @venture-co-group/ui @venture-co-group/sdk vue
+→ added 26 packages
+```
+
+- `design`: 10 export (`cssVar`, `lightTheme`, `darkTheme`, …) és a három CSS
+  fájl a helyén (`tokens.css`, `utilities.css`, `venture-design.css`)
+- `ui`: 18 export (`VtButton`, `VtCard`, `VtCheckbox`, …)
+- `sdk`: `HttpClient`, `BaseService`, a szolgáltatás-kliensek
+
+*A lánc tehát nem „elvileg" működik.*
+
+### Hogyan lett kész a `venture-ui` — a lépés, ami sorrendi kényszer volt
 
 **A `design` csomag olvasási joga a `venture-ui` repónak.** A csomag
 beállításainál:
@@ -29,19 +45,13 @@ beállításainál:
 > https://github.com/orgs/Venture-CO-Group/packages/npm/design/settings
 > → Manage Actions access → **Add repository** → `venture-ui` (Read)
 
-Enélkül a `venture-ui` publish workflow-jának `npm ci`-je **403**-at kap: a
-`GITHUB_TOKEN` a SAJÁT repójára szól, a design csomag pedig máshol él.
+Enélkül a `venture-ui` publish workflow-jának `npm ci`-je **403**-at kapott
+volna: a `GITHUB_TOKEN` a SAJÁT repójára szól, a design csomag pedig máshol él.
 
-**Erre nincs REST végpont** — megnéztem, `orgs/.../packages/npm/design/repositories`
-nem létezik —, tehát ezt a felületen kell megtenni. Utána jöhet a tag:
-
-```bash
-git tag v0.1.0 && git push origin refs/tags/v0.1.0
-```
-
-*Azért nincs tagelve előre:* egy 403-ra futó publish egy olyan taget hagyna
-maga után, ami mögött nincs kiadott verzió — és egy verziószámot nem lehet
-másodszor kiadni.
+**Erre nincs REST végpont** — `orgs/.../packages/npm/design/repositories` nem
+létezik —, tehát ez a felületen történt. A tag csak utána ment ki, és ez nem
+óvatoskodás volt: egy 403-ra futó publish olyan taget hagyott volna maga után,
+ami mögött nincs kiadott verzió.
 
 **A lockfile kész.** Újragenerálva a publikált `@venture-co-group/design@0.1.0`
 ellen, integrity hash-sel, és végigmérve: install, build, 18 teszt, plusz a
@@ -333,12 +343,21 @@ kompromittálódás lenne. Mindkettő bejegyzése olcsó.
 2. ✅ `venture-sdk` merge → `v0.1.0` → publikálva
 3. ✅ `venture-kms` merge → `v0.1.0` → publikálva
 4. ✅ `venture-ui` lockfile újragenerálva → **mergelve**
-5. ⏸ **TULAJDONOSI:** a design csomag beállításainál a `venture-ui` repó
-   olvasási joga → utána `venture-ui` tag
-6. ⏸ **TULAJDONOSI:** `NPM_TOKEN` secret a ventPay repóban, az ÚJ tokennel
+5. ✅ a design csomag olvasási joga a `venture-ui` repónak → `venture-ui`
+   `v0.1.0` → publikálva
+6. ⏸ **AZ EGYETLEN, AMI MARADT:** `NPM_TOKEN` secret a ventPay repóban:
 
-Mindhárom publikált csomag `visibility=private`, és hitelesítés nélkül 401-et
-ad — ellenőrizve, nem feltételezve.
+```bash
+gh secret set NPM_TOKEN --repo Venture-CO-Group/ventpay
+```
+
+Ez titok, tehát a tulajdonosé — és **egy `read:packages` jogú, friss** token
+kell hozzá. A ventPay CI-ja ma nem használja (nincs benne Node lépés, mert
+nincs frontend); az **M5.1 első commitja** az, ami beteszi a Node lépést és a
+három függőséget a `package.json`-ba.
+
+Mind a négy publikált csomag `visibility=private`, hitelesítés nélkül 401 —
+ellenőrizve, nem feltételezve. A fogyasztói telepítés végigmérve.
 5. **Ezután indulhat az M5.1** — és az első commitja az, ami a három
    függőséget beteszi a ventPay `package.json`-jába. Előbb nem: egy még nem
    publikált csomagra mutató függőség minden buildet azonnal eltörne.
