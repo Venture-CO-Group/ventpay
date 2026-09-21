@@ -16,34 +16,38 @@ oldala kész: `.npmrc`, és a dokumentumok átnevezve.
 | `@venture-co-group/design` | ✅ **publikálva**, `v0.1.0` |
 | `@venture-co-group/sdk` | ✅ **publikálva**, `v0.1.0` |
 | `@venture-co-group/kms` | ✅ **publikálva**, `v0.1.0` |
-| `@venture-co-group/ui` | ⏸ [PR #1](https://github.com/Venture-CO-Group/venture-ui/pull/1) nyitva — **két tulajdonosi lépésre vár** |
+| `@venture-co-group/ui` | 🟡 **mergelve, tagelésre vár** — egy kattintás hiányzik |
 
 Hitelesítés nélkül mind a három `401`-et ad, tehát **kint vannak és védve
 vannak**. Ezt csak publikálás után lehetett ellenőrizni, és ellenőrizve lett.
 
-### Amire a `venture-ui` vár
+### Amire a `venture-ui` vár — EGY kattintás
 
-**1. A `design` csomag olvasási joga a `venture-ui` repónak.** A csomag
-beállításainál: Package settings → Manage Actions access → a `venture-ui` repó
-hozzáadása. Enélkül az `npm ci` **403**-at kap. Ezt csak a `design`
-publikálása UTÁN lehet megtenni — és most már megtehető.
+**A `design` csomag olvasási joga a `venture-ui` repónak.** A csomag
+beállításainál:
 
-**2. A lockfile újragenerálása.** A lock még a régi, `github:` úton feloldott
-`@venture/design`-t rögzíti, tehát az `npm ci` kimenne a hálózatra egy olyan
-függőségért, amit a locknak rögzítenie kellene — a reprodukálható build lényege
-veszne el. Az újragenerálás `read:packages` jogú hitelesítést igényel, ami
-nekem nincs:
+> https://github.com/orgs/Venture-CO-Group/packages/npm/design/settings
+> → Manage Actions access → **Add repository** → `venture-ui` (Read)
 
-```bash
-cd venture-ui && npm install     # NPM_TOKEN a környezetben
-git commit -am "chore: lockfile a publikált design csomagra" && git push
-```
+Enélkül a `venture-ui` publish workflow-jának `npm ci`-je **403**-at kap: a
+`GITHUB_TOKEN` a SAJÁT repójára szól, a design csomag pedig máshol él.
 
-Vagy adj a munkamenetnek scope-ot, és megcsinálom:
+**Erre nincs REST végpont** — megnéztem, `orgs/.../packages/npm/design/repositories`
+nem létezik —, tehát ezt a felületen kell megtenni. Utána jöhet a tag:
 
 ```bash
-gh auth refresh -h github.com -s read:packages,write:packages
+git tag v0.1.0 && git push origin refs/tags/v0.1.0
 ```
+
+*Azért nincs tagelve előre:* egy 403-ra futó publish egy olyan taget hagyna
+maga után, ami mögött nincs kiadott verzió — és egy verziószámot nem lehet
+másodszor kiadni.
+
+**A lockfile kész.** Újragenerálva a publikált `@venture-co-group/design@0.1.0`
+ellen, integrity hash-sel, és végigmérve: install, build, 18 teszt, plusz a
+Storybook build — az utóbbi az, ami a másik javítást bizonyítja, mert azt az
+importot se a build, se a teszt nem futtatja. A publikált `dist` nem tartalmaz
+hivatkozást a design csomagra, tehát a peer dependency peer maradt.
 
 **Egy dolog kimondva:** a ventPay őre (`.claude/scripts/guard-write.sh`)
 blokkolja a megosztott csomagok szerkesztését app-repóból, és jó okkal — azoknak
@@ -326,12 +330,15 @@ kompromittálódás lenne. Mindkettő bejegyzése olcsó.
 ## 6. A sorrend — hol tartunk
 
 1. ✅ `venture-design` merge → `v0.1.0` → publikálva
-2. ⏸ **A design csomag beállításainál engedélyezd a `venture-ui` repó
-   olvasását.** Csak az 1. után lehetséges, és most már lehetséges.
-3. ⏸ A `venture-ui` lockfile-jának újragenerálása → merge → tag
-4. ✅ `venture-sdk` merge → `v0.1.0` → publikálva
-5. ✅ `venture-kms` merge → `v0.1.0` → publikálva
-6. ⏸ `NPM_TOKEN` secret a ventPay repóban
+2. ✅ `venture-sdk` merge → `v0.1.0` → publikálva
+3. ✅ `venture-kms` merge → `v0.1.0` → publikálva
+4. ✅ `venture-ui` lockfile újragenerálva → **mergelve**
+5. ⏸ **TULAJDONOSI:** a design csomag beállításainál a `venture-ui` repó
+   olvasási joga → utána `venture-ui` tag
+6. ⏸ **TULAJDONOSI:** `NPM_TOKEN` secret a ventPay repóban, az ÚJ tokennel
+
+Mindhárom publikált csomag `visibility=private`, és hitelesítés nélkül 401-et
+ad — ellenőrizve, nem feltételezve.
 5. **Ezután indulhat az M5.1** — és az első commitja az, ami a három
    függőséget beteszi a ventPay `package.json`-jába. Előbb nem: egy még nem
    publikált csomagra mutató függőség minden buildet azonnal eltörne.
