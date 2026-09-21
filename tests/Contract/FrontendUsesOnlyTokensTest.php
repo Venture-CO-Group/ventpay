@@ -27,6 +27,21 @@ $styleBlocks = function (string $file): array {
     return $matches[1];
 };
 
+/**
+ * A csomag deklarált tokenjei, a repóban tartott másolatból.
+ *
+ * @return list<string>
+ */
+function declared_tokens(): array
+{
+    $lines = file(base_path('tests/Fixtures/design-tokens.txt'), FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+
+    return array_values(array_filter(
+        $lines === false ? [] : $lines,
+        fn (string $line): bool => ! str_starts_with($line, '#'),
+    ));
+}
+
 $vueFiles = function (): array {
     $files = [];
 
@@ -112,12 +127,14 @@ it('a képernyők LÉTEZŐ tokenekre hivatkoznak, nem kitaláltakra', function (
     // pont olyan könnyű, mint beégetni egy színt — csak épp nem bukik el
     // semmin. A `var(--vt-color-surface-base)` szabályos CSS, átmegy minden
     // lint-en, és egy STÍLUSTALAN felületet ad, mert ilyen token nincs.
-    $tokens = (string) file_get_contents(
-        base_path('node_modules/@venture-co-group/design/dist/tokens.css')
-    );
-
-    preg_match_all('/--vt-[a-z0-9-]+/', $tokens, $declared);
-    $known = array_flip($declared[0]);
+    // A FIXTÚRÁBÓL, nem a `node_modules`-ból. A CI-ban nincs `npm ci` — a
+    // privát csomagokhoz `NPM_TOKEN` kell (#56) —, és ott a telepített
+    // csomagot olvasva ez a teszt elhasalna. Kihagyni viszont a legrosszabb
+    // volna: pont az a garancia tűnne el csendben, ami miatt megírtuk.
+    //
+    // Hogy a fixtúra még IGAZ-e, azt a következő teszt méri, ott, ahol a
+    // csomag tényleg telepítve van.
+    $known = array_flip(declared_tokens());
 
     $offences = [];
 
@@ -134,4 +151,36 @@ it('a képernyők LÉTEZŐ tokenekre hivatkoznak, nem kitaláltakra', function (
     }
 
     expect($offences)->toBe([], "Nem létező design token:\n".implode("\n", $offences));
+});
+
+it('a token-fixtúra még EGYEZIK a telepített csomaggal', function () {
+    // A másik fele, és ez az, ami miatt a fixtúra nem válik hazuggá. Ott fut
+    // le, ahol a csomag telepítve van — fejlesztői gépen mindig, a CI-ban
+    // attól a naptól, hogy az `NPM_TOKEN` megvan.
+    //
+    // Nem „kihagyva, mert kényelmes": kihagyva ott, ahol nincs mihez mérni,
+    // és HANGOSAN mérve mindenhol máshol.
+    $installed = base_path('node_modules/@venture-co-group/design/dist/tokens.css');
+
+    if (! is_file($installed)) {
+        test()->markTestSkipped(
+            'A @venture-co-group/design nincs telepítve — a fixtúra elcsúszása itt nem mérhető.'
+        );
+    }
+
+    preg_match_all('/--vt-[a-z0-9-]+/', (string) file_get_contents($installed), $found);
+
+    $actual = array_values(array_unique($found[0]));
+    sort($actual);
+
+    $fixture = declared_tokens();
+    sort($fixture);
+
+    expect($fixture)->toBe(
+        $actual,
+        'A design tokenek listája elmozdult a fixtúra alatt. Frissítsd a '
+        .'tests/Fixtures/design-tokens.txt-t a telepített csomagból — és nézd meg, '
+        .'mi tűnt el, mielőtt megteszed: egy ELTŰNT token minden képernyőt érint, '
+        .'ami hivatkozik rá.'
+    );
 });
