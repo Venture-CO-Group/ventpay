@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Domain\Contracts\Reconciliation;
+use App\Modules\Ledger\Infrastructure\DatabaseReconciliation;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Payments\Domain\Payment\SettledMovement;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -515,12 +516,21 @@ function probe_connection(): Connection
     return DB::connection('owner_probe');
 }
 
-function period_lock_key(string $tenantId): int
+/**
+ * @return array{0: int, 1: int} a kétintes advisory-lock kulcs
+ */
+function period_lock_key(string $tenantId): array
 {
-    return (int) DB::selectOne(
-        'select hashtext(?) as key',
-        ['ventpay:accounting_periods:'.$tenantId],
-    )->key;
+    // A NÉVTÉR A KÓDBÓL, nem egy második literálból: két külön leírva a teszt
+    // egy elcsúszás után más zárat tartana, mint amit a kód megfog. Piros
+    // lenne — a művelet átmenne, nem dobna —, tehát önellenőrző, de egy
+    // konstans olcsóbb, mint egy önellenőrzésre bízott egyezés.
+    $row = DB::selectOne(
+        'select hashtext(?) as namespace, hashtext(?) as tenant',
+        [DatabaseReconciliation::PERIOD_LOCK_NAMESPACE, $tenantId],
+    );
+
+    return [(int) $row->namespace, (int) $row->tenant];
 }
 
 it('a ZÁRÁS megfogja a bérlő periódus-zárját', function () {
@@ -529,7 +539,7 @@ it('a ZÁRÁS megfogja a bérlő periódus-zárját', function () {
     $holder = DB::connection('pgsql_owner');
 
     $holder->beginTransaction();
-    $holder->statement('select pg_advisory_xact_lock(?)', [period_lock_key($this->tenant->id)]);
+    $holder->statement('select pg_advisory_xact_lock(?, ?)', period_lock_key($this->tenant->id));
 
     try {
         // `statement_timeout`, nem `lock_timeout`, és nem `set local`: a zárás
@@ -562,7 +572,7 @@ it('a VISSZANYITÁS is ugyanazt a zárat fogja meg', function () {
     $holder = probe_connection();
 
     $holder->beginTransaction();
-    $holder->statement('select pg_advisory_xact_lock(?)', [period_lock_key($this->tenant->id)]);
+    $holder->statement('select pg_advisory_xact_lock(?, ?)', period_lock_key($this->tenant->id));
 
     try {
         DB::connection('pgsql_owner')->statement("set statement_timeout = '500ms'");
@@ -588,7 +598,7 @@ it('a MÁSIK bérlő zárja nem áll az útban', function () {
 
     $holder = DB::connection('pgsql_owner');
     $holder->beginTransaction();
-    $holder->statement('select pg_advisory_xact_lock(?)', [period_lock_key($beta->id)]);
+    $holder->statement('select pg_advisory_xact_lock(?, ?)', period_lock_key($beta->id));
 
     try {
         DB::statement("set statement_timeout = '2s'");

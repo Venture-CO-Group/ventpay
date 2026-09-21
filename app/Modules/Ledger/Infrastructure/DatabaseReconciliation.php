@@ -484,12 +484,24 @@ final readonly class DatabaseReconciliation implements Reconciliation
      *
      * Scoped to the tenant: two tenants closing their own months at the same
      * moment is the ordinary case and must not queue.
+     *
+     * TWO KEYS, not one hash of a joined string. `hashtext` returns an int4,
+     * so a single-key lock puts every use in the system into one 2^32 space —
+     * this feature's tenants against each other AND against whatever takes an
+     * advisory lock next. The two-argument form gives the feature its own
+     * namespace and leaves the tenant a full 32 bits. One collision would
+     * only make two unrelated tenants' month-end operations queue for a few
+     * milliseconds, so this is cheapness rather than a fix; it is here
+     * because the alternative is rethinking it the day a second advisory lock
+     * appears, and today there is none.
      */
+    public const PERIOD_LOCK_NAMESPACE = 'ventpay:accounting_periods';
+
     private function serialiseOnPeriods(ConnectionInterface $connection): void
     {
         $connection->statement(
-            'select pg_advisory_xact_lock(hashtext(?))',
-            ['ventpay:accounting_periods:'.$this->tenants->id()],
+            'select pg_advisory_xact_lock(hashtext(?), hashtext(?))',
+            [self::PERIOD_LOCK_NAMESPACE, $this->tenants->id()],
         );
     }
 

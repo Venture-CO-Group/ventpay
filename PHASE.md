@@ -4779,7 +4779,26 @@ A zárat két teszt méri, és egyik sem versenyt játszik le — az nem
 determinisztikus. Egy harmadik session megfogja a zárat, a művelet
 `statement_timeout`-ba fut, és a hónap érintetlen marad. Ez annyit bizonyít,
 hogy a zárat tényleg megfogják; hogy a zár elég-e, azt a reviewer mérése
-mondja meg.
+mondja meg — és megmondta: a zár a KAPCSOLATHATÁRON ÁTÉR (owner tartja, app
+próbálkozik → sorosít; másik bérlő → nem áll sorba), holtpont nincs (egyik
+művelet sem szerez semmit az advisory lock előtt, és az auditsor beszúrása nem
+tart zárat), és a `no force` / `force` pár nem hagy ablakot (tranzakcionális,
+és `AccessExclusiveLock` alatt kívülről nem is olvasható).
+
+### Három korlát, amit nyitva hagytunk — kimondva
+
+A packet nem old meg mindent, és a #33 mostantól név szerint hordozza, mi
+maradt: a zárás **bizonyítéka** felülírható egy későbbi futással (a számok az
+auditból rekonstruálhatók, tehát nyom-részlegesség, nem nyomvesztés); az
+`--operator` **nem hitelesített név**, hanem annyit ér, amennyit a
+shell-hozzáférés — a helye a #56-os admin felület; és a `close()`
+nyitott-tétel-számlálása **a záron kívül** fut, ami ugyanaz a féloldalasság,
+amit a sorrendi invariánsnál most javítottunk, csak egy másik állításon. Ez
+utóbbi megelőzi ezt a packetet, a javítása viszont már készen áll: van egy zár,
+ami lefedné.
+
+*A packet fegyelme nem az, hogy mindent megold, hanem hogy amit nem old meg,
+azt megnevezi.*
 
 Egy meglévő teszt is javult közben: a `MigrationsRunOnADatabaseThatHasDataTest`
 `--step=1`-gyel gördült vissza, tehát mindig a LEGUTOLSÓ migrációt mérte —
