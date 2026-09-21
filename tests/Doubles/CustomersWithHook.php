@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Doubles;
 
+use App\Modules\Customers\Domain\BillingAddressRef;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\CustomerRef;
 use Closure;
@@ -71,5 +72,10 @@ final class CustomersWithHook implements Customers
     public function billingCountry(string $customerId): ?string
     {
         return $this->inner->billingCountry($customerId);
+    }
+
+    public function billingAddress(string $customerId): ?BillingAddressRef
+    {
+        return $this->inner->billingAddress($customerId);
     }
 }

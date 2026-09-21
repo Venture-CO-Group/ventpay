@@ -388,6 +388,76 @@ return [
         'retry_ceiling_seconds' => (int) env('INVOICING_RETRY_CEILING_SECONDS', 3600),
 
         'szamlazz' => [
+            /*
+             * Three things a fiscal document must say that this system does
+             * not know, and cannot work out (HUMAN-QUEUE #3, 2026-09-21).
+             *
+             * The provider's schema makes all three required, and none of
+             * them is an engineering fact:
+             *
+             * - `payment_method` is printed verbatim on the invoice. The
+             *   default says what actually happens — collection by card — but
+             *   what a Hungarian invoice should call it is a decision an
+             *   accountant makes once.
+             * - `payment_terms_days` becomes `fizetesiHataridoDatum`. Nothing
+             *   in a billing document says when payment is due, because
+             *   collection is automatic; zero means "on issue", which is
+             *   truthful for an automatic charge and may not be what the
+             *   business wants printed.
+             * - `language` decides which language the customer's document is
+             *   in. Per-tenant would be better and is not modelled yet.
+             *
+             * Configuration rather than constants, for the same reason the
+             * chart of accounts and the tax rates are: when the answer comes,
+             * it should be a deployment and not a release.
+             */
+            'payment_method' => env('SZAMLAZZ_PAYMENT_METHOD', 'Bankkártya'),
+            'payment_terms_days' => (int) env('SZAMLAZZ_PAYMENT_TERMS_DAYS', 0),
+            'language' => env('SZAMLAZZ_LANGUAGE', 'hu'),
+            // The line description. Hungarian by default because the language
+            // is; the two have to move together, and a translated invoice
+            // whose only line says "Szolgáltatás" is a half-finished switch.
+            'line_description' => env('SZAMLAZZ_LINE_DESCRIPTION', 'Szolgáltatás'),
+
+            /*
+             * WHAT A ZERO-RATED DOCUMENT SAYS, AND UNDER WHICH CODE.
+             *
+             * Two tables rather than a `match` in the adapter, and the reason
+             * is the eleventh prohibition read the other way round: these are
+             * TAX RULES, and a tax rule belongs in configuration where an
+             * accountant can correct it without a release.
+             *
+             * It matters because the first version got both halves wrong. The
+             * VAT rate code came from a hand-written map (`EU`, `TAM`) that
+             * nobody could check — the provider publishes no enumeration and
+             * its documentation refuses anonymous readers — and the legal
+             * basis printed on the invoice came from `TaxTreatment::reference()`,
+             * which returns an INTERNAL ENGLISH LABEL: every Hungarian invoice
+             * would have carried the words "domestic vat", and every
+             * reverse-charge one "reverse charge", where Áfa tv. 169. § n)
+             * requires "fordított adózás". A developer's label on a numbered
+             * document sent to a customer and reported to the tax authority.
+             *
+             * The defaults below are the best reading available and are NOT
+             * confirmed. HUMAN-QUEUE #3 carries both tables as their own item,
+             * to be checked by an accountant and against the live service —
+             * and closing it cannot be "the schema validates", because a
+             * schema has nothing to say about which statement is true.
+             */
+            'vat_codes' => [
+                'domestic' => null,
+                'oss' => null,
+                'reverse_charge' => env('SZAMLAZZ_VAT_CODE_REVERSE_CHARGE', 'EUFAD37'),
+                'outside_scope' => env('SZAMLAZZ_VAT_CODE_OUTSIDE_SCOPE', 'ATK'),
+            ],
+
+            'vat_notes' => [
+                'domestic' => null,
+                'oss' => null,
+                'reverse_charge' => env('SZAMLAZZ_VAT_NOTE_REVERSE_CHARGE', 'Fordított adózás — Áfa tv. 142. §'),
+                'outside_scope' => env('SZAMLAZZ_VAT_NOTE_OUTSIDE_SCOPE', 'Áfa területi hatályán kívüli'),
+            ],
+
             // Where this adapter is allowed to send the agent key. The
             // endpoint itself is configurable so a move does not need a
             // deployment; this is the list that makes a typo in it a refusal
@@ -395,20 +465,61 @@ return [
             'allowed_hosts' => ['szamlazz.hu'],
 
             // Which refusal to a lookup means "there is no such document".
-            // Empty on purpose, and it is not a placeholder: this list comes
-            // from the provider's published error codes and has to be filled
-            // in from HUMAN-QUEUE #3 before INVOICING_LIVE. Until then every
-            // refusal reads as "we could not find out", which stops issuing
-            // after an outage rather than risking a second invoice — the safe
-            // side of a trade that is not symmetric.
-            // Trimmed, because "13, 54" from an .env file would otherwise
+            //
+            // `7`, from the provider's own documentation of the query root:
+            // *"Missing data: invoice xml (unknown invoice number, order
+            // number or external identifier)"*. That sentence is the whole
+            // reason this key exists, and it stayed empty for three packets
+            // because nobody had read it. Empty, every refusal read as "we
+            // could not find out" — the safe side of an asymmetric trade, but
+            // it meant a single timeout burned a document's eight attempts on
+            // a lookup that could never resolve, and left it `abandoned`.
+            //
+            // Still overridable, because a published code can change and a
+            // deployment should not be the way to react. HUMAN-QUEUE #3 keeps
+            // the sandbox confirmation open; what is no longer open is whether
+            // anybody knows the value.
+            //
+            // Trimmed, because "7, 54" from an .env file would otherwise
             // carry a space into the comparison and the second code would
             // never match — a protection quietly weaker than the environment
             // says it is.
             'not_found_codes' => array_values(array_filter(array_map(
                 'trim',
-                explode(',', (string) env('SZAMLAZZ_NOT_FOUND_CODES', ''))
+                explode(',', (string) env('SZAMLAZZ_NOT_FOUND_CODES', '7'))
             ))),
+
+            // Which refusal means "you already issued this".
+            //
+            // `152` — "Már létező rendelésszám" — is the provider's own
+            // duplicate protection on the order number, and it is the one
+            // refusal that means the request SUCCEEDED. Read as an ordinary
+            // refusal it would leave a real numbered invoice at the provider
+            // and a `failed` row here, permanently out of step. The adapter
+            // queries back on it instead.
+            //
+            // It only fires when the account has "Disable order number
+            // repetition" switched on — which is a go-live condition in its
+            // own right, because it is the only server-side duplicate
+            // protection there is (HUMAN-QUEUE #3).
+            'already_issued_codes' => array_values(array_filter(array_map(
+                'trim',
+                explode(',', (string) env('SZAMLAZZ_ALREADY_ISSUED_CODES', '152'))
+            ))),
+
+            // What the provider calls a cancellation in a query answer.
+            //
+            // The query-back after a timed-out storno accepts an answer ONLY
+            // when it says this, because the same identifier can sit on both
+            // an invoice and the cancellation of it and the answer is the
+            // most recent holder. Anything else — including an answer that
+            // does not say — is read as "not confirmed", and a person goes
+            // and looks.
+            //
+            // Configurable because it is a provider's vocabulary, measured
+            // rather than published (HUMAN-QUEUE #3 (iii)): if the sandbox
+            // shows a different word, this must not need a deployment.
+            'storno_type' => env('SZAMLAZZ_STORNO_TYPE', 'SS'),
 
             // The published Agent API endpoint. In configuration rather than in
             // the adapter so a move does not need a deployment — and checked

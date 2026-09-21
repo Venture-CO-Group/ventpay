@@ -86,6 +86,13 @@ final class NullInvoicer implements Invoicer
         return null;
     }
 
+    public function findByExternalKey(string $externalKey): ?FiscalDocumentResult
+    {
+        // The same answer, for the same reason: this driver issues nothing,
+        // so there is nothing under any name it could honestly hand back.
+        return null;
+    }
+
     public function fetchPdf(string $externalId): PdfResult
     {
         if (preg_match('/^null_doc_[0-9a-f]{16}$/', $externalId) !== 1) {

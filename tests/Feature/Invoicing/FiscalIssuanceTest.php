@@ -71,7 +71,7 @@ function issued_result(string $number = '2026-A-1'): FiscalDocumentResult
 it('a sikeres kiállítás sorszámmal és NAV-státusszal rögzül', function () {
     invoicer_that(fn () => issued_result());
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $id = $this->issuance->issueFor($documentId);
 
     /** @var object{state: string, number: string, external_id: string, nav_status: string} $row */
@@ -87,7 +87,7 @@ it('a sikeres kiállítás sorszámmal és NAV-státusszal rögzül', function (
 it('MINDEN kísérlet sort hagy — a sikeres is', function () {
     invoicer_that(fn () => issued_result());
 
-    $id = $this->issuance->issueFor($this->createBillingDocument($this->tenant->id));
+    $id = $this->issuance->issueFor($this->createBillingDocument($this->tenant->id, withTaxDetermination: true));
 
     /** @var object{attempt: int, outcome: string, payload_digest: string} $attempt */
     $attempt = DB::table('fiscal_document_attempts')->where('fiscal_document_id', $id)->first();
@@ -101,7 +101,7 @@ it('a KIMARADÁS pending állapotban hagyja, és újrapróbálható', function (
     // A szolgáltató nem válaszol: a dokumentum vár, a kulcs ugyanaz marad.
     invoicer_that(fn () => throw InvoicerUnavailable::because('teszt'));
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     // A kimaradás a HÍVÓRA száll vissza — élesben a sorra, ami újrapróbálja.
     // Lenyelve a job sikerrel zárna, és a sor örökre pending maradna.
@@ -135,7 +135,7 @@ it('az ELUTASÍTÁS failed állapotba visz, és NEM próbálja újra', function 
     // kapnánk. A dokumentum emberre vár, nem újabb körre.
     invoicer_that(fn () => throw InvoicerRejected::withCode('54'));
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $id = $this->issuance->issueFor($documentId);
 
     /** @var object{state: string, last_error_code: string} $row */
@@ -154,7 +154,7 @@ it('az ELUTASÍTÁS failed állapotba visz, és NEM próbálja újra', function 
 it('a MÁR KIÁLLÍTOTT bizonylatot nem állítja ki újra', function () {
     invoicer_that(fn () => issued_result());
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $id = $this->issuance->issueFor($documentId);
 
     invoicer_that(fn () => throw new RuntimeException('ezt nem szabad meghívni'));
@@ -174,7 +174,7 @@ it('az idempotencia-kulcs a BIZONYLATBÓL származik, nem véletlenből', functi
         throw InvoicerUnavailable::because('teszt');
     });
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     foreach ([1, 2] as $ignored) {
         try {
@@ -196,7 +196,7 @@ it('a kiállítás NEM blokkolja a fizetést — a bizonylat állapota változat
     // Spec 13.2 kritikus szabálya. A fiskális kudarc a fiskális táblában marad.
     invoicer_that(fn () => throw InvoicerRejected::withCode('54'));
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $before = DB::table('billing_documents')->where('id', $documentId)->value('status');
 
     $this->issuance->issueFor($documentId);
@@ -209,7 +209,7 @@ it('aktív invoicer fiók nélkül nem kezd bele', function () {
 
     invoicer_that(fn () => throw new RuntimeException('ezt nem szabad meghívni'));
 
-    expect(fn () => $this->issuance->issueFor($this->createBillingDocument($this->tenant->id)))
+    expect(fn () => $this->issuance->issueFor($this->createBillingDocument($this->tenant->id, withTaxDetermination: true)))
         ->toThrow(RuntimeException::class);
 
     expect(DB::table('fiscal_documents')->count())->toBe(0);
@@ -221,7 +221,7 @@ it('vevő NÉV nélkül nem kér számlát', function () {
     // ránk mutat, nem rájuk.
     invoicer_that(fn () => throw new RuntimeException('ezt nem szabad meghívni'));
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $customerId = (string) DB::table('billing_documents')->where('id', $documentId)->value('customer_id');
 
     DB::table('customers')->where('id', $customerId)->update(['name' => '  ']);
@@ -241,7 +241,7 @@ it('a TELJESÍTÉS dátuma a periódus vége, nem a mai nap', function () {
         return issued_result();
     });
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $periodEnd = (string) DB::table('billing_documents')->where('id', $documentId)->value('period_end');
 
     $this->issuance->issueFor($documentId);
@@ -261,7 +261,7 @@ it('a NAV-státusz a szolgáltatóé — nem a mienk', function () {
         navStatus: 'pending',
     ));
 
-    $id = $this->issuance->issueFor($this->createBillingDocument($this->tenant->id));
+    $id = $this->issuance->issueFor($this->createBillingDocument($this->tenant->id, withTaxDetermination: true));
 
     expect(DB::table('fiscal_documents')->where('id', $id)->value('nav_status'))->toBe('pending');
 });
@@ -279,14 +279,14 @@ it('a NEM FISKÁLIS bizonylat nem állíthat NAV-státuszt', function () {
         navStatus: 'reported',
     ));
 
-    expect(fn () => $this->issuance->issueFor($this->createBillingDocument($this->tenant->id)))
+    expect(fn () => $this->issuance->issueFor($this->createBillingDocument($this->tenant->id, withTaxDetermination: true)))
         ->toThrow(QueryException::class);
 });
 
 it('a sor megmondja, hogy a bizonylat FISKÁLIS-E', function () {
     invoicer_that(fn () => issued_result());
 
-    $id = $this->issuance->issueFor($this->createBillingDocument($this->tenant->id));
+    $id = $this->issuance->issueFor($this->createBillingDocument($this->tenant->id, withTaxDetermination: true));
 
     expect((bool) DB::table('fiscal_documents')->where('id', $id)->value('is_fiscal'))->toBeTrue();
 });
@@ -294,7 +294,7 @@ it('a sor megmondja, hogy a bizonylat FISKÁLIS-E', function () {
 it('a kiállítás AUDITBA kerül, a saját nevén', function () {
     invoicer_that(fn () => issued_result('2026-A-77'));
 
-    $id = $this->issuance->issueFor($this->createBillingDocument($this->tenant->id));
+    $id = $this->issuance->issueFor($this->createBillingDocument($this->tenant->id, withTaxDetermination: true));
 
     expect(DB::table('audit_logs')->where('resource_id', $id)->value('action'))
         ->toBe('fiscal_document.issued');
@@ -304,7 +304,7 @@ it('a KIMARADÁS kísérlete nem „elutasítva" — a kettő mást jelent', fun
     // „Nem tudjuk, kiállította-e" ≠ „nemet mondott". Pont ezért van a tábla.
     invoicer_that(fn () => throw InvoicerUnavailable::because('teszt'));
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     try {
         $this->issuance->issueFor($documentId);
@@ -321,7 +321,7 @@ it('a DIGEST a kérés TARTALMÁRÓL szól — nem a bizonylat azonosítójáró
     // kell, két kísérlet között megváltozott tartalommal.
     invoicer_that(fn () => throw InvoicerUnavailable::because('teszt'));
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $customerId = DB::table('billing_documents')->where('id', $documentId)->value('customer_id');
 
     try {
@@ -347,7 +347,7 @@ it('a szolgáltató üzenete RÖVIDÍTVE kerül a kísérletsorba', function () 
     // insertet buktatná — a kísérlet nyoma veszne el, pont amikor kell.
     invoicer_that(fn () => throw new InvoicerRejected('54', str_repeat('hosszú indoklás ', 60)));
 
-    $this->issuance->issueFor($this->createBillingDocument($this->tenant->id));
+    $this->issuance->issueFor($this->createBillingDocument($this->tenant->id, withTaxDetermination: true));
 
     // Karakterben mérve, mert az oszlop is abban van — és mert a rövidítés
     // többbájtos szövegen a bájtszámot nem tartja.

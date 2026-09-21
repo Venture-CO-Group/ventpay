@@ -5,7 +5,6 @@ declare(strict_types=1);
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
-use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\Invoicing\ProformaRequest;
 use App\Modules\Invoicing\Domain\Invoicing\ReceiptRequest;
 use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
@@ -15,9 +14,10 @@ use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Str;
+use Tests\Concerns\BuildsFiscalRequests;
 use Tests\Concerns\RefreshesSchema;
 
-uses(RefreshesSchema::class);
+uses(RefreshesSchema::class, BuildsFiscalRequests::class);
 
 /**
  * A tenanthoz kötés nem díszlet: az idempotencia-kulcs csak tenanton belül
@@ -32,13 +32,12 @@ beforeEach(function () {
 
     $this->invoicer = app(Invoicer::class);
     $this->huf = new Currency('HUF', 0);
-    $this->request = new IssueInvoiceRequest(
-        documentReference: 'bd_1',
-        buyerName: 'Alpha Kft.',
-        total: Money::of(12_700, $this->huf),
-        fulfilmentDate: '2026-09-11',
-        idempotencyKey: 'issue:bd_1',
-    );
+    $this->request = $this->fiscalInvoiceRequest([
+        'documentReference' => 'bd_1',
+        'buyer' => $this->fiscalBuyer('Alpha Kft.'),
+        'fulfilmentDate' => '2026-09-11',
+        'idempotencyKey' => 'issue:bd_1',
+    ]);
 });
 
 it('két tenant ugyanazzal a kulccsal nem kap azonos sorszámot', function () {
@@ -74,13 +73,13 @@ it('ugyanarra a kulcsra ugyanazt a dokumentumot adja', function () {
 });
 
 it('másik bizonylat másik sorszámot kap', function () {
-    $other = $this->invoicer->issue(new IssueInvoiceRequest(
-        documentReference: 'bd_2',
-        buyerName: 'Beta Kft.',
-        total: Money::of(1_000, $this->huf),
-        fulfilmentDate: '2026-09-11',
-        idempotencyKey: 'issue:bd_2',
-    ));
+    $other = $this->invoicer->issue($this->fiscalInvoiceRequest([
+        'documentReference' => 'bd_2',
+        'buyer' => $this->fiscalBuyer('Beta Kft.'),
+        'amounts' => $this->fiscalAmounts(1_000, 212),
+        'fulfilmentDate' => '2026-09-11',
+        'idempotencyKey' => 'issue:bd_2',
+    ]));
 
     expect($other->number)->not->toBe($this->invoicer->issue($this->request)->number);
 });
@@ -93,13 +92,13 @@ it('a fajta is beleszámít — ugyanabból a kulcsból nem lesz két azonos dok
 });
 
 it('kulcs nélkül nem állít ki semmit', function () {
-    expect(fn () => $this->invoicer->issue(new IssueInvoiceRequest(
-        documentReference: 'bd_3',
-        buyerName: 'Gamma Kft.',
-        total: Money::of(100, $this->huf),
-        fulfilmentDate: '2026-09-11',
-        idempotencyKey: '',
-    )))->toThrow(InvalidArgumentException::class);
+    expect(fn () => $this->invoicer->issue($this->fiscalInvoiceRequest([
+        'documentReference' => 'bd_3',
+        'buyer' => $this->fiscalBuyer('Gamma Kft.'),
+        'amounts' => $this->fiscalAmounts(100, 21),
+        'fulfilmentDate' => '2026-09-11',
+        'idempotencyKey' => '',
+    ])))->toThrow(InvalidArgumentException::class);
 });
 
 it('a PDF fixture-ből jön, és tényleg PDF', function () {
@@ -123,7 +122,18 @@ it('a sztornó, a helyesbítő, a díjbekérő és a nyugta saját fajtát kap',
 
     expect($this->invoicer->storno(new StornoRequest('NULL-INV-0001', 'teljes', 'credit:c1', 'k1'))->kind)
         ->toBe(FiscalDocumentKind::Storno)
-        ->and($this->invoicer->correct(new CorrectionRequest('NULL-INV-0001', 'javítás', $total, 'Alpha Kft.', '2026-04-10', 'bd_1', 'k2'))->kind)
+        ->and($this->invoicer->correct(new CorrectionRequest(
+            number: 'NULL-INV-0001',
+            reason: 'javítás',
+            amounts: $this->fiscalAmounts(),
+            buyer: $this->fiscalBuyer('Alpha Kft.'),
+            fulfilmentDate: '2026-04-10',
+            dueDate: '2026-04-10',
+            paymentMethod: 'Bankkártya',
+            language: 'hu',
+            documentReference: 'bd_1',
+            idempotencyKey: 'k2',
+        ))->kind)
         ->toBe(FiscalDocumentKind::Correction)
         ->and($this->invoicer->proforma(new ProformaRequest('bd_1', 'Alpha Kft.', $total, 'k3'))->kind)
         ->toBe(FiscalDocumentKind::Proforma)
@@ -142,6 +152,17 @@ it('a PDF-et külső azonosítóra is visszaadja — másik példányból is', f
 
 it('ismeretlen azonosítóra nem ad üres PDF-et, hanem hibázik', function () {
     expect(fn () => $this->invoicer->fetchPdf('nincs-ilyen'))->toThrow(InvalidArgumentException::class);
+});
+
+it('SEMMILYEN néven nem talál bizonylatot — se hivatkozásra, se külső azonosítóra', function () {
+    // Ez a driver nem állít ki semmit, tehát nincs mit megtalálnia. Nem
+    // kényelmi null: egy „igen, itt van" azt állítaná, hogy valahol létezik
+    // egy fiskális bizonylat, és ez az egyetlen állítás, amit egy hamisítvány
+    // soha nem tehet meg. A külső azonosítós keresés ugyanezért ad ugyanennyit.
+    $this->invoicer->issue($this->request);
+
+    expect($this->invoicer->findByReference('bd_1'))->toBeNull()
+        ->and($this->invoicer->findByExternalKey('issue:bd_1'))->toBeNull();
 });
 
 it('a képességeit kimondja', function () {

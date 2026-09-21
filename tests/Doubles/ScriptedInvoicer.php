@@ -38,8 +38,24 @@ final class ScriptedInvoicer implements Invoicer
 
     public ?StornoRequest $lastStorno = null;
 
+    public ?IssueInvoiceRequest $lastInvoice = null;
+
     /** @var list<string> Which reference the query-back was made with, in order. */
     public array $lookedUpFor = [];
+
+    /** @var list<string> Which EXTERNAL KEY the query-back was made with, in order. */
+    public array $lookedUpByKey = [];
+
+    /**
+     * Set by a test that wants the provider to HAVE the document.
+     *
+     * Public and settable rather than another constructor argument: the storno
+     * branch is the only caller, and a fourth closure on every other test's
+     * construction would be paid by all of them for one.
+     *
+     * @var (Closure(string): ?FiscalDocumentResult)|null
+     */
+    public ?Closure $onLookupByKey = null;
 
     /** @var list<string> Which identifier the PDF was asked for, in order. */
     public array $pdfRequestedFor = [];
@@ -68,6 +84,16 @@ final class ScriptedInvoicer implements Invoicer
         return $this->onLookup === null ? null : ($this->onLookup)($documentReference);
     }
 
+    public function findByExternalKey(string $externalKey): ?FiscalDocumentResult
+    {
+        // A SEPARATE tally. Counting both as `lookups` would make a test green
+        // whichever name the code under test searched on — and which name it
+        // searches on is the whole question for a storno.
+        $this->lookedUpByKey[] = $externalKey;
+
+        return $this->onLookupByKey === null ? null : ($this->onLookupByKey)($externalKey);
+    }
+
     public function capabilities(): InvoicerCapabilities
     {
         return new InvoicerCapabilities(['storno', 'correction']);
@@ -75,6 +101,8 @@ final class ScriptedInvoicer implements Invoicer
 
     public function issue(IssueInvoiceRequest $request): FiscalDocumentResult
     {
+        $this->lastInvoice = $request;
+
         $this->issueCalls++;
 
         return ($this->onIssue)($request);

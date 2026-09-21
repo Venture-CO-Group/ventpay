@@ -24,6 +24,7 @@ use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -134,9 +135,15 @@ it('a HELYESBÍTŐ a javítandó számla SZÁMÁT viszi, és a visszaadandó ös
         ->and($sent->number)->toBe($number)
         // POZITÍV, visszaadandó összeg. Az adapter negálja, egyszer, ott, ahol
         // a szolgáltató szótára él.
-        ->and($sent->correctedAmount->amountMinor)->toBe(5_000)
+        ->and($sent->amounts->gross->amountMinor)->toBe(5_000)
+        // A NETTÓ és az ÁFA külön, mert a szolgáltató egyiket sem számolja
+        // ki — ez az, ami a #62 (c)-t eldönti: az arányosított adó, amit
+        // semmilyen kulcs nem adna vissza, egyszerűen az, amit elküldünk.
+        ->and($sent->amounts->vat->amountMinor)->toBe(1_063)
+        ->and($sent->amounts->net->amountMinor)->toBe(3_937)
+        ->and($sent->buyer->postalCode)->toBe('1114')
         ->and($sent->reason)->toBe('Részleges visszatérítés')
-        ->and($sent->buyerName)->toBe('Teszt Ügyfél');
+        ->and($sent->buyer->name)->toBe('Teszt Ügyfél');
 });
 
 it('a HELYESBÍTŐ az eredeti TELJESÍTÉS napjára szól, nem a maira', function () {
@@ -479,7 +486,12 @@ it('a BIZONYTALAN KIMENETELŰ sztornót NEM küldjük el másodszor', function (
     app(FiscalIssuance::class)->correctFor($creditId);
 
     expect($invoicer->stornoCalls)->toBe(1, 'A sztornó másodszor is elment.')
-        ->and($invoicer->lookedUpFor)->toBe(['credit:'.$creditId]);
+        // A KÜLSŐ AZONOSÍTÓRA — az az egyetlen hivatkozás, amit az
+        // `xmlszamlast` törzse kivisz. A `rendelesSzam`-ra keresve a
+        // szolgáltató mindig „nincs ilyen"-t mondana, és az itt mért
+        // megállás akkor sem a valóságot tükrözné, ha a sztornó megvan.
+        ->and($invoicer->lookedUpByKey)->toBe(['credit:'.$creditId])
+        ->and($invoicer->lookedUpFor)->toBe([]);
 
     $row = DB::table('fiscal_documents')->where('billing_document_credit_id', $creditId)->first();
 
@@ -487,6 +499,286 @@ it('a BIZONYTALAN KIMENETELŰ sztornót NEM küldjük el másodszor', function (
     // és a kód megmondja, melyik ember melyik számlát nézze meg.
     expect($row->state)->toBe('failed')
         ->and($row->last_error_code)->toBe('storno_outcome_unknown');
+});
+
+it('az ELSŐ kísérlet EGYIK ágon sem kérdez vissza — nincs mit keresni', function () {
+    // A cím korábban azt ígérte, hogy a két ág MÁS néven keres; csak épp
+    // egyik ág sem újrapróbálás, tehát mindkét számláló üres, és a teszt a
+    // saját címét nem mérte. A mérés a szomszédos két tesztben van; ez itt a
+    // párjuk: az első kérés előtt nincs mit visszakérdezni, se a
+    // helyesbítőnek, se a sztornónak.
+    $invoicer = correcting_invoicer(fn (object $request): FiscalDocumentResult => new FiscalDocumentResult(
+        kind: FiscalDocumentKind::Invoice,
+        externalId: 'EXT-1',
+        number: '2026-A-1',
+        isFiscal: true,
+        navStatus: 'not_reported',
+    ));
+
+    $documentId = invoiced_document();
+
+    // Részleges: helyesbítő. A visszakérdezés a RENDELÉSSZÁMRA megy.
+    $partial = credit_of($documentId, 5_000, 'k-partial');
+    app(FiscalIssuance::class)->correctFor($partial);
+
+    // Teljes a maradékra: sztornó. A visszakérdezés a KÜLSŐ AZONOSÍTÓRA.
+    $full = credit_of($documentId, 7_700, 'k-full');
+    app(FiscalIssuance::class)->correctFor($full);
+
+    expect($invoicer->lookedUpFor)->toBe([])
+        ->and($invoicer->lookedUpByKey)->toBe([]);
+});
+
+it('a KIMARADT sztornót a visszakérdezés MEGTALÁLJA — és nem kell hozzá ember', function () {
+    // A `storno_outcome_unknown` mostantól azt jelenti, amit mond: tényleg nem
+    // tudjuk. Eddig azt is ezzel a kóddal zártuk le, ami VAN — mert a keresés
+    // olyan mezőre ment, amit a sztornó törzse nem tölt ki. Egy ember dolga
+    // volt megállapítani azt, amit a szolgáltatótól egy kérdéssel meg lehet
+    // tudni.
+    $invoicer = correcting_invoicer(function (object $request): FiscalDocumentResult {
+        if ($request instanceof StornoRequest) {
+            throw InvoicerUnavailable::because('a szolgáltató nem válaszolt');
+        }
+
+        return new FiscalDocumentResult(
+            kind: FiscalDocumentKind::Invoice,
+            externalId: 'EXT-1',
+            number: '2026-A-1',
+            isFiscal: true,
+            navStatus: 'not_reported',
+        );
+    });
+
+    // A szolgáltatónál MEGVAN: a sztornó első kérése megérkezett, csak a
+    // válasz veszett el.
+    $invoicer->onLookupByKey = fn (string $key): FiscalDocumentResult => new FiscalDocumentResult(
+        kind: FiscalDocumentKind::Storno,
+        externalId: 'EXT-ST-1',
+        number: '2026-A-2',
+        isFiscal: true,
+        navStatus: 'not_reported',
+        // És KIMONDJA, hogy érvénytelenítés. A visszakérdezés a legfrissebb
+        // dokumentumot adja, ami az azonosítót hordozza, és ez a mező az
+        // egyetlen, ami megkülönbözteti a sztornót magától a számlától.
+        providerType: 'SS',
+    );
+
+    $documentId = invoiced_document();
+    $creditId = credit_of($documentId, 12_700);
+
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))->toThrow(InvoicerUnavailable::class);
+    expect($invoicer->stornoCalls)->toBe(1);
+
+    app(FiscalIssuance::class)->correctFor($creditId);
+
+    expect($invoicer->stornoCalls)->toBe(1, 'A sztornó másodszor is elment.')
+        // A KÜLSŐ AZONOSÍTÓRA kérdezett vissza, nem a rendelésszámra.
+        ->and($invoicer->lookedUpByKey)->toBe(['credit:'.$creditId])
+        ->and($invoicer->lookedUpFor)->toBe([]);
+
+    $row = DB::table('fiscal_documents')->where('billing_document_credit_id', $creditId)->first();
+
+    expect($row->state)->toBe('issued')
+        ->and($row->number)->toBe('2026-A-2');
+});
+
+it('a MEGÉPÍTHETETLEN kérés a HÍVÁS közben is kísérletsort ír, nem néma pendinget', function () {
+    // A nyelv-ellenőrzés az adapterben van — ott, ahol a szolgáltató szótára —,
+    // tehát a kérés ÉPÍTÉSE közben derül ki, ami a claim UTÁN történik. Az
+    // első alakom `InvalidArgumentException`-t dobott, ami a catch-all ágra
+    // esett: az elengedi a bérletet és újradob, tehát a sor `pending` maradt
+    // kísérletsor nélkül, hibakód nélkül és PLAFON nélkül — az `attempts` a
+    // maximum fölé mászott volna, az egyetlen nyom egy `failed_jobs` sor.
+    //
+    // Egy elgépelt konfigurációnak ugyanolyan olvashatónak kell lennie, mint
+    // egy elutasításnak.
+    config()->set('ventpay.invoicing.driver', 'szamlazz');
+    config()->set('ventpay.live.invoicing', true);
+    config()->set('ventpay.invoicing.szamlazz.endpoint', 'https://szamlazz.example/szamla/');
+    config()->set('ventpay.invoicing.szamlazz.allowed_hosts', ['szamlazz.example']);
+    config()->set('ventpay.invoicing.szamlazz.agent_key', 'kulcs');
+    // `cs`, nem `cz`: a cseh ISO-kódja, amit a saját lokalizációnk használ.
+    config()->set('ventpay.invoicing.szamlazz.language', 'cs');
+
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+    $this->documents->finalize($documentId);
+
+    expect(fn () => app(FiscalIssuance::class)->issueFor($documentId))
+        ->toThrow(RequestNotBuildable::class);
+
+    $row = DB::table('fiscal_documents')->where('billing_document_id', $documentId)->first();
+
+    expect($row->state)->toBe('pending')
+        ->and($row->last_error_code)->toBe('request_not_buildable')
+        ->and($row->claimed_at)->toBeNull()
+        ->and((int) $row->attempts)->toBe(1);
+
+    // És a kísérlet nyomot hagyott, a hibaüzenettel — ez mondja meg az
+    // operátornak, MIT kell átírnia.
+    $attempt = DB::table('fiscal_document_attempts')
+        ->where('fiscal_document_id', $row->id)
+        ->first();
+
+    expect($attempt)->not->toBeNull()
+        // `unknown`, ugyanazzal a szóval, amit az építési ág használ erre az
+        // eseményre — a nyolcéves nyom fölé írt lekérdezés nem hasadhat ketté
+        // aszerint, hogy a hiba az építés közben vagy a hívás közben derült ki.
+        ->and($attempt->outcome)->toBe('unknown')
+        ->and($attempt->error_message)->toContain('cs');
+});
+
+it('és a PLAFONON hangosan adja fel — nem némán', function () {
+    // A komment azt ígéri, hogy ez ugyanolyan hangosan áll meg, mint egy
+    // elutasítás. A másik két kimerülési ág `Log::error`-t ír; enélkül ez az
+    // ág nyolc kísérlet után CSENDBEN tenné `abandoned`-be a bizonylatot, és
+    // az egyetlen nyom egy hibakód lenne egy soron, amit senki nem néz, amíg
+    // nem keresi. Egy ígéret, amit a kód nem tart be, rosszabb, mint ha nem
+    // állna ott.
+    config()->set('ventpay.invoicing.max_attempts', 1);
+    config()->set('ventpay.invoicing.driver', 'szamlazz');
+    config()->set('ventpay.live.invoicing', true);
+    config()->set('ventpay.invoicing.szamlazz.endpoint', 'https://szamlazz.example/szamla/');
+    config()->set('ventpay.invoicing.szamlazz.allowed_hosts', ['szamlazz.example']);
+    config()->set('ventpay.invoicing.szamlazz.agent_key', 'kulcs');
+    config()->set('ventpay.invoicing.szamlazz.language', 'cs');
+
+    Log::spy();
+
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+    $this->documents->finalize($documentId);
+
+    expect(fn () => app(FiscalIssuance::class)->issueFor($documentId))
+        ->toThrow(RequestNotBuildable::class);
+
+    expect(DB::table('fiscal_documents')->where('billing_document_id', $documentId)->value('state'))
+        ->toBe('abandoned');
+
+    Log::shouldHaveReceived('error')
+        ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'could never be built')
+            && $context['billing_document_id'] === $documentId)
+        ->once();
+});
+
+it('az EMBERI MEGÁLLAPÍTÁS megmarad, ha a szolgáltatót meg sem kérdeztük', function () {
+    // A `claim()` szándékosan elkölti az `outcome_established_at`-et: egyetlen
+    // küldésre szól, mert amint kérdeztünk, az állapot megint ismeretlen. De
+    // ha SEMMIT nem kérdeztünk — bármi dob a foglalás és a szolgáltató között
+    // —, akkor amit az ember megállapított, az még mindig igaz. Elköltve újra
+    // el kellene mennie megnézni ugyanazt, a mi hibánk miatt.
+    $invoicer = correcting_invoicer();
+
+    $documentId = invoiced_document();
+    $creditId = credit_of($documentId, 12_700);
+
+    // Egy sztornó-sor, megállapított kimenetellel — ahogy a visszanyitás
+    // parancsa hagyja.
+    app(FiscalIssuance::class)->correctFor($creditId);
+
+    $row = DB::table('fiscal_documents')->where('billing_document_credit_id', $creditId)->first();
+
+    DB::table('fiscal_documents')->where('id', $row->id)->update([
+        'state' => 'pending',
+        'outcome_established_at' => now(),
+        'claimed_at' => null,
+    ]);
+
+    // És most bármi dobjon, ami nem kimaradás és nem elutasítás.
+    correcting_invoicer(function (object $request): FiscalDocumentResult {
+        throw new RuntimeException('váratlan');
+    });
+
+    unset($invoicer);
+
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))->toThrow(RuntimeException::class);
+
+    expect(DB::table('fiscal_documents')->where('id', $row->id)->value('outcome_established_at'))
+        ->not->toBeNull('Az ember megállapítása elveszett egy olyan kísérleten, ami el sem ment.');
+});
+
+it('a visszakérdezés NEM fogadja el a SZÁMLÁT a sztornó helyett', function () {
+    // A legrosszabb elérhető kimenetel: a lekérdezés a legfrissebb
+    // dokumentumot adja vissza, ami az azonosítót hordozza, és ugyanaz az
+    // azonosító a számlán és az érvénytelenítésén is ott lehet. Ha a számla
+    // maga válaszol arra, hogy „megtörtént-e a sztornó", akkor a szolgáltatónál
+    // a számla ÉLVE marad, miközben a ledger és a jóváírás azt mondja, hogy
+    // érvénytelenítettük — és soha semmi nem mond ellent hangosan.
+    $invoicer = correcting_invoicer(function (object $request): FiscalDocumentResult {
+        if ($request instanceof StornoRequest) {
+            throw InvoicerUnavailable::because('a szolgáltató nem válaszolt');
+        }
+
+        return new FiscalDocumentResult(
+            kind: FiscalDocumentKind::Invoice,
+            externalId: 'EXT-1',
+            number: '2026-A-1',
+            isFiscal: true,
+            navStatus: 'not_reported',
+        );
+    });
+
+    // A szolgáltató válaszol — csak épp a SZÁMLÁVAL.
+    $invoicer->onLookupByKey = fn (string $key): FiscalDocumentResult => new FiscalDocumentResult(
+        kind: FiscalDocumentKind::Invoice,
+        externalId: 'EXT-1',
+        number: '2026-A-1',
+        isFiscal: true,
+        navStatus: 'not_reported',
+        providerType: 'SZ',
+    );
+
+    $documentId = invoiced_document();
+    $creditId = credit_of($documentId, 12_700);
+
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))->toThrow(InvoicerUnavailable::class);
+
+    app(FiscalIssuance::class)->correctFor($creditId);
+
+    $row = DB::table('fiscal_documents')->where('billing_document_credit_id', $creditId)->first();
+
+    // Nem „kiállítva 2026-A-1 néven": megáll, és embert kér.
+    expect($row->state)->toBe('failed')
+        ->and($row->last_error_code)->toBe('storno_outcome_unknown')
+        ->and($row->number)->toBeNull()
+        ->and($invoicer->stornoCalls)->toBe(1);
+});
+
+it('a MEG NEM NEVEZETT fajta sem elég — a hallgatás nem megerősítés', function () {
+    // Ha a válasz nem mondja meg, mi ez a dokumentum, akkor nem tudjuk, hogy
+    // az érvénytelenítés megtörtént-e. A szigorú olvasat ára az, hogy ilyenkor
+    // egy ember megy el megnézni — pontosan úgy, ahogy a visszakérdezés előtt
+    // is tette. Ez a jó irányba tévedés.
+    $invoicer = correcting_invoicer(function (object $request): FiscalDocumentResult {
+        if ($request instanceof StornoRequest) {
+            throw InvoicerUnavailable::because('a szolgáltató nem válaszolt');
+        }
+
+        return new FiscalDocumentResult(
+            kind: FiscalDocumentKind::Invoice,
+            externalId: 'EXT-1',
+            number: '2026-A-1',
+            isFiscal: true,
+            navStatus: 'not_reported',
+        );
+    });
+
+    $invoicer->onLookupByKey = fn (string $key): FiscalDocumentResult => new FiscalDocumentResult(
+        kind: FiscalDocumentKind::Storno,
+        externalId: 'EXT-ST-1',
+        number: '2026-A-2',
+        isFiscal: true,
+        navStatus: 'not_reported',
+        // Nincs `providerType`.
+    );
+
+    $documentId = invoiced_document();
+    $creditId = credit_of($documentId, 12_700);
+
+    expect(fn () => app(FiscalIssuance::class)->correctFor($creditId))->toThrow(InvoicerUnavailable::class);
+
+    app(FiscalIssuance::class)->correctFor($creditId);
+
+    expect(DB::table('fiscal_documents')->where('billing_document_credit_id', $creditId)->value('state'))
+        ->toBe('failed');
 });
 
 it('a MÁR SZTORNÓZOTT bizonylat teljes helyesbítése BESZÉDESEN áll meg', function () {
@@ -1006,4 +1298,184 @@ it('az EMBERI MEGÁLLAPÍTÁS egyetlen küldésre szól, nem állandó engedély
 
     expect(DB::table('fiscal_documents')->where('id', $fiscalId)->value('last_error_code'))
         ->toBe('storno_outcome_unknown');
+});
+
+it('CÍM NÉLKÜLI vevőre nem állítunk ki — a séma követeli, az elutasítás végleges', function () {
+    // A szolgáltató XSD-je az irányítószámot, a települést és az utcát
+    // KÖTELEZŐVÉ teszi, és egy elutasítást soha nem próbálunk újra. Enélkül a
+    // hiba a szolgáltatónál derülne ki, egy hibakóddal, ami a vevőre mutat —
+    // ahelyett, hogy arra, hogy senki nem rögzítette, hol van.
+    correcting_invoicer();
+
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+
+    // A cím elvétele: a profil marad, a hivatkozott sor tűnik el.
+    DB::table('customer_billing_profiles')
+        ->where('customer_id', DB::table('billing_documents')->where('id', $documentId)->value('customer_id'))
+        ->update(['billing_address_id' => null]);
+
+    $this->documents->finalize($documentId);
+
+    expect(fn () => app(FiscalIssuance::class)->issueFor($documentId))
+        ->toThrow(RequestNotBuildable::class, 'no complete billing address');
+});
+
+it('a HIÁNYOS cím ugyanúgy nem elég, mint a hiányzó', function () {
+    // Egy ország önmagában elég az adódöntéshez, és nem elég egy bizonylathoz.
+    // A kettőt külön kell tudni.
+    correcting_invoicer();
+
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+    $customerId = DB::table('billing_documents')->where('id', $documentId)->value('customer_id');
+
+    DB::table('addresses')->where('customer_id', $customerId)->update([
+        'postal_code' => null, 'city' => null, 'line1' => null,
+    ]);
+
+    $this->documents->finalize($documentId);
+
+    expect(fn () => app(FiscalIssuance::class)->issueFor($documentId))
+        ->toThrow(RequestNotBuildable::class, 'no complete billing address');
+});
+
+it('a FORDÍTOTT ADÓZÁS saját kódot kap, nem nulla százalékot', function () {
+    // `0` azt állítaná, hogy a teljesítés itt adózik, nulla kulccsal. A
+    // fordított adózás azt mondja, hogy nem itt adózik — két különböző
+    // állítás egy adóhatóságnak, és a különbséget az összegekből nem lehet
+    // visszafejteni: mindkettő nulla ÁFA.
+    $invoicer = correcting_invoicer();
+
+    // Saját determináció, mert a tábla APPEND-ONLY: egy meghozott
+    // adódöntést nem lehet átírni, és ez helyes — amit egy bizonylat mondott,
+    // az nem változhat utólag.
+    $documentId = test()->createFinalizableDocument(
+        test()->tenant->id, 10_000, 0, withTaxDetermination: false,
+    );
+
+    DB::table('tax_determinations')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'billing_document_id' => $documentId,
+        'treatment' => 'reverse_charge',
+        'place_of_supply' => 'DE',
+        'rate_bps' => 0,
+        'tax_rate_id' => null,
+        'reference' => 'Áfa tv. 37. §',
+        'grounds' => 'verified_vat_number',
+        'decided_at' => now(),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $this->documents->finalize($documentId);
+    app(FiscalIssuance::class)->issueFor($documentId);
+
+    // A kód KONFIGURÁCIÓBÓL jön, nem egy itt írt leképzésből: ezek adószabályok,
+    // és a szolgáltató nem publikál értékkészletet. Az alapérték legjobb tudás
+    // szerinti és NINCS megerősítve — a #3 külön tételként hordozza.
+    expect($invoicer->lastInvoice?->amounts->rate)->toBe('EUFAD37')
+        // A jogalap MAGYARUL, a jogszabályhelyre hivatkozva — és nem a belső
+        // enum-címke („reverse charge"), ami eddig rákerült volna a vevőnek
+        // kiküldött, NAV felé bejelentett bizonylatra.
+        ->and($invoicer->lastInvoice?->taxReference)->toBe('Fordított adózás — Áfa tv. 142. §')
+        // És a bizonylat kimondja, hogy NEM magyar áfát tartalmaz: enélkül az
+        // Online Számlába magyar áfás számlaként menne fel.
+        ->and($invoicer->lastInvoice?->outsideHungarianVat)->toBeTrue();
+});
+
+it('a TÖRT SZÁZALÉKOS kulcsot NEM csonkítja — megáll', function () {
+    // Az `intdiv` némán rosszat adott: Írország 13,5%-a 1350 bázispont, amiből
+    // „13" lett — egy olyan bizonylaton, aminek az ÁFA-összege 13,5%. És mivel
+    // a szolgáltató semmit nem számol, mindkettőt kiállította volna: egy
+    // önmagával ellentmondó, adóhatóságnak beküldött okirat.
+    //
+    // Ezek valódi, hatályos EU-s kulcsok, és OSS-en át elérhetők. A mutáció,
+    // amit a reviewer futtatott (`intdiv` → `round`), túlélt: a csonkolásra
+    // nem volt teszt.
+    correcting_invoicer();
+
+    $documentId = test()->createFinalizableDocument(
+        test()->tenant->id, 11_350, 1_350, withTaxDetermination: false,
+    );
+
+    DB::table('tax_determinations')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'billing_document_id' => $documentId,
+        'treatment' => 'oss',
+        'place_of_supply' => 'IE',
+        'rate_bps' => 1_350,
+        // A SAJÁT kulcsa, kimondva. Az első alakom a HU sort kereste ki, ami
+        // csak azért volt ott, mert egy korábbi teszt fixtúrája átszivárgott a
+        // tulajdonosi kapcsolaton — ez a teszt tehát a szivárgástól függött, és
+        // önmagában futtatva üres uuid-vel hasalt el. Egy 13,5%-os
+        // determináció amúgy is ír kulcsra hivatkozik, nem magyarra.
+        'tax_rate_id' => $this->loadTaxRate('IE', 'standard', 1_350),
+        'reference' => '',
+        'grounds' => 'evidence',
+        'decided_at' => now(),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $this->documents->finalize($documentId);
+
+    expect(fn () => app(FiscalIssuance::class)->issueFor($documentId))
+        ->toThrow(RequestNotBuildable::class, 'whole-percent');
+});
+
+it('az EMBERI ELBÍRÁLÁSRA váró bizonylatot NEM állítjuk ki', function () {
+    // Egy determináció, ami azt mondja: „nem tudtam eldönteni, nézze meg egy
+    // ember". A `rate_bps` ilyenkor nulla, és a korábbi alak ebből `afakulcs=0`-t
+    // csinált — vagyis POZITÍV állítást tett a NAV felé: belföldi teljesítés,
+    // nulla százalék. Nem hiányzó adat, hanem HAMIS adat egy sorszámozott
+    // bizonylaton, amit csak sztornóval lehet visszacsinálni.
+    //
+    // Sem a Billing, sem az Invoicing nem hivatkozott sehol a `ManualReview`-ra.
+    correcting_invoicer();
+
+    $documentId = test()->createFinalizableDocument(
+        test()->tenant->id, 10_000, 0, withTaxDetermination: false,
+    );
+
+    DB::table('tax_determinations')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'billing_document_id' => $documentId,
+        'treatment' => 'manual_review',
+        'place_of_supply' => null,
+        'rate_bps' => 0,
+        'tax_rate_id' => null,
+        'reference' => '',
+        'review_reason' => 'contradicting_evidence',
+        'grounds' => null,
+        'decided_at' => now(),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $this->documents->finalize($documentId);
+
+    expect(fn () => app(FiscalIssuance::class)->issueFor($documentId))
+        ->toThrow(RequestNotBuildable::class, 'awaiting human review');
+});
+
+it('a BELSŐ ENUM-CÍMKE soha nem kerül a bizonylatra', function () {
+    // A `TaxTreatment::reference()` belső, ANGOL címkéket ad — „domestic vat",
+    // „reverse charge" —, és az előző alak ezeket nyomtatta a `megjegyzes`
+    // mezőbe. Minden magyar számlára rákerült volna, hogy „domestic vat", a
+    // fordított adózásúra pedig az, hogy „reverse charge", miközben az Áfa tv.
+    // 169. § n) a „fordított adózás" kifejezést kívánja.
+    //
+    // A tesztek ezt tökéletesen elfedték: a fixtúra üres `reference`-t írt, a
+    // kézi teszt pedig olyan értékre asszertált, amit az éles kód soha nem
+    // állít elő. **Egy fixtúra, ami más okból zöld.**
+    $invoicer = correcting_invoicer();
+    $documentId = invoiced_document();
+
+    expect($invoicer->lastInvoice?->taxReference)->toBeNull();
+
+    foreach (['domestic vat', 'reverse charge', 'oss', 'outside scope'] as $label) {
+        expect((string) $invoicer->lastInvoice?->taxReference)->not->toContain($label);
+    }
 });

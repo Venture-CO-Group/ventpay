@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Tax\Domain\Contracts;
 
+use App\Modules\Tax\Domain\RecordedDetermination;
 use App\Modules\Tax\Domain\TaxDecision;
 
 /**
@@ -29,4 +30,22 @@ interface TaxDeterminations
      * @return string the determination's id, for the document to cite
      */
     public function record(?string $billingDocumentId, TaxDecision $decision): string;
+
+    /**
+     * What was decided for a document, for a module that has to print it.
+     *
+     * Reading, not deciding — and separate from the engine for the same
+     * reason `record()` is: the answer a document carries was fixed when it
+     * was finalised, and asking the engine again could give a different one.
+     *
+     * Invoicing needs it because the provider's schema makes the VAT RATE a
+     * required element on every line, and refuses to derive anything itself.
+     * Deriving the rate from the amounts instead would be arithmetic standing
+     * in for a decision, and would have no answer at all for a zero-rated
+     * supply, where the rate is a legal basis and not a number.
+     *
+     * @return RecordedDetermination|null null when nothing was recorded for
+     *                                    this document
+     */
+    public function forDocument(string $billingDocumentId): ?RecordedDetermination;
 }

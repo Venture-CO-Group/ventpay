@@ -278,3 +278,60 @@ it('TELJESEN helyesbített bizonylatot nem lehet leírni', function () {
     expect(fn () => test()->documents->writeOff($documentId, 'Dunning kimerült'))
         ->toThrow(InvalidArgumentException::class, 'credited in full');
 });
+
+it('a PARANCS bizonylat nélkül KILISTÁZZA, ami visszafordításra vár', function () {
+    // A #1-es döntés másik fele. A nettó kivezetés helyes — egy követelés,
+    // aminek az adóját még nem szereztük vissza, továbbra is követelés —, és
+    // pontosan egy következménye van: a visszafordítás arra vár, hogy valaki
+    // ESZÉBE JUSSON. Ebben a rendszerben nincs korosítási riport, a
+    // rekonciliáció a bankszámlát nézi, nem a követelést, és a parancs
+    // bizonylat-azonosítót kér. **Ami nincs kilistázva, az nincs megcsinálva.**
+    written_off_document();
+    written_off_document();
+
+    // Ez a harmadik nem szerepelhet: fordított adózás, nincs mit visszafordítani.
+    written_off_document(tax: 0);
+
+    $this->artisan('ventpay:reverse-vat', ['tenant' => $this->tenant->id])
+        ->assertSuccessful()
+        ->expectsOutputToContain('Written off, with output tax not yet reversed');
+
+    expect(app(BillingDocuments::class)->awaitingVatReversal())->toHaveCount(2);
+});
+
+it('a VISSZAFORDÍTOTT bizonylat lekerül a listáról', function () {
+    $documentId = written_off_document();
+
+    expect(app(BillingDocuments::class)->awaitingVatReversal())->toHaveCount(1);
+
+    test()->documents->reverseVat($documentId, 'Áfa tv. 77. § (7) ellenőrizve', 'Teszt Operátor');
+
+    expect(app(BillingDocuments::class)->awaitingVatReversal())->toBe([]);
+});
+
+it('a LISTA a LEGRÉGEBBIVEL kezd — annak zárul először az ablaka', function () {
+    Carbon::setTestNow(Carbon::parse('2026-01-10T09:00:00Z'));
+    $first = written_off_document();
+
+    Carbon::setTestNow(Carbon::parse('2026-06-10T09:00:00Z'));
+    $second = written_off_document();
+
+    // És AZUTÁN hozzáérünk a régebbihez. Bármi lehet: egy behajtási kör, egy
+    // fizetési kísérlet, egy adminisztrátor megjegyzése — mind mozdítja az
+    // `updated_at`-et anélkül, hogy a leírás pillanatán változtatna. Ez a sor
+    // teszi a tesztet mérővé: enélkül a két időbélyeg egybeesik, és a lista
+    // a ROSSZ oszlop szerint rendezve is zöld.
+    Carbon::setTestNow(Carbon::parse('2026-07-01T09:00:00Z'));
+    DB::table('billing_documents')->where('id', $first)->update(['updated_at' => Carbon::now()]);
+
+    $waiting = app(BillingDocuments::class)->awaitingVatReversal();
+
+    expect($waiting[0]->id)->toBe($first)
+        ->and($waiting[1]->id)->toBe($second);
+});
+
+it('ÜRES listára is beszédes, nem néma', function () {
+    $this->artisan('ventpay:reverse-vat', ['tenant' => $this->tenant->id])
+        ->assertSuccessful()
+        ->expectsOutputToContain('No written-off document is waiting');
+});

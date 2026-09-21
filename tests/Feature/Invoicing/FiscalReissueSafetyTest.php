@@ -80,7 +80,7 @@ it('a kimaradás UTÁN visszakérdez, és nem kér második számlát', function
         fn (string $reference): ?FiscalDocumentResult => reissue_result('2026-A-100'),
     ));
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     try {
         app(FiscalIssuance::class)->issueFor($documentId);
@@ -117,7 +117,7 @@ it('ha a szolgáltatónál sincs, akkor kér — a visszakérdezés nem bénítj
         fn (): ?FiscalDocumentResult => null,
     ));
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     try {
         app(FiscalIssuance::class)->issueFor($documentId);
@@ -142,7 +142,7 @@ it('az ELSŐ kérés előtt nem kérdez vissza — nincs mit keresni', function 
         fn (): ?FiscalDocumentResult => null,
     ));
 
-    app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id));
+    app(FiscalIssuance::class)->issueFor($this->createBillingDocument($this->tenant->id, withTaxDetermination: true));
 
     expect($invoicer->lookups)->toBe(0)
         ->and($invoicer->issueCalls)->toBe(1);
@@ -152,7 +152,7 @@ it('két EGYIDEJŰ belépés ugyanarra a bizonylatra EGY számlát kér', functi
     // A valódi eset: a véglegesítés eseménye kétszer jut el a sorra, vagy egy
     // kézi újraindítás fut bele egy már futó jobba. A szolgáltatói hívás
     // UTÁNI unique index nem véd — az már a második számla után robban.
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $reentered = false;
 
     $invoicer = reissue_invoicer(new ScriptedInvoicer(
@@ -191,7 +191,7 @@ it('a kimaradás a SORRA száll vissza — különben nincs újrapróbálás', f
         fn (): ?FiscalDocumentResult => null,
     ));
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $job = new IssueFiscalDocument($this->tenant->id, $documentId);
 
     expect(fn () => app()->call([$job, 'handle']))->toThrow(InvoicerUnavailable::class);
@@ -209,7 +209,7 @@ it('a FELADOTT dokumentum viszont nem száll vissza a sorra', function () {
         fn (): ?FiscalDocumentResult => null,
     ));
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $max = (int) config('ventpay.invoicing.max_attempts');
     $job = new IssueFiscalDocument($this->tenant->id, $documentId);
 
@@ -255,7 +255,7 @@ it('a bérlet nem ragadhat be egy váratlan hibán', function () {
         fn (): ?FiscalDocumentResult => null,
     ));
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     try {
         app(FiscalIssuance::class)->issueFor($documentId);
@@ -278,7 +278,7 @@ it('az elvesztett igénylés NEM csendes siker', function () {
     // Ha a vesztes belépő normálisan tér vissza, a queue elvégzettnek könyveli
     // a munkát. A bizonylat ilyenkor senki dolga: az egyik hívó feladta, a
     // másik meghalt.
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $inner = null;
 
     reissue_invoicer(new ScriptedInvoicer(
@@ -322,7 +322,7 @@ it('a MÁR KIÁLLÍTOTT soron nem szerez bérletet senki', function () {
     // A sor olvasása és az igénylés között a másik hívó kiállíthatta a
     // számlát. Az igénylésnek ezt észre kell vennie, különben a második hívó
     // egy már kiállított bizonylatra kér másodikat.
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
     $issuedInside = false;
 
     reissue_invoicer(new ScriptedInvoicer(
@@ -381,7 +381,7 @@ it('a MÁSODIK sorszám sorba kerül, nem csak a naplóba', function () {
     // Ha két valódi szám létezik egy teljesítésre, a sztornózandó a második —
     // és a kísérlettábla az, amivel egy adóhatósági vitában védekezni lehet.
     // Egy Log::error kilencven nap múlva nincs meg.
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     reissue_invoicer(new ScriptedInvoicer(
         function () use ($documentId) {
@@ -421,7 +421,7 @@ it('a LEZÁRT sorra érkezett valódi sorszám sem vész el', function () {
     // nem kitalált szám, hanem elveszített.
     Log::spy();
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     reissue_invoicer(new ScriptedInvoicer(
         function () use ($documentId) {
@@ -471,7 +471,7 @@ it('a KIÁLLÍTOTTÁ vált sorra nem szerez bérletet — az igénylés is nézi
     // Ha az igénylés nem nézné az állapotot, a második hívó egy közben
     // kiállított bizonylatra küldene kérést — és az a második valódi számla,
     // amit a recordIssued őre már csak JELENTENI tud, megelőzni nem.
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     // A kérés összeállítása közben billen a sor: pontosan az az interleaving,
     // amit két külön kapcsolat állítana elő.
@@ -519,7 +519,7 @@ it('egy kísérletszám egyszer íródik — az igénylés a SZÁMLÁLÓRA is fe
     // hogy a beírt érték tényleg az olvasott+1. Enélkül elavult kísérletszám
     // íródna, és az ütközés a kísérlettábla unique indexén robbanna — a
     // szolgáltatói hívás UTÁN, pont amikor a nyomot rögzíteni kellene.
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     $invoicer = reissue_invoicer(new ScriptedInvoicer(
         fn () => reissue_result('NEM-SZABADNA'),
@@ -566,7 +566,7 @@ it('EGYMÁS UTÁNI kísérletek számozása folytonos', function () {
         fn (): ?FiscalDocumentResult => null,
     ));
 
-    $documentId = $this->createBillingDocument($this->tenant->id);
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
 
     foreach ([1, 2, 3] as $ignored) {
         try {

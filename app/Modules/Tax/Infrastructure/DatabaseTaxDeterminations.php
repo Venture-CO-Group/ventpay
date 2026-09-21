@@ -11,7 +11,9 @@ use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
 use App\Modules\Tax\Domain\CountryCode;
 use App\Modules\Tax\Domain\DecisionGrounds;
 use App\Modules\Tax\Domain\Evidence;
+use App\Modules\Tax\Domain\RecordedDetermination;
 use App\Modules\Tax\Domain\TaxDecision;
+use App\Modules\Tax\Domain\TaxTreatment;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
@@ -195,5 +197,23 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
         });
 
         return $id;
+    }
+
+    public function forDocument(string $billingDocumentId): ?RecordedDetermination
+    {
+        $row = $this->database->connection()
+            ->table('tax_determinations')
+            ->where('billing_document_id', $billingDocumentId)
+            ->first();
+
+        if ($row === null) {
+            return null;
+        }
+
+        return new RecordedDetermination(
+            treatment: TaxTreatment::from((string) $row->treatment),
+            rateBps: (int) $row->rate_bps,
+            reference: (string) $row->reference,
+        );
     }
 }

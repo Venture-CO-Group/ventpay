@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Invoicing\Domain\Invoicing;
 
-use App\Modules\Platform\Domain\Money\Money;
-
 /** A partial refund or a data fix — never a full reversal (spec 13.3). */
 final readonly class CorrectionRequest
 {
@@ -14,24 +12,27 @@ final readonly class CorrectionRequest
         public string $number,
         public string $reason,
         /**
-         * How much is taken OFF the original, gross and positive.
+         * How much comes OFF the original, positive, with its net, VAT and
+         * gross all stated.
          *
-         * Named `correctedTotal` before, which read as "what the invoice now
-         * says" — and the two are different numbers on the same document. A
-         * correction line goes out negative, so the ambiguity was one sign
-         * away from a document claiming the opposite of the truth. The
-         * adapter negates it; the caller states an amount to give back.
+         * Positive because that is what a person deciding to give money back
+         * decides; the adapter negates it once, where the provider's
+         * dictionary lives. A sign flipped twice, or not at all, is a second
+         * invoice for the same supply.
          */
-        public Money $correctedAmount,
+        public FiscalAmounts $amounts,
         /**
          * The buyer, because a correction is a document in its own right and
-         * the provider requires one. Read from the same frozen billing
-         * document the original was built from, so the two agree by
-         * construction.
+         * the provider requires the same four fields on it. Read from the
+         * same frozen billing document the original was built from, so the
+         * two agree by construction.
          */
-        public string $buyerName,
-        /** Y-m-d; the provider's own dictionary is the adapter's problem. */
+        public FiscalParty $buyer,
+        /** Y-m-d; the ORIGINAL supply's date, not today. */
         public string $fulfilmentDate,
+        public string $dueDate,
+        public string $paymentMethod,
+        public string $language,
         /** Our billing document, so a query-back can find this by our name for it. */
         public string $documentReference,
         /**
@@ -40,5 +41,15 @@ final readonly class CorrectionRequest
          * correction. Only the key does.
          */
         public string $idempotencyKey,
+        public ?string $taxReference = null,
+        /**
+         * Whether this document carries no Hungarian VAT at all.
+         *
+         * The provider has an element for it, and its purpose is that the
+         * document is NOT reported to the Hungarian tax authority. Sending an
+         * OSS or reverse-charge document without it files it as a domestic
+         * VAT invoice bearing a rate that is not a domestic one.
+         */
+        public bool $outsideHungarianVat = false,
     ) {}
 }

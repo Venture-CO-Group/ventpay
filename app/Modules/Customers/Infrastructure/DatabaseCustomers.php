@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Customers\Infrastructure;
 
+use App\Modules\Customers\Domain\BillingAddressRef;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\CustomerRef;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
@@ -242,6 +243,31 @@ final class DatabaseCustomers implements Customers
         $country = $this->table('addresses')->where('id', $profile->billing_address_id)->value('country');
 
         return $country === null ? null : (string) $country;
+    }
+
+    public function billingAddress(string $customerId): ?BillingAddressRef
+    {
+        $profile = $this->table('customer_billing_profiles')
+            ->where('customer_id', $customerId)
+            ->first();
+
+        if ($profile === null || $profile->billing_address_id === null) {
+            return null;
+        }
+
+        $address = $this->table('addresses')->where('id', $profile->billing_address_id)->first();
+
+        if ($address === null) {
+            return null;
+        }
+
+        return new BillingAddressRef(
+            country: (string) $address->country,
+            postalCode: $address->postal_code === null ? null : (string) $address->postal_code,
+            city: $address->city === null ? null : (string) $address->city,
+            line1: $address->line1 === null ? null : (string) $address->line1,
+            line2: $address->line2 === null ? null : (string) $address->line2,
+        );
     }
 
     private function table(string $table): Builder

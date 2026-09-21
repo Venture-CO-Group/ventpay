@@ -38,3 +38,17 @@ it('minden éles kapcsoló alapértéke hamis', function () {
 
     expect(array_keys($switches))->toContain('payments', 'invoicing', 'fx', 'ledger_authoritative');
 });
+
+it('a „nincs ilyen bizonylat" hibakód ismert, nem üres', function () {
+    // Három packeten át üres volt, „a #3 majd kitölti" indoklással — közben a
+    // szolgáltató lekérdező dokumentációja kimondja: *„Missing data: invoice
+    // xml (unknown invoice number, order number or external identifier)"*,
+    // 7-es kóddal. Üresen hagyva minden elutasítás „nem tudtuk megkérdezni",
+    // tehát EGYETLEN időtúllépés a bizonylat mind a nyolc kísérletét egy
+    // lekérdezésre égeti el, ami soha nem tud feloldódni — és `abandoned`
+    // lesz, számla nélkül, kézi munkaként.
+    //
+    // A kapu attól még nyitva van (sandbox-megerősítés kell), de az már nem
+    // igaz, hogy senki nem tudja az értéket.
+    expect(config('ventpay.invoicing.szamlazz.not_found_codes'))->toBe(['7']);
+});

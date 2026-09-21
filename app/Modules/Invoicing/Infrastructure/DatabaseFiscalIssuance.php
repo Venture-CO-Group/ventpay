@@ -14,8 +14,10 @@ use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\InvoicerRejected;
 use App\Modules\Invoicing\Domain\InvoicerUnavailable;
 use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalAmounts;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalParty;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Invoicing\Domain\IssuanceInFlight;
@@ -24,9 +26,13 @@ use App\Modules\Invoicing\Domain\StornoOrCorrection;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
+use App\Modules\Tax\Domain\RecordedDetermination;
+use App\Modules\Tax\Domain\TaxTreatment;
 use Exception;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
@@ -54,7 +60,17 @@ use Throwable;
  *
  * Unavailable — the document stays `pending` with the SAME idempotency key, so
  * the retry asks the same question. The provider may well have issued it while
- * the connection died; the key is what stops that becoming a second invoice.
+ * the connection died, and WHAT STOPS THAT BECOMING A SECOND INVOICE IS THE
+ * QUERY-BACK, not the key.
+ *
+ * That correction is worth stating, because the key looks like it does the
+ * job and does not. `szamlaKulsoAzon` is an external identifier the provider
+ * stores and can be searched on; it is not an idempotency key there — two
+ * documents may carry the same one, and nothing warns. So the key is what
+ * makes the QUESTION the same across attempts ("is the document for this
+ * reference there?"), and the answer to that question is the protection. The
+ * provider's own duplicate guard is the ORDER NUMBER, and only when the
+ * account has order-number repetition disabled (HUMAN-QUEUE #3).
  *
  * Rejected — `failed`, and never retried. The provider understood and refused;
  * the same request gets the same answer, and a loop around it is a document
@@ -72,6 +88,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         private TenantContext $tenants,
         private AuditLog $audit,
         private CurrentActor $actors,
+        private TaxDeterminations $determinations,
     ) {}
 
     public function issueFor(string $billingDocumentId): string
@@ -141,7 +158,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                 FiscalDocumentKind::from((string) $row->kind),
             ),
             fn (object $request, int $attempt): FiscalDocumentResult => $attempt > 1
-                ? $this->invoicer->findByReference($this->correctionReference($creditId))
+                ? $this->lookUp($request, $this->correctionReference($creditId))
                     ?? $this->retryOrRefuse($request, $existing?->outcome_established_at !== null)
                 : $this->askFor($request),
         );
@@ -358,13 +375,65 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             ]);
 
             return $id;
+        } catch (RequestNotBuildable $e) {
+            // A request the adapter refuses to build — a configured language
+            // its provider's schema does not name, say. The BUILD path already
+            // handles this class properly; it can also surface from inside the
+            // call, because some of what makes a request unbuildable is only
+            // known to the adapter, which sees it while writing the body.
+            //
+            // Recorded the same way, rather than falling into the `Throwable`
+            // arm below: that one releases and rethrows, which leaves a row
+            // `pending` with no attempt written, no error code, and no ceiling
+            // — the count climbing past the maximum while the only trace is a
+            // `failed_jobs` row. A misconfiguration should be as readable as a
+            // refusal, and stop as loudly.
+            $exhausted = $attempt >= (int) Config::get('ventpay.invoicing.max_attempts', 8);
+
+            // `unknown`, the same word the build path uses for this same
+            // event. Two names for one thing would split any query written
+            // over this table, and this table is the eight-year trail.
+            $this->recordAttempt($id, $attempt, $digest, 'unknown', 'request_not_buildable', $e->getMessage());
+
+            $this->documents()->where('id', $id)->update([
+                'state' => $exhausted ? 'abandoned' : 'pending',
+                'last_error_code' => 'request_not_buildable',
+                'attempts' => $attempt,
+                'claimed_at' => null,
+                // Given back, not spent. The person who established what the
+                // provider holds established a FACT, and a request we refused
+                // to build never reached the provider — so nothing about that
+                // fact has changed, and making them go and look again would be
+                // charging them for our own misconfiguration.
+                'outcome_established_at' => $document->outcome_established_at,
+                'updated_at' => Date::now(),
+            ]);
+
+            if ($exhausted) {
+                // OUT LOUD. The comment above promises this stops as loudly
+                // as a refusal, and without this line it did not: a mistyped
+                // `SZAMLAZZ_LANGUAGE` would abandon the document in silence
+                // after eight attempts, its only trace a code on a row nobody
+                // reads until they go looking. The other two exhaustion paths
+                // log; so does this one, under the same keys, so one alert
+                // covers all three.
+                Log::error('A fiscal document was abandoned because its request could never be built.', [
+                    'fiscal_document_id' => $id,
+                    'billing_document_id' => (string) $document->billing_document_id,
+                    'billing_document_credit_id' => $document->billing_document_credit_id,
+                    'kind' => (string) $document->kind,
+                    'attempts' => $attempt,
+                ]);
+            }
+
+            throw $e;
         } catch (Throwable $e) {
             // Neither an outage nor a refusal: a bug, a misconfiguration, a
             // currency the registry does not know. The document has to come
             // out of this reachable — a lease left behind on a `pending` row
             // is a document nobody can pick up again, and that is the silent
             // stall the retry exists to prevent.
-            $this->release($id);
+            $this->release($id, $document->outcome_established_at);
 
             throw $e;
         }
@@ -547,13 +616,27 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      * The counter stays where it is: the request was never sent, so this is
      * not an attempt at the provider — and moving it would spend one of the
      * document's chances on a bug of ours.
+     *
+     * AND THE HUMAN FINDING GOES BACK TOO. `claim()` clears
+     * `outcome_established_at` deliberately: it authorises exactly one send,
+     * because after we have asked once the state is unknown again. But if
+     * nothing was ever asked — anything at all throwing between the claim and
+     * the provider — then what a person went and established is still true,
+     * and spending it here means they have to go and look a second time to
+     * learn the same thing. It was our fault, not theirs.
+     *
+     * @param  string|null  $established  what the row held before the claim
      */
-    private function release(string $id): void
+    private function release(string $id, ?string $established = null): void
     {
         $this->documents()
             ->where('id', $id)
             ->whereNotNull('claimed_at')
-            ->update(['claimed_at' => null, 'updated_at' => Date::now()]);
+            ->update([
+                'claimed_at' => null,
+                'outcome_established_at' => $established,
+                'updated_at' => Date::now(),
+            ]);
     }
 
     /**
@@ -565,7 +648,16 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      * that holds, because the correction's body carries our reference and the
      * provider can be searched on it.
      *
-     * A STORNO CANNOT BE TRUSTED TO THAT YET. Its body now carries the same
+     * A STORNO NOW HAS A NAME TO BE FOUND BY — `szamlaKulsoAzon`, which
+     * `findByExternalKey()` searches — so the query-back above is no longer
+     * blind to it. What is still open is the sandbox confirmation that the
+     * provider matches a storno on that field (HUMAN-QUEUE #3 (iii)), and
+     * until that answer arrives an unresolved outcome stays a refusal: "I
+     * cannot tell" and "nothing happened" are two different answers, and
+     * believing the second at a storno is an irreversible document.
+     *
+     * (What follows was written before the schema was read; it names the old
+     * reason, which is no longer the reason.) Its body now carries the same
      * reference and key, but whether `xmlszamlast` accepts either is exactly
      * what HUMAN-QUEUE #3 has not answered — and a query-back that silently
      * finds nothing turns into "ask again", which on this path means
@@ -617,6 +709,52 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         return $request instanceof StornoRequest
             ? $this->invoicer->storno($request)
             : $this->invoicer->correct($request);
+    }
+
+    /**
+     * The query-back, on the name THIS kind of document actually carries.
+     *
+     * One reference, two fields. A correction goes out with our reference in
+     * `rendelesSzam`; a storno's schema has no such element, and its only
+     * self-given name is the external identifier in the settings block. Both
+     * hold the same string — `credit:<uuid>` — so what differs is purely
+     * which field the provider is asked to match it against.
+     *
+     * Asking the wrong one is not a harmless miss. The answer comes back
+     * empty, empty reads as "it never happened", and at a storno that
+     * conclusion sends a second cancellation to a real numbered invoice. The
+     * refusal downstream was catching it — but it was refusing every timed-out
+     * storno, including the ones the provider could have confirmed in a
+     * single question, and each of those cost a person an afternoon in
+     * somebody else's admin screen.
+     *
+     * Keyed off the request's own class, like `askFor` beside it, so the row's
+     * kind stays the single decision rather than a second one made here.
+     */
+    private function lookUp(CorrectionRequest|StornoRequest $request, string $reference): ?FiscalDocumentResult
+    {
+        if (! $request instanceof StornoRequest) {
+            return $this->invoicer->findByReference($reference);
+        }
+
+        $found = $this->invoicer->findByExternalKey($reference);
+
+        // AND IT HAS TO BE A CANCELLATION. A lookup answers with the most
+        // recent document holding the identifier, and an identifier can end
+        // up on both an invoice and the storno of it. Accepting whatever came
+        // back would let the invoice itself answer "your cancellation was
+        // issued" — the invoice stays live at the provider while the ledger
+        // and the credit note say it was cancelled, and nothing ever
+        // disagrees out loud.
+        //
+        // An answer that does not say what it is counts as not confirmed, and
+        // not confirmed falls through to the refusal below: a person goes and
+        // looks, which is what happened before this lookup existed. That is
+        // the cost of the strict reading and it is the right way round —
+        // the alternative is a cancellation nobody can find.
+        $type = Config::get('ventpay.invoicing.szamlazz.storno_type', 'SS');
+
+        return $found !== null && $found->providerType === $type ? $found : null;
     }
 
     /**
@@ -707,12 +845,6 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         $document = $this->documentsRead->find($credit->billingDocumentId);
         $customer = $this->customers->find($document->customerId);
 
-        if (trim($customer->name) === '') {
-            throw RequestNotBuildable::because(
-                "The customer on billing document {$document->id} has no name; a correction needs a buyer."
-            );
-        }
-
         $invoice = $this->documents()
             ->where('billing_document_id', $credit->billingDocumentId)
             ->where('kind', 'invoice')
@@ -755,17 +887,31 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         return new CorrectionRequest(
             number: (string) $invoice->number,
             reason: $credit->reason,
-            // POSITIVE, and the amount to give back. The adapter negates it
-            // once, where the provider's dictionary lives — a sign flipped
-            // twice, or not at all, is a second invoice for the same supply.
-            correctedAmount: $credit->amount,
-            buyerName: $customer->name,
+            // POSITIVE, and with its net and VAT stated. The provider derives
+            // nothing — *"Számlázz.hu does not calculate amounts from item
+            // data"* — which is what settles HUMAN-QUEUE #62 (c): the
+            // apportioned VAT no rate could reproduce is simply the figure we
+            // send, so the return built from the documents and the books
+            // built from the ledger say the same number.
+            amounts: new FiscalAmounts(
+                net: $credit->amount->minus($credit->tax),
+                vat: $credit->tax,
+                gross: $credit->amount,
+                rate: $this->rateFor($credit->billingDocumentId),
+            ),
+            buyer: $this->party($customer->name, $document->customerId, $credit->billingDocumentId),
             // The ORIGINAL supply's date, not today. A correction belongs to
-            // the period the supply did; dating it to the day somebody noticed
-            // would move it into a month that has nothing to do with it.
+            // the period the supply did; dating it to the day somebody
+            // noticed would move it into a month that has nothing to do
+            // with it.
             fulfilmentDate: $document->periodEnd->toDateString(),
+            dueDate: $this->dueDate($document->periodEnd->toDateString()),
+            paymentMethod: (string) Config::get('ventpay.invoicing.szamlazz.payment_method', 'Bankkártya'),
+            language: (string) Config::get('ventpay.invoicing.szamlazz.language', 'hu'),
             documentReference: $this->correctionReference($creditId),
             idempotencyKey: $idempotencyKey,
+            taxReference: $this->taxNote($credit->billingDocumentId),
+            outsideHungarianVat: $this->outsideHungarianVat($credit->billingDocumentId),
         );
     }
 
@@ -828,7 +974,10 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             'kind' => 'invoice',
             'state' => 'pending',
             // Derived from the document, never random: a repeated job has to
-            // send the same key, or the provider issues a second real invoice.
+            // send the same key, or the query-back after an outage searches
+            // for something the first attempt never wrote. The key does not
+            // make the provider refuse a duplicate — it makes the question
+            // askable. See the class docblock.
             'idempotency_key' => 'fiscal:invoice:'.$billingDocumentId,
             'attempts' => 0,
             'created_at' => $now,
@@ -860,18 +1009,182 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
 
         return new IssueInvoiceRequest(
             documentReference: $billingDocumentId,
-            buyerName: $customer->name,
+            buyer: $this->party($customer->name, $document->customerId, $billingDocumentId),
             // The document's TOTAL, deliberately, not what is still
             // outstanding: an invoice states what was invoiced. A credit note
             // is corrected by a fiscal credit note of its own, never by
             // issuing the original for a smaller figure.
-            total: $document->total,
+            amounts: new FiscalAmounts(
+                net: $document->total->minus($document->tax),
+                vat: $document->tax,
+                gross: $document->total,
+                rate: $this->rateFor($billingDocumentId),
+            ),
             // The period's end is the supply, not today: a document finalised
             // in August for a July period was supplied in July, and the
             // fulfilment date is a tax statement.
             fulfilmentDate: $document->periodEnd->toDateString(),
+            dueDate: $this->dueDate($document->periodEnd->toDateString()),
+            paymentMethod: (string) Config::get('ventpay.invoicing.szamlazz.payment_method', 'Bankkártya'),
+            language: (string) Config::get('ventpay.invoicing.szamlazz.language', 'hu'),
             idempotencyKey: $idempotencyKey,
+            taxReference: $this->taxNote($billingDocumentId),
+            outsideHungarianVat: $this->outsideHungarianVat($billingDocumentId),
         );
+    }
+
+    /**
+     * The buyer, complete enough for a fiscal document.
+     *
+     * Refused HERE, before anything is sent, when it is not. The provider's
+     * schema makes the postcode, the city and the street required, and a
+     * rejection is never retried: a document missing an address would fail
+     * permanently with an error code pointing at the customer instead of at
+     * the fact that nobody had recorded where they are.
+     */
+    private function party(string $name, string $customerId, string $billingDocumentId): FiscalParty
+    {
+        if (trim($name) === '') {
+            throw RequestNotBuildable::because(
+                "The customer on billing document {$billingDocumentId} has no name; an invoice needs a buyer."
+            );
+        }
+
+        $address = $this->customers->billingAddress($customerId);
+
+        if ($address === null || ! $address->isInvoiceable()) {
+            throw RequestNotBuildable::because(sprintf(
+                'The customer on billing document %s has no complete billing address; a fiscal document '
+                .'needs a postcode, a city and a street.',
+                $billingDocumentId,
+            ));
+        }
+
+        return new FiscalParty(
+            name: $name,
+            postalCode: (string) $address->postalCode,
+            city: (string) $address->city,
+            street: $address->street(),
+            country: $address->country,
+        );
+    }
+
+    /**
+     * The rate, in the provider's own word for it.
+     *
+     * From the DETERMINATION, never from the amounts. Dividing the tax by the
+     * net would be arithmetic standing in for a decision, and it has no
+     * answer at all where the rate is zero: a reverse-charge supply and a
+     * genuinely zero-rated one are both "0" by division and are different
+     * statements on paper.
+     *
+     * And the words for the not-taxed-here cases come from CONFIGURATION, not
+     * from a map written here. They are tax rules, an accountant owns them,
+     * and the first version of this method had me choosing provider codes I
+     * had no way to verify — see the table in `config/ventpay.php` and
+     * HUMAN-QUEUE #3.
+     */
+    private function rateFor(string $billingDocumentId): string
+    {
+        $determination = $this->determination($billingDocumentId);
+
+        if ($determination->treatment === TaxTreatment::ManualReview) {
+            // A determination that says "I could not decide, a person must
+            // look" — and nothing stopped a document being issued on it. The
+            // rate would have come out "0" from the default branch below,
+            // which is a POSITIVE claim to the tax authority: supplied here,
+            // taxed at nothing. False data on a numbered document, undoable
+            // only by a storno. The second reviewer found there was no guard
+            // anywhere in Billing or Invoicing.
+            throw RequestNotBuildable::because(sprintf(
+                'The tax treatment of billing document %s is still awaiting human review; '
+                .'no fiscal document may state a rate it does not have.',
+                $billingDocumentId,
+            ));
+        }
+
+        $configured = Config::get('ventpay.invoicing.szamlazz.vat_codes.'.$determination->treatment->value);
+
+        if (is_string($configured) && $configured !== '') {
+            return $configured;
+        }
+
+        if ($determination->rateBps % 100 !== 0) {
+            // `intdiv` truncated silently: Ireland's 13.5% is 1350 basis
+            // points and came out as "13", on a document whose VAT amount is
+            // 13.5% — and since the provider calculates nothing, it would
+            // print both and contradict itself to a tax authority. A rate
+            // that cannot be stated as whole percent needs the provider's own
+            // word for it, which is a configuration entry nobody has written.
+            throw RequestNotBuildable::because(sprintf(
+                'Billing document %s is taxed at %s per cent, which this adapter cannot state: '
+                .'the provider takes a whole-percent code, and a fractional rate needs its own entry.',
+                $billingDocumentId,
+                number_format($determination->rateBps / 100, 2),
+            ));
+        }
+
+        return (string) intdiv($determination->rateBps, 100);
+    }
+
+    /**
+     * The legal basis a zero-rated document has to quote.
+     *
+     * From configuration, and never from `TaxTreatment::reference()`, which
+     * returns an internal English label — "domestic vat", "reverse charge".
+     * That label was being printed on the invoice: on every Hungarian
+     * document, in English, where Áfa tv. 169. § n) wants the words "fordított
+     * adózás". A developer's word on a document a customer reads and the
+     * authority is told about.
+     */
+    private function taxNote(string $billingDocumentId): ?string
+    {
+        $treatment = $this->determination($billingDocumentId)->treatment;
+        $note = Config::get('ventpay.invoicing.szamlazz.vat_notes.'.$treatment->value);
+
+        return is_string($note) && trim($note) !== '' ? $note : null;
+    }
+
+    /**
+     * Whether the document carries no Hungarian VAT.
+     *
+     * A domestic supply does; everything else — reverse charge, OSS, outside
+     * the scope — does not, and the provider has an element saying so whose
+     * effect is that the document is not filed with the Hungarian authority.
+     */
+    private function outsideHungarianVat(string $billingDocumentId): bool
+    {
+        return $this->determination($billingDocumentId)->treatment !== TaxTreatment::Domestic;
+    }
+
+    private function determination(string $billingDocumentId): RecordedDetermination
+    {
+        $determination = $this->determinations->forDocument($billingDocumentId);
+
+        if ($determination === null) {
+            throw RequestNotBuildable::because(sprintf(
+                'Billing document %s has no recorded tax determination, so there is no rate to state.',
+                $billingDocumentId,
+            ));
+        }
+
+        return $determination;
+    }
+
+    /**
+     * When the document says payment is due.
+     *
+     * Configuration, because nothing here knows: collection is automatic and
+     * no billing document carries a payment term. Zero days means "on the
+     * day of supply", which is truthful for a card charge — and whether that
+     * is what a Hungarian invoice should print is an accountant's call, named
+     * in HUMAN-QUEUE #3 alongside the schema itself.
+     */
+    private function dueDate(string $fulfilmentDate): string
+    {
+        $days = (int) Config::get('ventpay.invoicing.szamlazz.payment_terms_days', 0);
+
+        return Carbon::parse($fulfilmentDate)->addDays(max($days, 0))->toDateString();
     }
 
     private function recordIssued(string $id, int $attempt, string $digest, FiscalDocumentResult $result): void
@@ -1090,25 +1403,38 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             return hash('sha256', implode('|', ['storno', $request->number, $request->idempotencyKey]));
         }
 
-        $parts = $request instanceof CorrectionRequest
-            ? [
-                'correction',
-                $request->documentReference,
-                $request->number,
-                $request->buyerName,
-                (string) $request->correctedAmount->amountMinor,
-                $request->correctedAmount->currency->code,
-                $request->fulfilmentDate,
-                $request->idempotencyKey,
-            ]
-            : [
-                $request->documentReference,
-                $request->buyerName,
-                (string) $request->total->amountMinor,
-                $request->total->currency->code,
-                $request->fulfilmentDate,
-                $request->idempotencyKey,
-            ];
+        // Everything that makes the document what it is — the buyer, the
+        // three amounts, the rate, the dates — so "the same thing was asked
+        // again" is answered about the whole request and not a summary of it.
+        $parts = [
+            $request instanceof CorrectionRequest ? 'correction' : 'invoice',
+            $request->documentReference,
+            $request instanceof CorrectionRequest ? $request->number : '',
+            $request->buyer->name,
+            $request->buyer->postalCode,
+            $request->buyer->city,
+            $request->buyer->street,
+            (string) $request->amounts->net->amountMinor,
+            (string) $request->amounts->vat->amountMinor,
+            (string) $request->amounts->gross->amountMinor,
+            $request->amounts->gross->currency->code,
+            $request->amounts->rate,
+            $request->buyer->country,
+            (string) $request->buyer->taxNumber,
+            $request->fulfilmentDate,
+            $request->dueDate,
+            // The three that come from CONFIGURATION, and therefore the three
+            // that can change between an attempt and its retry without
+            // anything in the document moving. Left out, a deployment that
+            // switched the language would let a retry send a materially
+            // different document under the same idempotency key while the
+            // reissue guard said "the same thing was asked again".
+            $request->paymentMethod,
+            $request->language,
+            (string) $request->taxReference,
+            $request->outsideHungarianVat ? 'no-hu-vat' : 'hu-vat',
+            $request->idempotencyKey,
+        ];
 
         return hash('sha256', implode('|', $parts));
     }

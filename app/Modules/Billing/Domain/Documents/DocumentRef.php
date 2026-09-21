@@ -35,6 +35,8 @@ final readonly class DocumentRef
         public Money $creditedTax,
         public ?Carbon $finalizedAt = null,
         public ?Carbon $voidedAt = null,
+        /** When the claim was given up on. Null unless it was. */
+        public ?Carbon $writtenOffAt = null,
     ) {}
 
     /**

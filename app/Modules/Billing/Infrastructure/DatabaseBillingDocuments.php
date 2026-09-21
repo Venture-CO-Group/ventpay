@@ -370,6 +370,10 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 ->where('status', $status->value)
                 ->update([
                     'status' => DocumentStatus::Uncollectible->value,
+                    // The moment, not just the state. The reversal queue is
+                    // ordered by it, and `updated_at` — which moves on any
+                    // write at all — sorted the oldest claim to the bottom.
+                    'written_off_at' => $now,
                     'updated_at' => $now,
                 ]);
 
@@ -766,6 +770,31 @@ final class DatabaseBillingDocuments implements BillingDocuments
         );
     }
 
+    public function awaitingVatReversal(): array
+    {
+        return $this->documents()
+            ->where('status', DocumentStatus::Uncollectible->value)
+            ->whereNull('vat_reversed_at')
+            // Nothing to reverse on a document that carried no VAT — reverse
+            // charge, or one whose tax has already gone back with its credit
+            // notes. Listing those would be a queue that can never empty.
+            ->whereRaw('tax_minor > credited_tax_minor')
+            // By WHEN IT WAS WRITTEN OFF. `updated_at` moves on any write —
+            // a dunning pass, a credit note — so a claim given up on a year
+            // ago and touched last week sorted to the bottom of a list whose
+            // whole purpose is to surface exactly that one.
+            ->orderBy('written_off_at')
+            // And then by id, because the column is second-resolution: two
+            // claims written off in the same second would otherwise come back
+            // in whatever order the plan happened to produce, and a worklist
+            // that reshuffles between two runs is one an operator cannot work
+            // down.
+            ->orderBy('id')
+            ->get()
+            ->map(fn (object $row): DocumentRef => $this->toRef($row))
+            ->all();
+    }
+
     private function row(string $documentId): object
     {
         $row = $this->documents()->where('id', $documentId)->first();
@@ -798,6 +827,7 @@ final class DatabaseBillingDocuments implements BillingDocuments
             creditedTax: Money::of((int) $row->credited_tax_minor, $currency),
             finalizedAt: $row->finalized_at === null ? null : Carbon::parse((string) $row->finalized_at),
             voidedAt: $row->voided_at === null ? null : Carbon::parse((string) $row->voided_at),
+            writtenOffAt: $row->written_off_at === null ? null : Carbon::parse((string) $row->written_off_at),
         );
     }
 

@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M6.4 — `ventpay:reopen-period` (#33) és token-ÁFA (#52)
+**Aktuális packet:** M6.3c — a Számlázz.hu sémája (`feat/m6-szamlazz-schema`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -4041,6 +4041,194 @@ nyer) és a #1 köztes állapota.
 készletben piros — `created_at` szerint kerestem „a legutóbbi" kísérletet,
 miközben az óra áll. Ugyanaz a lecke, amit az outbox-eseményeknél már
 megtanultam, más táblán.*
+
+---
+
+## M6.3c packet — a Számlázz.hu SÉMÁJA, olvasva (2026-09-21)
+
+Ág: `feat/m6-szamlazz-schema`. Tulajdonosi utasítás: *„3 és 51: nézd meg a
+számlázz.hu api dokumentációját hozzá · 62: a bevallás a bizonylatokból · 1:
+ezt orvosold ahogy a legjobbnak látod."*
+
+### #3 — és amit az olvasás talált, az nem részlet volt
+
+A közzétett XSD szerint **a korábbi törzs minden számlát elutasított volna**:
+
+- `<szamlaIdempotenciaKulcs>` néven **nincs elem a sémában**. Kitaláltuk. A
+  külső azonosító `szamlaKulsoAzon`, a `beallitasok`-ban — amit a
+  dokumentáció úgy ír le, hogy *a külső rendszer ezzel tudja később
+  megkeresni a bizonylatot*, vagyis pontosan az, amire a kimaradás utáni
+  visszakérdezésnek kell
+- a tétel bruttója **`bruttoErtek`**, nem `brutto`
+- és **hiányzott tizenegy kötelező elem**: a vevő irányítószáma, települése,
+  utcája; a fizetési határidő, a fizetési mód, a bizonylat nyelve; a tétel
+  mennyisége, egysége, nettója, ÁFÁ-ja és kulcsa
+
+A sztornó saját sémája (`xmlszamlast`) pedig **nem ismer `rendelesSzam`-ot** —
+`szamlaKulsoAzon` van benne —, viszont az `eszamla` és a `szamlaLetoltes`
+**kötelező**: azt a kettőt az előző packet ötödik köre vette ki, jó
+okfejtéssel a rossz tényeken.
+
+*Ezek az endpointok XSD-validáltak, és egy elutasítást soha nem próbálunk
+újra.* Vagyis minden számla véglegesen elhasalt volna, abban a pillanatban,
+amikor az `INVOICING_LIVE` billen — és semmi nem tudott volna előre szólni.
+**A kapu jogosan létezett, és jogosan olvasással dőlt el, nem találgatással.**
+
+Mindhárom törzs újraírva, séma szerinti **elemsorrendben** (egy XSD sequence
+rendezett). A `proforma` **kikerült a képességlistából**, mert a kérője nem
+hordoz címet és adóbontást — a lista és a metódus együtt mozog.
+
+Ehhez két új szerződés-olvasás kellett, mert az adat megvolt és nem volt
+elérhető: `Customers::billingAddress()` és `TaxDeterminations::forDocument()`.
+A rátát **nem** az összegekből vezetjük le: az arányszám-osztás egy döntést
+helyettesítene, és a nulla kulcsra nincs is válasza — egy fordított adózású és
+egy valóban nulla kulcsos teljesítés osztással ugyanaz, papíron két különböző
+állítás.
+
+### #62 (c) — a tulajdonos döntött, és kiderült, hogy nincs is ütközés
+
+A bevallás a bizonylatokból áll össze. A dokumentáció viszont kimondja:
+*„Számlázz.hu does not calculate amounts from item data, so all amounts shown
+on the invoice must be provided explicitly."*
+
+A szolgáltató tehát **semmit nem számol**: a `nettoErtek`, az `afaErtek` és a
+`bruttoErtek` mind kötelező elem. A largest-remainder módszerrel arányosított
+adó — amit semmilyen kulcs nem adna vissza — egyszerűen az, amit elküldünk. A
+papír és a főkönyv **konstrukció szerint** egyezik. Az aggály valós volt, a
+válasz jobb, mint amire számítottunk.
+
+### #1 — a köztes állapot, orvosolva
+
+A nettó kivezetés a követelésen hagyja a vissza nem fordított ÁFÁ-t, és semmi
+nem mutatta meg, MELYIK bizonylatokon: nincs korosítási riport, a
+rekonciliáció a bankszámlát nézi, és a parancs bizonylat-azonosítót kért.
+**A visszafordítás arra várt, hogy valakinek eszébe jusson.**
+
+A `ventpay:reverse-vat` bizonylat nélkül mostantól kilistázza a várakozókat,
+**legrégebbivel kezdve** — annak zárul először az ablaka —, a még álló adóval
+és a leírás dátumával. A nulla ÁFÁ-s és a már visszafordított bizonylatok nem
+kerülnek rá: egy sor, ami soha nem ürül ki, nem lista.
+
+*Ami nincs kilistázva, az nincs megcsinálva.*
+
+### A második review-kör — és a packet szabálya
+
+A reviewer **letöltötte az XSD-ket és `xmllint`-tel mért**. Én elolvastam
+őket. A kettő nem ugyanaz, és a különbség négy blokkoló volt:
+
+- **a névtér.** Mind a négy gyökér `targetNamespace`-szel és
+  `elementFormDefault="qualified"`-del van deklarálva, **három különböző**
+  névtérrel. Az elemneveket helyesen írtam át, a törzsek mégis egyetlen
+  sémának sem feleltek meg
+- **a két lekérdező gyökér LAPOS.** Az `xmlszamlaxml` és az `xmlszamlapdf`
+  nem ismer `beallitasok`-at és `fejlec`-et; a megosztott törzs mindkettőbe
+  becsomagolta őket. Az utóbbi ráadásul kötelező `valaszVerzio`-t kér — a
+  PDF-archiválás tartósan bukott volna, a nyolcéves megőrzés mögött okirat
+  nélkül
+- **a belső enum-címke a bizonylatra ment.** A `TaxTreatment::reference()`
+  szövege („reverse charge") a vevőnek kiküldött, NAV felé bejelentett
+  okiraton jelent volna meg jogszabályhely helyett
+- **a tört százalék némán csonkult.** Írország 13,5%-ából `intdiv`-vel „13"
+  lett — egy olyan bizonylaton, aminek az ÁFA-összege 13,5%. És mivel a
+  szolgáltató semmit nem számol, mindkettőt kiállította volna: **önmagával
+  ellentmondó, adóhatóságnak beküldött okirat**
+
+Ezért került a négy XSD **fixtúraként a repóba**, és ezért validál egy
+szerződéses teszt igaziból, `xmllint`-tel. *Egy séma elolvasása nem ugyanaz,
+mint a séma szerint mérni.*
+
+A harmadik kör ugyanezt hozta vissza még egyszer, kisebb tétellel: a
+**sztornó visszakérdezése** a `rendelesSzam`-ra keresett, amit az `xmlszamlast`
+törzse nem is tud kitölteni. A lekérdezés érvényes, elmegy, és **mindig** üres
+kézzel jön vissza — az „üres" pedig azt jelenti: nem történt meg. A lenti
+elutasítás elkapta, de minden időtúllépéses sztornót elkapott, azt is, amit a
+szolgáltatótól egy kérdéssel meg lehetett volna tudni. Két név, két mező:
+`findByExternalKey()`.
+
+**A packet szabálya: ami validálható, azt validálni kell, nem elolvasni.** Egy
+kontraktus, amihez a másik fél gépi leírást ad — XSD, JSON Schema, OpenAPI —,
+attól a pillanattól nem értelmezés kérdése. Az olvasás négyszer siklott át
+azon, amit egy `xmllint` másodpercek alatt megmond.
+
+### A negyedik kör: a séma nem az egész kontraktus
+
+És a szabálynak van egy folytatása, amit a következő kör tanított meg. **A négy
+XSD a KÉRÉS TÖRZSÉT írja le. A kontraktus ennél nagyobb**, és ami kimaradt
+belőle, az súlyosabb volt mindennél, amit a sémák megfogtak:
+
+- **a burok.** Az Agent API a művelet fajtáját a multipart MEZŐ NEVÉBŐL olvassa
+  ki, nem a gyökérelemből. Mind a négy tökéletesen érvényes törzs a
+  számlakészítő mezőn ment volna ki — a sztornó `xmlszamla`-ként validálódik,
+  elutasítás, és egy elutasítást soha nem próbálunk újra
+- **a válasz.** `valaszVerzio` nélkül a válasz TÖRZSE a PDF bájtsor, a
+  számlaszám HTTP fejlécben. Az adapter XML-t olvas: **minden egyes számla**
+  „olvashatatlan válasz" lett volna, vagyis kimaradás, nyolc újrapróbálás,
+  `abandoned` — miközben a szolgáltatónál valódi, sorszámozott, NAV felé
+  bejelentett számla áll, amiről a rendszer nem tud
+- **a lekérdezés válasza egy MÁSIK dokumentum.** Találatra `<szamla>` jön,
+  nem `xmlszamlavalasz`. A visszakérdezés így soha nem tudott „megtaláltam"-ot
+  mondani — jó irányban tévedett, de a védelem, ami miatt az egész létezik,
+  tétlen volt
+
+Ugyanaz az alakzat, egy szinttel feljebb: **a séma megválaszolta, hogy MI megy
+ki, és nem azt, hogy HOGYAN és mi jön vissza.** A válaszoldalnak ma sincs
+fixtúrája a repóban — a #3 (xi) ezt viszi tovább.
+
+És egy nyereség, ami nem javítás: a lekérdező dokumentáció kimondja a
+„nincs ilyen bizonylat" kódját — **`7`** —, amire a `SZAMLAZZ_NOT_FOUND_CODES`
+három packeten át üresen várt. *Üresen hagyva egyetlen időtúllépés a bizonylat
+mind a nyolc kísérletét egy lekérdezésre égette volna el, ami soha nem tud
+feloldódni.* A kapu nyitva marad a sandbox-megerősítésig; az nem marad nyitva,
+hogy senki nem tudja az értéket.
+
+### Mérés
+
+Tizenhét ültetett defekt, mind piros — hat az első körből, négy a harmadikból
+(a nyelv-értékkészlet, a sztornó keresési neve, a leírás pillanatának egyszeri
+mozdulása, és a státuszához kötöttsége), hét a negyedikből (a művelet
+mezőneve, a válaszverzió, a hibafejléc, a lekérdezés válaszalakja, a
+vezérlőkarakterek, a szintetikus hibakód, és a migráció sorrendje éles adaton).
+Az ötödik körből még öt (a sztornó fajtájának ellenőrzése, a meg nem nevezett
+fajta, a 152-es kód feloldása, és az escapelés két fele: az `ENT_SUBSTITUTE`
+és a bájtszintű szűrés). `make check`: 2720 passed, 55 880 assertions.
+
+### Az ötödik kör: a kérdés, ami a legrosszabb választ adhatta
+
+A jóváhagyó kör egy olyan rést nevezett meg, amit a sémából nem lehetett
+kiolvasni, csak egy éles fiókon mért viselkedésleírásból: **a lekérdezés a
+legfrissebb dokumentumot adja vissza, ami az azonosítót hordozza** — és
+ugyanaz az azonosító ott lehet a számlán ÉS az érvénytelenítésén. Ha a számla
+maga válaszol arra, hogy „megtörtént-e a sztornó", akkor a szolgáltatónál a
+számla ÉLVE marad, miközben a ledger és a jóváírás azt mondja, hogy
+érvénytelenítettük — **és soha semmi nem mond ellent hangosan.** A
+visszakérdezés ezért mostantól csak akkor fogad el választ, ha az kimondja,
+hogy érvénytelenítés (`alap/tipus = SS`); a hallgatás nem megerősítés, és a
+szigorú olvasat ára az, hogy ilyenkor egy ember megy el megnézni — pontosan
+úgy, ahogy a visszakérdezés előtt is tette.
+
+Ugyanez a forrás cáfolt egy mondatot, ami három packeten át a kódban állt:
+**a `szamlaKulsoAzon` nem idempotencia-kulcs a szolgáltatónál** — két
+bizonylat viselheti ugyanazt, figyelmeztetés nélkül. A kulcs nem azt csinálja,
+hogy a szolgáltató visszautasítja a duplikátumot; azt csinálja, hogy a
+KÉRDÉS ugyanaz marad két kísérlet között. A védelem a válasz, nem a kulcs. A
+szolgáltató saját duplikátum-őre a rendelésszám, és a hozzá tartozó `152`-es
+elutasítás az EGYETLEN, ami azt jelenti, hogy a kérés SIKERÜLT — az adapter
+mostantól visszakérdezéssel oldja fel, nem végleges bukással.
+
+*Egy komment, ami erősebb garanciát állít, mint ami áll mögötte, rosszabb,
+mint ha nem állna ott semmi: a következő olvasó rá fog támaszkodni.*
+
+Egy teszt külön nevet érdemel: a `MigrationsRunOnADatabaseThatHasDataTest`
+visszagördül egy lépést, betesz EGY leírt követelést, és újra előre migrál. A
+`written_off_at` migrációja azért volt zöld, mert a tesztadatbázis üres —
+éles adaton a saját backfilljét utasította vissza a fagyasztó trigger. *Egy
+migrációnak nem az üres adatbázison kell működnie.*
+
+**Amit a #3 nyitva hagy, és emberi döntés:** a fizetési mód szövege, a
+fizetési határidő napszáma és a bizonylat nyelve konfigurációban áll,
+alapértelmezéssel; a `megnevezes` hosszkorlátja tipp; a not-found kódok
+listája üres; és **devizás bizonylat nem állítható ki**, mert az árfolyam
+float lenne és a bizonylat nem hordozza az `fx_rate_id`-t.
 
 ### BACKLOG az M6.3b-ből — a karbantartó parancsok modulhatárt olvasnak
 
