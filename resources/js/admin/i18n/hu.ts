@@ -28,13 +28,20 @@ export default {
         currency: 'Deviza',
         window: '{from} — {to}',
     },
+    // Minden `SubscriptionState` esetre pontosan egy sor, és ezt szerződéses
+    // teszt méri. Az első változatból az `unpaid` és az `incomplete_expired`
+    // hiányzott — vagyis pont az a két állapot jelent meg nyers i18n-kulcsként,
+    // amelyik azt jelenti, hogy a vevő elvesztette a hozzáférést, vagy soha
+    // meg sem kapta.
     state: {
         trialing: 'Próbaidő',
         active: 'Aktív',
         past_due: 'Lejárt',
+        unpaid: 'Fizetetlen',
         paused: 'Szüneteltetve',
         canceled: 'Lemondva',
         incomplete: 'Befejezetlen',
+        incomplete_expired: 'El sem indult',
     },
     switch: {
         payments: 'Fizetés',

@@ -10,6 +10,8 @@ use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * The subscription base, a page at a time.
@@ -74,28 +76,87 @@ final readonly class DatabaseSubscriptionBrowse implements SubscriptionBrowse
         return new SubscriptionPage(
             subscriptions: array_map(fn (object $row): SubscriptionRef => $this->toRef($row), $rows),
             nextCursor: $hasMore && $last !== null
-                ? base64_encode((string) $last->created_at.'|'.(string) $last->id)
+                ? $this->encode((string) $last->created_at.'|'.(string) $last->id)
                 : null,
         );
     }
 
     /**
+     * BASE64URL, not base64, and the difference is a live bug.
+     *
+     * The cursor's whole life is spent in a query string. Plain base64 uses
+     * `+` and `/`, and a `+` in a query string decodes back to a SPACE — so
+     * roughly one cursor in sixteen would have come back mangled, the
+     * timestamp would have failed to parse, and the reader would have been
+     * sent silently to page one believing they were on page two. Exactly the
+     * "a different page, and somebody believes they have seen the list"
+     * failure the decoder below refuses to make.
+     *
+     * The padding goes too: `=` is legal in a query string but reserved, and
+     * `base64_decode` in non-strict mode does not need it.
+     */
+    private function encode(string $value): string
+    {
+        return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
+    }
+
+    /**
+     * A cursor is an opaque token in a URL, so it is never trusted.
+     *
+     * A MALFORMED CURSOR STARTS AT THE BEGINNING, it does not throw — a
+     * truncated copy-paste or a stale bookmark is ordinary, and a 500 there
+     * teaches nobody anything. What it must never do is return a DIFFERENT
+     * page and let somebody believe they have seen the list.
+     *
+     * THE FIRST VERSION ONLY CHECKED THAT IT WAS BASE64 WITH A PIPE IN IT,
+     * and everything else went to Postgres, where the timestamp and uuid
+     * casts throw. Two things came out of that, and the second is worse:
+     *
+     *   - an unhandled 500 on a URL anybody can construct;
+     *   - Laravel writes the BINDINGS into the exception message, so a cursor
+     *     carrying newlines puts attacker-written lines into the production
+     *     log — which ventSec's SIEM reads. The reviewer produced a fake
+     *     `production.CRITICAL` line that way.
+     *
+     * So the shape is checked here, before anything reaches the database: a
+     * length ceiling, a uuid, and a timestamp the parser accepts. Each
+     * failure falls back to the same "start at the beginning".
+     *
      * @return array{0: string|null, 1: string}
      */
     private function decode(string $cursor): array
     {
-        $decoded = base64_decode($cursor, true);
+        // A CEILING FIRST, before decoding: a megabyte of base64 is not a
+        // cursor, and there is no reason to spend the memory finding out what
+        // else is wrong with it. Generous next to the real length (~60).
+        if (strlen($cursor) > 256) {
+            return [null, ''];
+        }
+
+        // Decoded in the same alphabet it was written in. Not strict mode:
+        // strict rejects the missing padding that `encode()` deliberately
+        // strips. The shape checks below are what makes the value safe, and
+        // they do not care how permissive the decoder was.
+        $decoded = base64_decode(strtr($cursor, '-_', '+/'), true);
 
         if ($decoded === false || ! str_contains($decoded, '|')) {
-            // A MALFORMED CURSOR STARTS AT THE BEGINNING, it does not throw.
-            // The cursor is an opaque token in a URL: a truncated copy-paste
-            // or a stale bookmark is ordinary, and a 500 there teaches nobody
-            // anything. What it must never do is return a DIFFERENT page and
-            // let somebody believe they have seen the list.
             return [null, ''];
         }
 
         [$createdAt, $id] = explode('|', $decoded, 2);
+
+        if (! Str::isUuid($id)) {
+            return [null, ''];
+        }
+
+        try {
+            // Parsed, not pattern-matched: the value was produced by
+            // `Carbon`'s own string form, and a regex approximating that is a
+            // second opinion about a format we already own.
+            Carbon::parse($createdAt);
+        } catch (Throwable) {
+            return [null, ''];
+        }
 
         return [$createdAt, $id];
     }

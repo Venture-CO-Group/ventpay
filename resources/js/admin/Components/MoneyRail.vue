@@ -26,7 +26,28 @@ import { useI18n } from 'vue-i18n'
  * and NOTHING is lost — which is the test of whether it was carrying meaning
  * it should not have been.
  */
-type RailState = 'trialing' | 'active' | 'past_due' | 'unpaid' | 'paused' | 'canceled' | 'incomplete'
+/**
+ * EVERY `SubscriptionState` CASE, and a contract test measures that.
+ *
+ * The first version listed seven of the eight: `incomplete_expired` was
+ * missing. TypeScript could not help, because the value arrives from the
+ * server as a string and the call site cast it — so a subscription whose
+ * first payment never succeeded and whose window then closed fell through
+ * every `switch` here: no position (marker at zero), the HEALTHY colour, and
+ * a raw i18n key where its name should be. A dead subscription drawn as a
+ * new one, on the screen whose purpose is that somebody notices.
+ *
+ * Exported, so the list screen types its rows with it instead of casting.
+ */
+export type RailState =
+  | 'incomplete'
+  | 'incomplete_expired'
+  | 'trialing'
+  | 'active'
+  | 'past_due'
+  | 'unpaid'
+  | 'paused'
+  | 'canceled'
 
 const props = withDefaults(
   defineProps<{
@@ -38,6 +59,18 @@ const props = withDefaults(
      * frequency that rises with the dunning step, so that a screen full of
      * past-due subscriptions still shows WHICH ones are nearly out of
      * attempts.
+     *
+     * NOTHING PASSES IT YET, and that is worth saying out loud rather than
+     * leaving to be discovered. `DunningProcesses` has no read that answers
+     * "how many attempts for this subscription" — only `due()`, which walks
+     * the queue — so the list screen has no honest source for the number.
+     * Inventing one here would be the rail forming its own opinion, which is
+     * the one thing this component may not do.
+     *
+     * It gets its source in M5.1c, with the dunning screen, which needs the
+     * same read for its own rows. Until then every past-due rail pulses at
+     * step 1: slower than the truth for some of them, never faster, and the
+     * word and the position are correct for all of them.
      */
     step?: number
     label?: string
@@ -56,16 +89,23 @@ const { t } = useI18n()
  */
 const progress = computed(() => {
   switch (props.state) {
+    // BOTH AT THE START, because neither ever began — one is still waiting
+    // for its first payment, the other stopped waiting. The colour separates
+    // them, and the word always does.
     case 'incomplete':
+    case 'incomplete_expired':
       return 0
     case 'trialing':
       return 25
+    // PAUSED IS NOT ACTIVE, and the first version drew them in the same
+    // place with only the colour to tell them apart. Behind active, because
+    // a paused subscription is not progressing through anything.
+    case 'paused':
+      return 40
     case 'active':
       return 60
     case 'past_due':
       return 80
-    case 'paused':
-      return 60
     case 'unpaid':
     case 'canceled':
       return 100
@@ -81,6 +121,7 @@ const tone = computed(() => {
       return 'danger'
     case 'canceled':
     case 'paused':
+    case 'incomplete_expired':
       return 'muted'
     default:
       return 'accent'
@@ -188,6 +229,7 @@ const stateLabel = computed(() => props.label ?? t(`state.${props.state}`))
 
 .rail__marker[data-progress='0'] { inset-inline-start: 0%; }
 .rail__marker[data-progress='25'] { inset-inline-start: 25%; }
+.rail__marker[data-progress='40'] { inset-inline-start: 40%; }
 .rail__marker[data-progress='60'] { inset-inline-start: 60%; }
 .rail__marker[data-progress='80'] { inset-inline-start: 80%; }
 .rail__marker[data-progress='100'] { inset-inline-start: 100%; }

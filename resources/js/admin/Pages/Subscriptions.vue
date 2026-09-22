@@ -3,12 +3,15 @@ import { Head, Link } from '@inertiajs/vue3'
 import { VtGlassPanel } from '@venture-co-group/ui'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
-import MoneyRail from '../Components/MoneyRail.vue'
+import MoneyRail, { type RailState } from '../Components/MoneyRail.vue'
 
 type Row = {
   id: string
-  customerId: string
-  state: string
+  // TYPED, NOT CAST. The first version said `state: string` and wrote
+  // `:state="row.state as never"` at the call site — which is how the rail
+  // came to be missing a state without `vue-tsc` saying a word. The cast
+  // silenced the one check that would have caught it.
+  state: RailState
   currency: string
   interval: string
   periodEnd: string
@@ -66,7 +69,7 @@ const filters = ['trialing', 'active', 'past_due', 'unpaid', 'paused', 'canceled
                 no "past due for more than N days" — the rail shows what the
                 subscription IS.
               -->
-              <MoneyRail :state="row.state as never" />
+              <MoneyRail :state="row.state" />
             </div>
 
             <dl class="subs__facts">

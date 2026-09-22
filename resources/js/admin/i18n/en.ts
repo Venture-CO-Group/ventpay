@@ -28,13 +28,19 @@ export default {
         currency: 'Currency',
         window: '{from} to {to}',
     },
+    // ONE ENTRY PER `SubscriptionState` CASE, and a contract test measures
+    // that. `unpaid` and `incomplete_expired` were missing from the first
+    // version, so the two states that mean a customer has lost access — or
+    // never gained it — were the two that rendered as a raw i18n key.
     state: {
         trialing: 'Trial',
         active: 'Active',
         past_due: 'Past due',
+        unpaid: 'Unpaid',
         paused: 'Paused',
         canceled: 'Cancelled',
         incomplete: 'Incomplete',
+        incomplete_expired: 'Never started',
     },
     switch: {
         payments: 'Payments',

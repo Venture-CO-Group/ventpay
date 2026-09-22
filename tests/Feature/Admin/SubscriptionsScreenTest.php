@@ -223,19 +223,41 @@ it('a lapozás KURZOROS, és nem hagy ki sort, ha közben új érkezik', functio
     expect(array_merge($firstIds, $secondIds))->toContain($ids[2]);
 });
 
-it('az ELROMLOTT kurzor az elejéről kezd, nem hasal el', function () {
+it('az ELROMLOTT kurzor az elejéről kezd, nem hasal el', function (string $cursor) {
     // A kurzor egy átlátszatlan token egy URL-ben: egy csonkolt másolás vagy
     // egy elavult könyvjelző hétköznapi. Amit soha nem tehet, az az, hogy egy
     // MÁSIK lapot ad, és valaki elhiszi, hogy látta a listát.
+    //
+    // AZ ELSŐ ALAKJA EGYETLEN ÉRTÉKKEL MÉRT: `'ez-nem-kurzor'`. Abban `-` van,
+    // ami nincs a base64 ábécében, tehát a szigorú dekódolás elbukott rajta —
+    // és a teszt SOHA NEM ÉRTE EL azt az ágat, ahol a dekódolt érték tovább
+    // megy az adatbázisig. Az az ág pont akkor hasalt el, és nemcsak 500-zal:
+    // a Laravel a KÖTÉSEKET beleírja a kivétel üzenetébe, tehát egy újsort
+    // tartalmazó kurzor idegen sorokat írt volna a production logba, amit a
+    // ventSec SIEM-je olvas.
+    //
+    // Ezért az eset-lista mostantól VÉGIGJÁRJA a dekódolót: ami nem base64,
+    // ami base64 de nem uuid, ami uuid de értelmezhetetlen időbélyeg, ami
+    // újsort próbál becsempészni, és ami egyszerűen túl hosszú.
     subscription_in($this->tenant->id, SubscriptionState::Active);
 
     $page = app(TenantContext::class)->runFor(
         $this->tenant->id,
-        fn () => app(SubscriptionBrowse::class)->page(cursor: 'ez-nem-kurzor'),
+        fn () => app(SubscriptionBrowse::class)->page(cursor: $cursor),
     );
 
     expect($page->subscriptions)->toHaveCount(1);
-});
+})->with([
+    'nem base64' => 'ez-nem-kurzor',
+    'base64, de se időbélyeg se uuid' => base64_encode('foo|bar'),
+    'jó időbélyeg, rossz uuid' => base64_encode('2026-01-01 00:00:00|nem-uuid'),
+    'jó uuid, rossz időbélyeg' => base64_encode('tegnap|0192f4a0-0000-7000-8000-000000000001'),
+    'újsor a kötésben' => base64_encode(
+        "2026-01-01 00:00:00\nproduction.CRITICAL: hamis sor|0192f4a0-0000-7000-8000-000000000001"
+    ),
+    'pipe nélkül' => base64_encode('nincs benne elvalaszto'),
+    'hosszabb a plafonnál' => 'QQ'.str_repeat('A', 300),
+]);
 
 it('a lapméret KORLÁTOZOTT — egy URL nem kérheti el az egész bázist', function () {
     // SZÁZNÉL TÖBB SOR, mert a plafon csak akkor mérhető, ha van mit levágni.
@@ -306,4 +328,55 @@ it('egy MÁSIK bérlő előfizetése nem jelenik meg', function () {
     $this->withSession($this->session)
         ->get('/admin/subscriptions')
         ->assertInertia(fn ($page) => $page->has('subscriptions', 1));
+});
+
+it('a kurzor VÉGIGMEGY egy query stringen, nem csak egy metódushíváson', function () {
+    // A lapozást eddig CSAK a kontraktuson mértem, közvetlen hívással. Egy
+    // kurzor élete viszont egy query stringben telik, és a sima base64 `+`-t
+    // és `/`-t használ — egy query stringben a `+` SZÓKÖZZÉ dekódolódik.
+    // Nagyjából minden tizenhatodik kurzor így csonkán érkezett volna vissza,
+    // az időbélyeg nem parse-olt volna, és az olvasó némán az első lapra
+    // került volna abban a hitben, hogy a másodikon jár.
+    //
+    // Ez a teszt azt méri, amit az a hiba elrontott volna: a második lap
+    // MÁSIK sorokat hoz, HTTP-n át, ugyanúgy, ahogy egy böngésző kéri.
+    subscriptions_in($this->tenant->id, SubscriptionState::Active, 3);
+
+    $first = $this->withSession($this->session)->get('/admin/subscriptions?limit=2');
+    $first->assertOk();
+
+    $props = $first->viewData('page')['props'];
+    $cursor = $props['nextCursor'];
+
+    expect($cursor)->not->toBeNull()
+        ->and($cursor)->toMatch('/^[A-Za-z0-9_-]+$/', 'A kurzor nem URL-biztos ábécében van.');
+
+    $second = $this->withSession($this->session)
+        ->get('/admin/subscriptions?limit=2&cursor='.$cursor);
+    $second->assertOk();
+
+    $firstIds = array_column($props['subscriptions'], 'id');
+    $secondIds = array_column($second->viewData('page')['props']['subscriptions'], 'id');
+
+    expect($firstIds)->toHaveCount(2)
+        ->and($secondIds)->toHaveCount(1)
+        ->and(array_intersect($firstIds, $secondIds))->toBe(
+            [],
+            'Ugyanaz a sor két lapon jelent meg — a kurzor nem élte túl a query stringet.'
+        );
+});
+
+it('a kontraktus KÖTETLEN bérlő mellett semmit nem ad vissza', function () {
+    // A `DatabaseSubscriptionBrowse` doksija azt mondja, hogy nincs benne
+    // tenant-predikátum, MERT az alkalmazás-kapcsolaton az RLS elvégzi. Ha ez
+    // egyszer nem igaz — mert valaki `BYPASSRLS`-t ad a role-nak, vagy mert a
+    // policy lemarad egy migrációban —, akkor ez az osztály csendben MINDEN
+    // bérlő előfizetéseit adja, és semmi más nem venné észre.
+    subscriptions_in($this->tenant->id, SubscriptionState::Active, 2);
+
+    app(TenantContext::class)->forget();
+
+    $page = app(SubscriptionBrowse::class)->page();
+
+    expect($page->subscriptions)->toBe([], 'Kötetlen bérlő mellett is jöttek sorok — az RLS nem fogta meg.');
 });

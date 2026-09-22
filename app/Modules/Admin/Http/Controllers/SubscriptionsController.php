@@ -48,6 +48,7 @@ final class SubscriptionsController
             $tenantId,
             fn () => $browse->page(
                 cursor: is_string($request->query('cursor')) ? $request->query('cursor') : null,
+                limit: $this->limit($request->query('limit')),
                 state: $state,
             ),
         );
@@ -58,7 +59,11 @@ final class SubscriptionsController
             'subscriptions' => array_map(
                 fn (SubscriptionRef $ref): array => [
                     'id' => $ref->id,
-                    'customerId' => $ref->customerId,
+                    // NO CUSTOMER ID. The first version shipped one and no
+                    // screen rendered it — an identifier sitting in the page's
+                    // props, readable by anything that can read the page, for
+                    // nothing. It goes back in the day a screen links to a
+                    // customer, not before.
                     // The rail reads this and nothing else.
                     'state' => $ref->state->value,
                     'currency' => $ref->currency,
@@ -75,6 +80,24 @@ final class SubscriptionsController
             ),
             'nextCursor' => $page->nextCursor,
         ]);
+    }
+
+    /**
+     * A page size, and the reason the contract's ceiling is not decoration.
+     *
+     * `SubscriptionBrowse` clamps to 100 and its comment says "bounded,
+     * because the caller is a URL" — WHICH WAS NOT TRUE while no caller ever
+     * passed one: the ceiling defended nothing and nothing measured it. Either
+     * the sentence goes or the parameter arrives; the parameter is the useful
+     * half, because a list screen does want a page size, and now the clamp is
+     * on the real path rather than aspirational.
+     *
+     * A garbage value is the default, for the same reason a garbage `state`
+     * is: a mistyped URL is not an error worth a screen somebody cannot open.
+     */
+    private function limit(mixed $wanted): int
+    {
+        return is_numeric($wanted) ? (int) $wanted : 25;
     }
 
     /**
