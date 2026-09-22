@@ -50,6 +50,19 @@ export default {
         unconvertible:
             'Nincs használható árfolyam ehhez: {currencies} — ezek az összegek hiányoznak a forint végösszegből.',
     },
+    subscriptions: {
+        filter: 'Szűrés állapotra',
+        all: 'Mind',
+        none: 'Nincs előfizetés ebben az állapotban.',
+        interval: 'Ciklus',
+        periodEnd: 'Periódus vége',
+        ending: 'Megszűnik',
+        atPeriodEnd: 'A periódus végén',
+        more: 'Továbbiak',
+    },
+    rail: {
+        aria: 'Előfizetés életciklusa: {state}',
+    },
     platform: {
         title: 'Platform',
         scope: '{count} bérlő együtt — egyetlen bérlő neve sem áll a száma mellett.',

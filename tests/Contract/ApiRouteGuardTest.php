@@ -154,6 +154,9 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // A platform-nézet `owner`-t kér, és nem kerüli meg a row level
         // securityt: bérlőnként köt és utólag ad össze.
         'GET admin/platform',
+        // Az előfizetés-lista, a money raillel. Ugyanaz a három védelem:
+        // `admin.session:readonly`, `throttle:ventpay-admin`, `web`.
+        'GET admin/subscriptions',
         // Az egészség-végpont: állapotot nem ír, adatot nem ad.
         'GET up',
         // A bérlőválasztás. ÍRÁS, de nem erőforrás-létrehozás: egy

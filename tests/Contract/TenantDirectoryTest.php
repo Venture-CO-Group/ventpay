@@ -49,7 +49,25 @@ it('a bérlő-listát csak konzol-kód használja', function () {
                 continue;
             }
 
-            if (str_contains($contents, 'TenantDirectory')) {
+            // A KÓDBAN, nem a kommentben. Az első alak a puszta előfordulást
+            // nézte, és elhasalt egy olyan docblockon, ami azt magyarázza,
+            // MIÉRT van ez a határ — egy őr, ami a róla szóló mondatot is
+            // szabálysértésnek veszi, nem őr, hanem zaj.
+            //
+            // A `token_get_all` a nyelvvel olvas, nem mintával: a kommentek
+            // és a docblockok kiesnek, a `use`, a típus és a konténer-hívás
+            // bent marad.
+            $code = '';
+
+            foreach (token_get_all($contents) as $token) {
+                if (is_array($token) && in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true)) {
+                    continue;
+                }
+
+                $code .= is_array($token) ? $token[1] : $token;
+            }
+
+            if (str_contains($code, 'TenantDirectory')) {
                 $offenders[] = $file->getRelativePathname();
             }
         }

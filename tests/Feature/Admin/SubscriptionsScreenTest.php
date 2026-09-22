@@ -1,0 +1,309 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Admin\Http\Middleware\RequireAdminSession;
+use App\Modules\Identity\Domain\SsoIdentity;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Subscriptions\Domain\Contracts\SubscriptionBrowse;
+use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Concerns\CreatesBillingDocuments;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class, CreatesBillingDocuments::class);
+
+/**
+ * Az előfizetés-lista és a money rail (specifikáció 20.1, 20.2).
+ *
+ * A rail állapota az ELŐFIZETÉS állapotából származik, nem külön logikából —
+ * ezt a szabály kimondja (`.claude/rules/frontend.md`), és ez a fájl az, ami
+ * betartatja. Egy rail, aminek saját véleménye van, második igazságforrás
+ * pont arra az egy dologra, amiért valaki ezt a képernyőt megnyitotta.
+ */
+beforeEach(function () {
+    $this->withoutVite();
+
+    config()->set('ventpay.family.ventsso_issuer', 'https://sso.example');
+
+    $this->tenant = Tenant::create([
+        'slug' => 'subs-alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest',
+    ]);
+
+    // A fixtúrák az alkalmazás-kapcsolaton írnak, ahol a policy él — kötetlen
+    // bérlő mellett a `products` beszúrása is elhasal. Ez az RLS dolga, nem a
+    // teszté: a kötés itt a valós út utánzása, nem kerülőút.
+    app(TenantContext::class)->bind($this->tenant->id);
+
+    $this->session = [
+        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['admin']),
+        AdminScope::SESSION_KEY => $this->tenant->id,
+    ];
+});
+
+/**
+ * Egy előfizetés, megadott állapotban.
+ */
+function subscription_in(string $tenantId, SubscriptionState $state, ?Carbon $createdAt = null): string
+{
+    return subscriptions_in($tenantId, $state, 1, $createdAt)[0];
+}
+
+/**
+ * Több előfizetés EGY katalógus-láncon.
+ *
+ * A lánc (termék → plan → verzió → vevő) előfizetésenként újra felépítve
+ * százas nagyságrendnél már a teszt idejének nagy részét viszi — és amit
+ * mérünk, az a lapozás, nem a katalógus.
+ *
+ * @return list<string>
+ */
+function subscriptions_in(
+    string $tenantId,
+    SubscriptionState $state,
+    int $count,
+    ?Carbon $createdAt = null,
+): array {
+    $now = $createdAt ?? now();
+    $productId = (string) Str::uuid();
+    DB::table('products')->insert([
+        'id' => $productId, 'tenant_id' => $tenantId, 'key' => 'p-'.Str::random(6),
+        'name' => 'Teszt', 'active' => true, 'created_at' => $now, 'updated_at' => $now,
+    ]);
+
+    $planId = (string) Str::uuid();
+    DB::table('plans')->insert([
+        'id' => $planId, 'tenant_id' => $tenantId, 'product_id' => $productId,
+        'key' => 'pl-'.Str::random(6), 'name' => 'Teszt', 'active' => true,
+        'created_at' => $now, 'updated_at' => $now,
+    ]);
+
+    $versionId = (string) Str::uuid();
+    DB::table('plan_versions')->insert([
+        'id' => $versionId, 'tenant_id' => $tenantId, 'plan_id' => $planId, 'version' => 1,
+        'effective_from' => $now, 'published_at' => $now, 'created_at' => $now, 'updated_at' => $now,
+    ]);
+
+    $customerId = (string) Str::uuid();
+    DB::table('customers')->insert([
+        'id' => $customerId, 'tenant_id' => $tenantId, 'external_ref' => 'c-'.Str::random(6),
+        'name' => 'Teszt Ügyfél', 'created_at' => $now, 'updated_at' => $now,
+    ]);
+
+    $ids = [];
+    $rows = [];
+
+    for ($i = 0; $i < $count; $i++) {
+        $id = (string) Str::uuid();
+        $ids[] = $id;
+        $rows[] = [
+            'id' => $id, 'tenant_id' => $tenantId, 'customer_id' => $customerId,
+            'plan_version_id' => $versionId, 'state' => $state->value, 'currency' => 'HUF',
+            'billing_interval' => 'month', 'interval_count' => 1, 'anchor_at' => $now,
+            'current_period_start' => $now, 'current_period_end' => $now->copy()->addMonth(),
+            // UGYANAZ a pillanat mindegyiken, ha egy hívásban jönnek: ez az,
+            // ami a holtverseny-törést mérhetővé teszi.
+            'created_at' => $now, 'updated_at' => $now,
+        ];
+    }
+
+    DB::table('subscriptions')->insert($rows);
+
+    return $ids;
+}
+
+it('a rail állapota az ELŐFIZETÉS állapota — nem számolt, nem küszöbölt', function () {
+    // A képernyő azt küldi ki, ami a soron van. Ha valaha egy feltétel
+    // kerülne közé — „past_due ÉS több mint N napja" —, ez a teszt pirosra
+    // váltana, és pont ez a dolga.
+    $id = subscription_in($this->tenant->id, SubscriptionState::PastDue);
+
+    $this->withSession($this->session)
+        ->get('/admin/subscriptions')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Subscriptions')
+            ->where('subscriptions.0.id', $id)
+            ->where('subscriptions.0.state', 'past_due')
+        );
+});
+
+it('a PERIÓDUS VÉGÉN megszűnő nem külön ÁLLAPOT — a kettő külön tény', function () {
+    // Egy előfizetés, ami a periódus végén megszűnik, MA MÉG AKTÍV. A kettőt
+    // egy állapotba olvasztva pont az a különbség veszne el, amit valaki a
+    // listán keres.
+    $id = subscription_in($this->tenant->id, SubscriptionState::Active);
+
+    DB::table('subscriptions')->where('id', $id)->update(['cancel_at_period_end' => true]);
+
+    $this->withSession($this->session)
+        ->get('/admin/subscriptions')
+        ->assertInertia(fn ($page) => $page
+            ->where('subscriptions.0.state', 'active')
+            ->where('subscriptions.0.cancelAtPeriodEnd', true)
+        );
+});
+
+it('az ÁLLAPOTRA szűrés tényleg szűr', function () {
+    subscription_in($this->tenant->id, SubscriptionState::Active);
+    subscription_in($this->tenant->id, SubscriptionState::Canceled);
+
+    $this->withSession($this->session)
+        ->get('/admin/subscriptions?state=canceled')
+        ->assertInertia(fn ($page) => $page
+            ->where('state', 'canceled')
+            ->has('subscriptions', 1)
+            ->where('subscriptions.0.state', 'canceled')
+        );
+});
+
+it('az ISMERETLEN szűrő nem hiba, hanem MINDET mutat', function () {
+    // Egy elavult könyvjelző vagy elgépelt URL nem támadás és nem bug. A
+    // visszaesés „mindet" irányba ártalmatlan; az elutasítás egy elgépelt
+    // linkből olyan képernyőt csinálna, amit valaki nem tud megnyitni.
+    subscription_in($this->tenant->id, SubscriptionState::Active);
+
+    $this->withSession($this->session)
+        ->get('/admin/subscriptions?state=nincs-ilyen')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where('state', null)->has('subscriptions', 1));
+});
+
+it('a lapozás KURZOROS, és nem hagy ki sort, ha közben új érkezik', function () {
+    // Az offset-lapozás pont ezt veszíti el: egy közben létrejött előfizetés
+    // eltolja a sorokat, és az egyik soha nem jelenik meg. Egy listánál, ami
+    // azért van, hogy valaki ÉSZREVEGYEN egy előfizetést, ez az egyetlen
+    // hiba, ami számít.
+    $ids = [];
+    for ($i = 0; $i < 3; $i++) {
+        $ids[] = subscription_in(
+            $this->tenant->id,
+            SubscriptionState::Active,
+            now()->copy()->addSeconds($i),
+        );
+    }
+
+    $browse = app(SubscriptionBrowse::class);
+
+    $first = app(TenantContext::class)->runFor(
+        $this->tenant->id,
+        fn () => $browse->page(limit: 2),
+    );
+
+    expect($first->subscriptions)->toHaveCount(2)
+        ->and($first->nextCursor)->not->toBeNull();
+
+    // ÚJ ELŐFIZETÉS a két lapozás KÖZÖTT, a lista elejére.
+    subscription_in($this->tenant->id, SubscriptionState::Active, now()->copy()->subHour());
+
+    $second = app(TenantContext::class)->runFor(
+        $this->tenant->id,
+        fn () => $browse->page(cursor: $first->nextCursor, limit: 2),
+    );
+
+    $firstIds = array_map(fn ($s): string => $s->id, $first->subscriptions);
+    $secondIds = array_map(fn ($s): string => $s->id, $second->subscriptions);
+
+    // NINCS ÁTFEDÉS a két lap között, és a harmadik eredeti sor MEGVAN.
+    //
+    // Ez a két állítás együtt az, ami az offsetet kizárja: a közbeszúrt sor
+    // eltolja a számozást, tehát a második lap ISMÉTELNÉ az elsőnek egy
+    // sorát. Az első alakom csak azt nézte, hogy a harmadik sor ott van-e —
+    // és az offsettel is ott volt. *Egy teszt, ami mindkét megvalósításon
+    // zöld, nem a megvalósítást méri.*
+    expect(array_intersect($firstIds, $secondIds))->toBe(
+        [],
+        'Ugyanaz a sor két lapon jelent meg — ez az offset-lapozás jele.'
+    );
+
+    expect(array_merge($firstIds, $secondIds))->toContain($ids[2]);
+});
+
+it('az ELROMLOTT kurzor az elejéről kezd, nem hasal el', function () {
+    // A kurzor egy átlátszatlan token egy URL-ben: egy csonkolt másolás vagy
+    // egy elavult könyvjelző hétköznapi. Amit soha nem tehet, az az, hogy egy
+    // MÁSIK lapot ad, és valaki elhiszi, hogy látta a listát.
+    subscription_in($this->tenant->id, SubscriptionState::Active);
+
+    $page = app(TenantContext::class)->runFor(
+        $this->tenant->id,
+        fn () => app(SubscriptionBrowse::class)->page(cursor: 'ez-nem-kurzor'),
+    );
+
+    expect($page->subscriptions)->toHaveCount(1);
+});
+
+it('a lapméret KORLÁTOZOTT — egy URL nem kérheti el az egész bázist', function () {
+    // SZÁZNÉL TÖBB SOR, mert a plafon csak akkor mérhető, ha van mit levágni.
+    // Az első alakom hármat hozott létre és tízezret kért — amire a plafonnal
+    // és nélküle is ugyanaz a három érkezett.
+    subscriptions_in($this->tenant->id, SubscriptionState::Active, 105);
+
+    $page = app(TenantContext::class)->runFor(
+        $this->tenant->id,
+        fn () => app(SubscriptionBrowse::class)->page(limit: 10_000),
+    );
+
+    // A fizetési út ugyanazon az adatbázison fut (spec 22): egy kérés nem
+    // kérheti el az egész bázist.
+    expect($page->subscriptions)->toHaveCount(100)
+        ->and($page->nextCursor)->not->toBeNull();
+});
+
+it('AZONOS pillanatban létrejött sorok is végiglapozhatók', function () {
+    // A holtverseny-törés. Két előfizetés ugyanabban a mikroszekundumban —
+    // egy import, egy fixtúra, egy újrapróbálás — `created_at` szerint
+    // eldönthetetlen sorrendben áll, és a kurzor vagy MEGISMÉTELNE egy sort,
+    // vagy ÁTUGRANÁ. Az `id` az, ami eldönti.
+    $ids = subscriptions_in($this->tenant->id, SubscriptionState::Active, 3);
+
+    $browse = app(SubscriptionBrowse::class);
+    $context = app(TenantContext::class);
+
+    $seen = [];
+    $cursor = null;
+
+    // Egyesével, hogy minden lapváltás a holtversenyen menjen át.
+    for ($i = 0; $i < 3; $i++) {
+        $page = $context->runFor($this->tenant->id, fn () => $browse->page(cursor: $cursor, limit: 1));
+
+        foreach ($page->subscriptions as $subscription) {
+            $seen[] = $subscription->id;
+        }
+
+        $cursor = $page->nextCursor;
+    }
+
+    sort($seen);
+    sort($ids);
+
+    expect($seen)->toBe($ids, 'Egy azonos pillanatú sor kimaradt vagy megismétlődött.');
+});
+
+it('BÉRLŐ NÉLKÜL a lista sem nullát mutat, hanem a választást kéri', function () {
+    $session = [RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['admin'])];
+
+    $this->withSession($session)
+        ->get('/admin/subscriptions')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where('tenant', null)->has('subscriptions', 0));
+});
+
+it('egy MÁSIK bérlő előfizetése nem jelenik meg', function () {
+    subscription_in($this->tenant->id, SubscriptionState::Active);
+
+    $beta = Tenant::create(['slug' => 'subs-beta', 'name' => 'Beta', 'timezone' => 'Europe/Budapest']);
+
+    app(TenantContext::class)->runFor(
+        $beta->id,
+        fn () => subscription_in($beta->id, SubscriptionState::Active),
+    );
+
+    $this->withSession($this->session)
+        ->get('/admin/subscriptions')
+        ->assertInertia(fn ($page) => $page->has('subscriptions', 1));
+});

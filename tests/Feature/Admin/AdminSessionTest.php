@@ -244,7 +244,10 @@ it('mindhárom admin útvonal ÜTEMKORLÁTOZOTT — a két drága GET is', funct
         ->filter(fn ($route): bool => str_starts_with($route->uri(), 'admin'))
         ->values();
 
-    expect($routes)->toHaveCount(3);
+    // Minden új admin útvonalnak itt kell megjelennie — és ez szándékos
+    // súrlódás: egy ütemkorlát nélkül becsúszó képernyő ugyanazt a teljes
+    // táblás olvasást futtatná, limiter nélkül.
+    expect($routes)->toHaveCount(4);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())

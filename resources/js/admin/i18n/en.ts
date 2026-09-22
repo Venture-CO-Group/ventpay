@@ -53,6 +53,19 @@ export default {
         unconvertible:
             'No usable quotation for {currencies} — those amounts are missing from the forint total.',
     },
+    subscriptions: {
+        filter: 'Filter by state',
+        all: 'All',
+        none: 'No subscriptions in this state.',
+        interval: 'Interval',
+        periodEnd: 'Period ends',
+        ending: 'Ending',
+        atPeriodEnd: 'At period end',
+        more: 'Load more',
+    },
+    rail: {
+        aria: 'Subscription lifecycle: {state}',
+    },
     platform: {
         title: 'Platform',
         scope: 'Across {count} tenants — no tenant is named beside its figure.',

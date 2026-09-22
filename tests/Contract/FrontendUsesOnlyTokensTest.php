@@ -199,9 +199,13 @@ it('a SABLONBAN sincs beégetett stílus — se inline, se kötésben', function
     foreach ($vueFiles() as $file) {
         $source = (string) file_get_contents($file);
 
-        // A `<style>` blokkokat kivesszük: azokat a fenti három teszt méri,
-        // és ott a `var(--vt-…)` szabályos.
-        $template = (string) preg_replace('/<style[^>]*>.*?<\/style>/s', '', $source);
+        // CSAK A SABLON. Az első alakom mindent nézett a `<style>` blokkokon
+        // kívül — és rögtön ráfutott a saját kommentemre, ami azt magyarázza,
+        // MIÉRT nem szabad `:style`-t írni. Egy őr, ami a róla szóló mondatot
+        // is szabálysértésnek veszi, nem őr, hanem zaj.
+        preg_match_all('/<template[^>]*>(.*?)<\/template>/s', $source, $blocks);
+
+        $template = implode("\n", $blocks[1]);
 
         // Bármilyen `style` attribútum, statikus vagy kötött. Nincs
         // „elfogadható" alakja: ami stílus, az tokenből jön, és ami tokenből
