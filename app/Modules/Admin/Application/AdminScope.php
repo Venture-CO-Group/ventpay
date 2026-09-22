@@ -77,6 +77,16 @@ final readonly class AdminScope
      * a list. What it does NOT grant is the figures — an aggregate across
      * tenants is the `owner` route, separately.
      *
+     * EVERY TENANT, FOR EVERY ADMINISTRATOR — owner decision, 2026-09-22.
+     * There is no per-administrator tenant boundary: whoever gets through the
+     * door may select any tenant and read its figures. The `owner` role on
+     * the platform route guards the AGGREGATE, not the data.
+     *
+     * The day that changes, this method is the one place to narrow — every
+     * screen reads its list from here, so none of them would have to be
+     * touched. `workspace_members` is the tenant-scoped table that would
+     * carry the assignment.
+     *
      * @return list<TenantSummary>
      */
     public function selectableTenants(): array

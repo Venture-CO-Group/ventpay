@@ -45,9 +45,20 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::post('/tenant', SelectTenantController::class)->name('tenant.select');
         });
 
-        // EVERY tenant at once. `owner`, and nothing less: this is the only
-        // screen in the system that puts more than one customer's figures in
-        // front of one person.
+        // EVERY tenant at once, AGGREGATED. `owner`, and nothing less.
+        //
+        // AND THIS GUARDS THE AGGREGATE, NOT THE DATA — said plainly because
+        // the role hierarchy above makes it look like a boundary and it is
+        // not. A `readonly` administrator receives the whole tenant list, may
+        // select any of them, and can read the same figures one tenant at a
+        // time with N requests. Owner decision, 2026-09-22: this is an
+        // internal back-office, and anybody who gets through the door sees
+        // every tenant; only the combined view needs `owner`.
+        //
+        // If that ever changes, the material exists: `workspace_members` is
+        // already a tenant-scoped table, and the narrowing belongs in
+        // `AdminScope::selectableTenants()` where every screen would inherit
+        // it at once.
         Route::middleware('admin.session:owner')->group(function (): void {
             Route::get('/platform', PlatformDashboardController::class)->name('platform');
         });
