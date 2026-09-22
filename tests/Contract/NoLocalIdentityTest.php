@@ -68,6 +68,19 @@ it('a Horizon műszerfal nem nyitható meg jogosultság nélkül', function () {
         ->and(Gate::allows('viewHorizon', [null]))->toBeFalse();
 });
 
+it('az Inertia SSR nincs bekapcsolva', function () {
+    // Ugyanaz a kockázat, mint a devtools-nál, csak egy HIÁNYZÓ kulcson át
+    // érkezik: a csomag `config('inertia.ssr.enabled', true)`-t olvas, tehát
+    // ha a publikált config nem mondja ki, az SSR BE van kapcsolva.
+    //
+    // Élesben tétlen (nincs SSR bundle). Fejlesztésben nem: futó `npm run
+    // dev` mellett létezik a `public/hot`, a forró ág KIHAGYJA a
+    // bundle-ellenőrzést, és a TELJES page payload — minden bevételi szám és
+    // a bejelentkezett alany, neve, e-mailje — kimegy arra a címre, ami abban
+    // a fájlban áll.
+    expect(config('inertia.ssr.enabled'))->toBeFalse();
+});
+
 it('az Inertia DevTools nincs bekapcsolva', function () {
     // Its default is "on in local", and it writes page props and request
     // headers to disk, then serves them over HTTP.

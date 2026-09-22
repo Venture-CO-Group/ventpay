@@ -1050,6 +1050,19 @@ return [
         // fits comfortably; three hundred full scans a minute do not.
         'reporting_rate_limit_per_minute' => (int) env('VENTPAY_REPORTING_RATE_LIMIT', 30),
 
+        /*
+         * The admin screens, and a smaller number than the one above on
+         * purpose.
+         *
+         * The reporting ceiling was sized for ONE report per request. The
+         * platform view runs one per TENANT — the price of aggregating
+         * without bypassing row level security — so the same number would
+         * mean thirty requests a minute each doing N full-table reads, on the
+         * database specifikáció 22 says must not compete with the payment
+         * path.
+         */
+        'admin_rate_limit_per_minute' => env('VENTPAY_ADMIN_RATE_LIMIT', 10),
+
         // The inbound webhook ceiling. Higher still, because the caller is a
         // payment provider replaying a backlog after an outage, and throttling
         // that is how a webhook endpoint gets disabled and a day of

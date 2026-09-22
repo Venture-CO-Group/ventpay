@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Concerns;
 
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 
 /**
  * A clean schema, and no transaction wrapped around the test.
@@ -34,5 +35,20 @@ trait RebuildsSchemaWithoutTransaction
             '--database' => 'pgsql_owner',
             '--force' => true,
         ]);
+
+        // AND AFTERWARDS, which the first version did not do — it rebuilt the
+        // schema before ITSELF and left everything it wrote standing for
+        // whatever ran next. That is invisible while the order happens to put
+        // these tests last, and it stops being invisible the day somebody adds
+        // a test directory whose name sorts earlier: the M5.1 admin tests did
+        // exactly that, and a green suite went red on a duplicate tenant slug
+        // committed hours earlier by a different file.
+        //
+        // One delete of `tenants`, which cascades through every tenant-scoped
+        // table — the same shape `CommitsToDatabase` already uses, for the
+        // same reason.
+        $this->beforeApplicationDestroyed(function (): void {
+            DB::connection('pgsql_owner')->table('tenants')->delete();
+        });
     }
 }

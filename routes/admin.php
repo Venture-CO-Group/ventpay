@@ -1,0 +1,65 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Admin\Http\Controllers\DashboardController;
+use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
+use App\Modules\Admin\Http\Controllers\SelectTenantController;
+use App\Modules\Admin\Http\Middleware\ShareAdminContext;
+use Illuminate\Support\Facades\Route;
+
+/*
+ * The admin interface (specifikáció 20).
+ *
+ * SEPARATE FROM `api.php` AND FROM `web.php`, because it is a different
+ * contract with different rules. `/v1` is a versioned API that consuming apps
+ * depend on and that cannot break; this is a browser surface that changes
+ * shape whenever the screens do. Mixing them would make an admin table's
+ * column a breaking change for ventStudio.
+ *
+ * THE ROLE IS PART OF THE ROUTE, by the owner's decision of 2026-09-21: per
+ * screen, not one check at the door. A screen that inherits its permission
+ * from the front door inherits the loosest one anybody ever needed — and the
+ * connectors screen exchanges secrets while the live switches decide whether
+ * real money moves.
+ *
+ * `ShareAdminContext` IS HERE AND NOT ON THE GLOBAL `web` STACK. It shares the
+ * signed-in identity into Inertia's props, and on the global stack it would
+ * do that for any page anybody ever renders with Inertia — including one
+ * added to `web.php` with no admin guard at all. The second reviewer showed
+ * the one line that would have leaked it.
+ *
+ * AND THROTTLED. These screens run the same whole-table reporting reads the
+ * API rate-limits for exactly this reason (config: "Reporting reads whole
+ * tables to answer one question, and it shares a database with the payment
+ * path"). An unthrottled admin page is the same query with the limiter taken
+ * off.
+ */
+Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
+    ->prefix('admin')
+    ->name('admin.')
+    ->group(function (): void {
+        // Looking at one tenant's figures: the mildest role there is.
+        Route::middleware('admin.session:readonly')->group(function (): void {
+            Route::get('/', DashboardController::class)->name('dashboard');
+            Route::post('/tenant', SelectTenantController::class)->name('tenant.select');
+        });
+
+        // EVERY tenant at once, AGGREGATED. `owner`, and nothing less.
+        //
+        // AND THIS GUARDS THE AGGREGATE, NOT THE DATA — said plainly because
+        // the role hierarchy above makes it look like a boundary and it is
+        // not. A `readonly` administrator receives the whole tenant list, may
+        // select any of them, and can read the same figures one tenant at a
+        // time with N requests. Owner decision, 2026-09-22: this is an
+        // internal back-office, and anybody who gets through the door sees
+        // every tenant; only the combined view needs `owner`.
+        //
+        // If that ever changes, the material exists: `workspace_members` is
+        // already a tenant-scoped table, and the narrowing belongs in
+        // `AdminScope::selectableTenants()` where every screen would inherit
+        // it at once.
+        Route::middleware('admin.session:owner')->group(function (): void {
+            Route::get('/platform', PlatformDashboardController::class)->name('platform');
+        });
+    });

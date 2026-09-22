@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M6.4 — a zárás visszanyitása (`feat/m6-reopen-period`)
+**Aktuális packet:** M5.1a — az admin felület váza (`feat/m5-admin`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -4879,3 +4879,184 @@ tudja, honnan jött. Az őr érintetlen.
 - **Nincs tag-védelem és nincs PR-idejű CI** egyik csomag-repón sem: a tesztek
   először tag-időben futnak, közvetlenül a publikálás előtt, és egy `v*` tag
   olyan commitra is mutathat, ami az alapágból nem érhető el.
+
+
+---
+
+## M5.1a packet — az admin felület váza (2026-09-21)
+
+Ág: `feat/m5-admin`. A #56 lezárása után az első packet, ami a felszabadult
+csomagokat használja.
+
+### Miért „a" és nem az egész M5.1
+
+A fázisterv tizenegy képernyőt ír elő. Egy PR-ban ez nagyobb volna, mint amit
+egy második reviewer végig tud olvasni — ugyanaz az érv, ami az M6-ot négy
+packetre osztotta 2026-09-20-án. Ez a packet a vázat építi meg és EGY
+képernyőt visz végig; a money rail és a többi képernyő külön jön.
+
+### A blokkoló, ami az első sor megírása előtt kiderült
+
+**Az admin felületre nem lehet belépni, és ez nem a ventPay hiánya.** A
+platform hetedik szabálya a ventSSO-t nevezi meg az identitás gazdájának, a
+`GuestGuard` pedig kódban is kimondja: egy szándékosan úgy megírt guard, ami
+soha nem tud felhasználót adni, épp azért, hogy egy lokális jelszóút véletlenül
+se kerüljön vissza.
+
+A böngészős munkamenethez OIDC folyamat kell a ventSSO ellen, ahhoz pedig egy
+regisztrált kliens — azonosító, titok, visszairányítási cím —, amit csak a
+tulajdonos tud létrehozni. **Új kapu: #68.**
+
+Amit ez a packet ebből csinál: a hiányt MEGNEVEZI, nem megkerüli. A
+`RequireAdminSession` elutasít, és két különböző hiányt külön tart — „nincs
+kibocsátó" a tulajdonost kéri, „nincs bejelentkezve" egy embert. Egy üzenetbe
+olvasztva valaki egy olyan telepítésen keresné a bejelentkezési űrlapot, ahol
+semmi nincs mögötte.
+
+*Egy fejlesztői kerülőút lett volna a legrosszabb megoldás.* Egy admin felület,
+ami beenged valakit, mert a környezet „nem éles", egyetlen környezeti változóra
+van attól, hogy élesben is beengedje — és amit őriz, az minden ügyfél
+számlázási adata. Egy szerződéses teszt őrzi, hogy bejelentkezési útvonal ne
+születhessen: a másik három teszt akkor is zöld maradna, ha megszületne.
+
+### A teszt, ami rögtön elkapott egy hibát — a sajátomat
+
+A `FrontendUsesOnlyTokensTest` négy dolgot mér, és a negyedik nem volt
+nyilvánvaló: hogy a hivatkozott tokenek LÉTEZNEK-e. A hármat megírni könnyű —
+szín, méret, betűcsalád nincs beégetve —, csakhogy egy tokent KITALÁLNI pont
+olyan könnyű, mint beégetni egy színt, és nem bukik el semmin. A
+`var(--vt-color-surface-base)` szabályos CSS, átmegy minden linten, és egy
+STÍLUSTALAN felületet ad, mert ilyen token nincs.
+
+Három kitalált tokent írtam le, és a teszt mind a hármat megfogta:
+`--vt-fw-semibold` (valójában `--vt-weight-semibold`), `--vt-color-warning-500`
+és `--vt-color-success-500` (a skála itt nem számozott).
+
+*Egy szabály, ami csak a rossz értéket tiltja, de a nem létezőt nem, félig
+szabály.*
+
+### Egy meglévő szivárgás, amit a sorrend eddig eltakart
+
+A `BillingRunPruneTest` `migrate:fresh`-sel indul és **nem takarít utána** —
+tehát önmaga ELŐTT tisztít, és amit ír, ott marad a következőnek. Ez addig
+láthatatlan, amíg a sorrend azokat a teszteket a végére teszi; az `Admin`
+könyvtár neve viszont ábécében előrébb van, és egy órákkal korábban commitolt
+`alpha` bérlő sluggal piros lett a teljes futás.
+
+A javítás a trait-ben van, nem a tesztben: `beforeApplicationDestroyed` egy
+`tenants` törléssel, ami végigkaszkádol. *Amit egy teszt commitol, azt neki
+kell eltakarítania — a következő teszt nem az ő takarítója.*
+
+### A review, és a legfontosabb, amit talált
+
+Egy blokkoló, öt SHOULD, tíz nit — és a legfontosabb megállapítás nem is a
+blokkoló volt.
+
+**A képernyő minden telepítésen nullát mutatott volna.** Az admin útvonal nem
+kötött bérlőt, a Reporting modul minden olvasása viszont row level security
+mögül jön, ami kötetlen bérlő mellett SEMMIVEL válaszol. A reviewer lemérte:
+`subscriptions visible: 0`, `unbound MRR: 0 HUF`. Vagyis egy magabiztos nulla
+annak, akinek pont az a dolga, hogy a nullát észrevegye — és a tesztem csak
+azt állította, hogy a mező LÉTEZIK, értéket soha.
+
+*Egy képernyő, ami nem tudja, kiről szól, nem nullát mutat — hanem megkérdezi.*
+
+**A blokkoló: hitelesítés volt, jogosultság nem.** A middleware egyetlen
+kérdést tett fel — van-e identitás —, miközben ugyanaz az adat az API-n
+`scope:reporting.read` mögött van. Bármely ventSSO-alany, bármilyen
+szerepkörrel vagy szerepkör nélkül, megkapta volna a teljes bevételi képet.
+
+### A két tulajdonosi döntés, ami ebből lett
+
+**Mindkét nézet kell, biztonságosan** (2026-09-21). A platform-szintű
+összesítés kézenfekvő útja a veszélyes: egy adatbázis-szerep, ami megkerüli a
+row level securityt, és egy lekérdezés. Az egy elfelejtett `where` záradékra
+van attól, hogy egy ügyfélnek egy másik ügyfél bevételét mutassa — és semmi
+nem hasalna el előbb.
+
+Ezért az `AdminScope` **bérlőnként köt és utólag ad össze**. Az RLS végig
+érvényben marad, kényszerítve, minden egyes olvasásra. Egy hiba itt egy bérlőt
+kétszer számol vagy kihagy; **keresztbe olvasni nem tud.** Négy teszt méri, és
+a legélesebb az utolsó: ugyanaz a lekérdezés két bérlőre kötve két különböző
+választ ad — ha a policy nem élne, mindkettő mindent látna.
+
+**Képernyőnkénti szerepkör** (2026-09-21). A bérlői nézet `readonly`-tól
+felfelé, a platform-nézet **`owner`-től és semmi kevesebbtől** — ez az egyetlen
+képernyő a rendszerben, ami egynél több ügyfél számait teszi egy ember elé. A
+rangsor felfelé teljesít: egy `owner`, aki nincs külön `readonly`-nak is
+felsorolva, ugyanúgy olvas. Ezt senkinek nem kéne felsorolnia.
+
+### Amit a review még talált, és amiért érdemes volt
+
+- **Az SSR alapértéke `true`**, és a config publikálása kivette alóla a
+  csomag alapértékét. Élesben tétlen; fejlesztésben futó `npm run dev` mellett
+  a TELJES page payload — minden bevételi szám és a bejelentkezett alany neve,
+  e-mailje — kiment volna a `public/hot`-ban álló címre. Ugyanaz a kockázat,
+  amit a fájl a devtools-nál már megnevez, csak egy HIÁNYZÓ kulcson át.
+- **`is_string('')`** — egy `VENTSSO_ISSUER=` sor egy env fájlban üres
+  stringként érkezik, tehát a rendszer „nincs bejelentkezve"-t mondott volna
+  ott, ahol SENKI nem tud bejelentkezni. Pont az a tévedés, aminek a
+  megelőzésére a két üzenet született.
+- **A megosztott propok a teljes `web` stacken futottak**, leválasztva az
+  őrről: egyetlen `Inertia::render()` a `web.php`-ban elvitte volna a
+  bejelentkezett identitást, guard nélkül.
+- **A visszautasítás 500-as hiba volt** — minden hitelesítetlen crawler egy
+  ERROR sor, a kimaradás megkülönböztethetetlen a valódi hibától, és debug
+  módban stack trace. Most válasz, nem összeomlás, és használja azt a két
+  i18n kulcsot, ami addig halott volt.
+- **Nem volt rate limit** azon a képernyőn, ami ugyanazt a teljes táblás
+  riport-olvasást futtatja, amit az API pont ezért korlátoz.
+- **A titok-szkenner nem nézte az `.npmrc`-t** — egy `npm login` szó szerinti
+  tokent ír abba a követett fájlba, és semmi nem szólt volna. A minta most
+  elkapja; az első alakja a saját kommentemre is ráfutott.
+
+### Mérés
+
+Három mutáció piros: szerepkör-ellenőrzés nélkül, üres kibocsátóval, és a
+bérlőnkénti kötés nélkül. Az utolsó az első körben TÚLÉLTE — nem volt tesztem
+a packet központi biztonsági tulajdonságára —, és a négy `AdminScopeTest` ezért
+született.
+
+### A második kör: jóváhagyva, öt követő tétellel
+
+A blokkoló és mind az öt SHOULD érdemben zárult, és a reviewer a három
+kérdésemre méréssel válaszolt: a throttle kulcsa nem ad friss keretet
+bérlőváltáskor, az `acrossTenants` hibára sem hagy kötést hátra (megmérve
+PHP- és adatbázis-oldalon is), és a `refuse()` nem esik szét egy Inertia
+partial reload alatt.
+
+Amit a második kör még hozott:
+
+- **a platform-nézet bérlőnként KÉTSZER futtatta a riportot** — az osztály
+  saját docblockja „egy futás bérlőnként"-et ígért, és ez most igaz is
+- **egy bérlő rossz sora elvitte volna az egész owner-képernyőt.** Egy
+  `UnreportableCharge` — amit a riport egy hibás `billing_interval`-on
+  ténylegesen dob — az összesítést blankolta volna, és nem mondta volna meg,
+  melyik bérlő miatt. Most bérlőnként izolált, a hibás bérlő nevesítve —
+  ugyanaz a fegyelem, amivel a snapshot az `unconvertible` devizákat kimondja
+- **a választott bérlőt csak íráskor mértük a listához.** Egy időközben
+  megszűnt bérlő tovább élt volna a munkamenetben, és a képernyő pontosan azt
+  a magabiztos nullát renderelte volna, aminek a megszüntetéséért az egész
+  bérlő-kötés született — csak most egy bérlő-azonosítóval mellette
+- **az admin ütemkorlátja a riport keretét vette át**, ami EGY riportra volt
+  méretezve kérésenként. A platform-nézet bérlőnként futtat egyet, tehát
+  ugyanaz a szám N-szeres terhelést engedett volna arra az adatbázisra,
+  amivel a spec 22 szerint a fizetési út nem versenyezhet. Saját, szűkebb
+  keret
+- **a token-szerződéses teszt csak a `<style>` blokkokat nézte.** Átment rajta
+  az inline `style="color:#ff0000"` és a `:style` kötés is. A mostani öt
+  képernyő tiszta — de a másik tíz most jön, és *egy rés, amiről tudunk, a
+  következő sürgős képernyőn fog kinyílni*
+
+### Mérés
+
+Az első körből három mutáció piros. A második körben kettő ELŐSZÖR TÚLÉLTE —
+az olvasáskori bérlő-ellenőrzés és a saját ütemkorlát-keret —, mert a
+konfigurációt mértem, nem a viselkedést. A limiter-teszt ezért magát a vödröt
+kérdezi meg, nem a config két értékét hasonlítja össze.
+
+`make check`: 2773 passed, 56 087 assertions. `npm run typecheck` zöld,
+`npm run build` zöld. A három meglévő szerződéses teszt, ami erre a packetre
+szólalt meg — új gyökér-útvonal, nem létező konfigurációs kulcs (`tenancy`
+helyett `family`), és a publikálással eltűnt Inertia DevTools alapérték — mind
+valódi fogás volt, egyik sem zaj.

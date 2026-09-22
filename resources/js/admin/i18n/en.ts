@@ -1,0 +1,66 @@
+export default {
+    nav: {
+        dashboard: 'Dashboard',
+        subscriptions: 'Subscriptions',
+        customers: 'Customers',
+        catalog: 'Catalogue',
+        documents: 'Billing documents',
+        payments: 'Payments',
+        dunning: 'Dunning',
+        ledger: 'Ledger',
+        tokens: 'Tokens',
+        connectors: 'Connectors',
+        audit: 'Audit',
+    },
+    dashboard: {
+        title: 'Dashboard',
+        monthly: 'Monthly run rate',
+        annual: 'Annual run rate',
+        atRisk: 'In dunning',
+        ending: 'Cancelling at period end',
+        subscriptions: 'Subscriptions',
+        started: 'Started',
+        ended: 'Ended',
+        byCurrency: 'By currency',
+        switches: 'Live switches',
+        asOf: 'As of {moment}',
+        pickTenant: 'Choose a tenant — every figure below is that tenant’s.',
+        currency: 'Currency',
+        window: '{from} to {to}',
+    },
+    state: {
+        trialing: 'Trial',
+        active: 'Active',
+        past_due: 'Past due',
+        paused: 'Paused',
+        canceled: 'Cancelled',
+        incomplete: 'Incomplete',
+    },
+    switch: {
+        payments: 'Payments',
+        invoicing: 'Invoicing',
+        fx: 'FX',
+        ledgerAuthoritative: 'Ledger authoritative',
+        on: 'live',
+        off: 'off',
+    },
+    notice: {
+        // Not decoration. A figure derived from a ledger that is not yet the
+        // book of record gets quoted in a board meeting unless the screen
+        // says what it is.
+        provisional: 'Provisional — the ledger is not yet the book of record.',
+        fxStale: 'The exchange rates are stale; the forint totals may be out of date.',
+        unconvertible:
+            'No usable quotation for {currencies} — those amounts are missing from the forint total.',
+    },
+    platform: {
+        title: 'Platform',
+        scope: 'Across {count} tenants — no tenant is named beside its figure.',
+    },
+    error: {
+        title: 'Unavailable',
+        forbidden: 'This screen needs a role your ventSSO identity does not carry.',
+        noSso: 'ventPay does not sign anyone in on its own. Identity belongs to ventSSO, and this deployment has no issuer configured.',
+        signedOut: 'This session has no ventSSO identity.',
+    },
+} as const
