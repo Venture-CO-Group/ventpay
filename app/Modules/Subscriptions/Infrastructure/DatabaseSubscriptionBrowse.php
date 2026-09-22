@@ -36,6 +36,14 @@ use Throwable;
  */
 final readonly class DatabaseSubscriptionBrowse implements SubscriptionBrowse
 {
+    /**
+     * The one timestamp shape a cursor may have, written and required here.
+     *
+     * Microseconds included, because `created_at` has them and the keyset
+     * comparison is only exact if the cursor is.
+     */
+    private const MOMENT = 'Y-m-d\\TH:i:s.uP';
+
     public function __construct(private DatabaseManager $database) {}
 
     public function page(?string $cursor = null, int $limit = 25, ?SubscriptionState $state = null): SubscriptionPage
@@ -62,6 +70,10 @@ final readonly class DatabaseSubscriptionBrowse implements SubscriptionBrowse
             [$createdAt, $id] = $this->decode($cursor);
 
             if ($createdAt !== null) {
+                // THE BINDING IS OUR OWN STRING, never the decoded one. See
+                // `decode()`: the value that reaches Postgres is re-formatted
+                // from a parsed `Carbon`, so the database is never asked to
+                // interpret something a stranger wrote.
                 $query->whereRaw('(created_at, id) > (?, ?)', [$createdAt, $id]);
             }
         }
@@ -76,7 +88,7 @@ final readonly class DatabaseSubscriptionBrowse implements SubscriptionBrowse
         return new SubscriptionPage(
             subscriptions: array_map(fn (object $row): SubscriptionRef => $this->toRef($row), $rows),
             nextCursor: $hasMore && $last !== null
-                ? $this->encode((string) $last->created_at.'|'.(string) $last->id)
+                ? $this->encode(Carbon::parse((string) $last->created_at), (string) $last->id)
                 : null,
         );
     }
@@ -94,10 +106,18 @@ final readonly class DatabaseSubscriptionBrowse implements SubscriptionBrowse
      *
      * The padding goes too: `=` is legal in a query string but reserved, and
      * `base64_decode` in non-strict mode does not need it.
+     *
+     * ONE FORMAT, OURS. The timestamp is written in `self::MOMENT` rather
+     * than in whatever string form the driver happened to hand back, because
+     * `decode()` requires that exact format back — and a decoder that accepts
+     * exactly one shape is the only kind that cannot be talked into a
+     * different page. Microseconds are part of it: `created_at` carries them,
+     * and a cursor that rounded them off would re-read or skip the rows
+     * sharing a second.
      */
-    private function encode(string $value): string
+    private function encode(Carbon $moment, string $id): string
     {
-        return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
+        return rtrim(strtr(base64_encode($moment->format(self::MOMENT).'|'.$id), '+/', '-_'), '=');
     }
 
     /**
@@ -119,8 +139,22 @@ final readonly class DatabaseSubscriptionBrowse implements SubscriptionBrowse
      *     `production.CRITICAL` line that way.
      *
      * So the shape is checked here, before anything reaches the database: a
-     * length ceiling, a uuid, and a timestamp the parser accepts. Each
-     * failure falls back to the same "start at the beginning".
+     * length ceiling, a uuid, and a timestamp in exactly the format
+     * `encode()` writes.
+     *
+     * AND "A TIMESTAMP THE PARSER ACCEPTS" WAS NOT ENOUGH — my first fix
+     * stopped there, and it left the blocker alive in a narrower shape.
+     * `Carbon::parse` accepts `'now'`, `'tomorrow'`, `'@0'` and the empty
+     * string; the RAW decoded value then went on to Postgres, which accepts
+     * `'now'` and `'tomorrow'` as timestamps and rejects `'@0'` and `''`. So
+     * half of those still threw — the 500 and the log line, back again — and
+     * the other half returned a DIFFERENT PAGE, silently, which is the one
+     * thing this class promises never to do.
+     *
+     * Two changes close it for good: the format is exact, so nothing relative
+     * or symbolic parses at all; and what goes into the query is re-formatted
+     * from the parsed `Carbon`, so Postgres only ever receives a string this
+     * class wrote.
      *
      * @return array{0: string|null, 1: string}
      */
@@ -150,15 +184,20 @@ final readonly class DatabaseSubscriptionBrowse implements SubscriptionBrowse
         }
 
         try {
-            // Parsed, not pattern-matched: the value was produced by
-            // `Carbon`'s own string form, and a regex approximating that is a
-            // second opinion about a format we already own.
-            Carbon::parse($createdAt);
+            $moment = Carbon::createFromFormat(self::MOMENT, $createdAt);
         } catch (Throwable) {
             return [null, ''];
         }
 
-        return [$createdAt, $id];
+        // ROUND-TRIP, because `createFromFormat` is lenient about things the
+        // format does not literally describe — it will take an out-of-range
+        // field and roll it over rather than refuse. Requiring the value to
+        // come back byte for byte is what makes "exactly one shape" true.
+        if ($moment === null || $moment->format(self::MOMENT) !== $createdAt) {
+            return [null, ''];
+        }
+
+        return [$moment->format(self::MOMENT), $id];
     }
 
     private function toRef(object $row): SubscriptionRef

@@ -257,6 +257,29 @@ it('az ELROMLOTT kurzor az elejéről kezd, nem hasal el', function (string $cur
     ),
     'pipe nélkül' => base64_encode('nincs benne elvalaszto'),
     'hosszabb a plafonnál' => 'QQ'.str_repeat('A', 300),
+
+    // AZ ELSŐ JAVÍTÁSOM EZEKET ÁTENGEDTE, és ez a sor a lecke. Csak annyit
+    // kértem, hogy a `Carbon::parse` fogadja el az értéket — a `parse`
+    // viszont elfogadja a `now`-t, a `tomorrow`-t, a `@0`-t és az üres
+    // sztringet is, és utána a NYERS érték ment tovább az adatbázisba.
+    // A Postgres a `now`-t és a `tomorrow`-t időbélyegként elfogadja (tehát
+    // MÁS lapot ad, némán), a `@0`-t és az üreset pedig eldobja (tehát
+    // visszajön az 500 és a logsor). Mindkét kimenetel pont az, amit a
+    // blokkoló leírt, csak szűkebb bemenettel.
+    'relatív időpont' => base64_encode('now|0192f4a0-0000-7000-8000-000000000001'),
+    'holnap' => base64_encode('tomorrow|0192f4a0-0000-7000-8000-000000000001'),
+    'unix epoch jelölés' => base64_encode('@0|0192f4a0-0000-7000-8000-000000000001'),
+    'üres időbélyeg' => base64_encode('|0192f4a0-0000-7000-8000-000000000001'),
+    // Az itt eredetileg álló eset a Postgres saját időbélyeg-alakja volt —
+    // amit MINDKÉT implementáció helyesen kezelt, tehát a tesztsorban nem
+    // mért semmit. Ez a kettő viszont pont a rést méri: a Carbon elfogadja
+    // őket, a Postgres eldobja.
+    'relatív kifejezés' => base64_encode(
+        'first day of next month|0192f4a0-0000-7000-8000-000000000001'
+    ),
+    'időköz időpont helyett' => base64_encode(
+        '+1 week|0192f4a0-0000-7000-8000-000000000001'
+    ),
 ]);
 
 it('a lapméret KORLÁTOZOTT — egy URL nem kérheti el az egész bázist', function () {
