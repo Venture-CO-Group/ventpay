@@ -81,7 +81,7 @@ final class DocumentController
                 // Read per status — see `DocumentBalance`. Null means "not a
                 // question yet" (a draft owes nothing YET) or "nothing here".
                 'owed' => $found['balance']->owed?->formatted(),
-                'refundDue' => $found['balance']->refundDue?->formatted(),
+                'creditedAfterPayment' => $found['balance']->creditedAfterPayment?->formatted(),
                 'writtenOff' => $found['balance']->writtenOff?->formatted(),
                 'taxAwaitingReversal' => $found['balance']->taxAwaitingReversal?->formatted(),
             ],

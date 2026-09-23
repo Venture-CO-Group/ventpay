@@ -5221,6 +5221,23 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | c-4 | Katalógus · Connectorok (titok csak cserélhető, éles kapcsoló csak kijelzés) | ⬜ |
 | c-5 | Playwright mind a 11 képernyőre | ⬜ |
 
+**A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN:**
+az érvénytelenítés (`billing_document.voided`) nincs leképezve a ledgerben.
+Csak nyitott, azaz már véglegesített és lekönyvelt (`1200 T / 4100 K / 2100 K`)
+bizonylat érvényteleníthető, a `LedgerMapper` viszont a leképzés nélküli
+eseményt csendben átugorja. Egy érvénytelen bizonylat követelése, bevétele és
+ÁFÁ-ja így a ledgerben marad. Élesben ma nem okoz kárt
+(`LEDGER_AUTHORITATIVE=false`), de a leképzést még az élesítés előtt meg kell
+írni: a fennálló részt (`total − credited`) kell visszafordítani, mert a
+jóváírás a saját tételével már kivezette a maga részét. Ehhez új aranyminta
+kell, külön review-val.
+
+**Szintén innen:** a jóváírás-sor (`refund_due_minor`) és a Payments
+visszatérítése között nincs kapcsolat. Ezért mutatja a képernyő tényként a
+„fizetés után jóváírva” összeget, és nem teendőként. Ha a kapcsolat létrejön,
+a „nyitott visszatérítés” `refund_due − kifizetett` lesz, és akkor jogos rá a
+figyelmeztetés.
+
 **Utána, az M5.1c-n kívül, a review-ból:** a `QueryException` kötött
 értékek nélküli naplózása (`reportable` hook). Ma minden adatbázishiba
 személyes adatot írhat a naplóba. A SIEM formátumát nem érinti, ezért nem vár
@@ -5263,9 +5280,13 @@ döntésre. A sortörés-kérdés testvére, az viszont döntést igényel: HUMA
     ügyfélnek járt vissza pénz.
 
   Most a Billing Domain `DocumentBalance`-a olvassa állapotonként: tartozás,
-  visszatérítendő (a jóváírás-sorok `refund_due_minor`-jából, nem a
-  `credited`-ből), leírt nettó, és visszafordításra váró ÁFA. Mind az öt
-  állapotra van teszt, a fizetés előtti és utáni jóváírásra is.
+  fizetés után jóváírt összeg (a jóváírás-sorok `refund_due_minor`-jából,
+  nem a `credited`-ből), leírt nettó, és visszafordításra váró ÁFA. Mind az öt
+  állapotra van teszt, a fizetés előtti és utáni jóváírásra is. A második
+  review két pontosítást hozott: (1) a jóváírás TÉNY, nem teendő, mert egy
+  már kifizetett visszatérítés is örökre „visszatérítendőként” állt volna;
+  (2) leírt bizonylaton a tartozás nem nulla, hanem más kategória, mert az ÁFA
+  visszafordításáig a ledger 1200-a nem nulla.
 - **Kézi ellenőrzésre váró adónál nincs kulcs.** A sor ilyenkor 0-t tart, és
   a számlázási út már most megtagadja, hogy ezt kulcsként kiírja, mert az azt
   állítaná, hogy az ügylet nulla kulccsal adózik.

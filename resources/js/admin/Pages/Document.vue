@@ -44,7 +44,7 @@ defineProps<{
     credited: string
     // Per status, from the server (`DocumentBalance`). Null = not applicable.
     owed: string | null
-    refundDue: string | null
+    creditedAfterPayment: string | null
     writtenOff: string | null
     taxAwaitingReversal: string | null
   }
@@ -89,11 +89,17 @@ const columns = computed<VtColumn<Line>[]>(() => [
           </div>
           <div class="doc__fact">
             <dt class="doc__label">{{ t('document.owed') }}</dt>
-            <dd class="doc__value doc__number">{{ document.owed ?? t('documents.notYet') }}</dd>
+            <dd class="doc__value doc__number">
+              {{ document.owed ?? (document.status === 'uncollectible' ? t('documents.writtenOff') : t('documents.notYet')) }}
+            </dd>
           </div>
-          <div v-if="document.refundDue" class="doc__fact">
-            <dt class="doc__label">{{ t('document.refundDue') }}</dt>
-            <dd class="doc__value doc__number doc__attention">{{ document.refundDue }}</dd>
+          <div v-if="document.creditedAfterPayment" class="doc__fact">
+            <dt class="doc__label">{{ t('document.creditedAfterPayment') }}</dt>
+            <!-- A fact, in the normal colour: whether it went back out, the
+                 payments screen shows. A warning here would ask for a payment
+                 that may already have been made. -->
+            <dd class="doc__value doc__number">{{ document.creditedAfterPayment }}</dd>
+            <p class="doc__meta">{{ t('document.refundsOnPayments') }}</p>
           </div>
           <div v-if="document.writtenOff" class="doc__fact">
             <dt class="doc__label">{{ t('document.writtenOffAmount') }}</dt>

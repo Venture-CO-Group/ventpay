@@ -111,9 +111,10 @@ final readonly class DatabaseBillingDocumentBrowse implements BillingDocumentBro
             return [];
         }
 
-        // Refund due is what the credit rows say, per row: a credit issued
-        // after payment splits into `refund_due_minor`, one issued before it
-        // into `receivable_relief_minor`. Summing `credited` would count both.
+        // What was credited after payment, as the credit rows split it: a
+        // credit issued after payment goes to `refund_due_minor`, one issued
+        // before it to `receivable_relief_minor`. Summing `credited` would
+        // count both.
         $refunds = $this->database->connection()->table('billing_document_credits')
             ->selectRaw('billing_document_id, sum(refund_due_minor) as refund_due_minor')
             ->whereIn('billing_document_id', array_map(fn (DocumentRef $d): string => $d->id, $documents))
@@ -123,8 +124,8 @@ final readonly class DatabaseBillingDocumentBrowse implements BillingDocumentBro
         $balances = [];
 
         foreach ($documents as $document) {
-            $refundDue = Money::of((int) ($refunds[$document->id] ?? 0), $document->total->currency);
-            $balances[$document->id] = DocumentBalance::of($document, $refundDue);
+            $afterPayment = Money::of((int) ($refunds[$document->id] ?? 0), $document->total->currency);
+            $balances[$document->id] = DocumentBalance::of($document, $afterPayment);
         }
 
         return $balances;

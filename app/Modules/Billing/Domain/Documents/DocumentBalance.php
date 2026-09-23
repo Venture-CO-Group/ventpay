@@ -21,41 +21,50 @@ use App\Modules\Platform\Domain\Money\Money;
  *
  *   draft          owed null — not a claim yet; its amounts can still move
  *   open           owed = outstanding()
- *   paid           owed 0; refundDue = what was credited after payment
+ *   paid           owed 0
  *   void           owed 0 — there never was a debt
- *   uncollectible  owed 0; writtenOff = the net written off, and the tax
- *                  still on the receivable until the VAT reversal
- *                  (HUMAN-QUEUE #1/b: the NET is written off)
+ *   uncollectible  owed NULL, not 0: a claim whose tax has not been reversed
+ *                  is still a claim (HUMAN-QUEUE #1/b), and the ledger's
+ *                  1200 is not zero — "owed 0" disagreed with it. Instead:
+ *                  writtenOff = the net written off, and the tax still on
+ *                  the receivable until the VAT reversal.
  *
- * `refundDue` comes from the credit rows' own split (`refund_due_minor`), not
- * from `credited`: a credit issued BEFORE payment reduced the claim and was
- * never a refund.
+ * `creditedAfterPayment` comes from the credit rows' own split
+ * (`refund_due_minor`), not from `credited`: a credit issued BEFORE payment
+ * reduced the claim and was never a refund.
+ *
+ * AND IT IS A FACT, NOT A TO-DO. The first name was `refundDue`, shown in the
+ * warning colour as "to refund". A refund executed through Payments is not
+ * linked to the credit row, so the figure would have stood as "to refund"
+ * forever — and a second person reading it pays the customer twice. What the
+ * system knows is that this much was credited after payment; whether it went
+ * back out, the payments screen shows.
  */
 final readonly class DocumentBalance
 {
     private function __construct(
         /** What the customer still owes; null when the question has no answer yet (draft). */
         public ?Money $owed,
-        /** Credited after payment: to be paid back. Null when nothing is. */
-        public ?Money $refundDue,
+        /** Credited after payment — a fact, not a pending refund. Null when nothing was. */
+        public ?Money $creditedAfterPayment,
         /** The net given up on. Null unless the document was written off. */
         public ?Money $writtenOff,
         /** Output tax still on a written-off receivable. Null when none waits. */
         public ?Money $taxAwaitingReversal,
     ) {}
 
-    public static function of(DocumentRef $document, Money $refundDue): self
+    public static function of(DocumentRef $document, Money $creditedAfterPayment): self
     {
         $zero = Money::of(0, $document->total->currency);
-        $refund = $refundDue->isZero() ? null : $refundDue;
+        $refund = $creditedAfterPayment->isZero() ? null : $creditedAfterPayment;
 
         return match ($document->status) {
             DocumentStatus::Draft => new self(null, null, null, null),
             DocumentStatus::Open => new self($document->outstanding(), $refund, null, null),
             DocumentStatus::Paid, DocumentStatus::Void => new self($zero, $refund, null, null),
             DocumentStatus::Uncollectible => new self(
-                owed: $zero,
-                refundDue: $refund,
+                owed: null,
+                creditedAfterPayment: $refund,
                 writtenOff: $document->outstanding()->minus($document->outstandingTax()),
                 taxAwaitingReversal: $document->vatReversedAt !== null || $document->outstandingTax()->isZero()
                     ? null

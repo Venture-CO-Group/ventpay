@@ -44,7 +44,9 @@ final readonly class DocumentRows
             finalizedAt: $row->finalized_at === null ? null : Carbon::parse((string) $row->finalized_at),
             voidedAt: $row->voided_at === null ? null : Carbon::parse((string) $row->voided_at),
             writtenOffAt: $row->written_off_at === null ? null : Carbon::parse((string) $row->written_off_at),
-            vatReversedAt: ($row->vat_reversed_at ?? null) === null ? null : Carbon::parse((string) $row->vat_reversed_at),
+            // Read directly, like every other column: a narrowed select that
+            // left it out must fail, not read as "never reversed".
+            vatReversedAt: $row->vat_reversed_at === null ? null : Carbon::parse((string) $row->vat_reversed_at),
         );
     }
 }

@@ -95,7 +95,7 @@ it('a lista CSAK a rögzített mezőket viszi ki', function () {
     $row = $this->withSession($this->session)->get('/admin/documents')->viewData('page')['props']['documents'][0];
 
     expect(array_keys($row))->toEqualCanonicalizing([
-        'id', 'customerId', 'customerName', 'status', 'periodStart', 'periodEnd', 'finalizedAt', 'total', 'owed', 'refundDue',
+        'id', 'customerId', 'customerName', 'status', 'periodStart', 'periodEnd', 'finalizedAt', 'total', 'owed', 'creditedAfterPayment', 'taxAwaitingReversal',
     ]);
 });
 
@@ -244,7 +244,7 @@ it('NYITOTT: a tartozás a jóváírással csökkentett fennálló', function ()
     $row = $this->withSession($this->session)->get('/admin/documents')->viewData('page')['props']['documents'][0];
 
     expect($doc['owed'])->toBe(Money::of(15_510, $huf)->formatted())
-        ->and($doc['refundDue'])->toBeNull()
+        ->and($doc['creditedAfterPayment'])->toBeNull()
         ->and($doc['writtenOff'])->toBeNull()
         ->and($row['owed'])->toBe(Money::of(15_510, $huf)->formatted());
 });
@@ -257,15 +257,20 @@ it('FIZETVE: nincs tartozás', function () {
     $row = $this->withSession($this->session)->get('/admin/documents')->viewData('page')['props']['documents'][0];
 
     expect($doc['owed'])->toBe(Money::of(0, app(Currencies::class)->get('HUF'))->formatted())
-        ->and($doc['refundDue'])->toBeNull()
+        ->and($doc['creditedAfterPayment'])->toBeNull()
         ->and($row['owed'])->toBe($doc['owed']);
 });
 
-it('FIZETVE, UTÁNA JÓVÁÍRVA: nincs tartozás, és a jóváírás VISSZATÉRÍTENDŐ', function () {
+it('FIZETVE, UTÁNA JÓVÁÍRVA: nincs tartozás, és a jóváírás TÉNYKÉNT áll — nem teendőként', function () {
     // A legrosszabb eset az első alakban: tartozás ott, ahol az ügyfélnek
-    // jár vissza pénz. A visszatérítendő összeg a jóváírás-sorokból jön
-    // (`refund_due_minor`), nem a `credited`-ből: egy fizetés ELŐTT kiadott
-    // jóváírás a követelést csökkentette, nem visszatérítés.
+    // jár vissza pénz. Az összeg a jóváírás-sorokból jön (`refund_due_minor`),
+    // nem a `credited`-ből: egy fizetés ELŐTT kiadott jóváírás a követelést
+    // csökkentette, nem visszatérítés.
+    //
+    // És a második kör: TÉNY, nem teendő. A Payments visszatérítése nem kötődik
+    // a jóváírás-sorhoz, tehát egy már kifizetett visszatérítés is örökre
+    // „visszatérítendőként" állt volna — és egy második kolléga újra kifizeti.
+    // A mező neve ezért azt mondja, ami igaz: fizetés után jóváírva.
     $id = ($this->finalized)();
     $huf = app(Currencies::class)->get('HUF');
     app(BillingDocuments::class)->credit($id, Money::of(500, $huf), 'fizetés előtt', 'c-'.Str::random(8));
@@ -276,8 +281,9 @@ it('FIZETVE, UTÁNA JÓVÁÍRVA: nincs tartozás, és a jóváírás VISSZATÉR�
     $row = $this->withSession($this->session)->get('/admin/documents')->viewData('page')['props']['documents'][0];
 
     expect($doc['owed'])->toBe(Money::of(0, $huf)->formatted())
-        ->and($doc['refundDue'])->toBe(Money::of(1_000, $huf)->formatted())
-        ->and($row['refundDue'])->toBe(Money::of(1_000, $huf)->formatted());
+        ->and($doc['creditedAfterPayment'])->toBe(Money::of(1_000, $huf)->formatted())
+        ->and($row['creditedAfterPayment'])->toBe(Money::of(1_000, $huf)->formatted())
+        ->and($doc)->not->toHaveKey('refundDue');
 });
 
 it('ÉRVÉNYTELEN: nincs tartozás — soha nem is volt', function () {
@@ -287,7 +293,11 @@ it('ÉRVÉNYTELEN: nincs tartozás — soha nem is volt', function () {
     expect(document_props($this, $id)['owed'])->toBe(Money::of(0, app(Currencies::class)->get('HUF'))->formatted());
 });
 
-it('LEÍRVA: nincs beszedhető tartozás; a leírt nettó és a visszafordításra váró ÁFA külön áll', function () {
+it('LEÍRVA: a tartozás nem nulla, hanem MÁS kategória; a leírt nettó és a váró ÁFA külön áll', function () {
+    // A második kör: „tartozás 0" ütközött a ledgerrel, amíg az ÁFA nincs
+    // visszafordítva — a tulajdonos döntése szerint az ilyen követelés
+    // továbbra is követelés, és az 1200 nem nulla. Null, a státusz mondja ki,
+    // hogy leírva; és a LISTA is jelzi a váró ÁFÁ-t, nem csak a részletnézet.
     // A tulajdonos 1/b döntése: a leírás a NETTÓT vezeti ki, az ÁFA a
     // követelésen marad a visszafordításig. A képernyőnek ezt kell mondania:
     // beszedni nincs mit, leírtunk ennyit, és ennyi adó vár még emberre.
@@ -301,10 +311,23 @@ it('LEÍRVA: nincs beszedhető tartozás; a leírt nettó és a visszafordítás
 
     $after = document_props($this, $id);
 
-    expect($before['owed'])->toBe(Money::of(0, $huf)->formatted())
+    $row = $this->withSession($this->session)->get('/admin/documents')->viewData('page')['props']['documents'][0];
+
+    expect($before['owed'])->toBeNull()
         ->and($before['writtenOff'])->toBe(Money::of(13_000, $huf)->formatted())
         ->and($before['taxAwaitingReversal'])->toBe(Money::of(3_510, $huf)->formatted())
-        ->and($after['taxAwaitingReversal'])->toBeNull();
+        ->and($after['taxAwaitingReversal'])->toBeNull()
+        ->and($row['owed'])->toBeNull()
+        ->and($row['taxAwaitingReversal'])->toBeNull();
+});
+
+it('LEÍRVA, visszafordítás ELŐTT: a lista is mutatja a váró ÁFÁ-t', function () {
+    $id = ($this->finalized)();
+    app(BillingDocuments::class)->writeOff($id, 'behajthatatlan');
+
+    $row = $this->withSession($this->session)->get('/admin/documents')->viewData('page')['props']['documents'][0];
+
+    expect($row['taxAwaitingReversal'])->toBe(Money::of(3_510, app(Currencies::class)->get('HUF'))->formatted());
 });
 
 it('PISZKOZAT: a tartozás NINCS még — nem nulla, hanem nem értelmezett', function () {

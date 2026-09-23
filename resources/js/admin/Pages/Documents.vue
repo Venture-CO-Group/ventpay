@@ -17,10 +17,12 @@ type Row = {
   periodEnd: string
   finalizedAt: string | null
   total: string
-  // Read per status on the server: null on a draft (not a claim yet).
+  // Read per status on the server: null on a draft (not a claim yet) and on
+  // a written-off document (another category, not zero).
   owed: string | null
-  // Credited after payment, to be paid back. Null when nothing is.
-  refundDue: string | null
+  // A fact, not a to-do: whether it was paid back, the payments screen shows.
+  creditedAfterPayment: string | null
+  taxAwaitingReversal: string | null
 }
 
 const props = defineProps<{
@@ -82,9 +84,16 @@ function moreHref(): string {
             </div>
             <div class="docs__amount">
               <span class="docs__label">{{ t('documents.owed') }}</span>
-              <span class="docs__value">{{ row.owed ?? t('documents.notYet') }}</span>
-              <!-- A refund is its own fact, not a negative debt. -->
-              <span v-if="row.refundDue" class="docs__refund">{{ t('documents.refundDue', { amount: row.refundDue }) }}</span>
+              <span class="docs__value">
+                {{ row.owed ?? (row.status === 'uncollectible' ? t('documents.writtenOff') : t('documents.notYet')) }}
+              </span>
+              <span v-if="row.creditedAfterPayment" class="docs__note">
+                {{ t('documents.creditedAfterPayment', { amount: row.creditedAfterPayment }) }}
+              </span>
+              <!-- Work for a person: the tax on a written-off claim waits for reversal. -->
+              <span v-if="row.taxAwaitingReversal" class="docs__attention">
+                {{ t('documents.taxAwaitingReversal', { amount: row.taxAwaitingReversal }) }}
+              </span>
             </div>
           </VtGlassPanel>
         </li>
@@ -181,7 +190,12 @@ function moreHref(): string {
   font-variant-numeric: tabular-nums;
 }
 
-.docs__refund {
+.docs__note {
+  color: var(--vt-text-subtle);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.docs__attention {
   color: var(--vt-color-warning);
   font-size: var(--vt-fs-body-sm);
 }

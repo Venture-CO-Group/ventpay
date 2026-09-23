@@ -70,7 +70,10 @@ final class DocumentsController
                 'finalizedAt' => $document->finalizedAt?->toDateString(),
                 'total' => $document->total->formatted(),
                 'owed' => $balances[$document->id]->owed?->formatted(),
-                'refundDue' => $balances[$document->id]->refundDue?->formatted(),
+                'creditedAfterPayment' => $balances[$document->id]->creditedAfterPayment?->formatted(),
+                // On the list too, not only in the detail: a written-off
+                // document with tax still on the receivable is work for a person.
+                'taxAwaitingReversal' => $balances[$document->id]->taxAwaitingReversal?->formatted(),
             ], $page->documents),
             'nextCursor' => $page->nextCursor,
         ]);
