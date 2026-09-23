@@ -112,6 +112,24 @@ final readonly class DatabaseCustomerBrowse implements CustomerBrowse
         );
     }
 
+    public function namesOf(array $customerIds): array
+    {
+        // Only well-formed ids reach the query, for the same reason as
+        // `profile()`; and none at all means no query.
+        $ids = array_values(array_unique(array_filter($customerIds, fn (string $id): bool => Str::isUuid($id))));
+
+        if ($ids === []) {
+            return [];
+        }
+
+        /** @var array<string, string> $names */
+        $names = $this->table('customers')->whereIn('id', $ids)->pluck('name', 'id')
+            ->map(fn (mixed $name): string => (string) $name)
+            ->all();
+
+        return $names;
+    }
+
     private function table(string $table): Builder
     {
         return $this->database->connection()->table($table);

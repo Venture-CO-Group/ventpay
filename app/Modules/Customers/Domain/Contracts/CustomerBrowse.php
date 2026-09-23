@@ -33,4 +33,14 @@ interface CustomerBrowse
      * customer and a customer that never existed must be indistinguishable.
      */
     public function profile(string $customerId): ?CustomerProfile;
+
+    /**
+     * Customer names by id, for lists that show whose document or payment a
+     * row is. Ids that are not this tenant's customers are simply absent —
+     * never an error, never another tenant's name.
+     *
+     * @param  list<string>  $customerIds
+     * @return array<string, string> id => name
+     */
+    public function namesOf(array $customerIds): array;
 }

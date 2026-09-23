@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-1 — közös kurzor, Ügyfelek, Audit (`feat/m5-admin-screens`)
+**Aktuális packet:** M5.1c-2a — számlázási dokumentumok (`feat/m5-documents-payments`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5214,8 +5214,9 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 
 | Rész | Tartalom | Állapot |
 |---|---|---|
-| c-1 | közös kurzor · Ügyfelek · Audit | 🟡 PR nyitva |
-| c-2 | Számlázási dokumentumok · Fizetések | ⬜ |
+| c-1 | közös kurzor · Ügyfelek · Audit | ✅ #45 |
+| c-2a | Számlázási dokumentumok | 🟡 PR nyitva |
+| c-2b | Fizetések, a tranzakció-raillel | ⬜ |
 | c-3 | Ledger · Tokenek · Dunning (+ a rail `step` forrása) | ⬜ |
 | c-4 | Katalógus · Connectorok (titok csak cserélhető, éles kapcsoló csak kijelzés) | ⬜ |
 | c-5 | Playwright mind a 11 képernyőre | ⬜ |
@@ -5249,3 +5250,27 @@ döntésre. A sortörés-kérdés testvére, az viszont döntést igényel: HUMA
 - **404 minden nem-saját ügyfélre**, a nem-uuid azonosítóra is, mielőtt
   bármi az adatbázisig érne (spec 21.3). A 404-es tesztek megírásukkor
   implementáció nélkül is zöldek voltak; pozitív kontrollt kaptak.
+
+### c-2a: számlázási dokumentumok
+
+- **Minden összeg formázva jön a backendtől**, a „fennálló” is, amit a
+  `DocumentRef::outstanding()` számol, egész számokkal. Egy teszt jóváírt
+  bizonylaton méri, mert a rendszer egyszer már elkövette, hogy a jóváírás után
+  is a végösszeget terhelte.
+- **Az adó a rögzített döntés**, nem a sorok aránya. A kulcsot a
+  `RecordedDetermination::rateLabel()` formázza egész aritmetikával; a
+  property-teszt mind a 10 001 bázispontot visszaolvassa.
+- **A NAV-státusz nincs a képernyőn.** A `fiscal_documents.nav_status`-t senki
+  nem írja, így mindig `not_reported` marad, miközben a Számlázz.hu
+  bejelenti a számlákat. Kiírva minden számlára azt állítaná, hogy nincs
+  bejelentve.
+- **A fiskális állapot enumot kapott** (`FiscalDocumentState`). Egy szerződéses
+  teszt a séma CHECK kényszeréhez köti, és egy másik minden képernyőn kiírt
+  enumot mindkét szótárhoz.
+- **`VtTable`, nem kézi táblázat.** Az első változatom kézzel épített
+  `<table>`-t, pedig a komponens megvan a design rendszerben. Közben egy
+  kitalált `--vt-border-width` tokent is a token-őr fogott meg; szélesség-token
+  nincs, a hajszálvonal a CSS `thin` kulcsszava.
+- **Egyenértékű mutáns, kimondva:** a kontrollerben a `rateLabel()` helyett
+  float-os `bps / 100` nem bukik el, mert a PHP 8 a legrövidebb visszaolvasható
+  alakot írja ki. A domain-metódust a property-teszt méri.

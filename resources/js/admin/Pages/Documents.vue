@@ -1,0 +1,194 @@
+<script setup lang="ts">
+import { Head, Link } from '@inertiajs/vue3'
+import { VtGlassPanel } from '@venture-co-group/ui'
+import { useI18n } from 'vue-i18n'
+import AdminLayout from '../Layouts/AdminLayout.vue'
+
+type Status = 'draft' | 'open' | 'paid' | 'void' | 'uncollectible'
+
+// Every amount is a formatted string from the server. Nothing on this page
+// adds, subtracts or reformats money.
+type Row = {
+  id: string
+  customerId: string
+  customerName: string | null
+  status: Status
+  periodStart: string
+  periodEnd: string
+  finalizedAt: string | null
+  total: string
+  outstanding: string
+}
+
+const props = defineProps<{
+  tenant: string | null
+  status?: Status | null
+  documents: Row[]
+  nextCursor?: string | null
+}>()
+
+const { t } = useI18n()
+
+const filters: Status[] = ['draft', 'open', 'paid', 'void', 'uncollectible']
+
+function moreHref(): string {
+  return `/admin/documents?cursor=${props.nextCursor}${props.status ? `&status=${props.status}` : ''}`
+}
+</script>
+
+<template>
+  <AdminLayout>
+    <Head :title="t('nav.documents')" />
+
+    <h1 class="docs__title">{{ t('nav.documents') }}</h1>
+
+    <p v-if="!tenant" class="docs__empty">{{ t('dashboard.pickTenant') }}</p>
+
+    <template v-else>
+      <nav class="docs__filters" :aria-label="t('documents.filter')">
+        <Link href="/admin/documents" class="docs__filter" :aria-current="!status ? 'page' : undefined">
+          {{ t('documents.all') }}
+        </Link>
+        <Link
+          v-for="option in filters"
+          :key="option"
+          :href="`/admin/documents?status=${option}`"
+          class="docs__filter"
+          :aria-current="status === option ? 'page' : undefined"
+        >
+          {{ t(`documentStatus.${option}`) }}
+        </Link>
+      </nav>
+
+      <p v-if="!documents.length" class="docs__empty">{{ t('documents.none') }}</p>
+
+      <ul v-else class="docs__list">
+        <li v-for="row in documents" :key="row.id">
+          <VtGlassPanel class="docs__row">
+            <div class="docs__who">
+              <Link :href="`/admin/documents/${row.id}`" class="docs__link">
+                {{ row.customerName ?? t('documents.unknownCustomer') }}
+              </Link>
+              <span class="docs__meta">{{ t('documents.period', { from: row.periodStart, to: row.periodEnd }) }}</span>
+            </div>
+            <!-- The status as a word and a class: colour never carries it alone. -->
+            <span class="docs__status" :data-status="row.status">{{ t(`documentStatus.${row.status}`) }}</span>
+            <div class="docs__amount">
+              <span class="docs__label">{{ t('documents.total') }}</span>
+              <span class="docs__value">{{ row.total }}</span>
+            </div>
+            <div class="docs__amount">
+              <span class="docs__label">{{ t('documents.outstanding') }}</span>
+              <span class="docs__value">{{ row.outstanding }}</span>
+            </div>
+          </VtGlassPanel>
+        </li>
+      </ul>
+
+      <Link v-if="nextCursor" :href="moreHref()" class="docs__more">{{ t('documents.more') }}</Link>
+    </template>
+  </AdminLayout>
+</template>
+
+<style scoped>
+.docs__title {
+  margin: 0 0 var(--vt-space-5);
+  font-family: var(--vt-font-display);
+  font-size: var(--vt-fs-h2);
+  font-weight: var(--vt-weight-semibold);
+}
+
+.docs__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vt-space-2);
+  margin-block-end: var(--vt-space-5);
+}
+
+.docs__filter {
+  padding: var(--vt-space-1) var(--vt-space-3);
+  border-radius: var(--vt-radius-full);
+  color: var(--vt-text-subtle);
+  font-size: var(--vt-fs-body-sm);
+  text-decoration: none;
+}
+
+.docs__filter[aria-current='page'] {
+  background: var(--vt-surface);
+  color: var(--vt-text);
+}
+
+.docs__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.docs__row {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--vt-space-4);
+  align-items: center;
+  padding: var(--vt-space-4);
+}
+
+.docs__who {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-1);
+  min-inline-size: 0;
+}
+
+.docs__link {
+  color: var(--vt-text);
+  font-weight: var(--vt-weight-semibold);
+  text-decoration: none;
+}
+
+.docs__meta,
+.docs__label {
+  color: var(--vt-text-subtle);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.docs__status {
+  font-size: var(--vt-fs-caption);
+  letter-spacing: var(--vt-tracking-wide);
+  text-transform: uppercase;
+}
+
+.docs__status[data-status='open'] { color: var(--vt-accent); }
+.docs__status[data-status='paid'] { color: var(--vt-color-success); }
+.docs__status[data-status='uncollectible'] { color: var(--vt-color-danger); }
+.docs__status[data-status='void'],
+.docs__status[data-status='draft'] { color: var(--vt-text-muted); }
+
+.docs__amount {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-1);
+}
+
+.docs__value {
+  font-variant-numeric: tabular-nums;
+}
+
+.docs__empty {
+  color: var(--vt-text-subtle);
+}
+
+.docs__more {
+  display: inline-block;
+  margin-block-start: var(--vt-space-5);
+  color: var(--vt-accent);
+}
+
+@media (max-width: 48rem) {
+  .docs__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

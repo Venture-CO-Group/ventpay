@@ -6,6 +6,8 @@ use App\Modules\Admin\Http\Controllers\AuditController;
 use App\Modules\Admin\Http\Controllers\CustomerController;
 use App\Modules\Admin\Http\Controllers\CustomersController;
 use App\Modules\Admin\Http\Controllers\DashboardController;
+use App\Modules\Admin\Http\Controllers\DocumentController;
+use App\Modules\Admin\Http\Controllers\DocumentsController;
 use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
 use App\Modules\Admin\Http\Controllers\SelectTenantController;
 use App\Modules\Admin\Http\Controllers\SubscriptionsController;
@@ -56,6 +58,12 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
         Route::middleware('admin.session:support')->group(function (): void {
             Route::get('/customers', CustomersController::class)->name('customers');
             Route::get('/customers/{customer}', CustomerController::class)->name('customer');
+        });
+
+        // Money: amounts, tax, fiscal serial numbers. `finance` and above.
+        Route::middleware('admin.session:finance')->group(function (): void {
+            Route::get('/documents', DocumentsController::class)->name('documents');
+            Route::get('/documents/{document}', DocumentController::class)->name('document');
         });
 
         // Every write, who and what changed: the widest view there is, so

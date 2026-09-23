@@ -29,4 +29,20 @@ final readonly class RecordedDetermination
          */
         public string $reference,
     ) {}
+
+    /**
+     * The rate as a person reads it: `2700` → `27%`, `550` → `5.5%`.
+     *
+     * INTEGER ARITHMETIC. Formatting is the backend's job (the front end does
+     * not compute, CLAUDE.md §11), and `2700 / 100` in floating point is one
+     * rate away from printing `5.499999%` beside a fiscal document. A property
+     * test walks every value from 0 to 10 000 basis points back again.
+     */
+    public function rateLabel(): string
+    {
+        $whole = intdiv($this->rateBps, 100);
+        $fraction = rtrim(str_pad((string) ($this->rateBps % 100), 2, '0', STR_PAD_LEFT), '0');
+
+        return $whole.($fraction === '' ? '' : '.'.$fraction).'%';
+    }
 }

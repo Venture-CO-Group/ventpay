@@ -1,0 +1,106 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Billing\Infrastructure;
+
+use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
+use App\Modules\Billing\Domain\Documents\DocumentLine;
+use App\Modules\Billing\Domain\Documents\DocumentPage;
+use App\Modules\Billing\Domain\Documents\DocumentRef;
+use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Billing\Domain\Documents\LineKind;
+use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Paging\KeysetCursor;
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
+
+/**
+ * Billing documents for the admin screens, on the application connection.
+ *
+ * No tenant predicate, as in every browse: row level security scopes these
+ * tables, and a test asserts that an unbound connection sees nothing.
+ */
+final readonly class DatabaseBillingDocumentBrowse implements BillingDocumentBrowse
+{
+    public function __construct(
+        private DatabaseManager $database,
+        private DocumentRows $rows,
+        private Currencies $currencies,
+    ) {}
+
+    public function page(?string $cursor = null, int $limit = 25, ?DocumentStatus $status = null): DocumentPage
+    {
+        $limit = max(1, min($limit, 100));
+
+        $query = $this->database->connection()->table('billing_documents')
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->limit($limit + 1);
+
+        if ($status !== null) {
+            $query->where('status', $status->value);
+        }
+
+        $after = KeysetCursor::decode($cursor);
+
+        if ($after !== null) {
+            $query->whereRaw('(created_at, id) > (?, ?)', $after->boundary());
+        }
+
+        $rows = $query->get()->all();
+        $hasMore = count($rows) > $limit;
+        $rows = array_slice($rows, 0, $limit);
+        $last = $rows === [] ? null : $rows[count($rows) - 1];
+
+        return new DocumentPage(
+            documents: array_map(fn (object $row): DocumentRef => $this->rows->toRef($row), $rows),
+            nextCursor: $hasMore && $last !== null
+                ? KeysetCursor::at(Carbon::parse((string) $last->created_at), (string) $last->id)->encode()
+                : null,
+        );
+    }
+
+    public function detail(string $documentId): ?DocumentRef
+    {
+        // A uuid before the query: the id comes from a URL, and a non-uuid
+        // would fail Postgres' cast with the value in the exception message.
+        if (! Str::isUuid($documentId)) {
+            return null;
+        }
+
+        $row = $this->database->connection()->table('billing_documents')->where('id', $documentId)->first();
+
+        return $row === null ? null : $this->rows->toRef($row);
+    }
+
+    public function lines(string $documentId): array
+    {
+        if (! Str::isUuid($documentId)) {
+            return [];
+        }
+
+        return $this->database->connection()->table('billing_document_lines')
+            ->where('billing_document_id', $documentId)
+            ->orderBy('line_number')
+            ->get()
+            ->map(function (object $row): DocumentLine {
+                $currency = $this->currencies->get((string) $row->currency);
+
+                return new DocumentLine(
+                    lineNumber: (int) $row->line_number,
+                    kind: LineKind::from((string) $row->kind),
+                    quantity: (int) $row->quantity,
+                    unitAmount: Money::of((int) $row->unit_amount_minor, $currency),
+                    amount: Money::of((int) $row->amount_minor, $currency),
+                    taxAmount: Money::of((int) $row->tax_amount_minor, $currency),
+                    periodStart: Carbon::parse((string) $row->period_start),
+                    periodEnd: Carbon::parse((string) $row->period_end),
+                );
+            })
+            ->values()
+            ->all();
+    }
+}
