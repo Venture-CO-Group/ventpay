@@ -30,13 +30,28 @@ final class AuditRedaction
     ];
 
     /**
-     * Keys under which a LIST-SHAPED change names its field — `[{"field":
-     * "password", "new": "…"}]`. There the forbidden word is a value, not a
-     * key, and a key-only rule lets the sibling value through.
+     * A LIST ELEMENT that describes a change names its field in a value —
+     * `[{"field": "password", "new": "…"}]` — and a key-only rule lets the
+     * sibling value through.
+     *
+     * NOT `name` OR `key`. The first version of this rule included them and
+     * fired on flat data at every level: the catalogue writes
+     * `['plan_key' => …, 'name' => 'API Token Pack']`, and the plan keys of a
+     * perfectly ordinary token pack were written to the eight-year trail as
+     * `[redacted]`. On a screen, over-redaction is an annoyance; in an
+     * append-only record it destroys the evidence the record exists for.
      *
      * @var list<string>
      */
-    private const NAME_KEYS = ['field', 'name', 'key', 'attribute', 'property'];
+    private const NAME_KEYS = ['field', 'attribute', 'property'];
+
+    /**
+     * And only when the element also carries a value — otherwise it is not
+     * describing a change, and there is nothing beside the name to hide.
+     *
+     * @var list<string>
+     */
+    private const VALUE_KEYS = ['old', 'new', 'value', 'before', 'after', 'from', 'to'];
 
     public const PLACEHOLDER = '[redacted]';
 
@@ -101,27 +116,58 @@ final class AuditRedaction
      */
     private static function walk(array $values, bool $shorten): array
     {
-        // A list-shaped change names its field in a sibling value. If that
-        // name is forbidden, every other value in the same object goes.
-        $namesForbiddenField = false;
-
-        foreach (self::NAME_KEYS as $nameKey) {
-            if (isset($values[$nameKey]) && is_string($values[$nameKey]) && self::isForbidden($values[$nameKey])) {
-                $namesForbiddenField = true;
-            }
-        }
-
         $redacted = [];
 
         foreach ($values as $field => $value) {
-            $isNameKey = in_array($field, self::NAME_KEYS, true);
+            if (is_array($value) && is_int($field)) {
+                // A list element: the only place a field is named by value.
+                $redacted[$field] = self::describesForbiddenChange($value)
+                    ? self::hideValues($value)
+                    : self::walk($value, $shorten);
 
-            $redacted[$field] = self::isForbidden((string) $field) || ($namesForbiddenField && ! $isNameKey)
+                continue;
+            }
+
+            $redacted[$field] = self::isForbidden((string) $field)
                 ? self::PLACEHOLDER
                 : self::value($value, $shorten);
         }
 
         return $redacted;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $element
+     */
+    private static function describesForbiddenChange(array $element): bool
+    {
+        $namesForbidden = false;
+
+        foreach (self::NAME_KEYS as $nameKey) {
+            if (isset($element[$nameKey]) && is_string($element[$nameKey]) && self::isForbidden($element[$nameKey])) {
+                $namesForbidden = true;
+            }
+        }
+
+        return $namesForbidden && array_intersect(self::VALUE_KEYS, array_keys($element)) !== [];
+    }
+
+    /**
+     * Keep the name — "the password changed" is what the trail should say —
+     * and hide every value beside it.
+     *
+     * @param  array<array-key, mixed>  $element
+     * @return array<array-key, mixed>
+     */
+    private static function hideValues(array $element): array
+    {
+        foreach ($element as $key => $value) {
+            if (! in_array($key, self::NAME_KEYS, true)) {
+                $element[$key] = self::PLACEHOLDER;
+            }
+        }
+
+        return $element;
     }
 
     private static function value(mixed $value, bool $shorten): mixed
@@ -160,13 +206,25 @@ final class AuditRedaction
             return null;
         }
 
-        $decoded = json_decode($value, true);
+        // Big integers as strings, so a re-encode cannot turn
+        // 12345678901234567890 into 1.2345678901234567e+19.
+        $decoded = json_decode($value, true, 512, JSON_BIGINT_AS_STRING);
 
         if (! is_array($decoded)) {
             return null;
         }
 
-        return (string) json_encode(self::walk($decoded, $shorten), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $walked = self::walk($decoded, $shorten);
+
+        // UNCHANGED STAYS BYTE FOR BYTE. Re-encoding a string that held no
+        // secret rewrote it anyway — `[1, 2, 3]` became `[1,2,3]`, `{}`
+        // became `[]` — and the write path must not rewrite what it did not
+        // need to hide.
+        if ($walked === $decoded) {
+            return $value;
+        }
+
+        return (string) json_encode($walked, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 
     /**

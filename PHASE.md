@@ -5220,6 +5220,11 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | c-4 | Katalógus · Connectorok (titok csak cserélhető, éles kapcsoló csak kijelzés) | ⬜ |
 | c-5 | Playwright mind a 11 képernyőre | ⬜ |
 
+**Utána, az M5.1c-n kívül, a review-ból:** a `QueryException` kötött
+értékek nélküli naplózása (`reportable` hook). Ma minden adatbázishiba
+személyes adatot írhat a naplóba. A SIEM formátumát nem érinti, ezért nem vár
+döntésre. A sortörés-kérdés testvére, az viszont döntést igényel: HUMAN-QUEUE #69.
+
 ### c-1: amit mértünk, és ami közben kiderült
 
 - **A kurzor egyszer van megírva.** A `Platform\Domain\Paging\KeysetCursor`
