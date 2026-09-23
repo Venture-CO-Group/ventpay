@@ -42,6 +42,46 @@ function declared_tokens(): array
     ));
 }
 
+/**
+ * Amit a sablonból ténylegesen mérni kell.
+ *
+ * KIVONÁSSAL, NEM ILLESZTÉSSEL, és ennek a különbségnek ára volt. Az első
+ * alakom mindent nézett a `<style>` blokkokon kívül, és ráfutott a saját
+ * kommentemre, ami azt magyarázza, MIÉRT nem szabad `:style`-t írni — egy őr,
+ * ami a róla szóló mondatot is szabálysértésnek veszi, zaj.
+ *
+ * A javításom viszont `<template[^>]*>(.*?)<\/template>`-re szűkített, és a
+ * nem mohó illesztés az ELSŐ `</template>`-nél megáll. A `Subscriptions.vue`
+ * sablonjában van egy beágyazott `<template v-else>` — tehát az utolsó
+ * százhetven karaktere vizsgálatlan maradt, és egy oda ültetett
+ * `style="color:#ff0000"` észrevétlen ment volna át. A szűkítés nem csak a
+ * kommentet vette ki a képből: lyukat is ütött, méghozzá pont ott, ahol a
+ * sablonok a legösszetettebbek.
+ *
+ * Ezért most a három ZAJFORRÁST vonjuk ki — HTML komment, `<script>`,
+ * `<style>` —, és ami marad, az MIND sablon.
+ *
+ * EGY MENETBEN, és ez a harmadik alak. A második kivonásos alakom sorrendet
+ * cserélt — előbb a kommentet —, és a re-review megmutatta, hogy a lyuk csak
+ * átköltözött: egy `<script>`-ben idézett `<!--` párba állt a sablon első
+ * valódi `-->`-jával, és a köztük lévő sablon kiesett. Egymás utáni
+ * cserékkel MINDEN sorrendnek van ilyen esete, mert mindegyik menet a
+ * korábbiak maradékán dolgozik.
+ *
+ * Egyetlen alternáció viszont úgy dolgozik, mint egy tokenizáló: balról
+ * jobbra halad, és mindig a LEGKORÁBBAN KEZDŐDŐ szerkezet nyer. Egy scriptben
+ * álló `<!--` így a script része, egy kommentben álló `<style>` a kommenté —
+ * egyik sem nyithat semmit.
+ */
+function scannable_template(string $source): string
+{
+    return (string) preg_replace(
+        '/<!--.*?-->|<script\b[^>]*>.*?<\/script>|<style\b[^>]*>.*?<\/style>/s',
+        '',
+        $source,
+    );
+}
+
 $vueFiles = function (): array {
     $files = [];
 
@@ -199,9 +239,7 @@ it('a SABLONBAN sincs beégetett stílus — se inline, se kötésben', function
     foreach ($vueFiles() as $file) {
         $source = (string) file_get_contents($file);
 
-        // A `<style>` blokkokat kivesszük: azokat a fenti három teszt méri,
-        // és ott a `var(--vt-…)` szabályos.
-        $template = (string) preg_replace('/<style[^>]*>.*?<\/style>/s', '', $source);
+        $template = scannable_template($source);
 
         // Bármilyen `style` attribútum, statikus vagy kötött. Nincs
         // „elfogadható" alakja: ami stílus, az tokenből jön, és ami tokenből
@@ -222,13 +260,45 @@ it('a SABLONBAN sincs beégetett stílus — se inline, se kötésben', function
 it('a teszt MÉR is: egy ültetett inline stílus megbukna rajta', function () use ($vueFiles) {
     // Enélkül az előző állítás vákuumban igaz volna — öt fájl, amiben
     // véletlenül nincs `style=`. A minta itt fut le azon, amit tilt.
+    $pattern = '/(?<![\w-])(?::|v-bind:)?style\s*=/';
+
     $planted = '<template><div style="color:#ff0000">x</div></template>';
 
-    expect(preg_match('/(?<![\w-])(?::|v-bind:)?style\s*=/', $planted))->toBe(1);
+    expect(preg_match($pattern, scannable_template($planted)))->toBe(1);
 
     $bound = '<template><div :style="{ color: accent }">x</div></template>';
 
-    expect(preg_match('/(?<![\w-])(?::|v-bind:)?style\s*=/', $bound))->toBe(1);
+    expect(preg_match($pattern, scannable_template($bound)))->toBe(1);
+
+    // A BEÁGYAZOTT SABLON UTÁN, és ez az eset bukott el némán a szűkített
+    // alakban: a nem mohó illesztés a belső `</template>`-nél megállt, tehát
+    // ez a sor a mérésen kívül esett. A `Subscriptions.vue` pont így épül fel.
+    $afterNested = '<template><div><template v-else>a</template></div>'
+        .'<p style="color:#ff0000">x</p></template>';
+
+    expect(preg_match($pattern, scannable_template($afterNested)))->toBe(1);
+
+    // És a másik irány: amit KI kell vonni, az tényleg kimarad. A saját
+    // magyarázó kommentem és a `<script>` blokk doksija nem szabálysértés.
+    $explained = "<script setup>\n/** Soha ne írj :style=\"…\" kötést. */\n</script>"
+        ."\n<template><!-- és itt sem: style=\"…\" --><div class=\"x\">x</div></template>";
+
+    expect(preg_match($pattern, scannable_template($explained)))->toBe(0);
+
+    // Egy kommentben idézett `<style>` nyitótag NEM nyelheti le a sablon
+    // maradékát. A régi sorrendben ez a kommentből induló „blokk" a valódi
+    // `</style>`-ig tartott, és az ültetett inline stílus eltűnt a mérésből.
+    $quotedTag = '<template><!-- a <style> blokkban tilos --><p style="color:#f00">x</p></template>'
+        .'<style scoped>.a{}</style>';
+
+    expect(preg_match($pattern, scannable_template($quotedTag)))->toBe(1);
+
+    // És a fordítottja, ami a sorrendcsere után nyílt ki: a scriptben idézett
+    // `<!--` nem nyithat kommentet a sablon első `-->`-jáig.
+    $quotedOpener = "<script setup>\nconst m = '<!--'\n</script>"
+        .'<template><div><p style="color:#f00">x</p><!-- ok --></div></template>';
+
+    expect(preg_match($pattern, scannable_template($quotedOpener)))->toBe(1);
 
     // És van mit mérnie: a képernyők tényleg léteznek.
     expect(count($vueFiles()))->toBeGreaterThan(0);

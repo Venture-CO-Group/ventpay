@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Admin\Http\Controllers\DashboardController;
 use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
 use App\Modules\Admin\Http\Controllers\SelectTenantController;
+use App\Modules\Admin\Http\Controllers\SubscriptionsController;
 use App\Modules\Admin\Http\Middleware\ShareAdminContext;
 use Illuminate\Support\Facades\Route;
 
@@ -42,6 +43,7 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
         // Looking at one tenant's figures: the mildest role there is.
         Route::middleware('admin.session:readonly')->group(function (): void {
             Route::get('/', DashboardController::class)->name('dashboard');
+            Route::get('/subscriptions', SubscriptionsController::class)->name('subscriptions');
             Route::post('/tenant', SelectTenantController::class)->name('tenant.select');
         });
 

@@ -18,7 +18,7 @@ const identity = computed(() => page.props.identity as { name?: string; email?: 
 // missing, and the point of the list is that somebody can see it.
 const screens = [
   { key: 'dashboard', href: '/admin', built: true },
-  { key: 'subscriptions', href: '/admin/subscriptions', built: false },
+  { key: 'subscriptions', href: '/admin/subscriptions', built: true },
   { key: 'customers', href: '/admin/customers', built: false },
   { key: 'catalog', href: '/admin/catalog', built: false },
   { key: 'documents', href: '/admin/documents', built: false },

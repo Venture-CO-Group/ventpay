@@ -28,13 +28,27 @@ export default {
         currency: 'Currency',
         window: '{from} to {to}',
     },
+    // ONE ENTRY PER `SubscriptionState` CASE, and a contract test measures
+    // that. `unpaid` and `incomplete_expired` were missing from the first
+    // version, so the two states that mean a customer has lost access — or
+    // never gained it — were the two that rendered as a raw i18n key.
     state: {
         trialing: 'Trial',
         active: 'Active',
         past_due: 'Past due',
+        unpaid: 'Unpaid',
         paused: 'Paused',
         canceled: 'Cancelled',
         incomplete: 'Incomplete',
+        incomplete_expired: 'Never started',
+    },
+    // One entry per billing unit (`PeriodCalculator::INTERVALS`), measured by
+    // a contract test. `{count}` is vue-i18n's implicit plural argument.
+    interval: {
+        day: '{count} day | {count} days',
+        week: '{count} week | {count} weeks',
+        month: '{count} month | {count} months',
+        year: '{count} year | {count} years',
     },
     switch: {
         payments: 'Payments',
@@ -52,6 +66,19 @@ export default {
         fxStale: 'The exchange rates are stale; the forint totals may be out of date.',
         unconvertible:
             'No usable quotation for {currencies} — those amounts are missing from the forint total.',
+    },
+    subscriptions: {
+        filter: 'Filter by state',
+        all: 'All',
+        none: 'No subscriptions in this state.',
+        interval: 'Interval',
+        periodEnd: 'Period ends',
+        ending: 'Ending',
+        atPeriodEnd: 'At period end',
+        more: 'Load more',
+    },
+    rail: {
+        aria: 'Subscription lifecycle: {state}',
     },
     platform: {
         title: 'Platform',

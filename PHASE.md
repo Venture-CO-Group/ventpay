@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1a — az admin felület váza (`feat/m5-admin`)
+**Aktuális packet:** M5.1b — a money rail (`feat/m5-money-rail`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5060,3 +5060,149 @@ kérdezi meg, nem a config két értékét hasonlítja össze.
 szólalt meg — új gyökér-útvonal, nem létező konfigurációs kulcs (`tenancy`
 helyett `family`), és a publikálással eltűnt Inertia DevTools alapérték — mind
 valódi fogás volt, egyik sem zaj.
+
+
+---
+
+## M5.1b packet — a money rail (2026-09-22)
+
+Ág: `feat/m5-money-rail`. Specifikáció 20.2, a ventPay aláírás-eleme — és az
+előfizetés-lista, ami az otthona.
+
+### A szabály, ami a komponens egész alakját eldönti
+
+*A rail állapota az előfizetés TÉNYLEGES állapotából származik, nem külön
+logikából* (`.claude/rules/frontend.md`). A komponens ezért **nem dönt el
+semmit**: megkapja az állapotot, és színre meg pozícióra képezi le. Egy rail,
+ami maga számolja ki, hogy „past_due ÉS több mint N napja", második
+igazságforrás pont arra az egy dologra, amiért valaki a képernyőt megnyitotta
+— és amelyik napon a kettő eltér, a képernyő magabiztosan hazudik.
+
+### A második szabály, ami a tesztje is egyben
+
+*A mozgás soha nem hordoz kizárólagos információt.* Minden állapotnak van
+**szava, pozíciója és alakja**; az animáció csak feltűnőbbé tesz egy amúgy is
+látható állapotot. A kimerült behajtás (`unpaid`) ezért **megtöri a vonalat** —
+alak, nem szín —, mert ez az egyetlen állapot a képernyőn, ami azt jelenti,
+hogy egy ügyfél elvesztette a hozzáférését, és egy színváltás egy
+színtévesztő olvasónak láthatatlan.
+
+A `prefers-reduced-motion` alatt az animáció megáll, és **semmi nem vész el**.
+Ez a teszt: ha bármi eltűnne, az olyan jelentést hordozott, amit a mozgásnak
+soha nem lett volna szabad.
+
+### Amit magam ellen írtam
+
+A money rail első alakja `:style` kötéssel állította az animáció sebességét —
+és a saját, egy packettel korábban írt szerződéses tesztem fogta meg. Egy
+inline stílus **beégetett érték, kötésbe öltözve**: a sebesség a komponensben
+élne, nem a design systemben. Most `data-step` attribútum, és a négy időtartam
+tokenből jön.
+
+A szerződéses teszt viszont a saját kommentemre is ráfutott — arra a mondatra,
+ami azt magyarázza, miért nem szabad `:style`-t írni. *Egy őr, ami a róla szóló
+mondatot is szabálysértésnek veszi, nem őr, hanem zaj.* Most csak a
+`<template>` blokkot nézi. Ugyanez a hiba a `TenantDirectory` őrében is ott
+volt: a puszta előfordulást kereste, és elhasalt egy docblockon, ami a határ
+LÉTEZÉSÉT magyarázza. Az is a nyelvvel olvas mostantól (`token_get_all`), nem
+mintával.
+
+### Kurzoros lapozás, és három teszt, ami először nem mért semmit
+
+Az offset-lapozás egy listánál, aminek az a dolga, hogy valaki ÉSZREVEGYEN egy
+előfizetést, pont azt veszíti el: egy közben létrejött sor eltolja a
+számozást, és egy sor soha nem jelenik meg. A kurzor `(created_at, id)` — az
+`id` nem díszlet, két azonos mikroszekundumban létrejött sor `created_at`
+szerint eldönthetetlen.
+
+**Mind a három mutáció túlélte az első kört**, és mind a három ugyanazért:
+
+- az „offset helyett keyset" tesztem azt nézte, hogy a harmadik sor ott
+  van-e — és offsettel is ott volt. Most azt nézi, hogy **nincs átfedés** a
+  lapok között, ami az offsetre jellemző ismétlődés
+- a lapméret-plafon tesztje három sort hozott létre és tízezret kért — amire
+  plafonnal és nélküle is ugyanaz a három érkezett. Most **105 sor**, és a
+  plafon látszik
+- a holtverseny-törésre nem volt teszt. Most három sor **azonos
+  `created_at`-tel**, egyesével végiglapozva
+
+*Egy teszt, ami mindkét megvalósításon zöld, nem a megvalósítást méri.*
+
+### Mérés
+
+`make check`: 2783 passed, 56 226 assertions. `npm run typecheck` és `npm run
+build` zöld. Három mutáció piros — a lapozás mindhárom tulajdonságára.
+
+### A biztonsági review három köre — és két javítás, ami nem volt javítás
+
+**1. kör, három blokkoló.**
+
+- **B1 — a kurzor ellenőrizetlenül jutott el a Postgresig.** Ami base64 volt,
+  és volt benne pipe, az ment tovább. Két következménye lett:
+  - kezeletlen 500 egy bárki által összerakható URL-en;
+  - mivel a Laravel a kötéseket beleírja a kivétel üzenetébe, egy újsort
+    tartalmazó kurzor idegen sort írt a production logba, amit a ventSec
+    SIEM-je olvas.
+
+  A régi teszt ezt nem mérte: a `'ez-nem-kurzor'` már az első őrön elbukott,
+  és soha nem érte el azt az ágat, amit fedni állított.
+- **B2 — a rail nyolc állapotból hetet ismert.** Az `incomplete_expired`
+  kimaradt: pozíció nélkül, egészséges színben és nyers i18n-kulccsal jelent
+  meg. A halott előfizetés újként látszott. A `vue-tsc`-t az `as never` cast
+  hallgattatta el. Az `unpaid` és az `incomplete_expired` szava mindkét
+  szótárból hiányzott.
+- **B3 — a saját szűkítésem lyukat ütött.** A nem mohó
+  `<template>(.*?)</template>` a beágyazott sablon első záró tagjénél megállt,
+  a `Subscriptions.vue` vége így vizsgálatlan maradt.
+
+**2. kör — az első B1-javításom nem volt javítás.** Csak azt kértem, hogy a
+`Carbon::parse` elfogadja az értéket. Csakhogy a `parse` elfogadja a `now`,
+`tomorrow`, `@0`, `+1 week` és az üres sztring értéket is, és utána a NYERS
+érték ment az adatbázisba. A Postgres a `now`-t és a `tomorrow`-t elfogadja,
+így MÁS lap jött vissza, némán. A többit eldobja, így visszajött az 500. A
+javítás saját formátum lett, pontos visszaellenőrzéssel.
+
+**3. kör — a második javítás sem volt teljes.** A nulladik év és a ±15:59-nél
+nagyobb időzóna-eltolás pontosan a mi formátumunkban van, a Carbon bájtra
+visszaadja őket, a Postgres viszont eldobja mindkettőt. Most a kurzor csak
+UTC-ben íródik és csak UTC-ben fogadható el, 1970 és 9999 közötti évvel. A
+reviewer 250 000 fuzzolt bemenettel mérte: nulla kivétel. Mind a 855
+elfogadott időbélyeget a Postgres is elfogadja.
+
+**A sablon-őr (az inline stílust kereső teszt) harmadik alakja.** Egymás
+utáni cserékkel minden sorrendnek marad kijátszható esete:
+- ha a komment megy utoljára, egy kommentben idézett `<style>` lenyeli a
+  sablon végét;
+- ha a komment megy először, egy scriptben idézett `<!--` nyeli le.
+
+Most egyetlen alternációval fut, ami tokenizálóként dolgozik: mindig a
+legkorábban kezdődő szerkezet nyer.
+
+**Az index `CONCURRENTLY` épül, és a félbeszakadt építés helyreáll.** Az
+első docblock azt állította, hogy egy érvénytelen maradék indexet a `down()`
+eltakarít. Nem takarított volna el: az `if not exists` csak a nevet nézi, az
+érvénytelen indexen átlép, és a migrációt lefutottnak rögzíti. Most az `up()`
+először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
+érvénytelen indexszel mérve a régi alak érvénytelenül hagyta, az új érvényesre
+építette újra.
+
+**Egyéb:**
+- az intervallum eddig szerveren összerakott angol mondatként ment ki; most
+  darabszám és egység megy, a szót a szótár adja;
+- a lapméret csak egész szám lehet;
+- a nem használt `customerId` kikerült a propokból;
+- a `step` prop kimondva nincs bekötve (lásd lent).
+
+### Nyitva hagyva, megnevezve
+
+- **A `step` prop (a behajtás lépése szerint gyorsuló pulzálás).** A
+  `DunningProcesses` kontraktuson nincs „hány kísérlet ennél az
+  előfizetésnél” olvasás. Az M5.1c behajtási képernyőjével kap forrást, mert
+  annak a saját soraihoz ugyanez kell.
+- **A `subscriptions.created_at` nullable, alapérték nélkül.** Az egyetlen
+  író út kitölti, tehát ma latens a hiba. Egy NULL sor a keyset-lapozásból
+  némán kiesne. A javítás egy külön expand→constrain lépés (`CHECK … NOT
+  VALID` → `VALIDATE` → `SET NOT NULL`). Nem ebbe a PR-ba való, mert a
+  fizetési út magtábláján lévő kényszer saját review-t érdemel.
+
+`make check` a harmadik kör után: lásd a PR utolsó CI-futását.
