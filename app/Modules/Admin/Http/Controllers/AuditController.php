@@ -33,14 +33,14 @@ final class AuditController
             return Inertia::render('Audit', ['tenant' => null, 'entries' => []]);
         }
 
-        $type = $request->query('resourceType');
-        $id = $request->query('resourceId');
+        $type = $this->filterValue($request->query('resourceType'));
+        $id = $this->filterValue($request->query('resourceId'));
 
         // Both or neither. A type alone would list every write to every
         // customer, which is the unfiltered trail with a misleading heading.
-        [$type, $id] = is_string($type) && is_string($id) && $type !== '' && $id !== ''
-            ? [$type, $id]
-            : [null, null];
+        if ($type === null || $id === null) {
+            [$type, $id] = [null, null];
+        }
 
         $page = $scope->forTenant($tenantId, fn () => $trail->page(
             cursor: is_string($request->query('cursor')) ? $request->query('cursor') : null,
@@ -66,5 +66,32 @@ final class AuditController
             ], $page->entries),
             'nextCursor' => $page->nextCursor,
         ]);
+    }
+
+    /**
+     * A filter value that may be sent to Postgres — or null.
+     *
+     * THE FIRST VERSION CHECKED ONLY THAT IT WAS A NON-EMPTY STRING, and the
+     * review sent `%FF%0A…`: Postgres rejected the byte as UTF-8, the
+     * exception carried the bound value into the log with its newline intact,
+     * and a line of the sender's choosing reached ventSec's SIEM. The
+     * cursor's bug, one parameter over — and a GET, so an administrator
+     * clicking an outside link sends it for them.
+     *
+     * Valid UTF-8, no control characters (which covers NUL and every line
+     * break), at most the column's 255 characters. Anything else is treated
+     * as no filter, and the screen then does not claim to be filtering.
+     */
+    private function filterValue(mixed $value): ?string
+    {
+        if (! is_string($value) || $value === '' || ! mb_check_encoding($value, 'UTF-8')) {
+            return null;
+        }
+
+        if (mb_strlen($value) > 255 || preg_match('/\p{Cc}/u', $value) === 1) {
+            return null;
+        }
+
+        return $value;
     }
 }

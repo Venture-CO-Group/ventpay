@@ -87,6 +87,13 @@ final readonly class AdminScope
      * touched. `workspace_members` is the tenant-scoped table that would
      * carry the assignment.
      *
+     * AND ONE MORE THING TO NARROW WITH IT: the audit screen pages by the
+     * audit trail's `sequence`, which is ONE sequence across all tenants.
+     * Today that is harmless — whoever sees one tenant sees them all — but
+     * the gaps between neighbouring cursors show how much the other tenants
+     * wrote in between. Narrow this list, and that becomes a side channel
+     * between tenants; the audit cursor would then need a per-tenant order.
+     *
      * @return list<TenantSummary>
      */
     public function selectableTenants(): array

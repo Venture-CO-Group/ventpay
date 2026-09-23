@@ -74,12 +74,13 @@ final readonly class DatabaseAuditTrail implements AuditTrail
         if ($row->changes !== null) {
             $decoded = json_decode((string) $row->changes, true);
 
-            // Redacted AGAIN. See the contract: this is the only place a
-            // field name added to the forbidden list after a row was written
-            // can still keep that row's value off a screen.
+            // Redacted AGAIN — and ONLY redacted (`redact()`, not `apply()`).
+            // This is the only place a rule added after a row was written can
+            // still keep its value off a screen; shortening it again here is
+            // what once emptied the whole page (see `AuditRedaction::redact`).
             if (is_array($decoded)) {
                 /** @var array<string, mixed> $decoded */
-                $changes = AuditRedaction::apply($decoded);
+                $changes = AuditRedaction::redact($decoded);
             }
         }
 

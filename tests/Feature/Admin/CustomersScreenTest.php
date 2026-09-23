@@ -242,3 +242,13 @@ it('az elrontott kurzor az elejéről kezd', function () {
 
     expect($rows)->toHaveCount(2);
 });
+
+it('a PROFIL útvonal is support-küszöbös — a readonly 403-at kap', function () {
+    // A review: a listát mértük, a profilt nem. Ha a profil útvonal a
+    // readonly csoportba csúszna, minden zöld maradna, miközben név, cím,
+    // adószám és kártya nyílna meg annak, aki csak bevételt olvas.
+    $id = customers_in($this->tenant->id, 1)[0];
+
+    $this->withSession(($this->sessionAs)('readonly'))->get("/admin/customers/{$id}")->assertForbidden();
+    $this->withSession(($this->sessionAs)('support'))->get("/admin/customers/{$id}")->assertOk();
+});

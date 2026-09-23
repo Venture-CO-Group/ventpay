@@ -219,3 +219,69 @@ it('bérlő nélkül a választást kéri', function () {
 
     expect($props['tenant'])->toBeNull()->and($props['entries'])->toBe([]);
 });
+
+it('az ÉRVÉNYTELEN szűrő nem ér el az adatbázisig — se 500, se idegen logsor', function (string $query) {
+    // A review mérte meg: `resourceId=%FF%0A…` a Postgres UTF-8-ellenőrzésén
+    // hasalt el, és a Laravel a kötött értéket — sortöréssel együtt — beleírta
+    // a kivétel üzenetébe, tehát a ventSec SIEM által olvasott logba. A kurzor
+    // hibája, egy paraméterrel arrébb. És mert GET, egy külső linkre kattintó
+    // admin böngészője is elküldi.
+    $mine = audit_row($this->tenant->id, now());
+
+    $rows = $this->withSession($this->session)->get('/admin/audit?'.$query)
+        ->assertOk()
+        ->viewData('page')['props'];
+
+    // Szűrő nélküli kérésként kezelve, és a képernyő NEM állítja, hogy szűr.
+    expect(array_column($rows['entries'], 'id'))->toBe([$mine])
+        ->and($rows['filter'])->toBeNull();
+})->with([
+    'érvénytelen UTF-8 és sortörés' => 'resourceType=customer&resourceId=%FF%0Aproduction.CRITICAL:%20forged',
+    'sortörés a típusban' => 'resourceType=customer%0Aforged&resourceId=abc',
+    'NUL bájt' => 'resourceType=customer&resourceId=abc%00def',
+    'túl hosszú' => 'resourceType=customer&resourceId='.str_repeat('a', 300),
+    'tömb paraméter' => 'resourceType[]=customer&resourceId=abc',
+]);
+
+it('egy HOSSZÚ, ékezetes érték nem üríti ki az egész audit-lapot', function () {
+    // Az írás bájtra vágott 500-nál, egy karakter közepén; az olvasás
+    // ugyanazt a vágást másodszor is lefuttatta, most a helyettesítő karakter
+    // közepén — érvénytelen UTF-8, az Inertia `json_encode`-ja elbukott, és a
+    // lap ÜRESEN jött vissza, 200-zal, a másik huszonnégy bejegyzéssel és a
+    // lapozással együtt. Egy hosszú magyar indoklás elég volt hozzá.
+    app(AuditLog::class)->record(
+        'subscription.canceled', 'subscription', 's-1', AuditActor::system(),
+        ['reason' => str_repeat('a', 499).str_repeat('é', 10)],
+    );
+    $other = audit_row($this->tenant->id, now()->subMinute());
+
+    $response = $this->withSession($this->session)->get('/admin/audit')->assertOk();
+    $props = $response->viewData('page')['props'];
+
+    expect($props['entries'])->toHaveCount(2)
+        ->and(array_column($props['entries'], 'id'))->toContain($other)
+        ->and(json_encode($props))->not->toBeFalse();
+
+    // By action, not by position: `$other` was inserted second, so its
+    // `sequence` is higher and it stands first — the trail orders by write,
+    // not by the timestamp it was given.
+    $canceled = array_values(array_filter($props['entries'], fn (array $e): bool => $e['action'] === 'subscription.canceled'));
+    $reason = $canceled[0]['changes']['reason'];
+
+    expect(mb_check_encoding($reason, 'UTF-8'))->toBeTrue()
+        // Egyszer vágva, nem kétszer: egy olvasás nem rövidíthet tovább egy
+        // már rögzített értéket.
+        ->and(substr_count($reason, '…'))->toBe(1);
+});
+
+it('az olvasás NEM rövidíti meg azt, amit egy régebbi író vágás nélkül rögzített', function () {
+    // Egy olvasás többet takarhat el, mint az írás — de a rögzítettet nem
+    // írhatja át. Egy hatszáz karakteres indoklás, amit egy korábbi író
+    // egészben tett el, a képernyőn is egészben áll.
+    $reason = str_repeat('é', 600);
+    audit_row($this->tenant->id, now(), changes: ['reason' => $reason]);
+
+    $entry = $this->withSession($this->session)->get('/admin/audit')->viewData('page')['props']['entries'][0];
+
+    expect($entry['changes']['reason'])->toBe($reason);
+});
