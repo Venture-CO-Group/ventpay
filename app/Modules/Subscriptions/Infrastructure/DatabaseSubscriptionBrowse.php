@@ -117,7 +117,10 @@ final readonly class DatabaseSubscriptionBrowse implements SubscriptionBrowse
      */
     private function encode(Carbon $moment, string $id): string
     {
-        return rtrim(strtr(base64_encode($moment->format(self::MOMENT).'|'.$id), '+/', '-_'), '=');
+        // ALWAYS UTC, so there is exactly one string per instant. `decode()`
+        // requires `+00:00` back, which is what shuts out the offsets
+        // Carbon accepts and Postgres does not (anything past ±15:59).
+        return rtrim(strtr(base64_encode($moment->copy()->utc()->format(self::MOMENT).'|'.$id), '+/', '-_'), '=');
     }
 
     /**
@@ -151,10 +154,13 @@ final readonly class DatabaseSubscriptionBrowse implements SubscriptionBrowse
      * the other half returned a DIFFERENT PAGE, silently, which is the one
      * thing this class promises never to do.
      *
-     * Two changes close it for good: the format is exact, so nothing relative
-     * or symbolic parses at all; and what goes into the query is re-formatted
-     * from the parsed `Carbon`, so Postgres only ever receives a string this
-     * class wrote.
+     * The format is exact, so nothing relative or symbolic parses at all.
+     * "For good" was the phrase the second fix used, and the third review
+     * found two strings that still got through: year zero and offsets past
+     * ±15:59, both of which Carbon writes back unchanged and Postgres
+     * refuses. So the claim is narrower now and measured: a value reaches the
+     * query only if it is the exact UTC string `encode()` would have written
+     * for a year between 1970 and 9999.
      *
      * @return array{0: string|null, 1: string}
      */
@@ -167,10 +173,11 @@ final readonly class DatabaseSubscriptionBrowse implements SubscriptionBrowse
             return [null, ''];
         }
 
-        // Decoded in the same alphabet it was written in. Not strict mode:
-        // strict rejects the missing padding that `encode()` deliberately
-        // strips. The shape checks below are what makes the value safe, and
-        // they do not care how permissive the decoder was.
+        // Decoded in the same alphabet it was written in, in strict mode —
+        // which rejects characters outside the alphabet but, contrary to what
+        // this comment used to claim, does NOT require the padding `encode()`
+        // strips. (Strict mode also skips whitespace; the shape checks below
+        // are what makes the value safe, not the decoder's strictness.)
         $decoded = base64_decode(strtr($cursor, '-_', '+/'), true);
 
         if ($decoded === false || ! str_contains($decoded, '|')) {
@@ -189,15 +196,30 @@ final readonly class DatabaseSubscriptionBrowse implements SubscriptionBrowse
             return [null, ''];
         }
 
-        // ROUND-TRIP, because `createFromFormat` is lenient about things the
-        // format does not literally describe — it will take an out-of-range
-        // field and roll it over rather than refuse. Requiring the value to
-        // come back byte for byte is what makes "exactly one shape" true.
-        if ($moment === null || $moment->format(self::MOMENT) !== $createdAt) {
+        if ($moment === null) {
             return [null, ''];
         }
 
-        return [$moment->format(self::MOMENT), $id];
+        // A RANGE, because the round-trip alone was the second fix that was
+        // not a fix. `0000-01-01T00:00:00.000000+00:00` comes back byte for
+        // byte from Carbon, and Postgres refuses it (there is no year zero):
+        // the unhandled 500 again. No subscription predates the Unix epoch,
+        // and 9999 is where the four-digit format ends.
+        if ($moment->year < 1970 || $moment->year > 9999) {
+            return [null, ''];
+        }
+
+        // ROUND-TRIP THROUGH UTC. `createFromFormat` rolls out-of-range fields
+        // over rather than refusing, so the value must come back byte for byte
+        // — and it must come back AS UTC, because that is the only form
+        // `encode()` writes. An offset of `+99:00` round-trips through Carbon
+        // unchanged and Postgres rejects it; converted to UTC it no longer
+        // matches, and it never reaches the query.
+        if ($moment->copy()->utc()->format(self::MOMENT) !== $createdAt) {
+            return [null, ''];
+        }
+
+        return [$createdAt, $id];
     }
 
     private function toRef(object $row): SubscriptionRef

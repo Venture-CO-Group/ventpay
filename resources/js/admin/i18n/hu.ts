@@ -43,6 +43,13 @@ export default {
         incomplete: 'Befejezetlen',
         incomplete_expired: 'El sem indult',
     },
+    // Számnév után a magyar főnév egyes számban áll — egy alak elég.
+    interval: {
+        day: '{count} nap',
+        week: '{count} hét',
+        month: '{count} hónap',
+        year: '{count} év',
+    },
     switch: {
         payments: 'Fizetés',
         invoicing: 'Számlázás',

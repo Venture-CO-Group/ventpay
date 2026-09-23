@@ -58,17 +58,24 @@ function declared_tokens(): array
  * kommentet vette ki a képből: lyukat is ütött, méghozzá pont ott, ahol a
  * sablonok a legösszetettebbek.
  *
- * Ezért most a három ZAJFORRÁST vonjuk ki — `<script>`, `<style>`, HTML
- * komment —, és ami marad, az MIND sablon. Ami kimarad a mérésből, az
- * kimondva marad ki, nem egy reguláris kifejezés lustasága miatt.
+ * Ezért most a három ZAJFORRÁST vonjuk ki — HTML komment, `<script>`,
+ * `<style>` —, és ami marad, az MIND sablon.
+ *
+ * A SORREND IS MÉRÉS. Az első kivonásos alakom a kommentet vette ki
+ * UTOLJÁRA — így egy sablonbeli komment, ami a `<style>` nyitótaget idézi,
+ * párba állt az SFC végén álló valódi `</style>`-lal, és a köztük lévő
+ * teljes sablon kiesett a mérésből. Ugyanaz a hibaosztály, mint a nem mohó
+ * `<template>` illesztésé: az őr némán abbahagyja a mérést. A kommentek
+ * ezért mennek ELŐSZÖR — egy kommentben idézett tag így soha nem nyithat
+ * blokkot.
  */
 function scannable_template(string $source): string
 {
     return (string) preg_replace(
         [
+            '/<!--.*?-->/s',
             '/<script[^>]*>.*?<\/script>/s',
             '/<style[^>]*>.*?<\/style>/s',
-            '/<!--.*?-->/s',
         ],
         '',
         $source,
@@ -277,6 +284,14 @@ it('a teszt MÉR is: egy ültetett inline stílus megbukna rajta', function () u
         ."\n<template><!-- és itt sem: style=\"…\" --><div class=\"x\">x</div></template>";
 
     expect(preg_match($pattern, scannable_template($explained)))->toBe(0);
+
+    // Egy kommentben idézett `<style>` nyitótag NEM nyelheti le a sablon
+    // maradékát. A régi sorrendben ez a kommentből induló „blokk" a valódi
+    // `</style>`-ig tartott, és az ültetett inline stílus eltűnt a mérésből.
+    $quotedTag = '<template><!-- a <style> blokkban tilos --><p style="color:#f00">x</p></template>'
+        .'<style scoped>.a{}</style>';
+
+    expect(preg_match($pattern, scannable_template($quotedTag)))->toBe(1);
 
     // És van mit mérnie: a képernyők tényleg léteznek.
     expect(count($vueFiles()))->toBeGreaterThan(0);

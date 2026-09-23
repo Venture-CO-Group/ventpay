@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Subscriptions\Domain\PeriodCalculator;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 
 /**
@@ -31,7 +32,13 @@ function rail_source(): string
 }
 
 /**
- * Egy `<script setup>`-beli blokk törzse, a nevétől a záró `})`-ig.
+ * Egy `<script setup>`-beli blokk törzse, a nevétől a záró `})`-ig —
+ * KOMMENTEK NÉLKÜL.
+ *
+ * A re-review mérte meg: egy `// case 'incomplete_expired':` sor a blokkon
+ * belül zölden tartotta a tesztet, holott az állapotnak nincs ága. Egy
+ * kikommentelt eset pont úgy néz ki, mint egy élő, ha a mérés sztringet
+ * keres — ezért a kommentek előbb kiesnek.
  */
 function rail_block(string $name): string
 {
@@ -43,7 +50,9 @@ function rail_block(string $name): string
 
     $end = strpos($source, "\n})", (int) $start);
 
-    return substr($source, (int) $start, (int) $end - (int) $start);
+    $block = substr($source, (int) $start, (int) $end - (int) $start);
+
+    return (string) preg_replace(['~/\*.*?\*/~s', '~//[^\n]*~'], '', $block);
 }
 
 it('a RailState unió MINDEN SubscriptionState esetet felsorol', function () {
@@ -122,4 +131,25 @@ it('MINDKÉT szótár néven nevezi MINDEN állapotot', function (string $locale
         .'üres szöveget ad, hanem magát a KULCSOT rajzolja a képernyőre — `state.unpaid` '
         .'ott, ahol a vevő hozzáférés-vesztésének kellene állnia.'
     );
+})->with(['en', 'hu']);
+
+it('MINDKÉT szótár néven nevezi MINDEN számlázási egységet', function (string $locale) {
+    // Ugyanaz a hibaosztály, mint az állapotoké: egy hiányzó egység nem üres
+    // szöveget ad, hanem a KULCSOT rajzolja ki. A lista forrása a számoló
+    // maga, nem egy itt leírt másolat — ha új egység jön, ez bukik el.
+    $units = (new ReflectionClassConstant(PeriodCalculator::class, 'INTERVALS'))->getValue();
+
+    $source = (string) file_get_contents(base_path("resources/js/admin/i18n/{$locale}.ts"));
+
+    preg_match('/\n    interval: \{(.*?)\n    \},/s', $source, $block);
+
+    expect($block)->not->toBeEmpty("Nincs `interval` blokk a {$locale}.ts-ben.");
+
+    preg_match_all('/^\s{8}([a-z_]+):/m', $block[1], $keys);
+
+    $declared = $keys[1];
+    sort($declared);
+    sort($units);
+
+    expect($declared)->toBe($units, "A {$locale} szótár egység-listája elmozdult a PeriodCalculator alól.");
 })->with(['en', 'hu']);

@@ -42,6 +42,14 @@ export default {
         incomplete: 'Incomplete',
         incomplete_expired: 'Never started',
     },
+    // One entry per billing unit (`PeriodCalculator::INTERVALS`), measured by
+    // a contract test. `{count}` is vue-i18n's implicit plural argument.
+    interval: {
+        day: '{count} day | {count} days',
+        week: '{count} week | {count} weeks',
+        month: '{count} month | {count} months',
+        year: '{count} year | {count} years',
+    },
     switch: {
         payments: 'Payments',
         invoicing: 'Invoicing',

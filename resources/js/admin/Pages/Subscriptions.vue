@@ -13,7 +13,8 @@ type Row = {
   // silenced the one check that would have caught it.
   state: RailState
   currency: string
-  interval: string
+  intervalCount: number
+  intervalUnit: 'day' | 'week' | 'month' | 'year'
   periodEnd: string
   cancelAtPeriodEnd: boolean
   endedAt: string | null
@@ -75,7 +76,7 @@ const filters = ['trialing', 'active', 'past_due', 'unpaid', 'paused', 'canceled
             <dl class="subs__facts">
               <div class="subs__fact">
                 <dt class="subs__label">{{ t('subscriptions.interval') }}</dt>
-                <dd class="subs__value">{{ row.interval }} · {{ row.currency }}</dd>
+                <dd class="subs__value">{{ t(`interval.${row.intervalUnit}`, row.intervalCount) }} · {{ row.currency }}</dd>
               </div>
               <div class="subs__fact">
                 <dt class="subs__label">{{ t('subscriptions.periodEnd') }}</dt>

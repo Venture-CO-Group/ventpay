@@ -280,6 +280,13 @@ it('az ELROMLOTT kurzor az elejéről kezd, nem hasal el', function (string $cur
     'időköz időpont helyett' => base64_encode(
         '+1 week|0192f4a0-0000-7000-8000-000000000001'
     ),
+
+    // A MÁSODIK JAVÍTÁS IS ÁTENGEDETT KETTŐT. Mindkettő pontosan a saját
+    // formátumunkban van, és a Carbon bájtra visszaadja — a Postgres viszont
+    // eldobja: nulladik év nincs, és ±15:59-nél nagyobb eltolás sincs.
+    'nulladik év' => base64_encode('0000-01-01T00:00:00.000000+00:00|0192f4a0-0000-7000-8000-000000000001'),
+    'képtelen időzóna-eltolás' => base64_encode('2026-01-01T00:00:00.000000+99:00|0192f4a0-0000-7000-8000-000000000001'),
+    'épp a határon túli eltolás' => base64_encode('2026-01-01T00:00:00.000000+16:00|0192f4a0-0000-7000-8000-000000000001'),
 ]);
 
 it('a lapméret KORLÁTOZOTT — egy URL nem kérheti el az egész bázist', function () {
@@ -402,4 +409,28 @@ it('a kontraktus KÖTETLEN bérlő mellett semmit nem ad vissza', function () {
     $page = app(SubscriptionBrowse::class)->page();
 
     expect($page->subscriptions)->toBe([], 'Kötetlen bérlő mellett is jöttek sorok — az RLS nem fogta meg.');
+});
+
+it('az intervallum SZERKEZETKÉNT megy, nem angol mondatként', function () {
+    // Az első alak `'1 month'`-ot küldött — szerveren összefűzött angol
+    // szöveget egy hat nyelvre lokalizált felületre.
+    subscription_in($this->tenant->id, SubscriptionState::Active);
+
+    $row = $this->withSession($this->session)->get('/admin/subscriptions')
+        ->viewData('page')['props']['subscriptions'][0];
+
+    expect($row)->toHaveKey('intervalCount', 1)
+        ->toHaveKey('intervalUnit', 'month')
+        ->not->toHaveKey('interval');
+});
+
+it('egy értelmetlen lapméret az ALAPÉRTELMEZÉS, nem egysoros lap', function () {
+    // `is_numeric('1e999')` igaz, `(int)` nullát ad, a padló egyre emeli —
+    // egy elgépelt limit így csendben egyesével csepegtette a listát.
+    subscriptions_in($this->tenant->id, SubscriptionState::Active, 3);
+
+    $rows = $this->withSession($this->session)->get('/admin/subscriptions?limit=1e999')
+        ->viewData('page')['props']['subscriptions'];
+
+    expect($rows)->toHaveCount(3);
 });

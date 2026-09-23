@@ -67,7 +67,13 @@ final class SubscriptionsController
                     // The rail reads this and nothing else.
                     'state' => $ref->state->value,
                     'currency' => $ref->currency,
-                    'interval' => $ref->intervalCount.' '.$ref->billingInterval,
+                    // STRUCTURE, NOT A SENTENCE. The first version sent
+                    // `'1 month'` — English, assembled on the server, shipped
+                    // to a screen localised into six languages. The count and
+                    // the unit go separately and the dictionary makes the word,
+                    // plural rules included.
+                    'intervalCount' => $ref->intervalCount,
+                    'intervalUnit' => $ref->billingInterval,
                     'periodEnd' => $ref->currentPeriodEnd->toDateString(),
                     // Two facts a list has to separate: a subscription set to
                     // end at period end is still active today, and one that
@@ -97,7 +103,13 @@ final class SubscriptionsController
      */
     private function limit(mixed $wanted): int
     {
-        return is_numeric($wanted) ? (int) $wanted : 25;
+        // An INTEGER, not "numeric": `is_numeric` admits `1e999`, which
+        // casts to 0 and was then floored to a one-row page — a typo that
+        // quietly turned the list into a trickle. A whole number or the
+        // default; the contract clamps whichever arrives.
+        $limit = is_string($wanted) ? filter_var($wanted, FILTER_VALIDATE_INT) : false;
+
+        return $limit === false ? 25 : $limit;
     }
 
     /**

@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
-use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\DB;
 
 /**
  * The index the admin subscription list pages on.
@@ -26,17 +26,33 @@ use Illuminate\Support\Facades\Schema;
  */
 return new class extends Migration
 {
+    /**
+     * CONCURRENTLY, and therefore outside a transaction.
+     *
+     * A plain `create index` holds a lock that blocks writes to
+     * `subscriptions` for as long as the build takes — and the billing run,
+     * the dunning worker and every webhook-triggered state change write that
+     * table. On a small tenant that is milliseconds; on the tenant whose list
+     * this index exists for, it is the window in which renewals queue up.
+     * `concurrently` cannot run inside a transaction block, hence this flag.
+     *
+     * `if not exists` / `if exists`, because a concurrent build that fails
+     * halfway leaves an INVALID index behind, and a re-run must be able to
+     * step over the name rather than fail on it. (An invalid leftover is
+     * dropped by `down()` and rebuilt by the next `up()`.)
+     */
+    public $withinTransaction = false;
+
     public function up(): void
     {
-        Schema::table('subscriptions', function ($table): void {
-            $table->index(['tenant_id', 'created_at', 'id'], 'subscriptions_tenant_paging_index');
-        });
+        DB::statement(
+            'create index concurrently if not exists subscriptions_tenant_paging_index
+                on subscriptions (tenant_id, created_at, id)'
+        );
     }
 
     public function down(): void
     {
-        Schema::table('subscriptions', function ($table): void {
-            $table->dropIndex('subscriptions_tenant_paging_index');
-        });
+        DB::statement('drop index concurrently if exists subscriptions_tenant_paging_index');
     }
 };
