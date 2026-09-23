@@ -219,7 +219,12 @@ final readonly class DatabaseSubscriptionBrowse implements SubscriptionBrowse
             return [null, ''];
         }
 
-        return [$createdAt, $id];
+        // FORMATTED HERE, not handed back. The decoded string is byte-equal
+        // at this point, so returning it would be safe — but the comment in
+        // `page()` says the binding is never the decoded value, and a
+        // sentence that is true only by coincidence is the next reviewer's
+        // wrong turn.
+        return [$moment->copy()->utc()->format(self::MOMENT), $id];
     }
 
     private function toRef(object $row): SubscriptionRef

@@ -36,15 +36,34 @@ return new class extends Migration
      * this index exists for, it is the window in which renewals queue up.
      * `concurrently` cannot run inside a transaction block, hence this flag.
      *
-     * `if not exists` / `if exists`, because a concurrent build that fails
-     * halfway leaves an INVALID index behind, and a re-run must be able to
-     * step over the name rather than fail on it. (An invalid leftover is
-     * dropped by `down()` and rebuilt by the next `up()`.)
+     * A FAILED CONCURRENT BUILD LEAVES AN INVALID INDEX BEHIND, and the
+     * first version of this comment claimed `down()` would clean it up. It
+     * would not: the failed `up()` is never recorded, so nobody rolls it
+     * back — and on the re-run `if not exists` checks only the NAME, steps
+     * over the invalid index with a notice, and records the migration as
+     * run. The planner ignores an invalid index (the full Sort is back),
+     * writes still pay to maintain it, and `migrate:status` says "Ran".
+     * A silent half-success on the table the billing run writes.
+     *
+     * So `up()` looks first: an index by this name that is NOT valid is
+     * dropped before the build. `if not exists` stays for the one remaining
+     * case — a VALID index whose migration record failed to write — where
+     * stepping over it is correct.
      */
     public $withinTransaction = false;
 
     public function up(): void
     {
+        $invalid = DB::selectOne(
+            "select 1 as found from pg_index
+              where indexrelid = to_regclass('subscriptions_tenant_paging_index')
+                and not indisvalid"
+        );
+
+        if ($invalid !== null) {
+            DB::statement('drop index concurrently if exists subscriptions_tenant_paging_index');
+        }
+
         DB::statement(
             'create index concurrently if not exists subscriptions_tenant_paging_index
                 on subscriptions (tenant_id, created_at, id)'

@@ -61,22 +61,22 @@ function declared_tokens(): array
  * Ezért most a három ZAJFORRÁST vonjuk ki — HTML komment, `<script>`,
  * `<style>` —, és ami marad, az MIND sablon.
  *
- * A SORREND IS MÉRÉS. Az első kivonásos alakom a kommentet vette ki
- * UTOLJÁRA — így egy sablonbeli komment, ami a `<style>` nyitótaget idézi,
- * párba állt az SFC végén álló valódi `</style>`-lal, és a köztük lévő
- * teljes sablon kiesett a mérésből. Ugyanaz a hibaosztály, mint a nem mohó
- * `<template>` illesztésé: az őr némán abbahagyja a mérést. A kommentek
- * ezért mennek ELŐSZÖR — egy kommentben idézett tag így soha nem nyithat
- * blokkot.
+ * EGY MENETBEN, és ez a harmadik alak. A második kivonásos alakom sorrendet
+ * cserélt — előbb a kommentet —, és a re-review megmutatta, hogy a lyuk csak
+ * átköltözött: egy `<script>`-ben idézett `<!--` párba állt a sablon első
+ * valódi `-->`-jával, és a köztük lévő sablon kiesett. Egymás utáni
+ * cserékkel MINDEN sorrendnek van ilyen esete, mert mindegyik menet a
+ * korábbiak maradékán dolgozik.
+ *
+ * Egyetlen alternáció viszont úgy dolgozik, mint egy tokenizáló: balról
+ * jobbra halad, és mindig a LEGKORÁBBAN KEZDŐDŐ szerkezet nyer. Egy scriptben
+ * álló `<!--` így a script része, egy kommentben álló `<style>` a kommenté —
+ * egyik sem nyithat semmit.
  */
 function scannable_template(string $source): string
 {
     return (string) preg_replace(
-        [
-            '/<!--.*?-->/s',
-            '/<script[^>]*>.*?<\/script>/s',
-            '/<style[^>]*>.*?<\/style>/s',
-        ],
+        '/<!--.*?-->|<script\b[^>]*>.*?<\/script>|<style\b[^>]*>.*?<\/style>/s',
         '',
         $source,
     );
@@ -292,6 +292,13 @@ it('a teszt MÉR is: egy ültetett inline stílus megbukna rajta', function () u
         .'<style scoped>.a{}</style>';
 
     expect(preg_match($pattern, scannable_template($quotedTag)))->toBe(1);
+
+    // És a fordítottja, ami a sorrendcsere után nyílt ki: a scriptben idézett
+    // `<!--` nem nyithat kommentet a sablon első `-->`-jáig.
+    $quotedOpener = "<script setup>\nconst m = '<!--'\n</script>"
+        .'<template><div><p style="color:#f00">x</p><!-- ok --></div></template>';
+
+    expect(preg_match($pattern, scannable_template($quotedOpener)))->toBe(1);
 
     // És van mit mérnie: a képernyők tényleg léteznek.
     expect(count($vueFiles()))->toBeGreaterThan(0);

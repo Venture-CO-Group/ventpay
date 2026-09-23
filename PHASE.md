@@ -5132,3 +5132,77 @@ szerint eldönthetetlen.
 
 `make check`: 2783 passed, 56 226 assertions. `npm run typecheck` és `npm run
 build` zöld. Három mutáció piros — a lapozás mindhárom tulajdonságára.
+
+### A biztonsági review három köre — és két javítás, ami nem volt javítás
+
+**1. kör, három blokkoló.**
+
+- **B1 — a kurzor ellenőrizetlenül jutott el a Postgresig.** Ami base64 volt,
+  és volt benne pipe, az ment tovább. Két következménye lett:
+  - kezeletlen 500 egy bárki által összerakható URL-en;
+  - mivel a Laravel a kötéseket beleírja a kivétel üzenetébe, egy újsort
+    tartalmazó kurzor idegen sort írt a production logba, amit a ventSec
+    SIEM-je olvas.
+
+  A régi teszt ezt nem mérte: a `'ez-nem-kurzor'` már az első őrön elbukott,
+  és soha nem érte el azt az ágat, amit fedni állított.
+- **B2 — a rail nyolc állapotból hetet ismert.** Az `incomplete_expired`
+  kimaradt: pozíció nélkül, egészséges színben és nyers i18n-kulccsal jelent
+  meg. A halott előfizetés újként látszott. A `vue-tsc`-t az `as never` cast
+  hallgattatta el. Az `unpaid` és az `incomplete_expired` szava mindkét
+  szótárból hiányzott.
+- **B3 — a saját szűkítésem lyukat ütött.** A nem mohó
+  `<template>(.*?)</template>` a beágyazott sablon első záró tagjénél megállt,
+  a `Subscriptions.vue` vége így vizsgálatlan maradt.
+
+**2. kör — az első B1-javításom nem volt javítás.** Csak azt kértem, hogy a
+`Carbon::parse` elfogadja az értéket. Csakhogy a `parse` elfogadja a `now`,
+`tomorrow`, `@0`, `+1 week` és az üres sztring értéket is, és utána a NYERS
+érték ment az adatbázisba. A Postgres a `now`-t és a `tomorrow`-t elfogadja,
+így MÁS lap jött vissza, némán. A többit eldobja, így visszajött az 500. A
+javítás saját formátum lett, pontos visszaellenőrzéssel.
+
+**3. kör — a második javítás sem volt teljes.** A nulladik év és a ±15:59-nél
+nagyobb időzóna-eltolás pontosan a mi formátumunkban van, a Carbon bájtra
+visszaadja őket, a Postgres viszont eldobja mindkettőt. Most a kurzor csak
+UTC-ben íródik és csak UTC-ben fogadható el, 1970 és 9999 közötti évvel. A
+reviewer 250 000 fuzzolt bemenettel mérte: nulla kivétel. Mind a 855
+elfogadott időbélyeget a Postgres is elfogadja.
+
+**A sablon-őr (az inline stílust kereső teszt) harmadik alakja.** Egymás
+utáni cserékkel minden sorrendnek marad kijátszható esete:
+- ha a komment megy utoljára, egy kommentben idézett `<style>` lenyeli a
+  sablon végét;
+- ha a komment megy először, egy scriptben idézett `<!--` nyeli le.
+
+Most egyetlen alternációval fut, ami tokenizálóként dolgozik: mindig a
+legkorábban kezdődő szerkezet nyer.
+
+**Az index `CONCURRENTLY` épül, és a félbeszakadt építés helyreáll.** Az
+első docblock azt állította, hogy egy érvénytelen maradék indexet a `down()`
+eltakarít. Nem takarított volna el: az `if not exists` csak a nevet nézi, az
+érvénytelen indexen átlép, és a migrációt lefutottnak rögzíti. Most az `up()`
+először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
+érvénytelen indexszel mérve a régi alak érvénytelenül hagyta, az új érvényesre
+építette újra.
+
+**Egyéb:**
+- az intervallum eddig szerveren összerakott angol mondatként ment ki; most
+  darabszám és egység megy, a szót a szótár adja;
+- a lapméret csak egész szám lehet;
+- a nem használt `customerId` kikerült a propokból;
+- a `step` prop kimondva nincs bekötve (lásd lent).
+
+### Nyitva hagyva, megnevezve
+
+- **A `step` prop (a behajtás lépése szerint gyorsuló pulzálás).** A
+  `DunningProcesses` kontraktuson nincs „hány kísérlet ennél az
+  előfizetésnél” olvasás. Az M5.1c behajtási képernyőjével kap forrást, mert
+  annak a saját soraihoz ugyanez kell.
+- **A `subscriptions.created_at` nullable, alapérték nélkül.** Az egyetlen
+  író út kitölti, tehát ma latens a hiba. Egy NULL sor a keyset-lapozásból
+  némán kiesne. A javítás egy külön expand→constrain lépés (`CHECK … NOT
+  VALID` → `VALIDATE` → `SET NOT NULL`). Nem ebbe a PR-ba való, mert a
+  fizetési út magtábláján lévő kényszer saját review-t érdemel.
+
+`make check` a harmadik kör után: lásd a PR utolsó CI-futását.
