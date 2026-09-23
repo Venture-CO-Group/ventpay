@@ -126,8 +126,10 @@ export default {
         period: '{from} – {to}',
         total: 'Total',
         owed: 'Owed',
-        notYet: 'Not a claim yet',
-        writtenOff: 'Written off',
+        owedLabel: {
+            not_yet: 'Not a claim yet',
+            written_off: 'Written off',
+        },
         creditedAfterPayment: '{amount} credited after payment',
         taxAwaitingReversal: '{amount} tax awaiting reversal',
         more: 'Load more',

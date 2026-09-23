@@ -21,6 +21,7 @@ type Row = {
   // a written-off document (another category, not zero).
   owed: string | null
   // A fact, not a to-do: whether it was paid back, the payments screen shows.
+  owedLabel: 'not_yet' | 'written_off' | null
   creditedAfterPayment: string | null
   taxAwaitingReversal: string | null
 }
@@ -85,7 +86,7 @@ function moreHref(): string {
             <div class="docs__amount">
               <span class="docs__label">{{ t('documents.owed') }}</span>
               <span class="docs__value">
-                {{ row.owed ?? (row.status === 'uncollectible' ? t('documents.writtenOff') : t('documents.notYet')) }}
+                {{ row.owed ?? t(`documents.owedLabel.${row.owedLabel}`) }}
               </span>
               <span v-if="row.creditedAfterPayment" class="docs__note">
                 {{ t('documents.creditedAfterPayment', { amount: row.creditedAfterPayment }) }}

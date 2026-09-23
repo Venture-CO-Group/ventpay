@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Http\Controllers;
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
 use App\Modules\Billing\Domain\Documents\DocumentLine;
+use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
 use App\Modules\Invoicing\Domain\Contracts\FiscalRecords;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalRecord;
@@ -81,6 +82,14 @@ final class DocumentController
                 // Read per status — see `DocumentBalance`. Null means "not a
                 // question yet" (a draft owes nothing YET) or "nothing here".
                 'owed' => $found['balance']->owed?->formatted(),
+                // WHY `owed` is null, said by the server: the page must not
+                // guess from the status, or a future null-owed status would
+                // silently read as "not a claim yet".
+                'owedLabel' => match (true) {
+                    $ref->status === DocumentStatus::Draft => 'not_yet',
+                    $ref->status === DocumentStatus::Uncollectible => 'written_off',
+                    default => null,
+                },
                 'creditedAfterPayment' => $found['balance']->creditedAfterPayment?->formatted(),
                 'writtenOff' => $found['balance']->writtenOff?->formatted(),
                 'taxAwaitingReversal' => $found['balance']->taxAwaitingReversal?->formatted(),

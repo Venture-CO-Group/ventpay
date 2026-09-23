@@ -70,6 +70,14 @@ final class DocumentsController
                 'finalizedAt' => $document->finalizedAt?->toDateString(),
                 'total' => $document->total->formatted(),
                 'owed' => $balances[$document->id]->owed?->formatted(),
+                // WHY `owed` is null, said by the server: the page must not
+                // guess from the status, or a future null-owed status would
+                // silently read as "not a claim yet".
+                'owedLabel' => match (true) {
+                    $document->status === DocumentStatus::Draft => 'not_yet',
+                    $document->status === DocumentStatus::Uncollectible => 'written_off',
+                    default => null,
+                },
                 'creditedAfterPayment' => $balances[$document->id]->creditedAfterPayment?->formatted(),
                 // On the list too, not only in the detail: a written-off
                 // document with tax still on the receivable is work for a person.

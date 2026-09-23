@@ -95,7 +95,7 @@ it('a lista CSAK a rögzített mezőket viszi ki', function () {
     $row = $this->withSession($this->session)->get('/admin/documents')->viewData('page')['props']['documents'][0];
 
     expect(array_keys($row))->toEqualCanonicalizing([
-        'id', 'customerId', 'customerName', 'status', 'periodStart', 'periodEnd', 'finalizedAt', 'total', 'owed', 'creditedAfterPayment', 'taxAwaitingReversal',
+        'id', 'customerId', 'customerName', 'status', 'periodStart', 'periodEnd', 'finalizedAt', 'total', 'owed', 'owedLabel', 'creditedAfterPayment', 'taxAwaitingReversal',
     ]);
 });
 
@@ -314,6 +314,7 @@ it('LEÍRVA: a tartozás nem nulla, hanem MÁS kategória; a leírt nettó és a
     $row = $this->withSession($this->session)->get('/admin/documents')->viewData('page')['props']['documents'][0];
 
     expect($before['owed'])->toBeNull()
+        ->and($before['owedLabel'])->toBe('written_off')
         ->and($before['writtenOff'])->toBe(Money::of(13_000, $huf)->formatted())
         ->and($before['taxAwaitingReversal'])->toBe(Money::of(3_510, $huf)->formatted())
         ->and($after['taxAwaitingReversal'])->toBeNull()
@@ -333,7 +334,9 @@ it('LEÍRVA, visszafordítás ELŐTT: a lista is mutatja a váró ÁFÁ-t', func
 it('PISZKOZAT: a tartozás NINCS még — nem nulla, hanem nem értelmezett', function () {
     $id = $this->createBillingDocument($this->tenant->id, 'HUF');
 
-    expect(document_props($this, $id)['owed'])->toBeNull();
+    $doc = document_props($this, $id);
+
+    expect($doc['owed'])->toBeNull()->and($doc['owedLabel'])->toBe('not_yet');
 });
 
 it('kézi ellenőrzésre váró adónál nincs kulcs és jogalap — nem „0%"', function () {

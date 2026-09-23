@@ -5226,11 +5226,25 @@ az érvénytelenítés (`billing_document.voided`) nincs leképezve a ledgerben.
 Csak nyitott, azaz már véglegesített és lekönyvelt (`1200 T / 4100 K / 2100 K`)
 bizonylat érvényteleníthető, a `LedgerMapper` viszont a leképzés nélküli
 eseményt csendben átugorja. Egy érvénytelen bizonylat követelése, bevétele és
-ÁFÁ-ja így a ledgerben marad. Élesben ma nem okoz kárt
-(`LEDGER_AUTHORITATIVE=false`), de a leképzést még az élesítés előtt meg kell
-írni: a fennálló részt (`total − credited`) kell visszafordítani, mert a
-jóváírás a saját tételével már kivezette a maga részét. Ehhez új aranyminta
-kell, külön review-val.
+ÁFÁ-ja így a ledgerben marad.
+- **Ma is hibás, csak provizórikus.** A `LEDGER_AUTHORITATIVE` nem a
+  könyvelést állítja meg: a `PostLedgerEntries` a kapcsolótól függetlenül
+  könyvel, a kapcsoló csak azt dönti el, hogy a számok hitelesek vagy
+  provizórikusak. A provizórikus ledger és a ráépülő riportok tehát már ma
+  felülbecslik a követelést, az árbevételt és az ÁFÁ-t. Kárt azért nem okoz,
+  mert minden ilyen szám provizórikus jelölést kap.
+- **A javítás két részből áll:** (1) a leképzés, ami a fennálló részt
+  (`total − credited`) fordítja vissza — `1200 K` fennálló, `4100 T`
+  nettó-maradék, `2100 T` `outstandingTax` —, mert a jóváírás a saját tételével
+  már kivezette a maga részét; teljesen jóváírt bizonylatnál a mapper
+  `isEntirelyZero` ága helyesen semmit nem könyvel; (2) **a már feldolgozott
+  `voided` események visszamenőleges lekönyvelése.** Egy később hozzáadott
+  leképzés a múltat nem javítja, és enélkül az élesítéskor magyarázat nélküli
+  1200-as egyenleg maradna. A poster a `source_event_id` alapján idempotens,
+  tehát a visszajátszás biztonságos. Új aranyminta kell, külön review-val.
+- **Mellé javítandó operátori szöveg:** a `VentpayCreditDocumentCommand` és a
+  `VentpayReverseVatCommand` azt írja ki, hogy a ledgerbe „csak
+  `LEDGER_AUTHORITATIVE` mellett” jut el, ami ellentmond a posternek.
 
 **Szintén innen:** a jóváírás-sor (`refund_due_minor`) és a Payments
 visszatérítése között nincs kapcsolat. Ezért mutatja a képernyő tényként a

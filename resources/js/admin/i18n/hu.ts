@@ -121,8 +121,10 @@ export default {
         period: '{from} – {to}',
         total: 'Végösszeg',
         owed: 'Tartozás',
-        notYet: 'Még nem követelés',
-        writtenOff: 'Leírva',
+        owedLabel: {
+            not_yet: 'Még nem követelés',
+            written_off: 'Leírva',
+        },
         creditedAfterPayment: '{amount} fizetés után jóváírva',
         taxAwaitingReversal: '{amount} ÁFA visszafordításra vár',
         more: 'Továbbiak',
