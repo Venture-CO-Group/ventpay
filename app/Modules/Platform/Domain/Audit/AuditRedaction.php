@@ -216,6 +216,12 @@ final class AuditRedaction
 
         $walked = self::walk($decoded, $shorten);
 
+        // WHEN IT DOES CHANGE, two small type shifts come with the
+        // re-encode, and they are accepted: a big integer comes back as a
+        // quoted string (every digit kept, which a float would not), and an
+        // empty object `{}` becomes `[]`. Both happen only to a value that
+        // held something to hide.
+        //
         // UNCHANGED STAYS BYTE FOR BYTE. Re-encoding a string that held no
         // secret rewrote it anyway — `[1, 2, 3]` became `[1,2,3]`, `{}`
         // became `[]` — and the write path must not rewrite what it did not
