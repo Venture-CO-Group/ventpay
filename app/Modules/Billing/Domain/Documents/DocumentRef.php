@@ -37,6 +37,12 @@ final readonly class DocumentRef
         public ?Carbon $voidedAt = null,
         /** When the claim was given up on. Null unless it was. */
         public ?Carbon $writtenOffAt = null,
+        /**
+         * When the output tax on a written-off claim was reversed — the
+         * separate, human-approved act of HUMAN-QUEUE #1/b. Null until then,
+         * and the tax stays on the receivable meanwhile.
+         */
+        public ?Carbon $vatReversedAt = null,
     ) {}
 
     /**

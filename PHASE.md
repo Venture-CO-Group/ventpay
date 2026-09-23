@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-1 — közös kurzor, Ügyfelek, Audit (`feat/m5-admin-screens`)
+**Aktuális packet:** M5.1c-2a — számlázási dokumentumok (`feat/m5-documents-payments`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5214,11 +5214,43 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 
 | Rész | Tartalom | Állapot |
 |---|---|---|
-| c-1 | közös kurzor · Ügyfelek · Audit | 🟡 PR nyitva |
-| c-2 | Számlázási dokumentumok · Fizetések | ⬜ |
+| c-1 | közös kurzor · Ügyfelek · Audit | ✅ #45 |
+| c-2a | Számlázási dokumentumok | 🟡 PR nyitva |
+| c-2b | Fizetések, a tranzakció-raillel | ⬜ |
 | c-3 | Ledger · Tokenek · Dunning (+ a rail `step` forrása) | ⬜ |
 | c-4 | Katalógus · Connectorok (titok csak cserélhető, éles kapcsoló csak kijelzés) | ⬜ |
 | c-5 | Playwright mind a 11 képernyőre | ⬜ |
+
+**A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN:**
+az érvénytelenítés (`billing_document.voided`) nincs leképezve a ledgerben.
+Csak nyitott, azaz már véglegesített és lekönyvelt (`1200 T / 4100 K / 2100 K`)
+bizonylat érvényteleníthető, a `LedgerMapper` viszont a leképzés nélküli
+eseményt csendben átugorja. Egy érvénytelen bizonylat követelése, bevétele és
+ÁFÁ-ja így a ledgerben marad.
+- **Ma is hibás, csak provizórikus.** A `LEDGER_AUTHORITATIVE` nem a
+  könyvelést állítja meg: a `PostLedgerEntries` a kapcsolótól függetlenül
+  könyvel, a kapcsoló csak azt dönti el, hogy a számok hitelesek vagy
+  provizórikusak. A provizórikus ledger és a ráépülő riportok tehát már ma
+  felülbecslik a követelést, az árbevételt és az ÁFÁ-t. Kárt azért nem okoz,
+  mert minden ilyen szám provizórikus jelölést kap.
+- **A javítás két részből áll:** (1) a leképzés, ami a fennálló részt
+  (`total − credited`) fordítja vissza — `1200 K` fennálló, `4100 T`
+  nettó-maradék, `2100 T` `outstandingTax` —, mert a jóváírás a saját tételével
+  már kivezette a maga részét; teljesen jóváírt bizonylatnál a mapper
+  `isEntirelyZero` ága helyesen semmit nem könyvel; (2) **a már feldolgozott
+  `voided` események visszamenőleges lekönyvelése.** Egy később hozzáadott
+  leképzés a múltat nem javítja, és enélkül az élesítéskor magyarázat nélküli
+  1200-as egyenleg maradna. A poster a `source_event_id` alapján idempotens,
+  tehát a visszajátszás biztonságos. Új aranyminta kell, külön review-val.
+- **Mellé javítandó operátori szöveg:** a `VentpayCreditDocumentCommand` és a
+  `VentpayReverseVatCommand` azt írja ki, hogy a ledgerbe „csak
+  `LEDGER_AUTHORITATIVE` mellett” jut el, ami ellentmond a posternek.
+
+**Szintén innen:** a jóváírás-sor (`refund_due_minor`) és a Payments
+visszatérítése között nincs kapcsolat. Ezért mutatja a képernyő tényként a
+„fizetés után jóváírva” összeget, és nem teendőként. Ha a kapcsolat létrejön,
+a „nyitott visszatérítés” `refund_due − kifizetett` lesz, és akkor jogos rá a
+figyelmeztetés.
 
 **Utána, az M5.1c-n kívül, a review-ból:** a `QueryException` kötött
 értékek nélküli naplózása (`reportable` hook). Ma minden adatbázishiba
@@ -5249,3 +5281,43 @@ döntésre. A sortörés-kérdés testvére, az viszont döntést igényel: HUMA
 - **404 minden nem-saját ügyfélre**, a nem-uuid azonosítóra is, mielőtt
   bármi az adatbázisig érne (spec 21.3). A 404-es tesztek megírásukkor
   implementáció nélkül is zöldek voltak; pozitív kontrollt kaptak.
+
+### c-2a: számlázási dokumentumok
+
+- **A „tartozás” állapotfüggő, és az első változatom nem volt az.**
+  Minden állapotban a `total − credited`-et mutattam „Fennálló” címkével, és a
+  tesztem csak nyitott bizonylatot mért. A review futtatva mutatta meg, mi
+  következett ebből:
+  - a „Fizetve” szűrőn minden sor a teljes végösszeggel állt;
+  - az érvénytelen és a leírt bizonylat is tartozást mutatott;
+  - egy fizetés után jóváírt bizonylat tartozást mutatott ott, ahol az
+    ügyfélnek járt vissza pénz.
+
+  Most a Billing Domain `DocumentBalance`-a olvassa állapotonként: tartozás,
+  fizetés után jóváírt összeg (a jóváírás-sorok `refund_due_minor`-jából,
+  nem a `credited`-ből), leírt nettó, és visszafordításra váró ÁFA. Mind az öt
+  állapotra van teszt, a fizetés előtti és utáni jóváírásra is. A második
+  review két pontosítást hozott: (1) a jóváírás TÉNY, nem teendő, mert egy
+  már kifizetett visszatérítés is örökre „visszatérítendőként” állt volna;
+  (2) leírt bizonylaton a tartozás nem nulla, hanem más kategória, mert az ÁFA
+  visszafordításáig a ledger 1200-a nem nulla.
+- **Kézi ellenőrzésre váró adónál nincs kulcs.** A sor ilyenkor 0-t tart, és
+  a számlázási út már most megtagadja, hogy ezt kulcsként kiírja, mert az azt
+  állítaná, hogy az ügylet nulla kulccsal adózik.
+- **Az adó a rögzített döntés**, nem a sorok aránya. A kulcsot a
+  `RecordedDetermination::rateLabel()` formázza egész aritmetikával; a
+  property-teszt mind a 10 001 bázispontot visszaolvassa.
+- **A NAV-státusz nincs a képernyőn.** A `fiscal_documents.nav_status`-t senki
+  nem írja, így mindig `not_reported` marad, miközben a Számlázz.hu
+  bejelenti a számlákat. Kiírva minden számlára azt állítaná, hogy nincs
+  bejelentve.
+- **A fiskális állapot enumot kapott** (`FiscalDocumentState`). Egy szerződéses
+  teszt a séma CHECK kényszeréhez köti, és egy másik minden képernyőn kiírt
+  enumot mindkét szótárhoz.
+- **`VtTable`, nem kézi táblázat.** Az első változatom kézzel épített
+  `<table>`-t, pedig a komponens megvan a design rendszerben. Közben egy
+  kitalált `--vt-border-width` tokent is a token-őr fogott meg; szélesség-token
+  nincs, a hajszálvonal a CSS `thin` kulcsszava.
+- **Egyenértékű mutáns, kimondva:** a kontrollerben a `rateLabel()` helyett
+  float-os `bps / 100` nem bukik el, mert a PHP 8 a legrövidebb visszaolvasható
+  alakot írja ki. A domain-metódust a property-teszt méri.

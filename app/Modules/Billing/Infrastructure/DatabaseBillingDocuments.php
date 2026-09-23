@@ -36,6 +36,7 @@ final class DatabaseBillingDocuments implements BillingDocuments
         private readonly AuditLog $audit,
         private readonly CurrentActor $actors,
         private readonly Outbox $outbox,
+        private readonly DocumentRows $rows,
     ) {}
 
     public function find(string $documentId): DocumentRef
@@ -810,25 +811,7 @@ final class DatabaseBillingDocuments implements BillingDocuments
 
     private function toRef(object $row): DocumentRef
     {
-        $currency = $this->currencies->get((string) $row->currency);
-
-        return new DocumentRef(
-            id: (string) $row->id,
-            subscriptionId: (string) $row->subscription_id,
-            customerId: (string) $row->customer_id,
-            status: DocumentStatus::from((string) $row->status),
-            periodStart: Carbon::parse((string) $row->period_start),
-            periodEnd: Carbon::parse((string) $row->period_end),
-            subtotal: Money::of((int) $row->subtotal_minor, $currency),
-            discount: Money::of((int) $row->discount_minor, $currency),
-            tax: Money::of((int) $row->tax_minor, $currency),
-            total: Money::of((int) $row->total_minor, $currency),
-            credited: Money::of((int) $row->credited_total_minor, $currency),
-            creditedTax: Money::of((int) $row->credited_tax_minor, $currency),
-            finalizedAt: $row->finalized_at === null ? null : Carbon::parse((string) $row->finalized_at),
-            voidedAt: $row->voided_at === null ? null : Carbon::parse((string) $row->voided_at),
-            writtenOffAt: $row->written_off_at === null ? null : Carbon::parse((string) $row->written_off_at),
-        );
+        return $this->rows->toRef($row);
     }
 
     private function credits(): Builder

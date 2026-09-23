@@ -21,6 +21,9 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         // Személyes adat: név, e-mail, cím, adóazonosító, kártya.
         'GET admin/customers' => 'support',
         'GET admin/customers/{customer}' => 'support',
+        // Pénz: összegek, adó, fiskális sorszámok.
+        'GET admin/documents' => 'finance',
+        'GET admin/documents/{document}' => 'finance',
         // A legszélesebb rálátás.
         'GET admin/audit' => 'admin',
         // Minden bérlő egyszerre, összesítve.

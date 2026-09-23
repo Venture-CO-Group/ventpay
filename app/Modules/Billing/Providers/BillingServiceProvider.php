@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Providers;
 
+use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingRun;
 use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
+use App\Modules\Billing\Infrastructure\DatabaseBillingDocumentBrowse;
 use App\Modules\Billing\Infrastructure\DatabaseBillingDocuments;
 use App\Modules\Billing\Infrastructure\DatabaseBillingRun;
 use App\Modules\Billing\Infrastructure\PhaseProrationPlanner;
@@ -25,6 +27,7 @@ final class BillingServiceProvider extends ModuleServiceProvider
         return [
             ProrationPlanner::class => PhaseProrationPlanner::class,
             BillingRun::class => DatabaseBillingRun::class,
+            BillingDocumentBrowse::class => DatabaseBillingDocumentBrowse::class,
             BillingDocuments::class => DatabaseBillingDocuments::class,
         ];
     }

@@ -156,6 +156,11 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // ad (spec 21.3), mielőtt bármi az adatbázisig érne.
         'GET admin/customers',
         'GET admin/customers/{customer}',
+        // A számlázási dokumentumok: összegek, adó, fiskális sorszám —
+        // `admin.session:finance`, `throttle:ventpay-admin`, `web`. Minden
+        // összeg formázva megy ki, a képernyő nem számol.
+        'GET admin/documents',
+        'GET admin/documents/{document}',
         // MI VÉDI, a másik kettővel együtt: az `admin.session:<szerepkör>`
         // middleware ventSSO-identitást KÖVETEL a munkamenetben és
         // szerepkört néz hozzá; a `throttle:ventpay-admin` ugyanazt a

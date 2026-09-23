@@ -21,7 +21,7 @@ const screens = [
   { key: 'subscriptions', href: '/admin/subscriptions', built: true },
   { key: 'customers', href: '/admin/customers', built: true },
   { key: 'catalog', href: '/admin/catalog', built: false },
-  { key: 'documents', href: '/admin/documents', built: false },
+  { key: 'documents', href: '/admin/documents', built: true },
   { key: 'payments', href: '/admin/payments', built: false },
   { key: 'dunning', href: '/admin/dunning', built: false },
   { key: 'ledger', href: '/admin/ledger', built: false },
