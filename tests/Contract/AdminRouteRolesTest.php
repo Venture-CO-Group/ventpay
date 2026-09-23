@@ -1,0 +1,53 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Minden admin útvonal PONTOSAN azt a szerepkört kéri, amit itt rögzítünk.
+ *
+ * Az útvonalak LISTÁJÁT eddig is mérte teszt (`ApiRouteGuardTest`), a
+ * szerepkörüket nem. A review mutatta meg a rést: ha az ügyfélprofil a
+ * readonly csoportba csúszna, a lista ugyanaz maradna, minden zöld volna, és
+ * név, cím, adószám nyílna meg annak, aki csak bevételt olvas.
+ *
+ * Egy új képernyőnek itt kell megjelennie a szerepkörével — ez szándékos
+ * súrlódás: a szerepkör döntés, nem alapértelmezés.
+ */
+it('minden admin útvonal a rögzített szerepkört kéri', function () {
+    $expected = [
+        'GET admin' => 'readonly',
+        'GET admin/subscriptions' => 'readonly',
+        'POST admin/tenant' => 'readonly',
+        // Személyes adat: név, e-mail, cím, adóazonosító, kártya.
+        'GET admin/customers' => 'support',
+        'GET admin/customers/{customer}' => 'support',
+        // A legszélesebb rálátás.
+        'GET admin/audit' => 'admin',
+        // Minden bérlő egyszerre, összesítve.
+        'GET admin/platform' => 'owner',
+    ];
+
+    $actual = [];
+
+    foreach (app('router')->getRoutes() as $route) {
+        if (! str_starts_with($route->uri(), 'admin')) {
+            continue;
+        }
+
+        $roles = array_values(array_filter(
+            $route->gatherMiddleware(),
+            fn (string $m): bool => str_starts_with($m, 'admin.session'),
+        ));
+
+        // PONTOSAN EGY. Kettő esetén a szigorúbb is futna, de a táblázat
+        // akkor már nem mondaná meg, mi a szándék.
+        $actual[$route->methods()[0].' '.$route->uri()] = count($roles) === 1
+            ? (explode(':', $roles[0])[1] ?? 'readonly')
+            : 'HIÁNYZIK vagy TÖBB: '.implode(', ', $roles);
+    }
+
+    ksort($expected);
+    ksort($actual);
+
+    expect($actual)->toBe($expected);
+});

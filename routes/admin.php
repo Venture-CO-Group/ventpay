@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Http\Controllers\AuditController;
+use App\Modules\Admin\Http\Controllers\CustomerController;
+use App\Modules\Admin\Http\Controllers\CustomersController;
 use App\Modules\Admin\Http\Controllers\DashboardController;
 use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
 use App\Modules\Admin\Http\Controllers\SelectTenantController;
@@ -45,6 +48,20 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::get('/', DashboardController::class)->name('dashboard');
             Route::get('/subscriptions', SubscriptionsController::class)->name('subscriptions');
             Route::post('/tenant', SelectTenantController::class)->name('tenant.select');
+        });
+
+        // Who the customers ARE: names, e-mail addresses, tax identities.
+        // Personal data, so `support` and above — `readonly` reads revenue
+        // figures and has no need to know whose they are.
+        Route::middleware('admin.session:support')->group(function (): void {
+            Route::get('/customers', CustomersController::class)->name('customers');
+            Route::get('/customers/{customer}', CustomerController::class)->name('customer');
+        });
+
+        // Every write, who and what changed: the widest view there is, so
+        // `admin` — customer data changes and connector changes are in it.
+        Route::middleware('admin.session:admin')->group(function (): void {
+            Route::get('/audit', AuditController::class)->name('audit');
         });
 
         // EVERY tenant at once, AGGREGATED. `owner`, and nothing less.

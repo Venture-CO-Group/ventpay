@@ -7,6 +7,7 @@ namespace App\Modules\Platform\Providers;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\AuditTrail;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\FileStore;
@@ -20,6 +21,7 @@ use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Rounding;
 use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditLog;
+use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditTrail;
 use App\Modules\Platform\Infrastructure\Audit\RequestActor;
 use App\Modules\Platform\Infrastructure\DatabaseMaintenanceLog;
 use App\Modules\Platform\Infrastructure\Idempotency\DatabaseIdempotencyStore;
@@ -60,6 +62,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             Currencies::class => DatabaseCurrencies::class,
             IdempotencyStore::class => DatabaseIdempotencyStore::class,
             AuditLog::class => DatabaseAuditLog::class,
+            AuditTrail::class => DatabaseAuditTrail::class,
             MaintenanceLog::class => DatabaseMaintenanceLog::class,
             Outbox::class => DatabaseOutbox::class,
             Trace::class => ContextTrace::class,

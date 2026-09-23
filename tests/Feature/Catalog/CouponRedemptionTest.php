@@ -253,7 +253,13 @@ it('a kupon létrehozása és kikapcsolása is auditsort hagy', function () {
     $this->coupons->create('WELCOME', percentage: Percentage::fromPercent(20), duration: CouponDuration::Once);
     $this->coupons->deactivate('WELCOME');
 
-    expect(DB::table('audit_logs')->where('resource_type', 'coupon')->pluck('action')->all())
+    // BY `sequence`, the trail's own order. Both rows are written in one
+    // request, and `now()` is frozen for a request, so they share their
+    // `created_at` to the microsecond — ordering by it (as a first attempt at
+    // fixing this test did) still flips one run in five, on the random id.
+    // `add_audit_log_sequence` exists for exactly this.
+    expect(DB::table('audit_logs')->where('resource_type', 'coupon')
+        ->orderBy('sequence')->pluck('action')->all())
         ->toBe(['coupon.created', 'coupon.deactivated']);
 });
 
