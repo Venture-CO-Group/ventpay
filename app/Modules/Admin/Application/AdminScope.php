@@ -95,6 +95,37 @@ final readonly class AdminScope
     }
 
     /**
+     * The tenant this session is looking at — if it may still look at it.
+     *
+     * RE-CHECKED ON EVERY READ, not only when the selector stores it: a tenant
+     * can be deleted or suspended while a session is open, and the session
+     * would carry the id on. Row level security would then answer with
+     * nothing, and the screen would render a confident "no customers" or "no
+     * revenue" with a tenant id beside it.
+     *
+     * ONE PLACE, because every screen needs it. It lived inline in the
+     * dashboard and the subscription list, and the next nine screens would
+     * have been nine more copies of a rule a mutation test once caught
+     * missing.
+     */
+    public function sessionTenant(): ?string
+    {
+        $tenantId = session(self::SESSION_KEY);
+
+        if (! is_string($tenantId)) {
+            return null;
+        }
+
+        foreach ($this->selectableTenants() as $tenant) {
+            if ($tenant->id === $tenantId) {
+                return $tenantId;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Run the reader for one tenant.
      *
      * @template T

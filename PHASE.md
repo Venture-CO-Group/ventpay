@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1b — a money rail (`feat/m5-money-rail`)
+**Aktuális packet:** M5.1c-1 — közös kurzor, Ügyfelek, Audit (`feat/m5-admin-screens`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5206,3 +5206,41 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
   fizetési út magtábláján lévő kényszer saját review-t érdemel.
 
 `make check` a harmadik kör után: lásd a PR utolsó CI-futását.
+
+
+## M5.1c packet — a maradék kilenc admin képernyő (2026-09-23)
+
+Öt PR, mert egyetlen óriás-PR-on a review körök összefolynának:
+
+| Rész | Tartalom | Állapot |
+|---|---|---|
+| c-1 | közös kurzor · Ügyfelek · Audit | 🟡 PR nyitva |
+| c-2 | Számlázási dokumentumok · Fizetések | ⬜ |
+| c-3 | Ledger · Tokenek · Dunning (+ a rail `step` forrása) | ⬜ |
+| c-4 | Katalógus · Connectorok (titok csak cserélhető, éles kapcsoló csak kijelzés) | ⬜ |
+| c-5 | Playwright mind a 11 képernyőre | ⬜ |
+
+### c-1: amit mértünk, és ami közben kiderült
+
+- **A kurzor egyszer van megírva.** A `Platform\Domain\Paging\KeysetCursor`
+  hordozza mindazt, amit az M5.1b három review köre kiderített. Egy
+  szerződéses teszt megbuktat minden modult, ami keyset-feltételt köt a közös
+  dekódoló nélkül. A reviewer egyszeri, 250 000 bemenetes fuzzolása 5 000
+  mutációs, rögzített seedű fuzz-teszt lett, ami minden buildben lefut.
+- **Az audit sorrendje a `sequence`, nem az időbélyeg.** Egy instabil
+  kuponteszt vezetett rá: egy kérés minden auditsora ugyanazt a `created_at`-et
+  kapja, mert a `now()` a kérésre befagy. Az én első audit-listám
+  `(created_at, id)` szerint lapozott, tehát egy kérés írásait véletlen
+  sorrendben mutatta volna. Most `sequence` szerint lapoz (`SequenceCursor`).
+  A teszt determinisztikusan bukik a régi rendezésen, mert az azonosítók
+  fordított sorrendben vannak választva.
+- **A régebben kiírt titkot olvasáskor is kitakarjuk.** Az audit nyolc évig
+  append-only, egy egyszer kiírt értéket ventPayen belülről nem lehet
+  eltávolítani. Ha a tiltólista bővül, a már meglévő sorokra a képernyő az
+  egyetlen hely, ahol még hatni tud.
+- **Szerepkörök:** Ügyfelek `support` (személyes adat), Audit `admin` (a
+  legszélesebb rálátás). A kártyáról csak a márka és az utolsó négy jegy
+  látszik; a PSP tokenje és a szolgáltató neve ki sem jön az adatbázisból.
+- **404 minden nem-saját ügyfélre**, a nem-uuid azonosítóra is, mielőtt
+  bármi az adatbázisig érne (spec 21.3). A 404-es tesztek megírásukkor
+  implementáció nélkül is zöldek voltak; pozitív kontrollt kaptak.

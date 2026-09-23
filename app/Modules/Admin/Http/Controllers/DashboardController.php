@@ -47,19 +47,12 @@ final class DashboardController
         RevenueReport $revenue,
         SubscriptionsReport $subscriptions,
     ): Response {
-        $tenantId = session(AdminScope::SESSION_KEY);
+        // Re-checked on read: see `AdminScope::sessionTenant()`.
+        $tenantId = $scope->sessionTenant();
 
-        $selectable = $scope->selectableTenants();
+        if ($tenantId === null) {
+            $selectable = $scope->selectableTenants();
 
-        // RE-CHECKED ON READ, not only on write. The selector validates
-        // against the list when it stores the id — but a tenant can be
-        // deleted or suspended while a session is open, and the session would
-        // carry the id on. Row level security then answers with nothing, and
-        // the screen renders exactly the confident zero this whole class
-        // exists to stop, only now with a tenant id beside it.
-        $known = array_map(fn ($tenant): string => $tenant->id, $selectable);
-
-        if (! is_string($tenantId) || ! in_array($tenantId, $known, true)) {
             // NOT ZEROES. A dashboard that renders an empty business because
             // nobody told it whose business to render is the failure this
             // whole screen exists to catch, performed by the screen itself.

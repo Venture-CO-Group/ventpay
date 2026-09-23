@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Customers\Providers;
 
+use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Customers\Infrastructure\DatabaseCustomerBrowse;
 use App\Modules\Customers\Infrastructure\DatabaseCustomers;
 use App\Providers\ModuleServiceProvider;
 
@@ -19,6 +21,7 @@ final class CustomersServiceProvider extends ModuleServiceProvider
     public function contractBindings(): array
     {
         return [
+            CustomerBrowse::class => DatabaseCustomerBrowse::class,
             Customers::class => DatabaseCustomers::class,
         ];
     }

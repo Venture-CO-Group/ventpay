@@ -145,6 +145,17 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // képernyőt rendel. A `/v1` őrei tényleg nem látják, és nem is
         // kell — ez nem az a szerződés.
         'GET admin',
+        // Az audit-napló: minden írás, ki és mi változott. A legszélesebb
+        // rálátás, ezért `admin.session:admin`, plusz `throttle:ventpay-admin`
+        // és `web`. A változások OLVASÁSKOR is kitakarva mennek ki.
+        'GET admin/audit',
+        // Az ügyfél-lista és -profil. SZEMÉLYES ADAT, ezért
+        // `admin.session:support` — a `readonly` bevételt olvas, azt nem,
+        // hogy kié. Plusz `throttle:ventpay-admin` és `web`. A profil
+        // idegen bérlő, nem létező és nem-uuid azonosítóra egyaránt 404-et
+        // ad (spec 21.3), mielőtt bármi az adatbázisig érne.
+        'GET admin/customers',
+        'GET admin/customers/{customer}',
         // MI VÉDI, a másik kettővel együtt: az `admin.session:<szerepkör>`
         // middleware ventSSO-identitást KÖVETEL a munkamenetben és
         // szerepkört néz hozzá; a `throttle:ventpay-admin` ugyanazt a

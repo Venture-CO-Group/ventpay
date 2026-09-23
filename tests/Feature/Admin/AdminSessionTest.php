@@ -235,7 +235,7 @@ it('az ÉLES KAPCSOLÓK látszanak — itt veszi észre valaki, hogy a számláz
         );
 });
 
-it('mindhárom admin útvonal ÜTEMKORLÁTOZOTT — a két drága GET is', function () {
+it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function () {
     // A meglévő gyökér-útvonal teszt csak az ÍRHATÓ metódusokra szűkít, tehát
     // a `POST /admin/tenant` fedve volt, a két GET viszont nem — pedig épp
     // azok futtatják a teljes táblás riport-olvasásokat. Egy kiesés itt ma
@@ -247,7 +247,7 @@ it('mindhárom admin útvonal ÜTEMKORLÁTOZOTT — a két drága GET is', funct
     // Minden új admin útvonalnak itt kell megjelennie — és ez szándékos
     // súrlódás: egy ütemkorlát nélkül becsúszó képernyő ugyanazt a teljes
     // táblás olvasást futtatná, limiter nélkül.
-    expect($routes)->toHaveCount(4);
+    expect($routes)->toHaveCount(7);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())

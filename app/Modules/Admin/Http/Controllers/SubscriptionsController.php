@@ -30,11 +30,9 @@ final class SubscriptionsController
 {
     public function __invoke(Request $request, AdminScope $scope, SubscriptionBrowse $browse): Response
     {
-        $tenantId = session(AdminScope::SESSION_KEY);
+        $tenantId = $scope->sessionTenant();
 
-        $known = array_map(fn ($tenant): string => $tenant->id, $scope->selectableTenants());
-
-        if (! is_string($tenantId) || ! in_array($tenantId, $known, true)) {
+        if ($tenantId === null) {
             // The same refusal the dashboard makes, for the same reason:
             // without a tenant every read returns nothing, and a list that
             // renders "no subscriptions" when it simply does not know whose
@@ -48,7 +46,7 @@ final class SubscriptionsController
             $tenantId,
             fn () => $browse->page(
                 cursor: is_string($request->query('cursor')) ? $request->query('cursor') : null,
-                limit: $this->limit($request->query('limit')),
+                limit: PageSize::from($request->query('limit')),
                 state: $state,
             ),
         );
@@ -86,30 +84,6 @@ final class SubscriptionsController
             ),
             'nextCursor' => $page->nextCursor,
         ]);
-    }
-
-    /**
-     * A page size, and the reason the contract's ceiling is not decoration.
-     *
-     * `SubscriptionBrowse` clamps to 100 and its comment says "bounded,
-     * because the caller is a URL" — WHICH WAS NOT TRUE while no caller ever
-     * passed one: the ceiling defended nothing and nothing measured it. Either
-     * the sentence goes or the parameter arrives; the parameter is the useful
-     * half, because a list screen does want a page size, and now the clamp is
-     * on the real path rather than aspirational.
-     *
-     * A garbage value is the default, for the same reason a garbage `state`
-     * is: a mistyped URL is not an error worth a screen somebody cannot open.
-     */
-    private function limit(mixed $wanted): int
-    {
-        // An INTEGER, not "numeric": `is_numeric` admits `1e999`, which
-        // casts to 0 and was then floored to a one-row page — a typo that
-        // quietly turned the list into a trickle. A whole number or the
-        // default; the contract clamps whichever arrives.
-        $limit = is_string($wanted) ? filter_var($wanted, FILTER_VALIDATE_INT) : false;
-
-        return $limit === false ? 25 : $limit;
     }
 
     /**

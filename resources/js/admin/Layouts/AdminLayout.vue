@@ -19,7 +19,7 @@ const identity = computed(() => page.props.identity as { name?: string; email?: 
 const screens = [
   { key: 'dashboard', href: '/admin', built: true },
   { key: 'subscriptions', href: '/admin/subscriptions', built: true },
-  { key: 'customers', href: '/admin/customers', built: false },
+  { key: 'customers', href: '/admin/customers', built: true },
   { key: 'catalog', href: '/admin/catalog', built: false },
   { key: 'documents', href: '/admin/documents', built: false },
   { key: 'payments', href: '/admin/payments', built: false },
@@ -27,7 +27,7 @@ const screens = [
   { key: 'ledger', href: '/admin/ledger', built: false },
   { key: 'tokens', href: '/admin/tokens', built: false },
   { key: 'connectors', href: '/admin/connectors', built: false },
-  { key: 'audit', href: '/admin/audit', built: false },
+  { key: 'audit', href: '/admin/audit', built: true },
 ] as const
 
 const current = computed(() => page.url.split('?')[0])
