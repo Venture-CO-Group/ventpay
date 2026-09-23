@@ -5253,10 +5253,22 @@ döntésre. A sortörés-kérdés testvére, az viszont döntést igényel: HUMA
 
 ### c-2a: számlázási dokumentumok
 
-- **Minden összeg formázva jön a backendtől**, a „fennálló” is, amit a
-  `DocumentRef::outstanding()` számol, egész számokkal. Egy teszt jóváírt
-  bizonylaton méri, mert a rendszer egyszer már elkövette, hogy a jóváírás után
-  is a végösszeget terhelte.
+- **A „tartozás” állapotfüggő, és az első változatom nem volt az.**
+  Minden állapotban a `total − credited`-et mutattam „Fennálló” címkével, és a
+  tesztem csak nyitott bizonylatot mért. A review futtatva mutatta meg, mi
+  következett ebből:
+  - a „Fizetve” szűrőn minden sor a teljes végösszeggel állt;
+  - az érvénytelen és a leírt bizonylat is tartozást mutatott;
+  - egy fizetés után jóváírt bizonylat tartozást mutatott ott, ahol az
+    ügyfélnek járt vissza pénz.
+
+  Most a Billing Domain `DocumentBalance`-a olvassa állapotonként: tartozás,
+  visszatérítendő (a jóváírás-sorok `refund_due_minor`-jából, nem a
+  `credited`-ből), leírt nettó, és visszafordításra váró ÁFA. Mind az öt
+  állapotra van teszt, a fizetés előtti és utáni jóváírásra is.
+- **Kézi ellenőrzésre váró adónál nincs kulcs.** A sor ilyenkor 0-t tart, és
+  a számlázási út már most megtagadja, hogy ezt kulcsként kiírja, mert az azt
+  állítaná, hogy az ügylet nulla kulccsal adózik.
 - **Az adó a rögzített döntés**, nem a sorok aránya. A kulcsot a
   `RecordedDetermination::rateLabel()` formázza egész aritmetikával; a
   property-teszt mind a 10 001 bázispontot visszaolvassa.

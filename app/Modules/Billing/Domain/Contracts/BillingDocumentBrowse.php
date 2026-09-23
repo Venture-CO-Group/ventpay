@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Domain\Contracts;
 
+use App\Modules\Billing\Domain\Documents\DocumentBalance;
 use App\Modules\Billing\Domain\Documents\DocumentLine;
 use App\Modules\Billing\Domain\Documents\DocumentPage;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
@@ -37,4 +38,15 @@ interface BillingDocumentBrowse
      * @return list<DocumentLine>
      */
     public function lines(string $documentId): array;
+
+    /**
+     * Each document's balance as a person reads it — owed, refund due,
+     * written off, tax awaiting reversal — by status (`DocumentBalance`).
+     *
+     * One query for all of them, so a list page does not ask once per row.
+     *
+     * @param  list<DocumentRef>  $documents
+     * @return array<string, DocumentBalance> keyed by document id
+     */
+    public function balances(array $documents): array;
 }

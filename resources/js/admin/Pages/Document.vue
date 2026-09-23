@@ -42,10 +42,14 @@ defineProps<{
     tax: string
     total: string
     credited: string
-    outstanding: string
+    // Per status, from the server (`DocumentBalance`). Null = not applicable.
+    owed: string | null
+    refundDue: string | null
+    writtenOff: string | null
+    taxAwaitingReversal: string | null
   }
   lines: Line[]
-  tax: { treatment: string; rate: string; reference: string } | null
+  tax: { treatment: string; rate: string | null; reference: string | null } | null
   fiscal: Fiscal[]
 }>()
 
@@ -79,9 +83,25 @@ const columns = computed<VtColumn<Line>[]>(() => [
       <VtGlassPanel as="section" class="doc__panel" :aria-label="t('document.amounts')">
         <h2 class="doc__heading">{{ t('document.amounts') }}</h2>
         <dl class="doc__facts">
-          <div v-for="field in ['subtotal', 'discount', 'tax', 'total', 'credited', 'outstanding'] as const" :key="field" class="doc__fact">
+          <div v-for="field in ['subtotal', 'discount', 'tax', 'total', 'credited'] as const" :key="field" class="doc__fact">
             <dt class="doc__label">{{ t(`document.${field}`) }}</dt>
             <dd class="doc__value doc__number">{{ document[field] }}</dd>
+          </div>
+          <div class="doc__fact">
+            <dt class="doc__label">{{ t('document.owed') }}</dt>
+            <dd class="doc__value doc__number">{{ document.owed ?? t('documents.notYet') }}</dd>
+          </div>
+          <div v-if="document.refundDue" class="doc__fact">
+            <dt class="doc__label">{{ t('document.refundDue') }}</dt>
+            <dd class="doc__value doc__number doc__attention">{{ document.refundDue }}</dd>
+          </div>
+          <div v-if="document.writtenOff" class="doc__fact">
+            <dt class="doc__label">{{ t('document.writtenOffAmount') }}</dt>
+            <dd class="doc__value doc__number">{{ document.writtenOff }}</dd>
+          </div>
+          <div v-if="document.taxAwaitingReversal" class="doc__fact">
+            <dt class="doc__label">{{ t('document.taxAwaitingReversal') }}</dt>
+            <dd class="doc__value doc__number doc__attention">{{ document.taxAwaitingReversal }}</dd>
           </div>
         </dl>
       </VtGlassPanel>
@@ -126,10 +146,13 @@ const columns = computed<VtColumn<Line>[]>(() => [
             <dt class="doc__label">{{ t('document.treatment') }}</dt>
             <dd class="doc__value">{{ t(`taxTreatment.${tax.treatment}`) }}</dd>
           </div>
-          <div class="doc__fact">
+          <div v-if="tax.rate" class="doc__fact">
             <dt class="doc__label">{{ t('document.rate') }}</dt>
             <dd class="doc__value doc__number">{{ tax.rate }}</dd>
           </div>
+          <!-- Under manual review there is no rate: the row's 0 would be a
+               claim that the supply is taxed at nothing. -->
+          <p v-if="!tax.rate" class="doc__missing">{{ t('document.awaitingReview') }}</p>
           <div v-if="tax.reference" class="doc__fact">
             <dt class="doc__label">{{ t('document.reference') }}</dt>
             <dd class="doc__value">{{ tax.reference }}</dd>
@@ -252,6 +275,10 @@ const columns = computed<VtColumn<Line>[]>(() => [
 .doc__number {
   font-family: var(--vt-font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+.doc__attention {
+  color: var(--vt-color-warning);
 }
 
 .doc__missing {

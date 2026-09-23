@@ -17,7 +17,10 @@ type Row = {
   periodEnd: string
   finalizedAt: string | null
   total: string
-  outstanding: string
+  // Read per status on the server: null on a draft (not a claim yet).
+  owed: string | null
+  // Credited after payment, to be paid back. Null when nothing is.
+  refundDue: string | null
 }
 
 const props = defineProps<{
@@ -78,8 +81,10 @@ function moreHref(): string {
               <span class="docs__value">{{ row.total }}</span>
             </div>
             <div class="docs__amount">
-              <span class="docs__label">{{ t('documents.outstanding') }}</span>
-              <span class="docs__value">{{ row.outstanding }}</span>
+              <span class="docs__label">{{ t('documents.owed') }}</span>
+              <span class="docs__value">{{ row.owed ?? t('documents.notYet') }}</span>
+              <!-- A refund is its own fact, not a negative debt. -->
+              <span v-if="row.refundDue" class="docs__refund">{{ t('documents.refundDue', { amount: row.refundDue }) }}</span>
             </div>
           </VtGlassPanel>
         </li>
@@ -174,6 +179,11 @@ function moreHref(): string {
 
 .docs__value {
   font-variant-numeric: tabular-nums;
+}
+
+.docs__refund {
+  color: var(--vt-color-warning);
+  font-size: var(--vt-fs-body-sm);
 }
 
 .docs__empty {

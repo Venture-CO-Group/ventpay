@@ -19,9 +19,12 @@ use Inertia\Response;
  * `finance` AND ABOVE, set on the route: amounts, tax, fiscal numbers.
  *
  * EVERY AMOUNT LEAVES FORMATTED, as a string. The front end does not compute
- * money (CLAUDE.md §11) — not even the outstanding figure, which is
- * `total − credited` and is computed here, by `DocumentRef::outstanding()`,
- * in minor units.
+ * money (CLAUDE.md §11).
+ *
+ * "OWED" IS READ PER STATUS (`DocumentBalance`), and the first version was
+ * not: it showed `total − credited` as outstanding on every row, so the
+ * "Paid" filter listed every document at its full total, and a document
+ * credited after payment showed a debt where a refund was due.
  */
 final class DocumentsController
 {
@@ -40,14 +43,18 @@ final class DocumentsController
         $wanted = $request->query('status');
         $status = is_string($wanted) ? DocumentStatus::tryFrom($wanted) : null;
 
-        [$page, $names] = $scope->forTenant($tenantId, function () use ($documents, $customers, $request, $status): array {
+        [$page, $names, $balances] = $scope->forTenant($tenantId, function () use ($documents, $customers, $request, $status): array {
             $page = $documents->page(
                 cursor: is_string($request->query('cursor')) ? $request->query('cursor') : null,
                 limit: PageSize::from($request->query('limit')),
                 status: $status,
             );
 
-            return [$page, $customers->namesOf(array_map(fn (DocumentRef $d): string => $d->customerId, $page->documents))];
+            return [
+                $page,
+                $customers->namesOf(array_map(fn (DocumentRef $d): string => $d->customerId, $page->documents)),
+                $documents->balances($page->documents),
+            ];
         });
 
         return Inertia::render('Documents', [
@@ -62,7 +69,8 @@ final class DocumentsController
                 'periodEnd' => $document->periodEnd->toDateString(),
                 'finalizedAt' => $document->finalizedAt?->toDateString(),
                 'total' => $document->total->formatted(),
-                'outstanding' => $document->outstanding()->formatted(),
+                'owed' => $balances[$document->id]->owed?->formatted(),
+                'refundDue' => $balances[$document->id]->refundDue?->formatted(),
             ], $page->documents),
             'nextCursor' => $page->nextCursor,
         ]);

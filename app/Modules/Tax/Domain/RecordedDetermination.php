@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Tax\Domain;
 
+use InvalidArgumentException;
+
 /**
  * A determination as another module may read it back.
  *
@@ -28,7 +30,14 @@ final readonly class RecordedDetermination
          * supply, which needs no basis beyond the rate itself.
          */
         public string $reference,
-    ) {}
+    ) {
+        // The column is a plain integer on Postgres — `unsignedInteger` does
+        // not constrain there — and `rateLabel()` would print `-5.-5%` for
+        // -550. A negative rate is corrupt data, so it is refused loudly.
+        if ($rateBps < 0) {
+            throw new InvalidArgumentException("A tax rate cannot be negative ({$rateBps} basis points).");
+        }
+    }
 
     /**
      * The rate as a person reads it: `2700` → `27%`, `550` → `5.5%`.

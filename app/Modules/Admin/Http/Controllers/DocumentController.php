@@ -48,6 +48,7 @@ final class DocumentController
 
             return [
                 'ref' => $ref,
+                'balance' => $documents->balances([$ref])[$ref->id],
                 'lines' => $documents->lines($ref->id),
                 'name' => $customers->namesOf([$ref->customerId])[$ref->customerId] ?? null,
                 'tax' => $taxes->forDocument($ref->id),
@@ -77,7 +78,12 @@ final class DocumentController
                 'tax' => $ref->tax->formatted(),
                 'total' => $ref->total->formatted(),
                 'credited' => $ref->credited->formatted(),
-                'outstanding' => $ref->outstanding()->formatted(),
+                // Read per status — see `DocumentBalance`. Null means "not a
+                // question yet" (a draft owes nothing YET) or "nothing here".
+                'owed' => $found['balance']->owed?->formatted(),
+                'refundDue' => $found['balance']->refundDue?->formatted(),
+                'writtenOff' => $found['balance']->writtenOff?->formatted(),
+                'taxAwaitingReversal' => $found['balance']->taxAwaitingReversal?->formatted(),
             ],
             'lines' => array_map(fn (DocumentLine $line): array => [
                 'lineNumber' => $line->lineNumber,
@@ -91,10 +97,15 @@ final class DocumentController
             ], $found['lines']),
             // Null until the tax engine has decided — a draft often has not,
             // and "not decided yet" must not read as "no tax".
+            //
+            // AND NO RATE WHILE IT AWAITS MANUAL REVIEW. The row holds 0 then,
+            // and the invoicing path already refuses to print that 0 as a
+            // rate — it would be a positive claim that the supply is taxed at
+            // nothing. The screen must not say what the invoicer will not.
             'tax' => $tax === null ? null : [
                 'treatment' => $tax->treatment->value,
-                'rate' => $tax->rateLabel(),
-                'reference' => $tax->reference,
+                'rate' => $tax->treatment->isDecided() ? $tax->rateLabel() : null,
+                'reference' => $tax->treatment->isDecided() ? $tax->reference : null,
             ],
             'fiscal' => array_map(fn (FiscalRecord $record): array => [
                 'kind' => $record->kind->value,

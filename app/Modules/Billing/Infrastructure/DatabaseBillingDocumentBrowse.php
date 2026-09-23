@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
+use App\Modules\Billing\Domain\Documents\DocumentBalance;
 use App\Modules\Billing\Domain\Documents\DocumentLine;
 use App\Modules\Billing\Domain\Documents\DocumentPage;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
@@ -102,5 +103,30 @@ final readonly class DatabaseBillingDocumentBrowse implements BillingDocumentBro
             })
             ->values()
             ->all();
+    }
+
+    public function balances(array $documents): array
+    {
+        if ($documents === []) {
+            return [];
+        }
+
+        // Refund due is what the credit rows say, per row: a credit issued
+        // after payment splits into `refund_due_minor`, one issued before it
+        // into `receivable_relief_minor`. Summing `credited` would count both.
+        $refunds = $this->database->connection()->table('billing_document_credits')
+            ->selectRaw('billing_document_id, sum(refund_due_minor) as refund_due_minor')
+            ->whereIn('billing_document_id', array_map(fn (DocumentRef $d): string => $d->id, $documents))
+            ->groupBy('billing_document_id')
+            ->pluck('refund_due_minor', 'billing_document_id');
+
+        $balances = [];
+
+        foreach ($documents as $document) {
+            $refundDue = Money::of((int) ($refunds[$document->id] ?? 0), $document->total->currency);
+            $balances[$document->id] = DocumentBalance::of($document, $refundDue);
+        }
+
+        return $balances;
     }
 }

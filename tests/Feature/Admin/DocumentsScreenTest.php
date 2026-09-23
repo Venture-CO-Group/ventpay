@@ -86,7 +86,7 @@ it('a lista a bizonylatokat mutatja, az összeg a backendtől FORMÁZVA jön', f
         ->and($rows[0]['customerName'])->toBe('Teszt Ügyfél')
         // Egy formázott sztring, nem egy szám, amit a képernyő alakítana.
         ->and($rows[0]['total'])->toBeString()->toContain('16')
-        ->and($rows[0]['outstanding'])->toBeString();
+        ->and($rows[0]['owed'])->toBeString();
 });
 
 it('a lista CSAK a rögzített mezőket viszi ki', function () {
@@ -95,7 +95,7 @@ it('a lista CSAK a rögzített mezőket viszi ki', function () {
     $row = $this->withSession($this->session)->get('/admin/documents')->viewData('page')['props']['documents'][0];
 
     expect(array_keys($row))->toEqualCanonicalizing([
-        'id', 'customerId', 'customerName', 'status', 'periodStart', 'periodEnd', 'finalizedAt', 'total', 'outstanding',
+        'id', 'customerId', 'customerName', 'status', 'periodStart', 'periodEnd', 'finalizedAt', 'total', 'owed', 'refundDue',
     ]);
 });
 
@@ -218,20 +218,117 @@ it('bérlő nélkül a választást kéri', function () {
     expect($props['tenant'])->toBeNull()->and($props['documents'])->toBe([]);
 });
 
-it('a FENNÁLLÓ összeg a jóváírással csökkentett, nem a végösszeg', function () {
-    // A rendszer egyszer már elkövette ezt: a beszedés a jóváírás után is az
-    // eredeti végösszeget terhelte. A képernyőn ugyanez a hiba azt mondaná
-    // egy könyvelőnek, hogy többel tartozik az ügyfél, mint amennyivel.
+/**
+ * A „tartozás" ÁLLAPOTFÜGGŐ — és az első alakom nem volt az.
+ *
+ * `total − credited`-et mutattam „Fennálló" címkével minden állapotban, és a
+ * tesztem csak a nyitott bizonylatot mérte. A review futtatva mutatta meg: a
+ * fizetett, az érvénytelen és a leírt bizonylat is a teljes végösszeggel állt
+ * a listán — a „Fizetve" szűrőn MINDEN sor hamisat mondott —, és egy fizetés
+ * után jóváírt bizonylaton a képernyő tartozást mutatott ott, ahol az
+ * ügyfélnek járt vissza pénz.
+ *
+ * @return array<string, mixed>
+ */
+function document_props(object $test, string $id): array
+{
+    return $test->withSession($test->session)->get("/admin/documents/{$id}")->viewData('page')['props']['document'];
+}
+
+it('NYITOTT: a tartozás a jóváírással csökkentett fennálló', function () {
     $id = ($this->finalized)();
     $huf = app(Currencies::class)->get('HUF');
+    app(BillingDocuments::class)->credit($id, Money::of(1_000, $huf), 'teszt', 'c-'.Str::random(8));
 
-    app(BillingDocuments::class)->credit($id, Money::of(1_000, $huf), 'teszt jóváírás', 'credit-'.Str::random(8));
-
-    $document = $this->withSession($this->session)->get("/admin/documents/{$id}")->viewData('page')['props']['document'];
+    $doc = document_props($this, $id);
     $row = $this->withSession($this->session)->get('/admin/documents')->viewData('page')['props']['documents'][0];
 
-    expect($document['outstanding'])->toBe(Money::of(15_510, $huf)->formatted())
-        ->and($document['total'])->toBe(Money::of(16_510, $huf)->formatted())
-        ->and($document['credited'])->toBe(Money::of(1_000, $huf)->formatted())
-        ->and($row['outstanding'])->toBe(Money::of(15_510, $huf)->formatted());
+    expect($doc['owed'])->toBe(Money::of(15_510, $huf)->formatted())
+        ->and($doc['refundDue'])->toBeNull()
+        ->and($doc['writtenOff'])->toBeNull()
+        ->and($row['owed'])->toBe(Money::of(15_510, $huf)->formatted());
+});
+
+it('FIZETVE: nincs tartozás', function () {
+    $id = ($this->finalized)();
+    app(BillingDocuments::class)->markPaid($id, 'pay-1');
+
+    $doc = document_props($this, $id);
+    $row = $this->withSession($this->session)->get('/admin/documents')->viewData('page')['props']['documents'][0];
+
+    expect($doc['owed'])->toBe(Money::of(0, app(Currencies::class)->get('HUF'))->formatted())
+        ->and($doc['refundDue'])->toBeNull()
+        ->and($row['owed'])->toBe($doc['owed']);
+});
+
+it('FIZETVE, UTÁNA JÓVÁÍRVA: nincs tartozás, és a jóváírás VISSZATÉRÍTENDŐ', function () {
+    // A legrosszabb eset az első alakban: tartozás ott, ahol az ügyfélnek
+    // jár vissza pénz. A visszatérítendő összeg a jóváírás-sorokból jön
+    // (`refund_due_minor`), nem a `credited`-ből: egy fizetés ELŐTT kiadott
+    // jóváírás a követelést csökkentette, nem visszatérítés.
+    $id = ($this->finalized)();
+    $huf = app(Currencies::class)->get('HUF');
+    app(BillingDocuments::class)->credit($id, Money::of(500, $huf), 'fizetés előtt', 'c-'.Str::random(8));
+    app(BillingDocuments::class)->markPaid($id, 'pay-1');
+    app(BillingDocuments::class)->credit($id, Money::of(1_000, $huf), 'fizetés után', 'c-'.Str::random(8));
+
+    $doc = document_props($this, $id);
+    $row = $this->withSession($this->session)->get('/admin/documents')->viewData('page')['props']['documents'][0];
+
+    expect($doc['owed'])->toBe(Money::of(0, $huf)->formatted())
+        ->and($doc['refundDue'])->toBe(Money::of(1_000, $huf)->formatted())
+        ->and($row['refundDue'])->toBe(Money::of(1_000, $huf)->formatted());
+});
+
+it('ÉRVÉNYTELEN: nincs tartozás — soha nem is volt', function () {
+    $id = ($this->finalized)();
+    app(BillingDocuments::class)->void($id, 'teszt');
+
+    expect(document_props($this, $id)['owed'])->toBe(Money::of(0, app(Currencies::class)->get('HUF'))->formatted());
+});
+
+it('LEÍRVA: nincs beszedhető tartozás; a leírt nettó és a visszafordításra váró ÁFA külön áll', function () {
+    // A tulajdonos 1/b döntése: a leírás a NETTÓT vezeti ki, az ÁFA a
+    // követelésen marad a visszafordításig. A képernyőnek ezt kell mondania:
+    // beszedni nincs mit, leírtunk ennyit, és ennyi adó vár még emberre.
+    $id = ($this->finalized)();
+    $huf = app(Currencies::class)->get('HUF');
+    app(BillingDocuments::class)->writeOff($id, 'behajthatatlan');
+
+    $before = document_props($this, $id);
+
+    app(BillingDocuments::class)->reverseVat($id, 'Áfa tv. 77. § (7) ellenőrizve', 'sso-anna');
+
+    $after = document_props($this, $id);
+
+    expect($before['owed'])->toBe(Money::of(0, $huf)->formatted())
+        ->and($before['writtenOff'])->toBe(Money::of(13_000, $huf)->formatted())
+        ->and($before['taxAwaitingReversal'])->toBe(Money::of(3_510, $huf)->formatted())
+        ->and($after['taxAwaitingReversal'])->toBeNull();
+});
+
+it('PISZKOZAT: a tartozás NINCS még — nem nulla, hanem nem értelmezett', function () {
+    $id = $this->createBillingDocument($this->tenant->id, 'HUF');
+
+    expect(document_props($this, $id)['owed'])->toBeNull();
+});
+
+it('kézi ellenőrzésre váró adónál nincs kulcs és jogalap — nem „0%"', function () {
+    // A `manual_review` mellett a sor `rate_bps`-e 0, és a kód maga mondja ki
+    // (DatabaseFiscalIssuance), hogy ez a „0" POZITÍV állítás volna: nulla
+    // kulccsal adózik. A képernyő nem állíthat olyat, amit a számlázó
+    // megtagad kimondani.
+    $id = $this->createBillingDocument($this->tenant->id, 'HUF');
+    // The shape the schema allows for a review: a reason, and no place of
+    // supply and no rate id — `rate_bps` is 0 because nothing was decided.
+    DB::table('tax_determinations')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'billing_document_id' => $id,
+        'tax_rate_id' => null, 'treatment' => 'manual_review', 'place_of_supply' => null, 'rate_bps' => 0,
+        'reference' => 'manual review', 'review_reason' => 'insufficient_evidence',
+        'grounds' => 'customer_declaration', 'decided_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $tax = $this->withSession($this->session)->get("/admin/documents/{$id}")->viewData('page')['props']['tax'];
+
+    expect($tax)->toBe(['treatment' => 'manual_review', 'rate' => null, 'reference' => null]);
 });

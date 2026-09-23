@@ -38,3 +38,9 @@ it('PROPERTY: minden bázispontot pontosan visszaad — nincs vesztő kerekíté
         expect((int) $whole * 100 + (int) str_pad($fraction, 2, '0'))->toBe($bps);
     }
 });
+
+it('negatív kulcsot nem fogad el — sérült adat, hangosan', function () {
+    // A `rate_bps` Postgresen sima integer, és a `rateLabel()` -550-re
+    // `-5.-5%`-ot írna. A review mérte meg.
+    expect(fn () => determination(-550))->toThrow(InvalidArgumentException::class);
+});
