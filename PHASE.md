@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-3c — tokenek (`feat/m5-tokens`)
+**Aktuális packet:** M5.1c-4a — katalógus (`feat/m5-catalogue`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5219,9 +5219,10 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | c-2b | Fizetések, a tranzakció-raillel | ✅ #48 |
 | c-3a | Dunning, olvasás (+ a rail `step` forrása) | ✅ #49 |
 | c-3b | Ledger | ✅ #50 |
-| c-3c | Tokenek | 🟡 PR nyitva |
+| c-3c | Tokenek | ✅ #51 |
 | c-3d | Dunning felülbírálás — az admin első pénzmozgató írása | ⬜ |
-| c-4 | Katalógus · Connectorok (titok csak cserélhető, éles kapcsoló csak kijelzés) | ⬜ |
+| c-4a | Katalógus, olvasás | 🟡 PR nyitva |
+| c-4b | Connectorok (titok csak cserélhető, éles kapcsoló csak kijelzés) | ⬜ |
 | c-5 | Playwright mind a 11 képernyőre | ⬜ |
 
 **A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN** (✅ #47, lásd lent):
@@ -5488,3 +5489,26 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
   `expires_at`-ra, a spec 16.2 szerint a lejárt token elvész. Ha a söprés késik
   vagy elbukik, a fogyasztás lejárt tokent von le, és a 2300 → 4200 átvezetés
   rossz jogcímen történik. Külön packet, c-3d előtt, teszt előbb.
+
+### c-4a: katalógus — olvasás
+
+- **Planok, verziók, árak, feature-ök, kuponok**, `finance` szerepkörtől: árak
+  és kuponkódok — egy élő kuponkód beváltható kedvezmény, nem puszta szám.
+  Csak olvasás; a katalógus írása az API-n megy.
+- **„Árusított verzió" = az utolsó KÖZZÉTETT**, ugyanaz a definíció, mint a
+  `Catalogue::currentVersion()`-é. Közzétett verzió nélkül a plan „még nem
+  árusítható" jelzést kap, és a `currentVersion` null, nem nulla.
+- **Minden összeg formázva megy ki, a százalék is.** A bázispontból százalékot
+  osztani számolás, tehát a `Percentage::formatted()` teszi, egész
+  aritmetikával; property-teszt méri, hogy a formázott alakból a bázispont
+  bitre visszaáll. A sáv fix díja null, ha nincs, hogy a képernyőnek ne kelljen
+  pénzt nullához hasonlítania.
+- **A feature kerete null = korlátlan**, nem nulla — a nulla keret tiltás.
+- A `pricingModel` és a `couponDuration` szótárblokkot a szótár-szerződés az
+  enumhoz köti. A c-4 kettévált: a connectorok titkot cserélnek és éles
+  kapcsolót mutatnak, az külön review-kört érdemel.
+- **A review-ból, későbbre:** a `plans.product_id` egyszerű FK, nincs
+  `(tenant_id, product_id)` összetett FK, mint a többi katalógus-hivatkozáson.
+  Ma nem szivárog (az inner join RLS alatt elrejti), de a megerősítés a
+  katalógus-írások csomagjába tartozik.
+

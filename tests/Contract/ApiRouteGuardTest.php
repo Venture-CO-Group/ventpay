@@ -149,6 +149,11 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // rálátás, ezért `admin.session:admin`, plusz `throttle:ventpay-admin`
         // és `web`. A változások OLVASÁSKOR is kitakarva mennek ki.
         'GET admin/audit',
+        // A katalógus: `admin.session:finance`, `throttle:ventpay-admin`, `web`.
+        // Árak és kuponkódok; csak olvasás.
+        'GET admin/catalog',
+        'GET admin/catalog/coupons',
+        'GET admin/catalog/plans/{plan}',
         // Az ügyfél-lista és -profil. SZEMÉLYES ADAT, ezért
         // `admin.session:support` — a `readonly` bevételt olvas, azt nem,
         // hogy kié. Plusz `throttle:ventpay-admin` és `web`. A profil
