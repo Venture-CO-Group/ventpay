@@ -10,6 +10,8 @@ use App\Modules\Admin\Http\Controllers\DocumentController;
 use App\Modules\Admin\Http\Controllers\DocumentsController;
 use App\Modules\Admin\Http\Controllers\DunningController;
 use App\Modules\Admin\Http\Controllers\DunningProcessController;
+use App\Modules\Admin\Http\Controllers\LedgerController;
+use App\Modules\Admin\Http\Controllers\LedgerJournalController;
 use App\Modules\Admin\Http\Controllers\PaymentController;
 use App\Modules\Admin\Http\Controllers\PaymentsController;
 use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
@@ -72,6 +74,8 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::get('/payments/{payment}', PaymentController::class)->name('payment');
             Route::get('/dunning', DunningController::class)->name('dunning');
             Route::get('/dunning/{process}', DunningProcessController::class)->name('dunning.process');
+            Route::get('/ledger', LedgerController::class)->name('ledger');
+            Route::get('/ledger/journal', LedgerJournalController::class)->name('ledger.journal');
         });
 
         // Every write, who and what changed: the widest view there is, so

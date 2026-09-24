@@ -1,0 +1,223 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Admin\Http\Middleware\RequireAdminSession;
+use App\Modules\Identity\Domain\SsoIdentity;
+use App\Modules\Ledger\Domain\AccountBalance;
+use App\Modules\Ledger\Domain\Contracts\Journal;
+use App\Modules\Ledger\Domain\Contracts\Ledger;
+use App\Modules\Ledger\Domain\Contracts\LedgerBalances;
+use App\Modules\Ledger\Domain\JournalEntryDraft;
+use App\Modules\Ledger\Domain\JournalLineDraft;
+use App\Modules\Ledger\Domain\Query\JournalPage;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+/**
+ * A ledger-képernyő (specifikáció 20.1, 8): számlatükör, egyenlegek, tételek,
+ * lezárt hónapok. Csak olvasás — a rekonciliációs tételek megmagyarázása írás,
+ * és a felülbírálással együtt külön csomag.
+ *
+ * `finance` szerepkör. Az egyenlegek egy materializált nézetből jönnek, amit
+ * csak a tulajdonos frissíthet; a helyességüket a `LedgerBalancesTest` méri,
+ * itt a megjelenítésük a tárgy — ezért dublőr.
+ */
+beforeEach(function () {
+    $this->withoutVite();
+    config()->set('ventpay.family.ventsso_issuer', 'https://sso.example');
+
+    $this->tenant = Tenant::create(['slug' => 'led-alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    app(TenantContext::class)->bind($this->tenant->id);
+    $this->huf = new Currency('HUF', 0);
+
+    $this->sessionAs = fn (string $role): array => [
+        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
+        AdminScope::SESSION_KEY => $this->tenant->id,
+    ];
+    $this->session = ($this->sessionAs)('finance');
+
+    $this->balances = function (bool $provisional = true): void {
+        $huf = $this->huf;
+        app()->instance(LedgerBalances::class, new class($huf, $provisional) implements LedgerBalances
+        {
+            public function __construct(private Currency $huf, private bool $provisional) {}
+
+            public function all(): array
+            {
+                $at = Carbon::parse('2026-09-24 03:00:00');
+
+                return [
+                    new AccountBalance('1200', Money::of(12_700, $this->huf), Money::of(12_700, $this->huf), Money::of(12_700, $this->huf), Money::of(0, $this->huf), 1, $at),
+                    new AccountBalance('4100', Money::of(-10_000, $this->huf), Money::of(-10_000, $this->huf), Money::of(0, $this->huf), Money::of(10_000, $this->huf), 1, $at),
+                ];
+            }
+
+            public function forAccount(string $accountCode, string $currency): ?AccountBalance
+            {
+                return null;
+            }
+
+            public function refreshedAt(): ?Carbon
+            {
+                return Carbon::parse('2026-09-24 03:00:00');
+            }
+
+            public function isProvisional(): bool
+            {
+                return $this->provisional;
+            }
+        });
+    };
+
+    $this->entry = function (string $description, int $minor): string {
+        $money = Money::of($minor, $this->huf);
+
+        return app(Ledger::class)->post(new JournalEntryDraft(
+            description: $description,
+            currency: $this->huf,
+            lines: [JournalLineDraft::debit('1200', $money, $money), JournalLineDraft::credit('4100', $money, $money)],
+        ))->id;
+    };
+});
+
+it('az egyenlegek számlánként, a számlatükör nevével, FORMÁZVA jönnek', function () {
+    ($this->balances)();
+
+    $props = $this->withSession($this->session)->get('/admin/ledger')->assertOk()->viewData('page')['props'];
+    $receivable = collect($props['balances'])->firstWhere('account', '1200');
+
+    expect($receivable)->toMatchArray([
+        'account' => '1200', 'name' => 'Vevőkövetelés', 'type' => 'asset',
+        'balance' => Money::of(12_700, $this->huf)->formatted(),
+        'hufBalance' => Money::of(12_700, $this->huf)->formatted(),
+    ])
+        ->and(array_keys($receivable))->toEqualCanonicalizing(['account', 'name', 'type', 'balance', 'hufBalance', 'lineCount']);
+});
+
+it('a PROVIZÓRIKUS jelzés és a frissítés ideje ott van', function (bool $provisional) {
+    // Egy provizórikus főkönyv számai egy igazgatósági ülésen idézve
+    // hitelesnek hangzanak — ha a képernyő nem mondja meg, mi az.
+    ($this->balances)($provisional);
+
+    $props = $this->withSession($this->session)->get('/admin/ledger')->viewData('page')['props'];
+
+    expect($props['provisional'])->toBe($provisional)->and($props['refreshedAt'])->not->toBeNull();
+})->with([true, false]);
+
+it('a lezárt és az újranyitott hónapok látszanak', function () {
+    ($this->balances)();
+    DB::table('accounting_periods')->insert([
+        ['id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'year' => 2026, 'month' => 7,
+            'closed_at' => '2026-08-05 10:00:00+00', 'closed_by' => 'sso-bela', 'created_at' => now(), 'updated_at' => now()],
+        ['id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'year' => 2026, 'month' => 8,
+            'closed_at' => '2026-09-05 10:00:00+00', 'closed_by' => 'sso-bela', 'created_at' => now(), 'updated_at' => now()],
+    ]);
+
+    $periods = $this->withSession($this->session)->get('/admin/ledger')->viewData('page')['props']['periods'];
+
+    expect(array_column($periods, 'month'))->toBe(['2026-08', '2026-07'])
+        ->and($periods[0])->toHaveKeys(['month', 'closedAt', 'closedBy', 'reopenedAt']);
+});
+
+it('a napló a tételeket a soraikkal mutatja, az összegek FORMÁZVA', function () {
+    ($this->balances)();
+    ($this->entry)('Billing document finalised', 12_700);
+
+    $props = $this->withSession($this->session)->get('/admin/ledger/journal')->assertOk()->viewData('page')['props'];
+    $entry = $props['entries'][0];
+
+    expect($entry['description'])->toBe('Billing document finalised')
+        ->and($entry['lines'])->toHaveCount(2)
+        ->and($entry['lines'][0])->toMatchArray(['account' => '1200', 'debit' => Money::of(12_700, $this->huf)->formatted(), 'credit' => null])
+        ->and($props['withheld'])->toBeFalse();
+});
+
+it('a napló lapoz, átfedés nélkül — és az elrontott kurzor az elejéről kezd', function () {
+    ($this->balances)();
+    foreach (range(1, 3) as $i) {
+        ($this->entry)("tetel {$i}", 1_000 * $i);
+    }
+
+    $first = $this->withSession($this->session)->get('/admin/ledger/journal?limit=2')->viewData('page')['props'];
+    $second = $this->withSession($this->session)->get('/admin/ledger/journal?limit=2&cursor='.urlencode((string) $first['nextCursor']))->viewData('page')['props'];
+    $garbage = $this->withSession($this->session)->get('/admin/ledger/journal?cursor=%FF%0Ajunk')->assertOk()->viewData('page')['props'];
+
+    $a = array_column($first['entries'], 'id');
+    $b = array_column($second['entries'], 'id');
+
+    expect($a)->toHaveCount(2)->and($b)->toHaveCount(1)->and(array_intersect($a, $b))->toBe([])
+        ->and($garbage['entries'])->toHaveCount(3);
+});
+
+it('a readonly és a support NEM látja a ledgert — a finance igen', function () {
+    ($this->balances)();
+
+    foreach (['readonly', 'support'] as $role) {
+        $this->withSession(($this->sessionAs)($role))->get('/admin/ledger')->assertForbidden();
+        $this->withSession(($this->sessionAs)($role))->get('/admin/ledger/journal')->assertForbidden();
+    }
+
+    $this->withSession($this->session)->get('/admin/ledger')->assertOk();
+});
+
+it('idegen bérlő tételei nem látszanak a naplóban', function () {
+    ($this->balances)();
+    $other = Tenant::create(['slug' => 'led-beta', 'name' => 'Béta', 'timezone' => 'Europe/Budapest']);
+    app(TenantContext::class)->runFor($other->id, fn () => ($this->entry)('idegen', 999));
+    ($this->entry)('sajat', 111);
+
+    $entries = $this->withSession($this->session)->get('/admin/ledger/journal')->viewData('page')['props']['entries'];
+
+    expect(array_column($entries, 'description'))->toBe(['sajat']);
+});
+
+it('bérlő nélkül a választást kéri', function () {
+    ($this->balances)();
+
+    $props = $this->withSession([
+        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['finance']),
+    ])->get('/admin/ledger')->viewData('page')['props'];
+
+    expect($props['tenant'])->toBeNull()->and($props['balances'])->toBe([]);
+});
+
+it('ha a Journal VISSZATARTOTT tételt jelez, a képernyő kimondja', function () {
+    // A valódi helyzet egy másik, nyitott tranzakciót kíván — azt a
+    // `JournalPagingRaceTest` méri. A képernyő dolga, hogy a jelzést
+    // továbbadja, ne nyelje el: egy hiányos lista, ami teljesnek látszik,
+    // pont az, amit a jelző megelőz.
+    app()->instance(Journal::class, new class implements Journal
+    {
+        public function settledBelow(): int
+        {
+            return 1;
+        }
+
+        public function page(?string $cursor, int $limit, ?Carbon $from = null, ?Carbon $to = null, ?int $settledBelow = null): JournalPage
+        {
+            return new JournalPage([], null);
+        }
+
+        public function trialBalance(?Carbon $from = null, ?Carbon $to = null, ?int $settledBelow = null): array
+        {
+            return [];
+        }
+
+        public function withheld(?Carbon $from = null, ?Carbon $to = null, ?int $settledBelow = null): bool
+        {
+            return true;
+        }
+    });
+
+    expect($this->withSession($this->session)->get('/admin/ledger/journal')->viewData('page')['props']['withheld'])->toBeTrue();
+});

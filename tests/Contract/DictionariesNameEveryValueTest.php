@@ -9,6 +9,7 @@ use App\Modules\Dunning\Domain\DunningState;
 use App\Modules\Dunning\Domain\ScheduleStepStatus;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentState;
+use App\Modules\Ledger\Domain\LedgerAccountType;
 use App\Modules\Payments\Domain\Payment\DisputeState;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Tax\Domain\TaxTreatment;
@@ -49,6 +50,7 @@ it('a szótár blokkja pontosan az enum eseteit sorolja', function (string $bloc
     ['dunningState', DunningState::class],
     ['dunningOutcome', DunningAttemptOutcome::class],
     ['scheduleStatus', ScheduleStepStatus::class],
+    ['accountType', LedgerAccountType::class],
 ])->with(['en', 'hu']);
 
 it('a FiscalDocumentState pontosan a séma CHECK kényszerének értékeit sorolja', function () {
@@ -76,7 +78,7 @@ it('a dunning enumok pontosan a séma CHECK kényszereinek értékeit sorolják'
     // és a kimenet-kényszert egy későbbi migráció bővítette.
     $source = (string) file_get_contents(database_path('migrations/'.$migration));
 
-    preg_match('/'.$constraint.'\\s+check \\((?:state|outcome) in \\(([^)]*)\\)\\)/', $source, $check);
+    preg_match('/'.$constraint.'\\s+check \\((?:state|outcome|type) in \\(([^)]*)\\)\\)/', $source, $check);
 
     expect($check)->not->toBeEmpty("Nem találom a(z) {$constraint} kényszert.");
 
@@ -93,4 +95,5 @@ it('a dunning enumok pontosan a séma CHECK kényszereinek értékeit sorolják'
 })->with([
     ['2026_09_22_100000_create_dunning_tables.php', 'dunning_processes_state_allowed', DunningState::class],
     ['2026_10_03_100000_a_dunning_attempt_can_be_conflicted.php', 'dunning_attempts_outcome_allowed', DunningAttemptOutcome::class],
+    ['2026_09_10_130000_create_ledger_accounts_table.php', 'ledger_accounts_type_known', LedgerAccountType::class],
 ]);
