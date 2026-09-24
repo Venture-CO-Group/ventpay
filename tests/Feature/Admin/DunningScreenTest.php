@@ -109,8 +109,8 @@ it('a részletnézet a kísérleteket és az ÜTEMTERVET mutatja — ugyanazzal 
     expect($props['attempts'])->toHaveCount(2)
         ->and(array_column($props['attempts'], 'outcome'))->toBe(['failed', 'skipped'])
         ->and($props['schedule'])->toHaveCount(4)
-        ->and(array_column($props['schedule'], 'attempt'))->toBe([1, 2, 3, 4])
-        ->and(array_column($props['schedule'], 'done'))->toBe([true, true, false, false])
+        ->and(array_column($props['schedule'], 'step'))->toBe([1, 2, 3, 4])
+        ->and(array_column($props['schedule'], 'status'))->toBe(['done', 'done', 'next', 'planned'])
         // The payment the attempt created is ours, but it is not needed here.
         ->and(json_encode($props))->not->toContain('payment_id');
 });
@@ -174,4 +174,138 @@ it('lezárt folyamat nem ad lépést — a rail nem pulzál egy lezárt behajtá
         ->firstWhere('id', $subscriptionId);
 
     expect($row['dunningStep'])->toBeNull();
+});
+
+/**
+ * Az ütemterv azt mutatja, amit a rendszer TESZ — állapotonként.
+ *
+ * Az első alak minden lépést felsorolt, és csak annyit jelölt, hogy kész-e:
+ * egy lopott kártya miatt leállított folyamat hátralévő három lépése
+ * „tervezett"-ként állt, mintha még háromszor megterhelnénk; az ügyfélre váró
+ * folyamat jövőbeli időpontokat mutatott; az elhalasztott kísérlet valódi
+ * időpontja sehol nem látszott. A kód azt állította, hogy ez nem történhet
+ * meg — nem volt mérve.
+ */
+function schedule_of(object $test, string $id): array
+{
+    return $test->withSession($test->session)->get("/admin/dunning/{$id}")->viewData('page')['props']['schedule'];
+}
+
+it('LEÁLLÍTOTT folyamatnál a hátralévő lépések ELMARADNAK — nem tervezettek', function (string $state) {
+    [$id] = ($this->process)($state, 1);
+
+    $schedule = schedule_of($this, $id);
+
+    expect(array_column($schedule, 'status'))->toBe(['done', 'cancelled', 'cancelled', 'cancelled'])
+        ->and(array_column(array_slice($schedule, 1), 'at'))->toBe([null, null, null]);
+})->with(['stopped', 'exhausted', 'recovered']);
+
+it('ÜGYFÉLRE VÁRÓ folyamatnál nincs időpont — a rendszer nem fog próbálkozni', function () {
+    [$id] = ($this->process)('awaiting_customer', 1);
+
+    $schedule = schedule_of($this, $id);
+
+    expect(array_column($schedule, 'status'))->toBe(['done', 'awaiting_customer', 'awaiting_customer', 'awaiting_customer'])
+        ->and(array_column(array_slice($schedule, 1), 'at'))->toBe([null, null, null]);
+});
+
+it('a KÖVETKEZŐ lépés a valódi next_attempt_at — egy elhalasztott kísérlet után is', function () {
+    // Deferral: our side failed, the retry is an hour away — not the nominal
+    // schedule day, which may already be in the past.
+    [$id] = ($this->process)('active', 1);
+    $retry = Carbon::parse('2026-09-24 15:00:00');
+    DB::table('dunning_processes')->where('id', $id)->update(['next_attempt_at' => $retry]);
+
+    $props = $this->withSession($this->session)->get("/admin/dunning/{$id}")->viewData('page')['props'];
+    $next = collect($props['schedule'])->firstWhere('status', 'next');
+
+    expect(Carbon::parse($next['at'])->equalTo($retry))->toBeTrue()
+        // And the page carries it, for the template to show.
+        ->and(Carbon::parse($props['process']['nextAttemptAt'])->equalTo($retry))->toBeTrue();
+});
+
+it('a KÉSZ lépés időpontja a tényleges kísérleté, nem újraszámolt', function () {
+    [$id] = ($this->process)('active', 1);
+    $actual = Carbon::parse('2026-09-02 11:37:00');
+    // A skipped row first: it does not count as one of the customer's chances.
+    DB::table('dunning_attempts')->insert([
+        ['id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'dunning_process_id' => $id, 'attempt' => 1,
+            'scheduled_for' => $actual->copy()->subDay(), 'attempted_at' => $actual->copy()->subDay(), 'outcome' => 'skipped',
+            'failure_code' => null, 'created_at' => now(), 'updated_at' => now()],
+        ['id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'dunning_process_id' => $id, 'attempt' => 2,
+            'scheduled_for' => $actual, 'attempted_at' => $actual, 'outcome' => 'failed',
+            'failure_code' => 'declined', 'created_at' => now(), 'updated_at' => now()],
+    ]);
+
+    $done = schedule_of($this, $id)[0];
+
+    expect($done['status'])->toBe('done')->and(Carbon::parse($done['at'])->equalTo($actual))->toBeTrue();
+});
+
+it('két nyitott folyamatból a HALADÓBB adja a rail lépését — determinisztikusan', function () {
+    [, $documentId, $subscriptionId] = ($this->process)('active', 3);
+    // A second open process on the same subscription (another document).
+    $second = $this->createBillingDocument($this->tenant->id, 'HUF');
+    // The previous period's document: one live document per subscription
+    // period is a constraint, and rightly.
+    DB::table('billing_documents')->where('id', $second)->update([
+        'subscription_id' => $subscriptionId,
+        'period_start' => now()->subMonths(2), 'period_end' => now()->subMonth(),
+    ]);
+    DB::table('dunning_processes')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'billing_document_id' => $second,
+        'subscription_id' => $subscriptionId,
+        'customer_id' => DB::table('billing_documents')->where('id', $second)->value('customer_id'),
+        'state' => 'active', 'attempts' => 0, 'started_at' => now(), 'next_attempt_at' => now()->addDay(),
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+    DB::table('subscriptions')->where('id', $subscriptionId)->update(['state' => 'past_due']);
+
+    $row = collect($this->withSession($this->session)->get('/admin/subscriptions')->viewData('page')['props']['subscriptions'])
+        ->firstWhere('id', $subscriptionId);
+
+    expect($row['dunningStep'])->toBe(3);
+});
+
+it('a lépés CSAK lejárt (past_due) előfizetésnél megy ki — a readonly lista ennyit lát', function () {
+    // The rail pulses for past-due subscriptions (spec 20.2); an active one
+    // with a stray open process has no pulse to drive. The subscription list
+    // is readonly-visible, so the number goes out only where it is needed.
+    [, , $subscriptionId] = ($this->process)('active', 2);
+
+    $row = collect($this->withSession($this->session)->get('/admin/subscriptions')->viewData('page')['props']['subscriptions'])
+        ->firstWhere('id', $subscriptionId);
+
+    expect($row['state'])->toBe('active')->and($row['dunningStep'])->toBeNull();
+});
+
+it('a nevező soha nem kisebb a megtett kísérleteknél — rövidített ütemterv után sem', function () {
+    [$id] = ($this->process)('active', 3);
+    config()->set('ventpay.dunning.schedule_days', [1, 3]);
+
+    $row = $this->withSession($this->session)->get('/admin/dunning')->viewData('page')['props']['processes'][0];
+
+    expect($row['attempts'])->toBe(3)->and($row['plannedAttempts'])->toBeGreaterThanOrEqual(3);
+});
+
+it('IDEGEN bérlő folyamata 404, és a lépése nem látszik — pozitív kontrollal', function () {
+    $other = Tenant::create(['slug' => 'dun-beta', 'name' => 'Béta', 'timezone' => 'Europe/Budapest']);
+    $foreign = app(TenantContext::class)->runFor($other->id, function () use ($other): string {
+        $doc = $this->createBillingDocument($other->id, 'HUF');
+        $row = DB::table('billing_documents')->where('id', $doc)->first();
+        $id = (string) Str::uuid();
+        DB::table('dunning_processes')->insert([
+            'id' => $id, 'tenant_id' => $other->id, 'billing_document_id' => $doc,
+            'subscription_id' => $row->subscription_id, 'customer_id' => $row->customer_id,
+            'state' => 'active', 'attempts' => 2, 'started_at' => now(), 'next_attempt_at' => now()->addDay(),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return $id;
+    });
+    [$own] = ($this->process)();
+
+    $this->withSession($this->session)->get("/admin/dunning/{$own}")->assertOk();
+    $this->withSession($this->session)->get("/admin/dunning/{$foreign}")->assertNotFound();
+    expect($this->withSession($this->session)->get('/admin/dunning')->viewData('page')['props']['processes'])->toHaveCount(1);
 });

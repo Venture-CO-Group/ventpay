@@ -5415,8 +5415,23 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
   hányadik kísérletnél tart egy előfizetés. `DunningBrowse::openStepsFor()`
   csak NYITOTT folyamatra ad lépést, így a rail nem pulzál egy lezárt
   behajtásra.
-- **Az ütemtervet ugyanaz a `DunningSchedule` számolja, ami terhel.** A
-  képernyő nem mutathat olyan tervet, amit a rendszer nem követ.
+- **Az ütemterv azt mutatja, amit a rendszer TESZ — és ezt az első változat
+  csak állította.** Minden lépést felsorolt, és csak azt jelölte, kész-e; a
+  review futtatva mutatta meg, hogy egy lopott kártya miatt leállított
+  folyamat hátralévő három lépése „tervezett”-ként állt, az ügyfélre váró
+  folyamat jövőbeli időpontokat mutatott, és az elhalasztott kísérlet valódi
+  időpontja sehol nem látszott. Most minden lépés állapotot kap
+  (`ScheduleStepStatus`): kész (a tényleges kísérlet időpontjával), következő
+  (a valódi `next_attempt_at`-tel), tervezett, ügyfélre vár, elmarad.
+- **A rail lépése a haladóbb nyitott folyamaté** (több dokumentum, több
+  folyamat — egy csupasz `pluck` véletlenszerűen választott), és **csak lejárt
+  előfizetésnél megy ki**: a lista a `readonly` szerepkörnek is látszik, a
+  szám csak ott kerül ki, ahol a rail használja. Ez tudatos kitétel.
+- **Hatókörön kívüli, meglévő hiba, vizsgálandó (író oldal):** ha egy
+  `awaiting_customer` folyamatra új `payment.failed` érkezik, a
+  `recordFailure` az `attemptAt(attempts + 1, started_at)` időpontot számolja,
+  ami egy régi folyamatnál múltbeli — a következő futás azonnal terhel, akár
+  hétvégén is, megkerülve a `business_hours_only`-t.
 - **Két szókészlet enumot kapott** (`DunningState`, `DunningAttemptOutcome`),
   szerződéses teszttel a séma CHECK-jeihez kötve.
 - **A felülbírálás külön csomag (c-3d).** A spec kéri, de ez írás

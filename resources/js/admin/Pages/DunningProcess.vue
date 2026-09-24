@@ -6,7 +6,11 @@ import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 
 type Attempt = { attempt: number; scheduledFor: string; attemptedAt: string; outcome: string; failureCode: string | null }
-type Planned = { attempt: number; at: string; done: boolean }
+type Planned = {
+  step: number
+  at: string | null
+  status: 'done' | 'next' | 'planned' | 'awaiting_customer' | 'cancelled'
+}
 
 defineProps<{
   process: {
@@ -30,7 +34,8 @@ defineProps<{
 const { t } = useI18n()
 
 const columns = computed<VtColumn<Attempt>[]>(() => [
-  { key: 'attempt', label: '#' },
+  // The ROW number: skipped and deferred rows count here, not in the schedule.
+  { key: 'attempt', label: t('dunningProcess.row') },
   { key: 'outcome', label: t('dunningProcess.outcome') },
   { key: 'failureCode', label: t('dunningProcess.failure'), mono: true },
   { key: 'scheduledFor', label: t('dunningProcess.scheduledFor'), mono: true },
@@ -51,11 +56,16 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
 
     <VtGlassPanel as="section" class="dp__panel" :aria-label="t('dunningProcess.schedule')">
       <h2 class="dp__heading">{{ t('dunningProcess.schedule') }}</h2>
+      <!-- When the system will ACTUALLY try next — a deferral moves it off the
+           nominal day, and the first version never showed it. -->
+      <p v-if="process.nextAttemptAt" class="dp__next">
+        {{ t('dunningProcess.nextAt', { at: process.nextAttemptAt }) }}
+      </p>
       <ol class="dp__schedule">
-        <li v-for="step in schedule" :key="step.attempt" class="dp__step" :data-done="step.done">
-          <span class="dp__step-mark">{{ step.done ? t('dunningProcess.done') : t('dunningProcess.planned') }}</span>
-          <span class="dp__code">#{{ step.attempt }}</span>
-          <time class="dp__code" :datetime="step.at">{{ step.at }}</time>
+        <li v-for="item in schedule" :key="item.step" class="dp__step" :data-status="item.status">
+          <span class="dp__step-mark">{{ t(`scheduleStatus.${item.status}`) }}</span>
+          <span class="dp__code">{{ t('dunningProcess.step', { n: item.step }) }}</span>
+          <time v-if="item.at" class="dp__code" :datetime="item.at">{{ item.at }}</time>
         </li>
       </ol>
       <p class="dp__meta">
@@ -141,8 +151,22 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
   color: var(--vt-text-subtle);
 }
 
-.dp__step[data-done='true'] {
+.dp__step[data-status='done'],
+.dp__step[data-status='next'] {
   color: var(--vt-text);
+}
+
+.dp__step[data-status='next'] .dp__step-mark {
+  color: var(--vt-color-warning);
+}
+
+.dp__step[data-status='cancelled'] {
+  text-decoration: line-through;
+}
+
+.dp__next {
+  margin: 0;
+  color: var(--vt-color-warning);
 }
 
 .dp__code {

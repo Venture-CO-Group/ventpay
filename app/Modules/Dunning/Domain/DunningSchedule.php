@@ -39,11 +39,7 @@ final class DunningSchedule
      */
     public function attemptAt(int $attempt, Carbon $startedAt, string $timezone): ?Carbon
     {
-        /** @var list<int> $days */
-        $days = array_values(array_filter(
-            (array) Config::get('ventpay.dunning.schedule_days', []),
-            'is_int'
-        ));
+        $days = $this->days();
 
         if ($attempt < 1 || $attempt > count($days)) {
             return null;
@@ -84,5 +80,29 @@ final class DunningSchedule
         }
 
         return $previous;
+    }
+
+    /**
+     * How many attempts the schedule has — counted with the SAME filter
+     * `attemptAt()` uses, so a screen cannot show a length the schedule
+     * itself does not have.
+     */
+    public function length(): int
+    {
+        return count($this->days());
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function days(): array
+    {
+        /** @var list<int> $days */
+        $days = array_values(array_filter(
+            (array) Config::get('ventpay.dunning.schedule_days', []),
+            'is_int'
+        ));
+
+        return $days;
     }
 }

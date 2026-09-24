@@ -28,15 +28,20 @@ interface DunningBrowse
     public function attempts(string $processId): array;
 
     /**
-     * The whole schedule, from `DunningSchedule` in the tenant's zone, each
-     * step marked done when the provider has answered that many times.
+     * The schedule as the system will actually treat it: done steps at their
+     * actual moment, the next at the real `next_attempt_at`, later ones at the
+     * nominal `DunningSchedule` moment — and, for a process waiting on the
+     * customer or already ended, no moment at all (`ScheduleStepStatus`).
      *
      * @return list<PlannedAttempt>
      */
     public function schedule(DunningProcess $process): array;
 
-    /** How many attempts the configured schedule has. */
-    public function plannedAttempts(): int;
+    /**
+     * How many attempts the schedule has, never fewer than the process has
+     * already made.
+     */
+    public function plannedAttempts(?DunningProcess $process = null): int;
 
     /**
      * For each subscription with an OPEN process, how many times the provider

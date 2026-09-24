@@ -9,6 +9,7 @@ use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
 use App\Modules\Dunning\Domain\Contracts\DunningBrowse;
 use App\Modules\Dunning\Domain\DunningAttempt;
 use App\Modules\Dunning\Domain\PlannedAttempt;
+use App\Modules\Platform\Domain\Contracts\Tenants;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -19,13 +20,13 @@ use Inertia\Response;
  */
 final class DunningProcessController
 {
-    public function __invoke(string $process, AdminScope $scope, DunningBrowse $dunning, CustomerBrowse $customers): Response
+    public function __invoke(string $process, AdminScope $scope, DunningBrowse $dunning, CustomerBrowse $customers, Tenants $tenants): Response
     {
         $tenantId = $scope->sessionTenant();
 
         abort_if($tenantId === null, 404);
 
-        $found = $scope->forTenant($tenantId, function () use ($process, $dunning, $customers): ?array {
+        $found = $scope->forTenant($tenantId, function () use ($process, $dunning, $customers, $tenants): ?array {
             $ref = $dunning->detail($process);
 
             if ($ref === null) {
@@ -37,12 +38,16 @@ final class DunningProcessController
                 'name' => $customers->namesOf([$ref->customerId])[$ref->customerId] ?? null,
                 'attempts' => $dunning->attempts($ref->id),
                 'schedule' => $dunning->schedule($ref),
+                // Every moment on the page in the tenant's zone — the schedule
+                // already was; the process and attempt times were UTC beside it.
+                'tz' => $tenants->timezone(),
             ];
         });
 
         abort_if($found === null, 404);
 
         $ref = $found['ref'];
+        $tz = $found['tz'];
 
         return Inertia::render('DunningProcess', [
             'tenant' => $tenantId,
@@ -53,22 +58,22 @@ final class DunningProcessController
                 'customerName' => $found['name'],
                 'state' => $ref->state,
                 'attempts' => $ref->attempts,
-                'nextAttemptAt' => $ref->nextAttemptAt?->toIso8601String(),
+                'nextAttemptAt' => $ref->nextAttemptAt?->copy()->setTimezone($tz)->toIso8601String(),
                 'lastFailureCode' => $ref->lastFailureCode,
                 'startedAt' => $ref->startedAt->toDateString(),
                 'endedAt' => $ref->endedAt?->toDateString(),
             ],
             'attempts' => array_map(fn (DunningAttempt $a): array => [
                 'attempt' => $a->attempt,
-                'scheduledFor' => $a->scheduledFor->toIso8601String(),
-                'attemptedAt' => $a->attemptedAt->toIso8601String(),
+                'scheduledFor' => $a->scheduledFor->copy()->setTimezone($tz)->toIso8601String(),
+                'attemptedAt' => $a->attemptedAt->copy()->setTimezone($tz)->toIso8601String(),
                 'outcome' => $a->outcome->value,
                 'failureCode' => $a->failureCode,
             ], $found['attempts']),
             'schedule' => array_map(fn (PlannedAttempt $p): array => [
-                'attempt' => $p->attempt,
-                'at' => $p->at->toIso8601String(),
-                'done' => $p->done,
+                'step' => $p->step,
+                'at' => $p->at?->copy()->setTimezone($tz)->toIso8601String(),
+                'status' => $p->status->value,
             ], $found['schedule']),
         ]);
     }

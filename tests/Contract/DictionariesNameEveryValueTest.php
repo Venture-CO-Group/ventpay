@@ -6,6 +6,7 @@ use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Documents\LineKind;
 use App\Modules\Dunning\Domain\DunningAttemptOutcome;
 use App\Modules\Dunning\Domain\DunningState;
+use App\Modules\Dunning\Domain\ScheduleStepStatus;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentState;
 use App\Modules\Payments\Domain\Payment\DisputeState;
@@ -47,6 +48,7 @@ it('a szótár blokkja pontosan az enum eseteit sorolja', function (string $bloc
     ['disputeState', DisputeState::class],
     ['dunningState', DunningState::class],
     ['dunningOutcome', DunningAttemptOutcome::class],
+    ['scheduleStatus', ScheduleStepStatus::class],
 ])->with(['en', 'hu']);
 
 it('a FiscalDocumentState pontosan a séma CHECK kényszerének értékeit sorolja', function () {

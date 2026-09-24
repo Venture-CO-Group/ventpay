@@ -283,8 +283,9 @@ export default {
     dunningProcess: {
         back: 'All dunning',
         schedule: 'Schedule',
-        done: 'Done',
-        planned: 'Planned',
+        nextAt: 'Next attempt: {at}',
+        step: 'Step {n}',
+        row: 'Row',
         document: 'Billing document',
         attempts: 'Attempts',
         noAttempts: 'No attempt made yet.',
@@ -309,6 +310,13 @@ export default {
         skipped: 'Skipped — no card on file',
         deferred: 'Deferred — our side failed',
         conflicted: 'Held — a credit note stood beside a payment in flight',
+    },
+    scheduleStatus: {
+        done: 'Done',
+        next: 'Next',
+        planned: 'Planned',
+        awaiting_customer: 'Waiting for the customer',
+        cancelled: 'Will not happen',
     },
     rail: {
         aria: 'Subscription lifecycle: {state}',

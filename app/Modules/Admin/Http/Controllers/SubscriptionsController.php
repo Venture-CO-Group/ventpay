@@ -72,8 +72,12 @@ final class SubscriptionsController
                     // The rail reads this and nothing else.
                     'state' => $ref->state->value,
                     // Null when no dunning is open — the rail must not pulse
-                    // for one that is over.
-                    'dunningStep' => $steps[$ref->id] ?? null,
+                    // for one that is over — and null unless past due: the
+                    // pulse exists only there (spec 20.2), and this list is
+                    // readonly-visible, so the collection count goes out only
+                    // where the rail needs it. A deliberate exposure, not an
+                    // accident: an integer 0–N, no amount, no customer.
+                    'dunningStep' => $ref->state === SubscriptionState::PastDue ? ($steps[$ref->id] ?? null) : null,
                     'currency' => $ref->currency,
                     // STRUCTURE, NOT A SENTENCE. The first version sent
                     // `'1 month'` — English, assembled on the server, shipped

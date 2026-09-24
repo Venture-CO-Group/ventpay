@@ -275,8 +275,9 @@ export default {
     dunningProcess: {
         back: 'Összes behajtás',
         schedule: 'Ütemterv',
-        done: 'Megtörtént',
-        planned: 'Tervezett',
+        nextAt: 'Következő kísérlet: {at}',
+        step: '{n}. lépés',
+        row: 'Sor',
         document: 'Bizonylat',
         attempts: 'Kísérletek',
         noAttempts: 'Még nem volt kísérlet.',
@@ -299,6 +300,13 @@ export default {
         skipped: 'Kihagyva — nincs kártya',
         deferred: 'Elhalasztva — a mi oldalunk hibázott',
         conflicted: 'Visszatartva — jóváírás állt egy folyamatban lévő fizetés mellett',
+    },
+    scheduleStatus: {
+        done: 'Megtörtént',
+        next: 'Következő',
+        planned: 'Tervezett',
+        awaiting_customer: 'Az ügyfélre vár',
+        cancelled: 'Elmarad',
     },
     rail: {
         aria: 'Előfizetés életciklusa: {state}',
