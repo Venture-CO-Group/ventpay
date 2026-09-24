@@ -420,3 +420,21 @@ it('a saját tranzakciója után a skipped ág TÉNYLEG elküldi a levelet', fun
 
     expect($sent)->toBe(['dunning.customer_action_required']);
 });
+
+it('ha a relay a payment.failed-et a kísérlet rögzítése ELŐTT hozza, a kísérlet akkor is rögzül — egyszer', function () {
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+    $processId = (string) DB::table('dunning_processes')->value('id');
+    $seen = Carbon::parse((string) DB::table('dunning_processes')->value('next_attempt_at'));
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T10:00:00+02:00'));
+
+    // The charge failed; its `payment.failed` reaches the listener first and
+    // moves `next_attempt_at`. The attempt that did happen must still be
+    // written, and only once.
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+    $this->dunning->recordAttempt($processId, 'failed', 'insufficient_funds', (string) Str::uuid(), $seen);
+
+    expect(DB::table('dunning_attempts')->where('dunning_process_id', $processId)->count())->toBe(1)
+        ->and(Carbon::parse((string) DB::table('dunning_attempts')->where('dunning_process_id', $processId)->value('scheduled_for'))->equalTo($seen))->toBeTrue()
+        ->and((int) DB::table('dunning_processes')->where('id', $processId)->value('attempts'))->toBe(1);
+});

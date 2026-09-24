@@ -62,8 +62,9 @@ interface DunningProcesses
         string $outcome,
         ?string $failureCode = null,
         ?string $paymentId = null,
-        // The moment the caller saw the process due. An overlapping pass
-        // whose process has moved on since stands down.
+        // The moment the caller saw the process due. A pass whose moment is
+        // already recorded stands down. NULL means no guard at all — a caller
+        // outside the scheduled run (an admin override) passes it knowingly.
         ?Carbon $scheduledFor = null,
     ): void;
 }

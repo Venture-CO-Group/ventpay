@@ -219,15 +219,17 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             return;
         }
 
-        // Two overlapping passes both saw this process due. Under the lock
-        // they queue, and without this the second would record a second
-        // attempt for the same moment and burn a second rung. It stands down
-        // when the process has moved on since it looked — the same outcome
-        // the unique index used to give when the two raced unlocked.
-        if ($scheduledFor !== null && (
-            $process->next_attempt_at === null
-            || ! Carbon::parse((string) $process->next_attempt_at)->equalTo($scheduledFor)
-        )) {
+        // Two overlapping passes both saw this process due for the same
+        // moment. Under the lock they queue, and without this the second
+        // would record a second attempt for that moment and burn a second
+        // rung. It stands down when that moment is ALREADY RECORDED — not
+        // when `next_attempt_at` has moved: the `payment.failed` listener
+        // moves it too, and can get there first, and a real attempt must not
+        // go unrecorded because of it.
+        if ($scheduledFor !== null && $this->attempts()
+            ->where('dunning_process_id', $processId)
+            ->where('scheduled_for', $scheduledFor)
+            ->exists()) {
             return;
         }
 
@@ -244,14 +246,16 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             // poisoned and every later statement failing — the outage this
             // catch exists to prevent, arriving one step later.
             $this->database->connection()->transaction(function () use (
-                $processId, $attempt, $process, $now, $outcome, $failureCode, $paymentId
+                $processId, $attempt, $process, $now, $outcome, $failureCode, $paymentId, $scheduledFor
             ): void {
                 $this->attempts()->insert([
                     'id' => (string) Str::uuid(),
                     'tenant_id' => $this->tenants->id(),
                     'dunning_process_id' => $processId,
                     'attempt' => $attempt,
-                    'scheduled_for' => $process->next_attempt_at,
+                    // The moment the caller acted on, when it says: the listener
+                    // may have moved `next_attempt_at` since.
+                    'scheduled_for' => $scheduledFor ?? $process->next_attempt_at,
                     'attempted_at' => $now,
                     'outcome' => $outcome,
                     'failure_code' => $outcome === 'failed' ? $failureCode : null,
@@ -572,7 +576,18 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         // whole guarantee. Inside a transaction, a provider error would roll
         // the local detach back, and the row lock would be held for the
         // network call.
-        $this->database->connection()->afterCommit(fn () => $this->detachMethodNow($paymentId, $reason));
+        $this->database->connection()->afterCommit(function () use ($paymentId, $reason): void {
+            try {
+                $this->detachMethodNow($paymentId, $reason);
+            } catch (Throwable $e) {
+                // After commit, the decision stands; a detach that failed must
+                // not take the rest of the tenant's pass down with it.
+                Log::error('A payment method could not be detached after commit.', [
+                    'payment_id' => $paymentId,
+                    'exception' => $e::class,
+                ]);
+            }
+        });
     }
 
     private function detachMethodNow(?string $paymentId, string $reason): void

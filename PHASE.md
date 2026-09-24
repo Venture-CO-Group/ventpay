@@ -5595,9 +5595,12 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
   délután alatt elfogyott. A `notBefore()` itt is fut.
 - **Átfedő futás:** a zár sorba állítja a két futást, és a második egy újabb
   fokot égetett volna el. Most a hívó átadja, milyen időpontra látta
-  esedékesnek a folyamatot (`scheduledFor`), és a zár után félreáll, ha a
-  folyamat azóta továbblépett — ugyanaz az eredmény, amit korábban az egyedi
-  index adott.
+  esedékesnek a folyamatot (`scheduledFor`), és a zár után akkor áll félre,
+  ha ARRA a pillanatra már van kísérlet-sor. Nem a `next_attempt_at`
+  elmozdulásán múlik: azt a `payment.failed` listener is mozdítja, és ha
+  előbb ér oda, egy megtörtént kísérlet rögzítetlen maradna (ezt a második
+  review fogta meg az első változatban). Az átfedő futás a kártyát ettől még
+  megkérdezi — az őr a terhelés UTÁN van; az (a) pont oldja meg.
 - **A kártya leválasztása a commit UTÁN** fut: a `detachPaymentMethod`
   szolgáltatót hív, és helyben ELŐBB választ le; tranzakción belül egy
   szolgáltatói hiba a helyi leválasztást is visszagurítaná. Ez az ág normál
