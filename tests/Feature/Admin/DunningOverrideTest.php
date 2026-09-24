@@ -376,7 +376,7 @@ it('az időpont szigorú formátumú — relatív szöveg (tomorrow, +2 hours) n
 
     ($this->post)("/admin/dunning/{$id}/reschedule", ['when' => 'at', 'at' => $at, 'reason' => 'Relatív időpontot próbálunk.'])
         ->assertSessionHasErrors('at', null, 'reschedule');
-})->with(['tomorrow', '+2 hours', '@1790000000']);
+})->with(['tomorrow', '+2 hours', '@1790000000', '2026-09-31T10:00']);
 
 it('egy függőben lévő (deferred, fizetéssel) kísérlet is kérdezésnek számít a minimális szünetnél', function () {
     config()->set('ventpay.dunning.override_min_interval_hours', 4);

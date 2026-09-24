@@ -75,9 +75,13 @@ final class DunningRescheduleRequest extends DunningOverrideRequest
 
         try {
             // The zone applies only when the string carries no offset of its own.
-            return Carbon::parse($raw, app(Tenants::class)->timezone());
+            $moment = Carbon::parse($raw, app(Tenants::class)->timezone());
         } catch (Throwable) {
             return null;
         }
+
+        // A real calendar day: `2026-02-31` would otherwise roll over to
+        // March 3rd and quietly schedule a different day.
+        return str_starts_with($raw, $moment->format('Y-m-d')) ? $moment : null;
     }
 }
