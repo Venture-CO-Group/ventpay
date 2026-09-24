@@ -15,4 +15,11 @@ interface GatewayAccountBrowse
      * @return list<GatewayAccountView>
      */
     public function all(): array;
+
+    /**
+     * The configured payments driver, if it names an adapter that exists —
+     * otherwise 'unknown'. Never the raw environment value: a key pasted into
+     * the wrong line would otherwise reach a page.
+     */
+    public function configuredDriver(): string;
 }

@@ -6,6 +6,7 @@ namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\GatewayAccountBrowse;
 use App\Modules\Payments\Domain\GatewayAccountView;
+use Illuminate\Contracts\Config\Repository;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Carbon;
 
@@ -15,7 +16,17 @@ use Illuminate\Support\Carbon;
  */
 final class DatabaseGatewayAccountBrowse implements GatewayAccountBrowse
 {
-    public function __construct(private readonly DatabaseManager $database) {}
+    public function __construct(
+        private readonly DatabaseManager $database,
+        private readonly Repository $config,
+    ) {}
+
+    public function configuredDriver(): string
+    {
+        $driver = $this->config->get('ventpay.payments.driver');
+
+        return is_string($driver) && array_key_exists($driver, GatewayFactory::ADAPTERS) ? $driver : 'unknown';
+    }
 
     public function all(): array
     {

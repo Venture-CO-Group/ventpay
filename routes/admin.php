@@ -38,8 +38,8 @@ use Illuminate\Support\Facades\Route;
  * THE ROLE IS PART OF THE ROUTE, by the owner's decision of 2026-09-21: per
  * screen, not one check at the door. A screen that inherits its permission
  * from the front door inherits the loosest one anybody ever needed — and the
- * connectors screen exchanges secrets while the live switches decide whether
- * real money moves.
+ * connectors screen shows the live switches that decide whether real money
+ * moves (and will exchange secrets once HUMAN-QUEUE #22 / #71 allow it).
  *
  * `ShareAdminContext` IS HERE AND NOT ON THE GLOBAL `web` STACK. It shares the
  * signed-in identity into Inertia's props, and on the global stack it would

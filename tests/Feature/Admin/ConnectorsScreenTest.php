@@ -91,7 +91,7 @@ it('a gateway-fiókokat mutatja, a szolgáltató azonosítói és titok nélkül
     expect($body)->not->toContain('acct_')->not->toContain('we_1Oq');
 });
 
-it('az invoicer-fiókokat mutatja, és hogy melyik az aktív — bérlőnként pontosan egy', function () {
+it('az invoicer-fiókokat mutatja, és hogy melyik az aktív — bérlőnként legfeljebb egy', function () {
     $active = ($this->invoicer)($this->tenant->id);
     $old = ($this->invoicer)($this->tenant->id, ['active' => false, 'provider' => 'null', 'display_name' => 'Régi']);
 
@@ -117,6 +117,27 @@ it('az éles kapcsolókat mutatja, a környezeti változó nevével — mind a h
     ]);
 });
 
+it('minden kapcsoló a SAJÁT beállítását olvassa — egyet bekapcsolva csak az az egy „be”', function (string $env, string $key) {
+    foreach (['payments', 'invoicing', 'fx', 'ledger_authoritative', 'facilitator'] as $live) {
+        config()->set("ventpay.live.{$live}", false);
+    }
+    config()->set('ventpay.family.ventvault_enabled', false);
+    config()->set('ventpay.family.ventmail_enabled', false);
+    config()->set($key, true);
+
+    $switches = $this->withSession($this->session)->get('/admin/connectors')->viewData('page')['props']['switches'];
+
+    expect(array_keys(array_filter(array_column($switches, 'on', 'env'))))->toBe([$env]);
+})->with([
+    ['PAYMENTS_LIVE', 'ventpay.live.payments'],
+    ['INVOICING_LIVE', 'ventpay.live.invoicing'],
+    ['FX_LIVE', 'ventpay.live.fx'],
+    ['LEDGER_AUTHORITATIVE', 'ventpay.live.ledger_authoritative'],
+    ['VENTVAULT_ENABLED', 'ventpay.family.ventvault_enabled'],
+    ['VENTMAIL_ENABLED', 'ventpay.family.ventmail_enabled'],
+    ['FACILITATOR_LIVE', 'ventpay.live.facilitator'],
+]);
+
 it('a kapcsoló csak akkor „be", ha pontosan true — a nem üres sztring nem az', function () {
     config()->set('ventpay.live.fx', 'off');
 
@@ -127,11 +148,37 @@ it('a kapcsoló csak akkor „be", ha pontosan true — a nem üres sztring nem 
 
 it('a fizetési és a számlázó drivert is mutatja — egy bekapcsolt kapcsoló null driverrel nem mozgat pénzt', function () {
     config()->set('ventpay.payments.driver', 'null');
-    config()->set('ventpay.invoicing.driver', 'szamlazzhu');
+    config()->set('ventpay.invoicing.driver', 'szamlazz');
 
     $drivers = $this->withSession($this->session)->get('/admin/connectors')->viewData('page')['props']['drivers'];
 
-    expect($drivers)->toBe(['payments' => 'null', 'invoicing' => 'szamlazzhu']);
+    expect($drivers)->toBe(['payments' => 'null', 'invoicing' => 'szamlazz']);
+});
+
+it('egy ismeretlen driver-érték nem megy ki szó szerint — lehet, hogy rossz sorba másolt kulcs', function () {
+    config()->set('ventpay.payments.driver', 'pasted-into-the-wrong-line-value');
+    config()->set('ventpay.invoicing.driver', 'postgres://user:pw@db/x');
+
+    $response = $this->withSession($this->session)->get('/admin/connectors');
+
+    expect($response->viewData('page')['props']['drivers'])->toBe(['payments' => 'unknown', 'invoicing' => 'unknown'])
+        ->and($response->getContent())->not->toContain('pasted-into-the-wrong-line')->not->toContain('postgres://');
+});
+
+it('a munkamenet bérlőjét olvassa, nem a kérés környezetébe kötöttet', function () {
+    $beta = Tenant::create(['slug' => 'con-gamma', 'name' => 'Gamma Kft.', 'timezone' => 'Europe/Budapest']);
+    app(TenantContext::class)->bind($beta->id);
+    $betaGateway = ($this->gateway)($beta->id, ['display_name' => 'Gamma sandbox']);
+    app(TenantContext::class)->bind($this->tenant->id);
+    ($this->gateway)($this->tenant->id);
+
+    // Ambient: alpha. Session: gamma. The screen must show gamma's account.
+    $props = $this->withSession([
+        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['owner']),
+        AdminScope::SESSION_KEY => $beta->id,
+    ])->get('/admin/connectors')->viewData('page')['props'];
+
+    expect(array_column($props['gateways'], 'id'))->toBe([$betaGateway]);
 });
 
 it('egy másik bérlő fiókjai nem látszanak', function () {
@@ -139,8 +186,9 @@ it('egy másik bérlő fiókjai nem látszanak', function () {
     app(TenantContext::class)->bind($other->id);
     ($this->gateway)($other->id);
     ($this->invoicer)($other->id);
-    app(TenantContext::class)->bind($this->tenant->id);
 
+    // The ambient binding stays on the OTHER tenant: the screen must bind the
+    // session's tenant itself, not inherit whatever the request carried.
     $props = $this->withSession($this->session)->get('/admin/connectors')->viewData('page')['props'];
 
     expect($props['gateways'])->toBe([])->and($props['invoicers'])->toBe([]);
@@ -164,6 +212,9 @@ it('a connectorok alatt nincs író útvonal', function () {
 });
 
 it('bérlő nélkül a kapcsolók látszanak, a fiókok nem', function () {
+    // An account in the ambient tenant: the no-tenant path must not read it.
+    ($this->gateway)($this->tenant->id);
+
     $props = $this->withSession([
         RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['owner']),
     ])->get('/admin/connectors')->assertOk()->viewData('page')['props'];
@@ -171,4 +222,12 @@ it('bérlő nélkül a kapcsolók látszanak, a fiókok nem', function () {
     expect($props['tenant'])->toBeNull()
         ->and($props['gateways'])->toBe([])
         ->and($props['switches'])->toHaveCount(7);
+});
+
+it('ha a bérlőnek csak inaktív invoicere van, azt jelzi: nincs aktív', function () {
+    ($this->invoicer)($this->tenant->id, ['active' => false]);
+
+    $props = $this->withSession($this->session)->get('/admin/connectors')->viewData('page')['props'];
+
+    expect($props['invoicers'])->toHaveCount(1)->and($props['hasActiveInvoicer'])->toBeFalse();
 });

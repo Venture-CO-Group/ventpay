@@ -16,6 +16,15 @@ use RuntimeException;
  */
 final class InvoicerFactory
 {
+    /**
+     * Every adapter by its driver name — the one list `make()` builds from and
+     * the connectors screen checks a configured name against.
+     */
+    public const ADAPTERS = [
+        'null' => NullInvoicer::class,
+        'szamlazz' => SzamlazzHuInvoicer::class,
+    ];
+
     public function __construct(private readonly Container $container) {}
 
     public function make(?string $driver = null): Invoicer
@@ -24,12 +33,12 @@ final class InvoicerFactory
 
         LiveSwitch::guard($driver, 'ventpay.live.invoicing', 'INVOICING_LIVE');
 
-        return match ($driver) {
-            'null' => $this->container->make(NullInvoicer::class),
-            'szamlazz' => $this->container->make(SzamlazzHuInvoicer::class),
+        if (! array_key_exists($driver, self::ADAPTERS)) {
             // The error says which of the two is missing: a switch that is off
             // and an adapter that does not exist are different problems.
-            default => throw new RuntimeException("No invoicer adapter named '{$driver}' exists yet."),
-        };
+            throw new RuntimeException("No invoicer adapter named '{$driver}' exists yet.");
+        }
+
+        return $this->container->make(self::ADAPTERS[$driver]);
     }
 }

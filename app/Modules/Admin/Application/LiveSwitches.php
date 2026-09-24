@@ -27,9 +27,10 @@ final class LiveSwitches
     public function __construct(private readonly Repository $config) {}
 
     /**
-     * On only when the value is exactly `true` — the same test `LiveSwitch`
-     * applies before it builds a live adapter, so the screen cannot say "on"
-     * about a switch the code treats as off.
+     * On only when the value is exactly `true` — the test `LiveSwitch`
+     * applies before it builds a live adapter. The config casts every switch
+     * with FILTER_VALIDATE_BOOLEAN, so the readers that use `(bool)` instead
+     * see the same value.
      *
      * @return list<array{env: string, on: bool}>
      */

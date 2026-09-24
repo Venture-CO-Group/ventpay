@@ -17,4 +17,10 @@ interface InvoicerAccountBrowse
      * @return list<InvoicerAccountView>
      */
     public function all(): array;
+
+    /**
+     * The configured invoicing driver, if it names an adapter that exists —
+     * otherwise 'unknown', never the raw environment value.
+     */
+    public function configuredDriver(): string;
 }

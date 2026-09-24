@@ -23,6 +23,7 @@ defineProps<{
   invoicers: Invoicer[]
   // Display only: a switch is flipped by a person in the environment, never here.
   switches: Switch[]
+  hasActiveInvoicer: boolean
   drivers: { payments: string; invoicing: string }
 }>()
 
@@ -80,14 +81,15 @@ const { t } = useI18n()
       <VtGlassPanel as="section" class="con__panel" :aria-label="t('connectors.invoicers')">
         <h2 class="con__heading">{{ t('connectors.invoicers') }}</h2>
         <p class="con__meta">{{ t('connectors.invoicersNote') }}</p>
-        <p v-if="!invoicers.length" class="con__warn">{{ t('connectors.noInvoicer') }}</p>
-        <ul v-else class="con__list">
+        <p v-if="!hasActiveInvoicer" class="con__warn">{{ t('connectors.noInvoicer') }}</p>
+        <ul v-if="invoicers.length" class="con__list">
           <li v-for="i in invoicers" :key="i.id" class="con__item">
             <div class="con__cell">
               <span class="con__name">{{ i.displayName }}</span>
               <span class="con__meta con__code">{{ i.provider }}</span>
             </div>
-            <span class="con__state" :data-on="i.active">{{ i.active ? t('connectors.active') : t('connectors.inactive') }}</span>
+            <!-- The normal state, so no warning colour: the word says it. -->
+            <span class="con__state">{{ i.active ? t('connectors.active') : t('connectors.inactive') }}</span>
           </li>
         </ul>
       </VtGlassPanel>

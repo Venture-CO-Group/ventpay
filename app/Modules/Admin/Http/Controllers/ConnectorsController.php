@@ -10,7 +10,6 @@ use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountBrowse;
 use App\Modules\Invoicing\Domain\InvoicerAccountView;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountBrowse;
 use App\Modules\Payments\Domain\GatewayAccountView;
-use Illuminate\Contracts\Config\Repository;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -31,7 +30,6 @@ final class ConnectorsController
         LiveSwitches $switches,
         GatewayAccountBrowse $gateways,
         InvoicerAccountBrowse $invoicers,
-        Repository $config,
     ): Response {
         $tenantId = $scope->sessionTenant();
 
@@ -56,12 +54,15 @@ final class ConnectorsController
                 'displayName' => $i->displayName,
                 'active' => $i->active,
             ], $invoicerRows),
+            // The index guarantees AT MOST one active invoicer, not one: a tenant
+            // whose only account was deactivated can invoice nothing.
+            'hasActiveInvoicer' => $invoicerRows !== [] && array_filter($invoicerRows, fn (InvoicerAccountView $i): bool => $i->active) !== [],
             'switches' => $switches->all(),
             // A switch that is on with the null driver moves nothing; the two
             // together say what is actually live.
             'drivers' => [
-                'payments' => (string) $config->get('ventpay.payments.driver'),
-                'invoicing' => (string) $config->get('ventpay.invoicing.driver'),
+                'payments' => $gateways->configuredDriver(),
+                'invoicing' => $invoicers->configuredDriver(),
             ],
         ]);
     }

@@ -6,11 +6,22 @@ namespace App\Modules\Invoicing\Infrastructure;
 
 use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountBrowse;
 use App\Modules\Invoicing\Domain\InvoicerAccountView;
+use Illuminate\Contracts\Config\Repository;
 use Illuminate\Database\DatabaseManager;
 
 final class DatabaseInvoicerAccountBrowse implements InvoicerAccountBrowse
 {
-    public function __construct(private readonly DatabaseManager $database) {}
+    public function __construct(
+        private readonly DatabaseManager $database,
+        private readonly Repository $config,
+    ) {}
+
+    public function configuredDriver(): string
+    {
+        $driver = $this->config->get('ventpay.invoicing.driver');
+
+        return is_string($driver) && array_key_exists($driver, InvoicerFactory::ADAPTERS) ? $driver : 'unknown';
+    }
 
     public function all(): array
     {
