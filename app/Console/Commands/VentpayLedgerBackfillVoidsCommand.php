@@ -8,10 +8,12 @@ use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Documents\VoidEvent;
 use App\Modules\Ledger\Application\PostLedgerEntries;
+use App\Modules\Ledger\Domain\Contracts\Reconciliation;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
@@ -29,10 +31,15 @@ use Throwable;
  * poster refuses a second entry for one source event — so a void the relay
  * already reversed is found, not reversed twice.
  *
- * DATED AT THE VOID, not today: the period and the exchange rate follow when
- * it happened. A void in a month that has since been CLOSED is refused by the
- * poster, as it should be — this reports it and goes on; reopening the month
- * is a person's decision (`ventpay:reopen-period`), not this command's.
+ * DATED AT THE VOID, not today — the PERIOD follows when it happened. The
+ * CONVERSION does not: it uses the finalisation's quotation
+ * (`ledger_fx_as_of`), or a foreign-currency reversal leaves a forint residue.
+ *
+ * A CLOSED MONTH IS REFUSED here, reported, and skipped. The first version
+ * said the poster would refuse it; nothing does — the journal has no period
+ * lock (HUMAN-QUEUE #70). Reopening the month is a person's decision
+ * (`ventpay:reopen-period`), not this command's. A document whose
+ * finalisation is dead-lettered is refused too: its booking never happened.
  */
 final class VentpayLedgerBackfillVoidsCommand extends Command
 {
@@ -45,6 +52,7 @@ final class VentpayLedgerBackfillVoidsCommand extends Command
         TenantContext $context,
         BillingDocumentBrowse $documents,
         PostLedgerEntries $ledger,
+        Reconciliation $periods,
     ): int {
         $only = $this->option('tenant');
         $failed = 0;
@@ -54,7 +62,7 @@ final class VentpayLedgerBackfillVoidsCommand extends Command
                 continue;
             }
 
-            [$booked, $already, $nothing, $refused] = $context->runFor($tenant->id, function () use ($documents, $ledger, $tenant): array {
+            [$booked, $already, $nothing, $refused] = $context->runFor($tenant->id, function () use ($documents, $ledger, $periods, $tenant): array {
                 $counts = [0, 0, 0, 0];
                 $cursor = null;
 
@@ -70,14 +78,47 @@ final class VentpayLedgerBackfillVoidsCommand extends Command
                             continue;
                         }
 
-                        $moment = ($document->voidedAt ?? $document->finalizedAt)?->toIso8601String() ?? '';
-
                         try {
+                            // A void document has a `voided_at` (a CHECK ties
+                            // the two); its absence is corrupt data, not a
+                            // reason to book the reversal "now".
+                            $voidedAt = $document->voidedAt
+                                ?? throw new \RuntimeException('void document without voided_at');
+
+                            // A CLOSED MONTH IS REFUSED, not written into. The
+                            // first version's docblock promised the poster
+                            // would refuse it — nothing does: the journal has
+                            // no period lock, and the poster never reads
+                            // `accounting_periods`. So the check is here, in
+                            // the tenant's own calendar, where months close.
+                            $local = $voidedAt->copy()->setTimezone($tenant->timezone);
+
+                            if ($periods->isClosed((int) $local->format('Y'), (int) $local->format('n'))) {
+                                $counts[3]++;
+                                $this->error($tenant->slug.': '.$document->id.' was voided in '.$local->format('Y-m')
+                                    .', which is closed. Reopen it first (ventpay:reopen-period) if the reversal belongs there.');
+
+                                continue;
+                            }
+
+                            // A finalisation still in the dead letter was
+                            // never booked; "reversing" it would put a
+                            // negative receivable and negative VAT on the book.
+                            if ($this->finalisationIsStuck($document->id)) {
+                                $counts[3]++;
+                                $this->error($tenant->slug.': '.$document->id.' has a dead-lettered finalisation; book that first.');
+
+                                continue;
+                            }
+
                             $posted = $ledger->handle(new OutboxEvent(
                                 VoidEvent::NAME,
-                                VoidEvent::payload($document, 'ventpay:ledger-backfill-voids', $moment),
+                                VoidEvent::payload($document, 'ventpay:ledger-backfill-voids'),
                                 VoidEvent::idFor($document->id),
                                 $tenant->id,
+                                // The period follows the void; the payload's
+                                // `ledger_fx_as_of` keeps the finalisation's rate.
+                                occurredAt: $voidedAt->toIso8601String(),
                             ));
 
                             $posted === null ? $counts[1]++ : $counts[0]++;
@@ -106,5 +147,19 @@ final class VentpayLedgerBackfillVoidsCommand extends Command
         }
 
         return $failed === 0 ? self::SUCCESS : self::FAILURE;
+    }
+
+    /**
+     * Whether this document's finalisation event is dead-lettered — booked by
+     * nobody. Read straight from the outbox: it is the relay's own record of
+     * what it gave up on.
+     */
+    private function finalisationIsStuck(string $documentId): bool
+    {
+        return DB::table('outbox_events')
+            ->where('name', 'billing_document.finalized')
+            ->whereNotNull('dead_lettered_at')
+            ->whereRaw("payload->>'billing_document_id' = ?", [$documentId])
+            ->exists();
     }
 }

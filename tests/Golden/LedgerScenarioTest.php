@@ -55,14 +55,17 @@ function ledger_scenarios(): array
     return array_map(fn (string $path): array => [basename($path)], $files);
 }
 
-it('a forgatókönyv tételei bitre egyeznek az aranymintával', function (string $file) {
-    /** @var array{name: string, fx?: list<array{currency: string, rate: string, quote_date: string, unit?: int}>, events: list<array{name: string, payload: array<string, mixed>}>, expected_entries: list<array{description: string, currency: string, lines: list<array{0: string, 1: string, 2: int, 3: int}>}>} $scenario */
-    $scenario = json_decode(
-        (string) file_get_contents(__DIR__.'/fixtures/'.$file),
-        true,
-        flags: JSON_THROW_ON_ERROR
-    );
-
+/**
+ * The scenario's quotations, loaded for whichever test posts its events.
+ *
+ * ONE PLACE, because the net-zero test skipped it: it posted the events with
+ * no rates loaded, so a foreign-currency scenario could not even reach the
+ * assertion — and a forint residue after a reversal was invisible to it.
+ *
+ * @param  array<string, mixed>  $scenario
+ */
+function golden_load_fx(array $scenario): void
+{
     foreach ($scenario['fx'] ?? [] as $rate) {
         DB::table('fx_rates')->insert([
             'id' => (string) Str::uuid(),
@@ -76,6 +79,17 @@ it('a forgatókönyv tételei bitre egyeznek az aranymintával', function (strin
             'updated_at' => now(),
         ]);
     }
+}
+
+it('a forgatókönyv tételei bitre egyeznek az aranymintával', function (string $file) {
+    /** @var array{name: string, fx?: list<array{currency: string, rate: string, quote_date: string, unit?: int}>, events: list<array{name: string, payload: array<string, mixed>}>, expected_entries: list<array{description: string, currency: string, lines: list<array{0: string, 1: string, 2: int, 3: int}>}>} $scenario */
+    $scenario = json_decode(
+        (string) file_get_contents(__DIR__.'/fixtures/'.$file),
+        true,
+        flags: JSON_THROW_ON_ERROR
+    );
+
+    golden_load_fx($scenario);
 
     $posting = app(PostLedgerEntries::class);
 
@@ -128,19 +142,7 @@ it('minden forgatókönyv végén a mérleg egyensúlyban van', function (string
         flags: JSON_THROW_ON_ERROR
     );
 
-    foreach ($scenario['fx'] ?? [] as $rate) {
-        DB::table('fx_rates')->insert([
-            'id' => (string) Str::uuid(),
-            'currency' => $rate['currency'],
-            'unit' => $rate['unit'] ?? 1,
-            'rate' => $rate['rate'],
-            'quote_date' => $rate['quote_date'],
-            'source' => Config::get('ventpay.fx.provider'),
-            'fetched_at' => now(),
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
-    }
+    golden_load_fx($scenario);
 
     $posting = app(PostLedgerEntries::class);
 
@@ -185,6 +187,8 @@ it('az ellentételezés után a nettó hatás NULLA', function (string $file) {
         return;
     }
 
+    golden_load_fx($scenario);
+
     $posting = app(PostLedgerEntries::class);
 
     foreach ($scenario['events'] as $event) {
@@ -194,6 +198,20 @@ it('az ellentételezés után a nettó hatás NULLA', function (string $file) {
             id: (string) Str::uuid(),
             tenantId: $this->tenant->id,
         ));
+    }
+
+    // THE FORINT COLUMN TOO — it is the book currency. This test used to
+    // sum only the entry-currency column, so a reversal converted at a
+    // different rate left a forint residue it could not see.
+    $hufBalances = DB::table('journal_lines')
+        ->selectRaw('account_code, sum(case when debit_minor > 0 then huf_amount_minor else -huf_amount_minor end) as net')
+        ->groupBy('account_code')
+        ->pluck('net', 'account_code')
+        ->map(fn (mixed $net): int => (int) $net)
+        ->all();
+
+    foreach ($hufBalances as $account => $net) {
+        expect($net)->toBe(0, "{$scenario['name']}: a(z) {$account} számla FORINT-egyenlege {$net}, nem nulla.");
     }
 
     $balances = DB::table('journal_lines')
@@ -221,6 +239,8 @@ it('van aranyminta, és minden kötelező forgatókönyv megvan', function () {
     // leképzése, és egy érvénytelen bizonylat követelése, bevétele és ÁFÁ-ja
     // a ledgerben maradt (PR #46 reviewere) — a tizenhetedik a helyesbítő
     // utáni érvénytelenítés, ahol a teljes végösszeg visszafordítása kétszer
-    // vezetné ki a helyesbített részt.
-    expect(ledger_scenarios())->toHaveCount(17);
+    // vezetné ki a helyesbített részt. A tizennyolcadik ugyanez devizában,
+    // elmozdult árfolyammal: a visszafordítás az EREDETI jegyzésen vált át,
+    // különben a forint-oszlop — a főkönyv — maradványt tart.
+    expect(ledger_scenarios())->toHaveCount(18);
 });

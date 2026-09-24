@@ -301,7 +301,7 @@ final class DatabaseBillingDocuments implements BillingDocuments
             // by design, and would not see a constant.
             $this->outbox->record(new OutboxEvent(
                 'billing_document.voided',
-                VoidEvent::payload($this->rows->toRef($row), $reason, Date::now()->toIso8601String()),
+                VoidEvent::payload($this->rows->toRef($row), $reason),
                 VoidEvent::idFor($documentId),
             ));
         });

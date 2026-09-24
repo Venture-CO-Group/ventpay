@@ -176,8 +176,12 @@ final class LedgerMapper
             // PUBLISHES `total_minor` as the document's total (the /v1 webhook
             // contract), while the ledger must reverse only what a credit note
             // has not already reversed through its own entry.
-            'outstanding' => 'outstanding_minor',
-            'outstanding_tax' => 'outstanding_tax_minor',
+            //
+            // `ledger_`-PREFIXED, and on the webhook blocklist: the published
+            // payload is a deny-list, so an unprefixed internal field would go
+            // out on /v1 — the first version of this did exactly that.
+            'outstanding' => 'ledger_outstanding_minor',
+            'outstanding_tax' => 'ledger_outstanding_tax_minor',
         ];
 
         foreach ($fields as $role => $field) {

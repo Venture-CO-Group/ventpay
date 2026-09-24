@@ -11,6 +11,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Webhooks\Domain\PublishedPayload;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -80,8 +81,8 @@ it('az érvénytelenítés eseménye a FENNÁLLÓT viszi, és a publikált vég�
     $event = ($this->eventFor)('billing_document.voided', $id);
 
     expect($event->payload['total_minor'])->toBe(16_510)       // a /v1 webhook: a bizonylat végösszege
-        ->and($event->payload['outstanding_minor'])->toBe(11_510)
-        ->and($event->payload['outstanding_tax_minor'])->toBe(3_510 - (int) DB::table('billing_documents')->where('id', $id)->value('credited_tax_minor'))
+        ->and($event->payload['ledger_outstanding_minor'])->toBe(11_510)
+        ->and($event->payload['ledger_outstanding_tax_minor'])->toBe(3_510 - (int) DB::table('billing_documents')->where('id', $id)->value('credited_tax_minor'))
         // Determinisztikus azonosító: egy bizonylat egyszer érvényteleníthető,
         // és a visszajátszás ugyanezzel az azonosítóval könyvel — a kettő nem
         // könyvelhet kétszer.
@@ -170,9 +171,13 @@ it('az outbox a megadott azonosítót használja — és a meglévő termelőkn�
 });
 
 it('a visszajátszás az érvénytelenítés NAPJÁRA könyvel, nem a mai napra', function () {
-    // Az időszak és a devizás tétel árfolyama az érvénytelenítéshez tartozik.
-    // Egy „ma" dátumú visszafordítás egy korábbi hónap hibáját egy későbbi
-    // hónapban javítaná — két hónapot mutatva rossznak egy helyett.
+    // Az IDŐSZAK az érvénytelenítéshez tartozik: egy „ma" dátumú
+    // visszafordítás egy korábbi hónap hibáját egy későbbi hónapban javítaná.
+    //
+    // Az ÁRFOLYAM viszont NEM — ezt a komment első alakja tévesen állította,
+    // és a review mérte meg: devizás bizonylatnál az érvénytelenítés napjának
+    // árfolyama forint-maradványt hagy. Az átváltás az eredeti véglegesítés
+    // jegyzése (`ledger_fx_as_of`); ezt a 18-as aranyminta méri.
     // Through the clock, not an update: a trigger rightly refuses to rewrite
     // `voided_at` on a document that is already void.
     $this->travelTo('2026-08-10 09:00:00');
@@ -186,4 +191,51 @@ it('a visszajátszás az érvénytelenítés NAPJÁRA könyvel, nem a mai napra'
     $entry = DB::table('journal_entries')->where('source_event_id', VoidEvent::idFor($id))->first();
 
     expect(substr((string) $entry->occurred_at, 0, 10))->toBe('2026-08-14');
+});
+
+it('a webhook NEM viszi ki a ledger belső mezőit', function () {
+    // A publikált payload TILTÓlista, nem engedélylista — az első alak ezt
+    // félreolvasta, és a belső mezők kimentek a /v1 webhookon.
+    $id = ($this->finalized)();
+    app(BillingDocuments::class)->void($id, 'teszt');
+
+    $published = app(PublishedPayload::class)->of(($this->eventFor)('billing_document.voided', $id)->payload);
+
+    expect(array_keys($published))->toEqualCanonicalizing(
+        ['billing_document_id', 'subscription_id', 'reason', 'total_minor', 'currency']
+    );
+});
+
+it('a visszajátszás LEZÁRT hónapba nem könyvel — jelenti és továbbmegy', function () {
+    // Az első alak leírása ezt ígérte, és nem tette: a naplón nincs
+    // időszakzár, a poster nem nézi az `accounting_periods`-t. A review
+    // lezárt augusztus mellett „0 refused"-ot és egy augusztusi tételt mért.
+    $this->travelTo('2026-08-10 09:00:00');
+    $id = ($this->finalized)();
+    $this->travelTo('2026-08-14 10:00:00');
+    app(BillingDocuments::class)->void($id, 'teszt');
+    $this->travelTo('2026-09-24 12:00:00');
+
+    DB::table('accounting_periods')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'year' => 2026, 'month' => 8,
+        'closed_at' => now(), 'closed_by' => 'sso-anna', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $this->artisan('ventpay:ledger-backfill-voids')->assertFailed();
+
+    expect(DB::table('journal_entries')->where('source_event_id', VoidEvent::idFor($id))->exists())->toBeFalse();
+});
+
+it('a visszajátszás nem könyvel, ha a véglegesítés dead-letterben van', function () {
+    // Különben a visszafordítás egy soha le nem könyvelt véglegesítést
+    // „fordítana vissza": negatív követelés, negatív ÁFA.
+    $id = ($this->finalized)();
+    app(BillingDocuments::class)->void($id, 'teszt');
+    DB::table('outbox_events')->where('name', 'billing_document.finalized')
+        ->whereRaw("payload->>'billing_document_id' = ?", [$id])
+        ->update(['dead_lettered_at' => now()]);
+
+    $this->artisan('ventpay:ledger-backfill-voids')->assertFailed();
+
+    expect(DB::table('journal_entries')->where('source_event_id', VoidEvent::idFor($id))->exists())->toBeFalse();
 });

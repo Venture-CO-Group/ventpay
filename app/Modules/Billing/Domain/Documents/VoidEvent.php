@@ -37,8 +37,14 @@ final class VoidEvent
     /**
      * @return array<string, mixed>
      */
-    public static function payload(DocumentRef $document, string $reason, string $occurredAt): array
+    public static function payload(DocumentRef $document, string $reason): array
     {
+        if ($document->finalizedAt === null) {
+            // Only an open document can be voided, and an open document was
+            // finalized. A void without that moment has no rate to reverse at.
+            throw new \InvalidArgumentException("Billing document {$document->id} was never finalized.");
+        }
+
         return [
             'billing_document_id' => $document->id,
             'subscription_id' => $document->subscriptionId,
@@ -47,12 +53,23 @@ final class VoidEvent
             // unchanged. The ledger does not read it for a void.
             'total_minor' => $document->total->amountMinor,
             'currency' => $document->total->currency->code,
-            // What the ledger reverses: only what is still standing. A credit
+            // What the ledger reverses: only what is still standing — a credit
             // note has already taken its own share back through its own entry.
-            // Internal — not in `published_fields`, so no webhook carries them.
-            'outstanding_minor' => $document->outstanding()->amountMinor,
-            'outstanding_tax_minor' => $document->outstandingTax()->amountMinor,
-            'occurred_at' => $occurredAt,
+            //
+            // `ledger_`-prefixed and on `PublishedPayload`'s blocklist. The
+            // first version said "not in published_fields, so no webhook
+            // carries them" — but the published payload is a DENY-list, and
+            // they went out on /v1.
+            'ledger_outstanding_minor' => $document->outstanding()->amountMinor,
+            'ledger_outstanding_tax_minor' => $document->outstandingTax()->amountMinor,
+            // The quotation to CONVERT at: the finalisation's, not the void's.
+            // The period is the void's day; the forint figures must be the
+            // ones that were booked, or the book-currency column keeps a
+            // residue after a supply that never happened — the review measured
+            // 1200 = −1270, 4100 = +1000, 2100 = +270 on a 127 EUR document
+            // when the rate moved from 400 to 410. `LedgerPoster::reverse()`
+            // carries the original rate for the same reason.
+            'ledger_fx_as_of' => $document->finalizedAt->toIso8601String(),
         ];
     }
 }
