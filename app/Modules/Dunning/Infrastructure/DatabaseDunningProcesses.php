@@ -554,17 +554,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
 
     private function hydrate(object $row): DunningProcess
     {
-        return new DunningProcess(
-            id: (string) $row->id,
-            billingDocumentId: (string) $row->billing_document_id,
-            customerId: (string) $row->customer_id,
-            subscriptionId: $row->subscription_id === null ? null : (string) $row->subscription_id,
-            state: (string) $row->state,
-            attempts: (int) $row->attempts,
-            startedAt: Carbon::parse((string) $row->started_at),
-            nextAttemptAt: $row->next_attempt_at === null ? null : Carbon::parse((string) $row->next_attempt_at),
-            lastFailureCode: $row->last_failure_code === null ? null : (string) $row->last_failure_code,
-        );
+        return DunningRows::process($row);
     }
 
     private function attempts(): Builder

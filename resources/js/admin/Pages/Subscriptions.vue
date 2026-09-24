@@ -12,6 +12,8 @@ type Row = {
   // came to be missing a state without `vue-tsc` saying a word. The cast
   // silenced the one check that would have caught it.
   state: RailState
+  // The open dunning's attempt count, or null — the rail's pulse step.
+  dunningStep: number | null
   currency: string
   intervalCount: number
   intervalUnit: 'day' | 'week' | 'month' | 'year'
@@ -70,7 +72,7 @@ const filters = ['trialing', 'active', 'past_due', 'unpaid', 'paused', 'canceled
                 no "past due for more than N days" — the rail shows what the
                 subscription IS.
               -->
-              <MoneyRail :state="row.state" />
+              <MoneyRail :state="row.state" :step="row.dunningStep ?? 0" />
             </div>
 
             <dl class="subs__facts">

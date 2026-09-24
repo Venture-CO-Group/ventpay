@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Documents\LineKind;
+use App\Modules\Dunning\Domain\DunningAttemptOutcome;
+use App\Modules\Dunning\Domain\DunningState;
+use App\Modules\Dunning\Domain\ScheduleStepStatus;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentState;
 use App\Modules\Payments\Domain\Payment\DisputeState;
@@ -43,6 +46,9 @@ it('a szótár blokkja pontosan az enum eseteit sorolja', function (string $bloc
     ['fiscalState', FiscalDocumentState::class],
     ['paymentState', PaymentState::class],
     ['disputeState', DisputeState::class],
+    ['dunningState', DunningState::class],
+    ['dunningOutcome', DunningAttemptOutcome::class],
+    ['scheduleStatus', ScheduleStepStatus::class],
 ])->with(['en', 'hu']);
 
 it('a FiscalDocumentState pontosan a séma CHECK kényszerének értékeit sorolja', function () {
@@ -64,3 +70,27 @@ it('a FiscalDocumentState pontosan a séma CHECK kényszerének értékeit sorol
 
     expect($allowed)->not->toBeEmpty()->and($cases)->toBe($allowed);
 });
+
+it('a dunning enumok pontosan a séma CHECK kényszereinek értékeit sorolják', function (string $migration, string $constraint, string $enum) {
+    // Az ELSŐ előfordulás: egy migráció `up()`-ja előbb áll, mint a `down()`,
+    // és a kimenet-kényszert egy későbbi migráció bővítette.
+    $source = (string) file_get_contents(database_path('migrations/'.$migration));
+
+    preg_match('/'.$constraint.'\\s+check \\((?:state|outcome) in \\(([^)]*)\\)\\)/', $source, $check);
+
+    expect($check)->not->toBeEmpty("Nem találom a(z) {$constraint} kényszert.");
+
+    preg_match_all("/'([a-z_]+)'/", $check[1], $values);
+
+    /** @var class-string<BackedEnum> $enum */
+    $cases = array_map(fn (BackedEnum $c): string => (string) $c->value, $enum::cases());
+    $allowed = $values[1];
+
+    sort($allowed);
+    sort($cases);
+
+    expect($allowed)->not->toBeEmpty()->and($cases)->toBe($allowed);
+})->with([
+    ['2026_09_22_100000_create_dunning_tables.php', 'dunning_processes_state_allowed', DunningState::class],
+    ['2026_10_03_100000_a_dunning_attempt_can_be_conflicted.php', 'dunning_attempts_outcome_allowed', DunningAttemptOutcome::class],
+]);
