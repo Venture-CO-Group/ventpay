@@ -1403,3 +1403,48 @@ it('két egymást követő rögzítési hiba után is a halott futás fizetésé
         ->and($attempt->payment_id)->toBe($earlier->id)
         ->and(Carbon::parse((string) $attempt->scheduled_for)->equalTo($originFor))->toBeTrue();
 });
+
+it('ha az átvételnél maga a Payments-kérdés bukik, a foglalás és az eredete bent marad — a következő átvétel is a halott futás fizetését találja', function () {
+    $charges = 0;
+    $earlier = charged('failed');
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        return charged('failed');
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $originAt = now()->copy();
+    $originFor = Carbon::parse((string) DB::table('dunning_processes')->value('next_attempt_at'));
+    DB::table('dunning_processes')->update(['attempt_claimed_at' => $originAt, 'attempt_claimed_for' => $originFor]);
+
+    // B: the lookup itself fails (the same outage that killed A).
+    $calls = 0;
+    app(Payments::class)->shouldReceive('latestOffSessionFor')
+        ->with($this->documentId, Mockery::on(fn ($since): bool => $since->equalTo($originAt)))
+        ->andReturnUsing(function () use (&$calls, $earlier): PaymentRef {
+            if (++$calls === 1) {
+                throw new RuntimeException('database hiccup');
+            }
+
+            return $earlier;
+        });
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T13:05:00+02:00'));
+
+    try {
+        app(RunDunning::class)->handle();
+    } catch (RuntimeException) {
+    }
+
+    // C after B's lease.
+    Carbon::setTestNow(Carbon::parse('2026-05-05T15:10:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    $attempt = DB::table('dunning_attempts')->first();
+
+    expect($charges)->toBe(0)
+        ->and($attempt->payment_id)->toBe($earlier->id)
+        ->and(Carbon::parse((string) $attempt->scheduled_for)->equalTo($originFor))->toBeTrue();
+});

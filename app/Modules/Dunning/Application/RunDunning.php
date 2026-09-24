@@ -99,7 +99,13 @@ final readonly class RunDunning
 
         // Whether the attempt has reached the card (or is recording an
         // answer the card already gave). By reference: the class is readonly.
-        $cardAsked = false;
+        //
+        // A TAKEN-OVER claim counts as asked from the start: the card may
+        // have been asked by the pass that abandoned it, and anything failing
+        // here — even the lookup that would find out — must leave the claim
+        // and its origin in place for the next takeover. The cost is one
+        // lease of delay on a process already known to be interrupted.
+        $cardAsked = $claim->abandonedAt !== null;
 
         try {
             return $this->attemptClaimed($process, $claim, $cardAsked);
@@ -139,7 +145,10 @@ final readonly class RunDunning
 
             // A canceled payment is no answer from the card — a person voided
             // an attempt that was in doubt. It is not recorded as one; the
-            // card is asked below.
+            // card is asked below. (If that charge's recording then fails,
+            // the next takeover records it under the chain's ORIGIN moment:
+            // the rung count is right, the `scheduled_for` label is the
+            // earlier moment.)
             if ($earlier !== null && $earlier->state !== PaymentState::Canceled) {
                 $cardAsked = true;
                 $outcome = self::outcomeOf($earlier);
