@@ -54,6 +54,11 @@ final class LedgerController
             // after go-live a stopped refresh would otherwise show days-old
             // balances as the book of record, with a bare timestamp beside them.
             'stale' => $refreshedAt !== null && $refreshedAt->lt(now()->subMinutes(self::STALE_AFTER_MINUTES)),
+            // Whether the snapshot exists at all. Without it an empty list is
+            // "not built yet", never "nothing booked" — a new tenant books
+            // before the refresh includes it, and if the refresh stops, that
+            // lasts as long as the stoppage.
+            'built' => $refreshedAt !== null,
             'balances' => array_map(fn (AccountBalance $b): array => [
                 'account' => $b->accountCode,
                 'name' => $chart[$b->accountCode]->name ?? null,
@@ -81,6 +86,11 @@ final class LedgerController
         ]);
     }
 
+    /**
+     * Twice the refresh cadence — `ventpay:refresh-ledger-balances` runs
+     * `everyFifteenMinutes()` in routes/console.php. Change one, change both,
+     * or every page reads "out of date" (or never does).
+     */
     private const STALE_AFTER_MINUTES = 30;
 
     private static function side(Money $balance): ?string

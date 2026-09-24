@@ -46,15 +46,24 @@ beforeEach(function () {
     ];
     $this->session = ($this->sessionAs)('finance');
 
-    $this->balances = function (bool $provisional = true, ?Carbon $refreshed = null): void {
+    $this->balances = function (bool $provisional = true, ?Carbon $refreshed = null, bool $built = true, array $rows = []): void {
         $huf = $this->huf;
-        $refreshed ??= now()->subMinutes(5);
-        app()->instance(LedgerBalances::class, new class($huf, $provisional, $refreshed) implements LedgerBalances
+        $refreshed = $built ? ($refreshed ?? now()->subMinutes(5)) : null;
+        app()->instance(LedgerBalances::class, new class($huf, $provisional, $refreshed, $rows) implements LedgerBalances
         {
-            public function __construct(private Currency $huf, private bool $provisional, private Carbon $refreshed) {}
+            /** @param list<AccountBalance> $rows */
+            public function __construct(private Currency $huf, private bool $provisional, private ?Carbon $refreshed, private array $rows) {}
 
             public function all(): array
             {
+                if ($this->refreshed === null) {
+                    return [];
+                }
+
+                if ($this->rows !== []) {
+                    return $this->rows;
+                }
+
                 $at = Carbon::parse('2026-09-24 03:00:00');
 
                 return [
@@ -258,4 +267,31 @@ it('ha a Journal VISSZATARTOTT tételt jelez, a képernyő kimondja', function (
     });
 
     expect($this->withSession($this->session)->get('/admin/ledger/journal')->viewData('page')['props']['withheld'])->toBeTrue();
+});
+
+it('ha a pillanatkép még NEM KÉSZÜLT EL, ezt mondja — nem azt, hogy nincs könyvelt tétel', function () {
+    // A new tenant books entries before the fifteen-minute refresh includes
+    // them. "No entries booked yet" would then be false — and if the refresh
+    // stops, false indefinitely, with `stale` unable to fire for lack of a
+    // timestamp to compare.
+    ($this->balances)(true, null, false);
+
+    $props = $this->withSession($this->session)->get('/admin/ledger')->viewData('page')['props'];
+
+    expect($props['built'])->toBeFalse()->and($props['balances'])->toBe([]);
+});
+
+it('ELLENTÉTES oldalú deviza- és forintegyenleg igazan látszik', function () {
+    // EUR 100 at 390 debited and 99 at 400 credited: one euro on the debit
+    // side, 600 forint on the CREDIT side. Each column takes its side from its
+    // own sign — measured by the reviewer, pinned here.
+    $eur = new Currency('EUR', 2);
+    $at = Carbon::parse('2026-09-24 03:00:00');
+    ($this->balances)(true, null, true, [
+        new AccountBalance('1200', Money::of(100, $eur), Money::of(-600, $this->huf), Money::of(10_000, $eur), Money::of(9_900, $eur), 2, $at),
+    ]);
+
+    $row = $this->withSession($this->session)->get('/admin/ledger')->viewData('page')['props']['balances'][0];
+
+    expect($row['side'])->toBe('debit')->and($row['hufSide'])->toBe('credit');
 });

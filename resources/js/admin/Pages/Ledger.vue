@@ -33,6 +33,7 @@ defineProps<{
   provisional?: boolean
   refreshedAt?: string | null
   stale?: boolean
+  built?: boolean
   balances: Balance[]
   periods?: Period[]
 }>()
@@ -70,7 +71,10 @@ const columns = computed<VtColumn<Balance>[]>(() => [
           <h2 class="led__heading">{{ t('ledger.balances') }}</h2>
           <Link href="/admin/ledger/journal" class="led__link">{{ t('ledger.journal') }}</Link>
         </div>
-        <p v-if="!balances.length" class="led__meta">{{ t('ledger.none') }}</p>
+        <!-- Not built is not empty: "nothing booked" would be false for a
+             tenant whose entries the snapshot has not taken in yet. -->
+        <p v-if="!built" class="led__provisional">{{ t('ledger.notBuilt') }}</p>
+        <p v-else-if="!balances.length" class="led__meta">{{ t('ledger.none') }}</p>
         <div v-else class="led__scroll">
           <VtTable :columns="columns" :rows="balances" :caption="t('ledger.balances')">
             <template #cell="{ row, column, value }">
