@@ -762,7 +762,7 @@ it('a LEVÁLASZTÁS önmagában is kizárja a kártyát', function () {
         ->and($this->payments->usablePaymentMethodFor($customer))->toBeNull();
 });
 
-it('latestOffSessionFor: a dokumentum legújabb, egy pillanat óta létrejött OFF-SESSION fizetését adja — a régebbit és az ügyfél saját fizetését nem', function () {
+it('latestOffSessionFor: a dokumentum legújabb, egy pillanat óta KÉRDEZETT off-session fizetését adja — a régebbit és az ügyfél saját fizetését nem', function () {
     $insert = function (string $state, Carbon $at, ?string $code = null): string {
         $id = (string) Str::uuid();
         DB::table('payments')->insert([
@@ -782,30 +782,37 @@ it('latestOffSessionFor: a dokumentum legújabb, egy pillanat óta létrejött O
         return $id;
     };
 
-    $offSession = function (string $paymentId, bool $offSession): void {
+    $attempt = function (string $paymentId, int $ordinal, bool $offSession, Carbon $at): void {
         DB::table('payment_attempts')->insert([
             'id' => (string) Str::uuid(),
             'tenant_id' => $this->tenant->id,
             'payment_id' => $paymentId,
-            'ordinal' => 1,
-            'idempotency_key' => 'payment:'.$paymentId.':1',
+            'ordinal' => $ordinal,
+            'idempotency_key' => 'payment:'.$paymentId.':'.$ordinal,
             'off_session' => $offSession,
             'state' => 'failed',
-            'attempted_at' => now(),
-            'created_at' => now(),
-            'updated_at' => now(),
+            'attempted_at' => $at,
+            'created_at' => $at,
+            'updated_at' => $at,
         ]);
     };
 
-    $offSession($insert('failed', now()->subHours(5), 'insufficient_funds'), true);
-    $newest = $insert('failed', now()->subHour(), 'card_declined');
-    $offSession($newest, true);
+    $old = $insert('failed', now()->subHours(5), 'insufficient_funds');
+    $attempt($old, 1, true, now()->subHours(5));
+
+    // A payment opened five hours ago and RETRIED an hour ago: the question
+    // to the card is recent, whatever the row's own age.
+    $retried = $insert('requires_payment_method', now()->subHours(5), 'card_declined');
+    $attempt($retried, 1, true, now()->subHours(5));
+    $attempt($retried, 2, true, now()->subHour());
+
     // The customer's own payment on the portal, newer still: NOT a dunning
     // charge, and must not be taken for one.
-    $offSession($insert('failed', now()->subMinutes(30), 'card_declined'), false);
+    $portal = $insert('failed', now()->subMinutes(30), 'card_declined');
+    $attempt($portal, 1, false, now()->subMinutes(30));
 
     $payments = app(Payments::class);
 
-    expect($payments->latestOffSessionFor($this->documentId, now()->subHours(2))?->id)->toBe($newest)
+    expect($payments->latestOffSessionFor($this->documentId, now()->subHours(2))?->id)->toBe($retried)
         ->and($payments->latestOffSessionFor($this->documentId, now()->subMinutes(10)))->toBeNull();
 });

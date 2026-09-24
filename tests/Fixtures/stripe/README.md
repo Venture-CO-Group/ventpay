@@ -30,3 +30,13 @@ közömbös. Az API-kulcs viszont **felismert alakú kell legyen**, mert az adap
 `rk_test_placeholder`, két literálból összefűzve, alacsony entrópiával. A
 különbség nem véletlen — ahol az alaknak jelentése van, ott az alakot kell
 használni, ahol nincs, ott nem szabad hitelesítőnek látszani.
+
+## `payment_intent_authentication_required.json` — melyik állapot?
+
+A fixture `status: requires_action` értéket ad: ez az ON-session megerősítés
+alakja (a vevő jelen van, 3DS-t kell teljesítenie). Egy OFF-session
+(`off_session=true`) megerősítésnél a Stripe az `authentication_required`
+elutasítás után az intentet `requires_payment_method` állapotban hagyja — ezt
+a `ScaAndMitTest` `stripe_decline()` segédje adja, és a retry-őr tesztjei arra
+épülnek. A két alak nem ellentmondás, hanem két út; új tesztnél azt válaszd,
+amelyik a mért útnak megfelel.

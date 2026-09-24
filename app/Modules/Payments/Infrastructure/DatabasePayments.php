@@ -199,10 +199,11 @@ final class DatabasePayments implements Payments
         // intents against one invoice, and the customer pays twice if they go
         // back to the first one. `unknown` is the same problem with less
         // information.
-        if (! in_array($payment->state, [
-            PaymentState::RequiresPaymentMethod,
-            PaymentState::RequiresConfirmation,
-        ], true)) {
+        // Only from a DECLINE. `requires_confirmation` is where a payment
+        // waits while it is being confirmed — possibly by another worker
+        // right now — and the conditional update below, from that state to
+        // itself, would let two retries through, each under its own key.
+        if ($payment->state !== PaymentState::RequiresPaymentMethod) {
             throw ForbiddenPaymentTransition::between(
                 $payment->state,
                 PaymentState::Processing,
@@ -237,14 +238,49 @@ final class DatabasePayments implements Payments
             }
         }
 
+        // Not while an earlier attempt is still in doubt. Its answer may be a
+        // charge — a process that died between the provider and the write —
+        // and a retry carries a NEW key, which the provider treats as a new
+        // charge.
+        $inDoubt = $this->table('payment_attempts')
+            ->where('payment_id', $paymentId)
+            ->whereIn('state', [PaymentState::Processing->value, PaymentState::Unknown->value])
+            ->exists();
+
+        if ($inDoubt) {
+            throw ForbiddenPaymentTransition::between(
+                $payment->state,
+                PaymentState::Processing,
+                'an earlier attempt on this payment is still in doubt',
+            );
+        }
+
         $now = Date::now();
 
-        $this->table('payments')->where('id', $paymentId)->update([
-            'payment_method_id' => $paymentMethodId,
-            'mandate_id' => $mandate?->id,
-            'failure_code' => null,
-            'updated_at' => $now,
-        ]);
+        // CLAIMED BEFORE THE PROVIDER IS ASKED: out of the state a retry is
+        // taken from, into the one a payment waits in while it is being
+        // confirmed. Conditional, so of two retries racing only one gets
+        // through; and a retry that dies after the provider answered leaves
+        // the payment in doubt — returned as it is by the next collection,
+        // never retried under yet another key.
+        $claimed = $this->table('payments')
+            ->where('id', $paymentId)
+            ->where('state', $payment->state->value)
+            ->update([
+                'state' => PaymentState::RequiresConfirmation->value,
+                'payment_method_id' => $paymentMethodId,
+                'mandate_id' => $mandate?->id,
+                'failure_code' => null,
+                'updated_at' => $now,
+            ]);
+
+        if ($claimed !== 1) {
+            throw ForbiddenPaymentTransition::between(
+                $payment->state,
+                PaymentState::Processing,
+                'another attempt on this payment started first',
+            );
+        }
 
         return $this->attempt($paymentId, $method, $mandate, $payment->amount, $payment->customerId, $offSession);
     }
@@ -1553,15 +1589,18 @@ final class DatabasePayments implements Payments
 
     public function latestOffSessionFor(string $billingDocumentId, Carbon $since): ?PaymentRef
     {
+        // By the ATTEMPT, not the payment row: a declined payment is retried
+        // on the same row (a new ordinal), so a question asked an hour ago
+        // can sit on a row opened days ago. Off-session attempts only.
         $row = $this->table('payments')
-            ->where('billing_document_id', $billingDocumentId)
-            ->where('created_at', '>=', $since)
-            ->whereExists(fn ($q) => $q->selectRaw('1')
-                ->from('payment_attempts')
-                ->whereColumn('payment_attempts.payment_id', 'payments.id')
-                ->where('payment_attempts.off_session', true))
-            ->orderByDesc('created_at')
-            ->orderByDesc('id')
+            ->join('payment_attempts', 'payment_attempts.payment_id', '=', 'payments.id')
+            ->where('payments.billing_document_id', $billingDocumentId)
+            ->where('payment_attempts.off_session', true)
+            ->where('payment_attempts.attempted_at', '>=', $since)
+            ->orderByDesc('payment_attempts.attempted_at')
+            ->orderByDesc('payment_attempts.ordinal')
+            ->orderByDesc('payment_attempts.id')
+            ->select('payments.*')
             ->first();
 
         return $row === null ? null : $this->paymentFrom($row);
@@ -1652,6 +1691,39 @@ final class DatabasePayments implements Payments
                     $payment->amount,
                     $document->outstanding(),
                 );
+            }
+
+            $failure = $payment->failureCode === null ? null : GatewayFailure::tryFrom($payment->failureCode);
+
+            if ($offSession
+                && $payment->state === PaymentState::RequiresPaymentMethod
+                // Merchant-initiated from the start: a customer's own portal
+                // payment has no mandate, and retried here it would go out
+                // as a customer-initiated charge with nobody present.
+                && $payment->mandateId !== null
+                // Only for a decline worth asking again. `authentication_required`
+                // waits on the customer, and an unusable card stays unusable
+                // — asked again silently, both break the payments rules.
+                && $failure?->isRetryable() === true
+                // Only while something is owed: a void or paid document is
+                // not, whatever payment is still open against it.
+                && $document->status === DocumentStatus::Open) {
+                // DECLINED, and waiting for another try. Stripe leaves a
+                // refused intent in this state rather than failing it, so it
+                // is live — and handed back as it was, the next dunning rung
+                // "failed" on the old answer without the card being asked, and
+                // one decline spent the whole schedule. A merchant-initiated
+                // charge on it is a NEW attempt, through the same door a
+                // customer uses with another card: a new ordinal, a new key,
+                // one payment with its history.
+                //
+                // Only off-session. `requires_action` and the in-doubt states
+                // are NOT retried: the first waits on the customer, and the
+                // others may already have the money moving. retryWith() takes
+                // the payment out of `requires_payment_method` BEFORE the
+                // provider call, so a retry interrupted after the provider
+                // answered is in doubt, not declined, and is not retried again.
+                return $this->retryWith($payment->id, $paymentMethodId);
             }
 
             return $payment;
