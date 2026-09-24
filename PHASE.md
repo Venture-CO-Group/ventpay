@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-3c+ — a lejárt token elévül (`fix/m5-token-lapse`)
+**Aktuális packet:** M5.1c-3d0 — dunning írási hibák (`fix/m5-dunning-writes`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5223,7 +5223,8 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | c-3d | Dunning felülbírálás — az admin első pénzmozgató írása | ⬜ |
 | c-4a | Katalógus, olvasás | ✅ #52 |
 | c-4b | Connectorok, olvasás (az írások: HUMAN-QUEUE #71) | ✅ #53 |
-| c-3c+ | Token-javítás: a lejárt token fogyasztáskor elévül | 🟡 PR nyitva |
+| c-3c+ | Token-javítás: a lejárt token fogyasztáskor elévül | ✅ #54 |
+| c-3d0 | Dunning írási hibák (a felülbírálás előtt) | 🟡 PR nyitva |
 | c-5 | Playwright mind a 11 képernyőre | ⬜ |
 
 **A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN** (✅ #47, lásd lent):
@@ -5571,4 +5572,50 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
 - **Nyitva, follow-up:** az olvasási oldal (`balance()`, `balance_after`, az
   admin képernyő) a le nem söpört lejárt tokent még egyenlegként mutatja —
   az admin képernyő jelöli (`expired`), az API nem.
+
+### c-3d0: a dunning két írási hibája (a felülbírálás előtt)
+
+- **Múltbeli következő kísérlet.** Egy `awaiting_customer` folyamatra érkező
+  új, újrapróbálható hiba a `started_at`-tól számolt fokot kapta; egy régi
+  folyamatnál ez múltbeli, és a következő futás azonnal terhelt — hétvégén
+  is, a `business_hours_only`-t megkerülve. Most `DunningSchedule::notBefore()`:
+  ha a fok elmúlt, a következő kísérleti óra jön (ma, ha még előttünk van,
+  különben holnap), munkanapra tolva, ha a bérlő csak munkanapon terhel.
+- **Nem tranzakciós kísérlet-rögzítés.** A `recordAttempt` a kísérlet-sort és
+  az `attempts`/`next_attempt_at` frissítést külön írta. Megmérve, mi múlt
+  rajta: egy sikertelen fizetést a `collect()` soha nem használ újra, tehát a
+  megszakadás utáni újrafutás ÚJ fizetési sort nyit, új kulccsal — a
+  szolgáltató nem ismeri fel ismétlésként. Dupla pénzt nem terhelt (a sikeres
+  fizetést a bizonylat állapota, az élőt a `payments_one_live_per_document`
+  index fogja meg), de egy elutasított kártyát ütemen kívül újra megkérdezett.
+  Most egy tranzakció, a folyamat sorának zárja alatt.
+- **A review MUST-ja:** a sikertelen kísérlet UTÁNI fok is a `started_at`-tól
+  számolódott, tehát egy felélesztett régi folyamat a második, harmadik,
+  negyedik fokot is a múltba kapta — óránként egy terhelés, az ütemterv egy
+  délután alatt elfogyott. A `notBefore()` itt is fut.
+- **Átfedő futás:** a zár sorba állítja a két futást, és a második egy újabb
+  fokot égetett volna el. Most a hívó átadja, milyen időpontra látta
+  esedékesnek a folyamatot (`scheduledFor`), és a zár után akkor áll félre,
+  ha ARRA a pillanatra már van kísérlet-sor. Nem a `next_attempt_at`
+  elmozdulásán múlik: azt a `payment.failed` listener is mozdítja, és ha
+  előbb ér oda, egy megtörtént kísérlet rögzítetlen maradna (ezt a második
+  review fogta meg az első változatban). Az átfedő futás a kártyát ettől még
+  megkérdezi — az őr a terhelés UTÁN van; az (a) pont oldja meg.
+- **A kártya leválasztása a commit UTÁN** fut: a `detachPaymentMethod`
+  szolgáltatót hív, és helyben ELŐBB választ le; tranzakción belül egy
+  szolgáltatói hiba a helyi leválasztást is visszagurítaná. Ez az ág normál
+  úton elérhetetlen (a `settle()` már leválasztotta), ezért teszt nem méri —
+  kimondott rés.
+- **Nyitva, a c-3d elé:** (a) a szolgáltatói hívás és a `recordAttempt`
+  közötti rés — ott egy összeomlás után a következő futás újra kérdez; a
+  valódi megoldás egy „folyamatban” kísérlet-sor a terhelés ELŐTT, amit a
+  `due()` kihagy. (b) A `deferred`/`conflicted` újraütemezés (`now + N s`)
+  nem nézi a `business_hours_only`-t: egy pénteki szolgáltatói kiesés után
+  szombaton is próbálkozik. (c) Egy `schedule_days` 0 (azonnali első fok)
+  most a következő kísérleti órára kerül, ha a folyamat az óra után nyílik —
+  az alapértelmezés `[1,3,5,7]`, ma hatása nincs.
+- **És a levél a commit UTÁN megy** (`afterCommit`): a tranzakción belül
+  küldve egy visszagurult állapotról is szólt volna az ügyfélnek. Ma a null
+  mailer logol, de a ventMail bekötésekor ez már valódi levél lenne. Egy
+  commit utáni levélhiba logol, és nem állítja meg a bérlő futását.
 
