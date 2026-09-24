@@ -933,3 +933,40 @@ it('az átválthatatlan összeg is „nincs bizonyíték", nem kivétel', functi
 
     expect($still->state)->toBe(PaymentState::Unknown);
 });
+
+it('egy elutasított off-session fizetés után a következő terhelés ÚJ KÍSÉRLET a szolgáltatónál — nem a régi választ adja vissza', function () {
+    // Stripe leaves a declined intent in `requires_payment_method`, which is
+    // live. Returned as it was, every later dunning rung "failed" without the
+    // card being asked, and the schedule ran out on a single decline.
+    $this->payments->acceptMandate($this->method->id, 'v1', 'Hozzájárulok.', 'HU');
+
+    Http::fake(['api.stripe.com/*' => Http::sequence()
+        ->push(stripe_body('payment_intent_card_declined'), 402)
+        ->push(stripe_body('payment_intent_succeeded'), 200),
+    ]);
+
+    $first = $this->payments->chargeOffSession($this->documentId, $this->method->id);
+    expect($first->state)->toBe(PaymentState::RequiresPaymentMethod);
+
+    $second = $this->payments->chargeOffSession($this->documentId, $this->method->id);
+
+    Http::assertSentCount(2);
+
+    expect($second->id)->toBe($first->id)
+        ->and($second->state)->toBe(PaymentState::Succeeded)
+        ->and(DB::table('payment_attempts')->where('payment_id', $first->id)->count())->toBe(2)
+        // Two keys: the second attempt is a new question to the provider.
+        ->and(DB::table('payment_attempts')->where('payment_id', $first->id)->distinct()->count('idempotency_key'))->toBe(2);
+});
+
+it('az ügyfélre váró (requires_action) élő fizetést a következő terhelés NEM kérdezi újra némán', function () {
+    $this->payments->acceptMandate($this->method->id, 'v1', 'Hozzájárulok.', 'HU');
+
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_body('payment_intent_authentication_required'), 402)]);
+
+    $first = $this->payments->chargeOffSession($this->documentId, $this->method->id);
+    $second = $this->payments->chargeOffSession($this->documentId, $this->method->id);
+
+    Http::assertSentCount(1);
+    expect($second->id)->toBe($first->id)->and($second->state)->toBe(PaymentState::RequiresAction);
+});

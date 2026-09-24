@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-3d1 — foglalás a terhelés előtt (`fix/m5-dunning-claim`)
+**Aktuális packet:** M5.1c-3d2 — az elutasított fizetés újrapróbálása (`fix/m5-retry-declined`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5225,7 +5225,8 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | c-4b | Connectorok, olvasás (az írások: HUMAN-QUEUE #71) | ✅ #53 |
 | c-3c+ | Token-javítás: a lejárt token fogyasztáskor elévül | ✅ #54 |
 | c-3d0 | Dunning írási hibák (a felülbírálás előtt) | ✅ #55 |
-| c-3d1 | Dunning: foglalás a terhelés ELŐTT | 🟡 PR nyitva |
+| c-3d1 | Dunning: foglalás a terhelés ELŐTT | ✅ #56 |
+| c-3d2 | Payments: az elutasított off-session fizetés új kísérletet kap | 🟡 PR nyitva |
 | c-5 | Playwright mind a 11 képernyőre (döntés 2026-09-24: `@playwright/test`, teszt-kulcsos belépés) | ⬜ |
 
 **A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN** (✅ #47, lásd lent):
@@ -5690,4 +5691,22 @@ Sorrend: c-3d1 → c-3d → c-5 → M5.2b → M6.4b terv.
   tehát egy futás élő foglalását érintetlenül hagyja — és NEM terhelhet
   foglalás nélkül: ha a felülbírálás terhelést indít, maga is `claim()`-mel
   kell hogy kezdje.
+
+### c-3d2: az elutasított off-session fizetés új kísérletet kap
+
+- **A hiba (régi, a #56 biztonsági review-ja találta):** a Stripe egy
+  off-session elutasításnál az intentet `requires_payment_method` állapotban
+  hagyja, és a `collect()` ezt ÉLŐ fizetésnek tekintette: a következő
+  dunning-fokon szolgáltatói hívás nélkül visszaadta. Egyetlen elutasítás után
+  az egész ütemterv kártyakérdezés nélkül fogyott el.
+- **A javítás:** egy off-session terhelés egy `requires_payment_method`
+  fizetésen ÚJ KÍSÉRLET — a `retryWith` útján, amit az ügyfél is használ egy
+  másik kártyával: új ordinal, új idempotencia-kulcs, egy fizetés a
+  történetével. Nem próbál újra: a `requires_action` (az ügyfélre vár) és a
+  függőben lévő állapotok (a pénz már mozoghat). A jóváírás-ütközés őre a
+  retry ELŐTT fut.
+- **A foglalás-helyreállítás igazítva:** a `latestOffSessionFor` mostantól a
+  KÍSÉRLET idejére szűr (`payment_attempts.attempted_at`), nem a fizetési
+  sor keletkezésére — egy órája kérdezett újrapróbálás egy napokkal korábbi
+  soron ül.
 

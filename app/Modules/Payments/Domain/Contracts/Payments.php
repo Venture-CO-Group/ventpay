@@ -190,7 +190,7 @@ interface Payments
     public function find(string $paymentId): PaymentRef;
 
     /**
-     * The newest OFF-SESSION payment for a document created at or after a
+     * The payment whose newest OFF-SESSION attempt was made at or after a
      * moment, if any — one the merchant initiated, never one the customer
      * made themselves. For a caller that may have asked before and lost the
      * answer: a dunning pass that died between the provider call and

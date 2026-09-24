@@ -1553,15 +1553,17 @@ final class DatabasePayments implements Payments
 
     public function latestOffSessionFor(string $billingDocumentId, Carbon $since): ?PaymentRef
     {
+        // By the ATTEMPT, not the payment row: a declined payment is retried
+        // on the same row (a new ordinal), so a question asked an hour ago
+        // can sit on a row opened days ago. Off-session attempts only.
         $row = $this->table('payments')
-            ->where('billing_document_id', $billingDocumentId)
-            ->where('created_at', '>=', $since)
-            ->whereExists(fn ($q) => $q->selectRaw('1')
-                ->from('payment_attempts')
-                ->whereColumn('payment_attempts.payment_id', 'payments.id')
-                ->where('payment_attempts.off_session', true))
-            ->orderByDesc('created_at')
-            ->orderByDesc('id')
+            ->join('payment_attempts', 'payment_attempts.payment_id', '=', 'payments.id')
+            ->where('payments.billing_document_id', $billingDocumentId)
+            ->where('payment_attempts.off_session', true)
+            ->where('payment_attempts.attempted_at', '>=', $since)
+            ->orderByDesc('payment_attempts.attempted_at')
+            ->orderByDesc('payment_attempts.ordinal')
+            ->select('payments.*')
             ->first();
 
         return $row === null ? null : $this->paymentFrom($row);
@@ -1652,6 +1654,22 @@ final class DatabasePayments implements Payments
                     $payment->amount,
                     $document->outstanding(),
                 );
+            }
+
+            if ($offSession && $payment->state === PaymentState::RequiresPaymentMethod) {
+                // DECLINED, and waiting for another try. Stripe leaves a
+                // refused intent in this state rather than failing it, so it
+                // is live — and handed back as it was, the next dunning rung
+                // "failed" on the old answer without the card being asked, and
+                // one decline spent the whole schedule. A merchant-initiated
+                // charge on it is a NEW attempt, through the same door a
+                // customer uses with another card: a new ordinal, a new key,
+                // one payment with its history.
+                //
+                // Only off-session. `requires_action` and the in-doubt states
+                // are NOT retried: the first waits on the customer, and the
+                // others may already have the money moving.
+                return $this->retryWith($payment->id, $paymentMethodId);
             }
 
             return $payment;
