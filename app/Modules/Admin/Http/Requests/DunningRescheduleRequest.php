@@ -31,7 +31,10 @@ final class DunningRescheduleRequest extends DunningOverrideRequest
     {
         return parent::rules() + [
             'when' => ['required', 'in:now,at'],
-            'at' => ['required_if:when,at', 'nullable', 'string', 'max:40'],
+            // A wall-clock moment as the field sends it, optionally with an
+            // offset. Nothing relative: `tomorrow` would slip through as a
+            // midnight charge the screen never offered.
+            'at' => ['required_if:when,at', 'nullable', 'string', 'regex:/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?(Z|[+-]\\d{2}:\\d{2})?$/'],
         ];
     }
 

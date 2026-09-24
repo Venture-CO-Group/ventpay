@@ -31,6 +31,9 @@ const props = defineProps<{
   schedule: Planned[]
   // Which override applies — decided by the backend with the write's own rules.
   overrides: { reschedule: boolean; stop: boolean; maxDaysAhead: number }
+  // The override just done, as the write reported it — the moment in the
+  // tenant's zone, and whether the weekend rule moved it.
+  overridden: { action: 'reschedule' | 'stop'; at: string | null; moved: boolean } | null
 }>()
 
 const { t } = useI18n()
@@ -43,7 +46,6 @@ const stopErrors = computed<Bag>(() => bags.value.stop ?? {})
 // The backend answers a refusal with a code; the words are the screen's.
 const overrideError = (bag: Bag): string | null =>
   bag.override ? t(`dunningOverride.errors.${bag.override}`) : null
-const done = ref<'reschedule' | 'stop' | null>(null)
 const confirmingStop = ref(false)
 
 // The override. ONE key per intention: generated when the form is shown and
@@ -60,21 +62,20 @@ const busy = ref(false)
 
 const submit = (path: 'reschedule' | 'stop', data: Record<string, string>, key: { value: string }, reset: () => void): void => {
   busy.value = true
-  done.value = null
   router.post(`/admin/dunning/${props.process.id}/${path}`, data, {
     headers: { 'Idempotency-Key': key.value },
     errorBag: path,
     preserveScroll: true,
     // A refusal or a validation error wrote nothing, and the server gave the
-    // key back; the same key may be sent again once corrected.
+    // key back: the same key may be sent again once corrected. Only a write
+    // that went through gets a new one.
     onSuccess: () => {
-      // A refusal also lands here (a redirect carrying errors): only an
-      // answer without errors is a done write.
+      // Belt and braces: with an error bag Inertia reports errors through
+      // onError, but a page carrying errors is never a done write.
       if (Object.keys(bags.value[path] ?? {}).length > 0) {
         return
       }
       key.value = newKey()
-      done.value = path
       reset()
     },
     onFinish: () => {
@@ -121,6 +122,14 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
       <span class="dp__state" :data-state="process.state">{{ t(`dunningState.${process.state}`) }}</span>
     </h1>
 
+    <!-- Outside the override panel: after a stop the panel is gone, and the
+         confirmation must not go with it. -->
+    <p v-if="overridden" class="dp__done" role="status">
+      <template v-if="overridden.action === 'stop'">{{ t('dunningOverride.done.stop') }}</template>
+      <template v-else-if="overridden.moved">{{ t('dunningOverride.done.rescheduleMoved', { at: overridden.at }) }}</template>
+      <template v-else>{{ t('dunningOverride.done.reschedule', { at: overridden.at }) }}</template>
+    </p>
+
     <VtGlassPanel as="section" class="dp__panel" :aria-label="t('dunningProcess.schedule')">
       <h2 class="dp__heading">{{ t('dunningProcess.schedule') }}</h2>
       <!-- When the system will ACTUALLY try next — a deferral moves it off the
@@ -160,7 +169,6 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
     >
       <h2 class="dp__heading">{{ t('dunningOverride.title') }}</h2>
       <p class="dp__meta">{{ t('dunningOverride.note') }}</p>
-      <p v-if="done" class="dp__done" role="status">{{ t(`dunningOverride.done.${done}`) }}</p>
 
       <form v-if="overrides.reschedule" class="dp__form" @submit.prevent="reschedule">
         <h3 class="dp__subheading">{{ t('dunningOverride.reschedule') }}</h3>

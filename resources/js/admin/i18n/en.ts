@@ -491,7 +491,8 @@ export default {
         confirmBody: 'The process ends and will not ask the card again. This cannot be undone from here.',
         cancel: 'Cancel',
         done: {
-            reschedule: 'Rescheduled. The next attempt runs in the scheduled pass.',
+            reschedule: 'Rescheduled to {at}. The attempt runs in the scheduled pass.',
+            rescheduleMoved: 'Rescheduled to {at} — moved off the weekend, as this tenant only charges on business days.',
             stop: 'Stopped.',
         },
         errors: {

@@ -338,3 +338,56 @@ it('munkamenet-bérlő nélkül nincs írás', function () {
 
     expect(DB::table('dunning_processes')->where('id', $id)->value('state'))->toBe('active');
 });
+
+it('a minimális szünet a BEÁLLÍTOTT időpontra vonatkozik — egy napokkal későbbre ütemezés nemrég bukott kártyánál is átmegy', function () {
+    config()->set('ventpay.dunning.override_min_interval_hours', 4);
+    $id = ($this->process)();
+    DB::table('dunning_attempts')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'dunning_process_id' => $id,
+        'attempt' => 1, 'scheduled_for' => now()->subHours(2), 'attempted_at' => now()->subHours(2),
+        'outcome' => 'failed', 'failure_code' => 'insufficient_funds',
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    // Payday is on the 15th: six days out, far past the floor.
+    ($this->post)("/admin/dunning/{$id}/reschedule", ['when' => 'at', 'at' => '2026-09-15T10:00', 'reason' => 'Fizetésnap után próbáljuk újra.'])
+        ->assertRedirect("/admin/dunning/{$id}")
+        ->assertSessionHasNoErrors();
+
+    // But a moment still inside the floor is refused.
+    ($this->post)("/admin/dunning/{$id}/reschedule", ['when' => 'at', 'at' => now()->setTimezone('Europe/Budapest')->addHour()->format('Y-m-d\TH:i'), 'reason' => 'Egy óra múlva próbálnánk.'])
+        ->assertSessionHasErrors(['override' => 'too_soon'], null, 'reschedule');
+});
+
+it('a siker után a képernyő megkapja, mire lett ténylegesen ütemezve — a bérlő zónájában', function () {
+    config()->set('ventpay.dunning.business_hours_only', true);
+    $id = ($this->process)();
+
+    ($this->post)("/admin/dunning/{$id}/reschedule", ['when' => 'at', 'at' => '2026-09-06T03:00', 'reason' => 'Vasárnap hajnalban próbálnánk.']);
+
+    $overridden = $this->withSession($this->session + ['overridden' => session('overridden')])
+        ->get("/admin/dunning/{$id}")->viewData('page')['props']['overridden'];
+
+    expect($overridden)->toBe(['action' => 'reschedule', 'at' => '2026-09-07T10:00:00+02:00', 'moved' => true]);
+});
+
+it('az időpont szigorú formátumú — relatív szöveg (tomorrow, +2 hours) nem csúszik át', function (string $at) {
+    $id = ($this->process)();
+
+    ($this->post)("/admin/dunning/{$id}/reschedule", ['when' => 'at', 'at' => $at, 'reason' => 'Relatív időpontot próbálunk.'])
+        ->assertSessionHasErrors('at', null, 'reschedule');
+})->with(['tomorrow', '+2 hours', '@1790000000']);
+
+it('egy függőben lévő (deferred, fizetéssel) kísérlet is kérdezésnek számít a minimális szünetnél', function () {
+    config()->set('ventpay.dunning.override_min_interval_hours', 4);
+    $id = ($this->process)();
+    DB::table('dunning_attempts')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'dunning_process_id' => $id,
+        'attempt' => 1, 'scheduled_for' => now()->subHour(), 'attempted_at' => now()->subHour(),
+        'outcome' => 'deferred', 'payment_id' => (string) Str::uuid(),
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    ($this->post)("/admin/dunning/{$id}/reschedule", ['when' => 'now', 'reason' => 'Az ügyfél telefonált, új kártyát adott meg.'])
+        ->assertSessionHasErrors(['override' => 'too_soon'], null, 'reschedule');
+});

@@ -98,6 +98,11 @@ final class RequireIdempotencyKey
             // 302, not 422 — and memoised as a success it pinned the key: the
             // corrected resubmission, same key and a different body, was
             // refused as key reuse. Nothing was written, so the key goes back.
+            //
+            // The contract this relies on: a web controller flashes `errors`
+            // ONLY on a path that wrote nothing. One that writes and then
+            // flashes a warning into the error bag would make its request
+            // repeatable — use another flash key for that.
             $this->store->release($key);
 
             return $response;

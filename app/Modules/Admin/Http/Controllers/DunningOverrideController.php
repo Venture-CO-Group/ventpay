@@ -40,9 +40,20 @@ final class DunningOverrideController
 
     public function reschedule(string $process, DunningRescheduleRequest $request): RedirectResponse
     {
-        return $this->asTheAdministrator($request, $process, 'reschedule', function () use ($process, $request): void {
-            $this->processes->reschedule($process, $request->moment(), $request->reason());
+        $asked = $request->moment();
+        $set = null;
+
+        $response = $this->asTheAdministrator($request, $process, 'reschedule', function () use ($process, $request, $asked, &$set): void {
+            $set = $this->processes->reschedule($process, $asked, $request->reason());
         });
+
+        // What was ACTUALLY set, for the screen to say — the weekend rule may
+        // have moved it, and "now" on a Saturday is Monday morning.
+        return $set === null ? $response : $response->with('overridden', [
+            'action' => 'reschedule',
+            'at' => $set->toIso8601String(),
+            'moved' => ! $set->equalTo($asked),
+        ]);
     }
 
     public function stop(string $process, DunningOverrideRequest $request): RedirectResponse
@@ -78,6 +89,6 @@ final class DunningOverrideController
             $this->actors->forget();
         }
 
-        return $back->with('overridden', $bag);
+        return $bag === 'stop' ? $back->with('overridden', ['action' => 'stop', 'at' => null, 'moved' => false]) : $back;
     }
 }

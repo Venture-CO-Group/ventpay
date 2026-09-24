@@ -477,7 +477,8 @@ export default {
         confirmBody: 'A folyamat véget ér, és a kártyát többé nem kérdezi. Innen nem vonható vissza.',
         cancel: 'Mégse',
         done: {
-            reschedule: 'Átütemezve. A következő kísérlet a szokásos futásban megy.',
+            reschedule: 'Átütemezve: {at}. A kísérlet a szokásos futásban megy.',
+            rescheduleMoved: 'Átütemezve: {at} — hétvégéről eltolva, mert ez a bérlő csak munkanapon terhel.',
             stop: 'Leállítva.',
         },
         errors: {

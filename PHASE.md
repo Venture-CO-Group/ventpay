@@ -5772,4 +5772,17 @@ Sorrend: c-3d1 → c-3d → c-5 → M5.2b → M6.4b terv.
     is azt hívja.
   - Az indoklás személyesadat-kockázata: HUMAN-QUEUE #72.
 - **Nyitva:** a szerver validációs üzenetei angolul jönnek (nincs `lang/`).
+- **A második kör után:** (MUST) a minimális szünet a BEÁLLÍTOTT időponthoz
+  mér, nem a kattintáshoz — a fizetésnapra tolás a biztonságos irány, és
+  sosem tiltható (az első változat egy hat nappal későbbi átütemezést is
+  tiltott; a tesztje az `assertRedirect` miatt a hibás átirányításra is
+  átment, most `assertSessionHasNoErrors` is ellenőrzi). A függőben lévő,
+  fizetéssel rögzített kísérlet is kérdezésnek számít. Az időpont szigorú
+  formátumú (`tomorrow`, `+2 hours` nem). A képernyő a TÉNYLEGESEN beállított
+  időpontot mondja ki, a bérlő zónájában, és azt is, ha a hétvége-szabály
+  tolta; a leállítás visszajelzése a panelen kívül van, mert a panel
+  leállítás után eltűnik.
+- **Tudatosan elfogadva:** a hétvége-tolás a 30 napos plafonon legfeljebb két
+  nappal túlvihet (30. nap szombat → 32. nap hétfő). A plafon a kért
+  időpontra vonatkozik; a tolás az audit `requested`/`to` mezőjéből látszik.
 

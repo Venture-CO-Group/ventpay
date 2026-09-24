@@ -200,22 +200,26 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         return $this->database->connection()->transaction(function () use ($processId, $at, $reason): Carbon {
             $process = $this->lockedForOverride($processId, fn (string $state): bool => DunningProcess::canBeRescheduled($state), 'rescheduled');
 
-            // A floor since the card last answered: "now" clicked after every
-            // failure would spend the schedule in hours.
-            $floor = max(0, (int) Config::get('ventpay.dunning.override_min_interval_hours', 4));
-            $lastAsked = $this->attempts()
-                ->where('dunning_process_id', $processId)
-                ->whereIn('outcome', ['failed', 'succeeded'])
-                ->max('attempted_at');
-
-            if ($floor > 0 && $lastAsked !== null
-                && Carbon::parse((string) $lastAsked)->greaterThan(Date::now()->subHours($floor))) {
-                throw DunningTooSoon::since($processId, $floor);
-            }
-
             $from = $process->next_attempt_at === null ? null : Carbon::parse((string) $process->next_attempt_at)->utc();
             // The tenant's weekend rule holds for a person's choice too.
             $to = $this->schedule->onBusinessDay($at, $this->tenantRecords->timezone())->copy()->utc();
+
+            // A floor between the card's last question and the NEXT one — the
+            // moment being set, not the click: "now" pressed after every
+            // failure would spend the schedule in hours, but moving the charge
+            // to payday is the safe direction and must never be blocked. A
+            // deferred row with a payment asked the card too (in doubt).
+            $floor = max(0, (int) Config::get('ventpay.dunning.override_min_interval_hours', 4));
+            $lastAsked = $this->attempts()
+                ->where('dunning_process_id', $processId)
+                ->where(fn (Builder $q) => $q->whereIn('outcome', ['failed', 'succeeded'])
+                    ->orWhere(fn (Builder $d) => $d->where('outcome', 'deferred')->whereNotNull('payment_id')))
+                ->max('attempted_at');
+
+            if ($floor > 0 && $lastAsked !== null
+                && $to->lessThan(Carbon::parse((string) $lastAsked)->addHours($floor))) {
+                throw DunningTooSoon::since($processId, $floor);
+            }
 
             $this->update($processId, ['next_attempt_at' => $to]);
 
