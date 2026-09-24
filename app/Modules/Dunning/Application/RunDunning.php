@@ -7,9 +7,11 @@ namespace App\Modules\Dunning\Application;
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
+use App\Modules\Dunning\Domain\DunningClaim;
 use App\Modules\Dunning\Domain\DunningProcess;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
+use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
@@ -53,9 +55,15 @@ final readonly class RunDunning
         $recovered = 0;
 
         foreach ($this->processes->due($now) as $process) {
-            $attempted++;
+            $outcome = $this->attempt($process);
 
-            if ($this->attempt($process)) {
+            // Counted only when this pass held the claim: a process another
+            // pass is working on was not attempted here.
+            if ($outcome !== null) {
+                $attempted++;
+            }
+
+            if ($outcome === true) {
                 $recovered++;
             }
         }
@@ -70,8 +78,96 @@ final readonly class RunDunning
         ];
     }
 
-    private function attempt(DunningProcess $process): bool
+    /**
+     * @return bool|null null when this pass did not get the claim
+     */
+    private function attempt(DunningProcess $process): ?bool
     {
+        if ($process->nextAttemptAt === null) {
+            return null;
+        }
+
+        // Claimed BEFORE anything is asked. Without it an overlapping pass —
+        // the scheduler only keeps them apart for thirty minutes — reached
+        // the card too, and every guard after that only decided who got to
+        // write it down.
+        $claim = $this->processes->claim($process->id, $process->nextAttemptAt);
+
+        if ($claim === null) {
+            return null;
+        }
+
+        // Whether the attempt has reached the card (or is recording an
+        // answer the card already gave). By reference: the class is readonly.
+        //
+        // A TAKEN-OVER claim counts as asked from the start: the card may
+        // have been asked by the pass that abandoned it, and anything failing
+        // here — even the lookup that would find out — must leave the claim
+        // and its origin in place for the next takeover. The cost is one
+        // lease of delay on a process already known to be interrupted.
+        $cardAsked = $claim->abandonedAt !== null;
+
+        try {
+            return $this->attemptClaimed($process, $claim, $cardAsked);
+        } catch (Throwable $e) {
+            // Thrown BEFORE the card was asked — a lookup failing — the claim
+            // is given back, or the process would sit out the next passes for
+            // nothing. Thrown AFTER — the recording failing once the provider
+            // has answered, or while recording an abandoned pass's payment —
+            // the claim STAYS: it is the only trace that the card may have
+            // been asked, and when its lease runs out the next pass asks
+            // Payments instead of the card.
+            if (! $cardAsked) {
+                $this->processes->releaseClaim($process->id, $process->nextAttemptAt, $claim->claimedAt);
+            }
+
+            throw $e;
+        }
+    }
+
+    private function attemptClaimed(DunningProcess $process, DunningClaim $claim, bool &$cardAsked): bool
+    {
+        // Checked by attempt(); repeated for the analyser.
+        if ($process->nextAttemptAt === null) {
+            return false;
+        }
+
+        if ($claim->abandonedAt !== null && $claim->abandonedFor !== null) {
+            // A pass claimed a moment and died before recording it — whatever
+            // moment it was: the `payment.failed` listener may have moved
+            // `next_attempt_at` since, and matching on it would take this for
+            // a fresh claim and ask the card a second time for the same rung.
+            // It may have charged; a failed payment is never reused, so what
+            // it got is recorded instead, for THE MOMENT IT CLAIMED. Only an
+            // off-session payment counts: one the customer made on the portal
+            // meanwhile is not a dunning attempt.
+            $earlier = $this->payments->latestOffSessionFor($process->billingDocumentId, $claim->abandonedAt);
+
+            // A canceled payment is no answer from the card — a person voided
+            // an attempt that was in doubt. It is not recorded as one; the
+            // card is asked below. (If that charge's recording then fails,
+            // the next takeover records it under the chain's ORIGIN moment:
+            // the rung count is right, the `scheduled_for` label is the
+            // earlier moment.)
+            if ($earlier !== null && $earlier->state !== PaymentState::Canceled) {
+                $cardAsked = true;
+                $outcome = self::outcomeOf($earlier);
+
+                $this->processes->recordAttempt(
+                    $process->id,
+                    $outcome,
+                    $outcome === 'failed' ? $earlier->failureCode : null,
+                    $earlier->id,
+                    // A deferral is about now; a result about the moment claimed.
+                    $outcome === 'deferred' ? $process->nextAttemptAt : $claim->abandonedFor,
+                );
+                // This pass's own claim, if the recording did not spend it.
+                $this->processes->releaseClaim($process->id, $process->nextAttemptAt);
+
+                return $outcome === 'succeeded';
+            }
+        }
+
         $document = $this->documents->find($process->billingDocumentId);
         $status = $document->status;
 
@@ -120,6 +216,8 @@ final readonly class RunDunning
 
             return false;
         }
+
+        $cardAsked = true;
 
         try {
             $payment = $this->payments->chargeOffSession($process->billingDocumentId, $method);
@@ -171,15 +269,35 @@ final readonly class RunDunning
             return false;
         }
 
-        if ($payment->state === PaymentState::Succeeded) {
-            $this->processes->recordAttempt($process->id, 'succeeded', null, $payment->id, $process->nextAttemptAt);
+        $outcome = self::outcomeOf($payment);
 
-            return true;
-        }
+        $this->processes->recordAttempt(
+            $process->id,
+            $outcome,
+            $outcome === 'failed' ? $payment->failureCode : null,
+            $payment->id,
+            $process->nextAttemptAt,
+        );
 
-        $this->processes->recordAttempt($process->id, 'failed', $payment->failureCode, $payment->id, $process->nextAttemptAt);
+        return $outcome === 'succeeded';
+    }
 
-        return false;
+    /**
+     * What a payment says about the attempt. In doubt — confirmation pending,
+     * money moving, the provider not answering — is NOT a failure: recorded
+     * as one, it burned a rung with no failure code for a card nobody had
+     * heard back from, and a request that never reached the provider burned
+     * them all, then wrote the debt off. It is deferred and comes round
+     * again; the deferral cap turns a payment that never resolves into an
+     * operational alarm.
+     */
+    private static function outcomeOf(PaymentRef $payment): string
+    {
+        return match ($payment->state) {
+            PaymentState::Succeeded => 'succeeded',
+            PaymentState::RequiresConfirmation, PaymentState::Processing, PaymentState::Unknown => 'deferred',
+            default => 'failed',
+        };
     }
 
     /**

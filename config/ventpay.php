@@ -685,6 +685,11 @@ return [
         // pruned — a completely broken tenant looking exactly like a working
         // one. Half a day at the default retry interval.
         'max_deferrals' => (int) env('DUNNING_MAX_DEFERRALS', 12),
+        // How long a pass's claim on a due attempt holds. Longer than any
+        // provider call and shorter than the next useful rung: a claim left
+        // by a pass that died is taken over after this, and Payments is asked
+        // what happened before the card is.
+        'claim_lease_seconds' => (int) env('DUNNING_CLAIM_LEASE_SECONDS', 7_200),
         /*
          * And the same two numbers for a CREDIT-NOTE CONFLICT, which is a
          * different clock.

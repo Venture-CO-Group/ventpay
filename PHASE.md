@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-3d0 — dunning írási hibák (`fix/m5-dunning-writes`)
+**Aktuális packet:** M5.1c-3d1 — foglalás a terhelés előtt (`fix/m5-dunning-claim`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -565,7 +565,7 @@ tudott elbukni, egyszer pedig hogy a hibát rögzítette a helyén.
 |---|---|
 | M5.1 — Admin SPA + money rail | 🟢 **felszabadult (2026-09-21)**: `@venture-co-group/design` és `/ui` publikálva |
 | M5.2 — ventOS reporting API | ✅ kész (PR #29) |
-| M5.2b — `@venture-co-group/sdk` generálás | 🟢 **felszabadult (2026-09-21)**: a csomag publikálva |
+| M5.2b — `@venture-co-group/sdk` generálás | 🟢 **felszabadult (2026-09-21)**: a csomag publikálva · **út eldöntve 2026-09-24: a ventPay generál** (lásd „Tulajdonosi döntések”) |
 | M5.3 — Kimenő webhook-kézbesítés | 🟡 folyamatban |
 
 **Miért M5.3, ha a fázistervben nincs ilyen packet.** Az M5.1 és az SDK külső
@@ -5224,8 +5224,9 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | c-4a | Katalógus, olvasás | ✅ #52 |
 | c-4b | Connectorok, olvasás (az írások: HUMAN-QUEUE #71) | ✅ #53 |
 | c-3c+ | Token-javítás: a lejárt token fogyasztáskor elévül | ✅ #54 |
-| c-3d0 | Dunning írási hibák (a felülbírálás előtt) | 🟡 PR nyitva |
-| c-5 | Playwright mind a 11 képernyőre | ⬜ |
+| c-3d0 | Dunning írási hibák (a felülbírálás előtt) | ✅ #55 |
+| c-3d1 | Dunning: foglalás a terhelés ELŐTT | 🟡 PR nyitva |
+| c-5 | Playwright mind a 11 képernyőre (döntés 2026-09-24: `@playwright/test`, teszt-kulcsos belépés) | ⬜ |
 
 **A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN** (✅ #47, lásd lent):
 az érvénytelenítés (`billing_document.voided`) nincs leképezve a ledgerben.
@@ -5606,7 +5607,7 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
   szolgáltatói hiba a helyi leválasztást is visszagurítaná. Ez az ág normál
   úton elérhetetlen (a `settle()` már leválasztotta), ezért teszt nem méri —
   kimondott rés.
-- **Nyitva, a c-3d elé:** (a) a szolgáltatói hívás és a `recordAttempt`
+- **Nyitva, a c-3d elé:** (a) ✅ *a c-3d1-ben lezárva, más formában: nem „folyamatban” kísérlet-sor, hanem foglalás a folyamat során, lásd lent* — a szolgáltatói hívás és a `recordAttempt`
   közötti rés — ott egy összeomlás után a következő futás újra kérdez; a
   valódi megoldás egy „folyamatban” kísérlet-sor a terhelés ELŐTT, amit a
   `due()` kihagy. (b) A `deferred`/`conflicted` újraütemezés (`now + N s`)
@@ -5618,4 +5619,75 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
   küldve egy visszagurult állapotról is szólt volna az ügyfélnek. Ma a null
   mailer logol, de a ventMail bekötésekor ez már valódi levél lenne. Egy
   commit utáni levélhiba logol, és nem állítja meg a bérlő futását.
+
+## Tulajdonosi döntések (2026-09-24)
+
+A sor minden további tétele döntésen állt; a tulajdonos mind a négyben az
+ajánlott utat választotta:
+
+| Tétel | Döntés |
+|---|---|
+| c-3d dunning felülbírálás | `finance` szerepkör, kötelező szöveges indoklás, audit, idempotencia-kulcs; előtte a terhelés előtti foglalás (c-3d1) |
+| c-5 Playwright | a `@playwright/test` dev-függőség felvehető; belépés csak `APP_ENV=testing` alatt regisztrált, aláírt, rövid életű munkamenet-útvonallal, ami élesben nem is létezik (szerződéses teszt méri) |
+| M5.2b SDK | a ventPay generál: artisan parancs a `ventpay-v1.yaml`-ból TypeScript típusokat ír a repóba, szerződéses teszt bukik eltérésnél; az SDK-repó ezt a fájlt veszi át. Új függőség nincs, CI-ben `NPM_TOKEN` nélkül is fut |
+| M6.4b token-ÁFA | először TERV a teljes láncról (token-csomag katalógustétel, árazás, Tax-bontás, bizonylat és fiskális számla, 2300/4200 tételenkénti értékelés), jóváhagyás után építés |
+
+Sorrend: c-3d1 → c-3d → c-5 → M5.2b → M6.4b terv.
+
+### c-3d1: foglalás a terhelés ELŐTT
+
+- **A hiba:** minden őr a terhelés UTÁN volt (egyedi index, majd sorzár):
+  eldöntötték, ki RÖGZÍTI a kísérletet, de egy átfedő futás — a scheduler csak
+  harminc percig tartja szét őket, egy kézi `--tenant` futás bármikor átfed —
+  a kártyát ettől még megkérdezte.
+- **A javítás:** `DunningProcesses::claim()` a folyamat sorának zárja alatt
+  lefoglalja az esedékes pillanatot (`attempt_claimed_at`,
+  `attempt_claimed_for`, lejárat: `claim_lease_seconds`, alapból két óra), és
+  a `RunDunning` csak foglalással terhel. A rögzítés a foglalást feloldja.
+- **A terhelés és a rögzítés közötti rés is zárva:** ha egy futás foglalt,
+  majd meghalt, a lejárt foglalást átvevő futás ELŐBB megkérdezi a Payments-t
+  (`latestOffSessionFor(dokumentum, foglalás óta)`), és ha született fizetés,
+  azt rögzíti a foglalás pillanatára — sikeresként, sikertelenként, vagy
+  függőben lévőnél halasztásként —, nem terhel újra. Lemondott fizetés nem
+  válasz: akkor a kártyát kérdezi.
+- **A két review után:** (1) BÁRMELY lejárt foglalás elhagyott, nem csak az
+  azonos pillanatra szóló — a `payment.failed` listener a halott futás után
+  elmozdíthatja a `next_attempt_at`-et, és akkor ugyanarra a fokra másodszor
+  terhelt volna; a talált fizetés a foglalás SAJÁT pillanatára rögzül. (2) A
+  Payments-kérdés csak OFF-SESSION fizetést talál (`latestOffSessionFor`): az
+  ügyfél saját portálfizetése nem dunning-kísérlet, és egy rossz kódja nem
+  választhatja le a portálon használt kártyát. (3) A függőben lévő (in-doubt)
+  fizetés — `requires_confirmation`, `processing`, `unknown` — HALASZTÁS, nem
+  bukás: korábban hibakód nélküli „failed”-ként egy fokot égetett, és egy
+  szolgáltatóig el sem jutott kérés az összes fokot, majd a létra a tartozást
+  leírta. A halasztási plafon a soha fel nem oldódó fizetést operatív
+  riasztássá teszi. (4) A foglalás a terhelés ELŐTTI kivételnél feloldódik,
+  a terhelés UTÁNI kivételnél (a rögzítés bukik) BENT MARAD — ez az egyetlen
+  nyoma, hogy a kártyát megkérdezték, és a lejárata után a Payments-t kérdezik
+  meg (a harmadik review-kör fogta meg, hogy az első változat ekkor is
+  feloldotta); a feloldás a foglalás idejére is szűr; az ügyfélre várva
+  parkoló folyamat nem tart foglalást; a rögzítés csak a SAJÁT pillanata foglalását oldja fel (egy
+  `scheduledFor` nélküli hívás — a c-3d felülbírálása — egy másik futás élő
+  foglalását nem törli); a lezárt folyamat nem tart foglalást; a lejárat
+  alsó korlátja tíz perc.
+- **A harmadik kör MUST-ja:** egy elhagyott foglalás átvétele a foglalás
+  idejét a saját idejére írta, így két egymást követő rögzítési hiba után a
+  „mióta” a halott futás fizetése mögé csúszott, és a kártyát újra
+  megkérdezték. Most a lánc EREDETE (`attempt_claim_origin_at`/`_for`) minden
+  átvételen megmarad, és a keresés onnan indul, a rögzítés arra a pillanatra.
+- **Nyitva a c-3d0-ból:** (b) a `deferred`/`conflicted` újraütemezés
+  hétvégéje; (c) a `schedule_days` 0 viselkedése.
+- **Új, régi hiba a Payments-ben, KÖVETKEZŐ CSOMAG (c-3d2), a c-3d előtt:** a
+  Stripe egy off-session elutasításnál az intentet `requires_payment_method`
+  állapotban hagyja, amit a `collect()` ÉLŐ fizetésnek tekint, és a következő
+  fokon szolgáltatói hívás nélkül visszaadja — a dunning ezt bukásként
+  rögzíti, és az ütemterv kártyakérdezés nélkül fogy el. A javítás iránya: a
+  dunning-terhelés egy `requires_payment_method` fizetésen új kísérletet
+  indít (`retryWith` útja, növekvő ordinal), nem a régi választ adja vissza.
+- **Apró, nyitva:** a `recovered` számláló túlszámol, ha az elhagyott fizetés
+  rögzítése a félreállási ágra fut — csak riportszám.
+- **A c-3d kötelező feltétele:** a felülbírálás `scheduledFor` nélkül rögzít,
+  tehát egy futás élő foglalását érintetlenül hagyja — és NEM terhelhet
+  foglalás nélkül: ha a felülbírálás terhelést indít, maga is `claim()`-mel
+  kell hogy kezdje.
 

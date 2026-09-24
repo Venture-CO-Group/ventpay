@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Dunning\Domain\Contracts;
 
+use App\Modules\Dunning\Domain\DunningClaim;
 use App\Modules\Dunning\Domain\DunningProcess;
 use Illuminate\Support\Carbon;
 
@@ -54,8 +55,23 @@ interface DunningProcesses
     public function due(Carbon $moment): array;
 
     /**
+     * Claim the process's due moment before the card is asked. Null when
+     * another pass holds a live claim, or the process is no longer due at
+     * that moment — the caller does nothing.
+     */
+    public function claim(string $processId, Carbon $scheduledFor): ?DunningClaim;
+
+    /**
+     * Give a claim back without recording an attempt — the pass failed
+     * before the card was asked. Only THAT claim: the moment, and when it was
+     * taken, so a pass that stalled past its lease cannot release another's.
+     */
+    public function releaseClaim(string $processId, Carbon $scheduledFor, ?Carbon $claimedAt = null): void;
+
+    /**
      * Record what one scheduled attempt did, and schedule the next — or end
-     * the process when the schedule has run out.
+     * the process when the schedule has run out. Releases the claim for
+     * `$scheduledFor`; a call without one leaves any claim alone.
      */
     public function recordAttempt(
         string $processId,

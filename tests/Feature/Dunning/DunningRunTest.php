@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Dunning\Application\RunDunning;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
@@ -114,6 +115,7 @@ function fake_payments(callable $onCharge): void
     $payments = Mockery::mock(Payments::class);
     $payments->shouldReceive('chargeOffSession')->andReturnUsing($onCharge);
     $payments->shouldReceive('detachPaymentMethod')->andReturnNull();
+    $payments->shouldReceive('latestOffSessionFor')->andReturnNull()->byDefault();
     // A fizethető mód kérdése mostantól a Payments dolga — a dunning nem
     // olvassa a tábláját. A teszt ugyanazt adja, amit a valódi: a nem
     // leválasztott, legutóbb hozzáadott kártyát.
@@ -920,4 +922,529 @@ it('a LÉPCSŐ napja a bérlő napja, nem az UTC-é', function () {
 
     // A bérlő szerint ez még a 13. nap: past_due, nem unpaid.
     expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))->toBe('past_due');
+});
+
+it('egy átfedő futás nem jut el a kártyáig — a pillanatot a terhelés ELŐTT foglalják le', function () {
+    $charges = 0;
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        // While the first pass is at the provider, a second one starts.
+        if ($charges === 1) {
+            app(RunDunning::class)->handle();
+        }
+
+        return charged('failed');
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect($charges)->toBe(1)
+        ->and(DB::table('dunning_attempts')->count())->toBe(1);
+});
+
+it('egy élő foglalás alatt a futás a folyamatot kihagyja', function () {
+    $charges = 0;
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        return charged('failed');
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+
+    // Claimed ten minutes ago by a pass that is still at the provider.
+    DB::table('dunning_processes')->update([
+        'attempt_claimed_at' => now()->subMinutes(10),
+        'attempt_claimed_for' => DB::raw('next_attempt_at'),
+    ]);
+
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect($charges)->toBe(0)->and(DB::table('dunning_attempts')->count())->toBe(0);
+});
+
+it('ha egy futás a terhelés után, a rögzítés előtt halt meg, a lejárt foglalás után a megtörtént fizetést rögzíti — nem terhel újra', function () {
+    $charges = 0;
+    $earlier = charged('failed');
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        return charged('failed');
+    });
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $claimedAt = now()->copy();
+
+    // Asked about THIS document, since THE DEAD PASS'S claim — anything else
+    // would miss its payment and ask the card again.
+    $payments = app(Payments::class);
+    $payments->shouldReceive('latestOffSessionFor')
+        ->with($this->documentId, Mockery::on(fn ($since): bool => $since->equalTo($claimedAt)))
+        ->andReturn($earlier);
+
+    // The dead pass claimed at 11:00, charged, and never recorded. Three
+    // hours later its lease has run out.
+    DB::table('dunning_processes')->update([
+        'attempt_claimed_at' => $claimedAt,
+        'attempt_claimed_for' => DB::raw('next_attempt_at'),
+    ]);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T14:00:00+02:00'));
+
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    $attempt = DB::table('dunning_attempts')->first();
+
+    expect($charges)->toBe(0)
+        ->and($attempt->payment_id)->toBe($earlier->id)
+        ->and($attempt->outcome)->toBe('failed')
+        ->and(DB::table('dunning_processes')->value('attempt_claimed_at'))->toBeNull();
+});
+
+it('a rögzítés a foglalást feloldja', function () {
+    fake_payments(fn (): PaymentRef => charged('failed'));
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('dunning_processes')->value('attempt_claimed_at'))->toBeNull()
+        ->and(DB::table('dunning_processes')->value('attempt_claimed_for'))->toBeNull();
+});
+
+it('a halott futás SIKERES fizetését rögzíti — a folyamat visszaszerzett, a kártyát nem kérdezi újra', function () {
+    $charges = 0;
+    $earlier = charged('succeeded');
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        return charged('failed');
+    });
+    app(Payments::class)->shouldReceive('latestOffSessionFor')->andReturn($earlier);
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    DB::table('dunning_processes')->update([
+        'attempt_claimed_at' => now(),
+        'attempt_claimed_for' => DB::raw('next_attempt_at'),
+    ]);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T14:00:00+02:00'));
+
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    $attempt = DB::table('dunning_attempts')->first();
+
+    expect($charges)->toBe(0)
+        ->and($attempt->payment_id)->toBe($earlier->id)
+        ->and($attempt->outcome)->toBe('succeeded')
+        ->and(DB::table('dunning_processes')->value('state'))->toBe('recovered');
+});
+
+it('lejárt foglalás, de a halott futás nem hagyott fizetést: terhelni KELL', function () {
+    $charges = 0;
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        return charged('failed');
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    DB::table('dunning_processes')->update([
+        'attempt_claimed_at' => now(),
+        'attempt_claimed_for' => DB::raw('next_attempt_at'),
+    ]);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T14:00:00+02:00'));
+
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect($charges)->toBe(1);
+});
+
+it('egy MÁSIK pillanatra szóló, lejárt foglalás is elhagyott — a Payments-t megkérdezi, és ha nincs fizetés, terhel', function () {
+    $charges = 0;
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        return charged('failed');
+    });
+    // Asked, and nothing was paid since that old claim: the card is asked now.
+    app(Payments::class)->shouldReceive('latestOffSessionFor')->once()->andReturnNull();
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    DB::table('dunning_processes')->update([
+        'attempt_claimed_at' => now()->subDays(3),
+        'attempt_claimed_for' => now()->subDays(3),
+    ]);
+
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect($charges)->toBe(1);
+});
+
+it('a foglalás pontosan a lejárati időnél átvehető, egy másodperccel előtte nem', function () {
+    config()->set('ventpay.dunning.claim_lease_seconds', 3_600);
+    $charges = 0;
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        return charged('failed');
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    DB::table('dunning_processes')->update([
+        'attempt_claimed_at' => now(),
+        'attempt_claimed_for' => DB::raw('next_attempt_at'),
+    ]);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:59:59+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    expect($charges)->toBe(0);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T12:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    expect($charges)->toBe(1);
+});
+
+it('ha a terhelés előtti lépés kivételt dob, a foglalás nem ragad bent', function () {
+    // Its own mock: the lookup BEFORE the charge fails.
+    $payments = Mockery::mock(Payments::class);
+    $payments->shouldReceive('usablePaymentMethodFor')->andThrow(new RuntimeException('directory down'));
+    $payments->shouldNotReceive('chargeOffSession');
+    app()->instance(Payments::class, $payments);
+    app()->forgetInstance(DunningProcesses::class);
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+
+    try {
+        app(RunDunning::class)->handle();
+    } catch (RuntimeException) {
+    }
+
+    expect(DB::table('dunning_processes')->value('attempt_claimed_at'))->toBeNull();
+});
+
+it('egy scheduledFor nélküli rögzítés (a felülbírálás útja) nem törli egy MÁSIK futás élő foglalását', function () {
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+
+    $processId = (string) DB::table('dunning_processes')->value('id');
+    DB::table('dunning_processes')->update([
+        'attempt_claimed_at' => now(),
+        'attempt_claimed_for' => DB::raw('next_attempt_at'),
+    ]);
+
+    app(DunningProcesses::class)->recordAttempt($processId, 'deferred');
+
+    expect(DB::table('dunning_processes')->value('attempt_claimed_at'))->not->toBeNull();
+});
+
+it('a lezárt folyamaton nem marad foglalás', function () {
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    DB::table('dunning_processes')->update([
+        'attempt_claimed_at' => now(),
+        'attempt_claimed_for' => DB::raw('next_attempt_at'),
+    ]);
+
+    app(DunningProcesses::class)->recordPayment($this->documentId);
+
+    expect(DB::table('dunning_processes')->value('state'))->toBe('recovered')
+        ->and(DB::table('dunning_processes')->value('attempt_claimed_at'))->toBeNull();
+});
+
+it('ha a relay a halott futás után elmozdította az időpontot, a lejárt foglalást akkor is elhagyottként kezeli, és a fizetést a foglalás SAJÁT pillanatára rögzíti', function () {
+    $charges = 0;
+    $earlier = charged('failed');
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        return charged('failed');
+    });
+    app(Payments::class)->shouldReceive('latestOffSessionFor')->andReturn($earlier);
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $claimedFor = Carbon::parse((string) DB::table('dunning_processes')->value('next_attempt_at'));
+
+    // The dead pass claimed T and charged; its payment.failed then reached
+    // the listener, which moved next_attempt_at to tomorrow.
+    DB::table('dunning_processes')->update([
+        'attempt_claimed_at' => now(),
+        'attempt_claimed_for' => $claimedFor,
+        // In UTC: a zoned Carbon is written as its wall clock into timestamptz.
+        'next_attempt_at' => Carbon::parse('2026-05-06T10:00:00+02:00')->utc(),
+    ]);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-06T10:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    $attempt = DB::table('dunning_attempts')->first();
+
+    expect($charges)->toBe(0)
+        ->and($attempt->payment_id)->toBe($earlier->id)
+        ->and(Carbon::parse((string) $attempt->scheduled_for)->equalTo($claimedFor))->toBeTrue()
+        ->and((int) DB::table('dunning_processes')->value('attempts'))->toBe(1)
+        ->and(DB::table('dunning_processes')->value('attempt_claimed_at'))->toBeNull();
+});
+
+it('egy függőben lévő (in-doubt) fizetés nem elégetett fok — halasztás, nem bukás', function () {
+    fake_payments(fn (): PaymentRef => charged('processing'));
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('dunning_attempts')->value('outcome'))->toBe('deferred')
+        ->and((int) DB::table('dunning_processes')->value('attempts'))->toBe(0)
+        ->and(DB::table('dunning_processes')->value('state'))->toBe('active');
+});
+
+it('ha a halott futás fizetése függőben van, nem terhel és nem éget fokot', function () {
+    $charges = 0;
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        return charged('failed');
+    });
+    app(Payments::class)->shouldReceive('latestOffSessionFor')->andReturn(charged('unknown'));
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    DB::table('dunning_processes')->update([
+        'attempt_claimed_at' => now(),
+        'attempt_claimed_for' => DB::raw('next_attempt_at'),
+    ]);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T14:00:00+02:00'));
+
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect($charges)->toBe(0)
+        ->and(DB::table('dunning_attempts')->value('outcome'))->toBe('deferred')
+        ->and((int) DB::table('dunning_processes')->value('attempts'))->toBe(0);
+});
+
+it('a túl rövidre állított foglalási idő alsó korlátot kap — egy elgépelés nem nyitja újra a versenyt', function () {
+    config()->set('ventpay.dunning.claim_lease_seconds', 30);
+    $charges = 0;
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        return charged('failed');
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    DB::table('dunning_processes')->update([
+        'attempt_claimed_at' => now(),
+        'attempt_claimed_for' => DB::raw('next_attempt_at'),
+    ]);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:05:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect($charges)->toBe(0);
+});
+
+it('ha a TERHELÉS UTÁN dob a rögzítés, a foglalás bent marad — a lejárat után a megtörtént fizetést rögzíti, nem kérdez újra', function () {
+    $charges = 0;
+    $first = charged('failed');
+    fake_payments(function () use (&$charges, $first): PaymentRef {
+        $charges++;
+
+        return $charges === 1 ? $first : charged('failed');
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+
+    // The recording after the charge fails once.
+    $armed = true;
+    DB::listen(function ($query) use (&$armed): void {
+        if ($armed && str_starts_with($query->sql, 'insert into "dunning_attempts"')) {
+            $armed = false;
+            throw new RuntimeException('recording failed after the card was asked');
+        }
+    });
+
+    try {
+        app(RunDunning::class)->handle();
+    } catch (RuntimeException) {
+    }
+
+    expect($charges)->toBe(1)
+        ->and(DB::table('dunning_processes')->value('attempt_claimed_at'))->not->toBeNull();
+
+    // The next hourly pass: the claim is still live — nothing happens.
+    Carbon::setTestNow(Carbon::parse('2026-05-05T12:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    expect($charges)->toBe(1);
+
+    // After the lease: the payment the card already answered is recorded.
+    app(Payments::class)->shouldReceive('latestOffSessionFor')->andReturn($first);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T13:30:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect($charges)->toBe(1)
+        ->and(DB::table('dunning_attempts')->value('payment_id'))->toBe($first->id);
+});
+
+it('egy késve dobó futás nem oldja fel egy MÁSIK futás azóta vett foglalását ugyanarra a pillanatra', function () {
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+
+    $processId = (string) DB::table('dunning_processes')->value('id');
+    $moment = Carbon::parse((string) DB::table('dunning_processes')->value('next_attempt_at'));
+
+    // B claimed the moment now; A, which claimed it long ago, gives back ITS claim.
+    DB::table('dunning_processes')->update(['attempt_claimed_at' => now(), 'attempt_claimed_for' => $moment]);
+    app(DunningProcesses::class)->releaseClaim($processId, $moment, now()->subHours(3));
+
+    expect(DB::table('dunning_processes')->value('attempt_claimed_at'))->not->toBeNull();
+});
+
+it('a halott futás LEMONDOTT fizetése nem kísérlet — a kártyát most kérdezi', function () {
+    $charges = 0;
+    $canceled = charged('canceled');
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        return charged('failed');
+    });
+    app(Payments::class)->shouldReceive('latestOffSessionFor')->andReturn($canceled);
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    DB::table('dunning_processes')->update([
+        'attempt_claimed_at' => now(),
+        'attempt_claimed_for' => DB::raw('next_attempt_at'),
+    ]);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T14:00:00+02:00'));
+
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect($charges)->toBe(1)
+        ->and(DB::table('dunning_attempts')->where('payment_id', $canceled->id)->count())->toBe(0);
+});
+
+it('az ügyfélre várva parkoló folyamat nem tart foglalást — egy régi válasz nem rögzül és nem megy ki kétszer', function () {
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    DB::table('dunning_processes')->update([
+        'attempt_claimed_at' => now(),
+        'attempt_claimed_for' => DB::raw('next_attempt_at'),
+    ]);
+
+    // The claimed attempt's answer arrives through the listener: the card
+    // needs the customer.
+    dunning_start($this->documentId, $this->customerId, 'authentication_required');
+
+    expect(DB::table('dunning_processes')->value('state'))->toBe('awaiting_customer')
+        ->and(DB::table('dunning_processes')->value('attempt_claimed_at'))->toBeNull();
+});
+
+it('két egymást követő rögzítési hiba után is a halott futás fizetését találja — az átvétel nem sodorja el a kezdőpontot', function () {
+    $charges = 0;
+    $earlier = charged('failed');
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        return charged('failed');
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $originAt = now()->copy();
+    $originFor = Carbon::parse((string) DB::table('dunning_processes')->value('next_attempt_at'));
+
+    // A: claimed at 11:00, charged, died.
+    DB::table('dunning_processes')->update(['attempt_claimed_at' => $originAt, 'attempt_claimed_for' => $originFor]);
+
+    // Every pass must ask Payments from A's claim, not from its own takeover.
+    app(Payments::class)->shouldReceive('latestOffSessionFor')
+        ->with($this->documentId, Mockery::on(fn ($since): bool => $since->equalTo($originAt)))
+        ->andReturn($earlier);
+
+    // B at 13:05 takes over, finds A's payment, and its recording fails.
+    $armed = true;
+    DB::listen(function ($query) use (&$armed): void {
+        if ($armed && str_starts_with($query->sql, 'insert into "dunning_attempts"')) {
+            $armed = false;
+            throw new RuntimeException('recording failed');
+        }
+    });
+    Carbon::setTestNow(Carbon::parse('2026-05-05T13:05:00+02:00'));
+
+    try {
+        app(RunDunning::class)->handle();
+    } catch (RuntimeException) {
+    }
+
+    // C after B's lease: still A's payment, still for A's moment, no charge.
+    Carbon::setTestNow(Carbon::parse('2026-05-05T15:10:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    $attempt = DB::table('dunning_attempts')->first();
+
+    expect($charges)->toBe(0)
+        ->and($attempt->payment_id)->toBe($earlier->id)
+        ->and(Carbon::parse((string) $attempt->scheduled_for)->equalTo($originFor))->toBeTrue();
+});
+
+it('ha az átvételnél maga a Payments-kérdés bukik, a foglalás és az eredete bent marad — a következő átvétel is a halott futás fizetését találja', function () {
+    $charges = 0;
+    $earlier = charged('failed');
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        return charged('failed');
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $originAt = now()->copy();
+    $originFor = Carbon::parse((string) DB::table('dunning_processes')->value('next_attempt_at'));
+    DB::table('dunning_processes')->update(['attempt_claimed_at' => $originAt, 'attempt_claimed_for' => $originFor]);
+
+    // B: the lookup itself fails (the same outage that killed A).
+    $calls = 0;
+    app(Payments::class)->shouldReceive('latestOffSessionFor')
+        ->with($this->documentId, Mockery::on(fn ($since): bool => $since->equalTo($originAt)))
+        ->andReturnUsing(function () use (&$calls, $earlier): PaymentRef {
+            if (++$calls === 1) {
+                throw new RuntimeException('database hiccup');
+            }
+
+            return $earlier;
+        });
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T13:05:00+02:00'));
+
+    try {
+        app(RunDunning::class)->handle();
+    } catch (RuntimeException) {
+    }
+
+    // C after B's lease.
+    Carbon::setTestNow(Carbon::parse('2026-05-05T15:10:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    $attempt = DB::table('dunning_attempts')->first();
+
+    expect($charges)->toBe(0)
+        ->and($attempt->payment_id)->toBe($earlier->id)
+        ->and(Carbon::parse((string) $attempt->scheduled_for)->equalTo($originFor))->toBeTrue();
 });
