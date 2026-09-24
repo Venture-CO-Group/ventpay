@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-3b — ledger (`feat/m5-ledger`)
+**Aktuális packet:** M5.1c-3c — tokenek (`feat/m5-tokens`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5218,8 +5218,8 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | c-2a | Számlázási dokumentumok | ✅ #46 |
 | c-2b | Fizetések, a tranzakció-raillel | ✅ #48 |
 | c-3a | Dunning, olvasás (+ a rail `step` forrása) | ✅ #49 |
-| c-3b | Ledger | 🟡 PR nyitva |
-| c-3c | Tokenek | ⬜ |
+| c-3b | Ledger | ✅ #50 |
+| c-3c | Tokenek | 🟡 PR nyitva |
 | c-3d | Dunning felülbírálás — az admin első pénzmozgató írása | ⬜ |
 | c-4 | Katalógus · Connectorok (titok csak cserélhető, éles kapcsoló csak kijelzés) | ⬜ |
 | c-5 | Playwright mind a 11 képernyőre | ⬜ |
@@ -5460,3 +5460,18 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
   könyvel, a `5300` neve viszont „Árfolyam-különbözet”.
 - A rekonciliációs tételek megmagyarázása írás, a felülbírálással együtt
   külön csomag.
+
+### c-3c: tokenek — olvasás
+
+- **Pénztárcák és mozgások**, `finance` szerepkörtől, mert a token-egyenleg a
+  2300-as kötelezettség. A tokenek egységek, nem pénz: egész számként mennek ki.
+- **A nyitott tételek abban a sorrendben állnak, amiben a rendszer fogyasztja
+  őket**, vagyis a `sequence` szerint, ahogy a FIFO. A `created_at` egy kérésen
+  belül egyezik, és a véletlen azonosító döntene; a régi rendezés négy futásból
+  négyszer bukott a teszten.
+- **A fogyasztó alkalmazás szövegei nem mennek ki** (`reference`,
+  `consumption_key`): harmadik fél szövege, amibe a jelentők felhasználóneveket
+  és címeket írnak.
+- **Csomagok nincsenek a képernyőn**, mert token-csomag entitás nem létezik —
+  a vásárlás egy tranzakció, a `token_package.purchased` egy ledger-esemény. A
+  token-ÁFA csomag (M6.4b, #52) nyúl ide.

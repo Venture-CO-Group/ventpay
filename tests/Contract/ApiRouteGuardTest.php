@@ -186,6 +186,11 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // Az előfizetés-lista, a money raillel. Ugyanaz a három védelem:
         // `admin.session:readonly`, `throttle:ventpay-admin`, `web`.
         'GET admin/subscriptions',
+        // A token-pénztárcák: `admin.session:finance`, `throttle:ventpay-admin`,
+        // `web`. A fogyasztó alkalmazás szövegei (reference, consumption key)
+        // nem mennek ki.
+        'GET admin/tokens',
+        'GET admin/tokens/{wallet}',
         // Az egészség-végpont: állapotot nem ír, adatot nem ad.
         'GET up',
         // A bérlőválasztás. ÍRÁS, de nem erőforrás-létrehozás: egy
