@@ -5507,4 +5507,8 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
 - A `pricingModel` és a `couponDuration` szótárblokkot a szótár-szerződés az
   enumhoz köti. A c-4 kettévált: a connectorok titkot cserélnek és éles
   kapcsolót mutatnak, az külön review-kört érdemel.
+- **A review-ból, későbbre:** a `plans.product_id` egyszerű FK, nincs
+  `(tenant_id, product_id)` összetett FK, mint a többi katalógus-hivatkozáson.
+  Ma nem szivárog (az inner join RLS alatt elrejti), de a megerősítés a
+  katalógus-írások csomagjába tartozik.
 

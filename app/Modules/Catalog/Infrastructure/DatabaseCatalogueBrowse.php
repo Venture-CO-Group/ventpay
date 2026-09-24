@@ -103,10 +103,11 @@ final class DatabaseCatalogueBrowse implements CatalogueBrowse
 
         $query = $this->table('coupons as c')
             ->leftJoin('plans as p', 'p.id', '=', 'c.plan_id')
+            ->leftJoin('products as pr', 'pr.id', '=', 'p.product_id')
             ->select([
                 'c.id', 'c.code', 'c.percent_bp', 'c.amount_minor', 'c.currency', 'c.duration',
                 'c.duration_in_periods', 'c.redeem_by', 'c.times_redeemed', 'c.max_redemptions',
-                'c.stackable', 'c.active', 'c.created_at', 'p.key as plan_key',
+                'c.stackable', 'c.active', 'c.created_at', 'p.key as plan_key', 'pr.key as product_key',
             ])
             ->orderBy('c.created_at')
             ->orderBy('c.id')
@@ -139,6 +140,7 @@ final class DatabaseCatalogueBrowse implements CatalogueBrowse
                 stackable: (bool) $row->stackable,
                 active: (bool) $row->active,
                 planKey: $row->plan_key === null ? null : (string) $row->plan_key,
+                productKey: $row->product_key === null ? null : (string) $row->product_key,
             ), $rows),
             nextCursor: $hasMore && $last !== null
                 ? KeysetCursor::at(Carbon::parse((string) $last->created_at), (string) $last->id)->encode()
@@ -154,7 +156,12 @@ final class DatabaseCatalogueBrowse implements CatalogueBrowse
             // The same "current" as `Catalogue::currentVersion()`: the last
             // published one.
             ->selectRaw('(select max(v.version) from plan_versions v where v.plan_id = p.id and v.published_at is not null) as current_version')
-            ->selectRaw('(select max(v.version) from plan_versions v where v.plan_id = p.id and v.published_at is null) as draft_version');
+            // The draft WAITING BEHIND the current one: newer than every
+            // published version. An older draft left behind by a later publish
+            // would never be sold — `currentVersion()` takes the maximum — and
+            // naming it "the draft" would say it is next.
+            ->selectRaw('(select max(d.version) from plan_versions d where d.plan_id = p.id and d.published_at is null
+                and d.version > coalesce((select max(v.version) from plan_versions v where v.plan_id = p.id and v.published_at is not null), 0)) as draft_version');
     }
 
     private function summary(object $row): PlanSummary

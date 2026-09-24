@@ -18,7 +18,7 @@ final readonly class PlanSummary
         public bool $active,
         /** The last PUBLISHED version — what a new subscription is sold on. Null: none yet. */
         public ?int $currentVersion,
-        /** The newest version still a draft, if any. */
+        /** A draft newer than every published version — the one waiting to be sold next. */
         public ?int $draftVersion,
     ) {}
 }

@@ -29,5 +29,7 @@ final readonly class CouponView
         public bool $active,
         /** Null: every plan. */
         public ?string $planKey,
+        /** A plan key is unique per product, not per tenant: `pro` can be two plans. */
+        public ?string $productKey = null,
     ) {}
 }

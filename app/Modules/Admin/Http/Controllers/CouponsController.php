@@ -45,6 +45,7 @@ final class CouponsController
                 'stackable' => $c->stackable,
                 'active' => $c->active,
                 'planKey' => $c->planKey,
+                'productKey' => $c->productKey,
             ], $page->coupons),
             'nextCursor' => $page->nextCursor,
         ]);

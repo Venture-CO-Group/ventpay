@@ -232,6 +232,7 @@ it('a képernyőre formázott alak pontos, float nélkül', function (int $bp, s
     [0, '0%'],
     [10_000, '100%'],
     [2_705, '27.05%'],
+    [Percentage::MAX_BASIS_POINTS, '10000%'],
 ]);
 
 it('a formázott alakból a bázispont bitre visszaáll — bármely értékre', function () {

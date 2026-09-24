@@ -18,6 +18,7 @@ type Row = {
   active: boolean
   // Null: every plan.
   planKey: string | null
+  productKey: string | null
 }
 
 defineProps<{
@@ -49,17 +50,17 @@ const { t } = useI18n()
           <VtGlassPanel class="cat__row">
             <div class="cat__cell">
               <span class="cat__link cat__code">{{ row.code }}</span>
-              <span class="cat__meta">{{ row.planKey ?? t('catalog.everyPlan') }}</span>
+              <span class="cat__meta"><template v-if="row.planKey">{{ row.productKey }} / {{ row.planKey }}</template><template v-else>{{ t('catalog.everyPlan') }}</template></span>
             </div>
             <div class="cat__cell">
               <span class="cat__code">{{ row.discount }}</span>
               <span class="cat__meta">
-                {{ t(`couponDuration.${row.duration}`) }}<template v-if="row.periods !== null"> · {{ t('catalog.periods', { n: row.periods }) }}</template>
+                {{ t(`couponDuration.${row.duration}`) }}<template v-if="row.periods !== null"> · {{ t('catalog.periods', row.periods) }}</template>
               </span>
             </div>
             <div class="cat__cell">
               <span class="cat__meta">
-                {{ row.maxRedemptions === null ? t('catalog.redeemed', { n: row.redeemed }) : t('catalog.redeemedOf', { n: row.redeemed, max: row.maxRedemptions }) }}
+                {{ row.maxRedemptions === null ? t('catalog.redeemed', row.redeemed) : t('catalog.redeemedOf', { n: row.redeemed, max: row.maxRedemptions }) }}
               </span>
               <span v-if="row.redeemBy" class="cat__meta">{{ t('catalog.redeemBy', { date: row.redeemBy }) }}</span>
               <span v-if="row.stackable" class="cat__meta">{{ t('catalog.stackable') }}</span>

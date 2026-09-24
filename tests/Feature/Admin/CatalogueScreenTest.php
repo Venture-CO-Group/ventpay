@@ -157,11 +157,11 @@ it('a kuponok: a kedvezmény formázva jön, a százalék is', function () {
     $byCode = array_column($rows, null, 'code');
 
     expect($byCode['HUSZ'])->toMatchArray(['discount' => '20%', 'duration' => 'once', 'periods' => null, 'planKey' => null, 'active' => true])
-        ->and($byCode['FEL'])->toMatchArray(['discount' => '12.5%', 'duration' => 'repeating', 'periods' => 3, 'redeemed' => 0, 'maxRedemptions' => 100, 'planKey' => 'pro'])
+        ->and($byCode['FEL'])->toMatchArray(['discount' => '12.5%', 'duration' => 'repeating', 'periods' => 3, 'redeemed' => 0, 'maxRedemptions' => 100, 'planKey' => 'pro', 'productKey' => 'ventstudio'])
         ->and($byCode['OT'])->toMatchArray(['discount' => '5.00 EUR', 'duration' => 'forever', 'stackable' => true, 'active' => false])
         ->and($byCode['OT']['redeemBy'])->toBe(now()->addMonth()->toDateString())
         ->and(array_keys($byCode['HUSZ']))->toEqualCanonicalizing([
-            'id', 'code', 'discount', 'duration', 'periods', 'redeemBy', 'redeemed', 'maxRedemptions', 'stackable', 'active', 'planKey',
+            'id', 'code', 'discount', 'duration', 'periods', 'redeemBy', 'redeemed', 'maxRedemptions', 'stackable', 'active', 'planKey', 'productKey',
         ]);
 });
 
@@ -189,7 +189,8 @@ it('a kuponok lapozva jönnek', function () {
     expect($first['coupons'])->toHaveCount(25)->and($first['nextCursor'])->toBeString();
 
     $second = $this->withSession($this->session)->get('/admin/catalog/coupons?cursor='.rawurlencode($first['nextCursor']))->viewData('page')['props'];
-    expect($second['coupons'])->toHaveCount(2)->and($second['nextCursor'])->toBeNull();
+    expect($second['coupons'])->toHaveCount(2)->and($second['nextCursor'])->toBeNull()
+        ->and(array_intersect(array_column($first['coupons'], 'id'), array_column($second['coupons'], 'id')))->toBe([]);
 });
 
 it('a readonly és a support NEM látja — a finance igen', function () {
@@ -217,4 +218,32 @@ it('egy másik bérlő planja 404, és a listán sem látszik', function () {
     $this->withSession($this->session)->get("/admin/catalog/plans/{$foreign}")->assertNotFound();
 
     expect($this->withSession($this->session)->get('/admin/catalog')->viewData('page')['props']['plans'])->toBe([]);
+});
+
+it('egy másik bérlő kuponjai nem látszanak — a planhez kötöttek sem', function () {
+    $other = Tenant::create(['slug' => 'cat-gamma', 'name' => 'Gamma Kft.', 'timezone' => 'Europe/Budapest']);
+    app(TenantContext::class)->bind($other->id);
+    $foreignPlan = ($this->plan)('idegen');
+    app(Coupons::class)->create('IDEGEN', CouponDuration::Once, percentage: Percentage::fromPercent(50));
+    app(Coupons::class)->create('IDEGENPLAN', CouponDuration::Once, percentage: Percentage::fromPercent(50), planId: $foreignPlan);
+    app(TenantContext::class)->bind($this->tenant->id);
+
+    expect($this->withSession($this->session)->get('/admin/catalog/coupons')->assertOk()->viewData('page')['props']['coupons'])->toBe([]);
+});
+
+it('egy lemaradt piszkozat nem „a következő" — a lista nem nevezi meg, a részletnézet jelöli', function () {
+    // v1 drafted, v2 drafted and published: v1 can never be sold, since the
+    // selling version is the highest published one.
+    $catalogue = app(Catalogue::class);
+    $plan = $catalogue->createPlan('ventstudio', 'late', 'Late');
+    $catalogue->draftVersion($plan->id);
+    $v2 = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice($v2->id, $this->huf, 'month', PricingModel::Flat, Money::of(1_000, $this->huf));
+    $catalogue->publish($v2->id);
+
+    $row = $this->withSession($this->session)->get('/admin/catalog')->viewData('page')['props']['plans'][0];
+    expect($row['currentVersion'])->toBe(2)->and($row['draftVersion'])->toBeNull();
+
+    $versions = $this->withSession($this->session)->get("/admin/catalog/plans/{$plan->id}")->viewData('page')['props']['versions'];
+    expect(array_column($versions, 'superseded'))->toBe([false, true]);
 });

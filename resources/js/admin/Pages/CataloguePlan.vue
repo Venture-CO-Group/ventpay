@@ -5,7 +5,8 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 
-type Tier = { upTo: number | null; unitAmount: string; flatAmount: string }
+// flatAmount: null when the tier has none.
+type Tier = { upTo: number | null; unitAmount: string; flatAmount: string | null }
 type Price = {
   currency: string
   interval: 'day' | 'week' | 'month' | 'year'
@@ -23,6 +24,8 @@ type Version = {
   version: number
   published: boolean
   current: boolean
+  // An old draft behind the selling version: publishing it would change nothing.
+  superseded: boolean
   publishedAt: string | null
   effectiveFrom: string | null
   prices: Price[]
@@ -74,6 +77,7 @@ const featureColumns = computed<VtColumn<Feature>[]>(() => [
       <h2 class="cp__heading">
         {{ t('cataloguePlan.version', { n: v.version }) }}
         <span v-if="v.current" class="cp__status">{{ t('cataloguePlan.current') }}</span>
+        <span v-else-if="v.superseded" class="cp__warn">{{ t('cataloguePlan.superseded') }}</span>
         <span v-else-if="!v.published" class="cp__warn">{{ t('cataloguePlan.draft') }}</span>
       </h2>
       <p class="cp__meta">

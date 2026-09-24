@@ -77,12 +77,10 @@ final readonly class Percentage
      */
     public function formatted(): string
     {
-        // Not abs(): the digits carry no sign, so stripping it is exact.
-        $digits = ltrim((string) $this->basisPoints, '-');
-        $sign = $this->basisPoints < 0 ? '-' : '';
-        $whole = intdiv((int) $digits, 100);
-        $fraction = rtrim(str_pad((string) ((int) $digits % 100), 2, '0', STR_PAD_LEFT), '0');
+        // Never negative: the constructor refuses it.
+        $whole = intdiv($this->basisPoints, 100);
+        $fraction = rtrim(str_pad((string) ($this->basisPoints % 100), 2, '0', STR_PAD_LEFT), '0');
 
-        return $sign.$whole.($fraction === '' ? '' : '.'.$fraction).'%';
+        return $whole.($fraction === '' ? '' : '.'.$fraction).'%';
     }
 }

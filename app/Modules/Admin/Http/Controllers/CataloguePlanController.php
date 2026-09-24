@@ -38,6 +38,9 @@ final class CataloguePlanController
                 'version' => $v->version,
                 'published' => $v->isPublished(),
                 'current' => $v->version === $current,
+                // A draft older than the selling version: publishing it would
+                // not change what is sold.
+                'superseded' => ! $v->isPublished() && $current !== null && $v->version < $current,
                 'publishedAt' => $v->publishedAt?->toDateString(),
                 'effectiveFrom' => $v->effectiveFrom?->toDateString(),
                 'prices' => array_map(fn (PriceView $p): array => [
