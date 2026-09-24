@@ -5709,4 +5709,23 @@ Sorrend: c-3d1 → c-3d → c-5 → M5.2b → M6.4b terv.
   KÍSÉRLET idejére szűr (`payment_attempts.attempted_at`), nem a fizetési
   sor keletkezésére — egy órája kérdezett újrapróbálás egy napokkal korábbi
   soron ül.
+- **A két review után (JAVÍTANDÓ → javítva):**
+  - (biztonsági MUST) egy félbeszakadt retry — a szolgáltató már terhelt, a
+    rögzítés meghalt — a fizetést `requires_payment_method`-ban hagyta, és a
+    következő fok új kulccsal másodszor is terhelt volna. A `retryWith` most
+    a szolgáltatói hívás ELŐTT feltételes UPDATE-tel `requires_confirmation`-be
+    viszi a fizetést (két versenyző retry közül csak egy jut át), és nem
+    próbál újra, amíg bármely kísérlet függőben van. Egy félbeszakadt retry
+    így függőben marad (a dunning halaszt), nem terhel újra.
+  - (MUST) csak mandátumos, eleve off-session fizetést próbál újra: egy
+    portálon indított fizetés retryje ügyfél által indítottként ment volna ki
+    mandátum nélkül.
+  - (MUST) csak újrapróbálható okra (`isRetryable`): `authentication_required`
+    és a használhatatlan kártya nem.
+  - (SHOULD) csak nyitott dokumentumon; a jóváírás-ütközés őre a retry előtt.
+- **Nyitva:** a retry új PaymentIntentet nyit, a régit nem vonja vissza a
+  szolgáltatónál; egy on-session kliensnél maradt régi `client_secret`-tel a
+  régi intent is megerősíthető volna. És nincs dunning-szintű
+  végponttól-végpontig teszt a két fokon két kérésre (a Payments-szintű teszt
+  a szerződést méri).
 

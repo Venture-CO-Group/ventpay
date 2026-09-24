@@ -191,7 +191,9 @@ interface Payments
 
     /**
      * The payment whose newest OFF-SESSION attempt was made at or after a
-     * moment, if any — one the merchant initiated, never one the customer
+     * moment, if any. The state returned is the PAYMENT's — an attempt the
+     * payment has not settled yet leaves it in `requires_confirmation`, i.e.
+     * in doubt — one the merchant initiated, never one the customer
      * made themselves. For a caller that may have asked before and lost the
      * answer: a dunning pass that died between the provider call and
      * recording it.

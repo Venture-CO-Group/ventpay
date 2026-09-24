@@ -970,3 +970,169 @@ it('az ügyfélre váró (requires_action) élő fizetést a következő terhel�
     Http::assertSentCount(1);
     expect($second->id)->toBe($first->id)->and($second->state)->toBe(PaymentState::RequiresAction);
 });
+
+function stripe_decline(string $code, ?string $declineCode = null): array
+{
+    return ['error' => array_filter([
+        'type' => 'card_error',
+        'code' => $code,
+        'decline_code' => $declineCode,
+        'message' => 'declined',
+        'payment_intent' => [
+            'id' => 'pi_decline_'.$code,
+            'object' => 'payment_intent',
+            'amount' => 3100000,
+            'currency' => 'huf',
+            // Where Stripe leaves an off-session confirm that failed — also
+            // for authentication_required.
+            'status' => 'requires_payment_method',
+            'livemode' => false,
+        ],
+    ])];
+}
+
+it('a retry kimenő kérése off-session, a mandátummal, új idempotencia-kulccsal', function () {
+    $this->payments->acceptMandate($this->method->id, 'v1', 'Hozzájárulok.', 'HU');
+
+    Http::fake(['api.stripe.com/*' => Http::sequence()
+        ->push(stripe_body('payment_intent_card_declined'), 402)
+        ->push(stripe_body('payment_intent_succeeded'), 200),
+    ]);
+
+    $this->payments->chargeOffSession($this->documentId, $this->method->id);
+    $this->payments->chargeOffSession($this->documentId, $this->method->id);
+
+    $requests = Http::recorded()->map(fn ($pair) => $pair[0])->values();
+    $second = $requests[1];
+
+    expect($second->body())->toContain('off_session')
+        ->and($second->body())->toContain('mandate')
+        ->and($second->header('Idempotency-Key')[0])->not->toBe($requests[0]->header('Idempotency-Key')[0]);
+});
+
+it('NEM próbál újra, ha az elutasítás oka nem újrapróbálható — authentication_required vagy lejárt kártya', function (array $body) {
+    $this->payments->acceptMandate($this->method->id, 'v1', 'Hozzájárulok.', 'HU');
+
+    Http::fake(['api.stripe.com/*' => Http::response($body, 402)]);
+
+    $first = $this->payments->chargeOffSession($this->documentId, $this->method->id);
+
+    try {
+        $this->payments->chargeOffSession($this->documentId, $this->method->id);
+    } catch (InvalidArgumentException) {
+        // A detached card refuses outright — also no second question.
+    }
+
+    $charges = Http::recorded()->filter(fn ($pair) => str_contains($pair[0]->url(), 'payment_intents'))->count();
+
+    expect($charges)->toBe(1)
+        ->and(DB::table('payment_attempts')->where('payment_id', $first->id)->count())->toBe(1);
+})->with([
+    'authentication_required' => [stripe_decline('authentication_required')],
+    'expired_card' => [stripe_decline('expired_card')],
+]);
+
+it('egy portálon (mandátum nélkül) indított, elutasított fizetést az off-session terhelés NEM próbálja újra CIT-ként', function () {
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_body('payment_intent_card_declined'), 402)]);
+
+    $first = $this->payments->payDocument($this->documentId, $this->method->id);
+    expect($first->state)->toBe(PaymentState::RequiresPaymentMethod);
+
+    $this->payments->acceptMandate($this->method->id, 'v1', 'Hozzájárulok.', 'HU');
+    $this->payments->chargeOffSession($this->documentId, $this->method->id);
+
+    Http::assertSentCount(1);
+});
+
+it('az on-session fizetés egy elutasított fizetésen továbbra is kérés nélkül tér vissza', function () {
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_body('payment_intent_card_declined'), 402)]);
+
+    $first = $this->payments->payDocument($this->documentId, $this->method->id);
+    $again = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    Http::assertSentCount(1);
+    expect($again->id)->toBe($first->id);
+});
+
+it('nem nyitott (érvénytelenített) dokumentumon a retry nem terhel', function () {
+    $this->payments->acceptMandate($this->method->id, 'v1', 'Hozzájárulok.', 'HU');
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_body('payment_intent_card_declined'), 402)]);
+
+    $this->payments->chargeOffSession($this->documentId, $this->method->id);
+
+    DB::table('billing_documents')->where('id', $this->documentId)->update(['status' => 'void', 'voided_at' => now()]);
+
+    try {
+        $this->payments->chargeOffSession($this->documentId, $this->method->id);
+    } catch (InvalidArgumentException) {
+    }
+
+    Http::assertSentCount(1);
+});
+
+it('egy félbeszakadt retry (a szolgáltató már terhelt, a rögzítés meghalt) után a következő terhelés NEM kérdez új kulccsal — függőben marad', function () {
+    $this->payments->acceptMandate($this->method->id, 'v1', 'Hozzájárulok.', 'HU');
+
+    Http::fake(['api.stripe.com/*' => Http::sequence()
+        ->push(stripe_body('payment_intent_card_declined'), 402)
+        ->push(stripe_body('payment_intent_succeeded'), 200)
+        ->push(stripe_body('payment_intent_succeeded'), 200),
+    ]);
+
+    $first = $this->payments->chargeOffSession($this->documentId, $this->method->id);
+
+    // The retry reaches the provider, which charges; the process dies before
+    // the answer is written.
+    $armed = true;
+    DB::listen(function ($query) use (&$armed): void {
+        if ($armed && str_starts_with($query->sql, 'update "payment_attempts"')) {
+            $armed = false;
+            throw new RuntimeException('died after the provider answered');
+        }
+    });
+
+    try {
+        $this->payments->chargeOffSession($this->documentId, $this->method->id);
+    } catch (RuntimeException) {
+    }
+
+    $third = $this->payments->chargeOffSession($this->documentId, $this->method->id);
+
+    Http::assertSentCount(2);
+    expect($third->id)->toBe($first->id)
+        ->and($third->state)->toBe(PaymentState::RequiresConfirmation);
+});
+
+it('a retryWith sem próbál újra, amíg egy kísérlet függőben van', function () {
+    $this->payments->acceptMandate($this->method->id, 'v1', 'Hozzájárulok.', 'HU');
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_body('payment_intent_card_declined'), 402)]);
+
+    $first = $this->payments->chargeOffSession($this->documentId, $this->method->id);
+
+    // An attempt still in doubt on the payment.
+    DB::table('payment_attempts')->where('payment_id', $first->id)->update(['state' => 'processing']);
+
+    expect(fn () => $this->payments->retryWith($first->id, $this->method->id))
+        ->toThrow(ForbiddenPaymentTransition::class);
+
+    Http::assertSentCount(1);
+});
+
+it('jóváírás után a retry előtt a jóváírás-ütközés őre szól — nincs kimenő terhelés', function () {
+    $this->payments->acceptMandate($this->method->id, 'v1', 'Hozzájárulok.', 'HU');
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_body('payment_intent_card_declined'), 402)]);
+
+    $this->payments->chargeOffSession($this->documentId, $this->method->id);
+
+    app(BillingDocuments::class)->credit(
+        $this->documentId,
+        Money::of(5_000, new Currency('HUF', 0)),
+        'Reklamáció',
+        'k-retry-elott',
+    );
+
+    expect(fn () => $this->payments->chargeOffSession($this->documentId, $this->method->id))
+        ->toThrow(PaymentExceedsOutstanding::class);
+
+    Http::assertSentCount(1);
+});
