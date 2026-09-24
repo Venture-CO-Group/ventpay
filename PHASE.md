@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-3a — dunning (`feat/m5-dunning`)
+**Aktuális packet:** M5.1c-3b — ledger (`feat/m5-ledger`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5217,8 +5217,8 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | c-1 | közös kurzor · Ügyfelek · Audit | ✅ #45 |
 | c-2a | Számlázási dokumentumok | ✅ #46 |
 | c-2b | Fizetések, a tranzakció-raillel | ✅ #48 |
-| c-3a | Dunning, olvasás (+ a rail `step` forrása) | 🟡 PR nyitva |
-| c-3b | Ledger | ⬜ |
+| c-3a | Dunning, olvasás (+ a rail `step` forrása) | ✅ #49 |
+| c-3b | Ledger | 🟡 PR nyitva |
 | c-3c | Tokenek | ⬜ |
 | c-3d | Dunning felülbírálás — az admin első pénzmozgató írása | ⬜ |
 | c-4 | Katalógus · Connectorok (titok csak cserélhető, éles kapcsoló csak kijelzés) | ⬜ |
@@ -5444,3 +5444,19 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
   pénzügyi következménnyel — leállít vagy újraindít egy terhelést —, és az
   admin felület első ilyenje: idempotencia-kulcs, audit, indok és
   szerepkör-döntés kell hozzá.
+
+### c-3b: ledger — olvasás
+
+- **Újrahasznosított olvasók.** A tételek a meglévő `Journal`-on jönnek (a
+  reporting API is ezt használja), az időhatárt egyszer olvasva, hogy a lap és
+  a teljesség-jelző ugyanazt a halmazt írja le; az egyenlegek a
+  `LedgerBalances`-on. Új olvasó csak a számlatükörhöz és a lezárt hónapokhoz
+  kellett (`LedgerBrowse`).
+- **A képernyő kimondja**, ha a számok provizórikusak, és ha a napló
+  visszatartott tételt jelez — egy hiányos lista, ami teljesnek látszik, pont
+  az, amit a jelző megelőz.
+- **A számlatípus enumot kapott** (`LedgerAccountType`), a CHECK-hez kötve.
+- **Könyvelői kérdés, felvéve a HUMAN-QUEUE #1-be:** a leírás a `5300`-ra
+  könyvel, a `5300` neve viszont „Árfolyam-különbözet”.
+- A rekonciliációs tételek megmagyarázása írás, a felülbírálással együtt
+  külön csomag.

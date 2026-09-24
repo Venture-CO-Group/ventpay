@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Ledger\Infrastructure\Query;
 
 use App\Modules\Ledger\Domain\Contracts\Journal;
+use App\Modules\Ledger\Domain\Query\InvalidJournalCursor;
 use App\Modules\Ledger\Domain\Query\JournalEntryRow;
 use App\Modules\Ledger\Domain\Query\JournalLineRow;
 use App\Modules\Ledger\Domain\Query\JournalPage;
@@ -12,7 +13,6 @@ use App\Modules\Platform\Domain\Money\Rounding;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
-use InvalidArgumentException;
 
 /**
  * The ledger's read side, paged by the entry sequence.
@@ -243,13 +243,13 @@ final readonly class DatabaseJournal implements Journal
         $decoded = base64_decode(strtr($cursor, '-_', '+/'), true);
 
         if ($decoded === false || ! str_starts_with($decoded, 'seq:')) {
-            throw new InvalidArgumentException('That cursor did not come from here.');
+            throw new InvalidJournalCursor('That cursor did not come from here.');
         }
 
         $sequence = substr($decoded, 4);
 
         if (! ctype_digit($sequence)) {
-            throw new InvalidArgumentException('That cursor did not come from here.');
+            throw new InvalidJournalCursor('That cursor did not come from here.');
         }
 
         return (int) $sequence;

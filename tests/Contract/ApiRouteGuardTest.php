@@ -165,6 +165,10 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // Csak olvasás — a felülbírálás külön csomag.
         'GET admin/dunning',
         'GET admin/dunning/{process}',
+        // A főkönyv és a napló: `admin.session:finance`, `throttle:ventpay-admin`,
+        // `web`. Csak olvasás; a napló a `Journal` időhatárát egyszer olvassa.
+        'GET admin/ledger',
+        'GET admin/ledger/journal',
         // A fizetések: `admin.session:finance`, `throttle:ventpay-admin`,
         // `web`. A szolgáltató hivatkozásai (`pi_…`, `re_…`, `dp_…`) és az
         // idempotencia-kulcsok nem mennek ki — nevesített mezők.
