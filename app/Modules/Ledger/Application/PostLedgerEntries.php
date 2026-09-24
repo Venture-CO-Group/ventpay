@@ -129,10 +129,19 @@ final readonly class PostLedgerEntries
             throw UnmappedLedgerEvent::missingField($event->name, 'ledger_fx_as_of');
         }
 
+        // STRICT ISO 8601, round-tripped — not `Carbon::parse`, which reads
+        // '' and 'now' as today and would quietly convert at today's rate:
+        // the residue this field exists to prevent, arriving without a sound.
         try {
-            return Carbon::parse($asOf);
+            $parsed = Carbon::createFromFormat(\DateTimeInterface::ATOM, $asOf);
         } catch (\Throwable) {
+            $parsed = null;
+        }
+
+        if (! $parsed instanceof Carbon || $parsed->format(\DateTimeInterface::ATOM) !== $asOf) {
             throw UnmappedLedgerEvent::missingField($event->name, 'ledger_fx_as_of');
         }
+
+        return $parsed;
     }
 }

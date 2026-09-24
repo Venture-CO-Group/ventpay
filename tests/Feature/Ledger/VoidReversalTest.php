@@ -68,6 +68,16 @@ beforeEach(function () {
         return new OutboxEvent($row->name, json_decode($row->payload, true), $row->id, $row->tenant_id);
     };
 
+    // Amit a relay tesz egy eseménnyel: lekönyveli ÉS publikáltnak jelöli.
+    // A visszajátszás a publikálatlan véglegesítést „le nem könyvelt"-nek
+    // veszi — jogosan —, tehát a tesztnek mindkettőt utánoznia kell.
+    $this->relay = function (string $name, string $documentId): void {
+        app(PostLedgerEntries::class)->handle(($this->eventFor)($name, $documentId));
+        DB::table('outbox_events')->where('name', $name)
+            ->whereRaw("payload->>'billing_document_id' = ?", [$documentId])
+            ->update(['published_at' => now()]);
+    };
+
     // Egy számla egyenlege a ledgerben, tartozik mínusz követel.
     $this->balance = fn (string $account): int => (int) DB::table('journal_lines')
         ->where('account_code', $account)->sum(DB::raw('debit_minor - credit_minor'));
@@ -130,7 +140,7 @@ it('a RÉGI formátumú esemény (fennálló nélkül) HANGOSAN bukik, nem csend
 
 it('a VISSZAJÁTSZÁS a könyveletlen érvénytelenítést egyszer könyveli le — és másodszor semmit', function () {
     $id = ($this->finalized)();
-    app(PostLedgerEntries::class)->handle(($this->eventFor)('billing_document.finalized', $id));
+    ($this->relay)('billing_document.finalized', $id);
     // Érvénytelenítve, de a voided esemény NEM került a ledgerbe — ahogy a
     // javítás előtt minden érvénytelenítéssel történt.
     app(BillingDocuments::class)->void($id, 'teszt');
@@ -182,6 +192,7 @@ it('a visszajátszás az érvénytelenítés NAPJÁRA könyvel, nem a mai napra'
     // `voided_at` on a document that is already void.
     $this->travelTo('2026-08-10 09:00:00');
     $id = ($this->finalized)();
+    ($this->relay)('billing_document.finalized', $id);
     $this->travelTo('2026-08-14 10:00:00');
     app(BillingDocuments::class)->void($id, 'teszt');
 
@@ -239,3 +250,29 @@ it('a visszajátszás nem könyvel, ha a véglegesítés dead-letterben van', fu
 
     expect(DB::table('journal_entries')->where('source_event_id', VoidEvent::idFor($id))->exists())->toBeFalse();
 });
+
+it('a visszajátszás akkor sem könyvel, ha a véglegesítés még ÚJRAPRÓBÁLKOZIK', function () {
+    // A review mérte: egy egyszer elbukott, még nem dead-letterelt
+    // véglegesítés mellett a visszafordítás lekönyvelődött, 0-s kilépéssel —
+    // és ha a véglegesítés később dead-letterbe megy, a negatív követelés
+    // ott marad. Ami nincs publikálva, az nincs lekönyvelve.
+    $id = ($this->finalized)();
+    app(BillingDocuments::class)->void($id, 'teszt');
+    DB::table('outbox_events')->where('name', 'billing_document.finalized')
+        ->whereRaw("payload->>'billing_document_id' = ?", [$id])
+        ->update(['published_at' => null, 'attempts' => 1, 'dead_lettered_at' => null]);
+
+    $this->artisan('ventpay:ledger-backfill-voids')->assertFailed();
+
+    expect(DB::table('journal_entries')->where('source_event_id', VoidEvent::idFor($id))->exists())->toBeFalse();
+});
+
+it('a ledger_fx_as_of üres vagy relatív értéke HIBA, nem csendben a mai nap', function (string $asOf) {
+    expect(fn () => app(PostLedgerEntries::class)->handle(new OutboxEvent(
+        'billing_document.voided',
+        ['billing_document_id' => (string) Str::uuid(), 'total_minor' => 12_700, 'currency' => 'HUF',
+            'ledger_outstanding_minor' => 12_700, 'ledger_outstanding_tax_minor' => 2_700, 'ledger_fx_as_of' => $asOf],
+        (string) Str::uuid(),
+        $this->tenant->id,
+    )))->toThrow(UnmappedLedgerEvent::class);
+})->with(['üres' => '', 'most' => 'now', 'holnap' => 'tomorrow', 'csak dátum szóközzel' => '2026-08-10 10:00']);

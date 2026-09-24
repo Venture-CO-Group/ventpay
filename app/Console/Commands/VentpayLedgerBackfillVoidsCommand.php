@@ -101,12 +101,13 @@ final class VentpayLedgerBackfillVoidsCommand extends Command
                                 continue;
                             }
 
-                            // A finalisation still in the dead letter was
-                            // never booked; "reversing" it would put a
-                            // negative receivable and negative VAT on the book.
-                            if ($this->finalisationIsStuck($document->id)) {
+                            // A finalisation not yet PUBLISHED was never
+                            // booked — dead-lettered, or still retrying.
+                            // "Reversing" it would put a negative receivable
+                            // and negative VAT on the book.
+                            if ($this->finalisationIsUnbooked($document->id)) {
                                 $counts[3]++;
-                                $this->error($tenant->slug.': '.$document->id.' has a dead-lettered finalisation; book that first.');
+                                $this->error($tenant->slug.': '.$document->id.' has an unbooked finalisation; let the relay book it first.');
 
                                 continue;
                             }
@@ -150,15 +151,21 @@ final class VentpayLedgerBackfillVoidsCommand extends Command
     }
 
     /**
-     * Whether this document's finalisation event is dead-lettered — booked by
-     * nobody. Read straight from the outbox: it is the relay's own record of
-     * what it gave up on.
+     * Whether this document's finalisation event has not been published —
+     * booked by nobody yet.
+     *
+     * NOT only the dead letter, which the first version checked: a
+     * finalisation still retrying (an FX rate not yet loaded, say) is just as
+     * unbooked, and the review measured the reversal going through beside it
+     * with a success exit. If that finalisation later dead-letters, the
+     * negative balance stays. Read straight from the outbox: it is the relay's
+     * own record of what it has delivered.
      */
-    private function finalisationIsStuck(string $documentId): bool
+    private function finalisationIsUnbooked(string $documentId): bool
     {
         return DB::table('outbox_events')
             ->where('name', 'billing_document.finalized')
-            ->whereNotNull('dead_lettered_at')
+            ->whereNull('published_at')
             ->whereRaw("payload->>'billing_document_id' = ?", [$documentId])
             ->exists();
     }
