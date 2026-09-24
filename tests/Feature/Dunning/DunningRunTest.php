@@ -1355,3 +1355,51 @@ it('az ügyfélre várva parkoló folyamat nem tart foglalást — egy régi vá
     expect(DB::table('dunning_processes')->value('state'))->toBe('awaiting_customer')
         ->and(DB::table('dunning_processes')->value('attempt_claimed_at'))->toBeNull();
 });
+
+it('két egymást követő rögzítési hiba után is a halott futás fizetését találja — az átvétel nem sodorja el a kezdőpontot', function () {
+    $charges = 0;
+    $earlier = charged('failed');
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        return charged('failed');
+    });
+
+    dunning_start($this->documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $originAt = now()->copy();
+    $originFor = Carbon::parse((string) DB::table('dunning_processes')->value('next_attempt_at'));
+
+    // A: claimed at 11:00, charged, died.
+    DB::table('dunning_processes')->update(['attempt_claimed_at' => $originAt, 'attempt_claimed_for' => $originFor]);
+
+    // Every pass must ask Payments from A's claim, not from its own takeover.
+    app(Payments::class)->shouldReceive('latestOffSessionFor')
+        ->with($this->documentId, Mockery::on(fn ($since): bool => $since->equalTo($originAt)))
+        ->andReturn($earlier);
+
+    // B at 13:05 takes over, finds A's payment, and its recording fails.
+    $armed = true;
+    DB::listen(function ($query) use (&$armed): void {
+        if ($armed && str_starts_with($query->sql, 'insert into "dunning_attempts"')) {
+            $armed = false;
+            throw new RuntimeException('recording failed');
+        }
+    });
+    Carbon::setTestNow(Carbon::parse('2026-05-05T13:05:00+02:00'));
+
+    try {
+        app(RunDunning::class)->handle();
+    } catch (RuntimeException) {
+    }
+
+    // C after B's lease: still A's payment, still for A's moment, no charge.
+    Carbon::setTestNow(Carbon::parse('2026-05-05T15:10:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    $attempt = DB::table('dunning_attempts')->first();
+
+    expect($charges)->toBe(0)
+        ->and($attempt->payment_id)->toBe($earlier->id)
+        ->and(Carbon::parse((string) $attempt->scheduled_for)->equalTo($originFor))->toBeTrue();
+});

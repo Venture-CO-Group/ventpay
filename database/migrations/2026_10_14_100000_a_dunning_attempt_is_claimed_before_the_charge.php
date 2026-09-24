@@ -30,13 +30,20 @@ return new class extends Migration
         Schema::table('dunning_processes', function (Blueprint $table): void {
             $table->timestampTz('attempt_claimed_at')->nullable();
             $table->timestampTz('attempt_claimed_for')->nullable();
+            // Where an unbroken chain of claims began: the FIRST pass that
+            // claimed and never recorded. A takeover moves `attempt_claimed_*`
+            // to itself but carries these over — otherwise two recording
+            // failures in a row would move "since when" past the dead pass's
+            // payment, and the card would be asked again.
+            $table->timestampTz('attempt_claim_origin_at')->nullable();
+            $table->timestampTz('attempt_claim_origin_for')->nullable();
         });
     }
 
     public function down(): void
     {
         Schema::table('dunning_processes', function (Blueprint $table): void {
-            $table->dropColumn(['attempt_claimed_at', 'attempt_claimed_for']);
+            $table->dropColumn(['attempt_claimed_at', 'attempt_claimed_for', 'attempt_claim_origin_at', 'attempt_claim_origin_for']);
         });
     }
 };

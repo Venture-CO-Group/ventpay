@@ -138,6 +138,8 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 // abandoned attempt and record and mail it a second time.
                 'attempt_claimed_at' => null,
                 'attempt_claimed_for' => null,
+                'attempt_claim_origin_at' => null,
+                'attempt_claim_origin_for' => null,
             ]);
 
             $this->askCustomer($id, $billingDocumentId, $customerId, $failureCode);
@@ -212,13 +214,25 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 return null;
             }
 
-            // ANY expired claim is abandoned, whatever moment it was for.
-            $abandonedAt = $process->attempt_claimed_at !== null ? Carbon::parse((string) $process->attempt_claimed_at) : null;
-            $abandonedFor = $process->attempt_claimed_for !== null ? Carbon::parse((string) $process->attempt_claimed_for) : null;
+            // ANY expired claim is abandoned, whatever moment it was for — and
+            // what counts is where the chain of unrecorded claims BEGAN, not
+            // the last takeover's own time.
+            $abandonedAt = match (true) {
+                $process->attempt_claim_origin_at !== null => Carbon::parse((string) $process->attempt_claim_origin_at),
+                $process->attempt_claimed_at !== null => Carbon::parse((string) $process->attempt_claimed_at),
+                default => null,
+            };
+            $abandonedFor = match (true) {
+                $process->attempt_claim_origin_for !== null => Carbon::parse((string) $process->attempt_claim_origin_for),
+                $process->attempt_claimed_for !== null => Carbon::parse((string) $process->attempt_claimed_for),
+                default => null,
+            };
 
             $this->update($processId, [
                 'attempt_claimed_at' => $now,
                 'attempt_claimed_for' => $scheduledFor->copy()->utc(),
+                'attempt_claim_origin_at' => $abandonedAt ?? $now,
+                'attempt_claim_origin_for' => ($abandonedFor ?? $scheduledFor)->copy()->utc(),
             ]);
 
             return new DunningClaim($abandonedAt, $abandonedFor, $now);
@@ -230,8 +244,12 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         $this->processes()
             ->where('id', $processId)
             ->where('attempt_claimed_for', $scheduledFor)
+            // Exact match on the stored second: both sides go through the same
+            // `Y-m-d H:i:s` binding into a timestamptz(0) column. A change of
+            // precision or zone here would make a release a silent no-op —
+            // and the process sit out a lease.
             ->when($claimedAt !== null, fn (Builder $q) => $q->where('attempt_claimed_at', $claimedAt))
-            ->update(['attempt_claimed_at' => null, 'attempt_claimed_for' => null, 'updated_at' => Date::now()]);
+            ->update(['attempt_claimed_at' => null, 'attempt_claimed_for' => null, 'attempt_claim_origin_at' => null, 'attempt_claim_origin_for' => null, 'updated_at' => Date::now()]);
     }
 
     public function recordAttempt(
@@ -278,7 +296,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         if ($scheduledFor !== null
             && $process->attempt_claimed_for !== null
             && Carbon::parse((string) $process->attempt_claimed_for)->equalTo($scheduledFor)) {
-            $this->update($processId, ['attempt_claimed_at' => null, 'attempt_claimed_for' => null]);
+            $this->update($processId, ['attempt_claimed_at' => null, 'attempt_claimed_for' => null, 'attempt_claim_origin_at' => null, 'attempt_claim_origin_for' => null]);
         }
 
         if ((string) $process->state !== 'active') {
@@ -572,6 +590,8 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             // An ended process holds nothing.
             'attempt_claimed_at' => null,
             'attempt_claimed_for' => null,
+            'attempt_claim_origin_at' => null,
+            'attempt_claim_origin_for' => null,
         ]);
 
         $process = $this->read($id);

@@ -5670,8 +5670,22 @@ Sorrend: c-3d1 → c-3d → c-5 → M5.2b → M6.4b terv.
   `scheduledFor` nélküli hívás — a c-3d felülbírálása — egy másik futás élő
   foglalását nem törli); a lezárt folyamat nem tart foglalást; a lejárat
   alsó korlátja tíz perc.
+- **A harmadik kör MUST-ja:** egy elhagyott foglalás átvétele a foglalás
+  idejét a saját idejére írta, így két egymást követő rögzítési hiba után a
+  „mióta” a halott futás fizetése mögé csúszott, és a kártyát újra
+  megkérdezték. Most a lánc EREDETE (`attempt_claim_origin_at`/`_for`) minden
+  átvételen megmarad, és a keresés onnan indul, a rögzítés arra a pillanatra.
 - **Nyitva a c-3d0-ból:** (b) a `deferred`/`conflicted` újraütemezés
   hétvégéje; (c) a `schedule_days` 0 viselkedése.
+- **Új, régi hiba a Payments-ben, KÖVETKEZŐ CSOMAG (c-3d2), a c-3d előtt:** a
+  Stripe egy off-session elutasításnál az intentet `requires_payment_method`
+  állapotban hagyja, amit a `collect()` ÉLŐ fizetésnek tekint, és a következő
+  fokon szolgáltatói hívás nélkül visszaadja — a dunning ezt bukásként
+  rögzíti, és az ütemterv kártyakérdezés nélkül fogy el. A javítás iránya: a
+  dunning-terhelés egy `requires_payment_method` fizetésen új kísérletet
+  indít (`retryWith` útja, növekvő ordinal), nem a régi választ adja vissza.
+- **Apró, nyitva:** a `recovered` számláló túlszámol, ha az elhagyott fizetés
+  rögzítése a félreállási ágra fut — csak riportszám.
 - **A c-3d kötelező feltétele:** a felülbírálás `scheduledFor` nélkül rögzít,
   tehát egy futás élő foglalását érintetlenül hagyja — és NEM terhelhet
   foglalás nélkül: ha a felülbírálás terhelést indít, maga is `claim()`-mel
