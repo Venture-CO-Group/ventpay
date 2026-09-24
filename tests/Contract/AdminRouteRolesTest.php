@@ -40,6 +40,8 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'GET admin/audit' => 'admin',
         // Minden bérlő egyszerre, összesítve.
         'GET admin/platform' => 'owner',
+        // A connectorok és az éles kapcsolók: a spec super_admin-ja.
+        'GET admin/connectors' => 'owner',
     ];
 
     $actual = [];

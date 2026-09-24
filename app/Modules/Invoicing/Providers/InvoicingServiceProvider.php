@@ -10,8 +10,10 @@ use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\FiscalRecords;
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
+use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountBrowse;
 use App\Modules\Invoicing\Infrastructure\DatabaseFiscalIssuance;
 use App\Modules\Invoicing\Infrastructure\DatabaseFiscalRecords;
+use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerAccountBrowse;
 use App\Modules\Invoicing\Infrastructure\InvoicerFactory;
 use App\Modules\Invoicing\Infrastructure\PendingVaultArchive;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
@@ -31,6 +33,7 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
         return [
             FiscalIssuance::class => DatabaseFiscalIssuance::class,
             FiscalRecords::class => DatabaseFiscalRecords::class,
+            InvoicerAccountBrowse::class => DatabaseInvoicerAccountBrowse::class,
             DocumentArchive::class => PendingVaultArchive::class,
         ];
     }

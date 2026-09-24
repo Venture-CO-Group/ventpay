@@ -1,0 +1,68 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Http\Controllers;
+
+use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Admin\Application\LiveSwitches;
+use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountBrowse;
+use App\Modules\Invoicing\Domain\InvoicerAccountView;
+use App\Modules\Payments\Domain\Contracts\GatewayAccountBrowse;
+use App\Modules\Payments\Domain\GatewayAccountView;
+use Illuminate\Contracts\Config\Repository;
+use Inertia\Inertia;
+use Inertia\Response;
+
+/**
+ * Connectors (specifikáció 20.1, 2.4): provider accounts, the invoicer and the
+ * live switches. READ ONLY, and `owner`.
+ *
+ * No secret is shown because none is stored: credentials come from the
+ * environment until the KMS is live (HUMAN-QUEUE #22). The spec's "gateway
+ * toggle" has no column to toggle, and switching the active invoicer switches
+ * the fiscal serial range — both are owner decisions (HUMAN-QUEUE #71), not
+ * screens.
+ */
+final class ConnectorsController
+{
+    public function __invoke(
+        AdminScope $scope,
+        LiveSwitches $switches,
+        GatewayAccountBrowse $gateways,
+        InvoicerAccountBrowse $invoicers,
+        Repository $config,
+    ): Response {
+        $tenantId = $scope->sessionTenant();
+
+        [$gatewayRows, $invoicerRows] = $tenantId === null
+            ? [[], []]
+            : $scope->forTenant($tenantId, fn (): array => [$gateways->all(), $invoicers->all()]);
+
+        return Inertia::render('Connectors', [
+            'tenant' => $tenantId,
+            'gateways' => array_map(fn (GatewayAccountView $g): array => [
+                'id' => $g->id,
+                'provider' => $g->provider,
+                'displayName' => $g->displayName,
+                'livemode' => $g->livemode,
+                'credentialSource' => $g->credentialSource,
+                'webhookConfigured' => $g->webhookConfigured,
+                'verifiedAt' => $g->verifiedAt?->toDateString(),
+            ], $gatewayRows),
+            'invoicers' => array_map(fn (InvoicerAccountView $i): array => [
+                'id' => $i->id,
+                'provider' => $i->provider,
+                'displayName' => $i->displayName,
+                'active' => $i->active,
+            ], $invoicerRows),
+            'switches' => $switches->all(),
+            // A switch that is on with the null driver moves nothing; the two
+            // together say what is actually live.
+            'drivers' => [
+                'payments' => (string) $config->get('ventpay.payments.driver'),
+                'invoicing' => (string) $config->get('ventpay.invoicing.driver'),
+            ],
+        ]);
+    }
+}

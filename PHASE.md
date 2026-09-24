@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-4a — katalógus (`feat/m5-catalogue`)
+**Aktuális packet:** M5.1c-4b — connectorok (`feat/m5-connectors`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5221,8 +5221,8 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | c-3b | Ledger | ✅ #50 |
 | c-3c | Tokenek | ✅ #51 |
 | c-3d | Dunning felülbírálás — az admin első pénzmozgató írása | ⬜ |
-| c-4a | Katalógus, olvasás | 🟡 PR nyitva |
-| c-4b | Connectorok (titok csak cserélhető, éles kapcsoló csak kijelzés) | ⬜ |
+| c-4a | Katalógus, olvasás | ✅ #52 |
+| c-4b | Connectorok, olvasás (az írások: HUMAN-QUEUE #71) | 🟡 PR nyitva |
 | c-5 | Playwright mind a 11 képernyőre | ⬜ |
 
 **A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN** (✅ #47, lásd lent):
@@ -5511,4 +5511,20 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
   `(tenant_id, product_id)` összetett FK, mint a többi katalógus-hivatkozáson.
   Ma nem szivárog (az inner join RLS alatt elrejti), de a megerősítés a
   katalógus-írások csomagjába tartozik.
+
+### c-4b: connectorok — olvasás
+
+- **Gateway-fiókok, invoicer-fiókok, éles kapcsolók, driverek**, `owner`
+  szerepkörtől (a spec super_admin-ja). Csak olvasás; teszt méri, hogy a
+  `/admin/connectors` alatt nincs író útvonal.
+- **Titok nincs a képernyőn, mert nincs tárolva:** a hitelesítők env-ből
+  jönnek, amíg a kms nem él (#22). A képernyő a hitelesítő FORRÁSÁT mutatja, és
+  kimondja, hogy nincs mit cserélni. A szolgáltató azonosítói (`acct_…`,
+  `we_…`) sem mennek ki — a webhook-végpontból csak annyi, hogy be van-e állítva.
+- **Az éles kapcsoló „be” csak pontosan `true`-ra**, ugyanazzal a próbával,
+  amit a `LiveSwitch` a live adapter építése előtt alkalmaz. A driver mellette
+  látszik: egy bekapcsolt kapcsoló null driverrel semmit nem mozgat.
+- **A spec három írása (titokcsere, gateway-kapcsoló, invoicer-rádiógomb)
+  a HUMAN-QUEUE #71-re került:** az első a #22-n áll, a második séma és
+  szemantika, a harmadik fiskális sorszámtartományt vált.
 

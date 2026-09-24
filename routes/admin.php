@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Admin\Http\Controllers\AuditController;
 use App\Modules\Admin\Http\Controllers\CatalogueController;
 use App\Modules\Admin\Http\Controllers\CataloguePlanController;
+use App\Modules\Admin\Http\Controllers\ConnectorsController;
 use App\Modules\Admin\Http\Controllers\CouponsController;
 use App\Modules\Admin\Http\Controllers\CustomerController;
 use App\Modules\Admin\Http\Controllers\CustomersController;
@@ -111,5 +112,9 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
         // it at once.
         Route::middleware('admin.session:owner')->group(function (): void {
             Route::get('/platform', PlatformDashboardController::class)->name('platform');
+            // Provider accounts and the live switches — the spec's super_admin.
+            // READ ONLY: no secret is stored to show (HUMAN-QUEUE #22) and a
+            // switch is never flipped from code.
+            Route::get('/connectors', ConnectorsController::class)->name('connectors');
         });
     });
