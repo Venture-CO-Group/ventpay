@@ -761,3 +761,32 @@ it('a LEVÁLASZTÁS önmagában is kizárja a kártyát', function () {
     expect(DB::table('mandates')->where('id', $mandate->id)->value('revoked_at'))->toBeNull()
         ->and($this->payments->usablePaymentMethodFor($customer))->toBeNull();
 });
+
+it('latestFor: a dokumentum legújabb, egy pillanat óta létrejött fizetését adja — a régebbit nem', function () {
+    $insert = function (string $state, Carbon $at, ?string $code = null): string {
+        $id = (string) Str::uuid();
+        DB::table('payments')->insert([
+            'id' => $id,
+            'tenant_id' => $this->tenant->id,
+            'billing_document_id' => $this->documentId,
+            'customer_id' => $this->customer,
+            'payment_method_id' => $this->method->id,
+            'state' => $state,
+            'amount_minor' => 31_000,
+            'currency' => 'HUF',
+            'failure_code' => $code,
+            'created_at' => $at,
+            'updated_at' => $at,
+        ]);
+
+        return $id;
+    };
+
+    $insert('failed', now()->subHours(5), 'insufficient_funds');
+    $newest = $insert('failed', now()->subHour(), 'card_declined');
+
+    $payments = app(Payments::class);
+
+    expect($payments->latestFor($this->documentId, now()->subHours(2))?->id)->toBe($newest)
+        ->and($payments->latestFor($this->documentId, now()->subMinutes(10)))->toBeNull();
+});

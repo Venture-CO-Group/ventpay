@@ -6,6 +6,7 @@ namespace App\Modules\Dunning\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
+use App\Modules\Dunning\Domain\DunningClaim;
 use App\Modules\Dunning\Domain\DunningDecision;
 use App\Modules\Dunning\Domain\DunningProcess;
 use App\Modules\Dunning\Domain\DunningSchedule;
@@ -182,6 +183,42 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         return $due;
     }
 
+    public function claim(string $processId, Carbon $scheduledFor): ?DunningClaim
+    {
+        return $this->database->connection()->transaction(function () use ($processId, $scheduledFor): ?DunningClaim {
+            $process = $this->processes()->where('id', $processId)->lockForUpdate()->first();
+
+            if ($process === null
+                || (string) $process->state !== 'active'
+                || $process->next_attempt_at === null
+                || ! Carbon::parse((string) $process->next_attempt_at)->equalTo($scheduledFor)) {
+                return null;
+            }
+
+            $now = Date::now();
+            $lease = (int) Config::get('ventpay.dunning.claim_lease_seconds', 7_200);
+
+            if ($process->attempt_claimed_at !== null
+                && Carbon::parse((string) $process->attempt_claimed_at)->greaterThan($now->copy()->subSeconds($lease))) {
+                // Another pass is at the provider with this process right now.
+                return null;
+            }
+
+            $abandoned = $process->attempt_claimed_at !== null
+                && $process->attempt_claimed_for !== null
+                && Carbon::parse((string) $process->attempt_claimed_for)->equalTo($scheduledFor)
+                    ? Carbon::parse((string) $process->attempt_claimed_at)
+                    : null;
+
+            $this->update($processId, [
+                'attempt_claimed_at' => $now,
+                'attempt_claimed_for' => $scheduledFor->copy()->utc(),
+            ]);
+
+            return new DunningClaim($abandoned);
+        });
+    }
+
     public function recordAttempt(
         string $processId,
         string $outcome,
@@ -218,6 +255,10 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         if ($process === null || (string) $process->state !== 'active') {
             return;
         }
+
+        // Whatever happens below, the claim this attempt was made under is
+        // spent.
+        $this->update($processId, ['attempt_claimed_at' => null, 'attempt_claimed_for' => null]);
 
         // Two overlapping passes both saw this process due for the same
         // moment. Under the lock they queue, and without this the second

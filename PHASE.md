@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-3d0 — dunning írási hibák (`fix/m5-dunning-writes`)
+**Aktuális packet:** M5.1c-3d1 — foglalás a terhelés előtt (`fix/m5-dunning-claim`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5224,7 +5224,8 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | c-4a | Katalógus, olvasás | ✅ #52 |
 | c-4b | Connectorok, olvasás (az írások: HUMAN-QUEUE #71) | ✅ #53 |
 | c-3c+ | Token-javítás: a lejárt token fogyasztáskor elévül | ✅ #54 |
-| c-3d0 | Dunning írási hibák (a felülbírálás előtt) | 🟡 PR nyitva |
+| c-3d0 | Dunning írási hibák (a felülbírálás előtt) | ✅ #55 |
+| c-3d1 | Dunning: foglalás a terhelés ELŐTT | 🟡 PR nyitva |
 | c-5 | Playwright mind a 11 képernyőre | ⬜ |
 
 **A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN** (✅ #47, lásd lent):
@@ -5618,4 +5619,36 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
   küldve egy visszagurult állapotról is szólt volna az ügyfélnek. Ma a null
   mailer logol, de a ventMail bekötésekor ez már valódi levél lenne. Egy
   commit utáni levélhiba logol, és nem állítja meg a bérlő futását.
+
+## Tulajdonosi döntések (2026-09-24)
+
+A sor minden további tétele döntésen állt; a tulajdonos mind a négyben az
+ajánlott utat választotta:
+
+| Tétel | Döntés |
+|---|---|
+| c-3d dunning felülbírálás | `finance` szerepkör, kötelező szöveges indoklás, audit, idempotencia-kulcs; előtte a terhelés előtti foglalás (c-3d1) |
+| c-5 Playwright | a `@playwright/test` dev-függőség felvehető; belépés csak `APP_ENV=testing` alatt regisztrált, aláírt, rövid életű munkamenet-útvonallal, ami élesben nem is létezik (szerződéses teszt méri) |
+| M5.2b SDK | a ventPay generál: artisan parancs a `ventpay-v1.yaml`-ból TypeScript típusokat ír a repóba, szerződéses teszt bukik eltérésnél; az SDK-repó ezt a fájlt veszi át. Új függőség nincs, CI-ben `NPM_TOKEN` nélkül is fut |
+| M6.4b token-ÁFA | először TERV a teljes láncról (token-csomag katalógustétel, árazás, Tax-bontás, bizonylat és fiskális számla, 2300/4200 tételenkénti értékelés), jóváhagyás után építés |
+
+Sorrend: c-3d1 → c-3d → c-5 → M5.2b → M6.4b terv.
+
+### c-3d1: foglalás a terhelés ELŐTT
+
+- **A hiba:** minden őr a terhelés UTÁN volt (egyedi index, majd sorzár):
+  eldöntötték, ki RÖGZÍTI a kísérletet, de egy átfedő futás — a scheduler csak
+  harminc percig tartja szét őket, egy kézi `--tenant` futás bármikor átfed —
+  a kártyát ettől még megkérdezte.
+- **A javítás:** `DunningProcesses::claim()` a folyamat sorának zárja alatt
+  lefoglalja az esedékes pillanatot (`attempt_claimed_at`,
+  `attempt_claimed_for`, lejárat: `claim_lease_seconds`, alapból két óra), és
+  a `RunDunning` csak foglalással terhel. A rögzítés a foglalást feloldja.
+- **A terhelés és a rögzítés közötti rés is zárva:** ha egy futás foglalt,
+  majd meghalt, a lejárt foglalást átvevő futás ELŐBB megkérdezi a Payments-t
+  (`latestFor(dokumentum, foglalás óta)`), és ha született fizetés, azt
+  rögzíti — sikeresként vagy sikertelenként —, nem terhel újra. Élő
+  fizetésnél nincs teendő: a terhelés a meglévőt adja vissza.
+- **Nyitva maradt a c-3d0-ból:** a `deferred`/`conflicted` újraütemezés
+  hétvégéje.
 

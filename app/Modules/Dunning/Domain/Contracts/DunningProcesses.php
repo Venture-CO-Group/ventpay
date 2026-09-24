@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Dunning\Domain\Contracts;
 
+use App\Modules\Dunning\Domain\DunningClaim;
 use App\Modules\Dunning\Domain\DunningProcess;
 use Illuminate\Support\Carbon;
 
@@ -57,6 +58,13 @@ interface DunningProcesses
      * Record what one scheduled attempt did, and schedule the next — or end
      * the process when the schedule has run out.
      */
+    /**
+     * Claim the process's due moment before the card is asked. Null when
+     * another pass holds a live claim, or the process is no longer due at
+     * that moment — the caller does nothing.
+     */
+    public function claim(string $processId, Carbon $scheduledFor): ?DunningClaim;
+
     public function recordAttempt(
         string $processId,
         string $outcome,

@@ -188,4 +188,11 @@ interface Payments
     public function syncFromProvider(string $gatewayReference, GatewayObjectKind $kind): void;
 
     public function find(string $paymentId): PaymentRef;
+
+    /**
+     * The newest payment for a document created at or after a moment, if
+     * any. For a caller that may have asked before and lost the answer — a
+     * dunning pass that died between the provider call and recording it.
+     */
+    public function latestFor(string $billingDocumentId, Carbon $since): ?PaymentRef;
 }

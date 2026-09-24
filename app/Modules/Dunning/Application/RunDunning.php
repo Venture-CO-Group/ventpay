@@ -72,6 +72,41 @@ final readonly class RunDunning
 
     private function attempt(DunningProcess $process): bool
     {
+        if ($process->nextAttemptAt === null) {
+            return false;
+        }
+
+        // Claimed BEFORE anything is asked. Without it an overlapping pass —
+        // the scheduler only keeps them apart for thirty minutes — reached
+        // the card too, and every guard after that only decided who got to
+        // write it down.
+        $claim = $this->processes->claim($process->id, $process->nextAttemptAt);
+
+        if ($claim === null) {
+            return false;
+        }
+
+        if ($claim->abandonedAt !== null) {
+            // A pass claimed this moment and died before recording it. It may
+            // have charged: a failed payment is never reused, so charging now
+            // would ask the card a second time for the same rung. What it got
+            // is recorded instead. A live one needs nothing — the charge below
+            // returns it without asking again.
+            $earlier = $this->payments->latestFor($process->billingDocumentId, $claim->abandonedAt);
+
+            if ($earlier !== null && $earlier->state === PaymentState::Succeeded) {
+                $this->processes->recordAttempt($process->id, 'succeeded', null, $earlier->id, $process->nextAttemptAt);
+
+                return true;
+            }
+
+            if ($earlier !== null && $earlier->state === PaymentState::Failed) {
+                $this->processes->recordAttempt($process->id, 'failed', $earlier->failureCode, $earlier->id, $process->nextAttemptAt);
+
+                return false;
+            }
+        }
+
         $document = $this->documents->find($process->billingDocumentId);
         $status = $document->status;
 
