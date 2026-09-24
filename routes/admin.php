@@ -17,6 +17,8 @@ use App\Modules\Admin\Http\Controllers\PaymentsController;
 use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
 use App\Modules\Admin\Http\Controllers\SelectTenantController;
 use App\Modules\Admin\Http\Controllers\SubscriptionsController;
+use App\Modules\Admin\Http\Controllers\TokensController;
+use App\Modules\Admin\Http\Controllers\TokenWalletController;
 use App\Modules\Admin\Http\Middleware\ShareAdminContext;
 use Illuminate\Support\Facades\Route;
 
@@ -76,6 +78,8 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::get('/dunning/{process}', DunningProcessController::class)->name('dunning.process');
             Route::get('/ledger', LedgerController::class)->name('ledger');
             Route::get('/ledger/journal', LedgerJournalController::class)->name('ledger.journal');
+            Route::get('/tokens', TokensController::class)->name('tokens');
+            Route::get('/tokens/{wallet}', TokenWalletController::class)->name('tokens.wallet');
         });
 
         // Every write, who and what changed: the widest view there is, so

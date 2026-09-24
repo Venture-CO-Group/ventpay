@@ -25,7 +25,7 @@ const screens = [
   { key: 'payments', href: '/admin/payments', built: true },
   { key: 'dunning', href: '/admin/dunning', built: true },
   { key: 'ledger', href: '/admin/ledger', built: true },
-  { key: 'tokens', href: '/admin/tokens', built: false },
+  { key: 'tokens', href: '/admin/tokens', built: true },
   { key: 'connectors', href: '/admin/connectors', built: false },
   { key: 'audit', href: '/admin/audit', built: true },
 ] as const
