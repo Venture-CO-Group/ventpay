@@ -9,6 +9,7 @@ use App\Modules\Dunning\Domain\DunningClaim;
 use App\Modules\Dunning\Domain\DunningNotOverridable;
 use App\Modules\Dunning\Domain\DunningProcess;
 use App\Modules\Dunning\Domain\DunningProcessNotFound;
+use App\Modules\Dunning\Domain\DunningTooSoon;
 use Illuminate\Support\Carbon;
 
 /**
@@ -62,11 +63,15 @@ interface DunningProcesses
      * 20.1). The charge itself stays with the scheduled run and its claim.
      * Active processes only; refused while an attempt is in flight.
      *
+     *
+     * @return Carbon the moment actually set — off the weekend where the tenant only charges on business days
+     *
      * @throws DunningProcessNotFound
      * @throws DunningNotOverridable
      * @throws DunningAttemptInFlight
+     * @throws DunningTooSoon
      */
-    public function reschedule(string $processId, Carbon $at, string $reason): void;
+    public function reschedule(string $processId, Carbon $at, string $reason): Carbon;
 
     /**
      * An administrator ends the chase, with our reason. Active or awaiting

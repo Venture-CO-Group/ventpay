@@ -690,6 +690,9 @@ return [
         // by a pass that died is taken over after this, and Payments is asked
         // what happened before the card is.
         'claim_lease_seconds' => (int) env('DUNNING_CLAIM_LEASE_SECONDS', 7_200),
+        // The admin override may not ask the card again within this many
+        // hours of its last answer. Zero turns the floor off.
+        'override_min_interval_hours' => (int) env('DUNNING_OVERRIDE_MIN_INTERVAL_HOURS', 4),
         /*
          * And the same two numbers for a CREDIT-NOTE CONFLICT, which is a
          * different clock.

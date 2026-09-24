@@ -12,6 +12,9 @@ use Illuminate\Foundation\Http\FormRequest;
  */
 class DunningOverrideRequest extends FormRequest
 {
+    /** Each form its own bag: an error on one must not light up the other. */
+    protected $errorBag = 'stop';
+
     public function authorize(): bool
     {
         // The route's `admin.session:finance` decides who; this decides what.

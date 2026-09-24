@@ -13,6 +13,7 @@ use App\Modules\Dunning\Domain\DunningNotOverridable;
 use App\Modules\Dunning\Domain\DunningProcess;
 use App\Modules\Dunning\Domain\DunningProcessNotFound;
 use App\Modules\Dunning\Domain\DunningSchedule;
+use App\Modules\Dunning\Domain\DunningTooSoon;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
@@ -194,13 +195,27 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         return $due;
     }
 
-    public function reschedule(string $processId, Carbon $at, string $reason): void
+    public function reschedule(string $processId, Carbon $at, string $reason): Carbon
     {
-        $this->database->connection()->transaction(function () use ($processId, $at, $reason): void {
-            $process = $this->lockedForOverride($processId, ['active'], 'rescheduled');
+        return $this->database->connection()->transaction(function () use ($processId, $at, $reason): Carbon {
+            $process = $this->lockedForOverride($processId, fn (string $state): bool => DunningProcess::canBeRescheduled($state), 'rescheduled');
+
+            // A floor since the card last answered: "now" clicked after every
+            // failure would spend the schedule in hours.
+            $floor = max(0, (int) Config::get('ventpay.dunning.override_min_interval_hours', 4));
+            $lastAsked = $this->attempts()
+                ->where('dunning_process_id', $processId)
+                ->whereIn('outcome', ['failed', 'succeeded'])
+                ->max('attempted_at');
+
+            if ($floor > 0 && $lastAsked !== null
+                && Carbon::parse((string) $lastAsked)->greaterThan(Date::now()->subHours($floor))) {
+                throw DunningTooSoon::since($processId, $floor);
+            }
 
             $from = $process->next_attempt_at === null ? null : Carbon::parse((string) $process->next_attempt_at)->utc();
-            $to = $at->copy()->utc();
+            // The tenant's weekend rule holds for a person's choice too.
+            $to = $this->schedule->onBusinessDay($at, $this->tenantRecords->timezone())->copy()->utc();
 
             $this->update($processId, ['next_attempt_at' => $to]);
 
@@ -214,16 +229,19 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 changes: [
                     'reason' => $reason,
                     'from' => $from?->toIso8601String(),
+                    'requested' => $at->copy()->utc()->toIso8601String(),
                     'to' => $to->toIso8601String(),
                 ],
             );
+
+            return $to;
         });
     }
 
     public function stopByAdmin(string $processId, string $reason): void
     {
         $this->database->connection()->transaction(function () use ($processId, $reason): void {
-            $process = $this->lockedForOverride($processId, ['active', 'awaiting_customer'], 'stopped');
+            $process = $this->lockedForOverride($processId, fn (string $state): bool => DunningProcess::canBeStopped($state), 'stopped');
 
             $this->end($processId, 'stopped', 'admin_override', ($process->last_failure_code ?? null) === null ? null : (string) $process->last_failure_code);
 
@@ -240,9 +258,9 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
     /**
      * The row, locked, if an override may act on it.
      *
-     * @param  list<string>  $states
+     * @param  \Closure(string): bool  $allowed
      */
-    private function lockedForOverride(string $processId, array $states, string $action): object
+    private function lockedForOverride(string $processId, \Closure $allowed, string $action): object
     {
         $process = Str::isUuid($processId)
             ? $this->processes()->where('id', $processId)->lockForUpdate()->first()
@@ -252,7 +270,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             throw DunningProcessNotFound::id($processId);
         }
 
-        if (! in_array((string) $process->state, $states, true)) {
+        if (! $allowed((string) $process->state)) {
             throw DunningNotOverridable::because($processId, (string) $process->state, $action);
         }
 

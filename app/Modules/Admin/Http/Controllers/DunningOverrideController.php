@@ -11,6 +11,7 @@ use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Dunning\Domain\DunningAttemptInFlight;
 use App\Modules\Dunning\Domain\DunningNotOverridable;
 use App\Modules\Dunning\Domain\DunningProcessNotFound;
+use App\Modules\Dunning\Domain\DunningTooSoon;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -25,6 +26,10 @@ use Illuminate\Http\RedirectResponse;
  * Neither action charges. A reschedule moves the next attempt and leaves the
  * charge to the scheduled run and its claim, with every guard that carries;
  * a stop ends the chase with our reason.
+ *
+ * A refusal comes back to the form, in its own error bag, as a code the
+ * screen translates — not as a raw error page. It carries errors, so the
+ * idempotency middleware gives the key back.
  */
 final class DunningOverrideController
 {
@@ -35,19 +40,25 @@ final class DunningOverrideController
 
     public function reschedule(string $process, DunningRescheduleRequest $request): RedirectResponse
     {
-        return $this->asTheAdministrator($request, $process, fn () => $this->processes->reschedule($process, $request->moment(), $request->reason()));
+        return $this->asTheAdministrator($request, $process, 'reschedule', function () use ($process, $request): void {
+            $this->processes->reschedule($process, $request->moment(), $request->reason());
+        });
     }
 
     public function stop(string $process, DunningOverrideRequest $request): RedirectResponse
     {
-        return $this->asTheAdministrator($request, $process, fn () => $this->processes->stopByAdmin($process, $request->reason()));
+        return $this->asTheAdministrator($request, $process, 'stop', function () use ($process, $request): void {
+            $this->processes->stopByAdmin($process, $request->reason());
+        });
     }
 
-    private function asTheAdministrator(DunningOverrideRequest $request, string $process, Closure $write): RedirectResponse
+    private function asTheAdministrator(DunningOverrideRequest $request, string $process, string $bag, Closure $write): RedirectResponse
     {
         $identity = $request->session()->get(RequireAdminSession::SESSION_KEY);
 
         abort_unless($identity instanceof SsoIdentity, 403);
+
+        $back = redirect("/admin/dunning/{$process}");
 
         // The audit's actor is the person, by the pseudonymous ventSSO
         // subject — never the e-mail address.
@@ -57,12 +68,16 @@ final class DunningOverrideController
             $write();
         } catch (DunningProcessNotFound) {
             abort(404);
-        } catch (DunningAttemptInFlight|DunningNotOverridable $e) {
-            abort(409, $e->getMessage());
+        } catch (DunningAttemptInFlight) {
+            return $back->withErrors(['override' => 'in_flight'], $bag);
+        } catch (DunningNotOverridable) {
+            return $back->withErrors(['override' => 'not_overridable'], $bag);
+        } catch (DunningTooSoon) {
+            return $back->withErrors(['override' => 'too_soon'], $bag);
         } finally {
             $this->actors->forget();
         }
 
-        return redirect("/admin/dunning/{$process}");
+        return $back->with('overridden', $bag);
     }
 }

@@ -5751,4 +5751,25 @@ Sorrend: c-3d1 → c-3d → c-5 → M5.2b → M6.4b terv.
   képernyő szándékonként egy kulcsot generál, és csak sikeres írás után újít.
 - **A képernyő** a backendtől kapja, melyik művelet elérhető (`overrides`),
   ugyanazokkal az állapotokkal, amiket az írás kikényszerít.
+- **A két review után (mindkettő JAVÍTANDÓ → javítva):**
+  - (MUST) egy validációs hiba után a kulcs beragadt: a webes űrlap hibája
+    302-es átirányítás, amit az idempotencia-middleware sikernek vett és
+    eltárolt, így a javított újraküldés 422-t kapott. A middleware most
+    elengedi a kulcsot, ha az átirányítás EBBEN a kérésben villantott hibát.
+  - (MUST) az eltolás nélküli időpont (a `datetime-local` mező alakja) UTC-ként
+    értelmeződött: „péntek 23:00” Budapesten szombat 01:00 lett. Most a
+    bérlő zónájában értendő, és a határokat is ebből méri.
+  - (biztonsági SHOULD) a bérlő hétvége-szabálya a személy választására is
+    áll (a következő munkanap kísérleti órájára tol, az audit rögzíti a kért
+    és a beállított időpontot is); és minimális szünet a kártya legutóbbi
+    válasza óta (`override_min_interval_hours`, alapból 4) — különben a
+    „most” minden bukás után órák alatt elégetné az ütemtervet.
+  - Az elutasítás (élő foglalás, lezárt folyamat, túl korai) nem nyers
+    hibaoldal, hanem az űrlap saját hibazsákjában lefordított üzenet; a két
+    űrlapnak külön hibazsákja van; a leállítás megerősítést kér; a siker
+    visszajelzést kap; az „elérhető-e” szabály a Dunning Domainben él
+    (`DunningProcess::canBeRescheduled/canBeStopped`), az írás és a képernyő
+    is azt hívja.
+  - Az indoklás személyesadat-kockázata: HUMAN-QUEUE #72.
+- **Nyitva:** a szerver validációs üzenetei angolul jönnek (nincs `lang/`).
 

@@ -9,6 +9,7 @@ use App\Modules\Admin\Http\Requests\DunningRescheduleRequest;
 use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
 use App\Modules\Dunning\Domain\Contracts\DunningBrowse;
 use App\Modules\Dunning\Domain\DunningAttempt;
+use App\Modules\Dunning\Domain\DunningProcess;
 use App\Modules\Dunning\Domain\PlannedAttempt;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use Inertia\Inertia;
@@ -75,8 +76,8 @@ final class DunningProcessController
             // states the write enforces, so the screen offers nothing the
             // write would refuse. A live claim still refuses at write time.
             'overrides' => [
-                'reschedule' => $ref->state === 'active',
-                'stop' => in_array($ref->state, ['active', 'awaiting_customer'], true),
+                'reschedule' => DunningProcess::canBeRescheduled($ref->state),
+                'stop' => DunningProcess::canBeStopped($ref->state),
                 'maxDaysAhead' => DunningRescheduleRequest::MAX_DAYS_AHEAD,
             ],
             'schedule' => array_map(fn (PlannedAttempt $p): array => [
