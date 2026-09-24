@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Documents\LineKind;
+use App\Modules\Catalog\Domain\Coupons\CouponDuration;
+use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Dunning\Domain\DunningAttemptOutcome;
 use App\Modules\Dunning\Domain\DunningState;
 use App\Modules\Dunning\Domain\ScheduleStepStatus;
@@ -53,6 +55,8 @@ it('a szótár blokkja pontosan az enum eseteit sorolja', function (string $bloc
     ['scheduleStatus', ScheduleStepStatus::class],
     ['accountType', LedgerAccountType::class],
     ['tokenKind', TokenTransactionKind::class],
+    ['pricingModel', PricingModel::class],
+    ['couponDuration', CouponDuration::class],
 ])->with(['en', 'hu']);
 
 it('a FiscalDocumentState pontosan a séma CHECK kényszerének értékeit sorolja', function () {

@@ -32,6 +32,10 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'GET admin/ledger/journal' => 'finance',
         'GET admin/tokens' => 'finance',
         'GET admin/tokens/{wallet}' => 'finance',
+        // Árak és kuponkódok: egy élő kód beváltható kedvezmény.
+        'GET admin/catalog' => 'finance',
+        'GET admin/catalog/plans/{plan}' => 'finance',
+        'GET admin/catalog/coupons' => 'finance',
         // A legszélesebb rálátás.
         'GET admin/audit' => 'admin',
         // Minden bérlő egyszerre, összesítve.

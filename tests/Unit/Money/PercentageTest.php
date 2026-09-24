@@ -221,3 +221,29 @@ it('a nulla százalék felismerhető', function () {
     expect(Percentage::zero()->isZero())->toBeTrue()
         ->and(Percentage::fromPercent(27)->isZero())->toBeFalse();
 });
+
+it('a képernyőre formázott alak pontos, float nélkül', function (int $bp, string $expected) {
+    expect(Percentage::ofBasisPoints($bp)->formatted())->toBe($expected);
+})->with([
+    [2_000, '20%'],
+    [1_250, '12.5%'],
+    [1, '0.01%'],
+    [10, '0.1%'],
+    [0, '0%'],
+    [10_000, '100%'],
+    [2_705, '27.05%'],
+]);
+
+it('a formázott alakból a bázispont bitre visszaáll — bármely értékre', function () {
+    // Property: formatted() loses nothing. Parsed back with string arithmetic
+    // (no float), it gives the same basis points, across the whole range.
+    for ($i = 0; $i < 2_000; $i++) {
+        $bp = random_int(0, Percentage::MAX_BASIS_POINTS);
+        $text = Percentage::ofBasisPoints($bp)->formatted();
+
+        expect($text)->toMatch('/^\d+(\.\d{1,2})?%$/')->not->toMatch('/\.\d*0%$/');
+
+        [$whole, $fraction] = array_pad(explode('.', rtrim($text, '%')), 2, '');
+        expect((int) $whole * 100 + (int) str_pad($fraction, 2, '0'))->toBe($bp, $text);
+    }
+});

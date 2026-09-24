@@ -69,4 +69,20 @@ final readonly class Percentage
     {
         return $this->basisPoints === 0;
     }
+
+    /**
+     * "20%", "12.5%", "0.01%" — for a screen, which does not divide. Exact:
+     * integer division of the basis points, trailing zeros of the fraction
+     * dropped, never a float.
+     */
+    public function formatted(): string
+    {
+        // Not abs(): the digits carry no sign, so stripping it is exact.
+        $digits = ltrim((string) $this->basisPoints, '-');
+        $sign = $this->basisPoints < 0 ? '-' : '';
+        $whole = intdiv((int) $digits, 100);
+        $fraction = rtrim(str_pad((string) ((int) $digits % 100), 2, '0', STR_PAD_LEFT), '0');
+
+        return $sign.$whole.($fraction === '' ? '' : '.'.$fraction).'%';
+    }
 }

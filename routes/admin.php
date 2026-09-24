@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use App\Modules\Admin\Http\Controllers\AuditController;
+use App\Modules\Admin\Http\Controllers\CatalogueController;
+use App\Modules\Admin\Http\Controllers\CataloguePlanController;
+use App\Modules\Admin\Http\Controllers\CouponsController;
 use App\Modules\Admin\Http\Controllers\CustomerController;
 use App\Modules\Admin\Http\Controllers\CustomersController;
 use App\Modules\Admin\Http\Controllers\DashboardController;
@@ -80,6 +83,10 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::get('/ledger/journal', LedgerJournalController::class)->name('ledger.journal');
             Route::get('/tokens', TokensController::class)->name('tokens');
             Route::get('/tokens/{wallet}', TokenWalletController::class)->name('tokens.wallet');
+            // Prices, and coupon codes — a live code is a redeemable discount.
+            Route::get('/catalog', CatalogueController::class)->name('catalog');
+            Route::get('/catalog/plans/{plan}', CataloguePlanController::class)->name('catalog.plan');
+            Route::get('/catalog/coupons', CouponsController::class)->name('catalog.coupons');
         });
 
         // Every write, who and what changed: the widest view there is, so
