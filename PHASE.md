@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-3c+ — a lejárt token elévül (`fix/m5-token-lapse`)
+**Aktuális packet:** M5.1c-3d0 — dunning írási hibák (`fix/m5-dunning-writes`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5223,7 +5223,8 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | c-3d | Dunning felülbírálás — az admin első pénzmozgató írása | ⬜ |
 | c-4a | Katalógus, olvasás | ✅ #52 |
 | c-4b | Connectorok, olvasás (az írások: HUMAN-QUEUE #71) | ✅ #53 |
-| c-3c+ | Token-javítás: a lejárt token fogyasztáskor elévül | 🟡 PR nyitva |
+| c-3c+ | Token-javítás: a lejárt token fogyasztáskor elévül | ✅ #54 |
+| c-3d0 | Dunning írási hibák (a felülbírálás előtt) | 🟡 PR nyitva |
 | c-5 | Playwright mind a 11 képernyőre | ⬜ |
 
 **A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN** (✅ #47, lásd lent):
@@ -5571,4 +5572,24 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
 - **Nyitva, follow-up:** az olvasási oldal (`balance()`, `balance_after`, az
   admin képernyő) a le nem söpört lejárt tokent még egyenlegként mutatja —
   az admin képernyő jelöli (`expired`), az API nem.
+
+### c-3d0: a dunning két írási hibája (a felülbírálás előtt)
+
+- **Múltbeli következő kísérlet.** Egy `awaiting_customer` folyamatra érkező
+  új, újrapróbálható hiba a `started_at`-tól számolt fokot kapta; egy régi
+  folyamatnál ez múltbeli, és a következő futás azonnal terhelt — hétvégén
+  is, a `business_hours_only`-t megkerülve. Most `DunningSchedule::notBefore()`:
+  ha a fok elmúlt, a következő kísérleti óra jön (ma, ha még előttünk van,
+  különben holnap), munkanapra tolva, ha a bérlő csak munkanapon terhel.
+- **Nem tranzakciós kísérlet-rögzítés.** A `recordAttempt` a kísérlet-sort és
+  az `attempts`/`next_attempt_at` frissítést külön írta. Megmérve, mi múlt
+  rajta: a fizetési kísérlet kulcsa `payment:{id}:{ordinal}`, és az ordinal
+  kísérletenként NŐ — tehát egy megszakadás utáni újrafutás NEM ugyanazt a
+  kulcsot küldi. Dupla pénzt nem terhelt (a sikeres fizetést a bizonylat
+  állapota, a folyamatban lévőt a `collect` őre fogja meg), de egy elutasított
+  kártyát ütemen kívül, azonnal újra megkérdezett. Most egy tranzakció, a
+  folyamat sorának zárja alatt.
+- **És a levél a commit UTÁN megy** (`afterCommit`): a tranzakción belül
+  küldve egy visszagurult állapotról is szólt volna az ügyfélnek. Ma a null
+  mailer logol, de a ventMail bekötésekor ez már valódi levél lenne.
 

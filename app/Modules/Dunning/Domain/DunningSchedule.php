@@ -50,10 +50,7 @@ final class DunningSchedule
         // file and as a boolean from a cached config, and a weekend rule that
         // silently switches itself off for one of those is the kind of
         // difference nobody notices until the recovery numbers drop.
-        $businessOnly = filter_var(
-            Config::get('ventpay.dunning.business_hours_only', true),
-            FILTER_VALIDATE_BOOLEAN
-        );
+        $businessOnly = $this->businessOnly();
 
         $previous = null;
 
@@ -83,6 +80,36 @@ final class DunningSchedule
     }
 
     /**
+     * The attempt, but never in the past. A rung counted from the start of an
+     * old process — one that waited on the customer for weeks — lands before
+     * today; stored as it is, the next pass charges at once, whatever the day,
+     * and `business_hours_only` is walked round. Moved to the next attempt
+     * slot instead: the attempt hour today if it is still ahead, otherwise
+     * tomorrow, and past the weekend when the tenant only charges on
+     * business days.
+     */
+    public function notBefore(Carbon $at, Carbon $now, string $timezone): Carbon
+    {
+        if ($at->greaterThan($now)) {
+            return $at;
+        }
+
+        $slot = $now->copy()->setTimezone($timezone)->setTime(self::ATTEMPT_HOUR, 0);
+
+        if ($slot->lessThanOrEqualTo($now)) {
+            $slot->addDay();
+        }
+
+        if ($this->businessOnly()) {
+            while ($slot->isWeekend()) {
+                $slot->addDay();
+            }
+        }
+
+        return $slot;
+    }
+
+    /**
      * How many attempts the schedule has — counted with the SAME filter
      * `attemptAt()` uses, so a screen cannot show a length the schedule
      * itself does not have.
@@ -90,6 +117,11 @@ final class DunningSchedule
     public function length(): int
     {
         return count($this->days());
+    }
+
+    private function businessOnly(): bool
+    {
+        return filter_var(Config::get('ventpay.dunning.business_hours_only', true), FILTER_VALIDATE_BOOLEAN);
     }
 
     /**

@@ -90,11 +90,16 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         }
 
         if ($decision->schedulesAnotherAttempt()) {
+            $timezone = $this->tenantRecords->timezone();
             $next = $this->schedule->attemptAt(
                 (int) $process->attempts + 1,
                 Carbon::parse((string) $process->started_at),
-                $this->tenantRecords->timezone(),
+                $timezone,
             );
+
+            // A process that waited on the customer resumes from TODAY, not
+            // from where its schedule would have been.
+            $next = $next === null ? null : $this->schedule->notBefore($next, Date::now(), $timezone);
 
             if ($next !== null) {
                 $this->update($id, [
@@ -183,7 +188,25 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         ?string $failureCode = null,
         ?string $paymentId = null,
     ): void {
-        $process = $this->processes()->where('id', $processId)->first();
+        // ONE transaction for the attempt row and everything it moves on the
+        // process. Written apart, an interruption between them left the row
+        // standing and `attempts`/`next_attempt_at` unmoved: the next pass
+        // saw the process due again and asked the card once more, off the
+        // schedule — under a NEW payment attempt key, because the ordinal
+        // counts attempts, so nothing downstream would have recognised it as
+        // a repeat. Under the row lock, so two overlapping passes queue.
+        $this->database->connection()->transaction(
+            fn () => $this->recordAttemptLocked($processId, $outcome, $failureCode, $paymentId)
+        );
+    }
+
+    private function recordAttemptLocked(
+        string $processId,
+        string $outcome,
+        ?string $failureCode,
+        ?string $paymentId,
+    ): void {
+        $process = $this->processes()->where('id', $processId)->lockForUpdate()->first();
 
         if ($process === null || (string) $process->state !== 'active') {
             return;
@@ -477,7 +500,13 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         // ventMail owns e-mail. Until it is wired up the message is logged by
         // the null mailer with its own TODO, and what matters here is that the
         // decision to notify is recorded and testable rather than implied.
-        $this->mailer->send(new MailMessage(
+        //
+        // AFTER COMMIT. The decision is written in a transaction — ours, or a
+        // caller's — and a mail cannot be rolled back with it: sent from
+        // inside, a rolled-back attempt would still tell the customer to act
+        // on a state that never existed. With no transaction open it runs at
+        // once.
+        $message = new MailMessage(
             to: 'customer:'.$customerId,
             subject: 'Action needed on your payment',
             template: 'dunning.customer_action_required',
@@ -488,7 +517,9 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 // written here would be a second place to keep it right.
                 'failure_code' => $failureCode,
             ],
-        ));
+        );
+
+        $this->database->connection()->afterCommit(fn () => $this->mailer->send($message));
     }
 
     /**

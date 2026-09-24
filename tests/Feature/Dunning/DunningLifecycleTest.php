@@ -282,3 +282,90 @@ it('az ÜTKÖZŐ kísérlet-sor nem viszi magával a futást', function () {
  * owner-kapcsolaton, saját takarítással; a konfigurációs kulcs meglétét pedig a
  * `ConfigurationKeysExistTest` őrzi, mert a parancs olvassa.
  */
+
+it('az ügyfélre váró RÉGI folyamat új hibája nem múltbeli időpontot kap — nem terhel azonnal, és hétvégén sem', function () {
+    // Monday: the card needs the customer. The process waits.
+    Event::dispatch(dunning_failure($this->documentId, 'authentication_required'));
+    expect(DB::table('dunning_processes')->value('state'))->toBe('awaiting_customer');
+
+    // Three weeks later, a Saturday, a retryable failure arrives. The first
+    // rung counted from the start (Tuesday, 05-05) is long past: stored as
+    // such, the next pass would charge at once — on a weekend, around
+    // `business_hours_only`.
+    Carbon::setTestNow(Carbon::parse('2026-05-23T09:00:00+02:00'));
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+
+    $next = Carbon::parse((string) DB::table('dunning_processes')->value('next_attempt_at'))->setTimezone('Europe/Budapest');
+
+    expect(DB::table('dunning_processes')->value('state'))->toBe('active')
+        ->and($next->greaterThan(Carbon::now()))->toBeTrue()
+        ->and($next->isWeekend())->toBeFalse()
+        // The next business morning: Monday 05-25, at the attempt hour.
+        ->and($next->format('Y-m-d H:i'))->toBe('2026-05-25 10:00');
+});
+
+it('munkaidő-kötés nélkül a legközelebbi kísérleti óra jön, akár aznap', function () {
+    config()->set('ventpay.dunning.business_hours_only', false);
+
+    Event::dispatch(dunning_failure($this->documentId, 'authentication_required'));
+
+    Carbon::setTestNow(Carbon::parse('2026-05-23T09:00:00+02:00'));
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+
+    $next = Carbon::parse((string) DB::table('dunning_processes')->value('next_attempt_at'))->setTimezone('Europe/Budapest');
+
+    expect($next->format('Y-m-d H:i'))->toBe('2026-05-23 10:00');
+});
+
+it('a kísérlet-sor és a folyamat frissítése EGYÜTT íródik — félúton megszakadva egyik sem marad', function () {
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+    $processId = (string) DB::table('dunning_processes')->value('id');
+
+    // The write after the attempt row fails. Committed on its own, the row
+    // would stand while `attempts` and `next_attempt_at` did not move: the
+    // next pass sees the process due again and asks the card once more,
+    // off the schedule.
+    $armed = true;
+    DB::listen(function ($query) use (&$armed): void {
+        if ($armed && str_starts_with($query->sql, 'update "dunning_processes"')) {
+            $armed = false;
+            throw new RuntimeException('interrupted between the attempt row and the process');
+        }
+    });
+
+    expect(fn () => $this->dunning->recordAttempt($processId, 'failed', 'insufficient_funds', (string) Str::uuid()))
+        ->toThrow(RuntimeException::class);
+
+    expect(DB::table('dunning_attempts')->where('dunning_process_id', $processId)->count())->toBe(0)
+        ->and((int) DB::table('dunning_processes')->where('id', $processId)->value('attempts'))->toBe(0);
+});
+
+it('visszagurult kísérletről nem megy levél — az értesítés a commit UTÁN indul', function () {
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+    $processId = (string) DB::table('dunning_processes')->value('id');
+
+    $sent = [];
+    $mailer = Mockery::mock(Mailer::class);
+    $mailer->shouldReceive('send')->andReturnUsing(function (MailMessage $message) use (&$sent): void {
+        $sent[] = $message->template;
+    });
+    app()->instance(Mailer::class, $mailer);
+    app()->forgetInstance(DunningProcesses::class);
+    $dunning = app(DunningProcesses::class);
+
+    // `skipped` parks the process on the customer and asks them to act —
+    // inside a caller's transaction that then rolls back (an event listener,
+    // a batch). A mail about a state that no longer exists tells the customer
+    // something that is not true.
+    try {
+        DB::transaction(function () use ($dunning, $processId): void {
+            $dunning->recordAttempt($processId, 'skipped');
+
+            throw new RuntimeException('the caller rolls back');
+        });
+    } catch (RuntimeException) {
+    }
+
+    expect($sent)->toBe([])
+        ->and(DB::table('dunning_processes')->where('id', $processId)->value('state'))->toBe('active');
+});
