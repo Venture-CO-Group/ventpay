@@ -31,6 +31,7 @@ use App\Modules\Payments\Domain\Payment\NoMandate;
 use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Payments\Domain\Payment\PaymentMethodRef;
 use App\Modules\Payments\Domain\Payment\PaymentNotSettled;
+use App\Modules\Payments\Domain\Payment\PaymentOutflow;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Payments\Domain\Payment\PaymentStateMachine;
@@ -846,13 +847,13 @@ final class DatabasePayments implements Payments
     {
         $committed = (int) $this->table('refunds')
             ->where('payment_id', $payment->id)
-            ->whereIn('state', [
-                PaymentState::Succeeded->value,
-                PaymentState::Processing->value,
-                PaymentState::RequiresAction->value,
-                // An unknown refund may well have gone out.
-                PaymentState::Unknown->value,
-            ])
+            // Succeeded, plus the in-flight states the admin screen shows
+            // under the same name — one list, `PaymentOutflow` (an unknown
+            // refund may well have gone out).
+            ->whereIn('state', array_map(
+                fn (PaymentState $state): string => $state->value,
+                [PaymentState::Succeeded, ...PaymentOutflow::inFlightRefundStates()],
+            ))
             ->sum('amount_minor');
 
         // Every dispute the acquirer is holding money for, not only the lost
@@ -862,10 +863,7 @@ final class DatabasePayments implements Payments
         // have gone.
         $withheld = array_map(
             fn (DisputeState $state): string => $state->value,
-            array_values(array_filter(
-                DisputeState::cases(),
-                fn (DisputeState $state): bool => $state->isWithheld(),
-            )),
+            PaymentOutflow::withheldDisputeStates(),
         );
 
         $disputed = (int) $this->table('disputes')

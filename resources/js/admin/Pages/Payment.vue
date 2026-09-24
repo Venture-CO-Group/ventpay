@@ -11,7 +11,7 @@ type Refund = { amount: string; state: PaymentRailState; reasonCode: string; fai
 type Dispute = {
   state: string
   amount: string
-  reason: string | null
+  withheld: boolean
   openedAt: string
   respondBy: string | null
   resolvedAt: string | null
@@ -27,6 +27,8 @@ defineProps<{
     state: PaymentRailState
     amount: string
     refunded: string
+    refundsInFlight: string
+    withheld: string
     failureCode: string | null
     settledAt: string | null
     createdAt: string | null
@@ -72,6 +74,14 @@ const refundColumns = computed<VtColumn<Refund>[]>(() => [
         <div class="pay__fact">
           <dt class="pay__label">{{ t('payment.refunded') }}</dt>
           <dd class="pay__value pay__number">{{ payment.refunded }}</dd>
+        </div>
+        <div class="pay__fact">
+          <dt class="pay__label">{{ t('payment.refundsInFlight') }}</dt>
+          <dd class="pay__value pay__number">{{ payment.refundsInFlight }}</dd>
+        </div>
+        <div class="pay__fact">
+          <dt class="pay__label">{{ t('payment.withheld') }}</dt>
+          <dd class="pay__value pay__number">{{ payment.withheld }}</dd>
         </div>
         <div class="pay__fact">
           <dt class="pay__label">{{ t('payment.opened') }}</dt>
@@ -130,7 +140,11 @@ const refundColumns = computed<VtColumn<Refund>[]>(() => [
         <li v-for="(dispute, index) in disputes" :key="index" class="pay__dispute">
           <span class="pay__dispute-state" :data-state="dispute.state">{{ t(`disputeState.${dispute.state}`) }}</span>
           <span class="pay__number">{{ dispute.amount }}</span>
-          <span v-if="dispute.reason" class="pay__meta pay__number">{{ dispute.reason }}</span>
+          <!-- Said by the server: held now, or not. The same amount reads
+               differently on an early inquiry, a lost dispute and a won one. -->
+          <span class="pay__meta" :class="{ pay__attention: dispute.withheld }">
+            {{ dispute.withheld ? t('payment.disputeWithheld') : t('payment.disputeNotWithheld') }}
+          </span>
           <span class="pay__meta">{{ t('payment.opened') }}: {{ dispute.openedAt }}</span>
           <span v-if="dispute.respondBy && !dispute.resolvedAt" class="pay__meta pay__attention">
             {{ t('payment.respondBy') }}: {{ dispute.respondBy }}

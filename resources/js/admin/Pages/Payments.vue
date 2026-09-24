@@ -16,6 +16,7 @@ type Row = {
   failureCode: string | null
   settledAt: string | null
   createdAt: string | null
+  attention: boolean
 }
 
 const props = defineProps<{
@@ -27,7 +28,16 @@ const props = defineProps<{
 
 const { t } = useI18n()
 
-const filters: PaymentRailState[] = ['requires_action', 'processing', 'succeeded', 'failed', 'canceled', 'unknown']
+const filters: PaymentRailState[] = [
+  'requires_payment_method',
+  'requires_confirmation',
+  'requires_action',
+  'processing',
+  'succeeded',
+  'failed',
+  'canceled',
+  'unknown',
+]
 
 function moreHref(): string {
   return `/admin/payments?cursor=${props.nextCursor}${props.state ? `&state=${props.state}` : ''}`
@@ -77,6 +87,9 @@ function moreHref(): string {
               <span class="pays__value">{{ row.amount }}</span>
               <span v-if="row.settledAt" class="pays__meta">{{ t('payments.settled', { date: row.settledAt }) }}</span>
               <span v-if="row.failureCode" class="pays__meta">{{ t('payments.failure', { code: row.failureCode }) }}</span>
+              <!-- The rail shows the payment's state; this says its money is
+                   not all where that state implies. -->
+              <span v-if="row.attention" class="pays__attention">{{ t('payments.attention') }}</span>
             </div>
           </VtGlassPanel>
         </li>
@@ -157,6 +170,11 @@ function moreHref(): string {
 
 .pays__value {
   font-variant-numeric: tabular-nums;
+}
+
+.pays__attention {
+  color: var(--vt-color-warning);
+  font-size: var(--vt-fs-body-sm);
 }
 
 .pays__empty {

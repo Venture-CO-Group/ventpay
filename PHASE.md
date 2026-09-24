@@ -5387,8 +5387,17 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
   `make check`, sem a CI nem futtatta. A CI-ban továbbra sem tud futni, mert a
   privát csomagokhoz `NPM_TOKEN` kell; helyben lefut, és hangosan kiírja, ha
   kimaradt.
-- **A visszautalt összeg csak a SIKERES visszatérítéseké.** Egy sikertelen
-  visszatérítés nem mozgatott pénzt; a teszt egy sikertelent is tartalmaz.
+- **Három szám, nem egy.** A review mérte: egy 10 000 Ft-os fizetés, rajta
+  4 000 Ft ismeretlen kimenetelű visszatérítés és 6 000 Ft elvesztett vita,
+  egészségesnek és „0 Ft visszautalva”-nak látszott, miközben az írási oldal
+  (`committedOutflow`) már mindet elkötelezettnek számolta. Most
+  `PaymentOutflow`: visszautalt (sikeres), folyamatban (feldolgozás, teendő,
+  ismeretlen), vita miatt visszatartott. A szabály a Domainben él, és az írási
+  oldal is onnan olvas; egy mutáns mindkét oldal tesztjeit egyszerre buktatja
+  el. A lista és a bizonylat jelzi, ha a pénz egy része nincs a helyén.
+- **A vita oka nem megy ki**, amíg a #28 nem képezi le domain-okra: ma a
+  szolgáltató saját szókészlete lenne (`fraudulent`). A vita összege mellett
+  látszik, hogy most visszatartott-e (`isWithheld()`).
 - **A bizonylat részletnézete mutatja a hozzá tartozó fizetéseket és a
   visszautalt összeget.** Ez zárja le a c-2a nyitott kérdését: a „fizetés után
   jóváírva” mellett ott áll, mi ment vissza ténylegesen.

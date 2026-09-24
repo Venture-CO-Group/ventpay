@@ -76,7 +76,8 @@ const subscriptionRail: Record<RailState, Mark> = {
 }
 
 const paymentRail: Record<PaymentRailState, Mark> = {
-  requires_payment_method: { position: 0, tone: 'muted' },
+  // Also where a payment lands after a DECLINED card — trouble, not neutral.
+  requires_payment_method: { position: 0, tone: 'warning' },
   requires_confirmation: { position: 0, tone: 'accent' },
   // The customer has to act (3-D Secure, a bank redirect): work for someone.
   requires_action: { position: 25, tone: 'warning' },
@@ -116,7 +117,10 @@ const { t } = useI18n()
 const mark = computed<Mark>(() => {
   const table: Record<string, Mark> = props.lifecycle === 'payment' ? paymentRail : subscriptionRail
 
-  return table[props.state] ?? { position: 60, tone: 'warning' }
+  // Own keys only: a plain object answers `constructor` from its prototype.
+  const found = Object.hasOwn(table, props.state) ? table[props.state] : undefined
+
+  return found ?? { position: 60, tone: 'warning' }
 })
 
 const progress = computed(() => mark.value.position)

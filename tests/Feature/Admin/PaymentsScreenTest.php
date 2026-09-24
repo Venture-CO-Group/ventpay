@@ -52,7 +52,7 @@ beforeEach(function () {
             'id' => $id, 'tenant_id' => $this->tenant->id, 'billing_document_id' => $documentId,
             'customer_id' => $customerId, 'state' => $state, 'amount_minor' => 16_510, 'currency' => 'HUF',
             'gateway_reference' => 'pi_titkos_szolgaltatoi_azonosito',
-            'failure_code' => $state === 'failed' ? 'card_declined' : null,
+            'failure_code' => $state === 'failed' ? 'declined' : null,
             'settled_at' => $state === 'succeeded' ? $at : null,
             'created_at' => $at, 'updated_at' => $at,
         ]);
@@ -70,7 +70,7 @@ it('a lista a fizetéseket mutatja, az összeg FORMÁZVA és a rail állapota a 
         ->and($row['state'])->toBe('failed')
         ->and($row['amount'])->toBe(Money::of(16_510, $this->huf)->formatted())
         ->and($row['customerName'])->toBe('Teszt Ügyfél')
-        ->and($row['failureCode'])->toBe('card_declined');
+        ->and($row['failureCode'])->toBe('declined');
 });
 
 it('a lista CSAK a rögzített mezőket viszi ki', function () {
@@ -79,7 +79,7 @@ it('a lista CSAK a rögzített mezőket viszi ki', function () {
     $row = $this->withSession($this->session)->get('/admin/payments')->viewData('page')['props']['payments'][0];
 
     expect(array_keys($row))->toEqualCanonicalizing([
-        'id', 'billingDocumentId', 'customerId', 'customerName', 'state', 'amount', 'failureCode', 'settledAt', 'createdAt',
+        'id', 'billingDocumentId', 'customerId', 'customerName', 'state', 'amount', 'failureCode', 'settledAt', 'createdAt', 'attention',
     ]);
 });
 
@@ -123,7 +123,10 @@ it('a részletnézet a kísérleteket, a visszatérítéseket és a vitákat mut
         ->and($props['refunds'][0])->toMatchArray([
             'amount' => Money::of(1_000, $this->huf)->formatted(), 'state' => 'succeeded', 'reasonCode' => 'requested_by_customer',
         ])
-        ->and($props['disputes'][0])->toMatchArray(['state' => 'needs_response', 'amount' => Money::of(16_510, $this->huf)->formatted()]);
+        ->and($props['disputes'][0])->toMatchArray(['state' => 'needs_response', 'amount' => Money::of(16_510, $this->huf)->formatted(), 'withheld' => true])
+        // The provider's own dispute vocabulary ('fraudulent') does not go out
+        // until #28 maps it to a domain reason, as failure codes already are.
+        ->and($props['disputes'][0])->not->toHaveKey('reason');
 
     $raw = json_encode($props, JSON_THROW_ON_ERROR);
 
@@ -222,4 +225,94 @@ it('a BIZONYLAT részletnézete mutatja a hozzá tartozó fizetéseket és a vis
             'id' => $id, 'state' => 'succeeded', 'amount' => Money::of(16_510, $this->huf)->formatted(),
             'refunded' => Money::of(1_000, $this->huf)->formatted(),
         ]);
+});
+
+/**
+ * Egy fizetésen mozgó pénz, ahogy a RENDSZER számolja — nem csak a sikeres
+ * visszatérítés.
+ *
+ * A review mérte: 10 000 Ft sikeres fizetés, rajta 4 000 Ft `unknown`
+ * visszatérítés és 6 000 Ft elvesztett vita — a képernyő egészséges sínt és
+ * „0 Ft visszautalva"-t mutatott, miközben az írási oldal
+ * (`committedOutflow`) ugyanezt a pénzt már elkötelezettnek számolja.
+ */
+function outflow_payment(object $test): array
+{
+    [$id, $documentId] = ($test->payment)();
+    DB::table('payments')->where('id', $id)->update(['amount_minor' => 10_000]);
+    DB::table('refunds')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $test->tenant->id, 'payment_id' => $id, 'ordinal' => 1,
+        'amount_minor' => 4_000, 'currency' => 'HUF', 'state' => 'unknown', 'reason_code' => 'requested_by_customer',
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+    DB::table('disputes')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $test->tenant->id, 'payment_id' => $id,
+        'gateway_reference' => 'dp_1', 'state' => 'lost', 'amount_minor' => 6_000, 'currency' => 'HUF',
+        'opened_at' => now(), 'resolved_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    return [$id, $documentId];
+}
+
+it('a részletnézet a FOLYAMATBAN lévő visszatérítést és a VISSZATARTOTT vitát is mutatja', function () {
+    [$id] = outflow_payment($this);
+
+    $payment = $this->withSession($this->session)->get("/admin/payments/{$id}")->viewData('page')['props']['payment'];
+
+    expect($payment['refunded'])->toBe(Money::of(0, $this->huf)->formatted())
+        ->and($payment['refundsInFlight'])->toBe(Money::of(4_000, $this->huf)->formatted())
+        ->and($payment['withheld'])->toBe(Money::of(6_000, $this->huf)->formatted());
+});
+
+it('a lista és a bizonylat is JELZI, ha a pénz egy része nincs a helyén', function () {
+    [$id, $documentId] = outflow_payment($this);
+    [$clean] = ($this->payment)();
+
+    $rows = collect($this->withSession($this->session)->get('/admin/payments')->viewData('page')['props']['payments'])->keyBy('id');
+    $onDocument = $this->withSession($this->session)->get("/admin/documents/{$documentId}")->viewData('page')['props']['payments'][0];
+
+    expect($rows[$id]['attention'])->toBeTrue()
+        ->and($rows[$clean]['attention'])->toBeFalse()
+        ->and($onDocument['refundsInFlight'])->toBe(Money::of(4_000, $this->huf)->formatted())
+        ->and($onDocument['withheld'])->toBe(Money::of(6_000, $this->huf)->formatted());
+});
+
+it('egy ELŐZETES megkeresés és egy MEGNYERT vita nem visszatartott pénz', function (string $state) {
+    [$id] = ($this->payment)();
+    DB::table('disputes')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'payment_id' => $id,
+        'gateway_reference' => 'dp_2', 'state' => $state, 'amount_minor' => 16_510, 'currency' => 'HUF',
+        'opened_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $props = $this->withSession($this->session)->get("/admin/payments/{$id}")->viewData('page')['props'];
+
+    expect($props['disputes'][0]['withheld'])->toBeFalse()
+        ->and($props['payment']['withheld'])->toBe(Money::of(0, $this->huf)->formatted());
+})->with(['warning_needs_response', 'won']);
+
+it('más pénznemű visszatérítés nem számít bele a forintos összegbe', function () {
+    [$id] = ($this->payment)();
+    DB::table('refunds')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'payment_id' => $id, 'ordinal' => 1,
+        'amount_minor' => 5_000, 'currency' => 'EUR', 'state' => 'succeeded', 'reason_code' => 'x',
+        'refunded_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $payment = $this->withSession($this->session)->get("/admin/payments/{$id}")->viewData('page')['props']['payment'];
+
+    expect($payment['refunded'])->toBe(Money::of(0, $this->huf)->formatted());
+});
+
+it('egy elvesztett vita ÖNMAGÁBAN is figyelmet kelt, visszatérítés nélkül', function () {
+    [$id] = ($this->payment)();
+    DB::table('disputes')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'payment_id' => $id,
+        'gateway_reference' => 'dp_3', 'state' => 'lost', 'amount_minor' => 16_510, 'currency' => 'HUF',
+        'opened_at' => now(), 'resolved_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $row = $this->withSession($this->session)->get('/admin/payments')->viewData('page')['props']['payments'][0];
+
+    expect($row['attention'])->toBeTrue();
 });

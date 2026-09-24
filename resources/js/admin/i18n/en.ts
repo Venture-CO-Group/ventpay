@@ -215,6 +215,7 @@ export default {
         amount: 'Amount',
         settled: 'Settled {date}',
         failure: 'Failure: {code}',
+        attention: 'Refund in flight or dispute holding money',
         more: 'Load more',
         unknownCustomer: 'Unknown customer',
     },
@@ -224,6 +225,10 @@ export default {
         customer: 'Customer',
         amount: 'Amount',
         refunded: 'Refunded (succeeded refunds only)',
+        refundsInFlight: 'Refunds in flight (processing, awaiting action, or unknown)',
+        withheld: 'Held by a dispute',
+        disputeWithheld: 'Money held',
+        disputeNotWithheld: 'Nothing held',
         opened: 'Opened',
         settled: 'Settled',
         failure: 'Failure code',
@@ -244,6 +249,7 @@ export default {
         title: 'Payments',
         none: 'No payment against this document.',
         refunded: 'Refunded: {amount}',
+        inMotion: 'In flight: {inFlight} · held by a dispute: {withheld}',
     },
     // One per `PaymentState` case — refunds use the same states. Tied to the
     // enum by a contract test, as the rail's table is.

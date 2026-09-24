@@ -34,14 +34,18 @@ final class PaymentsController
         $wanted = $request->query('state');
         $state = is_string($wanted) ? PaymentState::tryFrom($wanted) : null;
 
-        [$page, $names] = $scope->forTenant($tenantId, function () use ($payments, $customers, $request, $state): array {
+        [$page, $names, $outflows] = $scope->forTenant($tenantId, function () use ($payments, $customers, $request, $state): array {
             $page = $payments->page(
                 cursor: is_string($request->query('cursor')) ? $request->query('cursor') : null,
                 limit: PageSize::from($request->query('limit')),
                 state: $state,
             );
 
-            return [$page, $customers->namesOf(array_map(fn (PaymentRef $p): string => $p->customerId, $page->payments))];
+            return [
+                $page,
+                $customers->namesOf(array_map(fn (PaymentRef $p): string => $p->customerId, $page->payments)),
+                $payments->outflows($page->payments),
+            ];
         });
 
         return Inertia::render('Payments', [
@@ -58,6 +62,10 @@ final class PaymentsController
                 'failureCode' => $payment->failureCode,
                 'settledAt' => $payment->settledAt?->toDateString(),
                 'createdAt' => $payment->createdAt?->toDateString(),
+                // A refund in flight or a dispute holding money: the rail shows
+                // the payment's state, and this says its money is not all where
+                // that state implies.
+                'attention' => $outflows[$payment->id]->needsAttention(),
             ], $page->payments),
             'nextCursor' => $page->nextCursor,
         ]);

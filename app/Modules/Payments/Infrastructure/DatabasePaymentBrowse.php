@@ -7,6 +7,7 @@ namespace App\Modules\Payments\Infrastructure;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Payment\DisputeRef;
 use App\Modules\Payments\Domain\Payment\PaymentAttempt;
+use App\Modules\Payments\Domain\Payment\PaymentOutflow;
 use App\Modules\Payments\Domain\Payment\PaymentPage;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
@@ -53,7 +54,7 @@ final readonly class DatabasePaymentBrowse implements PaymentBrowse
 
         return new PaymentPage(
             payments: array_map(fn (object $row): PaymentRef => $this->rows->paymentFrom($row), $rows),
-            nextCursor: $hasMore && $last !== null
+            nextCursor: $hasMore && $last !== null && $last->created_at !== null
                 ? KeysetCursor::at(Carbon::parse((string) $last->created_at), (string) $last->id)->encode()
                 : null,
         );
@@ -119,14 +120,43 @@ final readonly class DatabasePaymentBrowse implements PaymentBrowse
             ->map(fn (object $row): DisputeRef => $this->rows->disputeFrom($row))->values()->all();
     }
 
-    public function refunded(PaymentRef $payment): Money
+    public function outflows(array $payments): array
     {
-        $sum = (int) $this->table('refunds')
-            ->where('payment_id', $payment->id)
-            ->where('state', PaymentState::Succeeded->value)
-            ->sum('amount_minor');
+        if ($payments === []) {
+            return [];
+        }
 
-        return Money::of($sum, $payment->amount->currency);
+        $ids = array_map(fn (PaymentRef $p): string => $p->id, $payments);
+
+        $refunds = $this->table('refunds')->select(['payment_id', 'state', 'currency', 'amount_minor'])
+            ->whereIn('payment_id', $ids)->get()->groupBy('payment_id');
+        $disputes = $this->table('disputes')->select(['payment_id', 'state', 'currency', 'amount_minor'])
+            ->whereIn('payment_id', $ids)->get()->groupBy('payment_id');
+
+        $inFlight = array_map(fn (PaymentState $s): string => $s->value, PaymentOutflow::inFlightRefundStates());
+        $held = array_map(fn ($s): string => $s->value, PaymentOutflow::withheldDisputeStates());
+
+        $outflows = [];
+
+        foreach ($payments as $payment) {
+            $currency = $payment->amount->currency;
+            // THE PAYMENT'S CURRENCY ONLY. The write side refuses a refund in
+            // another currency, but nothing in the schema does, and a 50 EUR
+            // refund summed into a forint payment reads as "50 HUF".
+            $same = fn (object $row): bool => (string) $row->currency === $currency->code;
+            $sum = fn (iterable $rows): int => (int) collect($rows)->sum(fn (object $row): int => (int) $row->amount_minor);
+
+            $mine = collect($refunds[$payment->id] ?? [])->filter($same);
+            $held_ = collect($disputes[$payment->id] ?? [])->filter($same);
+
+            $outflows[$payment->id] = new PaymentOutflow(
+                refunded: Money::of($sum($mine->where('state', PaymentState::Succeeded->value)), $currency),
+                refundsInFlight: Money::of($sum($mine->whereIn('state', $inFlight)), $currency),
+                withheld: Money::of($sum($held_->whereIn('state', $held)), $currency),
+            );
+        }
+
+        return $outflows;
     }
 
     private function table(string $table): Builder

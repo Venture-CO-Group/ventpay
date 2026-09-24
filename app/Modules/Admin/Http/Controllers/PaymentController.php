@@ -38,7 +38,7 @@ final class PaymentController
             return [
                 'ref' => $ref,
                 'name' => $customers->namesOf([$ref->customerId])[$ref->customerId] ?? null,
-                'refunded' => $payments->refunded($ref),
+                'outflow' => $payments->outflows([$ref])[$ref->id],
                 'attempts' => $payments->attempts($ref->id),
                 'refunds' => $payments->refunds($ref->id),
                 'disputes' => $payments->disputes($ref->id),
@@ -58,8 +58,13 @@ final class PaymentController
                 'customerName' => $found['name'],
                 'state' => $ref->state->value,
                 'amount' => $ref->amount->formatted(),
-                // Succeeded refunds only: what actually went back.
-                'refunded' => $found['refunded']->formatted(),
+                // Three figures, not one: what went back, what may be going
+                // back, and what a dispute holds. "Refunded" alone read a
+                // payment with an unknown refund and a lost dispute as
+                // untouched (`PaymentOutflow`).
+                'refunded' => $found['outflow']->refunded->formatted(),
+                'refundsInFlight' => $found['outflow']->refundsInFlight->formatted(),
+                'withheld' => $found['outflow']->withheld->formatted(),
                 'failureCode' => $ref->failureCode,
                 'settledAt' => $ref->settledAt?->toDateString(),
                 'createdAt' => $ref->createdAt?->toDateString(),
@@ -81,7 +86,15 @@ final class PaymentController
             'disputes' => array_map(fn (DisputeRef $d): array => [
                 'state' => $d->state->value,
                 'amount' => $d->amount->formatted(),
-                'reason' => $d->reason,
+                // Whether this dispute's money is held right now. An early
+                // inquiry holds nothing yet, a won dispute gave it back — the
+                // same amount must not read the same in all three.
+                'withheld' => $d->state->isWithheld(),
+                // NO REASON. It is the provider's own vocabulary
+                // ('fraudulent', 'product_not_received'), free text in the
+                // column; failure codes are already mapped to a domain enum,
+                // disputes are not (#28 wires them). It goes out when it has
+                // a domain meaning.
                 'openedAt' => $d->openedAt->toDateString(),
                 'respondBy' => $d->respondBy?->toDateString(),
                 'resolvedAt' => $d->resolvedAt?->toDateString(),

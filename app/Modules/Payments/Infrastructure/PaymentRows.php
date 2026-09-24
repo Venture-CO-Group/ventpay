@@ -52,7 +52,9 @@ final readonly class PaymentRows
             gatewayReference: $row->gateway_reference === null ? null : (string) $row->gateway_reference,
             failureCode: $row->failure_code === null ? null : (string) $row->failure_code,
             settledAt: $row->settled_at === null ? null : Carbon::parse((string) $row->settled_at),
-            createdAt: Carbon::parse((string) $row->created_at),
+            // Nullable in the schema; a missing moment stays missing rather
+            // than becoming today through `Carbon::parse('')`.
+            createdAt: $row->created_at === null ? null : Carbon::parse((string) $row->created_at),
         );
     }
 

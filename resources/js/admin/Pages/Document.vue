@@ -53,7 +53,16 @@ defineProps<{
   lines: Line[]
   tax: { treatment: string; rate: string | null; reference: string | null } | null
   fiscal: Fiscal[]
-  payments: { id: string; state: PaymentRailState; amount: string; settledAt: string | null; refunded: string }[]
+  payments: {
+    id: string
+    state: PaymentRailState
+    amount: string
+    settledAt: string | null
+    refunded: string
+    refundsInFlight: string
+    withheld: string
+    attention: boolean
+  }[]
 }>()
 
 const { t } = useI18n()
@@ -195,6 +204,9 @@ const columns = computed<VtColumn<Line>[]>(() => [
           <Link :href="`/admin/payments/${p.id}`" class="doc__link doc__number">{{ p.amount }}</Link>
           <MoneyRail :state="p.state" lifecycle="payment" />
           <span class="doc__meta">{{ t('documentPayments.refunded', { amount: p.refunded }) }}</span>
+          <span v-if="p.attention" class="doc__meta doc__attention">
+            {{ t('documentPayments.inMotion', { inFlight: p.refundsInFlight, withheld: p.withheld }) }}
+          </span>
         </li>
       </ul>
     </VtGlassPanel>
