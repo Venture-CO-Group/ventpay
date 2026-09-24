@@ -5554,4 +5554,21 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
   másodszor.
 - **Aranyminta-fixture nem változott**; a ledger a meglévő
   `token_wallet.expired` leképzést kapja.
+- **A két review MUST-ja, javítva:** az elévülés és az allokáció két külön
+  `now()`-t olvasott; másodpercváltáskor egy pont akkor lejáró tétel a
+  fedezetbe még beleszámított, az allokációból már kiesett — fedezetlen
+  fogyasztás 0-s keret mellett, és később ugyanazok a tokenek elévülésként
+  másodszor is bevétellé váltak volna. Most a fogyasztás EGYSZER olvassa az
+  órát. Védőháló is került mögé: az allokáció nem hagyhat több fedezetlen
+  részt, mint amennyit a tételek nem fedhetnek — ha mégis, az egész
+  visszagurul (500 a dupla bevétel helyett).
+- **A review SHOULD-jai:** a fogyasztáskori elévülés aktora a RENDSZER, a
+  kiváltó fogyasztás kulcsa a `changes`-ben áll; a versenyben ütköző kulcs
+  (`ConsumptionKeyReused`) szintén visszaadva, nem dobva, hogy az elévülés
+  megmaradjon; a savepointban keletkező holtpont/szerializációs hiba
+  továbbmegy (a külső tranzakció már abortált); a küszöb-jelzés a
+  költhető egyenlegből dönt; a 409 elérhető mennyisége nem lehet negatív.
+- **Nyitva, follow-up:** az olvasási oldal (`balance()`, `balance_after`, az
+  admin képernyő) a le nem söpört lejárt tokent még egyenlegként mutatja —
+  az admin képernyő jelöli (`expired`), az API nem.
 

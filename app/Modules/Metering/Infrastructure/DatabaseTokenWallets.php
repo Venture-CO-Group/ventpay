@@ -9,13 +9,16 @@ use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Metering\Domain\InsufficientTokens;
 use App\Modules\Metering\Domain\TokenMovement;
 use App\Modules\Metering\Domain\TokenWallet;
+use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
@@ -207,6 +210,13 @@ final readonly class DatabaseTokenWallets implements TokenWallets
         });
     }
 
+    /**
+     * Expired lots of this wallet lapse first, in the same transaction, and a
+     * refusal is thrown only AFTER it commits, so the lapse stands. A caller
+     * that wraps this in a transaction of its own and lets InsufficientTokens
+     * roll that back rolls the lapse back with it — the tokens stay
+     * unspendable (openLots never offers them), but wait for the sweep.
+     */
     public function consume(string $walletId, int $tokens, string $consumptionKey): TokenMovement
     {
         if ($tokens <= 0) {
@@ -234,8 +244,16 @@ final readonly class DatabaseTokenWallets implements TokenWallets
             return $this->sameWalletOrRefuse($existing, $walletId, $consumptionKey, $tokens);
         }
 
-        $outcome = $this->database->connection()->transaction(function () use ($walletId, $tokens, $consumptionKey): TokenMovement|InsufficientTokens {
+        $outcome = $this->database->connection()->transaction(function () use ($walletId, $tokens, $consumptionKey): TokenMovement|InsufficientTokens|ConsumptionKeyReused {
             $wallet = $this->lock($walletId);
+
+            // ONE reading of the clock for the whole consumption. The lapse
+            // decides what expired with it, and the allocation which lots are
+            // still open with it. Two readings a second apart around a lot's
+            // expiry passed the cover check with the lot and then allocated
+            // nothing from it: an uncovered consumption under a zero limit,
+            // and the same tokens written off again later as expiry revenue.
+            $now = Date::now();
 
             // Expired tokens lapse on their day, not on the night the sweep
             // happens to run (specifikáció 16.2). Without this a late or
@@ -243,7 +261,7 @@ final readonly class DatabaseTokenWallets implements TokenWallets
             // theirs, and the 2300 -> 4200 move happened as a consumption
             // instead of an expiry. Under the wallet's lock, so no sweep and
             // no second consumption can interleave.
-            [$wallet, $unlapsed] = $this->lapseExpiredLots($walletId, $wallet);
+            [$wallet, $unlapsed] = $this->lapseExpiredLots($walletId, $wallet, $now, $consumptionKey);
 
             // A lot that could not be written off is still expired: its
             // tokens are not spendable, whatever the balance says.
@@ -257,7 +275,7 @@ final readonly class DatabaseTokenWallets implements TokenWallets
                 // RETURNED, not thrown: thrown here it would roll back the
                 // lapse above, and the expired tokens would sit on the wallet
                 // until the sweep — the very gap this closes.
-                return new InsufficientTokens($tokens, $available);
+                return new InsufficientTokens($tokens, max(0, $available));
             }
 
             try {
@@ -283,10 +301,18 @@ final readonly class DatabaseTokenWallets implements TokenWallets
                     throw new RuntimeException("The consumption key {$consumptionKey} collided with a row that is not there.");
                 }
 
-                return $this->sameWalletOrRefuse($winner, $walletId, $consumptionKey, $tokens);
+                try {
+                    return $this->sameWalletOrRefuse($winner, $walletId, $consumptionKey, $tokens);
+                } catch (ConsumptionKeyReused $e) {
+                    // Returned for the same reason as the refusal above: the
+                    // lapse already written in this transaction must stand.
+                    return $e;
+                }
             }
 
-            $this->allocate($movement->id, $walletId, $tokens);
+            // What the lots can cover: the balance, less what sits on expired
+            // lots the lapse could not write off — the rest is overdraft.
+            $this->allocate($movement->id, $walletId, $tokens, $now, max(0, (int) $wallet->balance - $unlapsed));
 
             $balance = (int) $wallet->balance - $tokens;
             $this->moveBalance($walletId, $balance);
@@ -310,12 +336,15 @@ final readonly class DatabaseTokenWallets implements TokenWallets
                 changes: ['quantity' => $tokens, 'consumption_key' => $consumptionKey],
             );
 
-            $this->announceLowBalance($walletId, $wallet, $balance);
+            // Spendable, not raw: tokens on an expired lot that could not be
+            // written off are not the customer's, and a warning computed with
+            // them would stay silent while the usable balance runs out.
+            $this->announceLowBalance($walletId, $wallet, $balance - $unlapsed);
 
             return $movement;
         });
 
-        if ($outcome instanceof InsufficientTokens) {
+        if ($outcome instanceof InsufficientTokens || $outcome instanceof ConsumptionKeyReused) {
             throw $outcome;
         }
 
@@ -364,7 +393,7 @@ final readonly class DatabaseTokenWallets implements TokenWallets
      * Writes off what is left on one lot. The caller holds the wallet's lock
      * and passes the row it read under it.
      */
-    private function expireLot(string $lotId, string $walletId, object $wallet): int
+    private function expireLot(string $lotId, string $walletId, object $wallet, ?string $atConsumption = null): int
     {
         // Re-read under the lock: a consumption may have taken the
         // rest of this lot between the scan and here, and expiring
@@ -406,8 +435,14 @@ final readonly class DatabaseTokenWallets implements TokenWallets
             action: 'token_wallet.expired',
             resourceType: 'token_wallet',
             resourceId: $walletId,
-            actor: $this->actors->actor(),
-            changes: ['quantity' => $left, 'lot_id' => $lotId],
+            // The SYSTEM wrote it off, whichever write noticed: the sweep, or a
+            // consumption whose API client happened to arrive first. The
+            // consumption that triggered it is recorded beside, not as the actor
+            // — "ventSign wrote off my tokens" would be false.
+            actor: $atConsumption === null ? $this->actors->actor() : AuditActor::system(),
+            changes: $atConsumption === null
+                ? ['quantity' => $left, 'lot_id' => $lotId]
+                : ['quantity' => $left, 'lot_id' => $lotId, 'trigger' => 'consumption', 'consumption_key' => $atConsumption],
         );
 
         // An expiry crosses the line as surely as a
@@ -434,11 +469,11 @@ final readonly class DatabaseTokenWallets implements TokenWallets
      *
      * @return array{0: object, 1: int} the fresh wallet row, and the tokens on expired lots that could not be written off
      */
-    private function lapseExpiredLots(string $walletId, object $wallet): array
+    private function lapseExpiredLots(string $walletId, object $wallet, Carbon $now, string $consumptionKey): array
     {
         $unlapsed = 0;
 
-        foreach ($this->expiredLots(Date::now(), $walletId) as $lot) {
+        foreach ($this->expiredLots($now, $walletId) as $lot) {
             $remaining = (int) $lot->remaining;
 
             if ($remaining <= 0) {
@@ -447,9 +482,18 @@ final readonly class DatabaseTokenWallets implements TokenWallets
 
             try {
                 $written = $this->database->connection()->transaction(
-                    fn (): int => $this->expireLot((string) $lot->id, $walletId, $wallet)
+                    fn (): int => $this->expireLot((string) $lot->id, $walletId, $wallet, $consumptionKey)
                 );
             } catch (Throwable $e) {
+                // A deadlock or serialization failure inside a savepoint does
+                // not stop at the savepoint: Laravel rethrows it for the OUTER
+                // transaction, which PostgreSQL has already aborted. Swallowed,
+                // the next statement would die with 25P02. Let it end the
+                // consumption, whole.
+                if ($e instanceof DeadlockException || ($e instanceof QueryException && in_array($e->getCode(), ['40001', '40P01'], true))) {
+                    throw $e;
+                }
+
                 Log::error('An expired token lot could not be written off at consumption.', [
                     'lot_id' => (string) $lot->id,
                     'wallet_id' => $walletId,
@@ -586,12 +630,12 @@ final readonly class DatabaseTokenWallets implements TokenWallets
      * expiry job is guessing from two totals, and a customer who bought twice
      * loses the wrong ones.
      */
-    private function allocate(string $transactionId, string $walletId, int $tokens): void
+    private function allocate(string $transactionId, string $walletId, int $tokens, Carbon $asOf, int $coverable): void
     {
         $remaining = $tokens;
         $now = Date::now();
 
-        foreach ($this->openLots($walletId) as $lot) {
+        foreach ($this->openLots($walletId, $asOf) as $lot) {
             if ($remaining <= 0) {
                 break;
             }
@@ -615,6 +659,19 @@ final readonly class DatabaseTokenWallets implements TokenWallets
         // yet. It has no lot, and saying so by writing nothing is better than
         // inventing one — the next purchase does not retroactively become the
         // source of a consumption that preceded it.
+        //
+        // But only as much as the lots could NOT cover. Anything more means
+        // the cover check and the lots disagreed, and the consumption would be
+        // left uncovered while its tokens sat on a lot — to be written off a
+        // second time as expiry revenue. Refused whole instead: a server
+        // error is recoverable, a double charge in the ledger is not.
+        $allowedUncovered = $tokens - min($tokens, $coverable);
+
+        if ($remaining > $allowedUncovered) {
+            throw new RuntimeException(
+                "Token allocation for wallet {$walletId} left {$remaining} uncovered where at most {$allowedUncovered} may be overdraft."
+            );
+        }
     }
 
     /**
@@ -679,7 +736,7 @@ final readonly class DatabaseTokenWallets implements TokenWallets
      *
      * @return list<object{id: string, remaining: int|string}>
      */
-    private function openLots(string $walletId): array
+    private function openLots(string $walletId, Carbon $asOf): array
     {
         /** @var list<object{id: string, remaining: int|string}> $lots */
         $lots = $this->transactions()
@@ -688,7 +745,7 @@ final readonly class DatabaseTokenWallets implements TokenWallets
             // Never an expired lot, even one the lapse could not write off:
             // its tokens are not the customer's to spend (specifikáció 16.2).
             // The same inclusive boundary as the sweep: expired AT its time.
-            ->where(fn (Builder $q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', Date::now()))
+            ->where(fn (Builder $q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', $asOf))
             ->selectRaw(
                 'token_transactions.id,
                  token_transactions.amount - coalesce((

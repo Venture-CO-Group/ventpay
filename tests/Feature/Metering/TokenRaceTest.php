@@ -6,6 +6,8 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Metering\Domain\ConsumptionKeyReused;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Metering\Domain\InsufficientTokens;
+use App\Modules\Platform\Domain\Audit\AuditActor;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\Events\QueryExecuted;
@@ -253,4 +255,111 @@ it('ha egy lejárt tétel leírása fogyasztáskor elbukik, a fogyasztás nem 50
     expect(DB::table('token_allocations')->where('transaction_id', $movement->id)->pluck('amount', 'lot_id')->all())
         ->toBe([$liveLot => 15])
         ->and((int) DB::table('token_allocations')->where('lot_id', $expiredLot)->sum('amount'))->toBe(0);
+
+    // Nothing of the failed write-off survived its savepoint: no expiry row,
+    // no event, no audit line — and the balance moved only by the spend.
+    expect(DB::table('token_transactions')->where('kind', 'expiry')->count())->toBe(0)
+        ->and(DB::table('outbox_events')->where('name', 'token_wallet.expired')->count())->toBe(0)
+        ->and(DB::table('audit_logs')->where('action', 'token_wallet.expired')->count())->toBe(0)
+        ->and($this->wallets->balance($wallet))->toBe(15);
+});
+
+it('a lejárat pillanatán átcsúszó fogyasztás EGY órát lát — nincs fedezetlen levonás, nincs dupla bevétel', function () {
+    $wallet = $this->wallets->open($this->customer, 'ventsign')->id;
+    $lot = $this->wallets->purchase($wallet, 100, 'pkg:edge', Carbon::parse('2026-05-10T00:00:00Z'))->id;
+
+    // The lapse runs a second before the expiry; by the time the allocation
+    // reads the lots, the clock has crossed it. Two readings of "now" would
+    // pass the cover check with the lot, then allocate nothing from it — an
+    // uncovered consumption under a zero limit, and later the same hundred
+    // tokens written off again as expiry revenue.
+    Carbon::setTestNow(Carbon::parse('2026-05-09T23:59:59Z'));
+
+    tokenRace('insert into "token_transactions"', function (): void {
+        Carbon::setTestNow(Carbon::parse('2026-05-10T00:00:01Z'));
+    });
+
+    $movement = $this->wallets->consume($wallet, 100, 'ventsign:envelope_edge');
+
+    expect(DB::table('token_allocations')->where('transaction_id', $movement->id)->pluck('amount', 'lot_id')->all())
+        ->toBe([$lot => 100]);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-11T10:00:00Z'));
+    expect($this->wallets->expire(Carbon::now()))->toBe(0)
+        ->and($this->wallets->balance($wallet))->toBe(0);
+});
+
+it('az allokáció nem hagyhat a keretnél nagyobb fedezetlen részt — inkább az egész visszagurul', function () {
+    $wallet = $this->wallets->open($this->customer, 'ventsign')->id;
+    $this->wallets->purchase($wallet, 100, 'pkg:starter');
+
+    // The lot vanishes from the allocation's view between the cover check
+    // and the allocation (a stand-in for any future disagreement between the
+    // two). The consumption must fail whole, not leave 100 uncovered.
+    tokenRace('insert into "token_transactions"', function (): void {
+        DB::table('token_allocations')->insert([
+            'id' => (string) Str::uuid(),
+            'tenant_id' => $this->tenant->id,
+            'transaction_id' => DB::table('token_transactions')->where('kind', 'purchase')->value('id'),
+            'lot_id' => DB::table('token_transactions')->where('kind', 'purchase')->value('id'),
+            'amount' => 100,
+            'created_at' => Carbon::now(),
+            'updated_at' => Carbon::now(),
+        ]);
+    });
+
+    expect(fn () => $this->wallets->consume($wallet, 100, 'ventsign:envelope_x'))->toThrow(RuntimeException::class);
+
+    expect(DB::table('token_transactions')->where('kind', 'consumption')->count())->toBe(0)
+        ->and($this->wallets->balance($wallet))->toBe(100);
+});
+
+it('a versenyben beért UGYANAZ a kulcs lejárt tétel mellett: egy elévülés, egy fogyasztás, a győztesé', function () {
+    $wallet = $this->wallets->open($this->customer, 'ventsign')->id;
+    $this->wallets->purchase($wallet, 10, 'pkg:old', Carbon::parse('2026-05-05T23:59:59+02:00'));
+    $this->wallets->purchase($wallet, 20, 'pkg:new', Carbon::parse('2026-06-30T23:59:59+02:00'));
+    Carbon::setTestNow(Carbon::parse('2026-05-08T10:00:00+02:00'));
+
+    $winner = (string) Str::uuid();
+
+    tokenRace('for update', function () use ($winner, $wallet): void {
+        DB::table('token_transactions')->insert([
+            'id' => $winner,
+            'tenant_id' => $this->tenant->id,
+            'wallet_id' => $wallet,
+            'amount' => -5,
+            'kind' => 'consumption',
+            'consumption_key' => 'ventsign:envelope_race',
+            'created_at' => Carbon::now(),
+            'updated_at' => Carbon::now(),
+        ]);
+    });
+
+    $movement = $this->wallets->consume($wallet, 5, 'ventsign:envelope_race');
+
+    expect($movement->id)->toBe($winner)
+        ->and(DB::table('token_transactions')->where('kind', 'consumption')->count())->toBe(1)
+        ->and(DB::table('token_transactions')->where('kind', 'expiry')->count())->toBe(1)
+        ->and(DB::table('outbox_events')->where('name', 'token_wallet.expired')->count())->toBe(1);
+});
+
+it('a fogyasztáskori elévülést a RENDSZER írja le, a kiváltó fogyasztás mellette áll', function () {
+    $wallet = $this->wallets->open($this->customer, 'ventsign')->id;
+    $this->wallets->purchase($wallet, 10, 'pkg:old', Carbon::parse('2026-05-05T23:59:59+02:00'));
+    $this->wallets->purchase($wallet, 20, 'pkg:new', Carbon::parse('2026-06-30T23:59:59+02:00'));
+    Carbon::setTestNow(Carbon::parse('2026-05-08T10:00:00+02:00'));
+
+    // The consumption arrives from an API client, as it does in production.
+    app(CurrentActor::class)->bind(AuditActor::serviceClient('ventsign-prod'));
+
+    $this->wallets->consume($wallet, 5, 'ventsign:envelope_trigger');
+
+    app(CurrentActor::class)->forget();
+
+    $row = DB::table('audit_logs')->where('action', 'token_wallet.expired')->first();
+    $changes = json_decode((string) $row->changes, true);
+
+    expect($row->actor_type)->toBe('system')
+        ->and($changes['trigger'] ?? null)->toBe('consumption')
+        ->and($changes['consumption_key'] ?? null)->toBe('ventsign:envelope_trigger');
 });
