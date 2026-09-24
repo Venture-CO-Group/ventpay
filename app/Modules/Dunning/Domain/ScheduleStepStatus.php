@@ -25,6 +25,13 @@ enum ScheduleStepStatus: string
     /** The process waits for the customer; nothing is scheduled. */
     case AwaitingCustomer = 'awaiting_customer';
 
-    /** The process has ended; this step will not happen. */
+    /** The process ended without recovering; this step will not happen. */
     case Cancelled = 'cancelled';
+
+    /**
+     * The process RECOVERED before this step — the customer paid. Not
+     * "cancelled", which drawn struck through made a success look like a
+     * failure.
+     */
+    case NotNeeded = 'not_needed';
 }

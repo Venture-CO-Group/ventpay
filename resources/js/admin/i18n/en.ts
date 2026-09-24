@@ -317,6 +317,7 @@ export default {
         planned: 'Planned',
         awaiting_customer: 'Waiting for the customer',
         cancelled: 'Will not happen',
+        not_needed: 'Not needed — recovered',
     },
     rail: {
         aria: 'Subscription lifecycle: {state}',

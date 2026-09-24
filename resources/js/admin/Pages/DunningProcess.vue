@@ -9,7 +9,7 @@ type Attempt = { attempt: number; scheduledFor: string; attemptedAt: string; out
 type Planned = {
   step: number
   at: string | null
-  status: 'done' | 'next' | 'planned' | 'awaiting_customer' | 'cancelled'
+  status: 'done' | 'next' | 'planned' | 'awaiting_customer' | 'cancelled' | 'not_needed'
 }
 
 defineProps<{
@@ -152,7 +152,8 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
 }
 
 .dp__step[data-status='done'],
-.dp__step[data-status='next'] {
+.dp__step[data-status='next'],
+.dp__step[data-status='not_needed'] {
   color: var(--vt-text);
 }
 

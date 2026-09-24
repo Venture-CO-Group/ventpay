@@ -196,7 +196,9 @@ it('LEÁLLÍTOTT folyamatnál a hátralévő lépések ELMARADNAK — nem tervez
 
     $schedule = schedule_of($this, $id);
 
-    expect(array_column($schedule, 'status'))->toBe(['done', 'cancelled', 'cancelled', 'cancelled'])
+    $rest = $state === 'recovered' ? 'not_needed' : 'cancelled';
+
+    expect(array_column($schedule, 'status'))->toBe(['done', $rest, $rest, $rest])
         ->and(array_column(array_slice($schedule, 1), 'at'))->toBe([null, null, null]);
 })->with(['stopped', 'exhausted', 'recovered']);
 
@@ -286,6 +288,11 @@ it('a nevező soha nem kisebb a megtett kísérleteknél — rövidített ütemt
     $row = $this->withSession($this->session)->get('/admin/dunning')->viewData('page')['props']['processes'][0];
 
     expect($row['attempts'])->toBe(3)->and($row['plannedAttempts'])->toBeGreaterThanOrEqual(3);
+
+    // And the next charge still shows: the sweep will make it.
+    $next = collect(schedule_of($this, $id))->firstWhere('status', 'next');
+
+    expect($next)->not->toBeNull()->and($next['step'])->toBe(4);
 });
 
 it('IDEGEN bérlő folyamata 404, és a lépése nem látszik — pozitív kontrollal', function () {

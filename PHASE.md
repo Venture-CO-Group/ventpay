@@ -5431,7 +5431,13 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
   `awaiting_customer` folyamatra új `payment.failed` érkezik, a
   `recordFailure` az `attemptAt(attempts + 1, started_at)` időpontot számolja,
   ami egy régi folyamatnál múltbeli — a következő futás azonnal terhel, akár
-  hétvégén is, megkerülve a `business_hours_only`-t.
+  hétvégén is, megkerülve a `business_hours_only`-t. **És még egy:** a
+  `recordAttempt` a kísérlet-sort és az `attempts`/`next_attempt_at` frissítést
+  nem egy tranzakcióban írja; ha a kettő között megszakad, a következő futás
+  újra esedékesnek látja a folyamatot — hogy ebből dupla terhelés lesz-e, az a
+  Payments idempotencia-kulcsán (`payment:{uuid}:{ordinal}`) múlik, nincs mérve.
+  **Mindkettőt a c-3d (felülbírálás) előtt kell megnézni**: ugyanazt a kódot
+  érinti.
 - **Két szókészlet enumot kapott** (`DunningState`, `DunningAttemptOutcome`),
   szerződéses teszttel a séma CHECK-jeihez kötve.
 - **A felülbírálás külön csomag (c-3d).** A spec kéri, de ez írás

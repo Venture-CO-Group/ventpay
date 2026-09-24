@@ -307,6 +307,7 @@ export default {
         planned: 'Tervezett',
         awaiting_customer: 'Az ügyfélre vár',
         cancelled: 'Elmarad',
+        not_needed: 'Nem kellett — behajtva',
     },
     rail: {
         aria: 'Előfizetés életciklusa: {state}',

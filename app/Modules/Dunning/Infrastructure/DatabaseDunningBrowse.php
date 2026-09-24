@@ -120,8 +120,13 @@ final readonly class DatabaseDunningBrowse implements DunningBrowse
             }
 
             if (! $state->isOpen()) {
-                // Ended: recovered, exhausted or stopped. Nothing more happens.
-                $planned[] = new PlannedAttempt($step, null, ScheduleStepStatus::Cancelled);
+                // Ended. Nothing more happens — because the customer paid, or
+                // because the process gave up or was stopped.
+                $planned[] = new PlannedAttempt(
+                    $step,
+                    null,
+                    $state === DunningState::Recovered ? ScheduleStepStatus::NotNeeded : ScheduleStepStatus::Cancelled,
+                );
 
                 continue;
             }
@@ -138,6 +143,14 @@ final readonly class DatabaseDunningBrowse implements DunningBrowse
             $planned[] = $step === $process->attempts + 1
                 ? new PlannedAttempt($step, $process->nextAttemptAt, ScheduleStepStatus::Next)
                 : new PlannedAttempt($step, $this->schedule->attemptAt($step, $process->startedAt, $timezone), ScheduleStepStatus::Planned);
+        }
+
+        // An active process always shows its next attempt. A schedule
+        // shortened after the process started can stop the loop before step
+        // `attempts + 1`, while the sweep will still charge at next_attempt_at.
+        if ($state === DunningState::Active && $process->nextAttemptAt !== null
+            && ! in_array(ScheduleStepStatus::Next, array_map(fn (PlannedAttempt $p): ScheduleStepStatus => $p->status, $planned), true)) {
+            $planned[] = new PlannedAttempt($process->attempts + 1, $process->nextAttemptAt, ScheduleStepStatus::Next);
         }
 
         return $planned;
