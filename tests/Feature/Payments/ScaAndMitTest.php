@@ -1136,3 +1136,45 @@ it('jóváírás után a retry előtt a jóváírás-ütközés őre szól — n
 
     Http::assertSentCount(1);
 });
+
+it('retryWith csak elutasított (requires_payment_method) fizetésből indul — egy megerősítésre váróból nem', function () {
+    $this->payments->acceptMandate($this->method->id, 'v1', 'Hozzájárulok.', 'HU');
+    Http::fake(['api.stripe.com/*' => Http::response(stripe_body('payment_intent_card_declined'), 402)]);
+
+    $payment = $this->payments->chargeOffSession($this->documentId, $this->method->id);
+
+    // A payment waiting in requires_confirmation may be mid-confirmation
+    // elsewhere; a conditional update from that state to itself protects
+    // nothing, and two retries would each carry their own key.
+    DB::table('payments')->where('id', $payment->id)->update(['state' => 'requires_confirmation']);
+
+    expect(fn () => $this->payments->retryWith($payment->id, $this->method->id))
+        ->toThrow(ForbiddenPaymentTransition::class);
+
+    Http::assertSentCount(1);
+});
+
+it('ha a fizetés állapota a retry olvasása és a feltételes UPDATE között elmozdul, a retry leáll — kérés nélkül', function () {
+    $this->payments->acceptMandate($this->method->id, 'v1', 'Hozzájárulok.', 'HU');
+    Http::fake(['api.stripe.com/*' => Http::sequence()
+        ->push(stripe_body('payment_intent_card_declined'), 402)
+        ->push(stripe_body('payment_intent_succeeded'), 200),
+    ]);
+
+    $payment = $this->payments->chargeOffSession($this->documentId, $this->method->id);
+
+    // Another worker moves the payment on after this retry read it, before
+    // its conditional update.
+    $armed = true;
+    DB::listen(function ($query) use (&$armed, $payment): void {
+        if ($armed && str_contains($query->sql, 'from "payment_attempts"') && str_contains($query->sql, 'exists')) {
+            $armed = false;
+            DB::table('payments')->where('id', $payment->id)->update(['state' => 'requires_confirmation']);
+        }
+    });
+
+    expect(fn () => $this->payments->retryWith($payment->id, $this->method->id))
+        ->toThrow(ForbiddenPaymentTransition::class);
+
+    Http::assertSentCount(1);
+});

@@ -199,10 +199,11 @@ final class DatabasePayments implements Payments
         // intents against one invoice, and the customer pays twice if they go
         // back to the first one. `unknown` is the same problem with less
         // information.
-        if (! in_array($payment->state, [
-            PaymentState::RequiresPaymentMethod,
-            PaymentState::RequiresConfirmation,
-        ], true)) {
+        // Only from a DECLINE. `requires_confirmation` is where a payment
+        // waits while it is being confirmed — possibly by another worker
+        // right now — and the conditional update below, from that state to
+        // itself, would let two retries through, each under its own key.
+        if ($payment->state !== PaymentState::RequiresPaymentMethod) {
             throw ForbiddenPaymentTransition::between(
                 $payment->state,
                 PaymentState::Processing,
