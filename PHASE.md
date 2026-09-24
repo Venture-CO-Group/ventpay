@@ -565,7 +565,7 @@ tudott elbukni, egyszer pedig hogy a hibát rögzítette a helyén.
 |---|---|
 | M5.1 — Admin SPA + money rail | 🟢 **felszabadult (2026-09-21)**: `@venture-co-group/design` és `/ui` publikálva |
 | M5.2 — ventOS reporting API | ✅ kész (PR #29) |
-| M5.2b — `@venture-co-group/sdk` generálás | 🟢 **felszabadult (2026-09-21)**: a csomag publikálva |
+| M5.2b — `@venture-co-group/sdk` generálás | 🟢 **felszabadult (2026-09-21)**: a csomag publikálva · **út eldöntve 2026-09-24: a ventPay generál** (lásd „Tulajdonosi döntések”) |
 | M5.3 — Kimenő webhook-kézbesítés | 🟡 folyamatban |
 
 **Miért M5.3, ha a fázistervben nincs ilyen packet.** Az M5.1 és az SDK külső
@@ -5226,7 +5226,7 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | c-3c+ | Token-javítás: a lejárt token fogyasztáskor elévül | ✅ #54 |
 | c-3d0 | Dunning írási hibák (a felülbírálás előtt) | ✅ #55 |
 | c-3d1 | Dunning: foglalás a terhelés ELŐTT | 🟡 PR nyitva |
-| c-5 | Playwright mind a 11 képernyőre | ⬜ |
+| c-5 | Playwright mind a 11 képernyőre (döntés 2026-09-24: `@playwright/test`, teszt-kulcsos belépés) | ⬜ |
 
 **A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN** (✅ #47, lásd lent):
 az érvénytelenítés (`billing_document.voided`) nincs leképezve a ledgerben.
@@ -5607,7 +5607,7 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
   szolgáltatói hiba a helyi leválasztást is visszagurítaná. Ez az ág normál
   úton elérhetetlen (a `settle()` már leválasztotta), ezért teszt nem méri —
   kimondott rés.
-- **Nyitva, a c-3d elé:** (a) a szolgáltatói hívás és a `recordAttempt`
+- **Nyitva, a c-3d elé:** (a) ✅ *a c-3d1-ben lezárva, más formában: nem „folyamatban” kísérlet-sor, hanem foglalás a folyamat során, lásd lent* — a szolgáltatói hívás és a `recordAttempt`
   közötti rés — ott egy összeomlás után a következő futás újra kérdez; a
   valódi megoldás egy „folyamatban” kísérlet-sor a terhelés ELŐTT, amit a
   `due()` kihagy. (b) A `deferred`/`conflicted` újraütemezés (`now + N s`)
@@ -5649,6 +5649,26 @@ Sorrend: c-3d1 → c-3d → c-5 → M5.2b → M6.4b terv.
   (`latestFor(dokumentum, foglalás óta)`), és ha született fizetés, azt
   rögzíti — sikeresként vagy sikertelenként —, nem terhel újra. Élő
   fizetésnél nincs teendő: a terhelés a meglévőt adja vissza.
-- **Nyitva maradt a c-3d0-ból:** a `deferred`/`conflicted` újraütemezés
-  hétvégéje.
+- **A két review után:** (1) BÁRMELY lejárt foglalás elhagyott, nem csak az
+  azonos pillanatra szóló — a `payment.failed` listener a halott futás után
+  elmozdíthatja a `next_attempt_at`-et, és akkor ugyanarra a fokra másodszor
+  terhelt volna; a talált fizetés a foglalás SAJÁT pillanatára rögzül. (2) A
+  Payments-kérdés csak OFF-SESSION fizetést talál (`latestOffSessionFor`): az
+  ügyfél saját portálfizetése nem dunning-kísérlet, és egy rossz kódja nem
+  választhatja le a portálon használt kártyát. (3) A függőben lévő (in-doubt)
+  fizetés — `requires_confirmation`, `processing`, `unknown` — HALASZTÁS, nem
+  bukás: korábban hibakód nélküli „failed”-ként egy fokot égetett, és egy
+  szolgáltatóig el sem jutott kérés az összes fokot, majd a létra a tartozást
+  leírta. A halasztási plafon a soha fel nem oldódó fizetést operatív
+  riasztássá teszi. (4) A foglalás feloldása a terhelés ELŐTTI kivételnél is
+  megtörténik; a rögzítés csak a SAJÁT pillanata foglalását oldja fel (egy
+  `scheduledFor` nélküli hívás — a c-3d felülbírálása — egy másik futás élő
+  foglalását nem törli); a lezárt folyamat nem tart foglalást; a lejárat
+  alsó korlátja tíz perc.
+- **Nyitva a c-3d0-ból:** (b) a `deferred`/`conflicted` újraütemezés
+  hétvégéje; (c) a `schedule_days` 0 viselkedése.
+- **A c-3d kötelező feltétele:** a felülbírálás `scheduledFor` nélkül rögzít,
+  tehát egy futás élő foglalását érintetlenül hagyja — és NEM terhelhet
+  foglalás nélkül: ha a felülbírálás terhelést indít, maga is `claim()`-mel
+  kell hogy kezdje.
 

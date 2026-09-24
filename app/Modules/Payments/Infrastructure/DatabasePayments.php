@@ -1551,11 +1551,15 @@ final class DatabasePayments implements Payments
         return $this->paymentFrom($row);
     }
 
-    public function latestFor(string $billingDocumentId, Carbon $since): ?PaymentRef
+    public function latestOffSessionFor(string $billingDocumentId, Carbon $since): ?PaymentRef
     {
         $row = $this->table('payments')
             ->where('billing_document_id', $billingDocumentId)
             ->where('created_at', '>=', $since)
+            ->whereExists(fn ($q) => $q->selectRaw('1')
+                ->from('payment_attempts')
+                ->whereColumn('payment_attempts.payment_id', 'payments.id')
+                ->where('payment_attempts.off_session', true))
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->first();

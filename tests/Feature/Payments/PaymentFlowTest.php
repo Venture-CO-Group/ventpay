@@ -762,7 +762,7 @@ it('a LEVÁLASZTÁS önmagában is kizárja a kártyát', function () {
         ->and($this->payments->usablePaymentMethodFor($customer))->toBeNull();
 });
 
-it('latestFor: a dokumentum legújabb, egy pillanat óta létrejött fizetését adja — a régebbit nem', function () {
+it('latestOffSessionFor: a dokumentum legújabb, egy pillanat óta létrejött OFF-SESSION fizetését adja — a régebbit és az ügyfél saját fizetését nem', function () {
     $insert = function (string $state, Carbon $at, ?string $code = null): string {
         $id = (string) Str::uuid();
         DB::table('payments')->insert([
@@ -782,11 +782,30 @@ it('latestFor: a dokumentum legújabb, egy pillanat óta létrejött fizetését
         return $id;
     };
 
-    $insert('failed', now()->subHours(5), 'insufficient_funds');
+    $offSession = function (string $paymentId, bool $offSession): void {
+        DB::table('payment_attempts')->insert([
+            'id' => (string) Str::uuid(),
+            'tenant_id' => $this->tenant->id,
+            'payment_id' => $paymentId,
+            'ordinal' => 1,
+            'idempotency_key' => 'payment:'.$paymentId.':1',
+            'off_session' => $offSession,
+            'state' => 'failed',
+            'attempted_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    };
+
+    $offSession($insert('failed', now()->subHours(5), 'insufficient_funds'), true);
     $newest = $insert('failed', now()->subHour(), 'card_declined');
+    $offSession($newest, true);
+    // The customer's own payment on the portal, newer still: NOT a dunning
+    // charge, and must not be taken for one.
+    $offSession($insert('failed', now()->subMinutes(30), 'card_declined'), false);
 
     $payments = app(Payments::class);
 
-    expect($payments->latestFor($this->documentId, now()->subHours(2))?->id)->toBe($newest)
-        ->and($payments->latestFor($this->documentId, now()->subMinutes(10)))->toBeNull();
+    expect($payments->latestOffSessionFor($this->documentId, now()->subHours(2))?->id)->toBe($newest)
+        ->and($payments->latestOffSessionFor($this->documentId, now()->subMinutes(10)))->toBeNull();
 });

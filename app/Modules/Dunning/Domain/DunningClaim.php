@@ -14,10 +14,12 @@ final readonly class DunningClaim
 {
     public function __construct(
         /**
-         * When an EARLIER pass claimed this same moment and never recorded
-         * it — it died somewhere after claiming. An attempt may have happened
+         * When an EARLIER pass claimed and never recorded — it died somewhere
+         * after claiming, for this moment or an earlier one. An attempt may have happened
          * since then; ask Payments before asking the card. Null: a fresh claim.
          */
         public ?Carbon $abandonedAt = null,
+        /** The moment that abandoned claim was for — not necessarily today's. */
+        public ?Carbon $abandonedFor = null,
     ) {}
 }

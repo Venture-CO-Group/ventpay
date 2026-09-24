@@ -55,16 +55,23 @@ interface DunningProcesses
     public function due(Carbon $moment): array;
 
     /**
-     * Record what one scheduled attempt did, and schedule the next — or end
-     * the process when the schedule has run out.
-     */
-    /**
      * Claim the process's due moment before the card is asked. Null when
      * another pass holds a live claim, or the process is no longer due at
      * that moment — the caller does nothing.
      */
     public function claim(string $processId, Carbon $scheduledFor): ?DunningClaim;
 
+    /**
+     * Give a claim back without recording an attempt — the pass failed
+     * before the card was asked. Only the claim for that moment.
+     */
+    public function releaseClaim(string $processId, Carbon $scheduledFor): void;
+
+    /**
+     * Record what one scheduled attempt did, and schedule the next — or end
+     * the process when the schedule has run out. Releases the claim for
+     * `$scheduledFor`; a call without one leaves any claim alone.
+     */
     public function recordAttempt(
         string $processId,
         string $outcome,
