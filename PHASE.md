@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-4b — connectorok (`feat/m5-connectors`)
+**Aktuális packet:** M5.1c-3c+ — a lejárt token elévül (`fix/m5-token-lapse`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5222,7 +5222,8 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | c-3c | Tokenek | ✅ #51 |
 | c-3d | Dunning felülbírálás — az admin első pénzmozgató írása | ⬜ |
 | c-4a | Katalógus, olvasás | ✅ #52 |
-| c-4b | Connectorok, olvasás (az írások: HUMAN-QUEUE #71) | 🟡 PR nyitva |
+| c-4b | Connectorok, olvasás (az írások: HUMAN-QUEUE #71) | ✅ #53 |
+| c-3c+ | Token-javítás: a lejárt token fogyasztáskor elévül | 🟡 PR nyitva |
 | c-5 | Playwright mind a 11 képernyőre | ⬜ |
 
 **A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN** (✅ #47, lásd lent):
@@ -5488,7 +5489,7 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
   söpört tétel **elkölthető** — a `DatabaseTokenWallets::openLots()` nem szűr
   `expires_at`-ra, a spec 16.2 szerint a lejárt token elvész. Ha a söprés késik
   vagy elbukik, a fogyasztás lejárt tokent von le, és a 2300 → 4200 átvezetés
-  rossz jogcímen történik. Külön packet, c-3d előtt, teszt előbb.
+  rossz jogcímen történik. **✅ Javítva külön PR-ban (M5.1c-3c+), lásd lent.**
 
 ### c-4a: katalógus — olvasás
 
@@ -5527,4 +5528,47 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
 - **A spec három írása (titokcsere, gateway-kapcsoló, invoicer-rádiógomb)
   a HUMAN-QUEUE #71-re került:** az első a #22-n áll, a második séma és
   szemantika, a harmadik fiskális sorszámtartományt vált.
+
+### c-3c+: a lejárt token fogyasztáskor elévül (írási oldal)
+
+- **A hiba:** a fogyasztás a lejárt, de még le nem söpört tételből is levont —
+  a `openLots()` nem szűrt lejáratra, és a fedezet a teljes egyenleget
+  számolta. Késő vagy elbukott söprés mellett a vevő olyan tokent költött el,
+  ami a spec 16.2 szerint már nem az övé, és a 2300 → 4200 átvezetés
+  fogyasztásként ment elévülés helyett.
+- **A javítás:** a fogyasztás a pénztárca zárja alatt ELŐBB leírja a tárca
+  lejárt tételeit (a söprés saját, kiemelt `expireLot()`-jával: `expiry`
+  mozgás, `token_wallet.expired` esemény, audit, küszöb-jelzés), és csak utána
+  nézi a fedezetet. A határ ugyanaz, mint a söprésé: a lejárat pillanatában
+  lejárt.
+- **Az elutasítás nem gurítja vissza az elévülést:** a fedezethiányt a
+  tranzakció VISSZAADJA, és csak utána dobja — különben a leírás visszagurulna,
+  és a lejárt token a söprésig a tárcán ülne.
+- **Ha egy leírást az adatbázis megtagad** (lecsökkentett overdraft-keret),
+  az savepointban bukik, logol, a fogyasztás nem 500, és a le nem írt maradék
+  nem számít fedezetnek; a `openLots()` lejárt tételt akkor sem ad allokációra.
+- **Egy meglévő versenyteszt tartalmát át kellett írni:** a „közben elköltött
+  tétel” esete egy lejárt tétel elköltésével idézte elő a versenyt — pont azzal,
+  amit a spec tilt. A teszt célja (a zár alatti újraolvasás) megmaradt: most a
+  párhuzamos fogyasztás lapse-e írja le a tételt, és a söprés nem írhatja le
+  másodszor.
+- **Aranyminta-fixture nem változott**; a ledger a meglévő
+  `token_wallet.expired` leképzést kapja.
+- **A két review MUST-ja, javítva:** az elévülés és az allokáció két külön
+  `now()`-t olvasott; másodpercváltáskor egy pont akkor lejáró tétel a
+  fedezetbe még beleszámított, az allokációból már kiesett — fedezetlen
+  fogyasztás 0-s keret mellett, és később ugyanazok a tokenek elévülésként
+  másodszor is bevétellé váltak volna. Most a fogyasztás EGYSZER olvassa az
+  órát. Védőháló is került mögé: az allokáció nem hagyhat több fedezetlen
+  részt, mint amennyit a tételek nem fedhetnek — ha mégis, az egész
+  visszagurul (500 a dupla bevétel helyett).
+- **A review SHOULD-jai:** a fogyasztáskori elévülés aktora a RENDSZER, a
+  kiváltó fogyasztás kulcsa a `changes`-ben áll; a versenyben ütköző kulcs
+  (`ConsumptionKeyReused`) szintén visszaadva, nem dobva, hogy az elévülés
+  megmaradjon; a savepointban keletkező holtpont/szerializációs hiba
+  továbbmegy (a külső tranzakció már abortált); a küszöb-jelzés a
+  költhető egyenlegből dönt; a 409 elérhető mennyisége nem lehet negatív.
+- **Nyitva, follow-up:** az olvasási oldal (`balance()`, `balance_after`, az
+  admin képernyő) a le nem söpört lejárt tokent még egyenlegként mutatja —
+  az admin képernyő jelöli (`expired`), az API nem.
 
