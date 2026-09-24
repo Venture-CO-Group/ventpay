@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { Head, Link } from '@inertiajs/vue3'
-import { VtGlassPanel, VtTable, type VtColumn } from '@venture-co-group/ui'
-import { computed } from 'vue'
+import { Head, Link, router, usePage } from '@inertiajs/vue3'
+import { VtButton, VtField, VtGlassPanel, VtInput, VtModal, VtRadio, VtTable, VtTextarea, type VtColumn } from '@venture-co-group/ui'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 
@@ -12,7 +12,7 @@ type Planned = {
   status: 'done' | 'next' | 'planned' | 'awaiting_customer' | 'cancelled' | 'not_needed'
 }
 
-defineProps<{
+const props = defineProps<{
   process: {
     id: string
     billingDocumentId: string
@@ -29,9 +29,77 @@ defineProps<{
   // Computed by the same DunningSchedule that decides when the customer is
   // charged — the screen cannot show a plan the system is not following.
   schedule: Planned[]
+  // Which override applies — decided by the backend with the write's own rules.
+  overrides: { reschedule: boolean; stop: boolean; maxDaysAhead: number }
+  // The override just done, as the write reported it — the moment in the
+  // tenant's zone, and whether the weekend rule moved it.
+  overridden: { action: 'reschedule' | 'stop'; at: string | null; moved: boolean } | null
 }>()
 
 const { t } = useI18n()
+const page = usePage()
+// Each form its own error bag: an error on one must not light up the other.
+type Bag = Partial<Record<'reason' | 'at' | 'when' | 'override', string>>
+const bags = computed(() => (page.props.errors ?? {}) as Record<string, Bag>)
+const rescheduleErrors = computed<Bag>(() => bags.value.reschedule ?? {})
+const stopErrors = computed<Bag>(() => bags.value.stop ?? {})
+// The backend answers a refusal with a code; the words are the screen's.
+const overrideError = (bag: Bag): string | null =>
+  bag.override ? t(`dunningOverride.errors.${bag.override}`) : null
+const confirmingStop = ref(false)
+
+// The override. ONE key per intention: generated when the form is shown and
+// kept across a retry of the same submission, renewed only after it succeeded
+// — so a double click or a retried request is one write, not two.
+const newKey = (): string => crypto.randomUUID()
+const rescheduleKey = ref(newKey())
+const stopKey = ref(newKey())
+const when = ref<'now' | 'at'>('now')
+const at = ref('')
+const rescheduleReason = ref('')
+const stopReason = ref('')
+const busy = ref(false)
+
+const submit = (path: 'reschedule' | 'stop', data: Record<string, string>, key: { value: string }, reset: () => void): void => {
+  busy.value = true
+  router.post(`/admin/dunning/${props.process.id}/${path}`, data, {
+    headers: { 'Idempotency-Key': key.value },
+    errorBag: path,
+    preserveScroll: true,
+    // A refusal or a validation error wrote nothing, and the server gave the
+    // key back: the same key may be sent again once corrected. Only a write
+    // that went through gets a new one.
+    onSuccess: () => {
+      // Belt and braces: with an error bag Inertia reports errors through
+      // onError, but a page carrying errors is never a done write.
+      if (Object.keys(bags.value[path] ?? {}).length > 0) {
+        return
+      }
+      key.value = newKey()
+      reset()
+    },
+    onFinish: () => {
+      busy.value = false
+    },
+  })
+}
+
+const reschedule = (): void =>
+  submit('reschedule', when.value === 'now'
+    ? { when: 'now', reason: rescheduleReason.value }
+    : { when: 'at', at: at.value, reason: rescheduleReason.value }, rescheduleKey, () => {
+    rescheduleReason.value = ''
+    when.value = 'now'
+    at.value = ''
+  })
+
+// Stopping cannot be undone, so it is confirmed first.
+const stop = (): void => {
+  confirmingStop.value = false
+  submit('stop', { reason: stopReason.value }, stopKey, () => {
+    stopReason.value = ''
+  })
+}
 
 const columns = computed<VtColumn<Attempt>[]>(() => [
   // The ROW number: skipped and deferred rows count here, not in the schedule.
@@ -53,6 +121,14 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
       {{ process.customerName ?? t('dunning.unknownCustomer') }}
       <span class="dp__state" :data-state="process.state">{{ t(`dunningState.${process.state}`) }}</span>
     </h1>
+
+    <!-- Outside the override panel: after a stop the panel is gone, and the
+         confirmation must not go with it. -->
+    <p v-if="overridden" class="dp__done" role="status">
+      <template v-if="overridden.action === 'stop'">{{ t('dunningOverride.done.stop') }}</template>
+      <template v-else-if="overridden.moved">{{ t('dunningOverride.done.rescheduleMoved', { at: overridden.at }) }}</template>
+      <template v-else>{{ t('dunningOverride.done.reschedule', { at: overridden.at }) }}</template>
+    </p>
 
     <VtGlassPanel as="section" class="dp__panel" :aria-label="t('dunningProcess.schedule')">
       <h2 class="dp__heading">{{ t('dunningProcess.schedule') }}</h2>
@@ -85,10 +161,89 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
         </VtTable>
       </div>
     </VtGlassPanel>
+    <VtGlassPanel
+      v-if="overrides.reschedule || overrides.stop"
+      as="section"
+      class="dp__panel"
+      :aria-label="t('dunningOverride.title')"
+    >
+      <h2 class="dp__heading">{{ t('dunningOverride.title') }}</h2>
+      <p class="dp__meta">{{ t('dunningOverride.note') }}</p>
+
+      <form v-if="overrides.reschedule" class="dp__form" @submit.prevent="reschedule">
+        <h3 class="dp__subheading">{{ t('dunningOverride.reschedule') }}</h3>
+        <div class="dp__choices">
+          <VtRadio v-model="when" value="now" name="when">{{ t('dunningOverride.now') }}</VtRadio>
+          <VtRadio v-model="when" value="at" name="when">{{ t('dunningOverride.at') }}</VtRadio>
+        </div>
+        <VtField
+          v-if="when === 'at'"
+          :label="t('dunningOverride.moment')"
+          :hint="t('dunningOverride.momentHint', { days: overrides.maxDaysAhead })"
+          :error="rescheduleErrors.at"
+          required
+        >
+          <VtInput v-model="at" type="datetime-local" :invalid="!!rescheduleErrors.at" />
+        </VtField>
+        <VtField :label="t('dunningOverride.reason')" :hint="t('dunningOverride.reasonHint')" :error="rescheduleErrors.reason" required>
+          <VtTextarea v-model="rescheduleReason" :rows="3" :invalid="!!rescheduleErrors.reason" />
+        </VtField>
+        <p v-if="overrideError(rescheduleErrors)" class="dp__refused" role="alert">{{ overrideError(rescheduleErrors) }}</p>
+        <VtButton type="submit" :loading="busy" :disabled="busy">{{ t('dunningOverride.rescheduleSubmit') }}</VtButton>
+      </form>
+
+      <form v-if="overrides.stop" class="dp__form" @submit.prevent="confirmingStop = true">
+        <h3 class="dp__subheading">{{ t('dunningOverride.stop') }}</h3>
+        <p class="dp__meta">{{ t('dunningOverride.stopNote') }}</p>
+        <VtField :label="t('dunningOverride.reason')" :hint="t('dunningOverride.reasonHint')" :error="stopErrors.reason" required>
+          <VtTextarea v-model="stopReason" :rows="3" :invalid="!!stopErrors.reason" />
+        </VtField>
+        <p v-if="overrideError(stopErrors)" class="dp__refused" role="alert">{{ overrideError(stopErrors) }}</p>
+        <VtButton type="submit" variant="subtle" :loading="busy" :disabled="busy">{{ t('dunningOverride.stopSubmit') }}</VtButton>
+      </form>
+
+      <VtModal :open="confirmingStop" :title="t('dunningOverride.confirmTitle')" @close="confirmingStop = false">
+        <p class="dp__meta">{{ t('dunningOverride.confirmBody') }}</p>
+        <div class="dp__choices">
+          <VtButton variant="ghost" @click="confirmingStop = false">{{ t('dunningOverride.cancel') }}</VtButton>
+          <VtButton variant="subtle" :loading="busy" :disabled="busy" @click="stop">{{ t('dunningOverride.stopConfirm') }}</VtButton>
+        </div>
+      </VtModal>
+    </VtGlassPanel>
   </AdminLayout>
 </template>
 
 <style scoped>
+.dp__done {
+  margin: 0;
+  color: var(--vt-color-success);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.dp__refused {
+  margin: 0;
+  color: var(--vt-color-warning);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.dp__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+  padding-block-start: var(--vt-space-3);
+}
+
+.dp__subheading {
+  margin: 0;
+  font-size: var(--vt-fs-body-sm);
+  font-weight: var(--vt-weight-semibold);
+}
+
+.dp__choices {
+  display: flex;
+  gap: var(--vt-space-4);
+}
+
 .dp__back {
   display: inline-block;
   margin-block-end: var(--vt-space-3);

@@ -201,6 +201,13 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'GET admin/tokens/{wallet}',
         // Az egészség-végpont: állapotot nem ír, adatot nem ad.
         'GET up',
+        // A FELÜLBÍRÁLÁS — az admin első pénzmozgató írása (tulajdonosi
+        // döntés 2026-09-24). `admin.session:finance`, `admin.tenant` (a
+        // munkamenet bérlője, mert az idempotencia-rekord bérlőnkénti),
+        // `idempotency` (kötelező kulcs), `throttle:ventpay-admin`, `web`
+        // (CSRF). Kötelező indoklás, audit. Egyik sem terhel közvetlenül.
+        'POST admin/dunning/{process}/reschedule',
+        'POST admin/dunning/{process}/stop',
         // A bérlőválasztás. ÍRÁS, de nem erőforrás-létrehozás: egy
         // munkamenet-kulcsot állít, amit csak az a munkamenet olvas. CSRF
         // mögött, és az azonosítót a bérlő-listához méri — ellenőrizetlenül

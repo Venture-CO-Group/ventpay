@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-3d2 — az elutasított fizetés újrapróbálása (`fix/m5-retry-declined`)
+**Aktuális packet:** M5.1c-3d — dunning felülbírálás (`feat/m5-dunning-override`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5220,13 +5220,13 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | c-3a | Dunning, olvasás (+ a rail `step` forrása) | ✅ #49 |
 | c-3b | Ledger | ✅ #50 |
 | c-3c | Tokenek | ✅ #51 |
-| c-3d | Dunning felülbírálás — az admin első pénzmozgató írása | ⬜ |
+| c-3d | Dunning felülbírálás — az admin első pénzmozgató írása | 🟡 PR nyitva |
 | c-4a | Katalógus, olvasás | ✅ #52 |
 | c-4b | Connectorok, olvasás (az írások: HUMAN-QUEUE #71) | ✅ #53 |
 | c-3c+ | Token-javítás: a lejárt token fogyasztáskor elévül | ✅ #54 |
 | c-3d0 | Dunning írási hibák (a felülbírálás előtt) | ✅ #55 |
 | c-3d1 | Dunning: foglalás a terhelés ELŐTT | ✅ #56 |
-| c-3d2 | Payments: az elutasított off-session fizetés új kísérletet kap | 🟡 PR nyitva |
+| c-3d2 | Payments: az elutasított off-session fizetés új kísérletet kap | ✅ #57 |
 | c-5 | Playwright mind a 11 képernyőre (döntés 2026-09-24: `@playwright/test`, teszt-kulcsos belépés) | ⬜ |
 
 **A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN** (✅ #47, lásd lent):
@@ -5728,4 +5728,61 @@ Sorrend: c-3d1 → c-3d → c-5 → M5.2b → M6.4b terv.
   régi intent is megerősíthető volna. És nincs dunning-szintű
   végponttól-végpontig teszt a két fokon két kérésre (a Payments-szintű teszt
   a szerződést méri).
+
+### c-3d: a dunning felülbírálása — az admin első pénzmozgató írása
+
+- **A tulajdonos döntése szerint (2026-09-24):** `finance` szerepkör, kötelező
+  szöveges indoklás (legalább tíz karakter), audit, idempotencia-kulcs.
+- **Két művelet, egyik sem terhel közvetlenül.** *Átütemezés*: a következő
+  kísérlet most vagy legfeljebb harminc nappal később — a terhelést a
+  szokásos futás végzi, a foglalással (c-3d1) és minden őrével. *Leállítás*:
+  a folyamat `stopped`, `admin_override` okkal; aktív és ügyfélre váró
+  folyamaton. Ügyfélre váró folyamat nem ütemezhető át — ott az ügyfél lépése
+  kell.
+- **Élő foglalás alatt mindkettő 409:** egy futás épp a szolgáltatónál van, és
+  a felülbírálás azzal versenyezne. (A c-3d1 kötelező feltétele: a
+  felülbírálás nem terhel foglalás nélkül — itt egyáltalán nem terhel.)
+- **Az audit aktora a személy**, a ventSSO pszeudonim alanyával
+  (`AuditActor::member`), soha nem az e-mail-címmel; a `changes` az indoklást
+  és azt, hogy miből mire.
+- **Idempotencia:** a meglévő `idempotency` middleware, elé egy
+  `admin.tenant` middleware köti a munkamenet bérlőjét (a kulcs bérlőnkénti).
+  Ugyanaz a kulcs kétszer: egy írás, ugyanaz a válasz; más kéréssel: 422. A
+  képernyő szándékonként egy kulcsot generál, és csak sikeres írás után újít.
+- **A képernyő** a backendtől kapja, melyik művelet elérhető (`overrides`),
+  ugyanazokkal az állapotokkal, amiket az írás kikényszerít.
+- **A két review után (mindkettő JAVÍTANDÓ → javítva):**
+  - (MUST) egy validációs hiba után a kulcs beragadt: a webes űrlap hibája
+    302-es átirányítás, amit az idempotencia-middleware sikernek vett és
+    eltárolt, így a javított újraküldés 422-t kapott. A middleware most
+    elengedi a kulcsot, ha az átirányítás EBBEN a kérésben villantott hibát.
+  - (MUST) az eltolás nélküli időpont (a `datetime-local` mező alakja) UTC-ként
+    értelmeződött: „péntek 23:00” Budapesten szombat 01:00 lett. Most a
+    bérlő zónájában értendő, és a határokat is ebből méri.
+  - (biztonsági SHOULD) a bérlő hétvége-szabálya a személy választására is
+    áll (a következő munkanap kísérleti órájára tol, az audit rögzíti a kért
+    és a beállított időpontot is); és minimális szünet a kártya legutóbbi
+    válasza óta (`override_min_interval_hours`, alapból 4) — különben a
+    „most” minden bukás után órák alatt elégetné az ütemtervet.
+  - Az elutasítás (élő foglalás, lezárt folyamat, túl korai) nem nyers
+    hibaoldal, hanem az űrlap saját hibazsákjában lefordított üzenet; a két
+    űrlapnak külön hibazsákja van; a leállítás megerősítést kér; a siker
+    visszajelzést kap; az „elérhető-e” szabály a Dunning Domainben él
+    (`DunningProcess::canBeRescheduled/canBeStopped`), az írás és a képernyő
+    is azt hívja.
+  - Az indoklás személyesadat-kockázata: HUMAN-QUEUE #72.
+- **Nyitva:** a szerver validációs üzenetei angolul jönnek (nincs `lang/`).
+- **A második kör után:** (MUST) a minimális szünet a BEÁLLÍTOTT időponthoz
+  mér, nem a kattintáshoz — a fizetésnapra tolás a biztonságos irány, és
+  sosem tiltható (az első változat egy hat nappal későbbi átütemezést is
+  tiltott; a tesztje az `assertRedirect` miatt a hibás átirányításra is
+  átment, most `assertSessionHasNoErrors` is ellenőrzi). A függőben lévő,
+  fizetéssel rögzített kísérlet is kérdezésnek számít. Az időpont szigorú
+  formátumú (`tomorrow`, `+2 hours` nem). A képernyő a TÉNYLEGESEN beállított
+  időpontot mondja ki, a bérlő zónájában, és azt is, ha a hétvége-szabály
+  tolta; a leállítás visszajelzése a panelen kívül van, mert a panel
+  leállítás után eltűnik.
+- **Tudatosan elfogadva:** a hétvége-tolás a 30 napos plafonon legfeljebb két
+  nappal túlvihet (30. nap szombat → 32. nap hétfő). A plafon a kért
+  időpontra vonatkozik; a tolás az audit `requested`/`to` mezőjéből látszik.
 

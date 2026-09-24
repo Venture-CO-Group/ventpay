@@ -13,6 +13,7 @@ use App\Modules\Admin\Http\Controllers\DashboardController;
 use App\Modules\Admin\Http\Controllers\DocumentController;
 use App\Modules\Admin\Http\Controllers\DocumentsController;
 use App\Modules\Admin\Http\Controllers\DunningController;
+use App\Modules\Admin\Http\Controllers\DunningOverrideController;
 use App\Modules\Admin\Http\Controllers\DunningProcessController;
 use App\Modules\Admin\Http\Controllers\LedgerController;
 use App\Modules\Admin\Http\Controllers\LedgerJournalController;
@@ -80,6 +81,14 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::get('/payments/{payment}', PaymentController::class)->name('payment');
             Route::get('/dunning', DunningController::class)->name('dunning');
             Route::get('/dunning/{process}', DunningProcessController::class)->name('dunning.process');
+            // THE OVERRIDE — the admin's first write with money behind it.
+            // The session's tenant is bound first, because the idempotency
+            // record is per tenant; then the key is required. A reason is
+            // required by the form request. Neither action charges.
+            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                Route::post('/dunning/{process}/reschedule', [DunningOverrideController::class, 'reschedule'])->name('dunning.reschedule');
+                Route::post('/dunning/{process}/stop', [DunningOverrideController::class, 'stop'])->name('dunning.stop');
+            });
             Route::get('/ledger', LedgerController::class)->name('ledger');
             Route::get('/ledger/journal', LedgerJournalController::class)->name('ledger.journal');
             Route::get('/tokens', TokensController::class)->name('tokens');

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Http\Middleware\BindSessionTenant;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Http\Middleware\RequireScope;
 use App\Modules\Platform\Http\Middleware\RequireIdempotencyKey;
@@ -50,6 +51,7 @@ return Application::configure(basePath: dirname(__DIR__))
             // ventSSO cannot say. It does not authenticate; it reads what the
             // OIDC callback put in the session.
             'admin.session' => RequireAdminSession::class,
+            'admin.tenant' => BindSessionTenant::class,
         ]);
 
     })

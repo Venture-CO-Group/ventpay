@@ -11,6 +11,17 @@ use Illuminate\Support\Carbon;
  */
 final readonly class DunningProcess
 {
+    /** The override's own rules, said once for the write and the screen. */
+    public static function canBeRescheduled(string $state): bool
+    {
+        return $state === 'active';
+    }
+
+    public static function canBeStopped(string $state): bool
+    {
+        return in_array($state, ['active', 'awaiting_customer'], true);
+    }
+
     public function __construct(
         public string $id,
         public string $billingDocumentId,

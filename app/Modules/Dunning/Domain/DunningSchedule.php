@@ -119,6 +119,26 @@ final class DunningSchedule
         return count($this->days());
     }
 
+    /**
+     * A moment moved off the weekend when the tenant only charges on business
+     * days — to the next business day's attempt hour. For a moment a person
+     * chose; the schedule's own rungs already land on business days.
+     */
+    public function onBusinessDay(Carbon $at, string $timezone): Carbon
+    {
+        $local = $at->copy()->setTimezone($timezone);
+
+        if (! $this->businessOnly() || ! $local->isWeekend()) {
+            return $at;
+        }
+
+        while ($local->isWeekend()) {
+            $local->addDay();
+        }
+
+        return $local->setTime(self::ATTEMPT_HOUR, 0);
+    }
+
     private function businessOnly(): bool
     {
         return filter_var(Config::get('ventpay.dunning.business_hours_only', true), FILTER_VALIDATE_BOOLEAN);

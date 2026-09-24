@@ -28,6 +28,9 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'GET admin/payments/{payment}' => 'finance',
         'GET admin/dunning' => 'finance',
         'GET admin/dunning/{process}' => 'finance',
+        // A felülbírálás: pénzmozgató írás, tulajdonosi döntés 2026-09-24.
+        'POST admin/dunning/{process}/reschedule' => 'finance',
+        'POST admin/dunning/{process}/stop' => 'finance',
         'GET admin/ledger' => 'finance',
         'GET admin/ledger/journal' => 'finance',
         'GET admin/tokens' => 'finance',

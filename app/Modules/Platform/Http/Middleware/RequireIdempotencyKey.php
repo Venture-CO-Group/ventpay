@@ -93,6 +93,21 @@ final class RequireIdempotencyKey
             throw $e;
         }
 
+        if ($this->failedValidationOnTheWeb($request, $response)) {
+            // A web form's validation failure is a REDIRECT carrying errors —
+            // 302, not 422 — and memoised as a success it pinned the key: the
+            // corrected resubmission, same key and a different body, was
+            // refused as key reuse. Nothing was written, so the key goes back.
+            //
+            // The contract this relies on: a web controller flashes `errors`
+            // ONLY on a path that wrote nothing. One that writes and then
+            // flashes a warning into the error bag would make its request
+            // repeatable — use another flash key for that.
+            $this->store->release($key);
+
+            return $response;
+        }
+
         if ($response->getStatusCode() >= 400) {
             // Only a successful response is memoised. A 4xx can be an
             // authorization or currency error raised *after* the provider
@@ -112,6 +127,18 @@ final class RequireIdempotencyKey
         );
 
         return $response;
+    }
+
+    private function failedValidationOnTheWeb(Request $request, Response $response): bool
+    {
+        if (! $response->isRedirection() || ! $request->hasSession()) {
+            return false;
+        }
+
+        // Flashed by THIS request — not errors left over from the last one.
+        $flashed = (array) $request->session()->get('_flash.new', []);
+
+        return in_array('errors', $flashed, true);
     }
 
     /**

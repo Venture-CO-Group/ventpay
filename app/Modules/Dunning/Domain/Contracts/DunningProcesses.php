@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Dunning\Domain\Contracts;
 
+use App\Modules\Dunning\Domain\DunningAttemptInFlight;
 use App\Modules\Dunning\Domain\DunningClaim;
+use App\Modules\Dunning\Domain\DunningNotOverridable;
 use App\Modules\Dunning\Domain\DunningProcess;
+use App\Modules\Dunning\Domain\DunningProcessNotFound;
+use App\Modules\Dunning\Domain\DunningTooSoon;
 use Illuminate\Support\Carbon;
 
 /**
@@ -53,6 +57,31 @@ interface DunningProcesses
      * @return list<DunningProcess> processes whose next attempt is due
      */
     public function due(Carbon $moment): array;
+
+    /**
+     * An administrator moves the next attempt (the override, specifikáció
+     * 20.1). The charge itself stays with the scheduled run and its claim.
+     * Active processes only; refused while an attempt is in flight.
+     *
+     *
+     * @return Carbon the moment actually set — off the weekend where the tenant only charges on business days
+     *
+     * @throws DunningProcessNotFound
+     * @throws DunningNotOverridable
+     * @throws DunningAttemptInFlight
+     * @throws DunningTooSoon
+     */
+    public function reschedule(string $processId, Carbon $at, string $reason): Carbon;
+
+    /**
+     * An administrator ends the chase, with our reason. Active or awaiting
+     * the customer; refused while an attempt is in flight.
+     *
+     * @throws DunningProcessNotFound
+     * @throws DunningNotOverridable
+     * @throws DunningAttemptInFlight
+     */
+    public function stopByAdmin(string $processId, string $reason): void;
 
     /**
      * Claim the process's due moment before the card is asked. Null when
