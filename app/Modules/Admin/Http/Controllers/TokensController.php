@@ -45,6 +45,8 @@ final class TokensController
                 'balance' => $w->balance,
                 'overdraftLimit' => $w->overdraftLimit,
                 'lowBalanceThreshold' => $w->lowBalanceThreshold,
+                // Said by the backend, with the announcement's own `<=`.
+                'lowBalance' => $w->isLow(),
             ], $page->wallets),
             'nextCursor' => $page->nextCursor,
         ]);

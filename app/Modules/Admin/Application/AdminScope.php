@@ -93,6 +93,8 @@ final readonly class AdminScope
      * the gaps between neighbouring cursors show how much the other tenants
      * wrote in between. Narrow this list, and that becomes a side channel
      * between tenants; the audit cursor would then need a per-tenant order.
+     * The token wallet's movement cursor pages by `token_transactions.sequence`,
+     * also global — the same applies to it.
      *
      * @return list<TenantSummary>
      */

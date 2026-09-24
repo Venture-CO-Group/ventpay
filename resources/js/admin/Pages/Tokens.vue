@@ -13,6 +13,8 @@ type Row = {
   balance: number
   overdraftLimit: number
   lowBalanceThreshold: number | null
+  // Said by the backend, with the low-balance announcement's own `<=`.
+  lowBalance: boolean
 }
 
 defineProps<{
@@ -45,10 +47,7 @@ const { t } = useI18n()
             <span class="tok__balance" :data-negative="row.balance < 0">{{ t('tokens.balance', { n: row.balance }) }}</span>
             <div class="tok__limits">
               <span v-if="row.overdraftLimit > 0" class="tok__meta">{{ t('tokens.overdraft', { n: row.overdraftLimit }) }}</span>
-              <span
-                v-if="row.lowBalanceThreshold !== null && row.balance <= row.lowBalanceThreshold"
-                class="tok__low"
-              >{{ t('tokens.low') }}</span>
+              <span v-if="row.lowBalance" class="tok__low">{{ t('tokens.low') }}</span>
             </div>
           </VtGlassPanel>
         </li>

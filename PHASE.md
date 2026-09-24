@@ -5475,3 +5475,16 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
 - **Csomagok nincsenek a képernyőn**, mert token-csomag entitás nem létezik —
   a vásárlás egy tranzakció, a `token_package.purchased` egy ledger-esemény. A
   token-ÁFA csomag (M6.4b, #52) nyúl ide.
+- **A review után (SHOULD-ok):** a mozgások lapozva jönnek, a legújabb elöl
+  (`sequence` szerinti kulcs; egy pénztárcán aláírásonként egy mozgás van, tehát
+  százezres lista is lehet). A lejárt, de még le nem söpört tétel `expired`
+  jelzést kap és „Lejárt — leírásra vár" felirattal látszik. A tételek maradéka
+  tételenkénti korrelált összeg, mint az írási oldalon, nem a bérlő összes
+  allokációjának csoportosítása. Az „alacsony egyenleg" a backendtől jön
+  (`TokenWallet::isLow()`, ugyanaz a `<=`, mint a bejelentésé). Rögzített
+  invariáns: a nyitott tételek maradékának összege = `max(egyenleg, 0)`.
+- **Talált hiba az írási oldalon, még nincs javítva:** a lejárt, de még le nem
+  söpört tétel **elkölthető** — a `DatabaseTokenWallets::openLots()` nem szűr
+  `expires_at`-ra, a spec 16.2 szerint a lejárt token elvész. Ha a söprés késik
+  vagy elbukik, a fogyasztás lejárt tokent von le, és a 2300 → 4200 átvezetés
+  rossz jogcímen történik. Külön packet, c-3d előtt, teszt előbb.

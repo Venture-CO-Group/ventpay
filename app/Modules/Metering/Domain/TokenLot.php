@@ -17,5 +17,11 @@ final readonly class TokenLot
         public int $remaining,
         public ?Carbon $expiresAt,
         public Carbon $purchasedAt,
+        /**
+         * Past its expiry and not yet swept. The tokens are still there — the
+         * write side would use them — but the lot is waiting for a write-off,
+         * and a failed sweep leaves it waiting silently unless the screen says so.
+         */
+        public bool $expired = false,
     ) {}
 }

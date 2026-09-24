@@ -361,7 +361,7 @@ export default {
         back: 'Összes pénztárca',
         lots: 'Még felhasználható tokenek, a felhasználás sorrendjében',
         noLots: 'Egyik vásárlásban sincs már token.',
-        transactions: 'Mozgások',
+        transactions: 'Mozgások, a legújabb elöl',
         noTransactions: 'Nincs mozgás.',
         at: 'Időpont',
         kind: 'Fajta',
@@ -371,6 +371,8 @@ export default {
         purchasedAt: 'Vásárolva',
         purchased: 'Vásárolt',
         remaining: 'Maradt',
+        expired: 'Lejárt — leírásra vár',
+        older: 'Régebbi mozgások',
     },
     tokenKind: {
         purchase: 'Vásárlás',

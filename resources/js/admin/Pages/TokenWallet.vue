@@ -6,9 +6,10 @@ import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 
 type Transaction = { kind: string; amount: number; expiresAt: string | null; createdAt: string }
-type Lot = { purchased: number; remaining: number; expiresAt: string | null; purchasedAt: string }
+// `expired`: past its expiry and not yet swept — waiting for a write-off.
+type Lot = { purchased: number; remaining: number; expiresAt: string | null; purchasedAt: string; expired: boolean }
 
-defineProps<{
+const props = defineProps<{
   wallet: {
     id: string
     customerId: string
@@ -17,13 +18,20 @@ defineProps<{
     balance: number
     overdraftLimit: number
     lowBalanceThreshold: number | null
+    lowBalance: boolean
   }
+  // Newest first, a page at a time.
   transactions: Transaction[]
+  nextCursor?: string | null
   // In the order they will be consumed — the write side's own FIFO order.
   lots: Lot[]
 }>()
 
 const { t } = useI18n()
+
+const olderHref = computed(() =>
+  props.nextCursor ? `/admin/tokens/${props.wallet.id}?cursor=${encodeURIComponent(props.nextCursor)}` : null,
+)
 
 const txColumns = computed<VtColumn<Transaction>[]>(() => [
   { key: 'createdAt', label: t('tokenWallet.at'), mono: true },
@@ -48,6 +56,7 @@ const lotColumns = computed<VtColumn<Lot>[]>(() => [
     <h1 class="tw__title">{{ wallet.customerName ?? t('tokens.unknownCustomer') }}</h1>
     <p class="tw__meta">
       <span class="tw__code">{{ wallet.productKey }}</span> · {{ t('tokens.balance', { n: wallet.balance }) }}
+      <span v-if="wallet.lowBalance" class="tw__expired">{{ t('tokens.low') }}</span>
     </p>
 
     <VtGlassPanel as="section" class="tw__panel" :aria-label="t('tokenWallet.lots')">
@@ -55,7 +64,13 @@ const lotColumns = computed<VtColumn<Lot>[]>(() => [
       <p v-if="!lots.length" class="tw__meta">{{ t('tokenWallet.noLots') }}</p>
       <div v-else class="tw__scroll">
         <VtTable :columns="lotColumns" :rows="lots" :caption="t('tokenWallet.lots')">
-          <template #cell="{ value }">{{ value ?? t('tokenWallet.never') }}</template>
+          <template #cell="{ row, column, value }">
+            <template v-if="column.key === 'expiresAt'">
+              {{ value ?? t('tokenWallet.never') }}
+              <span v-if="row.expired" class="tw__expired">{{ t('tokenWallet.expired') }}</span>
+            </template>
+            <template v-else>{{ value }}</template>
+          </template>
         </VtTable>
       </div>
     </VtGlassPanel>
@@ -71,6 +86,7 @@ const lotColumns = computed<VtColumn<Lot>[]>(() => [
           </template>
         </VtTable>
       </div>
+      <Link v-if="olderHref" :href="olderHref" class="tw__back">{{ t('tokenWallet.older') }}</Link>
     </VtGlassPanel>
   </AdminLayout>
 </template>
@@ -112,6 +128,13 @@ const lotColumns = computed<VtColumn<Lot>[]>(() => [
   margin: 0;
   color: var(--vt-text-subtle);
   font-size: var(--vt-fs-body-sm);
+}
+
+.tw__expired {
+  margin-inline-start: var(--vt-space-2);
+  color: var(--vt-color-warning);
+  font-size: var(--vt-fs-body-sm);
+  font-weight: var(--vt-weight-semibold);
 }
 
 .tw__scroll {

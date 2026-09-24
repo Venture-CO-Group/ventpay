@@ -8,9 +8,11 @@ use App\Modules\Metering\Domain\Contracts\TokenBrowse;
 use App\Modules\Metering\Domain\TokenLot;
 use App\Modules\Metering\Domain\TokenTransaction;
 use App\Modules\Metering\Domain\TokenTransactionKind;
+use App\Modules\Metering\Domain\TokenTransactionPage;
 use App\Modules\Metering\Domain\TokenWallet;
 use App\Modules\Metering\Domain\TokenWalletPage;
 use App\Modules\Platform\Domain\Paging\KeysetCursor;
+use App\Modules\Platform\Domain\Paging\SequenceCursor;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
@@ -60,27 +62,43 @@ final readonly class DatabaseTokenBrowse implements TokenBrowse
         return $row === null ? null : TokenWalletRows::wallet($row);
     }
 
-    public function transactions(string $walletId): array
+    public function transactions(string $walletId, ?string $cursor = null, int $limit = 25): TokenTransactionPage
     {
         if (! Str::isUuid($walletId)) {
-            return [];
+            return new TokenTransactionPage([]);
         }
 
+        $limit = max(1, min($limit, 100));
+
         // Named columns: the caller's reference and consumption key never
-        // leave the database for this read.
-        return $this->table('token_transactions')
-            ->select(['kind', 'amount', 'expires_at', 'created_at'])
+        // leave the database for this read. By `sequence`, the order they
+        // were written in — `created_at` ties inside one request.
+        $query = $this->table('token_transactions')
+            ->select(['kind', 'amount', 'expires_at', 'created_at', 'sequence'])
             ->where('wallet_id', $walletId)
-            // By `sequence`, the order they were written in — the order the
-            // write side's FIFO uses. `created_at` ties inside one request,
-            // and the random id would decide.
-            ->orderBy('sequence')->get()
-            ->map(fn (object $row): TokenTransaction => new TokenTransaction(
+            ->orderByDesc('sequence')
+            ->limit($limit + 1);
+
+        $before = SequenceCursor::decode($cursor);
+
+        if ($before !== null) {
+            $query->where('sequence', '<', $before->sequence);
+        }
+
+        $rows = $query->get()->all();
+        $hasMore = count($rows) > $limit;
+        $rows = array_slice($rows, 0, $limit);
+        $last = $rows === [] ? null : $rows[count($rows) - 1];
+
+        return new TokenTransactionPage(
+            transactions: array_map(fn (object $row): TokenTransaction => new TokenTransaction(
                 kind: TokenTransactionKind::from((string) $row->kind),
                 amount: (int) $row->amount,
                 expiresAt: $row->expires_at === null ? null : Carbon::parse((string) $row->expires_at),
                 createdAt: Carbon::parse((string) $row->created_at),
-            ))->values()->all();
+            ), $rows),
+            nextCursor: $hasMore && $last !== null ? SequenceCursor::at((int) $last->sequence)->encode() : null,
+        );
     }
 
     public function openLots(string $walletId): array
@@ -89,17 +107,17 @@ final readonly class DatabaseTokenBrowse implements TokenBrowse
             return [];
         }
 
-        $taken = $this->table('token_allocations')
-            ->selectRaw('lot_id, sum(amount) as taken')
-            ->groupBy('lot_id');
+        // A CORRELATED sum per lot, as the write side does — it reaches the
+        // `(tenant_id, lot_id)` index. The first version joined a subquery
+        // grouping every allocation of the tenant, read on every detail view.
+        $remaining = 't.amount - coalesce((select sum(a.amount) from token_allocations a where a.lot_id = t.id), 0)';
 
         return $this->table('token_transactions as t')
-            ->leftJoinSub($taken, 'a', 'a.lot_id', '=', 't.id')
             ->select(['t.amount', 't.expires_at', 't.created_at'])
-            ->selectRaw('t.amount - coalesce(a.taken, 0) as remaining')
+            ->selectRaw("{$remaining} as remaining")
             ->where('t.wallet_id', $walletId)
             ->where('t.kind', TokenTransactionKind::Purchase->value)
-            ->whereRaw('t.amount - coalesce(a.taken, 0) > 0')
+            ->whereRaw("{$remaining} > 0")
             // The same order `DatabaseTokenWallets::openLots()` consumes in,
             // so the screen lists the lots in the order they will be used.
             ->orderBy('t.sequence')->get()
@@ -108,6 +126,7 @@ final readonly class DatabaseTokenBrowse implements TokenBrowse
                 remaining: (int) $row->remaining,
                 expiresAt: $row->expires_at === null ? null : Carbon::parse((string) $row->expires_at),
                 purchasedAt: Carbon::parse((string) $row->created_at),
+                expired: $row->expires_at !== null && Carbon::parse((string) $row->expires_at)->lte(now()),
             ))->values()->all();
     }
 

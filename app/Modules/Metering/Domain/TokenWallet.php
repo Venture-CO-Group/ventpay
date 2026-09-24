@@ -17,4 +17,13 @@ final readonly class TokenWallet
         public int $overdraftLimit = 0,
         public ?int $lowBalanceThreshold = null,
     ) {}
+
+    /**
+     * At or under the low-balance threshold — the same `<=` the low-balance
+     * announcement uses, said in one place instead of in each screen.
+     */
+    public function isLow(): bool
+    {
+        return $this->lowBalanceThreshold !== null && $this->balance <= $this->lowBalanceThreshold;
+    }
 }

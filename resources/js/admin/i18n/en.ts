@@ -372,7 +372,7 @@ export default {
         back: 'All wallets',
         lots: 'Tokens still available, in the order they will be used',
         noLots: 'No tokens left in any purchase.',
-        transactions: 'Movements',
+        transactions: 'Movements, newest first',
         noTransactions: 'No movements.',
         at: 'When',
         kind: 'Kind',
@@ -382,6 +382,8 @@ export default {
         purchasedAt: 'Bought',
         purchased: 'Bought',
         remaining: 'Left',
+        expired: 'Expired — awaiting write-off',
+        older: 'Older movements',
     },
     // One per `TokenTransactionKind` case, tied to the CHECK constraint.
     tokenKind: {
