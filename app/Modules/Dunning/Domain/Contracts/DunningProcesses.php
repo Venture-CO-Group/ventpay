@@ -62,5 +62,8 @@ interface DunningProcesses
         string $outcome,
         ?string $failureCode = null,
         ?string $paymentId = null,
+        // The moment the caller saw the process due. An overlapping pass
+        // whose process has moved on since stands down.
+        ?Carbon $scheduledFor = null,
     ): void;
 }

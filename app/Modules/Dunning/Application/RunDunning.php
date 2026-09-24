@@ -116,7 +116,7 @@ final readonly class RunDunning
             // Skipped, not failed. "Nothing to pay with" is not the issuer
             // declining, and it must not spend one of the schedule's attempts
             // as though the card had been asked.
-            $this->processes->recordAttempt($process->id, 'skipped');
+            $this->processes->recordAttempt($process->id, 'skipped', scheduledFor: $process->nextAttemptAt);
 
             return false;
         }
@@ -148,7 +148,7 @@ final readonly class RunDunning
                 'payment_id' => $e->paymentId,
             ]);
 
-            $this->processes->recordAttempt($process->id, 'conflicted');
+            $this->processes->recordAttempt($process->id, 'conflicted', scheduledFor: $process->nextAttemptAt);
 
             return false;
         } catch (Throwable $e) {
@@ -166,18 +166,18 @@ final readonly class RunDunning
                 'exception' => $e::class,
             ]);
 
-            $this->processes->recordAttempt($process->id, 'deferred');
+            $this->processes->recordAttempt($process->id, 'deferred', scheduledFor: $process->nextAttemptAt);
 
             return false;
         }
 
         if ($payment->state === PaymentState::Succeeded) {
-            $this->processes->recordAttempt($process->id, 'succeeded', null, $payment->id);
+            $this->processes->recordAttempt($process->id, 'succeeded', null, $payment->id, $process->nextAttemptAt);
 
             return true;
         }
 
-        $this->processes->recordAttempt($process->id, 'failed', $payment->failureCode, $payment->id);
+        $this->processes->recordAttempt($process->id, 'failed', $payment->failureCode, $payment->id, $process->nextAttemptAt);
 
         return false;
     }

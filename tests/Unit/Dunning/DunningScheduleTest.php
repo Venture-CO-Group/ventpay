@@ -116,3 +116,21 @@ it('az ÜRES ütemterv nem jelent végtelen türelmet', function () {
 
     expect((new DunningSchedule)->attemptAt(1, Carbon::now(), 'Europe/Budapest'))->toBeNull();
 });
+
+it('notBefore: a jövőbeli fokhoz nem nyúl', function () {
+    $at = Carbon::parse('2026-05-26T10:00:00+02:00');
+
+    expect((new DunningSchedule)->notBefore($at, Carbon::parse('2026-05-25T12:00:00+02:00'), 'Europe/Budapest')->equalTo($at))->toBeTrue();
+});
+
+it('notBefore: a múltbeli fok a következő kísérleti órára kerül, munkanapra tolva', function (string $now, string $expected) {
+    $moved = (new DunningSchedule)->notBefore(Carbon::parse('2026-01-01T10:00:00+01:00'), Carbon::parse($now), 'Europe/Budapest');
+
+    expect($moved->copy()->setTimezone('Europe/Budapest')->format('Y-m-d H:i'))->toBe($expected);
+})->with([
+    'hétfő reggel, óra előtt → aznap' => ['2026-05-25T07:00:00+02:00', '2026-05-25 10:00'],
+    'pontosan az órában → holnap' => ['2026-05-25T10:00:00+02:00', '2026-05-26 10:00'],
+    'péntek késő este (UTC-ben még péntek) → hétfő' => ['2026-05-29T21:30:00Z', '2026-06-01 10:00'],
+    'márciusi óraátállítás hétvégéje → hétfő 10:00 helyi' => ['2026-03-28T12:00:00+01:00', '2026-03-30 10:00'],
+    'októberi óraátállítás hétvégéje → hétfő 10:00 helyi' => ['2026-10-24T12:00:00+02:00', '2026-10-26 10:00'],
+]);

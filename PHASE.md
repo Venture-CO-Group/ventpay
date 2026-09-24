@@ -5583,13 +5583,36 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
   különben holnap), munkanapra tolva, ha a bérlő csak munkanapon terhel.
 - **Nem tranzakciós kísérlet-rögzítés.** A `recordAttempt` a kísérlet-sort és
   az `attempts`/`next_attempt_at` frissítést külön írta. Megmérve, mi múlt
-  rajta: a fizetési kísérlet kulcsa `payment:{id}:{ordinal}`, és az ordinal
-  kísérletenként NŐ — tehát egy megszakadás utáni újrafutás NEM ugyanazt a
-  kulcsot küldi. Dupla pénzt nem terhelt (a sikeres fizetést a bizonylat
-  állapota, a folyamatban lévőt a `collect` őre fogja meg), de egy elutasított
-  kártyát ütemen kívül, azonnal újra megkérdezett. Most egy tranzakció, a
-  folyamat sorának zárja alatt.
+  rajta: egy sikertelen fizetést a `collect()` soha nem használ újra, tehát a
+  megszakadás utáni újrafutás ÚJ fizetési sort nyit, új kulccsal — a
+  szolgáltató nem ismeri fel ismétlésként. Dupla pénzt nem terhelt (a sikeres
+  fizetést a bizonylat állapota, az élőt a `payments_one_live_per_document`
+  index fogja meg), de egy elutasított kártyát ütemen kívül újra megkérdezett.
+  Most egy tranzakció, a folyamat sorának zárja alatt.
+- **A review MUST-ja:** a sikertelen kísérlet UTÁNI fok is a `started_at`-tól
+  számolódott, tehát egy felélesztett régi folyamat a második, harmadik,
+  negyedik fokot is a múltba kapta — óránként egy terhelés, az ütemterv egy
+  délután alatt elfogyott. A `notBefore()` itt is fut.
+- **Átfedő futás:** a zár sorba állítja a két futást, és a második egy újabb
+  fokot égetett volna el. Most a hívó átadja, milyen időpontra látta
+  esedékesnek a folyamatot (`scheduledFor`), és a zár után félreáll, ha a
+  folyamat azóta továbblépett — ugyanaz az eredmény, amit korábban az egyedi
+  index adott.
+- **A kártya leválasztása a commit UTÁN** fut: a `detachPaymentMethod`
+  szolgáltatót hív, és helyben ELŐBB választ le; tranzakción belül egy
+  szolgáltatói hiba a helyi leválasztást is visszagurítaná. Ez az ág normál
+  úton elérhetetlen (a `settle()` már leválasztotta), ezért teszt nem méri —
+  kimondott rés.
+- **Nyitva, a c-3d elé:** (a) a szolgáltatói hívás és a `recordAttempt`
+  közötti rés — ott egy összeomlás után a következő futás újra kérdez; a
+  valódi megoldás egy „folyamatban” kísérlet-sor a terhelés ELŐTT, amit a
+  `due()` kihagy. (b) A `deferred`/`conflicted` újraütemezés (`now + N s`)
+  nem nézi a `business_hours_only`-t: egy pénteki szolgáltatói kiesés után
+  szombaton is próbálkozik. (c) Egy `schedule_days` 0 (azonnali első fok)
+  most a következő kísérleti órára kerül, ha a folyamat az óra után nyílik —
+  az alapértelmezés `[1,3,5,7]`, ma hatása nincs.
 - **És a levél a commit UTÁN megy** (`afterCommit`): a tranzakción belül
   küldve egy visszagurult állapotról is szólt volna az ügyfélnek. Ma a null
-  mailer logol, de a ventMail bekötésekor ez már valódi levél lenne.
+  mailer logol, de a ventMail bekötésekor ez már valódi levél lenne. Egy
+  commit utáni levélhiba logol, és nem állítja meg a bérlő futását.
 

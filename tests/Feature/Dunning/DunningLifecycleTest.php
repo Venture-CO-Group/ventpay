@@ -369,3 +369,54 @@ it('visszagurult kísérletről nem megy levél — az értesítés a commit UT�
     expect($sent)->toBe([])
         ->and(DB::table('dunning_processes')->where('id', $processId)->value('state'))->toBe('active');
 });
+
+it('a sikertelen kísérlet UTÁNI fok sem kerülhet a múltba — egy újraindított régi folyamaton sem', function () {
+    Event::dispatch(dunning_failure($this->documentId, 'authentication_required'));
+    Carbon::setTestNow(Carbon::parse('2026-05-23T09:00:00+02:00'));
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+    $processId = (string) DB::table('dunning_processes')->value('id');
+
+    // Monday 10:00, the clamped first rung is tried and declined. Rung two,
+    // counted from the start, would be 05-07: charged again at the next
+    // hourly pass, and the whole schedule spent in an afternoon.
+    Carbon::setTestNow(Carbon::parse('2026-05-25T10:00:00+02:00'));
+    $this->dunning->recordAttempt($processId, 'failed', 'insufficient_funds', (string) Str::uuid());
+
+    $next = Carbon::parse((string) DB::table('dunning_processes')->value('next_attempt_at'));
+
+    expect($next->greaterThan(Carbon::now()))->toBeTrue()
+        ->and($next->copy()->setTimezone('Europe/Budapest')->format('Y-m-d H:i'))->toBe('2026-05-26 10:00');
+});
+
+it('egy átfedő futás a zár után félreáll, ha a folyamatot közben már továbbléptették — nem éget el még egy fokot', function () {
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+    $processId = (string) DB::table('dunning_processes')->value('id');
+    $seen = Carbon::parse((string) DB::table('dunning_processes')->value('next_attempt_at'));
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T10:00:00+02:00'));
+
+    // Both passes saw the same due process. The first records its attempt.
+    $this->dunning->recordAttempt($processId, 'failed', 'insufficient_funds', (string) Str::uuid(), $seen);
+    // The second arrives after it, with the moment it saw — now stale.
+    $this->dunning->recordAttempt($processId, 'failed', 'insufficient_funds', (string) Str::uuid(), $seen);
+
+    expect(DB::table('dunning_attempts')->where('dunning_process_id', $processId)->count())->toBe(1)
+        ->and((int) DB::table('dunning_processes')->where('id', $processId)->value('attempts'))->toBe(1);
+});
+
+it('a saját tranzakciója után a skipped ág TÉNYLEG elküldi a levelet', function () {
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+    $processId = (string) DB::table('dunning_processes')->value('id');
+
+    $sent = [];
+    $mailer = Mockery::mock(Mailer::class);
+    $mailer->shouldReceive('send')->andReturnUsing(function (MailMessage $message) use (&$sent): void {
+        $sent[] = $message->template;
+    });
+    app()->instance(Mailer::class, $mailer);
+    app()->forgetInstance(DunningProcesses::class);
+
+    app(DunningProcesses::class)->recordAttempt($processId, 'skipped');
+
+    expect($sent)->toBe(['dunning.customer_action_required']);
+});

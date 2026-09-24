@@ -187,16 +187,22 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         string $outcome,
         ?string $failureCode = null,
         ?string $paymentId = null,
+        ?Carbon $scheduledFor = null,
     ): void {
         // ONE transaction for the attempt row and everything it moves on the
         // process. Written apart, an interruption between them left the row
         // standing and `attempts`/`next_attempt_at` unmoved: the next pass
         // saw the process due again and asked the card once more, off the
-        // schedule — under a NEW payment attempt key, because the ordinal
-        // counts attempts, so nothing downstream would have recognised it as
-        // a repeat. Under the row lock, so two overlapping passes queue.
+        // schedule. And it was not recognised downstream as a repeat: a
+        // failed payment is never reused, so the rerun opened a NEW payment
+        // with a new key. (No money moved twice — a settled payment marks the
+        // document paid, and `payments_one_live_per_document` holds a live
+        // one — but a declined card was asked again, off schedule.)
+        //
+        // What this does NOT close: the gap between the provider call and
+        // this write, which is outside any transaction. See PHASE.md c-3d0.
         $this->database->connection()->transaction(
-            fn () => $this->recordAttemptLocked($processId, $outcome, $failureCode, $paymentId)
+            fn () => $this->recordAttemptLocked($processId, $outcome, $failureCode, $paymentId, $scheduledFor)
         );
     }
 
@@ -205,10 +211,23 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         string $outcome,
         ?string $failureCode,
         ?string $paymentId,
+        ?Carbon $scheduledFor,
     ): void {
         $process = $this->processes()->where('id', $processId)->lockForUpdate()->first();
 
         if ($process === null || (string) $process->state !== 'active') {
+            return;
+        }
+
+        // Two overlapping passes both saw this process due. Under the lock
+        // they queue, and without this the second would record a second
+        // attempt for the same moment and burn a second rung. It stands down
+        // when the process has moved on since it looked — the same outcome
+        // the unique index used to give when the two raced unlocked.
+        if ($scheduledFor !== null && (
+            $process->next_attempt_at === null
+            || ! Carbon::parse((string) $process->next_attempt_at)->equalTo($scheduledFor)
+        )) {
             return;
         }
 
@@ -402,11 +421,17 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             return;
         }
 
+        $timezone = $this->tenantRecords->timezone();
         $next = $this->schedule->attemptAt(
             $position + 1,
             Carbon::parse((string) $process->started_at),
-            $this->tenantRecords->timezone(),
+            $timezone,
         );
+
+        // Counted from the start, a resumed process's next rung is in the
+        // past — and the next hourly pass would ask the card again at once,
+        // then again, until the schedule was spent in an afternoon.
+        $next = $next === null ? null : $this->schedule->notBefore($next, Date::now(), $timezone);
 
         if ($next === null) {
             $this->end($processId, 'exhausted', 'schedule_spent', $failureCode);
@@ -519,7 +544,18 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             ],
         );
 
-        $this->database->connection()->afterCommit(fn () => $this->mailer->send($message));
+        $this->database->connection()->afterCommit(function () use ($message, $id): void {
+            try {
+                $this->mailer->send($message);
+            } catch (Throwable $e) {
+                // After commit, the decision stands; a mail that failed must
+                // not take the rest of the tenant's pass down with it.
+                Log::error('The dunning customer notice could not be sent.', [
+                    'dunning_process_id' => $id,
+                    'exception' => $e::class,
+                ]);
+            }
+        });
     }
 
     /**
@@ -530,6 +566,16 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
      * wrong one leaves the stolen card on file while removing a good one.
      */
     private function detachMethodFor(?string $paymentId, string $reason): void
+    {
+        // After commit, and outside any transaction: this reaches the
+        // provider, and `detachPaymentMethod` detaches locally FIRST — its
+        // whole guarantee. Inside a transaction, a provider error would roll
+        // the local detach back, and the row lock would be held for the
+        // network call.
+        $this->database->connection()->afterCommit(fn () => $this->detachMethodNow($paymentId, $reason));
+    }
+
+    private function detachMethodNow(?string $paymentId, string $reason): void
     {
         if ($paymentId === null) {
             return;
