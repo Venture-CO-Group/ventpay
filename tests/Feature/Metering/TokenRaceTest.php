@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Metering\Domain\ConsumptionKeyReused;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
+use App\Modules\Metering\Domain\InsufficientTokens;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\Events\QueryExecuted;
@@ -171,11 +172,20 @@ it('a KÖZBEN elköltött tételt nem járatja le', function () {
     $wallet = $this->wallets->open($this->customer, 'ventsign')->id;
     $this->wallets->purchase($wallet, 10, 'pkg:starter', Carbon::parse('2026-05-05T23:59:59+02:00'));
 
-    // A pásztázás 10 maradékot látott. Mire a zárhoz érünk, egy fogyasztás
-    // elvitte — a zár alatti újraolvasás nélkül a tárca a vevő valódi
-    // egyenlege alá csúszna, és ugyanaz a tíz token kétszer lenne bevétel.
+    // A pásztázás 10 maradékot látott. Mire a zárhoz érünk, egy párhuzamos
+    // fogyasztás a lejárt tételt MÁR LEÍRTA (a fogyasztás a zárja alatt
+    // elévülteti a lejárt tételeket, spec 16.2 — és a lejárt tokent el nem
+    // költheti, tehát ő maga elutasítódik). A zár alatti újraolvasás nélkül a
+    // pásztázás ugyanazt a tíz tokent másodszor is leírná: a tárca a vevő
+    // valódi egyenlege alá csúszna, és a tíz token kétszer lenne bevétel.
+    //
+    // A teszt korábban egy lejárt tétel ELKÖLTÉSÉVEL idézte elő a versenyt —
+    // pont azzal, amit a spec tilt, és amit a fogyasztás már nem enged.
     tokenRace('for update', function () use ($wallet): void {
-        $this->wallets->consume($wallet, 10, 'ventsign:envelope_9f3a');
+        try {
+            $this->wallets->consume($wallet, 10, 'ventsign:envelope_9f3a');
+        } catch (InsufficientTokens) {
+        }
     });
 
     Carbon::setTestNow(Carbon::parse('2026-05-08T10:00:00+02:00'));
@@ -184,7 +194,8 @@ it('a KÖZBEN elköltött tételt nem járatja le', function () {
 
     expect($expired)->toBe(0);
     expect($this->wallets->balance($wallet))->toBe(0);
-    expect(DB::table('token_transactions')->where('kind', 'expiry')->count())->toBe(0);
+    expect(DB::table('token_transactions')->where('kind', 'expiry')->count())->toBe(1);
+    expect(DB::table('token_transactions')->where('kind', 'consumption')->count())->toBe(0);
 });
 
 it('EGY tétel bukása nem viszi magával a többit', function () {
@@ -211,4 +222,35 @@ it('EGY tétel bukása nem viszi magával a többit', function () {
     Log::shouldHaveReceived('error')->withArgs(
         fn (string $message): bool => str_contains($message, 'could not be expired')
     )->once();
+});
+
+it('ha egy lejárt tétel leírása fogyasztáskor elbukik, a fogyasztás nem 500, és a lejárt tokent akkor sem költi el', function () {
+    $wallet = $this->wallets->open($this->customer, 'ventsign')->id;
+    $expiredLot = $this->wallets->purchase($wallet, 10, 'pkg:old', Carbon::parse('2026-05-05T23:59:59+02:00'))->id;
+    $liveLot = $this->wallets->purchase($wallet, 20, 'pkg:new', Carbon::parse('2026-06-30T23:59:59+02:00'))->id;
+
+    Carbon::setTestNow(Carbon::parse('2026-05-08T10:00:00+02:00'));
+    Log::spy();
+
+    // The lapse's write-off is refused once — the first allocation insert of
+    // the consumption is the lapse's.
+    tokenRace('insert into "token_allocations"', function (): void {
+        throw new RuntimeException('a lot that will not be written off');
+    });
+
+    // 30 on the balance, but 10 of it expired: 20 spendable, and a refusal
+    // is a refusal (409), not a server error.
+    expect(fn () => $this->wallets->consume($wallet, 25, 'ventsign:envelope_big'))
+        ->toThrow(InsufficientTokens::class);
+
+    tokenRace('insert into "token_allocations"', function (): void {
+        throw new RuntimeException('a lot that will not be written off');
+    });
+
+    $movement = $this->wallets->consume($wallet, 15, 'ventsign:envelope_small');
+
+    // All fifteen from the live lot; the expired one is untouched.
+    expect(DB::table('token_allocations')->where('transaction_id', $movement->id)->pluck('amount', 'lot_id')->all())
+        ->toBe([$liveLot => 15])
+        ->and((int) DB::table('token_allocations')->where('lot_id', $expiredLot)->sum('amount'))->toBe(0);
 });
