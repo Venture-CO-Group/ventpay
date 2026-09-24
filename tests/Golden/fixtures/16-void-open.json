@@ -1,0 +1,21 @@
+{
+  "name": "Nyitott bizonylat érvénytelenítése",
+  "source": "A PR #46 biztonsági reviewere találta: a `billing_document.voided` eseménynek nem volt ledger-leképzése, a `LedgerMapper` pedig a leképzés nélküli eseményt csendben átugorja — miközben érvényteleníteni csak NYITOTT, azaz már véglegesített és lekönyvelt bizonylatot lehet. Egy érvénytelen bizonylat követelése, árbevétele és fizetendő ÁFÁ-ja így a ledgerben maradt. Az érvénytelenítés a teljesítés meg nem történtét mondja ki (szemben a leírással, ahol a teljesítés megtörtént és a bevétel marad): a véglegesítés MINDEN sora visszafordul, tehát a nettó hatás nulla. A publikált `total_minor` a bizonylat végösszege marad (a /v1 webhook szerződése); a leképzés a belső `ledger_outstanding_minor` és `ledger_outstanding_tax_minor` mezőkből dolgozik (a webhook tiltólistáján). ÚJ fixture, meglévő nem változott.",
+  "net_zero": true,
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-16", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}},
+    {"name": "billing_document.voided", "payload": {"billing_document_id": "bd-16", "total_minor": 12700, "ledger_outstanding_minor": 12700, "ledger_outstanding_tax_minor": 2700, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "HUF", "lines": [
+      ["1200", "D", 12700, 12700],
+      ["4100", "C", 10000, 10000],
+      ["2100", "C", 2700, 2700]
+    ]},
+    {"description": "Billing document voided", "currency": "HUF", "lines": [
+      ["4100", "D", 10000, 10000],
+      ["2100", "D", 2700, 2700],
+      ["1200", "C", 12700, 12700]
+    ]}
+  ]
+}

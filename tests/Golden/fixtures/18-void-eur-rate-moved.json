@@ -1,0 +1,25 @@
+{
+  "name": "Devizás bizonylat érvénytelenítése, miközben az árfolyam elmozdult",
+  "source": "A PR #47 biztonsági reviewere mérte: az első alak az érvénytelenítés NAPJÁNAK árfolyamán váltotta át a visszafordítást, és egy 127,00 EUR-s bizonylat (véglegesítve 400-on, érvénytelenítve 410-en) forintban 1200 = −1270, 4100 = +1000, 2100 = +270 maradványt hagyott: negatív árbevételt és csökkentett fizetendő ÁFÁ-t egy meg nem történt teljesítés után. A forint-oszlop a könyvviteli pénznem. Az IDŐSZAK az érvénytelenítés napja (augusztus 14.), az ÁTVÁLTÁS viszont az eredeti véglegesítés jegyzése (`ledger_fx_as_of`) — ugyanaz az elv, amiért a `LedgerPoster::reverse()` az eredeti `fx_rate_id`-t viszi át. A módosító/érvénytelenítő okirat forint-ÁFÁ-jának árfolyamát a HUMAN-QUEUE #1 könyvelője erősítse meg. ÚJ fixture.",
+  "net_zero": true,
+  "fx": [
+    {"currency": "EUR", "rate": "400", "quote_date": "2026-08-10", "unit": 1},
+    {"currency": "EUR", "rate": "410", "quote_date": "2026-08-14", "unit": 1}
+  ],
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-18", "total_minor": 12700, "tax_minor": 2700, "currency": "EUR", "occurred_at": "2026-08-10T10:00:00+00:00"}},
+    {"name": "billing_document.voided", "payload": {"billing_document_id": "bd-18", "total_minor": 12700, "ledger_outstanding_minor": 12700, "ledger_outstanding_tax_minor": 2700, "ledger_fx_as_of": "2026-08-10T10:00:00+00:00", "currency": "EUR", "occurred_at": "2026-08-14T10:00:00+00:00"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "EUR", "lines": [
+      ["1200", "D", 12700, 50800],
+      ["4100", "C", 10000, 40000],
+      ["2100", "C", 2700, 10800]
+    ]},
+    {"description": "Billing document voided", "currency": "EUR", "lines": [
+      ["4100", "D", 10000, 40000],
+      ["2100", "D", 2700, 10800],
+      ["1200", "C", 12700, 50800]
+    ]}
+  ]
+}

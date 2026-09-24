@@ -71,6 +71,12 @@ final readonly class PublishedPayload
         // not take away a documented `/v1` field. Reconciliation against the
         // provider is ours to do, and `ventpay:reconcile` is where it happens.
         'payment_reference',
+        // What a void leaves for the ledger to reverse, and the quotation
+        // date to convert it at. The ledger's business; the first version
+        // named them without the prefix, and this deny-list let them out.
+        'ledger_outstanding_minor',
+        'ledger_outstanding_tax_minor',
+        'ledger_fx_as_of',
     ];
 
     public const REDACTED = '[not published]';

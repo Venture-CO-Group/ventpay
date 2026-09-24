@@ -865,6 +865,26 @@ return [
                         ['account' => '1200', 'side' => 'credit', 'amount' => 'net'],
                     ],
                 ],
+                // Voided: the supply did not happen, so — unlike the write-off,
+                // where the revenue stays — everything the finalisation booked
+                // is taken back. But only WHAT IS STILL STANDING: a credit note
+                // has already reversed its own share (base, tax and claim)
+                // through its own entry, and reversing the document's total
+                // here would take that share out a second time.
+                //
+                // THIS WAS MISSING until the PR #46 review found it: only an
+                // open — already booked — document can be voided, and the
+                // mapper skips an event it has no mapping for, so a void
+                // document's receivable, revenue and VAT stayed in the ledger.
+                // `ventpay:ledger-backfill-voids` books the ones voided before.
+                'voided' => [
+                    'description' => 'Billing document voided',
+                    'lines' => [
+                        ['account' => '4100', 'side' => 'debit', 'amount' => 'outstanding_net'],
+                        ['account' => '2100', 'side' => 'debit', 'amount' => 'outstanding_tax'],
+                        ['account' => '1200', 'side' => 'credit', 'amount' => 'outstanding'],
+                    ],
+                ],
                 // The other half: a human act, after the write-off, reducing
                 // the output tax and clearing what was left of the claim.
                 //

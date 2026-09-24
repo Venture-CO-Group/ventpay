@@ -8,6 +8,7 @@ use App\Modules\Fx\Domain\Contracts\Fx;
 use App\Modules\Ledger\Domain\HufNormalisation;
 use App\Modules\Ledger\Domain\LedgerMapper;
 use App\Modules\Ledger\Domain\PostedEntry;
+use App\Modules\Ledger\Domain\UnmappedLedgerEvent;
 use App\Modules\Ledger\Infrastructure\LedgerPoster;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Tenants;
@@ -88,8 +89,14 @@ final readonly class PostLedgerEntries
             // converted at yesterday's quotation and fall into the previous
             // business year, while the reconciliation, which already works in
             // the tenant's zone, puts it in this one.
+            // The PERIOD follows when it happened; the CONVERSION, when the
+            // event says so, follows an earlier moment — a void converts at
+            // the finalisation's quotation, so its forint lines cancel the
+            // ones that were booked (`VoidEvent::payload`).
             $moment = Carbon::instance($draft->occurredAt ?? Date::now()->toDateTimeImmutable());
-            $onDate = $moment->setTimezone($this->tenantRecords->timezone())->format('Y-m-d');
+            $onDate = $this->conversionMoment($event, $moment)
+                ->setTimezone($this->tenantRecords->timezone())
+                ->format('Y-m-d');
 
             $normalised = HufNormalisation::apply($draft, $this->fx, $onDate);
 
@@ -100,5 +107,41 @@ final readonly class PostLedgerEntries
                 $normalised->quoteDate,
             );
         });
+    }
+
+    /**
+     * The moment whose quotation converts this entry: `ledger_fx_as_of` when
+     * the event carries it, the entry's own moment otherwise.
+     *
+     * Present and unusable is an error, never a quiet fall back to the
+     * entry's moment — that fall back is exactly the residue this exists to
+     * prevent, arriving silently.
+     */
+    private function conversionMoment(OutboxEvent $event, Carbon $moment): Carbon
+    {
+        if (! array_key_exists('ledger_fx_as_of', $event->payload)) {
+            return $moment;
+        }
+
+        $asOf = $event->payload['ledger_fx_as_of'];
+
+        if (! is_string($asOf)) {
+            throw UnmappedLedgerEvent::missingField($event->name, 'ledger_fx_as_of');
+        }
+
+        // STRICT ISO 8601, round-tripped — not `Carbon::parse`, which reads
+        // '' and 'now' as today and would quietly convert at today's rate:
+        // the residue this field exists to prevent, arriving without a sound.
+        try {
+            $parsed = Carbon::createFromFormat(\DateTimeInterface::ATOM, $asOf);
+        } catch (\Throwable) {
+            $parsed = null;
+        }
+
+        if (! $parsed instanceof Carbon || $parsed->format(\DateTimeInterface::ATOM) !== $asOf) {
+            throw UnmappedLedgerEvent::missingField($event->name, 'ledger_fx_as_of');
+        }
+
+        return $parsed;
     }
 }

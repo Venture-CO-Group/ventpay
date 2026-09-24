@@ -8,6 +8,7 @@ use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Documents\CreditNoteRef;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Billing\Domain\Documents\VoidEvent;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -292,13 +293,17 @@ final class DatabaseBillingDocuments implements BillingDocuments
             // The ledger is asked, not called: its entries are append-only and
             // a reversal that half-happened is worse than one that has not
             // happened yet. The outbox is what makes "worse" impossible.
-            $this->outbox->record(new OutboxEvent('billing_document.voided', [
-                'billing_document_id' => $documentId,
-                'subscription_id' => (string) $row->subscription_id,
-                'reason' => $reason,
-                'total_minor' => (int) $row->total_minor,
-                'currency' => (string) $row->currency,
-            ]));
+            // The payload and the id come from `VoidEvent`, which the ledger
+            // backfill uses too — see there for why the id is deterministic.
+            //
+            // The name LITERALLY, not `VoidEvent::NAME`: the contract test that
+            // every ledger mapping has a producer reads `new OutboxEvent('…'`
+            // by design, and would not see a constant.
+            $this->outbox->record(new OutboxEvent(
+                'billing_document.voided',
+                VoidEvent::payload($this->rows->toRef($row), $reason),
+                VoidEvent::idFor($documentId),
+            ));
         });
 
         return $this->find($documentId);

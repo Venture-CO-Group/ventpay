@@ -48,7 +48,11 @@ final class DatabaseOutbox implements Outbox
 
     private function insert(OutboxEvent $event, ?string $dedupeKey): void
     {
-        $id = (string) Str::uuid();
+        // The producer's id when it gives one, a fresh one otherwise. Almost
+        // every producer gives none; one that does has a reason the id must be
+        // predictable — `VoidEvent` is the first: a ledger backfill has to be
+        // able to name the event the relay posted, after the row is pruned.
+        $id = $event->id ?? (string) Str::uuid();
 
         $this->database->connection()->table('outbox_events')->insert([
             'id' => $id,

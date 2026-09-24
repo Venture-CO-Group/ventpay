@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-2a — számlázási dokumentumok (`feat/m5-documents-payments`)
+**Aktuális packet:** ledger — az érvénytelenítés visszafordítása (`fix/ledger-void-reversal`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5215,13 +5215,13 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | Rész | Tartalom | Állapot |
 |---|---|---|
 | c-1 | közös kurzor · Ügyfelek · Audit | ✅ #45 |
-| c-2a | Számlázási dokumentumok | 🟡 PR nyitva |
+| c-2a | Számlázási dokumentumok | ✅ #46 |
 | c-2b | Fizetések, a tranzakció-raillel | ⬜ |
 | c-3 | Ledger · Tokenek · Dunning (+ a rail `step` forrása) | ⬜ |
 | c-4 | Katalógus · Connectorok (titok csak cserélhető, éles kapcsoló csak kijelzés) | ⬜ |
 | c-5 | Playwright mind a 11 képernyőre | ⬜ |
 
-**A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN:**
+**A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN** (🟡 javítás: `fix/ledger-void-reversal`, lásd lent):
 az érvénytelenítés (`billing_document.voided`) nincs leképezve a ledgerben.
 Csak nyitott, azaz már véglegesített és lekönyvelt (`1200 T / 4100 K / 2100 K`)
 bizonylat érvényteleníthető, a `LedgerMapper` viszont a leképzés nélküli
@@ -5321,3 +5321,58 @@ döntésre. A sortörés-kérdés testvére, az viszont döntést igényel: HUMA
 - **Egyenértékű mutáns, kimondva:** a kontrollerben a `rateLabel()` helyett
   float-os `bps / 100` nem bukik el, mert a PHP 8 a legrövidebb visszaolvasható
   alakot írja ki. A domain-metódust a property-teszt méri.
+
+## Ledger — az érvénytelenítés visszafordítása (2026-09-24)
+
+Ág: `fix/ledger-void-reversal`. A PR #46 reviewere találta; a tulajdonosnak
+javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
+
+- **A leképzés:** `billing_document.voided` → `4100 T` fennálló nettó,
+  `2100 T` fennálló ÁFA, `1200 K` fennálló. Csak a fennállót fordítja vissza,
+  mert a helyesbítő a maga részét a saját tételével már kivezette.
+- **A publikált szerződés változatlan.** A webhook `total_minor`-ja továbbra
+  is a bizonylat végösszege. A ledger belső mezőkből dolgozik
+  (`ledger_outstanding_minor`, `ledger_outstanding_tax_minor`,
+  `ledger_fx_as_of`), és ezek a webhook tiltólistáján vannak.
+- **Determinisztikus esemény-azonosító** (`VoidEvent::idFor`, UUIDv5 a
+  bizonylat azonosítójából). A naplótétel nem hivatkozik a bizonylatra, tehát
+  csak az azonosító akadályozhatja meg, hogy a visszajátszás kétszer fordítsa
+  vissza, amit a relay már visszafordított. Egy bizonylat csak egyszer
+  érvényteleníthető, így bizonylatonként egy azonosító pontosan helyes. Az
+  outbox mostantól a termelő által megadott azonosítót használja, ha van
+  (eddig mindenre véletlent adott).
+- **Visszajátszás:** `ventpay:ledger-backfill-voids`. Idempotens, az
+  érvénytelenítés napjára könyvel (az átváltás az eredeti jegyzésen), és a
+  lezárt hónapba eső tételt elutasítja és jelenti; a hónap újranyitása ember
+  döntése.
+- **Régi formátumú, még továbbítatlan esemény** (belső mezők nélkül) a
+  leképezőn hangosan bukik, dead-letterbe kerül, és a visszajátszás könyveli
+  le. Éles telepítés még nincs, ez csak fejlesztői adatbázist érinthet.
+- **A biztonsági review három blokkolója — mind a saját javításomban:**
+  (1) a devizás visszafordítás az érvénytelenítés napjának árfolyamán váltott
+  át, és a forint-oszlopban maradvány maradt (127 EUR, 400→410:
+  1200 = −1270). Most az eredeti véglegesítés jegyzésén vált át
+  (`ledger_fx_as_of`), az időszak az érvénytelenítés napja marad; a 18-as
+  aranyminta méri. Az aranyminta-futtató „nettó nulla” tesztje eddig nem töltött
+  be árfolyamot, és csak a tétel-pénznem oszlopát nézte — most a forint-oszlopot
+  is. (2) A „belső” mezők kimentek a webhookon, mert a publikált payload
+  TILTÓlista; most `ledger_` előtaggal a tiltólistán vannak. (3) A visszajátszás
+  lezárt hónapba is könyvelt, holott a leírás az ellenkezőjét állította; most
+  elutasítja, és a dead-letterben ragadt véglegesítésű bizonylatot is.
+- **Nyitva, megnevezve:** a relay késve lezárt hónapba könyvelhet, és a
+  helyesbítő a saját napjának árfolyamán vált át (HUMAN-QUEUE #70,
+  könyvelői döntés). Az érvénytelenítés mögött nincs fiskális sztornó: az
+  Invoicing csak a `finalized` és a `credited` eseményre figyel. Ma a `void()`
+  hívója csak teszt, de mielőtt bárki élesben hívná, kell egy voided → storno
+  útvonal. Egy régi formátumú, továbbítatlan voided esemény ledger-hibája a
+  webhook-kiküldést is elnyeli, mert a listenerek sorban futnak (fejlesztői
+  adatbázison lehet csak ilyen esemény).
+- **Egy leképező-hiba is előkerült:** a „minden összeg nulla” vizsgálat a
+  payload minden összegét nézte, a publikáltat is, így a teljesen jóváírt,
+  majd érvénytelenített bizonylat „két sor kell” hibára futott. Most csak a
+  leképzés által hivatkozott szerepeket nézi. A hivatkozott, de hiányzó szerep
+  továbbra is hangos hiba.
+- **Két új aranyminta**, meglévő nem változott: `16-void-open`,
+  `17-credit-then-void`. **Külön review-t kér (14. tiltás szelleme).**
+- A két operátori üzenet (`ventpay:credit-document`, `ventpay:reverse-vat`)
+  már nem állítja, hogy a ledgerbe „csak `LEDGER_AUTHORITATIVE` mellett” jut el.
