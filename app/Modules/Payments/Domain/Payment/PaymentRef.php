@@ -27,5 +27,7 @@ final readonly class PaymentRef
         public ?string $gatewayReference = null,
         public ?string $failureCode = null,
         public ?Carbon $settledAt = null,
+        /** When the payment was opened — for lists, which show newest last. */
+        public ?Carbon $createdAt = null,
     ) {}
 }

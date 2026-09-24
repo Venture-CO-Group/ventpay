@@ -36,7 +36,17 @@ reset:
 	docker compose down -v
 	$(MAKE) init
 
-check: lint stan secrets test
+check: lint stan secrets types test
+
+# The frontend's type check, which the rules make part of "done" and which
+# nothing ran: not this target, not CI. CI cannot yet — the private design
+# packages need NPM_TOKEN (an owner step). Here it runs whenever the packages
+# are installed, and says so loudly when they are not, rather than passing
+# by skipping. The money rail's state tables are Record<State, …>, so this is
+# what refuses a state without a position.
+types:
+	@if [ -d node_modules/@venture-co-group ]; then npm run --silent typecheck; \
+	else echo "types: SKIPPED — @venture-co-group packages not installed (NPM_TOKEN). Not checked."; fi
 
 lint:
 	./vendor/bin/pint --test

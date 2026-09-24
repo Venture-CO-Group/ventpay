@@ -6,38 +6,28 @@ import { useI18n } from 'vue-i18n'
 /**
  * The money rail (specifikáció 20.2) — ventPay's signature element.
  *
- * TWO LIFECYCLES, ONE SHAPE. A transaction runs
- * `authorized → captured → settled → paid out`; a subscription runs
- * `trial → active → dunning → canceled`. The rail draws whichever it is
- * given, because both answer the same question — how far along is this, and
- * is it in trouble.
+ * TWO LIFECYCLES, ONE SHAPE. A subscription runs
+ * `trial → active → dunning → canceled`; a payment runs from waiting for a
+ * method, through processing, to settled or failed. The rail draws whichever
+ * it is given, because both answer the same question — how far along is
+ * this, and is it in trouble.
  *
- * THE STATE COMES FROM THE SUBSCRIPTION, NOT FROM HERE. The rule is explicit
- * (`.claude/rules/frontend.md`): the rail's state derives from the
- * subscription's actual state, not from separate logic. So this component
- * takes the state it is given and MAPS it — it never decides what a
- * subscription is. A rail with its own opinion is a second source of truth
- * for the one thing a person is looking at it to learn, and the day the two
- * disagree the screen is lying confidently.
+ * THE STATE COMES FROM THE RECORD, NOT FROM HERE (`.claude/rules/frontend.md`).
+ * The component MAPS the state it is given; it never decides what a
+ * subscription or a payment is. A rail with its own opinion is a second
+ * source of truth for the one thing a person is looking at it to learn.
  *
  * MOVEMENT NEVER CARRIES INFORMATION ALONE. Every state has a word, a
- * position and a shape; the animation only ever makes an already-visible
- * state more noticeable. Under `prefers-reduced-motion` the animation stops
- * and NOTHING is lost — which is the test of whether it was carrying meaning
- * it should not have been.
+ * position and a tone; the animation only makes an already-visible state
+ * more noticeable. Under `prefers-reduced-motion` it stops and NOTHING is
+ * lost.
  */
+
 /**
- * EVERY `SubscriptionState` CASE, and a contract test measures that.
- *
- * The first version listed seven of the eight: `incomplete_expired` was
- * missing. TypeScript could not help, because the value arrives from the
- * server as a string and the call site cast it — so a subscription whose
- * first payment never succeeded and whose window then closed fell through
- * every `switch` here: no position (marker at zero), the HEALTHY colour, and
- * a raw i18n key where its name should be. A dead subscription drawn as a
- * new one, on the screen whose purpose is that somebody notices.
- *
- * Exported, so the list screen types its rows with it instead of casting.
+ * EVERY `SubscriptionState` CASE — a contract test ties this union to the
+ * PHP enum. The first version listed seven of the eight; `incomplete_expired`
+ * fell through every `switch`, and a dead subscription was drawn as a new one
+ * in the healthy colour.
  */
 export type RailState =
   | 'incomplete'
@@ -49,94 +39,89 @@ export type RailState =
   | 'paused'
   | 'canceled'
 
+/** EVERY `PaymentState` CASE — tied to the PHP enum the same way. */
+export type PaymentRailState =
+  | 'requires_payment_method'
+  | 'requires_confirmation'
+  | 'requires_action'
+  | 'processing'
+  | 'succeeded'
+  | 'failed'
+  | 'canceled'
+  | 'unknown'
+
+type Tone = 'accent' | 'warning' | 'danger' | 'muted'
+type Mark = { position: 0 | 25 | 40 | 60 | 80 | 100; tone: Tone; broken?: true }
+
+/**
+ * TABLES, NOT SWITCHES. A `Record<State, Mark>` makes the compiler refuse a
+ * state without a position or a tone — the check the first version lacked,
+ * where a missing `case` meant "marker at zero, healthy colour". The
+ * position is the ORDER of the lifecycle, not a measurement: further right
+ * means further through.
+ */
+const subscriptionRail: Record<RailState, Mark> = {
+  // Both at the start: neither ever began. The tone and the word separate them.
+  incomplete: { position: 0, tone: 'accent' },
+  incomplete_expired: { position: 0, tone: 'muted' },
+  trialing: { position: 25, tone: 'accent' },
+  // Paused is not active: behind it, and not in the healthy colour.
+  paused: { position: 40, tone: 'muted' },
+  active: { position: 60, tone: 'accent' },
+  past_due: { position: 80, tone: 'warning' },
+  // Exhausted dunning: entitlement withdrawn — the line BREAKS, a shape and
+  // not only a colour, for a reader who cannot tell red from amber.
+  unpaid: { position: 100, tone: 'danger', broken: true },
+  canceled: { position: 100, tone: 'muted' },
+}
+
+const paymentRail: Record<PaymentRailState, Mark> = {
+  requires_payment_method: { position: 0, tone: 'muted' },
+  requires_confirmation: { position: 0, tone: 'accent' },
+  // The customer has to act (3-D Secure, a bank redirect): work for someone.
+  requires_action: { position: 25, tone: 'warning' },
+  processing: { position: 60, tone: 'accent' },
+  succeeded: { position: 100, tone: 'accent' },
+  failed: { position: 100, tone: 'danger', broken: true },
+  canceled: { position: 100, tone: 'muted' },
+  // The outcome is not known — a timeout, a provider silence. Not success,
+  // and said in the warning colour until reconciliation settles it.
+  unknown: { position: 60, tone: 'warning' },
+}
+
 const props = withDefaults(
   defineProps<{
-    state: RailState
+    state: RailState | PaymentRailState
+    lifecycle?: 'subscription' | 'payment'
     /**
-     * Which dunning attempt this is, when the subscription is in one.
-     *
-     * Drives how fast the amber pulses — the specification asks for a
-     * frequency that rises with the dunning step, so that a screen full of
-     * past-due subscriptions still shows WHICH ones are nearly out of
-     * attempts.
-     *
-     * NOTHING PASSES IT YET, and that is worth saying out loud rather than
-     * leaving to be discovered. `DunningProcesses` has no read that answers
-     * "how many attempts for this subscription" — only `due()`, which walks
-     * the queue — so the list screen has no honest source for the number.
-     * Inventing one here would be the rail forming its own opinion, which is
-     * the one thing this component may not do.
-     *
-     * It gets its source in M5.1c, with the dunning screen, which needs the
-     * same read for its own rows. Until then every past-due rail pulses at
-     * step 1: slower than the truth for some of them, never faster, and the
-     * word and the position are correct for all of them.
+     * Which dunning attempt this is, for a past-due subscription — the pulse
+     * quickens with it (specifikáció 20.2). NOTHING PASSES IT YET:
+     * `DunningProcesses` has no per-subscription read; the dunning screen
+     * (M5.1c-3) brings one. Until then a past-due rail pulses at step 1 —
+     * slower than the truth for some, never faster.
      */
     step?: number
     label?: string
   }>(),
-  { step: 0, label: undefined },
+  { lifecycle: 'subscription', step: 0, label: undefined },
 )
 
 const { t } = useI18n()
 
 /**
- * Where along the line this state sits.
- *
- * Not a percentage of anything measurable — a subscription has no "60% done".
- * It is the ORDER of the lifecycle, which is what the eye reads: further
- * right means further through.
+ * The mark for this state. A state from the OTHER lifecycle is not a quiet
+ * miss: it is a caller bug, drawn as unknown in the warning colour rather
+ * than as a healthy line at zero.
  */
-const progress = computed(() => {
-  switch (props.state) {
-    // BOTH AT THE START, because neither ever began — one is still waiting
-    // for its first payment, the other stopped waiting. The colour separates
-    // them, and the word always does.
-    case 'incomplete':
-    case 'incomplete_expired':
-      return 0
-    case 'trialing':
-      return 25
-    // PAUSED IS NOT ACTIVE, and the first version drew them in the same
-    // place with only the colour to tell them apart. Behind active, because
-    // a paused subscription is not progressing through anything.
-    case 'paused':
-      return 40
-    case 'active':
-      return 60
-    case 'past_due':
-      return 80
-    case 'unpaid':
-    case 'canceled':
-      return 100
-  }
+const mark = computed<Mark>(() => {
+  const table: Record<string, Mark> = props.lifecycle === 'payment' ? paymentRail : subscriptionRail
+
+  return table[props.state] ?? { position: 60, tone: 'warning' }
 })
 
-/** Faint accent flow, amber while dunning, danger when it is over. */
-const tone = computed(() => {
-  switch (props.state) {
-    case 'past_due':
-      return 'warning'
-    case 'unpaid':
-      return 'danger'
-    case 'canceled':
-    case 'paused':
-    case 'incomplete_expired':
-      return 'muted'
-    default:
-      return 'accent'
-  }
-})
-
-/**
- * Exhausted dunning breaks the line — a shape, not only a colour.
- *
- * `unpaid` is the state the specification calls exhausted: entitlement has
- * been withdrawn. A colour change alone would be invisible to a colour-blind
- * reader, and this is the one state on the screen that means a customer has
- * lost access.
- */
-const broken = computed(() => props.state === 'unpaid')
+const progress = computed(() => mark.value.position)
+const tone = computed(() => mark.value.tone)
+const broken = computed(() => mark.value.broken === true)
 
 /**
  * The pulse period, shortening as the dunning step climbs.
@@ -158,7 +143,9 @@ const pulseStep = computed(() => {
   return String(Math.min(Math.max(props.step, 1), 4))
 })
 
-const stateLabel = computed(() => props.label ?? t(`state.${props.state}`))
+const stateLabel = computed(() =>
+  props.label ?? t(props.lifecycle === 'payment' ? `paymentState.${props.state}` : `state.${props.state}`),
+)
 </script>
 
 <template>

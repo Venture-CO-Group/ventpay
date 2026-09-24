@@ -4,6 +4,7 @@ import { VtGlassPanel, VtTable, type VtColumn } from '@venture-co-group/ui'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
+import MoneyRail, { type PaymentRailState } from '../Components/MoneyRail.vue'
 
 type Line = {
   lineNumber: number
@@ -52,6 +53,7 @@ defineProps<{
   lines: Line[]
   tax: { treatment: string; rate: string | null; reference: string | null } | null
   fiscal: Fiscal[]
+  payments: { id: string; state: PaymentRailState; amount: string; settledAt: string | null; refunded: string }[]
 }>()
 
 const { t } = useI18n()
@@ -181,6 +183,20 @@ const columns = computed<VtColumn<Line>[]>(() => [
           </template>
         </VtTable>
       </div>
+    </VtGlassPanel>
+
+    <!-- What was collected, and what actually went back: the answer to the
+         "credited after payment" figure's question. -->
+    <VtGlassPanel as="section" class="doc__panel doc__wide" :aria-label="t('documentPayments.title')">
+      <h2 class="doc__heading">{{ t('documentPayments.title') }}</h2>
+      <p v-if="!payments.length" class="doc__meta">{{ t('documentPayments.none') }}</p>
+      <ul v-else class="doc__fiscal">
+        <li v-for="p in payments" :key="p.id" class="doc__record">
+          <Link :href="`/admin/payments/${p.id}`" class="doc__link doc__number">{{ p.amount }}</Link>
+          <MoneyRail :state="p.state" lifecycle="payment" />
+          <span class="doc__meta">{{ t('documentPayments.refunded', { amount: p.refunded }) }}</span>
+        </li>
+      </ul>
     </VtGlassPanel>
 
     <VtGlassPanel as="section" class="doc__panel doc__wide" :aria-label="t('document.fiscal')">

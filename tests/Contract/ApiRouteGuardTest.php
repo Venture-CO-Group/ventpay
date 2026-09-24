@@ -161,6 +161,11 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // összeg formázva megy ki, a képernyő nem számol.
         'GET admin/documents',
         'GET admin/documents/{document}',
+        // A fizetések: `admin.session:finance`, `throttle:ventpay-admin`,
+        // `web`. A szolgáltató hivatkozásai (`pi_…`, `re_…`, `dp_…`) és az
+        // idempotencia-kulcsok nem mennek ki — nevesített mezők.
+        'GET admin/payments',
+        'GET admin/payments/{payment}',
         // MI VÉDI, a másik kettővel együtt: az `admin.session:<szerepkör>`
         // middleware ventSSO-identitást KÖVETEL a munkamenetben és
         // szerepkört néz hozzá; a `throttle:ventpay-admin` ugyanazt a

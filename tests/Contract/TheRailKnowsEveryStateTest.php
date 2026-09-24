@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Subscriptions\Domain\PeriodCalculator;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 
@@ -32,83 +33,76 @@ function rail_source(): string
 }
 
 /**
- * Egy `<script setup>`-beli blokk törzse, a nevétől a záró `})`-ig —
- * KOMMENTEK NÉLKÜL.
+ * Egy `export type X =` unió tagjai.
  *
- * A re-review mérte meg: egy `// case 'incomplete_expired':` sor a blokkon
- * belül zölden tartotta a tesztet, holott az állapotnak nincs ága. Egy
- * kikommentelt eset pont úgy néz ki, mint egy élő, ha a mérés sztringet
- * keres — ezért a kommentek előbb kiesnek.
+ * @return list<string>
  */
-function rail_block(string $name): string
+function rail_union(string $type): array
 {
-    $source = rail_source();
+    preg_match('/export type '.$type.' =((?:\s*\|\s*\'[a-z_]+\')+)/', rail_source(), $matched);
 
-    $start = strpos($source, "const {$name} = computed(");
-
-    expect($start)->not->toBeFalse("Nincs `{$name}` a MoneyRail.vue-ban.");
-
-    $end = strpos($source, "\n})", (int) $start);
-
-    $block = substr($source, (int) $start, (int) $end - (int) $start);
-
-    return (string) preg_replace(['~/\*.*?\*/~s', '~//[^\n]*~'], '', $block);
-}
-
-it('a RailState unió MINDEN SubscriptionState esetet felsorol', function () {
-    $source = rail_source();
-
-    preg_match('/export type RailState =((?:\s*\|\s*\'[a-z_]+\')+)/', $source, $matched);
-
-    expect($matched)->not->toBeEmpty('Nem találom a RailState uniót — átnevezték vagy más alakot kapott.');
+    expect($matched)->not->toBeEmpty("Nem találom a(z) {$type} uniót — átnevezték vagy más alakot kapott.");
 
     preg_match_all("/'([a-z_]+)'/", $matched[1], $members);
 
-    $declared = $members[1];
-    $cases = array_map(fn (SubscriptionState $state): string => $state->value, SubscriptionState::cases());
+    return $members[1];
+}
 
+/**
+ * Egy `const X: Record<…> = { … }` táblázat kulcsai, KOMMENTEK NÉLKÜL — egy
+ * kikommentelt sor nem ad pozíciót, tehát nem is számíthat.
+ *
+ * @return list<string>
+ */
+function rail_table(string $name): array
+{
+    $source = rail_source();
+    $start = strpos($source, "const {$name}: Record<");
+
+    expect($start)->not->toBeFalse("Nincs `{$name}` táblázat a MoneyRail.vue-ban.");
+
+    $end = strpos($source, "\n}", (int) $start);
+    $block = (string) preg_replace(['~/\*.*?\*/~s', '~//[^\n]*~'], '', substr($source, (int) $start, (int) $end - (int) $start));
+
+    preg_match_all('/^\s{2}([a-z_]+):\s*\{/m', $block, $keys);
+
+    return $keys[1];
+}
+
+/**
+ * @param  class-string<BackedEnum>  $enum
+ * @return list<string>
+ */
+function enum_values(string $enum): array
+{
+    $values = array_map(fn (BackedEnum $case): string => (string) $case->value, $enum::cases());
+    sort($values);
+
+    return $values;
+}
+
+it('a rail uniói pontosan az enumok eseteit sorolják', function (string $type, string $enum) {
+    $declared = rail_union($type);
     sort($declared);
-    sort($cases);
 
-    expect($declared)->toBe(
-        $cases,
-        'A rail állapot-uniója elmozdult az enum alól. Egy hiányzó tag nem fordítási hiba: '
-        .'az érték stringként érkezik, tehát az az állapot pozíció, szín és NÉV nélkül '
-        .'jelenik meg a képernyőn.'
-    );
-});
+    expect($declared)->toBe(enum_values($enum), "A(z) {$type} elmozdult a(z) {$enum} alól: az az állapot hely, szín és NÉV nélkül jelenne meg.");
+})->with([
+    ['RailState', SubscriptionState::class],
+    ['PaymentRailState', PaymentState::class],
+]);
 
-it('a rail MINDEN állapothoz ad pozíciót', function () {
-    // Az unió teljessége önmagában kevés: egy tag, amit a `switch` nem
-    // említ, `undefined`-et ad — a jelölő a nullás pozícióban marad, ami a
-    // „most kezdődött" hely. A halott előfizetés pont ott jelent meg.
-    $progress = rail_block('progress');
+it('a rail táblázatai MINDEN állapotnak adnak helyet és színt', function (string $table, string $enum) {
+    // A TypeScript `Record<…>` ezt fordításkor is kikényszeríti — ha a
+    // typecheck fut. Ez a teszt akkor is mér, amikor nem (a CI-ban a privát
+    // csomagok miatt ma nem fut), és a PHP enumhoz köt, nem a TS unióhoz.
+    $declared = rail_table($table);
+    sort($declared);
 
-    foreach (SubscriptionState::cases() as $state) {
-        // `str_contains`, nem `toContain`: a Pest `toContain`-je variadikus,
-        // tehát a második argumentum nem üzenet volna, hanem MÁSODIK keresett
-        // minta — és a teszt a saját hibaüzenetét kereste a forrásban.
-        expect(str_contains($progress, "case '{$state->value}':"))->toBeTrue(
-            "A `{$state->value}` állapotnak nincs helye a railen — a jelölő a kezdetben ragadna."
-        );
-    }
-});
-
-it('a rail MINDEN állapothoz ad színt', function () {
-    // A `tone` `default`-tal zár, tehát a hiányzó eset nem `undefined`-et ad,
-    // hanem az ACCENT színt — az egészségeset. Ezért itt a mérés nem az, hogy
-    // „van-e ág", hanem az, hogy a rossz kimenetelű állapotok NEVESÍTVE
-    // vannak-e. A `default` a jóindulatú eset, és a jóindulat a rossz
-    // alapértelmezés azon a képernyőn, aminek a bajt kell mutatnia.
-    $tone = rail_block('tone');
-
-    foreach ([SubscriptionState::Unpaid, SubscriptionState::IncompleteExpired,
-        SubscriptionState::Canceled, SubscriptionState::Paused, SubscriptionState::PastDue] as $state) {
-        expect(str_contains($tone, "case '{$state->value}':"))->toBeTrue(
-            "A `{$state->value}` a `default` ágra esne — vagyis az EGÉSZSÉGES színben jelenne meg."
-        );
-    }
-});
+    expect($declared)->toBe(enum_values($enum), "A(z) {$table} nem ad minden állapotnak jelölést.");
+})->with([
+    ['subscriptionRail', SubscriptionState::class],
+    ['paymentRail', PaymentState::class],
+]);
 
 it('MINDKÉT szótár néven nevezi MINDEN állapotot', function (string $locale) {
     $source = (string) file_get_contents(base_path("resources/js/admin/i18n/{$locale}.ts"));
