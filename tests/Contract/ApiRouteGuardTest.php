@@ -154,6 +154,9 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'GET admin/catalog',
         'GET admin/catalog/coupons',
         'GET admin/catalog/plans/{plan}',
+        // A connectorok: `admin.session:owner`, `throttle:ventpay-admin`, `web`.
+        // Csak olvasás — titok nincs tárolva (#22), kapcsolót kód nem billent.
+        'GET admin/connectors',
         // Az ügyfél-lista és -profil. SZEMÉLYES ADAT, ezért
         // `admin.session:support` — a `readonly` bevételt olvas, azt nem,
         // hogy kié. Plusz `throttle:ventpay-admin` és `web`. A profil

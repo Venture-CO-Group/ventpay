@@ -21,6 +21,16 @@ use RuntimeException;
  */
 final class GatewayFactory
 {
+    /**
+     * Every adapter by its driver name — the one list `make()` builds from and
+     * the connectors screen checks a configured name against.
+     */
+    public const ADAPTERS = [
+        'null' => NullGateway::class,
+        'stripe' => StripeGateway::class,
+        'simplepay' => SimplePayGateway::class,
+    ];
+
     public function __construct(private readonly Container $container) {}
 
     public function make(?string $driver = null): PaymentGateway
@@ -29,13 +39,12 @@ final class GatewayFactory
 
         LiveSwitch::guard($driver, 'ventpay.live.payments', 'PAYMENTS_LIVE');
 
-        return match ($driver) {
-            'null' => $this->container->make(NullGateway::class),
-            'stripe' => $this->container->make(StripeGateway::class),
-            'simplepay' => $this->container->make(SimplePayGateway::class),
+        if (! array_key_exists($driver, self::ADAPTERS)) {
             // The error says which of the two is missing: a switch that is off
             // and an adapter that does not exist are different problems.
-            default => throw new RuntimeException("No payment gateway adapter named '{$driver}' exists yet."),
-        };
+            throw new RuntimeException("No payment gateway adapter named '{$driver}' exists yet.");
+        }
+
+        return $this->container->make(self::ADAPTERS[$driver]);
     }
 }

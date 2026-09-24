@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Admin\Http\Controllers\AuditController;
 use App\Modules\Admin\Http\Controllers\CatalogueController;
 use App\Modules\Admin\Http\Controllers\CataloguePlanController;
+use App\Modules\Admin\Http\Controllers\ConnectorsController;
 use App\Modules\Admin\Http\Controllers\CouponsController;
 use App\Modules\Admin\Http\Controllers\CustomerController;
 use App\Modules\Admin\Http\Controllers\CustomersController;
@@ -37,8 +38,8 @@ use Illuminate\Support\Facades\Route;
  * THE ROLE IS PART OF THE ROUTE, by the owner's decision of 2026-09-21: per
  * screen, not one check at the door. A screen that inherits its permission
  * from the front door inherits the loosest one anybody ever needed — and the
- * connectors screen exchanges secrets while the live switches decide whether
- * real money moves.
+ * connectors screen shows the live switches that decide whether real money
+ * moves (and will exchange secrets once HUMAN-QUEUE #22 / #71 allow it).
  *
  * `ShareAdminContext` IS HERE AND NOT ON THE GLOBAL `web` STACK. It shares the
  * signed-in identity into Inertia's props, and on the global stack it would
@@ -111,5 +112,9 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
         // it at once.
         Route::middleware('admin.session:owner')->group(function (): void {
             Route::get('/platform', PlatformDashboardController::class)->name('platform');
+            // Provider accounts and the live switches — the spec's super_admin.
+            // READ ONLY: no secret is stored to show (HUMAN-QUEUE #22) and a
+            // switch is never flipped from code.
+            Route::get('/connectors', ConnectorsController::class)->name('connectors');
         });
     });
