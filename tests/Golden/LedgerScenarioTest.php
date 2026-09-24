@@ -216,6 +216,11 @@ it('van aranyminta, és minden kötelező forgatókönyv megvan', function () {
     // listaár" állítást egyetlen forgatókönyv sem mérte. A tizennegyedik a
     // behajthatatlan követelés ÁFÁ-jának visszafordítása (HUMAN-QUEUE #1/b),
     // a tizenötödik pedig a helyesbítő ÉS a leírás egy bizonylaton — azt a
-    // második reviewer hiányolta, pont ott, ahol két blokkoló lakott.
-    expect(ledger_scenarios())->toHaveCount(15);
+    // második reviewer hiányolta, pont ott, ahol két blokkoló lakott. A
+    // tizenhatodik és a tizenhetedik az érvénytelenítés: annak nem volt
+    // leképzése, és egy érvénytelen bizonylat követelése, bevétele és ÁFÁ-ja
+    // a ledgerben maradt (PR #46 reviewere) — a tizenhetedik a helyesbítő
+    // utáni érvénytelenítés, ahol a teljes végösszeg visszafordítása kétszer
+    // vezetné ki a helyesbített részt.
+    expect(ledger_scenarios())->toHaveCount(17);
 });

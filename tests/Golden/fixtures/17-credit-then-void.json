@@ -1,0 +1,27 @@
+{
+  "name": "Részleges helyesbítő, majd érvénytelenítés",
+  "source": "A reviewer második figyelmeztetése: ha az érvénytelenítés a bizonylat TELJES végösszegét fordítaná vissza, a helyesbítő által már kivezetett részt kétszer vezetné ki. A helyesbítő a maga részét (adóalap, ÁFA, követelés) a saját tételével vitte vissza; az érvénytelenítés csak a FENNMARADÓT fordítja vissza (`total − credited` és `tax − credited_tax`). A végállapot: minden érintett számla nulla. ÚJ fixture, meglévő nem változott.",
+  "net_zero": true,
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-17", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}},
+    {"name": "billing_document.credited", "payload": {"billing_document_id": "bd-17", "total_minor": 5000, "tax_minor": 1063, "currency": "HUF", "receivable_relief_minor": 5000, "refund_due_minor": 0}},
+    {"name": "billing_document.voided", "payload": {"billing_document_id": "bd-17", "total_minor": 12700, "outstanding_minor": 7700, "outstanding_tax_minor": 1637, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "HUF", "lines": [
+      ["1200", "D", 12700, 12700],
+      ["4100", "C", 10000, 10000],
+      ["2100", "C", 2700, 2700]
+    ]},
+    {"description": "Credit note issued", "currency": "HUF", "lines": [
+      ["4100", "D", 3937, 3937],
+      ["2100", "D", 1063, 1063],
+      ["1200", "C", 5000, 5000]
+    ]},
+    {"description": "Billing document voided", "currency": "HUF", "lines": [
+      ["4100", "D", 6063, 6063],
+      ["2100", "D", 1637, 1637],
+      ["1200", "C", 7700, 7700]
+    ]}
+  ]
+}

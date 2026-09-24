@@ -63,7 +63,7 @@ final class LedgerMapper
         $currency = $this->currency($event);
         $roles = $this->roles($event, $currency);
 
-        if ($this->isEntirelyZero($roles)) {
+        if ($this->isEntirelyZero($roles, $mapping['lines'])) {
             // Nothing to book. A hundred per cent coupon leaves a real
             // document with no amounts, and every line would be dropped as
             // zero — which arrives at the entry as "needs at least two lines",
@@ -171,6 +171,13 @@ final class LedgerMapper
             // right.
             'receivable_relief' => 'receivable_relief_minor',
             'refund_due' => 'refund_due_minor',
+            // What is still standing on a document, and its tax — what a void
+            // takes back. Separate from `total`/`tax` because a voided event
+            // PUBLISHES `total_minor` as the document's total (the /v1 webhook
+            // contract), while the ledger must reverse only what a credit note
+            // has not already reversed through its own entry.
+            'outstanding' => 'outstanding_minor',
+            'outstanding_tax' => 'outstanding_tax_minor',
         ];
 
         foreach ($fields as $role => $field) {
@@ -202,21 +209,40 @@ final class LedgerMapper
             $roles['net'] = $roles['total']->minus($roles['tax']);
         }
 
+        if (isset($roles['outstanding'], $roles['outstanding_tax'])) {
+            $roles['outstanding_net'] = $roles['outstanding']->minus($roles['outstanding_tax']);
+        }
+
         return $roles;
     }
 
     /**
+     * Whether every amount THE MAPPING USES is zero.
+     *
+     * Only the roles its lines name. The first version checked every amount
+     * the event offered, and a voided event offers the document's published
+     * `total_minor` beside the `outstanding_*` figures its mapping reads — so
+     * a document credited in full and then voided, with nothing left to
+     * reverse, fell through to "a journal entry needs at least two lines".
+     *
+     * A named role the event does not carry is NOT zero: it returns false,
+     * and the line loop below throws `unknownRole` — loudly, rather than
+     * treating a missing figure as nothing to book.
+     *
      * @param  array<string, Money>  $roles
+     * @param  array<mixed>  $lines
      */
-    private function isEntirelyZero(array $roles): bool
+    private function isEntirelyZero(array $roles, array $lines): bool
     {
-        foreach ($roles as $amount) {
-            if (! $amount->isZero()) {
+        foreach ($lines as $line) {
+            $role = is_array($line) && is_string($line['amount'] ?? null) ? $line['amount'] : null;
+
+            if ($role === null || ! isset($roles[$role]) || ! $roles[$role]->isZero()) {
                 return false;
             }
         }
 
-        return $roles !== [];
+        return $lines !== [];
     }
 
     private function currency(OutboxEvent $event): Currency

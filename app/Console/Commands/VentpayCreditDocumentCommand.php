@@ -102,7 +102,10 @@ final class VentpayCreditDocumentCommand extends Command
 
         $this->line("Billing document {$documentId} is credited.");
         $this->line('Still outstanding: '.$outstanding);
-        $this->line('The entry reaches the ledger through the outbox, and only while LEDGER_AUTHORITATIVE is on.');
+        // Not "only while LEDGER_AUTHORITATIVE is on", which this used to say:
+        // the ledger posts regardless, and the switch only decides whether its
+        // figures are the book of record or marked provisional.
+        $this->line('The entry reaches the ledger through the outbox; until LEDGER_AUTHORITATIVE is on, its figures are marked provisional.');
         $this->warn('No fiscal credit note was issued — the invoicer cannot correct yet (HUMAN-QUEUE #51).');
 
         return self::SUCCESS;
