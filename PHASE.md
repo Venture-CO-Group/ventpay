@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-3d2 — az elutasított fizetés újrapróbálása (`fix/m5-retry-declined`)
+**Aktuális packet:** M5.1c-3d — dunning felülbírálás (`feat/m5-dunning-override`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5220,13 +5220,13 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | c-3a | Dunning, olvasás (+ a rail `step` forrása) | ✅ #49 |
 | c-3b | Ledger | ✅ #50 |
 | c-3c | Tokenek | ✅ #51 |
-| c-3d | Dunning felülbírálás — az admin első pénzmozgató írása | ⬜ |
+| c-3d | Dunning felülbírálás — az admin első pénzmozgató írása | 🟡 PR nyitva |
 | c-4a | Katalógus, olvasás | ✅ #52 |
 | c-4b | Connectorok, olvasás (az írások: HUMAN-QUEUE #71) | ✅ #53 |
 | c-3c+ | Token-javítás: a lejárt token fogyasztáskor elévül | ✅ #54 |
 | c-3d0 | Dunning írási hibák (a felülbírálás előtt) | ✅ #55 |
 | c-3d1 | Dunning: foglalás a terhelés ELŐTT | ✅ #56 |
-| c-3d2 | Payments: az elutasított off-session fizetés új kísérletet kap | 🟡 PR nyitva |
+| c-3d2 | Payments: az elutasított off-session fizetés új kísérletet kap | ✅ #57 |
 | c-5 | Playwright mind a 11 képernyőre (döntés 2026-09-24: `@playwright/test`, teszt-kulcsos belépés) | ⬜ |
 
 **A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN** (✅ #47, lásd lent):
@@ -5728,4 +5728,27 @@ Sorrend: c-3d1 → c-3d → c-5 → M5.2b → M6.4b terv.
   régi intent is megerősíthető volna. És nincs dunning-szintű
   végponttól-végpontig teszt a két fokon két kérésre (a Payments-szintű teszt
   a szerződést méri).
+
+### c-3d: a dunning felülbírálása — az admin első pénzmozgató írása
+
+- **A tulajdonos döntése szerint (2026-09-24):** `finance` szerepkör, kötelező
+  szöveges indoklás (legalább tíz karakter), audit, idempotencia-kulcs.
+- **Két művelet, egyik sem terhel közvetlenül.** *Átütemezés*: a következő
+  kísérlet most vagy legfeljebb harminc nappal később — a terhelést a
+  szokásos futás végzi, a foglalással (c-3d1) és minden őrével. *Leállítás*:
+  a folyamat `stopped`, `admin_override` okkal; aktív és ügyfélre váró
+  folyamaton. Ügyfélre váró folyamat nem ütemezhető át — ott az ügyfél lépése
+  kell.
+- **Élő foglalás alatt mindkettő 409:** egy futás épp a szolgáltatónál van, és
+  a felülbírálás azzal versenyezne. (A c-3d1 kötelező feltétele: a
+  felülbírálás nem terhel foglalás nélkül — itt egyáltalán nem terhel.)
+- **Az audit aktora a személy**, a ventSSO pszeudonim alanyával
+  (`AuditActor::member`), soha nem az e-mail-címmel; a `changes` az indoklást
+  és azt, hogy miből mire.
+- **Idempotencia:** a meglévő `idempotency` middleware, elé egy
+  `admin.tenant` middleware köti a munkamenet bérlőjét (a kulcs bérlőnkénti).
+  Ugyanaz a kulcs kétszer: egy írás, ugyanaz a válasz; más kéréssel: 422. A
+  képernyő szándékonként egy kulcsot generál, és csak sikeres írás után újít.
+- **A képernyő** a backendtől kapja, melyik művelet elérhető (`overrides`),
+  ugyanazokkal az állapotokkal, amiket az írás kikényszerít.
 

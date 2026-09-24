@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Admin\Http\Requests\DunningRescheduleRequest;
 use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
 use App\Modules\Dunning\Domain\Contracts\DunningBrowse;
 use App\Modules\Dunning\Domain\DunningAttempt;
@@ -70,6 +71,14 @@ final class DunningProcessController
                 'outcome' => $a->outcome->value,
                 'failureCode' => $a->failureCode,
             ], $found['attempts']),
+            // Which override the process takes — said here, with the same
+            // states the write enforces, so the screen offers nothing the
+            // write would refuse. A live claim still refuses at write time.
+            'overrides' => [
+                'reschedule' => $ref->state === 'active',
+                'stop' => in_array($ref->state, ['active', 'awaiting_customer'], true),
+                'maxDaysAhead' => DunningRescheduleRequest::MAX_DAYS_AHEAD,
+            ],
             'schedule' => array_map(fn (PlannedAttempt $p): array => [
                 'step' => $p->step,
                 'at' => $p->at?->copy()->setTimezone($tz)->toIso8601String(),

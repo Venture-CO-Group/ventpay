@@ -6,9 +6,12 @@ namespace App\Modules\Dunning\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
+use App\Modules\Dunning\Domain\DunningAttemptInFlight;
 use App\Modules\Dunning\Domain\DunningClaim;
 use App\Modules\Dunning\Domain\DunningDecision;
+use App\Modules\Dunning\Domain\DunningNotOverridable;
 use App\Modules\Dunning\Domain\DunningProcess;
+use App\Modules\Dunning\Domain\DunningProcessNotFound;
 use App\Modules\Dunning\Domain\DunningSchedule;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
@@ -189,6 +192,80 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             ->all();
 
         return $due;
+    }
+
+    public function reschedule(string $processId, Carbon $at, string $reason): void
+    {
+        $this->database->connection()->transaction(function () use ($processId, $at, $reason): void {
+            $process = $this->lockedForOverride($processId, ['active'], 'rescheduled');
+
+            $from = $process->next_attempt_at === null ? null : Carbon::parse((string) $process->next_attempt_at)->utc();
+            $to = $at->copy()->utc();
+
+            $this->update($processId, ['next_attempt_at' => $to]);
+
+            // The one write in dunning a person makes; the audit carries who,
+            // why, and from what to what — "who moved my charge to Saturday".
+            $this->audit->record(
+                action: 'dunning.rescheduled',
+                resourceType: 'dunning_process',
+                resourceId: $processId,
+                actor: $this->actors->actor(),
+                changes: [
+                    'reason' => $reason,
+                    'from' => $from?->toIso8601String(),
+                    'to' => $to->toIso8601String(),
+                ],
+            );
+        });
+    }
+
+    public function stopByAdmin(string $processId, string $reason): void
+    {
+        $this->database->connection()->transaction(function () use ($processId, $reason): void {
+            $process = $this->lockedForOverride($processId, ['active', 'awaiting_customer'], 'stopped');
+
+            $this->end($processId, 'stopped', 'admin_override', ($process->last_failure_code ?? null) === null ? null : (string) $process->last_failure_code);
+
+            $this->audit->record(
+                action: 'dunning.stopped_by_admin',
+                resourceType: 'dunning_process',
+                resourceId: $processId,
+                actor: $this->actors->actor(),
+                changes: ['reason' => $reason, 'state_before' => (string) $process->state],
+            );
+        });
+    }
+
+    /**
+     * The row, locked, if an override may act on it.
+     *
+     * @param  list<string>  $states
+     */
+    private function lockedForOverride(string $processId, array $states, string $action): object
+    {
+        $process = Str::isUuid($processId)
+            ? $this->processes()->where('id', $processId)->lockForUpdate()->first()
+            : null;
+
+        if ($process === null) {
+            throw DunningProcessNotFound::id($processId);
+        }
+
+        if (! in_array((string) $process->state, $states, true)) {
+            throw DunningNotOverridable::because($processId, (string) $process->state, $action);
+        }
+
+        $lease = max(600, (int) Config::get('ventpay.dunning.claim_lease_seconds', 7_200));
+
+        if ($process->attempt_claimed_at !== null
+            && Carbon::parse((string) $process->attempt_claimed_at)->greaterThan(Date::now()->subSeconds($lease))) {
+            // A pass is at the provider with this process. Moving or ending
+            // it now would race an attempt that is already on its way.
+            throw DunningAttemptInFlight::on($processId);
+        }
+
+        return $process;
     }
 
     public function claim(string $processId, Carbon $scheduledFor): ?DunningClaim
