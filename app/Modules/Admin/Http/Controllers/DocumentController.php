@@ -11,6 +11,8 @@ use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
 use App\Modules\Invoicing\Domain\Contracts\FiscalRecords;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalRecord;
+use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
+use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -35,12 +37,13 @@ final class DocumentController
         CustomerBrowse $customers,
         TaxDeterminations $taxes,
         FiscalRecords $fiscal,
+        PaymentBrowse $payments,
     ): Response {
         $tenantId = $scope->sessionTenant();
 
         abort_if($tenantId === null, 404);
 
-        $found = $scope->forTenant($tenantId, function () use ($document, $documents, $customers, $taxes, $fiscal): ?array {
+        $found = $scope->forTenant($tenantId, function () use ($document, $documents, $customers, $taxes, $fiscal, $payments): ?array {
             $ref = $documents->detail($document);
 
             if ($ref === null) {
@@ -54,6 +57,12 @@ final class DocumentController
                 'name' => $customers->namesOf([$ref->customerId])[$ref->customerId] ?? null,
                 'tax' => $taxes->forDocument($ref->id),
                 'fiscal' => $fiscal->forBillingDocument($ref->id),
+                'payments' => (function () use ($payments, $ref): array {
+                    $list = $payments->forDocument($ref->id);
+                    $outflows = $payments->outflows($list);
+
+                    return array_map(fn (PaymentRef $p): array => [$p, $outflows[$p->id]], $list);
+                })(),
             ];
         });
 
@@ -124,6 +133,20 @@ final class DocumentController
                 'attempts' => $record->attempts,
                 'lastErrorCode' => $record->lastErrorCode,
             ], $found['fiscal']),
+            // What was collected against this document, and what actually went
+            // back. The "credited after payment" figure above says how much
+            // is owed back; this says how much was paid back — the question
+            // that figure's note sent the reader to the payments screen for.
+            'payments' => array_map(fn (array $pair): array => [
+                'id' => $pair[0]->id,
+                'state' => $pair[0]->state->value,
+                'amount' => $pair[0]->amount->formatted(),
+                'settledAt' => $pair[0]->settledAt?->toDateString(),
+                'refunded' => $pair[1]->refunded->formatted(),
+                'refundsInFlight' => $pair[1]->refundsInFlight->formatted(),
+                'withheld' => $pair[1]->withheld->formatted(),
+                'attention' => $pair[1]->needsAttention(),
+            ], $found['payments']),
         ]);
     }
 }

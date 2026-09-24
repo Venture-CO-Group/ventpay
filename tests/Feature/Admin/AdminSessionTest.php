@@ -247,7 +247,7 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // Minden új admin útvonalnak itt kell megjelennie — és ez szándékos
     // súrlódás: egy ütemkorlát nélkül becsúszó képernyő ugyanazt a teljes
     // táblás olvasást futtatná, limiter nélkül.
-    expect($routes)->toHaveCount(9);
+    expect($routes)->toHaveCount(11);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())

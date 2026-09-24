@@ -31,6 +31,7 @@ use App\Modules\Payments\Domain\Payment\NoMandate;
 use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Payments\Domain\Payment\PaymentMethodRef;
 use App\Modules\Payments\Domain\Payment\PaymentNotSettled;
+use App\Modules\Payments\Domain\Payment\PaymentOutflow;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Payments\Domain\Payment\PaymentStateMachine;
@@ -83,6 +84,7 @@ final class DatabasePayments implements Payments
         private readonly CurrentActor $actors,
         private readonly PaymentStateMachine $machine,
         private readonly GatewayObjectOwners $owners,
+        private readonly PaymentRows $rows,
     ) {}
 
     public function storePaymentMethod(
@@ -845,13 +847,13 @@ final class DatabasePayments implements Payments
     {
         $committed = (int) $this->table('refunds')
             ->where('payment_id', $payment->id)
-            ->whereIn('state', [
-                PaymentState::Succeeded->value,
-                PaymentState::Processing->value,
-                PaymentState::RequiresAction->value,
-                // An unknown refund may well have gone out.
-                PaymentState::Unknown->value,
-            ])
+            // Succeeded, plus the in-flight states the admin screen shows
+            // under the same name — one list, `PaymentOutflow` (an unknown
+            // refund may well have gone out).
+            ->whereIn('state', array_map(
+                fn (PaymentState $state): string => $state->value,
+                [PaymentState::Succeeded, ...PaymentOutflow::inFlightRefundStates()],
+            ))
             ->sum('amount_minor');
 
         // Every dispute the acquirer is holding money for, not only the lost
@@ -861,10 +863,7 @@ final class DatabasePayments implements Payments
         // have gone.
         $withheld = array_map(
             fn (DisputeState $state): string => $state->value,
-            array_values(array_filter(
-                DisputeState::cases(),
-                fn (DisputeState $state): bool => $state->isWithheld(),
-            )),
+            PaymentOutflow::withheldDisputeStates(),
         );
 
         $disputed = (int) $this->table('disputes')
@@ -1285,17 +1284,7 @@ final class DatabasePayments implements Payments
 
     private function disputeFrom(object $row): DisputeRef
     {
-        return new DisputeRef(
-            id: (string) $row->id,
-            paymentId: (string) $row->payment_id,
-            gatewayReference: (string) $row->gateway_reference,
-            state: DisputeState::from((string) $row->state),
-            amount: Money::of((int) $row->amount_minor, $this->currencies->get((string) $row->currency)),
-            openedAt: Carbon::parse((string) $row->opened_at),
-            reason: $row->reason === null ? null : (string) $row->reason,
-            respondBy: $row->respond_by === null ? null : Carbon::parse((string) $row->respond_by),
-            resolvedAt: $row->resolved_at === null ? null : Carbon::parse((string) $row->resolved_at),
-        );
+        return $this->rows->disputeFrom($row);
     }
 
     public function syncFromProvider(string $gatewayReference, GatewayObjectKind $kind): void
@@ -2138,32 +2127,12 @@ final class DatabasePayments implements Payments
 
     private function paymentFrom(object $row): PaymentRef
     {
-        return new PaymentRef(
-            id: (string) $row->id,
-            billingDocumentId: (string) $row->billing_document_id,
-            customerId: (string) $row->customer_id,
-            state: PaymentState::from((string) $row->state),
-            amount: Money::of((int) $row->amount_minor, $this->currencies->get((string) $row->currency)),
-            paymentMethodId: $row->payment_method_id === null ? null : (string) $row->payment_method_id,
-            mandateId: $row->mandate_id === null ? null : (string) $row->mandate_id,
-            gatewayReference: $row->gateway_reference === null ? null : (string) $row->gateway_reference,
-            failureCode: $row->failure_code === null ? null : (string) $row->failure_code,
-            settledAt: $row->settled_at === null ? null : Carbon::parse((string) $row->settled_at),
-        );
+        return $this->rows->paymentFrom($row);
     }
 
     private function refundFrom(object $row): RefundRef
     {
-        return new RefundRef(
-            id: (string) $row->id,
-            paymentId: (string) $row->payment_id,
-            amount: Money::of((int) $row->amount_minor, $this->currencies->get((string) $row->currency)),
-            state: PaymentState::from((string) $row->state),
-            reasonCode: (string) $row->reason_code,
-            gatewayReference: $row->gateway_reference === null ? null : (string) $row->gateway_reference,
-            failureCode: $row->failure_code === null ? null : (string) $row->failure_code,
-            refundedAt: $row->refunded_at === null ? null : Carbon::parse((string) $row->refunded_at),
-        );
+        return $this->rows->refundFrom($row);
     }
 
     private function gateway(): PaymentGateway

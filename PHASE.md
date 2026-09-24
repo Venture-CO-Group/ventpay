@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** ledger — az érvénytelenítés visszafordítása (`fix/ledger-void-reversal`)
+**Aktuális packet:** M5.1c-2b — fizetések (`feat/m5-payments`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5216,12 +5216,12 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 |---|---|---|
 | c-1 | közös kurzor · Ügyfelek · Audit | ✅ #45 |
 | c-2a | Számlázási dokumentumok | ✅ #46 |
-| c-2b | Fizetések, a tranzakció-raillel | ⬜ |
+| c-2b | Fizetések, a tranzakció-raillel | 🟡 PR nyitva |
 | c-3 | Ledger · Tokenek · Dunning (+ a rail `step` forrása) | ⬜ |
 | c-4 | Katalógus · Connectorok (titok csak cserélhető, éles kapcsoló csak kijelzés) | ⬜ |
 | c-5 | Playwright mind a 11 képernyőre | ⬜ |
 
-**A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN** (🟡 javítás: `fix/ledger-void-reversal`, lásd lent):
+**A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN** (✅ #47, lásd lent):
 az érvénytelenítés (`billing_document.voided`) nincs leképezve a ledgerben.
 Csak nyitott, azaz már véglegesített és lekönyvelt (`1200 T / 4100 K / 2100 K`)
 bizonylat érvényteleníthető, a `LedgerMapper` viszont a leképzés nélküli
@@ -5376,3 +5376,31 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
   `17-credit-then-void`. **Külön review-t kér (14. tiltás szelleme).**
 - A két operátori üzenet (`ventpay:credit-document`, `ventpay:reverse-vat`)
   már nem állítja, hogy a ledgerbe „csak `LEDGER_AUTHORITATIVE` mellett” jut el.
+
+### c-2b: fizetések, a tranzakció-raillel
+
+- **A rail táblázat lett, nem `switch`.** `Record<Állapot, Jelölés>`, két
+  életciklusra (előfizetés, fizetés). A TypeScript fordításkor megtagad egy
+  állapotot pozíció és szín nélkül. A PHP-enumhoz a szerződéses teszt köti.
+- **A typecheck bekerült a `make check`-be.** A szabály szerint a
+  `npm run typecheck` zöldje nélkül nincs kész semmi, de eddig sem a
+  `make check`, sem a CI nem futtatta. A CI-ban továbbra sem tud futni, mert a
+  privát csomagokhoz `NPM_TOKEN` kell; helyben lefut, és hangosan kiírja, ha
+  kimaradt.
+- **Három szám, nem egy.** A review mérte: egy 10 000 Ft-os fizetés, rajta
+  4 000 Ft ismeretlen kimenetelű visszatérítés és 6 000 Ft elvesztett vita,
+  egészségesnek és „0 Ft visszautalva”-nak látszott, miközben az írási oldal
+  (`committedOutflow`) már mindet elkötelezettnek számolta. Most
+  `PaymentOutflow`: visszautalt (sikeres), folyamatban (feldolgozás, teendő,
+  ismeretlen), vita miatt visszatartott. A szabály a Domainben él, és az írási
+  oldal is onnan olvas; egy mutáns mindkét oldal tesztjeit egyszerre buktatja
+  el. A lista és a bizonylat jelzi, ha a pénz egy része nincs a helyén.
+- **A vita oka nem megy ki**, amíg a #28 nem képezi le domain-okra: ma a
+  szolgáltató saját szókészlete lenne (`fraudulent`). A vita összege mellett
+  látszik, hogy most visszatartott-e (`isWithheld()`).
+- **A bizonylat részletnézete mutatja a hozzá tartozó fizetéseket és a
+  visszautalt összeget.** Ez zárja le a c-2a nyitott kérdését: a „fizetés után
+  jóváírva” mellett ott áll, mi ment vissza ténylegesen.
+- **Szolgáltatói azonosító sehol.** A `pi_…`, `re_…`, `dp_…` és az
+  idempotencia-kulcsok nem hagyják el a szervert; a leképezők a
+  `PaymentRows`-ba kerültek, a 351 fizetési teszt változatlanul zöld.

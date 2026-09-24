@@ -24,6 +24,8 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         // Pénz: összegek, adó, fiskális sorszámok.
         'GET admin/documents' => 'finance',
         'GET admin/documents/{document}' => 'finance',
+        'GET admin/payments' => 'finance',
+        'GET admin/payments/{payment}' => 'finance',
         // A legszélesebb rálátás.
         'GET admin/audit' => 'admin',
         // Minden bérlő egyszerre, összesítve.

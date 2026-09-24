@@ -8,6 +8,8 @@ use App\Modules\Admin\Http\Controllers\CustomersController;
 use App\Modules\Admin\Http\Controllers\DashboardController;
 use App\Modules\Admin\Http\Controllers\DocumentController;
 use App\Modules\Admin\Http\Controllers\DocumentsController;
+use App\Modules\Admin\Http\Controllers\PaymentController;
+use App\Modules\Admin\Http\Controllers\PaymentsController;
 use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
 use App\Modules\Admin\Http\Controllers\SelectTenantController;
 use App\Modules\Admin\Http\Controllers\SubscriptionsController;
@@ -64,6 +66,8 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
         Route::middleware('admin.session:finance')->group(function (): void {
             Route::get('/documents', DocumentsController::class)->name('documents');
             Route::get('/documents/{document}', DocumentController::class)->name('document');
+            Route::get('/payments', PaymentsController::class)->name('payments');
+            Route::get('/payments/{payment}', PaymentController::class)->name('payment');
         });
 
         // Every write, who and what changed: the widest view there is, so

@@ -6,6 +6,8 @@ use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Documents\LineKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentState;
+use App\Modules\Payments\Domain\Payment\DisputeState;
+use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Tax\Domain\TaxTreatment;
 
 /**
@@ -39,6 +41,8 @@ it('a szótár blokkja pontosan az enum eseteit sorolja', function (string $bloc
     ['taxTreatment', TaxTreatment::class],
     ['fiscalKind', FiscalDocumentKind::class],
     ['fiscalState', FiscalDocumentState::class],
+    ['paymentState', PaymentState::class],
+    ['disputeState', DisputeState::class],
 ])->with(['en', 'hu']);
 
 it('a FiscalDocumentState pontosan a séma CHECK kényszerének értékeit sorolja', function () {
