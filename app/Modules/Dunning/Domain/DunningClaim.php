@@ -21,5 +21,7 @@ final readonly class DunningClaim
         public ?Carbon $abandonedAt = null,
         /** The moment that abandoned claim was for — not necessarily today's. */
         public ?Carbon $abandonedFor = null,
+        /** When THIS claim was taken — what a release matches on. */
+        public ?Carbon $claimedAt = null,
     ) {}
 }

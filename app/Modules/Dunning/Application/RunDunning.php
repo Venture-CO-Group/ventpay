@@ -97,21 +97,29 @@ final readonly class RunDunning
             return null;
         }
 
+        // Whether the attempt has reached the card (or is recording an
+        // answer the card already gave). By reference: the class is readonly.
+        $cardAsked = false;
+
         try {
-            return $this->attemptClaimed($process, $claim);
+            return $this->attemptClaimed($process, $claim, $cardAsked);
         } catch (Throwable $e) {
-            // Anything thrown before the card was asked — a lookup failing —
-            // would otherwise leave the claim for the whole lease, and the
-            // process would sit out the next passes for nothing. A throw
-            // after the charge never reaches here: the charge's own failures
-            // are caught and recorded below.
-            $this->processes->releaseClaim($process->id, $process->nextAttemptAt);
+            // Thrown BEFORE the card was asked — a lookup failing — the claim
+            // is given back, or the process would sit out the next passes for
+            // nothing. Thrown AFTER — the recording failing once the provider
+            // has answered, or while recording an abandoned pass's payment —
+            // the claim STAYS: it is the only trace that the card may have
+            // been asked, and when its lease runs out the next pass asks
+            // Payments instead of the card.
+            if (! $cardAsked) {
+                $this->processes->releaseClaim($process->id, $process->nextAttemptAt, $claim->claimedAt);
+            }
 
             throw $e;
         }
     }
 
-    private function attemptClaimed(DunningProcess $process, DunningClaim $claim): bool
+    private function attemptClaimed(DunningProcess $process, DunningClaim $claim, bool &$cardAsked): bool
     {
         // Checked by attempt(); repeated for the analyser.
         if ($process->nextAttemptAt === null) {
@@ -129,7 +137,11 @@ final readonly class RunDunning
             // meanwhile is not a dunning attempt.
             $earlier = $this->payments->latestOffSessionFor($process->billingDocumentId, $claim->abandonedAt);
 
-            if ($earlier !== null) {
+            // A canceled payment is no answer from the card — a person voided
+            // an attempt that was in doubt. It is not recorded as one; the
+            // card is asked below.
+            if ($earlier !== null && $earlier->state !== PaymentState::Canceled) {
+                $cardAsked = true;
                 $outcome = self::outcomeOf($earlier);
 
                 $this->processes->recordAttempt(
@@ -195,6 +207,8 @@ final readonly class RunDunning
 
             return false;
         }
+
+        $cardAsked = true;
 
         try {
             $payment = $this->payments->chargeOffSession($process->billingDocumentId, $method);

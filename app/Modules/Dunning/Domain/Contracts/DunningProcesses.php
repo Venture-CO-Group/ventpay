@@ -63,9 +63,10 @@ interface DunningProcesses
 
     /**
      * Give a claim back without recording an attempt — the pass failed
-     * before the card was asked. Only the claim for that moment.
+     * before the card was asked. Only THAT claim: the moment, and when it was
+     * taken, so a pass that stalled past its lease cannot release another's.
      */
-    public function releaseClaim(string $processId, Carbon $scheduledFor): void;
+    public function releaseClaim(string $processId, Carbon $scheduledFor, ?Carbon $claimedAt = null): void;
 
     /**
      * Record what one scheduled attempt did, and schedule the next — or end

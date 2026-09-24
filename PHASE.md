@@ -5646,9 +5646,10 @@ Sorrend: c-3d1 → c-3d → c-5 → M5.2b → M6.4b terv.
   a `RunDunning` csak foglalással terhel. A rögzítés a foglalást feloldja.
 - **A terhelés és a rögzítés közötti rés is zárva:** ha egy futás foglalt,
   majd meghalt, a lejárt foglalást átvevő futás ELŐBB megkérdezi a Payments-t
-  (`latestFor(dokumentum, foglalás óta)`), és ha született fizetés, azt
-  rögzíti — sikeresként vagy sikertelenként —, nem terhel újra. Élő
-  fizetésnél nincs teendő: a terhelés a meglévőt adja vissza.
+  (`latestOffSessionFor(dokumentum, foglalás óta)`), és ha született fizetés,
+  azt rögzíti a foglalás pillanatára — sikeresként, sikertelenként, vagy
+  függőben lévőnél halasztásként —, nem terhel újra. Lemondott fizetés nem
+  válasz: akkor a kártyát kérdezi.
 - **A két review után:** (1) BÁRMELY lejárt foglalás elhagyott, nem csak az
   azonos pillanatra szóló — a `payment.failed` listener a halott futás után
   elmozdíthatja a `next_attempt_at`-et, és akkor ugyanarra a fokra másodszor
@@ -5660,8 +5661,12 @@ Sorrend: c-3d1 → c-3d → c-5 → M5.2b → M6.4b terv.
   bukás: korábban hibakód nélküli „failed”-ként egy fokot égetett, és egy
   szolgáltatóig el sem jutott kérés az összes fokot, majd a létra a tartozást
   leírta. A halasztási plafon a soha fel nem oldódó fizetést operatív
-  riasztássá teszi. (4) A foglalás feloldása a terhelés ELŐTTI kivételnél is
-  megtörténik; a rögzítés csak a SAJÁT pillanata foglalását oldja fel (egy
+  riasztássá teszi. (4) A foglalás a terhelés ELŐTTI kivételnél feloldódik,
+  a terhelés UTÁNI kivételnél (a rögzítés bukik) BENT MARAD — ez az egyetlen
+  nyoma, hogy a kártyát megkérdezték, és a lejárata után a Payments-t kérdezik
+  meg (a harmadik review-kör fogta meg, hogy az első változat ekkor is
+  feloldotta); a feloldás a foglalás idejére is szűr; az ügyfélre várva
+  parkoló folyamat nem tart foglalást; a rögzítés csak a SAJÁT pillanata foglalását oldja fel (egy
   `scheduledFor` nélküli hívás — a c-3d felülbírálása — egy másik futás élő
   foglalását nem törli); a lezárt folyamat nem tart foglalást; a lejárat
   alsó korlátja tíz perc.

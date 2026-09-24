@@ -132,6 +132,12 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 'state' => 'awaiting_customer',
                 'next_attempt_at' => null,
                 'last_failure_code' => $failureCode,
+                // Parked on the customer, the process holds no claim: this
+                // failure IS the answer the claim was waiting for, handled
+                // here — left behind, a later pass would take it for an
+                // abandoned attempt and record and mail it a second time.
+                'attempt_claimed_at' => null,
+                'attempt_claimed_for' => null,
             ]);
 
             $this->askCustomer($id, $billingDocumentId, $customerId, $failureCode);
@@ -215,15 +221,16 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 'attempt_claimed_for' => $scheduledFor->copy()->utc(),
             ]);
 
-            return new DunningClaim($abandonedAt, $abandonedFor);
+            return new DunningClaim($abandonedAt, $abandonedFor, $now);
         });
     }
 
-    public function releaseClaim(string $processId, Carbon $scheduledFor): void
+    public function releaseClaim(string $processId, Carbon $scheduledFor, ?Carbon $claimedAt = null): void
     {
         $this->processes()
             ->where('id', $processId)
             ->where('attempt_claimed_for', $scheduledFor)
+            ->when($claimedAt !== null, fn (Builder $q) => $q->where('attempt_claimed_at', $claimedAt))
             ->update(['attempt_claimed_at' => null, 'attempt_claimed_for' => null, 'updated_at' => Date::now()]);
     }
 
