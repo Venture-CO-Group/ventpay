@@ -5,21 +5,34 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 
+type Side = 'debit' | 'credit' | null
 type Balance = {
   account: string
   name: string | null
   type: string | null
+  // A magnitude with its side — never a minus sign a reader turns into a loss.
   balance: string
+  side: Side
   hufBalance: string
+  hufSide: Side
   lineCount: number
 }
-type Period = { month: string; closedAt: string; closedBy: string; reopenedAt: string | null }
+type Period = {
+  id: string
+  month: string
+  closedAt: string
+  closedBy: string
+  reopenedAt: string | null
+  reopenedBy: string | null
+  reopenReason: string | null
+}
 
 // Formatted amounts from the server; the page adds nothing up.
 defineProps<{
   tenant: string | null
   provisional?: boolean
   refreshedAt?: string | null
+  stale?: boolean
   balances: Balance[]
   periods?: Period[]
 }>()
@@ -49,6 +62,8 @@ const columns = computed<VtColumn<Balance>[]>(() => [
            record unless the page says what it is. -->
       <p v-if="provisional" class="led__provisional">{{ t('notice.provisional') }}</p>
       <p v-if="refreshedAt" class="led__meta">{{ t('ledger.refreshed', { at: refreshedAt }) }}</p>
+      <p v-if="stale" class="led__provisional">{{ t('ledger.stale') }}</p>
+      <p class="led__meta">{{ t('ledger.sides') }}</p>
 
       <VtGlassPanel as="section" class="led__panel" :aria-label="t('ledger.balances')">
         <div class="led__head">
@@ -60,6 +75,12 @@ const columns = computed<VtColumn<Balance>[]>(() => [
           <VtTable :columns="columns" :rows="balances" :caption="t('ledger.balances')">
             <template #cell="{ row, column, value }">
               <template v-if="column.key === 'type'">{{ row.type ? t(`accountType.${row.type}`) : '—' }}</template>
+              <template v-else-if="column.key === 'balance'">
+                {{ row.balance }} {{ row.side ? t(`ledger.side.${row.side}`) : '' }}
+              </template>
+              <template v-else-if="column.key === 'hufBalance'">
+                {{ row.hufBalance }} {{ row.hufSide ? t(`ledger.side.${row.hufSide}`) : '' }}
+              </template>
               <template v-else>{{ value ?? '—' }}</template>
             </template>
           </VtTable>
@@ -70,12 +91,15 @@ const columns = computed<VtColumn<Balance>[]>(() => [
         <h2 class="led__heading">{{ t('ledger.periods') }}</h2>
         <p v-if="!periods?.length" class="led__meta">{{ t('ledger.noPeriods') }}</p>
         <ul v-else class="led__periods">
-          <li v-for="period in periods" :key="period.month" class="led__period">
+          <!-- Keyed by id: a reopened month has two rows. -->
+          <li v-for="period in periods" :key="period.id" class="led__period">
             <span class="led__code">{{ period.month }}</span>
-            <span :class="period.reopenedAt ? 'led__reopened' : 'led__closed'">
-              {{ period.reopenedAt ? t('ledger.reopened', { at: period.reopenedAt }) : t('ledger.closed', { at: period.closedAt }) }}
+            <span class="led__closed">{{ t('ledger.closed', { at: period.closedAt }) }}</span>
+            <span class="led__meta">{{ t('ledger.closedBy', { who: period.closedBy }) }}</span>
+            <span v-if="period.reopenedAt" class="led__reopened">
+              {{ t('ledger.reopened', { at: period.reopenedAt, who: period.reopenedBy ?? '—' }) }}
             </span>
-            <span class="led__meta">{{ t('ledger.by', { who: period.closedBy }) }}</span>
+            <span v-if="period.reopenReason" class="led__meta">{{ t('ledger.reason', { reason: period.reopenReason }) }}</span>
           </li>
         </ul>
       </VtGlassPanel>

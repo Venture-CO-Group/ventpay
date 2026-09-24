@@ -4,10 +4,9 @@ import { VtGlassPanel } from '@venture-co-group/ui'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 
-type Line = { account: string; debit: string | null; credit: string | null; huf: string }
+type Line = { account: string; debit: string | null; credit: string | null; huf: string; side: 'debit' | 'credit' }
 type Entry = {
   id: string
-  sequence: number
   occurredAt: string
   description: string
   manual: boolean
@@ -18,6 +17,7 @@ type Entry = {
 defineProps<{
   tenant: string | null
   withheld?: boolean
+  cursorDiscarded?: boolean
   entries: Entry[]
   nextCursor?: string | null
 }>()
@@ -38,6 +38,8 @@ const { t } = useI18n()
       <!-- Without this a reader cannot tell "that is everything" from "that
            is everything that has settled". -->
       <p v-if="withheld" class="jr__withheld">{{ t('ledger.withheld') }}</p>
+      <p v-if="cursorDiscarded" class="jr__withheld">{{ t('ledger.cursorDiscarded') }}</p>
+      <p class="jr__meta">{{ t('ledger.order') }}</p>
 
       <p v-if="!entries.length" class="jr__meta">{{ t('ledger.noEntries') }}</p>
 
@@ -45,7 +47,6 @@ const { t } = useI18n()
         <li v-for="entry in entries" :key="entry.id">
           <VtGlassPanel class="jr__entry">
             <div class="jr__head">
-              <span class="jr__code">#{{ entry.sequence }}</span>
               <span class="jr__desc">{{ entry.description }}</span>
               <span v-if="entry.manual" class="jr__tag">{{ t('ledger.manual') }}</span>
               <span v-if="entry.reversal" class="jr__tag">{{ t('ledger.reversal') }}</span>
@@ -56,7 +57,7 @@ const { t } = useI18n()
                 <dt class="jr__code">{{ line.account }}</dt>
                 <dd class="jr__amount">{{ line.debit ? t('ledger.debit', { amount: line.debit }) : '' }}</dd>
                 <dd class="jr__amount">{{ line.credit ? t('ledger.credit', { amount: line.credit }) : '' }}</dd>
-                <dd class="jr__amount jr__meta">{{ line.huf }}</dd>
+                <dd class="jr__amount jr__meta">{{ t('ledger.hufLine', { amount: line.huf, side: t(`ledger.side.${line.side}`) }) }}</dd>
               </div>
             </dl>
           </VtGlassPanel>

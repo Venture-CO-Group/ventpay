@@ -32,14 +32,20 @@ final readonly class DatabaseLedgerBrowse implements LedgerBrowse
     {
         // Row level security scopes this table to the bound tenant.
         return $this->database->connection()->table('accounting_periods')
-            ->select(['year', 'month', 'closed_at', 'closed_by', 'reopened_at'])
-            ->orderByDesc('year')->orderByDesc('month')->get()
+            ->select(['id', 'year', 'month', 'closed_at', 'closed_by', 'reopened_at', 'reopened_by', 'reopen_reason'])
+            // Newest closing first WITHIN a month too: a reopened month has
+            // two rows, and the current state — the later closing — must
+            // stand above the one that was reopened.
+            ->orderByDesc('year')->orderByDesc('month')->orderByDesc('closed_at')->get()
             ->map(fn (object $row): AccountingPeriod => new AccountingPeriod(
+                id: (string) $row->id,
                 year: (int) $row->year,
                 month: (int) $row->month,
                 closedAt: Carbon::parse((string) $row->closed_at),
                 closedBy: (string) $row->closed_by,
                 reopenedAt: $row->reopened_at === null ? null : Carbon::parse((string) $row->reopened_at),
+                reopenedBy: $row->reopened_by === null ? null : (string) $row->reopened_by,
+                reopenReason: $row->reopen_reason === null ? null : (string) $row->reopen_reason,
             ))->values()->all();
     }
 }

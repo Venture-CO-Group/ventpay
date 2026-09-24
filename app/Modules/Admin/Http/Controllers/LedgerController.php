@@ -10,6 +10,7 @@ use App\Modules\Ledger\Domain\AccountingPeriod;
 use App\Modules\Ledger\Domain\Contracts\LedgerBalances;
 use App\Modules\Ledger\Domain\Contracts\LedgerBrowse;
 use App\Modules\Ledger\Domain\LedgerAccount;
+use App\Modules\Platform\Domain\Money\Money;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -49,20 +50,45 @@ final class LedgerController
             'tenant' => $tenantId,
             'provisional' => $provisional,
             'refreshedAt' => $refreshedAt?->toIso8601String(),
+            // STALE past twice the refresh cadence (every fifteen minutes):
+            // after go-live a stopped refresh would otherwise show days-old
+            // balances as the book of record, with a bare timestamp beside them.
+            'stale' => $refreshedAt !== null && $refreshedAt->lt(now()->subMinutes(self::STALE_AFTER_MINUTES)),
             'balances' => array_map(fn (AccountBalance $b): array => [
                 'account' => $b->accountCode,
                 'name' => $chart[$b->accountCode]->name ?? null,
                 'type' => ($chart[$b->accountCode] ?? null)?->type->value,
-                'balance' => $b->balance->formatted(),
-                'hufBalance' => $b->hufBalance->formatted(),
+                // A SIDE AND A MAGNITUDE, not a signed number. Debit minus
+                // credit made every revenue, liability and equity balance
+                // negative; "−12 M revenue" read aloud is a loss.
+                'balance' => $b->balance->absolute()->formatted(),
+                'side' => self::side($b->balance),
+                'hufBalance' => $b->hufBalance->absolute()->formatted(),
+                'hufSide' => self::side($b->hufBalance),
                 'lineCount' => $b->lineCount,
             ], $rows),
             'periods' => array_map(fn (AccountingPeriod $p): array => [
+                'id' => $p->id,
                 'month' => sprintf('%04d-%02d', $p->year, $p->month),
                 'closedAt' => $p->closedAt->toIso8601String(),
                 'closedBy' => $p->closedBy,
                 'reopenedAt' => $p->reopenedAt?->toIso8601String(),
+                // Who reopened it and why — the owner's decision on #33 is
+                // that a reader sees both, not the name of whoever closed it.
+                'reopenedBy' => $p->reopenedBy,
+                'reopenReason' => $p->reopenReason,
             ], $periods),
         ]);
+    }
+
+    private const STALE_AFTER_MINUTES = 30;
+
+    private static function side(Money $balance): ?string
+    {
+        return match (true) {
+            $balance->isPositive() => 'debit',
+            $balance->isNegative() => 'credit',
+            default => null,
+        };
     }
 }

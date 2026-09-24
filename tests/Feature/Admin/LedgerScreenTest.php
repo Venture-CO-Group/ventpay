@@ -46,11 +46,12 @@ beforeEach(function () {
     ];
     $this->session = ($this->sessionAs)('finance');
 
-    $this->balances = function (bool $provisional = true): void {
+    $this->balances = function (bool $provisional = true, ?Carbon $refreshed = null): void {
         $huf = $this->huf;
-        app()->instance(LedgerBalances::class, new class($huf, $provisional) implements LedgerBalances
+        $refreshed ??= now()->subMinutes(5);
+        app()->instance(LedgerBalances::class, new class($huf, $provisional, $refreshed) implements LedgerBalances
         {
-            public function __construct(private Currency $huf, private bool $provisional) {}
+            public function __construct(private Currency $huf, private bool $provisional, private Carbon $refreshed) {}
 
             public function all(): array
             {
@@ -69,7 +70,7 @@ beforeEach(function () {
 
             public function refreshedAt(): ?Carbon
             {
-                return Carbon::parse('2026-09-24 03:00:00');
+                return $this->refreshed;
             }
 
             public function isProvisional(): bool
@@ -96,12 +97,18 @@ it('az egyenlegek számlánként, a számlatükör nevével, FORMÁZVA jönnek',
     $props = $this->withSession($this->session)->get('/admin/ledger')->assertOk()->viewData('page')['props'];
     $receivable = collect($props['balances'])->firstWhere('account', '1200');
 
+    $revenue = collect($props['balances'])->firstWhere('account', '4100');
+
     expect($receivable)->toMatchArray([
         'account' => '1200', 'name' => 'Vevőkövetelés', 'type' => 'asset',
-        'balance' => Money::of(12_700, $this->huf)->formatted(),
-        'hufBalance' => Money::of(12_700, $this->huf)->formatted(),
+        'balance' => Money::of(12_700, $this->huf)->formatted(), 'side' => 'debit',
+        'hufBalance' => Money::of(12_700, $this->huf)->formatted(), 'hufSide' => 'debit',
     ])
-        ->and(array_keys($receivable))->toEqualCanonicalizing(['account', 'name', 'type', 'balance', 'hufBalance', 'lineCount']);
+        ->and(array_keys($receivable))->toEqualCanonicalizing(['account', 'name', 'type', 'balance', 'side', 'hufBalance', 'hufSide', 'lineCount'])
+        // THE SIDE, NOT A MINUS SIGN. Debit minus credit made every revenue,
+        // liability and equity balance negative — "−12 M revenue" quoted in a
+        // board meeting reads as a loss. A credit balance is a credit balance.
+        ->and($revenue)->toMatchArray(['balance' => Money::of(10_000, $this->huf)->formatted(), 'side' => 'credit']);
 });
 
 it('a PROVIZÓRIKUS jelzés és a frissítés ideje ott van', function (bool $provisional) {
@@ -111,22 +118,46 @@ it('a PROVIZÓRIKUS jelzés és a frissítés ideje ott van', function (bool $pr
 
     $props = $this->withSession($this->session)->get('/admin/ledger')->viewData('page')['props'];
 
-    expect($props['provisional'])->toBe($provisional)->and($props['refreshedAt'])->not->toBeNull();
+    expect($props['provisional'])->toBe($provisional)->and($props['refreshedAt'])->not->toBeNull()
+        ->and($props['stale'])->toBeFalse();
 })->with([true, false]);
+
+it('ELAVULT egyenleget jelez, ha a frissítés elmaradt', function () {
+    // After go-live a stopped refresh would show days-old balances as the book
+    // of record, with nothing but a raw timestamp beside them. The refresh
+    // runs every fifteen minutes; past twice that, the page says so.
+    ($this->balances)(false, now()->subHours(2));
+
+    expect($this->withSession($this->session)->get('/admin/ledger')->viewData('page')['props']['stale'])->toBeTrue();
+});
 
 it('a lezárt és az újranyitott hónapok látszanak', function () {
     ($this->balances)();
+    // August was closed, REOPENED (by someone else, with a reason), and closed
+    // again: two rows for one month. The current state must stand first, and
+    // the reopening must name who reopened it — not the one who closed it.
+    // Inserted already reopened: the owner connection that reopens a month
+    // cannot see this test's uncommitted rows.
     DB::table('accounting_periods')->insert([
         ['id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'year' => 2026, 'month' => 7,
-            'closed_at' => '2026-08-05 10:00:00+00', 'closed_by' => 'sso-bela', 'created_at' => now(), 'updated_at' => now()],
+            'closed_at' => '2026-08-05 10:00:00+00', 'closed_by' => 'sso-bela', 'created_at' => now(), 'updated_at' => now(),
+            'reopened_at' => null, 'reopened_by' => null, 'reopen_reason' => null],
         ['id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'year' => 2026, 'month' => 8,
-            'closed_at' => '2026-09-05 10:00:00+00', 'closed_by' => 'sso-bela', 'created_at' => now(), 'updated_at' => now()],
+            'closed_at' => '2026-09-05 10:00:00+00', 'closed_by' => 'sso-bela', 'created_at' => now(), 'updated_at' => now(),
+            'reopened_at' => '2026-09-08 10:00:00+00', 'reopened_by' => 'sso-cecil', 'reopen_reason' => 'kimaradt számla'],
+    ]);
+    DB::table('accounting_periods')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'year' => 2026, 'month' => 8,
+        'closed_at' => '2026-09-12 10:00:00+00', 'closed_by' => 'sso-bela', 'created_at' => now(), 'updated_at' => now(),
     ]);
 
     $periods = $this->withSession($this->session)->get('/admin/ledger')->viewData('page')['props']['periods'];
 
-    expect(array_column($periods, 'month'))->toBe(['2026-08', '2026-07'])
-        ->and($periods[0])->toHaveKeys(['month', 'closedAt', 'closedBy', 'reopenedAt']);
+    expect(array_column($periods, 'month'))->toBe(['2026-08', '2026-08', '2026-07'])
+        // The current closing first; its predecessor carries the reopening.
+        ->and($periods[0]['reopenedAt'])->toBeNull()
+        ->and($periods[1])->toMatchArray(['reopenedBy' => 'sso-cecil', 'reopenReason' => 'kimaradt számla'])
+        ->and(array_unique(array_column($periods, 'id')))->toHaveCount(3);
 });
 
 it('a napló a tételeket a soraikkal mutatja, az összegek FORMÁZVA', function () {
@@ -137,6 +168,9 @@ it('a napló a tételeket a soraikkal mutatja, az összegek FORMÁZVA', function
     $entry = $props['entries'][0];
 
     expect($entry['description'])->toBe('Billing document finalised')
+        // No global sequence: the gaps between one tenant's numbers count
+        // what the other tenants booked (DatabaseJournal says so itself).
+        ->and($entry)->not->toHaveKey('sequence')
         ->and($entry['lines'])->toHaveCount(2)
         ->and($entry['lines'][0])->toMatchArray(['account' => '1200', 'debit' => Money::of(12_700, $this->huf)->formatted(), 'credit' => null])
         ->and($props['withheld'])->toBeFalse();
@@ -156,7 +190,11 @@ it('a napló lapoz, átfedés nélkül — és az elrontott kurzor az elejéről
     $b = array_column($second['entries'], 'id');
 
     expect($a)->toHaveCount(2)->and($b)->toHaveCount(1)->and(array_intersect($a, $b))->toBe([])
-        ->and($garbage['entries'])->toHaveCount(3);
+        ->and($garbage['entries'])->toHaveCount(3)
+        // And the page SAYS it started over, rather than leaving the reader to
+        // believe they are where the link was taking them.
+        ->and($garbage['cursorDiscarded'])->toBeTrue()
+        ->and($first['cursorDiscarded'])->toBeFalse();
 });
 
 it('a readonly és a support NEM látja a ledgert — a finance igen', function () {

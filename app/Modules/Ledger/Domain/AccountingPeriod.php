@@ -13,10 +13,13 @@ use Illuminate\Support\Carbon;
 final readonly class AccountingPeriod
 {
     public function __construct(
+        public string $id,
         public int $year,
         public int $month,
         public Carbon $closedAt,
         public string $closedBy,
         public ?Carbon $reopenedAt,
+        public ?string $reopenedBy = null,
+        public ?string $reopenReason = null,
     ) {}
 }
