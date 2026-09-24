@@ -26,6 +26,8 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'GET admin/documents/{document}' => 'finance',
         'GET admin/payments' => 'finance',
         'GET admin/payments/{payment}' => 'finance',
+        'GET admin/dunning' => 'finance',
+        'GET admin/dunning/{process}' => 'finance',
         // A legszélesebb rálátás.
         'GET admin/audit' => 'admin',
         // Minden bérlő egyszerre, összesítve.

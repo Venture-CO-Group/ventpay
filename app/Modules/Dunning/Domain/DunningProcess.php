@@ -21,5 +21,7 @@ final readonly class DunningProcess
         public Carbon $startedAt,
         public ?Carbon $nextAttemptAt = null,
         public ?string $lastFailureCode = null,
+        /** When the process ended — recovered, exhausted or stopped. Null while open. */
+        public ?Carbon $endedAt = null,
     ) {}
 }

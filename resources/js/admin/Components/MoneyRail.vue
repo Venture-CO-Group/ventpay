@@ -96,10 +96,9 @@ const props = withDefaults(
     lifecycle?: 'subscription' | 'payment'
     /**
      * Which dunning attempt this is, for a past-due subscription — the pulse
-     * quickens with it (specifikáció 20.2). NOTHING PASSES IT YET:
-     * `DunningProcesses` has no per-subscription read; the dunning screen
-     * (M5.1c-3) brings one. Until then a past-due rail pulses at step 1 —
-     * slower than the truth for some, never faster.
+     * quickens with it (specifikáció 20.2). The subscription list passes the
+     * OPEN process's attempt count (`DunningBrowse::openStepsFor`); a closed
+     * dunning passes nothing, so the rail does not pulse for one that is over.
      */
     step?: number
     label?: string

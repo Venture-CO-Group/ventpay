@@ -23,7 +23,7 @@ const screens = [
   { key: 'catalog', href: '/admin/catalog', built: false },
   { key: 'documents', href: '/admin/documents', built: true },
   { key: 'payments', href: '/admin/payments', built: true },
-  { key: 'dunning', href: '/admin/dunning', built: false },
+  { key: 'dunning', href: '/admin/dunning', built: true },
   { key: 'ledger', href: '/admin/ledger', built: false },
   { key: 'tokens', href: '/admin/tokens', built: false },
   { key: 'connectors', href: '/admin/connectors', built: false },

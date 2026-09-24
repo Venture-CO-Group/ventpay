@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Dunning\Providers;
 
+use App\Modules\Dunning\Domain\Contracts\DunningBrowse;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
+use App\Modules\Dunning\Infrastructure\DatabaseDunningBrowse;
 use App\Modules\Dunning\Infrastructure\DatabaseDunningProcesses;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Providers\ModuleServiceProvider;
@@ -80,6 +82,7 @@ final class DunningServiceProvider extends ModuleServiceProvider
     public function contractBindings(): array
     {
         return [
+            DunningBrowse::class => DatabaseDunningBrowse::class,
             DunningProcesses::class => DatabaseDunningProcesses::class,
         ];
     }

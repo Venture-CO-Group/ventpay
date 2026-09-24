@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-2b — fizetések (`feat/m5-payments`)
+**Aktuális packet:** M5.1c-3a — dunning (`feat/m5-dunning`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5216,8 +5216,11 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 |---|---|---|
 | c-1 | közös kurzor · Ügyfelek · Audit | ✅ #45 |
 | c-2a | Számlázási dokumentumok | ✅ #46 |
-| c-2b | Fizetések, a tranzakció-raillel | 🟡 PR nyitva |
-| c-3 | Ledger · Tokenek · Dunning (+ a rail `step` forrása) | ⬜ |
+| c-2b | Fizetések, a tranzakció-raillel | ✅ #48 |
+| c-3a | Dunning, olvasás (+ a rail `step` forrása) | 🟡 PR nyitva |
+| c-3b | Ledger | ⬜ |
+| c-3c | Tokenek | ⬜ |
+| c-3d | Dunning felülbírálás — az admin első pénzmozgató írása | ⬜ |
 | c-4 | Katalógus · Connectorok (titok csak cserélhető, éles kapcsoló csak kijelzés) | ⬜ |
 | c-5 | Playwright mind a 11 képernyőre | ⬜ |
 
@@ -5404,3 +5407,19 @@ javasolt sorrend: az M5.1c-2b előtt, mert a pénz helyessége előrébb való.
 - **Szolgáltatói azonosító sehol.** A `pi_…`, `re_…`, `dp_…` és az
   idempotencia-kulcsok nem hagyják el a szervert; a leképezők a
   `PaymentRows`-ba kerültek, a 351 fizetési teszt változatlanul zöld.
+
+### c-3a: dunning — olvasás, és a rail lépése
+
+- **A rail dunning-lépése végre forrást kap.** M5.1b óta nyitott volt: a
+  pulzus a behajtási lépéssel gyorsul (spec 20.2), de semmi nem mondta meg,
+  hányadik kísérletnél tart egy előfizetés. `DunningBrowse::openStepsFor()`
+  csak NYITOTT folyamatra ad lépést, így a rail nem pulzál egy lezárt
+  behajtásra.
+- **Az ütemtervet ugyanaz a `DunningSchedule` számolja, ami terhel.** A
+  képernyő nem mutathat olyan tervet, amit a rendszer nem követ.
+- **Két szókészlet enumot kapott** (`DunningState`, `DunningAttemptOutcome`),
+  szerződéses teszttel a séma CHECK-jeihez kötve.
+- **A felülbírálás külön csomag (c-3d).** A spec kéri, de ez írás
+  pénzügyi következménnyel — leállít vagy újraindít egy terhelést —, és az
+  admin felület első ilyenje: idempotencia-kulcs, audit, indok és
+  szerepkör-döntés kell hozzá.

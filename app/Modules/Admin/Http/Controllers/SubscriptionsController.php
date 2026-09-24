@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Dunning\Domain\Contracts\DunningBrowse;
 use App\Modules\Subscriptions\Domain\Contracts\SubscriptionBrowse;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -28,7 +29,7 @@ use Inertia\Response;
  */
 final class SubscriptionsController
 {
-    public function __invoke(Request $request, AdminScope $scope, SubscriptionBrowse $browse): Response
+    public function __invoke(Request $request, AdminScope $scope, SubscriptionBrowse $browse, DunningBrowse $dunning): Response
     {
         $tenantId = $scope->sessionTenant();
 
@@ -42,13 +43,19 @@ final class SubscriptionsController
 
         $state = $this->state($request->query('state'));
 
-        $page = $scope->forTenant(
+        [$page, $steps] = $scope->forTenant(
             $tenantId,
-            fn () => $browse->page(
-                cursor: is_string($request->query('cursor')) ? $request->query('cursor') : null,
-                limit: PageSize::from($request->query('limit')),
-                state: $state,
-            ),
+            function () use ($browse, $dunning, $request, $state): array {
+                $page = $browse->page(
+                    cursor: is_string($request->query('cursor')) ? $request->query('cursor') : null,
+                    limit: PageSize::from($request->query('limit')),
+                    state: $state,
+                );
+
+                // The rail's pulse step — M5.1b's open item, sourced at last:
+                // how many times the provider has answered in the OPEN process.
+                return [$page, $dunning->openStepsFor(array_map(fn (SubscriptionRef $r): string => $r->id, $page->subscriptions))];
+            },
         );
 
         return Inertia::render('Subscriptions', [
@@ -64,6 +71,9 @@ final class SubscriptionsController
                     // customer, not before.
                     // The rail reads this and nothing else.
                     'state' => $ref->state->value,
+                    // Null when no dunning is open — the rail must not pulse
+                    // for one that is over.
+                    'dunningStep' => $steps[$ref->id] ?? null,
                     'currency' => $ref->currency,
                     // STRUCTURE, NOT A SENTENCE. The first version sent
                     // `'1 month'` — English, assembled on the server, shipped

@@ -161,6 +161,10 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // összeg formázva megy ki, a képernyő nem számol.
         'GET admin/documents',
         'GET admin/documents/{document}',
+        // A behajtás: `admin.session:finance`, `throttle:ventpay-admin`, `web`.
+        // Csak olvasás — a felülbírálás külön csomag.
+        'GET admin/dunning',
+        'GET admin/dunning/{process}',
         // A fizetések: `admin.session:finance`, `throttle:ventpay-admin`,
         // `web`. A szolgáltató hivatkozásai (`pi_…`, `re_…`, `dp_…`) és az
         // idempotencia-kulcsok nem mennek ki — nevesített mezők.
