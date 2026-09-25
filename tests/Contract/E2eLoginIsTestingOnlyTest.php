@@ -26,3 +26,35 @@ it('a tesztkészletben (kapcsoló nélkül) az útvonal nem létezik', function 
 
     $this->get('/__e2e/login?role=owner')->assertNotFound();
 });
+
+it('az e2e-előkészítő megtagadja a futást, ha URL-alapú adatbázis-beállítás van — a migrate:fresh máshová mutatna', function (string $connection) {
+    config()->set('ventpay.e2e.enabled', true);
+    config()->set('database.connections.pgsql.database', 'ventpay_e2e');
+    config()->set("database.connections.{$connection}.url", 'postgres://someone@127.0.0.1:5432/some_real_database');
+
+    $this->artisan('ventpay:e2e-prepare')->assertFailed();
+})->with(['pgsql', 'pgsql_owner']);
+
+it('a belépő útvonal futásidőben is ellenőrzi a kaput — egy útvonal-cache sem nyitja meg élesben', function () {
+    $source = (string) file_get_contents(base_path('routes/e2e.php'));
+
+    expect($source)->toContain('E2eRoutes::shouldRegister(');
+});
+
+it('a routes/e2e.php-t egyetlen hely tölti be, a kapu alatt', function () {
+    $bootstrap = (string) file_get_contents(base_path('bootstrap/app.php'));
+
+    expect(substr_count($bootstrap, 'routes/e2e.php'))->toBe(1)
+        ->and($bootstrap)->toMatch('/if \(E2eRoutes::shouldRegister\([^\n]*\n\s*Route::group\(\[\], base_path\(\'routes\/e2e\.php\'\)\);/');
+});
+
+it('az e2e-előkészítő megtagadja a futást, ha a tulajdonosi kapcsolat más adatbázisra mutat, mint az alapértelmezett', function () {
+    // Exactly how this was found: only the default connection's name was
+    // changed, the owner one — the one migrate:fresh runs on — still named
+    // the real database.
+    config()->set('ventpay.e2e.enabled', true);
+    config()->set('database.connections.pgsql.database', 'ventpay_e2e');
+    config()->set('database.connections.pgsql_owner.database', 'ventpay_somewhere_else');
+
+    $this->artisan('ventpay:e2e-prepare')->assertFailed();
+});

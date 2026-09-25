@@ -33,6 +33,23 @@ final class VentpayE2ePrepareCommand extends Command
             return self::FAILURE;
         }
 
+        // The name above is only a config key. `migrate:fresh` runs on the
+        // OWNER connection and the seeder on the default one — and either can
+        // point elsewhere: a DB_URL / DB_OWNER_URL overrides the database at
+        // connect time without config() showing it, and the owner connection
+        // has its own name. Every one of them must be this `_e2e` database,
+        // or nothing runs.
+        $owner = (string) config('database.connections.pgsql_owner.database');
+
+        if (config('database.default') !== 'pgsql'
+            || filled(config('database.connections.pgsql.url'))
+            || filled(config('database.connections.pgsql_owner.url'))
+            || $owner !== $name) {
+            $this->error('Refused: the default and the owner connection must both name '.$name.' directly (no DB_URL / DB_OWNER_URL).');
+
+            return self::FAILURE;
+        }
+
         // Created from the maintenance database, as the owner: the database
         // itself may not exist yet.
         config(['database.connections.e2e_admin' => array_merge(
@@ -48,6 +65,18 @@ final class VentpayE2ePrepareCommand extends Command
         }
 
         $database->purge('e2e_admin');
+
+        // And measured, not assumed: ask each connection where it is.
+        foreach (['pgsql', 'pgsql_owner'] as $connection) {
+            $database->purge($connection);
+            $actual = (string) ($database->connection($connection)->selectOne('select current_database() as db')->db ?? '');
+
+            if ($actual !== $name) {
+                $this->error("Refused: connection {$connection} is on {$actual}, not {$name}.");
+
+                return self::FAILURE;
+            }
+        }
 
         foreach ([
             ['ventpay:provision-db', []],

@@ -5812,4 +5812,18 @@ Sorrend: c-3d1 → c-3d → c-5 → M5.2b → M6.4b terv.
 - **Nincs a CI-ben és a `make check`-ben:** a privát design-csomagokhoz
   `NPM_TOKEN` kell (tulajdonosi lépés), és böngésző. A `make e2e` ezt
   hangosan kimondja, ha a csomagok hiányoznak, nem csendben lép tovább.
+- **A biztonsági review után:** (MUST) az előkészítő a konfigurációs kulcsot
+  nézte, nem azt az adatbázist, amit a `migrate:fresh` töröl — egy
+  `DB_OWNER_URL` vagy egy eltérő nevű tulajdonosi kapcsolat mellett a dev
+  adatbázis ürült volna ki. (A javítás közben egy teszt élőben meg is mutatta:
+  csak az alapértelmezett kapcsolat nevét átírva a parancs továbbment.) Most
+  megtagadja a futást, ha URL-alapú beállítás van, ha nem a `pgsql` az
+  alapértelmezett, vagy ha a két kapcsolat neve eltér — és a `migrate:fresh`
+  előtt mindkettőn lekérdezi a `current_database()`-t. (SHOULD) A belépő
+  útvonal futásidőben is ellenőrzi a kaput, így egy e2e alatt épített
+  útvonal-cache sem nyitja meg máshol; a `to=` csak helyi útvonal lehet; a
+  munkamenet teljesen újraindul.
+- **Tudatosan elfogadva:** a `ventpay:provision-db` a klaszter-szintű
+  alkalmazás-szerepkör jelszavát állítja — ugyanígy tesz minden `make test`
+  futás is a Pest-készletben, tehát az e2e ezen nem változtat.
 
