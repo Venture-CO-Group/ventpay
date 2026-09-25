@@ -38,3 +38,29 @@ it('ismeretlen séma-szerkezetre a generátor nem talál ki típust, hanem megá
 
     expect(fn () => OpenApiTypeScript::fromFile($path))->toThrow(RuntimeException::class);
 });
+
+it('egy INLINE kérés- vagy válasz-mező átnevezése is megváltoztatja a típusfájlt — a drift-teszt nem vak rájuk', function () {
+    $spec = (string) file_get_contents(base_path('docs/openapi/ventpay-v1.yaml'));
+    $original = OpenApiTypeScript::fromFile(base_path('docs/openapi/ventpay-v1.yaml'));
+
+    // The breaking rename the contract guard tried: an inline request field of
+    // /tokens/consume. Before operation types were generated this changed
+    // nothing in the output.
+    expect(substr_count($spec, 'consumption_key'))->toBeGreaterThan(0);
+    $path = tempnam(sys_get_temp_dir(), 'openapi').'.yaml';
+    file_put_contents($path, str_replace('consumption_key', 'idempotent_ref', $spec));
+
+    expect(OpenApiTypeScript::fromFile($path))->not->toBe($original)
+        ->and(OpenApiTypeScript::fromFile($path))->toContain('idempotent_ref');
+});
+
+it('minden műveletnek van válasz-típusa, és akinek törzse van, kérés-típusa is', function () {
+    $types = (string) file_get_contents(base_path('sdk/ventpay-v1.ts'));
+
+    foreach (['getEntitlements', 'getTokenBalance', 'consumeTokens', 'purchaseTokens', 'recordUsage', 'listPlans', 'createCoupon'] as $operation) {
+        expect($types)->toContain('export type '.ucfirst($operation).'Response');
+    }
+
+    expect($types)->toContain('export type ConsumeTokensRequest')
+        ->and($types)->toContain('export interface GetEntitlementsParams');
+});

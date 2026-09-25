@@ -5857,7 +5857,18 @@ A tulajdonos döntése szerint (2026-09-24) a ventPay generál, az SDK-repó
   fájlt a generálttal: egy `/v1`-változás a típusfájl nélkül, vagy a
   generált fájl kézi átírása, piros. Ismeretlen séma-szerkezetre (pl.
   `oneOf`) a generátor megáll, nem talál ki típust.
-- **A TypeScript-fordító elfogadja** a kimenetet (`tsc --strict`).
+- **A TypeScript-fordító elfogadja** a kimenetet (`tsc --strict`), és a
+  `make types` ezt minden futáskor újra ellenőrzi, ha a csomagok telepítve
+  vannak.
+- **A szerződés-őr review-ja után:** az első változat csak a
+  `components.schemas`-t járta be, a végpontok INLINE kérés- és
+  válasz-törzseit nem — a 18 műveletből 9 típus nélkül maradt, és egy
+  `/v1`-mezőátnevezés (a reviewer kipróbálta) bájtra azonos kimenetet adott,
+  vagyis a drift-teszt zöld maradt volna. Most minden művelet kap paraméter-
+  (`…Params`), kérés- (`…Request`) és válasz-típust (`…Response`), és egy
+  teszt méri, hogy egy inline mező átnevezése megváltoztatja a kimenetet. A
+  fejléc kimondja: az `amount_minor` a `Number.MAX_SAFE_INTEGER`-ig pontos, és
+  a kliens nem számol vele.
 - **Hátravan (másik repó):** a `venture-sdk` `pay` kliensét a generált
   típusokra kell cserélni — ma kitalált alakot hordoz (`amount: number`,
   nincs minor unit), ami a `/v1`-gyel ellentmondásban van. A csere a

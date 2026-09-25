@@ -48,6 +48,9 @@ final class OpenApiTypeScript
             '// fails when this file and the specification drift apart.',
             '//',
             '// Money is always { amount_minor: integer, currency }: never a float.',
+            '// `amount_minor` arrives as a JSON number; it is exact up to',
+            '// Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no',
+            '// arithmetic on it: the amounts come formatted from ventPay.',
             "// Source: {$hash}",
             '',
             "export const VENTPAY_OPENAPI_SHA256 = '{$hash}'",
@@ -62,11 +65,27 @@ final class OpenApiTypeScript
             $out[] = '';
         }
 
-        $out[] = '/** Every /v1 operation, by its operationId. */';
-        $out[] = 'export const operations = {';
-
         /** @var array<string, array<string, mixed>> $paths */
         $paths = $spec['paths'] ?? [];
+
+        // Every operation's own shapes: its parameters, its request body and
+        // its successful responses. Most /v1 endpoints define these INLINE,
+        // not in components.schemas — left out, a renamed field in them would
+        // change nothing here and the drift test would stay green.
+        foreach ($paths as $path => $methods) {
+            foreach ($methods as $operation) {
+                if (! is_array($operation) || ! isset($operation['operationId'])) {
+                    continue;
+                }
+
+                foreach ($this->operationTypes($operation) as $line) {
+                    $out[] = $line;
+                }
+            }
+        }
+
+        $out[] = '/** Every /v1 operation, by its operationId. */';
+        $out[] = 'export const operations = {';
 
         foreach ($paths as $path => $methods) {
             foreach ($methods as $method => $operation) {
@@ -84,6 +103,73 @@ final class OpenApiTypeScript
         $out[] = '';
 
         return implode("\n", array_filter($out, fn (?string $line): bool => $line !== null));
+    }
+
+    /**
+     * @param  array<string, mixed>  $operation
+     * @return list<string>
+     */
+    private function operationTypes(array $operation): array
+    {
+        $name = ucfirst((string) $operation['operationId']);
+        $lines = [];
+
+        /** @var list<array<string, mixed>> $parameters */
+        $parameters = array_values(array_filter(
+            (array) ($operation['parameters'] ?? []),
+            fn ($p): bool => is_array($p) && in_array($p['in'] ?? null, ['path', 'query'], true),
+        ));
+
+        if ($parameters !== []) {
+            $body = ['{'];
+
+            foreach ($parameters as $parameter) {
+                $doc = $this->doc($parameter, '  ');
+
+                if ($doc !== null) {
+                    $body[] = $doc;
+                }
+
+                $optional = ($parameter['required'] ?? false) === true ? '' : '?';
+                $body[] = '  '.$this->key((string) $parameter['name']).$optional.': '.$this->type((array) ($parameter['schema'] ?? ['type' => 'string']), '  ');
+            }
+
+            $body[] = '}';
+            $lines[] = "/** Path and query parameters of `{$operation['operationId']}`. */";
+            $lines[] = "export interface {$name}Params ".implode("\n", $body);
+            $lines[] = '';
+        }
+
+        $request = $operation['requestBody']['content']['application/json']['schema'] ?? null;
+
+        if (is_array($request)) {
+            $lines[] = "/** Request body of `{$operation['operationId']}`. */";
+            $lines[] = "export type {$name}Request = ".$this->type($request, '');
+            $lines[] = '';
+        }
+
+        $responses = [];
+
+        foreach ((array) ($operation['responses'] ?? []) as $status => $response) {
+            $schema = is_array($response) ? ($response['content']['application/json']['schema'] ?? null) : null;
+
+            if (preg_match('/^2\d\d$/', (string) $status) === 1 && is_array($schema)) {
+                $responses[] = $this->type($schema, '');
+            }
+        }
+
+        if ($responses !== []) {
+            $lines[] = "/** Successful response body of `{$operation['operationId']}`. */";
+            $lines[] = "export type {$name}Response = ".implode(' | ', array_values(array_unique($responses)));
+            $lines[] = '';
+        }
+
+        return $lines;
+    }
+
+    private function key(string $name): string
+    {
+        return preg_match('/^[A-Za-z_$][A-Za-z0-9_$]*$/', $name) === 1 ? $name : "'".addslashes($name)."'";
     }
 
     /**
@@ -171,7 +257,7 @@ final class OpenApiTypeScript
             }
 
             $optional = in_array($property, $required, true) ? '' : '?';
-            $lines[] = "{$inner}{$property}{$optional}: ".$this->type($definition, $inner);
+            $lines[] = $inner.$this->key((string) $property)."{$optional}: ".$this->type($definition, $inner);
         }
 
         if (is_array($schema['additionalProperties'] ?? null)) {
