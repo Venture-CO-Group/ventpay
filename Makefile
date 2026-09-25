@@ -70,10 +70,12 @@ test:
 # The browser tests (M5.1c-5). Their own database, rebuilt every run with
 # example data; the e2e login route exists only under APP_ENV=testing with
 # VENTPAY_E2E=true. Not in `check` yet: it needs the private design packages
-# (NPM_TOKEN) and a browser, and says so rather than passing by skipping.
+# (NPM_TOKEN) and a browser. Without the packages it exits non-zero: a
+# target that did not run is not a green one.
 e2e:
-	@if [ ! -d node_modules/@venture-co-group ]; then echo "e2e: SKIPPED — @venture-co-group packages not installed (NPM_TOKEN). Not checked."; exit 0; fi
+	@if [ ! -d node_modules/@venture-co-group ]; then echo "e2e: NOT RUN — @venture-co-group packages not installed (NPM_TOKEN). Nothing was checked."; exit 2; fi
 	npm run --silent build
+	npx playwright install chromium
 	APP_ENV=testing VENTPAY_E2E=true DB_DATABASE=ventpay_e2e php artisan ventpay:e2e-prepare
 	npx playwright test
 

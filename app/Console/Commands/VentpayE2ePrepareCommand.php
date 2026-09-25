@@ -82,6 +82,9 @@ final class VentpayE2ePrepareCommand extends Command
             ['ventpay:provision-db', []],
             ['migrate:fresh', ['--database' => 'pgsql_owner', '--force' => true]],
             ['db:seed', ['--class' => E2eSeeder::class, '--force' => true]],
+            // The ledger screen reads materialized balances; built once, it
+            // shows the chart of accounts instead of "not built yet".
+            ['ventpay:refresh-ledger-balances', []],
         ] as [$command, $arguments]) {
             if ($this->call($command, $arguments) !== self::SUCCESS) {
                 return self::FAILURE;

@@ -5826,4 +5826,16 @@ Sorrend: c-3d1 → c-3d → c-5 → M5.2b → M6.4b terv.
 - **Tudatosan elfogadva:** a `ventpay:provision-db` a klaszter-szintű
   alkalmazás-szerepkör jelszavát állítja — ugyanígy tesz minden `make test`
   futás is a Pest-készletben, tehát az e2e ezen nem változtat.
+- **Az általános review után:** (MUST) a „részletnézet megnyílik” teszt a
+  katalógusnál a kupon-fülre kattintott, és egy 4xx-es részletnézetet sem
+  vett volna észre (az Inertia modalban mutatja, az URL nem vált). Most
+  listánként külön teszt: a REKORD linkje, az URL-nek a rekordra kell váltania,
+  a részletre jellemző szövegnek látszania kell, és a navigáció 4xx-e is
+  hiba. A főkönyv és az audit is adatot ellenőriz (a seeder a Ledger saját
+  `post()` útján könyveli a nyitott számlát, és a prepare felépíti az
+  egyenleg-nézetet); kísérlet-sorok is kerültek a seederbe. A seedernek saját
+  kapuja van. A `make e2e` csomagok nélkül nem nullával lép ki, és maga
+  telepíti a böngészőt; a szerver `--no-reload`-dal fut (különben egyes
+  gépeken nem kapja meg az e2e-környezetet). Az átütemezés-teszt a teljes
+  falióra-időpontot méri, nem csak a napot. 22 teszt.
 

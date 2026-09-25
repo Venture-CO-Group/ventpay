@@ -38,10 +38,12 @@ const screens: Array<{ path: string; shows?: string }> = [
   { path: '/admin/documents', shows: 'Példa Ügyfél Kft.' },
   { path: '/admin/payments', shows: 'Példa Ügyfél Kft.' },
   { path: '/admin/dunning', shows: 'Példa Ügyfél Kft.' },
-  { path: '/admin/ledger' },
+  // The seeder books the open invoice: receivable, revenue, output VAT.
+  { path: '/admin/ledger', shows: '1200' },
   { path: '/admin/tokens', shows: 'Példa Ügyfél Kft.' },
   { path: '/admin/connectors', shows: 'Példa sandbox' },
-  { path: '/admin/audit' },
+  // The seeder's own writes leave audit rows (the token wallet debit).
+  { path: '/admin/audit', shows: 'token_wallet.debited' },
   { path: '/admin/platform' },
 ]
 
@@ -71,25 +73,48 @@ test('the past-due subscription carries the money rail, and says its state in wo
   await expect(rail).toHaveAttribute('aria-label', /\S/)
 })
 
-test('a detail page opens from each list', async ({ page }) => {
-  const problems = watchConsole(page)
-  await login(page, 'owner', '/admin/customers')
+const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 
-  for (const list of ['/admin/customers', '/admin/documents', '/admin/payments', '/admin/dunning', '/admin/tokens', '/admin/catalog']) {
-    await page.goto(list)
-    const detail = page.locator(`a[href^="${list}/"]`).first()
-    await expect(detail).toBeVisible()
-    await detail.click()
-    await expect(page.locator('h1').first()).toBeVisible()
-  }
+// The link to a RECORD, not to a tab: `/admin/catalog/coupons` sits before the
+// plan links and matched a looser prefix.
+const details: Array<{ list: string; link: string; shows: string }> = [
+  { list: '/admin/customers', link: '/admin/customers/', shows: 'Példa Ügyfél Kft.' },
+  { list: '/admin/documents', link: '/admin/documents/', shows: 'Példa Ügyfél Kft.' },
+  { list: '/admin/payments', link: '/admin/payments/', shows: 'Példa Ügyfél Kft.' },
+  { list: '/admin/dunning', link: '/admin/dunning/', shows: 'Példa Ügyfél Kft.' },
+  { list: '/admin/tokens', link: '/admin/tokens/', shows: 'Példa Ügyfél Kft.' },
+  { list: '/admin/catalog', link: '/admin/catalog/plans/', shows: 'Pro (példa)' },
+]
 
-  expect(problems).toEqual([])
-})
+for (const detail of details) {
+  test(`a record opens from ${detail.list}`, async ({ page }) => {
+    const problems = watchConsole(page)
+    // A 4xx on the navigation is a failure too: Inertia shows it in a modal
+    // and the URL does not move, so the heading alone would still pass.
+    page.on('response', (response) => {
+      if (response.status() >= 400 && response.url().includes(detail.link)) {
+        problems.push(`${response.status()} ${response.url()}`)
+      }
+    })
+    await login(page, 'owner', detail.list)
 
-test('a readonly administrator does not see personal data or money screens', async ({ page }) => {
+    const link = page.locator(`a[href^="${detail.link}"]`).first()
+    await expect(link).toBeVisible()
+    await link.click()
+
+    await expect(page).toHaveURL(new RegExp(`${detail.link.replace(/\//g, '\\/')}${uuid}$`))
+    await expect(page.getByText(detail.shows).first()).toBeVisible()
+    expect(problems).toEqual([])
+  })
+}
+
+test('a readonly administrator does not see personal data, money, connectors or the audit', async ({ page }) => {
   await login(page, 'readonly', '/admin')
 
-  for (const path of ['/admin/customers', '/admin/documents', '/admin/connectors', '/admin/audit']) {
+  for (const path of [
+    '/admin/customers', '/admin/documents', '/admin/payments', '/admin/dunning', '/admin/ledger',
+    '/admin/tokens', '/admin/catalog', '/admin/connectors', '/admin/audit', '/admin/platform',
+  ]) {
     const response = await page.goto(path)
     expect(response?.status()).toBe(403)
   }
@@ -117,6 +142,8 @@ test('the dunning override reschedules, and the screen says to when', async ({ p
   await page.locator('form').filter({ has: page.locator('input[type="radio"][value="at"]') })
     .locator('button[type="submit"]').click()
 
-  await expect(page.getByRole('status')).toContainText(local.slice(0, 10))
+  // The whole wall-clock moment, not only the day: read in the wrong zone, the
+  // same field would land an hour or two off, on the same date.
+  await expect(page.getByRole('status')).toContainText(local)
   expect(problems).toEqual([])
 })

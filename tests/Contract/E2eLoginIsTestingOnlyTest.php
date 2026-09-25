@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Support\E2e\E2eRoutes;
+use Database\Seeders\E2eSeeder;
 use Illuminate\Support\Facades\Route;
 
 /**
@@ -57,4 +58,8 @@ it('az e2e-előkészítő megtagadja a futást, ha a tulajdonosi kapcsolat más 
     config()->set('database.connections.pgsql_owner.database', 'ventpay_somewhere_else');
 
     $this->artisan('ventpay:e2e-prepare')->assertFailed();
+});
+
+it('az e2e-seeder maga is megtagadja a futást a kapun kívül', function () {
+    expect(fn () => (new E2eSeeder)->run())->toThrow(RuntimeException::class);
 });

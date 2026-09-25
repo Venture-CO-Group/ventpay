@@ -45,7 +45,10 @@ export default defineConfig({
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
-    command: `php artisan serve --host=127.0.0.1 --port=${port}`,
+    // --no-reload: otherwise `serve` clears non-passthrough variables from
+    // the child's environment where variables_order includes E, and the server
+    // would sit on .env.testing's database with the e2e switch off.
+    command: `php artisan serve --no-reload --host=127.0.0.1 --port=${port}`,
     url: `http://127.0.0.1:${port}/up`,
     env,
     reuseExistingServer: false,
