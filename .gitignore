@@ -12,3 +12,5 @@ auth.json
 .DS_Store
 /.claude/work
 .claude/state/
+/test-results/
+/playwright-report/

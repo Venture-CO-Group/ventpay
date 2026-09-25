@@ -28,6 +28,14 @@ return [
         'facilitator' => filter_var(env('FACILITATOR_LIVE', false), FILTER_VALIDATE_BOOLEAN),
     ],
 
+    /*
+     * The browser tests' switch. With APP_ENV=testing it registers the e2e
+     * login route (routes/e2e.php); anywhere else it does nothing.
+     */
+    'e2e' => [
+        'enabled' => filter_var(env('VENTPAY_E2E', false), FILTER_VALIDATE_BOOLEAN),
+    ],
+
     'family' => [
         'ventvault_enabled' => filter_var(env('VENTVAULT_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
         'ventmail_enabled' => filter_var(env('VENTMAIL_ENABLED', false), FILTER_VALIDATE_BOOLEAN),

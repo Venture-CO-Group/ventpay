@@ -11,6 +11,7 @@ use App\Modules\Platform\Http\Middleware\StartTrace;
 use App\Modules\Platform\Http\Middleware\ThrottleByTenant;
 use App\Modules\Platform\Http\Problem\Problem;
 use App\Modules\Platform\Http\Problem\ProblemRenderer;
+use App\Support\E2e\E2eRoutes;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -29,6 +30,12 @@ return Application::configure(basePath: dirname(__DIR__))
             // contract from `/v1`: the API cannot break, the screens change
             // whenever the screens change.
             Route::group([], base_path('routes/admin.php'));
+
+            // The end-to-end login: testing environment AND the e2e switch,
+            // or the file is never read (owner's decision, 2026-09-24).
+            if (E2eRoutes::shouldRegister((string) app()->environment(), config('ventpay.e2e.enabled'))) {
+                Route::group([], base_path('routes/e2e.php'));
+            }
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {
