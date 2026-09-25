@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-3d — dunning felülbírálás (`feat/m5-dunning-override`)
+**Aktuális packet:** M5.1c-5 — Playwright (`feat/m5-playwright`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5220,14 +5220,14 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | c-3a | Dunning, olvasás (+ a rail `step` forrása) | ✅ #49 |
 | c-3b | Ledger | ✅ #50 |
 | c-3c | Tokenek | ✅ #51 |
-| c-3d | Dunning felülbírálás — az admin első pénzmozgató írása | 🟡 PR nyitva |
+| c-3d | Dunning felülbírálás — az admin első pénzmozgató írása | ✅ #58 |
 | c-4a | Katalógus, olvasás | ✅ #52 |
 | c-4b | Connectorok, olvasás (az írások: HUMAN-QUEUE #71) | ✅ #53 |
 | c-3c+ | Token-javítás: a lejárt token fogyasztáskor elévül | ✅ #54 |
 | c-3d0 | Dunning írási hibák (a felülbírálás előtt) | ✅ #55 |
 | c-3d1 | Dunning: foglalás a terhelés ELŐTT | ✅ #56 |
 | c-3d2 | Payments: az elutasított off-session fizetés új kísérletet kap | ✅ #57 |
-| c-5 | Playwright mind a 11 képernyőre (döntés 2026-09-24: `@playwright/test`, teszt-kulcsos belépés) | ⬜ |
+| c-5 | Playwright mind a 11 képernyőre (döntés 2026-09-24: `@playwright/test`, teszt-kulcsos belépés) | 🟡 PR nyitva |
 
 **A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN** (✅ #47, lásd lent):
 az érvénytelenítés (`billing_document.voided`) nincs leképezve a ledgerben.
@@ -5785,4 +5785,57 @@ Sorrend: c-3d1 → c-3d → c-5 → M5.2b → M6.4b terv.
 - **Tudatosan elfogadva:** a hétvége-tolás a 30 napos plafonon legfeljebb két
   nappal túlvihet (30. nap szombat → 32. nap hétfő). A plafon a kért
   időpontra vonatkozik; a tolás az audit `requested`/`to` mezőjéből látszik.
+
+### c-5: Playwright mind a 11 képernyőre
+
+- **`make e2e`**: build, a SAJÁT `ventpay_e2e` adatbázis újraépítése
+  (`ventpay:e2e-prepare`: létrehozás, `migrate:fresh`, `E2eSeeder` példa-
+  adatokkal), majd `playwright test` egy valódi `artisan serve` ellen. A
+  parancs megtagadja a futást, ha nem `testing` a környezet, nincs bekapcsolva
+  az e2e-kapcsoló, vagy az adatbázis neve nem `_e2e`-re végződik — mert az
+  első lépése `migrate:fresh`.
+- **A belépés** (`/__e2e/login`) csak `APP_ENV=testing` ÉS `VENTPAY_E2E=true`
+  mellett regisztrálódik; bármelyik egymagában kevés, élesben az útvonal nem
+  is létezik. Szerződéses teszt méri (`E2eLoginIsTestingOnlyTest`). Az alany
+  `e2e-<szerepkör>`, egy auditsorban is azonnal felismerhető.
+- **Amit mér (17 teszt):** mind a 11 képernyő (plusz a kupon- és a
+  platform-nézet) renderel, a bérlő adatát mutatja, és nincs konzolhiba vagy
+  szerverhiba egyetlen kérésen sem; minden listáról megnyílik a részletnézet;
+  a money rail ott van, és szóban is kimondja az állapotot; a `readonly` a
+  személyes és pénzügyi képernyőkön 403-at kap; a dunning felülbírálás egy
+  valódi átütemezéssel, a képernyő visszajelzésével. Ellenőrizve, hogy egy
+  eltört oldalon bukik.
+- **Az e2e-szerver környezete** a `playwright.config.ts`-ben: futásonként
+  eldobható `APP_KEY`, fájl-munkamenet és -gyorsítótár (Redis nélkül),
+  `.invalid` ventSSO-kibocsátó, megemelt admin-ütemkorlát. Titok nem kerül a
+  repóba.
+- **Nincs a CI-ben és a `make check`-ben:** a privát design-csomagokhoz
+  `NPM_TOKEN` kell (tulajdonosi lépés), és böngésző. A `make e2e` ezt
+  hangosan kimondja, ha a csomagok hiányoznak, nem csendben lép tovább.
+- **A biztonsági review után:** (MUST) az előkészítő a konfigurációs kulcsot
+  nézte, nem azt az adatbázist, amit a `migrate:fresh` töröl — egy
+  `DB_OWNER_URL` vagy egy eltérő nevű tulajdonosi kapcsolat mellett a dev
+  adatbázis ürült volna ki. (A javítás közben egy teszt élőben meg is mutatta:
+  csak az alapértelmezett kapcsolat nevét átírva a parancs továbbment.) Most
+  megtagadja a futást, ha URL-alapú beállítás van, ha nem a `pgsql` az
+  alapértelmezett, vagy ha a két kapcsolat neve eltér — és a `migrate:fresh`
+  előtt mindkettőn lekérdezi a `current_database()`-t. (SHOULD) A belépő
+  útvonal futásidőben is ellenőrzi a kaput, így egy e2e alatt épített
+  útvonal-cache sem nyitja meg máshol; a `to=` csak helyi útvonal lehet; a
+  munkamenet teljesen újraindul.
+- **Tudatosan elfogadva:** a `ventpay:provision-db` a klaszter-szintű
+  alkalmazás-szerepkör jelszavát állítja — ugyanígy tesz minden `make test`
+  futás is a Pest-készletben, tehát az e2e ezen nem változtat.
+- **Az általános review után:** (MUST) a „részletnézet megnyílik” teszt a
+  katalógusnál a kupon-fülre kattintott, és egy 4xx-es részletnézetet sem
+  vett volna észre (az Inertia modalban mutatja, az URL nem vált). Most
+  listánként külön teszt: a REKORD linkje, az URL-nek a rekordra kell váltania,
+  a részletre jellemző szövegnek látszania kell, és a navigáció 4xx-e is
+  hiba. A főkönyv és az audit is adatot ellenőriz (a seeder a Ledger saját
+  `post()` útján könyveli a nyitott számlát, és a prepare felépíti az
+  egyenleg-nézetet); kísérlet-sorok is kerültek a seederbe. A seedernek saját
+  kapuja van. A `make e2e` csomagok nélkül nem nullával lép ki, és maga
+  telepíti a böngészőt; a szerver `--no-reload`-dal fut (különben egyes
+  gépeken nem kapja meg az e2e-környezetet). Az átütemezés-teszt a teljes
+  falióra-időpontot méri, nem csak a napot. 22 teszt.
 

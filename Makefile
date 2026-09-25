@@ -1,4 +1,4 @@
-.PHONY: help init install up down reset check test lint stan fresh openapi human secrets review
+.PHONY: help init install up down reset check test lint stan fresh openapi human secrets review e2e
 
 help:
 	@echo "init    - első indítás tiszta gépen"
@@ -7,6 +7,7 @@ help:
 	@echo "reset   - konténerek + adatkötetek törlése, majd init (dev adat elveszik)"
 	@echo "check   - lint + stan + test (a commit-kapu ezt futtatja)"
 	@echo "test    - Pest tesztek"
+	@echo "e2e     - Playwright a 11 admin képernyőre (saját ventpay_e2e adatbázis)"
 	@echo "fresh   - migrate:fresh --seed"
 	@echo "install - fejlesztői titkok generálása (.env)"
 	@echo "secrets - titok- és kártyaadat-szkenner"
@@ -65,6 +66,18 @@ stan:
 # as a failure but is not one.
 test:
 	php -d memory_limit=1G ./vendor/bin/pest --exclude-group=nightly
+
+# The browser tests (M5.1c-5). Their own database, rebuilt every run with
+# example data; the e2e login route exists only under APP_ENV=testing with
+# VENTPAY_E2E=true. Not in `check` yet: it needs the private design packages
+# (NPM_TOKEN) and a browser. Without the packages it exits non-zero: a
+# target that did not run is not a green one.
+e2e:
+	@if [ ! -d node_modules/@venture-co-group ]; then echo "e2e: NOT RUN — @venture-co-group packages not installed (NPM_TOKEN). Nothing was checked."; exit 2; fi
+	npm run --silent build
+	npx playwright install chromium
+	APP_ENV=testing VENTPAY_E2E=true DB_DATABASE=ventpay_e2e php artisan ventpay:e2e-prepare
+	npx playwright test
 
 secrets:
 	./scripts/secret-scan.sh
