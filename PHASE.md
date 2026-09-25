@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.1c-5 — Playwright (`feat/m5-playwright`)
+**Aktuális packet:** M5.2b — SDK-típusok az OpenAPI-ból (`feat/m5-sdk-types`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5227,7 +5227,7 @@ először eldobja az érvénytelen indexet. Egy eldobható adatbázison, valódi
 | c-3d0 | Dunning írási hibák (a felülbírálás előtt) | ✅ #55 |
 | c-3d1 | Dunning: foglalás a terhelés ELŐTT | ✅ #56 |
 | c-3d2 | Payments: az elutasított off-session fizetés új kísérletet kap | ✅ #57 |
-| c-5 | Playwright mind a 11 képernyőre (döntés 2026-09-24: `@playwright/test`, teszt-kulcsos belépés) | 🟡 PR nyitva |
+| c-5 | Playwright mind a 11 képernyőre (döntés 2026-09-24: `@playwright/test`, teszt-kulcsos belépés) | ✅ #59 |
 
 **A PR #46 review-jából, a képernyőn kívül — PÉNZÜGYI HIBA A LEDGERBEN** (✅ #47, lásd lent):
 az érvénytelenítés (`billing_document.voided`) nincs leképezve a ledgerben.
@@ -5838,4 +5838,28 @@ Sorrend: c-3d1 → c-3d → c-5 → M5.2b → M6.4b terv.
   telepíti a böngészőt; a szerver `--no-reload`-dal fut (különben egyes
   gépeken nem kapja meg az e2e-környezetet). Az átütemezés-teszt a teljes
   falióra-időpontot méri, nem csak a napot. 22 teszt.
+
+## M5.2b — az SDK típusai az OpenAPI-ból (2026-09-25)
+
+A tulajdonos döntése szerint (2026-09-24) a ventPay generál, az SDK-repó
+átveszi.
+
+- **`make sdk-types`** a `docs/openapi/ventpay-v1.yaml`-ból írja a
+  `sdk/ventpay-v1.ts`-t: minden séma típusként (objektum, kötelező mezők,
+  nullable, enum, tömb, hivatkozás, `allOf`, térkép), a leírások JSDoc-ként, és
+  egy `operations` térkép (`operationId` → metódus, útvonal). A fejléc és egy
+  exportált konstans (`VENTPAY_OPENAPI_SHA256`) a leírás hash-ét hordozza —
+  az SDK-repó ebből látja, melyik változatot vette át.
+- **Új függőség nincs:** a generátor fejlesztői eszköz (`tests/Support/Sdk`,
+  a szerződéses tesztek YAML-olvasójával), nem alkalmazáskód, és a CI-ben
+  `NPM_TOKEN` nélkül is fut.
+- **A szerződéses teszt** (`SdkTypesInSyncTest`) bitre összeveti a commitolt
+  fájlt a generálttal: egy `/v1`-változás a típusfájl nélkül, vagy a
+  generált fájl kézi átírása, piros. Ismeretlen séma-szerkezetre (pl.
+  `oneOf`) a generátor megáll, nem talál ki típust.
+- **A TypeScript-fordító elfogadja** a kimenetet (`tsc --strict`).
+- **Hátravan (másik repó):** a `venture-sdk` `pay` kliensét a generált
+  típusokra kell cserélni — ma kitalált alakot hordoz (`amount: number`,
+  nincs minor unit), ami a `/v1`-gyel ellentmondásban van. A csere a
+  `venture-sdk` repóban külön PR; a kiadás (tag) a tulajdonosé.
 

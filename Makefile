@@ -1,4 +1,4 @@
-.PHONY: help init install up down reset check test lint stan fresh openapi human secrets review e2e
+.PHONY: help init install up down reset check test lint stan fresh openapi human secrets review e2e sdk-types
 
 help:
 	@echo "init    - első indítás tiszta gépen"
@@ -8,6 +8,7 @@ help:
 	@echo "check   - lint + stan + test (a commit-kapu ezt futtatja)"
 	@echo "test    - Pest tesztek"
 	@echo "e2e     - Playwright a 11 admin képernyőre (saját ventpay_e2e adatbázis)"
+	@echo "sdk-types - az SDK TypeScript-típusai az OpenAPI-ból (sdk/ventpay-v1.ts)"
 	@echo "fresh   - migrate:fresh --seed"
 	@echo "install - fejlesztői titkok generálása (.env)"
 	@echo "secrets - titok- és kártyaadat-szkenner"
@@ -78,6 +79,11 @@ e2e:
 	npx playwright install chromium
 	APP_ENV=testing VENTPAY_E2E=true DB_DATABASE=ventpay_e2e php artisan ventpay:e2e-prepare
 	npx playwright test
+
+# The SDK's TypeScript types from the OpenAPI document (M5.2b). The contract
+# test SdkTypesInSyncTest fails when this was not run after a /v1 change.
+sdk-types:
+	php scripts/sdk-types.php
 
 secrets:
 	./scripts/secret-scan.sh
