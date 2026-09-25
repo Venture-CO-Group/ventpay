@@ -30,11 +30,22 @@ it('a tesztkészletben (kapcsoló nélkül) az útvonal nem létezik', function 
 
 it('az e2e-előkészítő megtagadja a futást, ha URL-alapú adatbázis-beállítás van — a migrate:fresh máshová mutatna', function (string $connection) {
     config()->set('ventpay.e2e.enabled', true);
+    // Both names agree, so only the URL can be what refuses it.
     config()->set('database.connections.pgsql.database', 'ventpay_e2e');
+    config()->set('database.connections.pgsql_owner.database', 'ventpay_e2e');
     config()->set("database.connections.{$connection}.url", 'postgres://someone@127.0.0.1:5432/some_real_database');
 
-    $this->artisan('ventpay:e2e-prepare')->assertFailed();
+    $this->artisan('ventpay:e2e-prepare')->expectsOutputToContain('DB_URL')->assertFailed();
 })->with(['pgsql', 'pgsql_owner']);
+
+it('az e2e-előkészítő megtagadja a futást, ha nem a pgsql az alapértelmezett kapcsolat', function () {
+    config()->set('ventpay.e2e.enabled', true);
+    config()->set('database.connections.pgsql.database', 'ventpay_e2e');
+    config()->set('database.connections.pgsql_owner.database', 'ventpay_e2e');
+    config()->set('database.default', 'pgsql_owner');
+
+    $this->artisan('ventpay:e2e-prepare')->expectsOutputToContain('Refused')->assertFailed();
+});
 
 it('a belépő útvonal futásidőben is ellenőrzi a kaput — egy útvonal-cache sem nyitja meg élesben', function () {
     $source = (string) file_get_contents(base_path('routes/e2e.php'));

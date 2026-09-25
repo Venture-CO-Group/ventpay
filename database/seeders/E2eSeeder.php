@@ -42,7 +42,9 @@ final class E2eSeeder extends Seeder
         // Its own gate, not only the prepare command's: `db:seed --class=` on
         // a real deployment would otherwise create example tenants, a live
         // dunning process and a Stripe account row.
-        $database = (string) config('database.connections.pgsql.database');
+        // Measured, not read from config: a DB_URL would point the writes
+        // elsewhere without the config key showing it.
+        $database = (string) (DB::selectOne('select current_database() as db')->db ?? '');
 
         if (! E2eRoutes::shouldRegister((string) app()->environment(), config('ventpay.e2e.enabled')) || ! str_ends_with($database, '_e2e')) {
             throw new RuntimeException('The e2e seeder runs only in testing, with VENTPAY_E2E=true, on a database ending in _e2e.');
