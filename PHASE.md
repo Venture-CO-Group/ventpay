@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M5.2b — SDK-típusok az OpenAPI-ból (`feat/m5-sdk-types`)
+**Aktuális packet:** M6.4b — TERV, tulajdonosi jóváhagyásra vár (`docs/m6-4b-token-afa-terv.md`)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5878,4 +5878,14 @@ A tulajdonos döntése szerint (2026-09-24) a ventPay generál, az SDK-repó
   típusokra kell cserélni — ma kitalált alakot hordoz (`amount: number`,
   nincs minor unit), ami a `/v1`-gyel ellentmondásban van. A csere a
   `venture-sdk` repóban külön PR; a kiadás (tag) a tulajdonosé.
+
+## M6.4b — a token-ÁFA terve (2026-09-25)
+
+A tulajdonos döntése szerint (2026-09-24) előbb terv, jóváhagyás után építés.
+A terv: `docs/m6-4b-token-afa-terv.md` — a teljes lánc (token-csomag a
+katalógusban, egyszeri bizonylat, adómotor, fiskális számla, fizetés után
+jóváírt tétel, tételenkénti érték a 2300 → 4200 felszabadításhoz, főkönyvi
+leképzések, aranyminták, API, migrációk), hét kérdéssel és nyolc PR-ra
+bontva. **A feltárás egy nagyobb hiányt is talált:** ma egyetlen bizonylat
+sem kap adót (HUMAN-QUEUE #73).
 
