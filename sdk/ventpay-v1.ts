@@ -1,0 +1,488 @@
+// GENERATED from docs/openapi/ventpay-v1.yaml — do not edit by hand.
+// Regenerate with `make sdk-types`; tests/Contract/SdkTypesInSyncTest.php
+// fails when this file and the specification drift apart.
+//
+// Money is always { amount_minor: integer, currency }: never a float.
+// `amount_minor` arrives as a JSON number; it is exact up to
+// Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
+// arithmetic on it: the amounts come formatted from ventPay.
+// Source: 0b366f83c0fac32f772f7dc6b213e15f91073bc79b7b93aeb8d730dab6253b29
+
+export const VENTPAY_OPENAPI_SHA256 = '0b366f83c0fac32f772f7dc6b213e15f91073bc79b7b93aeb8d730dab6253b29'
+
+/** RFC 7807 problem+json. A `detail` sosem tartalmaz adatbázis- vagy belső hibaüzenetet. */
+export interface Problem {
+  type: string
+  title: string
+  status: number
+  detail?: string
+}
+
+export interface SubscriptionChangeResult {
+  id: string
+  plan_version_id: string
+  state: string
+  current_period_end: string
+  proration: ProrationResult
+}
+
+export interface ProrationResult {
+  /** Az összegek a katalógus listaárából számolnak. A kedvezmény a spec 10.3 szerint KÜLÖN dokumentumsor, nem módosított egységár — élő kupon esetén tehát ezek az összegek nem azonosak azzal, amit a vevő fizetni fog. */
+  amount_basis: 'list_price_before_discounts'
+  /** Ha igaz, az előfizetésre élő kedvezmény vonatkozik, és a `period_net` NEM a fizetendő összeg — a kedvezménysort a számlázási futás számolja. Szándékosan logikai érték, nem darabszám: a helyes összeg kiszámításához ma nincs végpont, és egy szám arra bátorítaná a klienst, hogy maga próbálja meg. */
+  discounts_apply: boolean
+  lines: ProrationLine[]
+  /** A periódus teljes arányosítási nettója, nem ennek a váltásnak az ára. Egy periódusban a második váltás ezt a számot elmozdítja. */
+  period_net: Money
+}
+
+export interface ProrationLine {
+  kind: 'proration_credit' | 'proration_debit'
+  amount: Money
+  /** A periódusból hátralévő naptári napok a tenant időzónájában. */
+  remaining_days: number
+  /** A váltás pillanata. Mindkét sor ugyanazt hordozza. */
+  prorated_at: string
+  /** Az adópont. A jóváíráson az eredeti ügyleté (a periódus kezdete), a terhelésen a váltás napja — a kettő szándékosan különbözik. */
+  tax_point_at: string
+  period_start: string
+  period_end: string
+  quantity: number
+  plan_version_id?: string | null
+}
+
+export interface PlanVersionBody {
+  id: string
+  plan_id: string
+  version: number
+  published: boolean
+}
+
+export interface PlanVersion {
+  data: PlanVersionBody
+}
+
+export interface Price {
+  id: string
+  plan_version_id: string
+  currency: string
+  interval: 'day' | 'week' | 'month' | 'year'
+  interval_count: number
+  model: 'flat' | 'per_unit' | 'tiered_graduated' | 'tiered_volume' | 'package' | 'metered'
+  /** Null a sávos modelleknél — ott az összegek a sávokon vannak. */
+  amount_minor?: number | null
+  amount?: Money | null
+  tiers?: {
+    up_to: number | null
+    unit_amount_minor: number
+    flat_amount_minor: number
+  }[]
+}
+
+/** Igaz, amíg a `LEDGER_AUTHORITATIVE` kapcsoló hamis. A számok ilyenkor az üzemi táblákból jönnek, nem a könyvekből: használhatók, de nem véglegesek. Minden reporting válaszon ott van, mert olcsóbb kimondani, mint utólag elmagyarázni annak, aki döntést hozott egyre. */
+export type Provisional = boolean
+
+/** Ami a forintos összegeket csinálta. */
+export interface FxEvidence {
+  rate_ids: string[]
+  /** A LEGRÉGEBBI felhasznált jegyzés napja — a leggyengébb láncszem. */
+  quote_date: string | null
+  /** Igaz, ha bármelyik jegyzés régebbi a kért napnál (hétvége, ünnep, elmaradt betöltés). */
+  stale: boolean
+  /** Devizák, amikre nem volt használható jegyzés. NEM maradnak ki csendben a forintos összegből. */
+  unconvertible: string[]
+}
+
+/** Ami nem számít bele az ütembe, darabszámmal — hogy a szám ne csendben legyen kisebb. */
+export interface ExcludedFromRunRate {
+  trialing: {
+    subscriptions: number
+  }
+  usage_based: {
+    subscriptions: number
+  }
+  /** Terhelés, aminek az ára nem oldható fel, vagy nem hordoz összeget. Nem használatalapú — hiányos, ami más probléma és más javítás. */
+  unpriced: {
+    subscriptions: number
+  }
+}
+
+export interface JournalEntry {
+  id: string
+  occurred_at: string
+  description: string
+  currency: string
+  total_minor: number
+  manual: boolean
+  /** A tétel, amit ez ellentételez. A ledger sort SOHA nem módosítunk — javítás csak ellentételezéssel. */
+  reverses_entry_id?: string | null
+  lines: {
+    account: string
+    debit_minor: number
+    credit_minor: number
+    currency: string
+    /** A könyvelés napján érvényes árfolyamon rögzítve. A riport nem váltja át újra: egy múltbeli hónap nem mozoghat attól, hogy ma más az árfolyam. */
+    huf_amount_minor: number
+  }[]
+}
+
+export interface Money {
+  amount_minor: number
+  currency: string
+}
+
+/** Path and query parameters of `getEntitlements`. */
+export interface GetEntitlementsParams {
+  /** A fogyasztó app saját hivatkozása az ügyfélre, például `ventstudio:tenant_42`. */
+  customer_ref: string
+}
+
+/** Successful response body of `getEntitlements`. */
+export type GetEntitlementsResponse = {
+  /** A plan kulcsa. Null, ha az ügyfélnek nincs előfizetése. */
+  plan: string | null
+  /** Az előfizetés állapota, amiből a hozzáférés következik. */
+  status: string
+  /** Kulcs → korlát. A `null` KORLÁTLAN, nem nulla: nulla kvótával a funkció egyáltalán nem használható, ami az ellenkező állítás. Visszavont hozzáférésnél üres. */
+  features: Record<string, number | null>
+  access: 'full' | 'read_only' | 'revoked'
+  valid_until: string | null
+  etag: string
+}
+
+/** Path and query parameters of `getTokenBalance`. */
+export interface GetTokenBalanceParams {
+  customer_ref: string
+  /** Melyik termék tokenjei. Kötelező: közös egyenlegből a vevő aláírásokra költené a tárhelyét. */
+  product: string
+}
+
+/** Successful response body of `getTokenBalance`. */
+export type GetTokenBalanceResponse = {
+  product: string
+  balance: number
+  overdraft_limit: number
+  low_balance_threshold: number | null
+}
+
+/** Request body of `consumeTokens`. */
+export type ConsumeTokensRequest = {
+  customer_ref: string
+  product: string
+  tokens?: number
+  /** A hívó saját neve annak, amiért fizet — `ventsign:envelope_9f3a`. Körülvágásra kerül; a kis- és nagybetű SZÁMÍT. */
+  consumption_key: string
+}
+
+/** Successful response body of `consumeTokens`. */
+export type ConsumeTokensResponse = {
+  movement_id: string
+  tokens: number
+  /** Az egyenleg a mozgás UTÁN. Idempotens visszajátszásnál a tárolt válasz jön vissza, tehát ez a mozgás pillanatára vonatkozik — nem a mostani egyenleg. */
+  balance_after: number
+}
+
+/** Request body of `purchaseTokens`. */
+export type PurchaseTokensRequest = {
+  customer_ref: string
+  product: string
+  tokens: number
+  reference: string
+  /** A tétel lejárata. A megadott pillanat INKLUZÍV, és a JÖVŐBEN kell lennie: egy múltbeli dátum azt jelentené, hogy a vevő kifizeti a csomagot, és a következő éjszakai futás teljesen leírja. */
+  expires_at?: string
+}
+
+/** Successful response body of `purchaseTokens`. */
+export type PurchaseTokensResponse = {
+  product: string
+  balance: number
+}
+
+/** Path and query parameters of `previewSubscriptionChange`. */
+export interface PreviewSubscriptionChangeParams {
+  subscription: string
+}
+
+/** Request body of `previewSubscriptionChange`. */
+export type PreviewSubscriptionChangeRequest = {
+  plan_version_id: string
+  /** Elhagyva az előfizetés JELENLEGI darabszámát jelenti, nem egyet. A csomagváltás a csomagról szól; aki nem mond darabszámot, az nem mondott le licencekről. A megadott érték a váltás utáni darabszám. */
+  quantity?: number
+}
+
+/** Successful response body of `previewSubscriptionChange`. */
+export type PreviewSubscriptionChangeResponse = {
+  data: ProrationResult
+}
+
+/** Path and query parameters of `changeSubscriptionPlan`. */
+export interface ChangeSubscriptionPlanParams {
+  subscription: string
+}
+
+/** Request body of `changeSubscriptionPlan`. */
+export type ChangeSubscriptionPlanRequest = {
+  plan_version_id: string
+  /** Elhagyva az előfizetés JELENLEGI darabszámát jelenti, nem egyet. A csomagváltás a csomagról szól; aki nem mond darabszámot, az nem mondott le licencekről. A megadott érték a váltás utáni darabszám. */
+  quantity?: number
+  /** Zárt lista. Az indoklás az előfizetés eseménytörténetébe kerül, ami append-only és évekig őrzött — szabad szöveg ott nyitott csatorna volna a személyes adatnak, törlési út nélkül. A `system` szándékosan nincs a listán: a rendszer saját műveleteit nem a hívó nevezi meg. */
+  reason: 'upgrade' | 'downgrade' | 'quantity_change' | 'customer_request' | 'correction' | 'migration'
+  /** Amit egy ember a saját szavaival hozzátenne. Külön mezőben, saját megőrzési szabállyal: törölhető anélkül, hogy az auditnyom sérülne. Az auditsorba NEM kerül bele. */
+  note?: string | null
+}
+
+/** Successful response body of `changeSubscriptionPlan`. */
+export type ChangeSubscriptionPlanResponse = {
+  data: SubscriptionChangeResult
+}
+
+/** Request body of `recordUsage`. */
+export type RecordUsageRequest = {
+  customer_ref: string
+  meter: string
+  /** EGÉSZ. Egy fogyasztási mennyiség megtörtént dolgokat számol; a tört érték mérés lenne, és lebegőpontos számot tenne a pénz mellé. */
+  quantity: number
+  occurred_at: string
+  /** A jelentő saját neve erre a batch-re. Mérőnként EGYEDI. */
+  reference: string
+}
+
+/** Successful response body of `recordUsage`. */
+export type RecordUsageResponse = {
+  usage_id: string
+  meter: string
+  quantity: number
+  /** Elérte-e már számlát. A „rögzítve" és a „kiszámlázva" nem ugyanaz. */
+  billed: boolean
+}
+
+/** Path and query parameters of `listPlans`. */
+export interface ListPlansParams {
+  cursor?: string
+  limit?: number
+}
+
+/** Successful response body of `listPlans`. */
+export type ListPlansResponse = {
+  data: {
+    id: string
+    product_id: string
+    key: string
+    name: string
+    active: boolean
+  }[]
+  meta: {
+    next_cursor: string | null
+    limit: number
+  }
+}
+
+/** Request body of `createPlan`. */
+export type CreatePlanRequest = {
+  product_key: string
+  plan_key: string
+  name: string
+}
+
+/** Successful response body of `createPlan`. */
+export type CreatePlanResponse = {
+  data: {
+    id: string
+    product_id: string
+    key: string
+    name: string
+  }
+}
+
+/** Path and query parameters of `draftPlanVersion`. */
+export interface DraftPlanVersionParams {
+  plan: string
+}
+
+/** Successful response body of `draftPlanVersion`. */
+export type DraftPlanVersionResponse = PlanVersion
+
+/** Path and query parameters of `showPlanVersion`. */
+export interface ShowPlanVersionParams {
+  version: string
+}
+
+/** Successful response body of `showPlanVersion`. */
+export type ShowPlanVersionResponse = {
+  data: PlanVersionBody & {
+    prices: Price[]
+    /** Képességkulcs → limit. A `null` KORLÁTLAN, nem nulla. */
+    features: Record<string, number | null>
+  }
+}
+
+/** Path and query parameters of `addPrice`. */
+export interface AddPriceParams {
+  version: string
+}
+
+/** Request body of `addPrice`. */
+export type AddPriceRequest = {
+  currency: string
+  interval: 'day' | 'week' | 'month' | 'year'
+  interval_count?: number
+  model: 'flat' | 'per_unit' | 'tiered_graduated' | 'tiered_volume' | 'package' | 'metered'
+  /** Kötelező `flat`, `per_unit`, `package` és `metered` modellnél. Sávosnál az összegek a sávokon vannak. */
+  amount_minor?: number
+  package_size?: number
+  meter_key?: string
+  tiers?: {
+    /** A null a végtelen felső sáv. Pontosan egy ilyen van, és az az utolsó. */
+    up_to: number | null
+    unit_amount_minor: number
+    flat_amount_minor?: number
+  }[]
+}
+
+/** Successful response body of `addPrice`. */
+export type AddPriceResponse = {
+  data: Price
+}
+
+/** Path and query parameters of `setPlanVersionFeature`. */
+export interface SetPlanVersionFeatureParams {
+  version: string
+}
+
+/** Request body of `setPlanVersionFeature`. */
+export type SetPlanVersionFeatureRequest = {
+  feature_key: string
+  limit: number | null
+}
+
+/** Successful response body of `setPlanVersionFeature`. */
+export type SetPlanVersionFeatureResponse = {
+  data: {
+    plan_version_id: string
+    features: Record<string, number | null>
+  }
+}
+
+/** Path and query parameters of `publishPlanVersion`. */
+export interface PublishPlanVersionParams {
+  version: string
+}
+
+/** Successful response body of `publishPlanVersion`. */
+export type PublishPlanVersionResponse = {
+  data: PlanVersionBody & {
+    published_at?: string
+  }
+}
+
+/** Request body of `createCoupon`. */
+export type CreateCouponRequest = {
+  code: string
+  duration: 'once' | 'repeating' | 'forever'
+  /** Kötelező `repeating` időtartamnál. */
+  duration_in_periods?: number | null
+  /** Bázispont — 10000 a száz százalék. Egész, hogy ne kelljen lebegőpontos kedvezmény. */
+  percent_bp?: number | null
+  amount_minor?: number | null
+  currency?: string | null
+  redeem_by?: string | null
+  max_redemptions?: number | null
+  stackable?: boolean
+  plan_id?: string | null
+}
+
+/** Successful response body of `createCoupon`. */
+export type CreateCouponResponse = {
+  data: {
+    id: string
+    code: string
+  }
+}
+
+/** Successful response body of `revenueReport`. */
+export type RevenueReportResponse = {
+  as_of: string
+  /** Devizakód → havi ütem. */
+  monthly: Record<string, Money>
+  annual: Record<string, Money>
+  /** A havi ütem azon része, ami behajtás alatt áll (`past_due`). */
+  at_risk?: Record<string, Money>
+  /** A havi ütem azon része, ami az időszak végén lemond. */
+  ending?: Record<string, Money>
+  monthly_huf: Money
+  annual_huf: Money
+  fx: FxEvidence
+  excluded: ExcludedFromRunRate
+  provisional: Provisional
+}
+
+/** Path and query parameters of `subscriptionsReport`. */
+export interface SubscriptionsReportParams {
+  from?: string
+  to?: string
+}
+
+/** Successful response body of `subscriptionsReport`. */
+export type SubscriptionsReportResponse = {
+  as_of: string
+  window: {
+    from: string
+    to: string
+  }
+  /** Minden állapot szerepel, a nullák is. Egy elhagyott mező azt is jelenthetné, hogy az állapot nem létezik. **A MAI állapot**, nem az ablaké: a `started`, az `ended` és az `active_at_window_start` az ablakról szól, ez a blokk a mostról. Múltbeli ablaknál a kettő szándékosan két különböző időpontról beszél. */
+  counts_by_state: Record<string, number>
+  started: number
+  ended: number
+  /** A churn nevezője — az ablak ELEJI bázis, nem a mai. */
+  active_at_window_start: number
+  provisional: Provisional
+}
+
+/** Path and query parameters of `ledgerReport`. */
+export interface LedgerReportParams {
+  /** Amit az előző lap adott. Átlátszatlan — ne számold ki. */
+  cursor?: string
+  limit?: number
+  from?: string
+  to?: string
+}
+
+/** Successful response body of `ledgerReport`. */
+export type LedgerReportResponse = {
+  entries: JournalEntry[]
+  /** Null, ha nincs több lap. */
+  next_cursor: string | null
+  /** Számlaszám → forintos tartozik és követel összeg az ABLAKRA. */
+  trial_balance: Record<string, {
+    debit: number
+    credit: number
+  }>
+  balances: boolean
+  /** Igaz, ha az ablakban van olyan tétel, amit a horizont még visszatart. Egy `next_cursor: null` ÖNMAGÁBAN nem tudja megmondani, hogy „ennyi van" vagy „ennyi ülepedett le" — egy beragadt tranzakció mellett az export némán hiányos lenne. Ilyenkor a lekérést később meg kell ismételni; a visszatartott tételek a helyükön jelennek meg. Az ABLAKRA felel, nem a lapra: egy ötven lapos export mind az ötven válaszában igaz marad, amíg egyetlen tétel is vissza van tartva. */
+  withheld: boolean
+  provisional: Provisional
+}
+
+/** Every /v1 operation, by its operationId. */
+export const operations = {
+  getEntitlements: { method: 'GET', path: '/entitlements' },
+  getTokenBalance: { method: 'GET', path: '/tokens/balance' },
+  consumeTokens: { method: 'POST', path: '/tokens/consume' },
+  purchaseTokens: { method: 'POST', path: '/tokens/purchase' },
+  previewSubscriptionChange: { method: 'POST', path: '/subscriptions/{subscription}/preview' },
+  changeSubscriptionPlan: { method: 'POST', path: '/subscriptions/{subscription}/change' },
+  recordUsage: { method: 'POST', path: '/usage' },
+  listPlans: { method: 'GET', path: '/catalog/plans' },
+  createPlan: { method: 'POST', path: '/catalog/plans' },
+  draftPlanVersion: { method: 'POST', path: '/catalog/plans/{plan}/versions' },
+  showPlanVersion: { method: 'GET', path: '/catalog/plan-versions/{version}' },
+  addPrice: { method: 'POST', path: '/catalog/plan-versions/{version}/prices' },
+  setPlanVersionFeature: { method: 'POST', path: '/catalog/plan-versions/{version}/features' },
+  publishPlanVersion: { method: 'POST', path: '/catalog/plan-versions/{version}/publish' },
+  createCoupon: { method: 'POST', path: '/catalog/coupons' },
+  revenueReport: { method: 'GET', path: '/reporting/revenue' },
+  subscriptionsReport: { method: 'GET', path: '/reporting/subscriptions' },
+  ledgerReport: { method: 'GET', path: '/reporting/ledger' },
+} as const
+
+export type OperationId = keyof typeof operations
