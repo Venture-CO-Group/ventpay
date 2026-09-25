@@ -5877,7 +5877,9 @@ A tulajdonos döntése szerint (2026-09-24) a ventPay generál, az SDK-repó
 - **Hátravan (másik repó):** a `venture-sdk` `pay` kliensét a generált
   típusokra kell cserélni — ma kitalált alakot hordoz (`amount: number`,
   nincs minor unit), ami a `/v1`-gyel ellentmondásban van. A csere a
-  `venture-sdk` repóban külön PR; a kiadás (tag) a tulajdonosé.
+  `venture-sdk` repóban külön PR; a kiadás (tag) a tulajdonosé. **Az app-repó
+  őre a `venture-sdk` szerkesztését tiltja** — a teendő pontos leírása:
+  HUMAN-QUEUE #74.
 
 ## M6.4b — a token-ÁFA terve (2026-09-25)
 
