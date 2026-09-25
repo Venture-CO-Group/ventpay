@@ -24,6 +24,9 @@ use Symfony\Component\Yaml\Yaml;
  */
 final class OpenApiTypeScript
 {
+    /** @var array<string, array<string, mixed>> */
+    private array $sharedParameters = [];
+
     public static function fromFile(string $path): string
     {
         $source = (string) file_get_contents($path);
@@ -41,6 +44,7 @@ final class OpenApiTypeScript
     {
         /** @var array<string, array<string, mixed>> $schemas */
         $schemas = $spec['components']['schemas'] ?? [];
+        $this->sharedParameters = (array) ($spec['components']['parameters'] ?? []);
 
         $out = [
             '// GENERATED from docs/openapi/ventpay-v1.yaml — do not edit by hand.',
@@ -73,10 +77,15 @@ final class OpenApiTypeScript
         // not in components.schemas — left out, a renamed field in them would
         // change nothing here and the drift test would stay green.
         foreach ($paths as $path => $methods) {
+            // Parameters declared on the path item apply to every operation under it.
+            $pathParameters = (array) ($methods['parameters'] ?? []);
+
             foreach ($methods as $operation) {
                 if (! is_array($operation) || ! isset($operation['operationId'])) {
                     continue;
                 }
+
+                $operation['parameters'] = array_merge($pathParameters, (array) ($operation['parameters'] ?? []));
 
                 foreach ($this->operationTypes($operation) as $line) {
                     $out[] = $line;
@@ -114,10 +123,15 @@ final class OpenApiTypeScript
         $name = ucfirst((string) $operation['operationId']);
         $lines = [];
 
+        // Resolved BEFORE filtering: a shared `$ref` parameter has no `in` of
+        // its own, and filtered unresolved it vanished without a word — six
+        // operations lost their path parameters that way.
+        $resolved = array_map(fn ($p): array => $this->parameter($p), (array) ($operation['parameters'] ?? []));
+
         /** @var list<array<string, mixed>> $parameters */
         $parameters = array_values(array_filter(
-            (array) ($operation['parameters'] ?? []),
-            fn ($p): bool => is_array($p) && in_array($p['in'] ?? null, ['path', 'query'], true),
+            $resolved,
+            fn (array $p): bool => in_array($p['in'], ['path', 'query'], true),
         ));
 
         if ($parameters !== []) {
@@ -165,6 +179,29 @@ final class OpenApiTypeScript
         }
 
         return $lines;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function parameter(mixed $parameter): array
+    {
+        if (is_array($parameter) && isset($parameter['$ref'])) {
+            $ref = (string) $parameter['$ref'];
+            $name = str_starts_with($ref, '#/components/parameters/') ? substr($ref, strlen('#/components/parameters/')) : null;
+
+            if ($name === null || ! isset($this->sharedParameters[$name])) {
+                throw new RuntimeException("Unresolvable parameter reference: {$ref}");
+            }
+
+            $parameter = $this->sharedParameters[$name];
+        }
+
+        if (! is_array($parameter) || ! isset($parameter['in'], $parameter['name'])) {
+            throw new RuntimeException('A parameter needs `in` and `name`: '.json_encode($parameter, JSON_THROW_ON_ERROR));
+        }
+
+        return $parameter;
     }
 
     private function key(string $name): string

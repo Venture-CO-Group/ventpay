@@ -5868,7 +5868,12 @@ A tulajdonos döntése szerint (2026-09-24) a ventPay generál, az SDK-repó
   (`…Params`), kérés- (`…Request`) és válasz-típust (`…Response`), és egy
   teszt méri, hogy egy inline mező átnevezése megváltoztatja a kimenetet. A
   fejléc kimondja: az `amount_minor` a `Number.MAX_SAFE_INTEGER`-ig pontos, és
-  a kliens nem számol vele.
+  a kliens nem számol vele. A második körben: a `$ref`-fel megosztott
+  útvonal-paraméterek (`SubscriptionId`, `PlanVersionId`) szűrés előtt nem
+  oldódtak fel, és hat művelet paraméter-típusa csendben kiesett — most
+  feloldódnak (az útvonal-szintű paraméterek is), a feloldhatatlan hivatkozásra
+  a generátor megáll. A generált fájl `tsc`-ellenőrzése nem függ a privát
+  csomagoktól, ezért bárhol fut, ahol TypeScript van.
 - **Hátravan (másik repó):** a `venture-sdk` `pay` kliensét a generált
   típusokra kell cserélni — ma kitalált alakot hordoz (`amount: number`,
   nincs minor unit), ami a `/v1`-gyel ellentmondásban van. A csere a

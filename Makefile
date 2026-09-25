@@ -47,7 +47,9 @@ check: lint stan secrets types test
 # by skipping. The money rail's state tables are Record<State, …>, so this is
 # what refuses a state without a position.
 types:
-	@if [ -d node_modules/@venture-co-group ]; then npm run --silent typecheck && npx tsc --noEmit --strict --target es2020 sdk/ventpay-v1.ts; \
+	@# The generated SDK types import nothing private: compiled whenever TypeScript is installed.
+	@if [ -x node_modules/.bin/tsc ]; then node_modules/.bin/tsc --noEmit --strict --target es2020 sdk/ventpay-v1.ts; fi
+	@if [ -d node_modules/@venture-co-group ]; then npm run --silent typecheck; \
 	else echo "types: SKIPPED — @venture-co-group packages not installed (NPM_TOKEN). Not checked."; fi
 
 lint:

@@ -64,3 +64,30 @@ it('minden műveletnek van válasz-típusa, és akinek törzse van, kérés-típ
     expect($types)->toContain('export type ConsumeTokensRequest')
         ->and($types)->toContain('export interface GetEntitlementsParams');
 });
+
+it('a $ref-fel megosztott útvonal-paraméterek is típust kapnak — és a típusuk változása látszik', function () {
+    $types = (string) file_get_contents(base_path('sdk/ventpay-v1.ts'));
+
+    foreach (['PreviewSubscriptionChange', 'ChangeSubscriptionPlan'] as $op) {
+        expect($types)->toMatch('/export interface '.$op.'Params \\{[^}]*subscription: string/s');
+    }
+    foreach (['ShowPlanVersion', 'AddPrice', 'SetPlanVersionFeature', 'PublishPlanVersion'] as $op) {
+        expect($types)->toMatch('/export interface '.$op.'Params \\{[^}]*version: string/s');
+    }
+
+    // The contract guard's probe: the shared parameter's type changes.
+    $spec = (string) file_get_contents(base_path('docs/openapi/ventpay-v1.yaml'));
+    $changed = preg_replace('/(PlanVersionId:\\n(?:\\s+.*\\n)*?\\s+schema:\\n\\s+)type: string/', '$1type: integer', $spec, 1);
+    expect($changed)->not->toBe($spec);
+    $path = tempnam(sys_get_temp_dir(), 'openapi').'.yaml';
+    file_put_contents($path, $changed);
+
+    expect(OpenApiTypeScript::fromFile($path))->not->toBe(OpenApiTypeScript::fromFile(base_path('docs/openapi/ventpay-v1.yaml')));
+});
+
+it('egy feloldhatatlan paraméter-hivatkozásra a generátor megáll', function () {
+    $path = tempnam(sys_get_temp_dir(), 'openapi').'.yaml';
+    file_put_contents($path, "openapi: 3.1.0\ncomponents:\n  schemas: {}\npaths:\n  /x:\n    get:\n      operationId: getX\n      parameters:\n        - \$ref: '#/components/parameters/Missing'\n      responses: {}\n");
+
+    expect(fn () => OpenApiTypeScript::fromFile($path))->toThrow(RuntimeException::class);
+});

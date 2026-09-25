@@ -198,6 +198,11 @@ export type PurchaseTokensResponse = {
   balance: number
 }
 
+/** Path and query parameters of `previewSubscriptionChange`. */
+export interface PreviewSubscriptionChangeParams {
+  subscription: string
+}
+
 /** Request body of `previewSubscriptionChange`. */
 export type PreviewSubscriptionChangeRequest = {
   plan_version_id: string
@@ -208,6 +213,11 @@ export type PreviewSubscriptionChangeRequest = {
 /** Successful response body of `previewSubscriptionChange`. */
 export type PreviewSubscriptionChangeResponse = {
   data: ProrationResult
+}
+
+/** Path and query parameters of `changeSubscriptionPlan`. */
+export interface ChangeSubscriptionPlanParams {
+  subscription: string
 }
 
 /** Request body of `changeSubscriptionPlan`. */
@@ -292,6 +302,11 @@ export interface DraftPlanVersionParams {
 /** Successful response body of `draftPlanVersion`. */
 export type DraftPlanVersionResponse = PlanVersion
 
+/** Path and query parameters of `showPlanVersion`. */
+export interface ShowPlanVersionParams {
+  version: string
+}
+
 /** Successful response body of `showPlanVersion`. */
 export type ShowPlanVersionResponse = {
   data: PlanVersionBody & {
@@ -299,6 +314,11 @@ export type ShowPlanVersionResponse = {
     /** Képességkulcs → limit. A `null` KORLÁTLAN, nem nulla. */
     features: Record<string, number | null>
   }
+}
+
+/** Path and query parameters of `addPrice`. */
+export interface AddPriceParams {
+  version: string
 }
 
 /** Request body of `addPrice`. */
@@ -324,6 +344,11 @@ export type AddPriceResponse = {
   data: Price
 }
 
+/** Path and query parameters of `setPlanVersionFeature`. */
+export interface SetPlanVersionFeatureParams {
+  version: string
+}
+
 /** Request body of `setPlanVersionFeature`. */
 export type SetPlanVersionFeatureRequest = {
   feature_key: string
@@ -336,6 +361,11 @@ export type SetPlanVersionFeatureResponse = {
     plan_version_id: string
     features: Record<string, number | null>
   }
+}
+
+/** Path and query parameters of `publishPlanVersion`. */
+export interface PublishPlanVersionParams {
+  version: string
 }
 
 /** Successful response body of `publishPlanVersion`. */
