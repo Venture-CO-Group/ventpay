@@ -541,11 +541,19 @@ final class DatabaseBillingRun implements BillingRun
         // Asked of the Tax module, never decided here (HUMAN-QUEUE #73). Until
         // this, every document carried a hardcoded zero. An undecidable one
         // stays a draft with the reason on it — `finalize()` and the database
-        // both refuse to issue it — and is retried by the pipeline.
+        // both refuse to issue it. NOTHING re-assesses it yet: that is #73
+        // (2/2), which rewrites this draft's tax in place rather than raising
+        // a new document — the period is settled below either way.
+        //
+        // Inside the subscription's lock, and that includes a VIES call for a
+        // cross-border business customer. Accepted for now and said out loud:
+        // the check is cached (`ventpay.tax.vies_cache_days`), so the slow
+        // path is the first document of a VIES outage, not every month.
         $assessed = $this->tax->assess(
             $subscription->customerId,
             $subtotal,
             array_map(fn (array $line): array => ['amount' => $line['amount'], 'tax_point_at' => $line['tax_point_at']], $lines),
+            $closing->end,
         );
         $total = $subtotal->plus($assessed->tax);
 

@@ -42,6 +42,15 @@ interface Payments
      *
      * `$countryCode` and not an address: where consent was given is the
      * question, and the twelfth prohibition answers how much of it we keep.
+     *
+     * It MUST be derived server-side from the request's IP address at the
+     * moment of consent — never taken from a field the client sends, and never
+     * copied from the billing address. Since #73 it is the tax decision's
+     * second, independent piece of location evidence (specifikáció 11.2;
+     * `mandateCountryFor()`): filled from the customer's own statement, one
+     * declaration would count as two and the customer could choose their VAT
+     * country. No public endpoint may accept it as input (second reviewer,
+     * PR #63).
      */
     public function acceptMandate(
         string $paymentMethodId,

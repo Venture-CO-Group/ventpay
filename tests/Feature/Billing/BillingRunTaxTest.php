@@ -15,8 +15,15 @@ use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
+use App\Modules\Tax\Domain\Contracts\TaxEngine;
+use App\Modules\Tax\Domain\Contracts\Vies;
+use App\Modules\Tax\Domain\VatNumber;
+use App\Modules\Tax\Domain\ViesOutcome;
+use App\Modules\Tax\Domain\ViesUnavailable;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Concerns\LoadsTaxRates;
 use Tests\Concerns\RefreshesSchema;
 
@@ -238,4 +245,149 @@ it('felülvizsgálatra váró bizonylat nem véglegesíthető', function () {
 
     expect(fn () => app(BillingDocuments::class)->finalize(document_of($subscription)->id))
         ->toThrow(InvalidArgumentException::class, 'tax review');
+});
+
+it('a kulcsot arra a napra kérdezi, amit a számla teljesítési napként kiír — egysoros bizonylaton is', function () {
+    // Második reviewer, PR #63 (B1): az alapdíj adópontja az időszak ELSŐ
+    // napja, a számla viszont az időszak UTOLSÓ napját írja ki. Kulcsváltás a
+    // kettő között: régen a régi kulcs került a számlára, az új napjával.
+    $this->loadTaxRate('HU', 'standard', 2700, '2020-01-01', '2026-03-15');
+    $this->loadTaxRate('HU', 'standard', 2500, '2026-03-16');
+    $subscription = taxed_subscription(taxed_customer('Kovács Bt.', 'HU'), $this->pro);
+
+    taxed_sweep('2026-04-01T00:05:00');
+
+    expect(document_of($subscription)->tax_review_reason)->toBe('rate_changed_within_document');
+});
+
+it('a sor napjára hiányzó kulcs „no_rate", nem kulcsváltás', function () {
+    $this->loadTaxRate('HU', 'standard', 2700, '2026-03-20');
+    $subscription = taxed_subscription(taxed_customer('Kovács Bt.', 'HU'), $this->pro);
+
+    taxed_sweep('2026-04-01T00:05:00');
+
+    expect(document_of($subscription)->tax_review_reason)->toBe('no_rate');
+});
+
+it('a magyar adószám belföldi címmel belföldi üzleti vevő, 27%-kal', function () {
+    $this->loadTaxRate('HU', 'standard', 2700);
+    $subscription = taxed_subscription(taxed_customer('Adószámos Kft.', 'HU', ['hu_tax_number', '12345678-2-42']), $this->pro);
+
+    taxed_sweep('2026-04-01T00:05:00');
+
+    $document = document_of($subscription);
+    $determination = DB::table('tax_determinations')->where('billing_document_id', $document->id)->first();
+
+    expect((int) $document->tax_minor)->toBe(8_370)
+        ->and($determination->treatment)->toBe('domestic')
+        // A számlázási cím bizonyíték, nem puszta nyilatkozat.
+        ->and($determination->grounds)->toBe('evidence');
+});
+
+it('a nem közösségi formátumú azonosító másik tagállamban felülvizsgálatra megy', function () {
+    $this->loadTaxRate('DE', 'standard', 1900);
+    $subscription = taxed_subscription(taxed_customer('Müller GmbH', 'DE', ['de_steuernummer', '123/456/78901']), $this->pro);
+
+    taxed_sweep('2026-04-01T00:05:00');
+
+    expect(document_of($subscription)->tax_review_reason)->toBe('invalid_tax_identity');
+});
+
+it('a magyar adószám külföldi címmel felülvizsgálatra megy, nem OSS', function () {
+    // Régen: isBusiness=true, vatNumber=null → OSS AT 20%: egy adóalany
+    // fogyasztóként, 27% helyett 20%-kal.
+    $this->loadTaxRate('AT', 'standard', 2000);
+    $customers = app(Customers::class);
+    $id = $customers->create('Határon Kft.')->id;
+    $address = $customers->setBillingAddress($id, 'AT', '1010', 'Wien', 'Ring 1');
+    $identity = $customers->setTaxIdentity($id, 'hu_tax_number', '12345678-2-42', 'HU');
+    $customers->setBillingProfile($id, 'HUF', $address, $identity);
+    $subscription = taxed_subscription($id, $this->pro);
+
+    taxed_sweep('2026-04-01T00:05:00');
+
+    expect(document_of($subscription)->tax_review_reason)->toBe('invalid_tax_identity');
+});
+
+it('az Unión kívüli cég nem közösségi azonosítóval kiáll, outside_scope', function () {
+    $subscription = taxed_subscription(taxed_customer('Acme Inc.', 'US', ['ein', '12-3456789']), $this->pro);
+
+    taxed_sweep('2026-04-01T00:05:00');
+
+    $document = document_of($subscription);
+
+    expect($document->tax_review_reason)->toBeNull()
+        ->and(DB::table('tax_determinations')->where('billing_document_id', $document->id)->value('treatment'))->toBe('outside_scope');
+});
+
+it('a VIES-ben megerősített uniós adószám fordított adózás, nulla adóval és kulcs nélküli sorral', function () {
+    app()->instance(Vies::class, new class implements Vies
+    {
+        public function check(string $vatNumber): ViesOutcome
+        {
+            if ($vatNumber !== 'DE123456789') {
+                throw ViesUnavailable::because('ez a dublőr csak egy számot ismer');
+            }
+
+            $id = (string) Str::uuid();
+            DB::table('vies_checks')->insert([
+                'id' => $id, 'tenant_id' => app(TenantContext::class)->id(), 'vat_number' => $vatNumber,
+                'country' => VatNumber::parse($vatNumber)->country(), 'requested_at' => Carbon::now(),
+                'valid' => true, 'consultation_number' => 'WAPI-TESZT', 'created_at' => Carbon::now(), 'updated_at' => Carbon::now(),
+            ]);
+
+            return new ViesOutcome(true, Carbon::now(), 'WAPI-TESZT', $id);
+        }
+    });
+    // Everything that captured the old one: the engine and the run are
+    // resolved once and kept.
+    app()->forgetInstance(TaxEngine::class);
+    app()->forgetInstance(BillingRun::class);
+    $this->run = app(BillingRun::class);
+
+    $subscription = taxed_subscription(taxed_customer('Müller GmbH', 'DE', ['eu_vat', 'DE123456789']), $this->pro);
+
+    taxed_sweep('2026-04-01T00:05:00');
+
+    $document = document_of($subscription);
+
+    expect($document->tax_review_reason)->toBeNull()
+        ->and((int) $document->tax_minor)->toBe(0)
+        ->and(DB::table('tax_determinations')->where('billing_document_id', $document->id)->value('treatment'))->toBe('reverse_charge')
+        ->and(DB::table('billing_document_lines')->where('billing_document_id', $document->id)->value('tax_rate_id'))->toBeNull();
+});
+
+it('az adatbázis sem enged felülvizsgálatra váró bizonylatot nyitottá tenni', function () {
+    $subscription = taxed_subscription(taxed_customer('Cím Nélküli Kft.', null), $this->pro);
+
+    taxed_sweep('2026-04-01T00:05:00');
+
+    expect(fn () => DB::table('billing_documents')->where('id', document_of($subscription)->id)
+        ->update(['status' => 'open', 'finalized_at' => now()]))
+        ->toThrow(QueryException::class, 'billing_documents_tax_review_only_on_draft');
+});
+
+it('a véglegesítés megtagadja, ha a sorok adója nem adja ki a fejet', function () {
+    $this->loadTaxRate('HU', 'standard', 2700);
+    $subscription = taxed_subscription(taxed_customer('Kovács Bt.', 'HU'), $this->pro);
+
+    taxed_sweep('2026-04-01T00:05:00');
+
+    $document = document_of($subscription);
+    DB::table('billing_document_lines')->where('billing_document_id', $document->id)->update(['tax_amount_minor' => 8_369]);
+
+    expect(fn () => app(BillingDocuments::class)->finalize($document->id))
+        ->toThrow(InvalidArgumentException::class, 'its lines carry 8369');
+});
+
+it('az eldöntött adójú bizonylat véglegesíthető, és a fej adója megy ki', function () {
+    $this->loadTaxRate('HU', 'standard', 2700);
+    $subscription = taxed_subscription(taxed_customer('Kovács Bt.', 'HU'), $this->pro);
+
+    taxed_sweep('2026-04-01T00:05:00');
+
+    $ref = app(BillingDocuments::class)->finalize(document_of($subscription)->id);
+
+    expect($ref->tax->amountMinor)->toBe(8_370)
+        ->and($ref->total->amountMinor)->toBe(39_370);
 });

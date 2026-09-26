@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Infrastructure;
 
 use App\Modules\Billing\Domain\Documents\LineTax;
+use App\Modules\Billing\Domain\Documents\SupplyDate;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\Tenants;
@@ -51,8 +52,11 @@ final readonly class DocumentTax
 
     /**
      * @param  list<array{amount: Money, tax_point_at: Carbon}>  $lines
+     * @param  Carbon  $periodEnd  the end of the window served; the day of
+     *                             supply the fiscal document will state is
+     *                             derived from it (`SupplyDate`)
      */
-    public function assess(string $customerId, Money $subtotal, array $lines, string $rateKind = 'standard'): AssessedTax
+    public function assess(string $customerId, Money $subtotal, array $lines, Carbon $periodEnd, string $rateKind = 'standard'): AssessedTax
     {
         $country = $this->customers->billingCountry($customerId);
 
@@ -66,19 +70,23 @@ final readonly class DocumentTax
         $identity = $this->customers->billingTaxIdentity($customerId);
         $vatNumber = null;
 
-        if ($identity !== null) {
-            if (VatNumber::looksValid($identity->value)) {
-                $vatNumber = $identity->value;
-            } elseif (strtoupper($identity->country) !== $this->homeCountry()) {
-                // A foreign business whose number is not shaped like a VAT
-                // number. Reading it as a consumer would charge OSS VAT to a
-                // company that may be reverse-charge eligible; reading it as a
-                // business would reverse-charge on a number nobody can check.
-                return AssessedTax::review(self::INVALID_TAX_IDENTITY, $subtotal);
-            }
-            // Otherwise a domestic tax number (a Hungarian adószám is not a
-            // community VAT number): a business, taxed at home either way.
+        if ($identity !== null && VatNumber::looksValid($identity->value)) {
+            $vatNumber = $identity->value;
+        } elseif ($identity !== null && $this->needsCommunityNumber($country, $identity->country)) {
+            // A business in another member state — or a number from one
+            // country with an address in another — whose identifier is not a
+            // community VAT number. Reading it as a consumer would charge OSS
+            // VAT to a company that may be reverse-charge eligible; reading it
+            // as a business would leave the place of supply resting on a
+            // number nobody can check. A Hungarian adószám with an Austrian
+            // address used to fall through here to OSS at the Austrian rate:
+            // a business treated as a consumer, at 20% instead of 27%.
+            return AssessedTax::review(self::INVALID_TAX_IDENTITY, $subtotal);
         }
+        // Otherwise either a domestic tax number at a domestic address (a
+        // Hungarian adószám is not a community VAT number: a business, taxed
+        // at home either way), or a business outside the Union (an EIN, a
+        // Swiss UID), where the treatment is outside the scope whatever it is.
 
         $evidence = [new Evidence(EvidenceKind::BillingAddress, $country)];
         $mandateCountry = $this->payments->mandateCountryFor($customerId);
@@ -90,11 +98,11 @@ final readonly class DocumentTax
             $evidence[] = new Evidence(EvidenceKind::IpCountry, $mandateCountry);
         }
 
-        $dates = $this->supplyDates($lines);
-        // The latest tax point decides the treatment. When every line falls
-        // under the same rate — checked below — which date asked makes no
-        // difference to the figure.
-        $suppliedOn = $dates[count($dates) - 1];
+        // The day the fiscal document will state as its fulfilment date, from
+        // the same function the invoicer reads — the rate is asked for THAT
+        // day. The lines' own tax points are checked against it below.
+        $suppliedOn = SupplyDate::of($periodEnd, $this->tenants->timezone());
+        $dates = $this->supplyDates($lines, $suppliedOn);
 
         try {
             $decision = $this->engine->determine(new TaxContext(
@@ -118,12 +126,18 @@ final readonly class DocumentTax
             foreach ($dates as $date) {
                 $rate = $this->rates->inForce($decision->placeOfSupply, $rateKind, $date);
 
-                if ($rate?->id !== $decision->taxRateId) {
-                    // A rate changed inside the document's window: the base fee
-                    // takes the rate of the period's first day and a mid-period
-                    // charge the rate of its own. One rate for both would be a
-                    // false statement about one of them; two on one fiscal
-                    // document is a split a person makes.
+                if ($rate === null) {
+                    // An earlier line's day has no rate on file at all: that is
+                    // a missing rate, and the reviewer should start there.
+                    return AssessedTax::review(UndeterminableTax::NO_RATE, $subtotal);
+                }
+
+                if ($rate->id !== $decision->taxRateId) {
+                    // A rate changed inside the document's window — between a
+                    // line's own tax point and the day the document states.
+                    // One rate for both would be a false statement about one
+                    // of them; two on one fiscal document is a split a person
+                    // makes.
                     return AssessedTax::review(self::RATE_CHANGED, $subtotal);
                 }
             }
@@ -148,18 +162,21 @@ final readonly class DocumentTax
      * @param  list<array{amount: Money, tax_point_at: Carbon}>  $lines
      * @return non-empty-list<string>
      */
-    private function supplyDates(array $lines): array
+    private function supplyDates(array $lines, string $suppliedOn): array
     {
-        $zone = $this->tenants->timezone();
-
-        $dates = array_values(array_unique(array_map(
-            fn (array $line): string => $line['tax_point_at']->copy()->setTimezone($zone)->toDateString(),
-            $lines,
-        )));
-
-        if ($dates === []) {
+        if ($lines === []) {
             throw new InvalidArgumentException('A document without lines has no day of supply.');
         }
+
+        $zone = $this->tenants->timezone();
+
+        $dates = array_values(array_unique([
+            $suppliedOn,
+            ...array_map(
+                fn (array $line): string => $line['tax_point_at']->copy()->setTimezone($zone)->toDateString(),
+                $lines,
+            ),
+        ]));
 
         sort($dates);
 
@@ -175,6 +192,24 @@ final readonly class DocumentTax
         } catch (InvalidArgumentException) {
             return false;
         }
+    }
+
+    /**
+     * Whether a non-VAT-shaped identifier is not enough to act on: the
+     * customer is in another member state, or the identifier's country is not
+     * the address's.
+     */
+    private function needsCommunityNumber(string $billingCountry, string $identityCountry): bool
+    {
+        $billing = strtoupper($billingCountry);
+
+        if (strtoupper($identityCountry) !== $billing) {
+            return true;
+        }
+
+        $union = array_map('strtoupper', (array) Config::get('ventpay.tax.eu_member_states', []));
+
+        return $billing !== $this->homeCountry() && in_array($billing, $union, true);
     }
 
     private function homeCountry(): string

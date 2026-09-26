@@ -38,6 +38,12 @@ final readonly class AssessedTax
 
     public function lineTax(int $index): int
     {
-        return $this->lineTaxes[$index] ?? 0;
+        if ($this->decision === null) {
+            return 0;
+        }
+
+        // A decided document whose split does not cover a line is a bug, and
+        // a silent zero would leave the lines disagreeing with the head.
+        return $this->lineTaxes[$index] ?? throw new \LogicException("No tax share was computed for line {$index}.");
     }
 }
