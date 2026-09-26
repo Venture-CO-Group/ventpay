@@ -939,6 +939,16 @@ final class DatabasePayments implements Payments
         return $id === null ? null : (string) $id;
     }
 
+    public function mandateCountryFor(string $customerId): ?string
+    {
+        // The method that would be charged, not any method: evidence about
+        // where the customer is has to come from the relationship being
+        // billed, and a card detached last year says where they were then.
+        $method = $this->usablePaymentMethodFor($customerId);
+
+        return $method === null ? null : $this->liveMandate($method)?->acceptedCountry;
+    }
+
     public function detachPaymentMethod(string $paymentMethodId, string $reason): void
     {
         $method = $this->method($paymentMethodId);

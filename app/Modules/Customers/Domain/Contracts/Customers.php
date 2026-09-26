@@ -6,6 +6,7 @@ namespace App\Modules\Customers\Domain\Contracts;
 
 use App\Modules\Customers\Domain\BillingAddressRef;
 use App\Modules\Customers\Domain\CustomerRef;
+use App\Modules\Customers\Domain\TaxIdentityRef;
 
 /**
  * Who is being billed.
@@ -77,4 +78,12 @@ interface Customers
      *                                able to tell from one that is incomplete
      */
     public function billingAddress(string $customerId): ?BillingAddressRef;
+
+    /**
+     * The tax identity the billing profile points at — the one an invoice is
+     * made out under, and the one the tax decision reads (specifikáció 11.1:
+     * a business customer and its VAT number). Null when the profile names
+     * none, which the decision reads as a consumer.
+     */
+    public function billingTaxIdentity(string $customerId): ?TaxIdentityRef;
 }

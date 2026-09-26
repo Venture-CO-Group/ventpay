@@ -69,6 +69,16 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 throw new InvalidArgumentException("Billing document {$documentId} is already {$status->value}.");
             }
 
+            if ($row->tax_review_reason !== null) {
+                // The tax engine could not decide, so the document carries no
+                // tax at all — issuing it would state a zero VAT figure to the
+                // tax authority that nobody decided (HUMAN-QUEUE #73). The
+                // database refuses it too; this says why in words.
+                throw new InvalidArgumentException(
+                    "Billing document {$documentId} is waiting for a tax review ({$row->tax_review_reason})."
+                );
+            }
+
             $lineTotal = (int) $this->database->connection()
                 ->table('billing_document_lines')
                 ->where('billing_document_id', $documentId)

@@ -7,6 +7,7 @@ namespace Tests\Doubles;
 use App\Modules\Customers\Domain\BillingAddressRef;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\CustomerRef;
+use App\Modules\Customers\Domain\TaxIdentityRef;
 use Closure;
 
 /**
@@ -77,5 +78,10 @@ final class CustomersWithHook implements Customers
     public function billingAddress(string $customerId): ?BillingAddressRef
     {
         return $this->inner->billingAddress($customerId);
+    }
+
+    public function billingTaxIdentity(string $customerId): ?TaxIdentityRef
+    {
+        return $this->inner->billingTaxIdentity($customerId);
     }
 }

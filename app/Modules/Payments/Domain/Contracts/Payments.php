@@ -124,6 +124,17 @@ interface Payments
     public function usablePaymentMethodFor(string $customerId): ?string;
 
     /**
+     * The country the customer gave their mandate from, for the method that
+     * would be charged (specifikáció 21.4: a country, never an address).
+     *
+     * The tax decision's second piece of location evidence (specifikáció
+     * 11.2): a cross-border consumer needs two that agree, and the billing
+     * address is only one. Null when there is no usable method or its mandate
+     * did not record a country.
+     */
+    public function mandateCountryFor(string $customerId): ?string;
+
+    /**
      * Records a chargeback the provider has told us about.
      *
      * Keyed by the provider's own reference, so the same dispute reported

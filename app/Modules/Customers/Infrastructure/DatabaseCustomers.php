@@ -7,11 +7,13 @@ namespace App\Modules\Customers\Infrastructure;
 use App\Modules\Customers\Domain\BillingAddressRef;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\CustomerRef;
+use App\Modules\Customers\Domain\TaxIdentityRef;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -267,6 +269,30 @@ final class DatabaseCustomers implements Customers
             city: $address->city === null ? null : (string) $address->city,
             line1: $address->line1 === null ? null : (string) $address->line1,
             line2: $address->line2 === null ? null : (string) $address->line2,
+        );
+    }
+
+    public function billingTaxIdentity(string $customerId): ?TaxIdentityRef
+    {
+        $profile = $this->table('customer_billing_profiles')
+            ->where('customer_id', $customerId)
+            ->first();
+
+        if ($profile === null || $profile->tax_identity_id === null) {
+            return null;
+        }
+
+        $identity = $this->table('tax_identities')->where('id', $profile->tax_identity_id)->first();
+
+        if ($identity === null) {
+            return null;
+        }
+
+        return new TaxIdentityRef(
+            kind: (string) $identity->kind,
+            value: (string) $identity->value,
+            country: (string) $identity->country,
+            validatedAt: $identity->validated_at === null ? null : Carbon::parse((string) $identity->validated_at),
         );
     }
 

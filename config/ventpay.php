@@ -459,10 +459,15 @@ return [
                 'outside_scope' => env('SZAMLAZZ_VAT_CODE_OUTSIDE_SCOPE', 'ATK'),
             ],
 
+            // The reverse-charge text cites the CROSS-BORDER basis. It used
+            // to cite Áfa tv. 142. §, which is Hungary's DOMESTIC reverse
+            // charge (construction, scrap and the like) and does not cover an
+            // intra-Union B2B service — a wrong legal basis printed on every
+            // reverse-charge invoice (ventPay tax decision 2026-09-27, #4).
             'vat_notes' => [
                 'domestic' => null,
                 'oss' => null,
-                'reverse_charge' => env('SZAMLAZZ_VAT_NOTE_REVERSE_CHARGE', 'Fordított adózás — Áfa tv. 142. §'),
+                'reverse_charge' => env('SZAMLAZZ_VAT_NOTE_REVERSE_CHARGE', 'Fordított adózás — 2006/112/EK irányelv 196. cikk, Áfa tv. 37. § (1)'),
                 'outside_scope' => env('SZAMLAZZ_VAT_NOTE_OUTSIDE_SCOPE', 'Áfa területi hatályán kívüli'),
             ],
 

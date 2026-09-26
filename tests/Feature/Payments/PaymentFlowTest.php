@@ -45,7 +45,7 @@ beforeEach(function () {
 
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
-    $this->customer = app(Customers::class)->create('Fizető Kft.')->id;
+    $this->customer = untaxed_customer(app(Customers::class)->create('Fizető Kft.')->id);
     $subscription = app(Subscriptions::class)->create($this->customer, $version->id, 'HUF');
     app(Subscriptions::class)->transition($subscription->id, SubscriptionState::Active, 'fizetve');
 
@@ -671,7 +671,7 @@ it('a használható fizetési mód a LEGUTÓBB hozzáadott, nem leválasztott', 
     // táblából, egyszer elfelejtené.
     // Saját ügyfél: a beforeEach már tárolt egy kártyát, és ez a teszt a
     // SORRENDRŐL szól, nem arról, hány kártya van a rendszerben.
-    $customer = app(Customers::class)->create('Sorrend Ügyfél')->id;
+    $customer = untaxed_customer(app(Customers::class)->create('Sorrend Ügyfél')->id);
 
     $first = $this->payments->storePaymentMethod($customer, 'pm_first', 'visa', '4242');
     $this->payments->acceptMandate($first->id, 'v1', 'Hozzájárulok.', 'HU');
@@ -685,7 +685,7 @@ it('a használható fizetési mód a LEGUTÓBB hozzáadott, nem leválasztott', 
 });
 
 it('a LEVÁLASZTOTT fizetési mód nem használható — akkor sem, ha ő a legújabb', function () {
-    $customer = app(Customers::class)->create('Leválasztott Ügyfél')->id;
+    $customer = untaxed_customer(app(Customers::class)->create('Leválasztott Ügyfél')->id);
     $method = $this->payments->storePaymentMethod($customer, 'pm_only', 'visa', '4242');
     $this->payments->acceptMandate($method->id, 'v1', 'Hozzájárulok.', 'HU');
 
@@ -701,14 +701,14 @@ it('MANDÁTUM nélkül a kártya nem használható háttérterhelésre', functio
     // kihagyott kísérletnek látja és az ügyfélre vár — ahelyett, hogy a
     // szolgáltató elutasításaként számolná el, ami a mi hibánk lenne az ő
     // rovására.
-    $customer = app(Customers::class)->create('Mandátum Nélküli')->id;
+    $customer = untaxed_customer(app(Customers::class)->create('Mandátum Nélküli')->id);
     $this->payments->storePaymentMethod($customer, 'pm_nomandate', 'visa', '4242');
 
     expect($this->payments->usablePaymentMethodFor($customer))->toBeNull();
 });
 
 it('a VISSZAVONT mandátumú kártya sem használható', function () {
-    $customer = app(Customers::class)->create('Visszavont Mandátum')->id;
+    $customer = untaxed_customer(app(Customers::class)->create('Visszavont Mandátum')->id);
     $method = $this->payments->storePaymentMethod($customer, 'pm_revoked', 'visa', '4242');
     $mandate = $this->payments->acceptMandate($method->id, 'v1', 'Hozzájárulok.', 'HU');
 

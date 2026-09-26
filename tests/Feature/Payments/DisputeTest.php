@@ -35,7 +35,7 @@ beforeEach(function () {
 
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
-    $customer = app(Customers::class)->create('Vitatkozó Kft.')->id;
+    $customer = untaxed_customer(app(Customers::class)->create('Vitatkozó Kft.')->id);
     $subscription = app(Subscriptions::class)->create($customer, $version->id, 'HUF');
     app(Subscriptions::class)->transition($subscription->id, SubscriptionState::Active, 'fizetve');
 

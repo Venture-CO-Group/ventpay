@@ -24,6 +24,7 @@ use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
+use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -73,6 +74,8 @@ final class DatabaseBillingRun implements BillingRun
         private readonly CurrentActor $actors,
         private readonly UsageRecords $usage,
         private readonly Outbox $outbox,
+        private readonly DocumentTax $tax,
+        private readonly TaxDeterminations $determinations,
     ) {}
 
     public function execute(Carbon $scheduledFor): int
@@ -535,13 +538,24 @@ final class DatabaseBillingRun implements BillingRun
             Money::zero($currency),
         );
 
+        // Asked of the Tax module, never decided here (HUMAN-QUEUE #73). Until
+        // this, every document carried a hardcoded zero. An undecidable one
+        // stays a draft with the reason on it — `finalize()` and the database
+        // both refuse to issue it — and is retried by the pipeline.
+        $assessed = $this->tax->assess(
+            $subscription->customerId,
+            $subtotal,
+            array_map(fn (array $line): array => ['amount' => $line['amount'], 'tax_point_at' => $line['tax_point_at']], $lines),
+        );
+        $total = $subtotal->plus($assessed->tax);
+
         try {
             // Inside a savepoint. The unique index is the backstop for
             // anything that did not take the subscription's lock, and in
             // Postgres a violation poisons the whole transaction — so the
             // backstop firing would take the run item's bookkeeping with it,
             // and the run would lose track of what it had done.
-            $this->database->connection()->transaction(function () use ($id, $runId, $subscription, $closing, $currency, $subtotal, $now): void {
+            $this->database->connection()->transaction(function () use ($id, $runId, $subscription, $closing, $currency, $subtotal, $assessed, $total, $now): void {
                 $this->table('billing_documents')->insert([
                     'id' => $id,
                     'tenant_id' => $this->tenants->id(),
@@ -554,8 +568,9 @@ final class DatabaseBillingRun implements BillingRun
                     'period_end' => $closing->end,
                     'subtotal_minor' => $subtotal->amountMinor,
                     'discount_minor' => 0,
-                    'tax_minor' => 0,
-                    'total_minor' => $subtotal->amountMinor,
+                    'tax_minor' => $assessed->tax->amountMinor,
+                    'total_minor' => $total->amountMinor,
+                    'tax_review_reason' => $assessed->reviewReason,
                     'created_at' => $now,
                     'updated_at' => $now,
                 ]);
@@ -578,7 +593,8 @@ final class DatabaseBillingRun implements BillingRun
                 'unit_amount_minor' => $line['unit']->amountMinor,
                 'amount_minor' => $line['amount']->amountMinor,
                 'currency' => $currency->code,
-                'tax_amount_minor' => 0,
+                'tax_rate_id' => $assessed->decision?->taxRateId,
+                'tax_amount_minor' => $assessed->lineTax($number),
                 'period_start' => $line['period_start'],
                 'period_end' => $line['period_end'],
                 'tax_point_at' => $line['tax_point_at'],
@@ -596,6 +612,14 @@ final class DatabaseBillingRun implements BillingRun
         // unbilled, and the next run would charge for it a second time.
         $this->usage->markBilled($this->billedUsageIdsOf($lines), $id);
 
+        if ($assessed->decision !== null) {
+            // After the lines, in the same transaction: the determination is
+            // the document's tax evidence, and a document without one cannot
+            // be issued (the invoicer refuses it) — committing them apart
+            // would leave exactly that.
+            $this->determinations->record($id, $assessed->decision);
+        }
+
         // Every domain write goes into the audit (venture-platform rules).
         // A billing document coming into existence is the most domain-ish
         // write in this packet, and `billing_run_items` is an operational log
@@ -612,7 +636,9 @@ final class DatabaseBillingRun implements BillingRun
                 'billing_run_id' => $runId,
                 'period_start' => $closing->start->toIso8601String(),
                 'period_end' => $closing->end->toIso8601String(),
-                'total_minor' => $subtotal->amountMinor,
+                'total_minor' => $total->amountMinor,
+                'tax_minor' => $assessed->tax->amountMinor,
+                'tax_review_reason' => $assessed->reviewReason,
                 'currency' => $currency->code,
                 'line_count' => count($lines),
                 // Where this leaves the subscription's settled-up-to mark.

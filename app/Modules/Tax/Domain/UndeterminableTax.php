@@ -18,12 +18,27 @@ use RuntimeException;
  */
 final class UndeterminableTax extends RuntimeException
 {
+    public const NO_RATE = 'no_rate';
+
+    public const NO_RULE = 'no_rule';
+
+    /**
+     * Which of the two it was, for a caller that has to say so somewhere other
+     * than a log — the billing run parks the document for review with this as
+     * the reason. Read from here, not parsed out of the message.
+     */
+    private function __construct(string $message, public readonly string $reason)
+    {
+        parent::__construct($message);
+    }
+
     public static function noRate(string $country, string $kind, string $onDate): self
     {
         return new self(
             "No {$kind} tax rate is on file for {$country} on {$onDate}. A rate is never assumed: an "
             .'invoice states a figure to a tax authority, and a guessed rate is a false statement. '
-            .'Load the rate and re-run.'
+            .'Load the rate and re-run.',
+            self::NO_RATE,
         );
     }
 
@@ -31,7 +46,8 @@ final class UndeterminableTax extends RuntimeException
     {
         return new self(
             "The decision tree reached its end without a rule matching a customer in {$country}. "
-            .'A default here would be a tax treatment chosen because nothing else fitted.'
+            .'A default here would be a tax treatment chosen because nothing else fitted.',
+            self::NO_RULE,
         );
     }
 }

@@ -1377,7 +1377,7 @@ it('a FORDÍTOTT ADÓZÁS saját kódot kap, nem nulla százalékot', function (
         // A jogalap MAGYARUL, a jogszabályhelyre hivatkozva — és nem a belső
         // enum-címke („reverse charge"), ami eddig rákerült volna a vevőnek
         // kiküldött, NAV felé bejelentett bizonylatra.
-        ->and($invoicer->lastInvoice?->taxReference)->toBe('Fordított adózás — Áfa tv. 142. §')
+        ->and($invoicer->lastInvoice?->taxReference)->toBe('Fordított adózás — 2006/112/EK irányelv 196. cikk, Áfa tv. 37. § (1)')
         // És a bizonylat kimondja, hogy NEM magyar áfát tartalmaz: enélkül az
         // Online Számlába magyar áfás számlaként menne fel.
         ->and($invoicer->lastInvoice?->outsideHungarianVat)->toBeTrue();
