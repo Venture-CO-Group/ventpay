@@ -317,7 +317,10 @@ final class DatabasePayments implements Payments
             $ordinal = $this->table('payment_attempts')->where('payment_id', $paymentId)->count();
 
             try {
-                $cancelled = $this->gateway()->cancelPaymentIntent($oldReference, 'supersede:'.$oldReference.':'.$ordinal);
+                // The claim's own moment too: a cancel refused and given back
+                // leaves the attempt count unmoved, and the next retry must
+                // not be answered with the provider's cached refusal.
+                $cancelled = $this->gateway()->cancelPaymentIntent($oldReference, 'supersede:'.$oldReference.':'.$ordinal.':'.$now->getTimestamp());
             } catch (Throwable $e) {
                 // Not answered — an account refused, a network gone. The claim
                 // is given back rather than left holding a payment nothing can
@@ -345,6 +348,18 @@ final class DatabasePayments implements Payments
                     if (! $settled->state->isSettled()) {
                         throw $e;
                     }
+
+                    // But it settled the row while it still carried the
+                    // claim's card: the money came from the OLD one, and a
+                    // chargeback defence reads this row.
+                    $this->table('payments')
+                        ->where('id', $paymentId)
+                        ->where('gateway_reference', $oldReference)
+                        ->update([
+                            'payment_method_id' => $payment->paymentMethodId,
+                            'mandate_id' => $payment->mandateId,
+                            'updated_at' => Date::now(),
+                        ]);
                 }
 
                 return $this->find($paymentId);
