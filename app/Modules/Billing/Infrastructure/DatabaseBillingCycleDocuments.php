@@ -14,6 +14,7 @@ use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Date;
 
 final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocuments
@@ -27,53 +28,85 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
         private CurrentActor $actors,
     ) {}
 
+    /**
+     * Parked drafts — and run-raised drafts with neither a reason nor a
+     * determination: those were raised before #73 wired the tax in, carry a
+     * hardcoded zero, and `finalize()` refuses them. Left out, they failed
+     * every hour for ever; here they get the tax asked for like any other.
+     */
     public function awaitingTaxReview(): array
     {
-        return $this->ids($this->table('billing_documents')
-            ->where('status', DocumentStatus::Draft->value)
-            ->whereNotNull('tax_review_reason'));
+        $parked = $this->ids($this->drafts()->whereNotNull('tax_review_reason'));
+
+        $undetermined = array_values(array_filter(
+            $this->ids($this->drafts()->whereNull('tax_review_reason')),
+            fn (string $id): bool => $this->determinations->forDocument($id) === null,
+        ));
+
+        return array_values(array_unique([...$parked, ...$undetermined]));
     }
 
     public function reassessTax(string $documentId): bool
     {
-        return (bool) $this->database->connection()->transaction(function () use ($documentId): bool {
-            // Held, and re-checked under the lock: two cycles reassessing the
-            // same draft would otherwise both record a determination, and the
-            // second would hit the one-per-document index mid-transaction.
-            $row = $this->table('billing_documents')->where('id', $documentId)->lockForUpdate()->first();
+        // Assessed BEFORE the lock. The engine may call VIES for a
+        // cross-border business customer, and a slow VIES must not hold the
+        // draft's row — a finalise or an operator waiting on it would wait for
+        // the network. Under the lock only the re-check and the write happen,
+        // and an assessment of a draft that moved meanwhile is thrown away.
+        $row = $this->table('billing_documents')->where('id', $documentId)->first();
 
-            if ($row === null || $row->status !== DocumentStatus::Draft->value || $row->tax_review_reason === null) {
+        if ($row === null || ! $this->needsTax($row, $documentId)) {
+            return false;
+        }
+
+        $currency = $this->currencies->get((string) $row->currency);
+        $lines = $this->linesOf($documentId);
+
+        $assessed = $this->tax->assess(
+            (string) $row->customer_id,
+            Money::of((int) $row->subtotal_minor, $currency),
+            $lines->map(fn (object $line): array => [
+                'amount' => Money::of((int) $line->amount_minor, $currency),
+                'tax_point_at' => Carbon::parse((string) $line->tax_point_at),
+            ])->all(),
+            Carbon::parse((string) $row->period_end),
+        );
+
+        return (bool) $this->database->connection()->transaction(function () use ($documentId, $row, $lines, $assessed, $currency): bool {
+            // Held, and re-checked: two cycles reassessing the same draft
+            // would otherwise both record a determination, and the second
+            // would hit the one-per-document index mid-transaction.
+            $locked = $this->table('billing_documents')->where('id', $documentId)->lockForUpdate()->first();
+
+            if ($locked === null
+                || ! $this->needsTax($locked, $documentId)
+                || (int) $locked->subtotal_minor !== (int) $row->subtotal_minor
+                || $this->linesOf($documentId)->pluck('amount_minor')->all() !== $lines->pluck('amount_minor')->all()) {
                 return false;
             }
-
-            $currency = $this->currencies->get((string) $row->currency);
-
-            $lines = $this->table('billing_document_lines')
-                ->where('billing_document_id', $documentId)
-                ->orderBy('line_number')
-                ->get(['id', 'amount_minor', 'tax_point_at'])
-                ->values();
-
-            $assessed = $this->tax->assess(
-                (string) $row->customer_id,
-                Money::of((int) $row->subtotal_minor, $currency),
-                $lines->map(fn (object $line): array => [
-                    'amount' => Money::of((int) $line->amount_minor, $currency),
-                    'tax_point_at' => Carbon::parse((string) $line->tax_point_at),
-                ])->all(),
-                Carbon::parse((string) $row->period_end),
-            );
 
             $now = Date::now();
 
             if ($assessed->decision === null) {
-                if ($assessed->reviewReason !== $row->tax_review_reason) {
+                if ($assessed->reviewReason !== $locked->tax_review_reason) {
                     // Still undecidable, for a different reason now — the one
-                    // a person reads should be the current one.
+                    // a person reads should be the current one. A domain write,
+                    // so it goes into the audit like every other.
                     $this->table('billing_documents')->where('id', $documentId)->update([
                         'tax_review_reason' => $assessed->reviewReason,
                         'updated_at' => $now,
                     ]);
+
+                    $this->audit->record(
+                        action: 'billing_document.tax_review_changed',
+                        resourceType: 'billing_document',
+                        resourceId: $documentId,
+                        actor: $this->actors->actor(),
+                        changes: [
+                            'previous_review_reason' => $locked->tax_review_reason === null ? null : (string) $locked->tax_review_reason,
+                            'review_reason' => (string) $assessed->reviewReason,
+                        ],
+                    );
                 }
 
                 return false;
@@ -87,7 +120,10 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
                 ]);
             }
 
-            $total = (int) $row->subtotal_minor + (int) $row->discount_minor + $assessed->tax->amountMinor;
+            // The tax base is the subtotal — the run writes no header discount
+            // (`discount_minor` is always 0 today). The day one is written, the
+            // base has to become subtotal + discount, or the discount is taxed.
+            $total = (int) $locked->subtotal_minor + (int) $locked->discount_minor + $assessed->tax->amountMinor;
 
             $this->table('billing_documents')->where('id', $documentId)->update([
                 'tax_minor' => $assessed->tax->amountMinor,
@@ -107,7 +143,9 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
                 resourceId: $documentId,
                 actor: $this->actors->actor(),
                 changes: [
-                    'previous_review_reason' => (string) $row->tax_review_reason,
+                    'previous_review_reason' => $locked->tax_review_reason === null ? null : (string) $locked->tax_review_reason,
+                    'previous_tax_minor' => (int) $locked->tax_minor,
+                    'previous_total_minor' => (int) $locked->total_minor,
                     'tax_minor' => $assessed->tax->amountMinor,
                     'total_minor' => $total,
                     'currency' => $currency->code,
@@ -123,10 +161,10 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
     // draft must not fall out of the cycle because its log was tidied away.
     public function readyToFinalize(): array
     {
-        return $this->ids($this->table('billing_documents')
-            ->where('status', DocumentStatus::Draft->value)
-            ->whereNull('tax_review_reason')
-            ->whereNotNull('subscription_id'));
+        return array_values(array_filter(
+            $this->ids($this->drafts()->whereNull('tax_review_reason')),
+            fn (string $id): bool => $this->determinations->forDocument($id) !== null,
+        ));
     }
 
     public function openFinalizedSince(Carbon $since): array
@@ -135,6 +173,46 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
             ->where('status', DocumentStatus::Open->value)
             ->whereNotNull('subscription_id')
             ->where('finalized_at', '>=', $since));
+    }
+
+    public function openFinalizedBefore(Carbon $before): array
+    {
+        return $this->ids($this->table('billing_documents')
+            ->where('status', DocumentStatus::Open->value)
+            ->whereNotNull('subscription_id')
+            ->where('finalized_at', '<', $before));
+    }
+
+    /**
+     * A draft that still needs its tax: parked with a reason, or carrying no
+     * determination at all.
+     */
+    private function needsTax(object $row, string $documentId): bool
+    {
+        if ($row->status !== DocumentStatus::Draft->value) {
+            return false;
+        }
+
+        return $row->tax_review_reason !== null || $this->determinations->forDocument($documentId) === null;
+    }
+
+    /**
+     * @return Collection<int, \stdClass>
+     */
+    private function linesOf(string $documentId): Collection
+    {
+        return $this->table('billing_document_lines')
+            ->where('billing_document_id', $documentId)
+            ->orderBy('line_number')
+            ->get(['id', 'amount_minor', 'tax_point_at'])
+            ->values();
+    }
+
+    private function drafts(): Builder
+    {
+        return $this->table('billing_documents')
+            ->where('status', DocumentStatus::Draft->value)
+            ->whereNotNull('subscription_id');
     }
 
     /**

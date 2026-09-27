@@ -5967,4 +5967,13 @@ családi integrációkat.
       véglegesítettet, hogy az élesítés ne söpörje végig a régi bizonylatokat
 - [x] a „futásból született” a `subscription_id`-ből olvasva, nem a
       `billing_run_id`-ből: a futásnapló metszhető, és a hivatkozás vele nullázódik
+- [x] **a két review nyomán**: az ok változása is auditba kerül
+      (`billing_document.tax_review_changed`), a `tax_decided` a korábbi
+      összegeket is viszi; az értékelés a sorzár ELŐTT fut (VIES), a zár alatt
+      csak újraellenőrzés és írás; a #73 előtti, döntés nélküli draftokat a kör
+      értékeli, ahelyett hogy óránként elbukna rajtuk; `onOneServer`, 120 perces
+      zár; bérlőhiba a logba is; az ablakon kívüli, soha nem terhelt bizonylatok
+      számlálója; tesztek az ablak szélére és a két hibahatárra
+- [ ] a lánc nyitott szélei — HUMAN-QUEUE #76 (kártya nélküli ügyfél
+      értesítése, csak törölt fizetéses bizonylat, élesítési lépés)
 

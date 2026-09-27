@@ -36,7 +36,11 @@ Schedule::call(fn () => app(RelayOutbox::class)->handle())
 Schedule::command('ventpay:bill')
     ->hourly()
     ->name('ventpay:bill')
-    ->withoutOverlapping(30);
+    // One server, and a lock that outlives the longest pass: the unique index
+    // stops a double charge either way, but two passes over the same tenant
+    // are wasted provider calls and a doubled log.
+    ->onOneServer()
+    ->withoutOverlapping(120);
 
 // Specifikáció 15.1: the retry schedule, and the entitlement ladder with it.
 //

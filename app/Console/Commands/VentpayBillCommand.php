@@ -9,6 +9,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -40,19 +41,27 @@ final class VentpayBillCommand extends Command
                 $report = $context->runFor($tenant->id, fn (): array => $cycle->handle($at));
 
                 $this->line(sprintf(
-                    '%s: %d raised, %d tax decided, %d finalised, %d charged, %d without a payment method, %d skipped.',
+                    '%s: %d raised, %d tax decided, %d finalised, %d charge(s) started, %d without a payment method, %d never charged and outside the window, %d failed.',
                     $tenant->slug,
                     $report['raised'],
                     $report['reassessed'],
                     $report['finalized'],
                     $report['charged'],
                     $report['no_method'],
+                    $report['outside_window'],
                     $report['failed'],
                 ));
             } catch (Throwable $e) {
                 $failed++;
 
                 $this->error($tenant->slug.': billing cycle failed ('.$e::class.').');
+
+                // And into the log: a scheduled command's output goes nowhere,
+                // and a tenant nobody bills for weeks must leave a trace.
+                Log::error('ventPay billing cycle failed for one tenant.', [
+                    'tenant_id' => $tenant->id,
+                    'exception' => $e::class,
+                ]);
             }
         }
 

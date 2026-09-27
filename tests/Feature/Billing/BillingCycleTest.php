@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Billing\Application\RunBillingCycle;
+use App\Modules\Billing\Domain\Contracts\BillingRun;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
@@ -208,5 +209,116 @@ it('a lánc óránként ütemezve van, átfedés nélkül', function () {
 
     expect($events)->toHaveCount(1)
         ->and($events->first()->expression)->toBe('0 * * * *')
-        ->and($events->first()->withoutOverlapping)->toBeTrue();
+        ->and($events->first()->withoutOverlapping)->toBeTrue()
+        ->and($events->first()->onOneServer)->toBeTrue();
+});
+
+it('az ablakon kívüli, soha nem terhelt bizonylatot nem terheli, de megszámolja', function () {
+    config()->set('ventpay.live.payments', false);
+    $subscription = cycle_subscription(cycle_customer('Régi Kft.'));
+
+    cycle_at('2026-04-01T00:05:00');
+
+    config()->set('ventpay.live.payments', true);
+    $report = cycle_at('2026-04-20T00:05:00');
+
+    expect($report['outside_window'])->toBe(1)
+        ->and(DB::table('payments')->count())->toBe(0)
+        ->and(cycle_document($subscription)->status)->toBe('open');
+});
+
+it('ha az ok változik, az audit rögzíti', function () {
+    $customer = cycle_customer('Cím Nélküli Kft.', address: false);
+    $subscription = cycle_subscription($customer);
+
+    cycle_at('2026-04-01T00:05:00');
+
+    // Most van cím, de a kulcs eltűnt: az ok insufficient_evidence → no_rate.
+    $this->customers->setBillingProfile($customer, 'HUF', $this->customers->setBillingAddress($customer, 'HU', '1011', 'Budapest', 'Fő utca 1.'));
+    $this->clearTaxRates();
+
+    cycle_at('2026-04-01T01:05:00');
+
+    expect(cycle_document($subscription)->tax_review_reason)->toBe('no_rate')
+        ->and(DB::table('audit_logs')->where('action', 'billing_document.tax_review_changed')->count())->toBe(1);
+});
+
+it('a pontosan az ablak szélén véglegesített bizonylatot még terheli', function () {
+    config()->set('ventpay.live.payments', false);
+    $subscription = cycle_subscription(cycle_customer('Határ Kft.'));
+
+    cycle_at('2026-04-01T00:05:00');
+
+    config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.billing.first_charge_window_days', 7);
+    // A véglegesítés 04-01 00:05-kor volt; hét nappal később, pontosan 00:05-kor
+    // az ablak alsó széle épp ez a pillanat — `>=`, tehát még benne van.
+    $report = cycle_at('2026-04-08T00:05:00');
+
+    expect($report['charged'])->toBe(1)
+        ->and(cycle_document($subscription)->status)->toBe('paid');
+});
+
+it('egy bizonylat hibája nem állítja meg a bérlő többi bizonylatát', function () {
+    $good = cycle_subscription(cycle_customer('Jó Kft.'));
+    $bad = cycle_subscription(cycle_customer('Rossz Kft.'));
+
+    // Az első kör felveti mindkettőt, de a véglegesítés előtt elrontjuk az
+    // egyik sorainak adóját — a finalize() ezt megtagadja.
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
+    app(BillingRun::class)->execute(Carbon::now()->startOfHour());
+    DB::table('billing_document_lines')->where('billing_document_id', cycle_document($bad)->id)->update(['tax_amount_minor' => 1]);
+
+    $report = cycle_at('2026-04-01T00:10:00');
+
+    expect($report['finalized'])->toBe(1)
+        ->and($report['failed'])->toBe(1)
+        ->and(cycle_document($good)->status)->toBe('open')
+        ->and(cycle_document($bad)->status)->toBe('draft');
+});
+
+it('a #73 előtti, döntés nélküli draftot felülvizsgálatra viszi, nem bukik el rajta óránként', function () {
+    $customer = cycle_customer('Régi Draft Kft.', address: false);
+    $subscription = cycle_subscription($customer);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
+    app(BillingRun::class)->execute(Carbon::now()->startOfHour());
+
+    // Ahogy a #73 előtt született: nulla adó, döntés és ok nélkül.
+    DB::table('billing_documents')->where('id', cycle_document($subscription)->id)->update(['tax_review_reason' => null]);
+    $this->customers->setBillingProfile($customer, 'HUF', $this->customers->setBillingAddress($customer, 'HU', '1011', 'Budapest', 'Fő utca 1.'));
+
+    $report = cycle_at('2026-04-01T01:05:00');
+
+    expect($report)->toMatchArray(['reassessed' => 1, 'finalized' => 1, 'failed' => 0])
+        ->and((int) cycle_document($subscription)->tax_minor)->toBe(8_370);
+});
+
+it('egy bérlő hibája nem állítja meg a többit, és a parancs hibával lép ki', function () {
+    $alpha = $this->tenant;
+    $alphaSubscription = cycle_subscription(cycle_customer('Alfa Ügyfél'));
+
+    $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'Europe/Budapest']);
+
+    $real = app(BillingRun::class);
+    app()->instance(BillingRun::class, new class($real, $beta->id) implements BillingRun
+    {
+        public function __construct(private BillingRun $inner, private string $failing) {}
+
+        public function execute(Carbon $scheduledFor): int
+        {
+            if (app(TenantContext::class)->id() === $this->failing) {
+                throw new RuntimeException('a teszt szerint ez a bérlő elromlott');
+            }
+
+            return $this->inner->execute($scheduledFor);
+        }
+    });
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
+
+    $this->artisan('ventpay:bill')->assertFailed();
+
+    $this->context->bind($alpha->id);
+    expect(cycle_document($alphaSubscription)->status)->toBe('open');
 });

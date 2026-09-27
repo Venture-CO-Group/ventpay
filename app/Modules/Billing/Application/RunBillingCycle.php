@@ -50,11 +50,14 @@ final readonly class RunBillingCycle
     ) {}
 
     /**
-     * @return array{raised: int, reassessed: int, finalized: int, charged: int, no_method: int, failed: int}
+     * `charged` counts charges STARTED: a charge waiting on strong
+     * authentication is one too, and settles or fails on its own path.
+     *
+     * @return array{raised: int, reassessed: int, finalized: int, charged: int, no_method: int, outside_window: int, failed: int}
      */
     public function handle(Carbon $at): array
     {
-        $report = ['raised' => 0, 'reassessed' => 0, 'finalized' => 0, 'charged' => 0, 'no_method' => 0, 'failed' => 0];
+        $report = ['raised' => 0, 'reassessed' => 0, 'finalized' => 0, 'charged' => 0, 'no_method' => 0, 'outside_window' => 0, 'failed' => 0];
 
         $report['raised'] = $this->run->execute($at->copy()->startOfHour());
 
@@ -78,6 +81,22 @@ final readonly class RunBillingCycle
         }
 
         $since = $at->copy()->subDays(max(1, (int) Config::get('ventpay.billing.first_charge_window_days', 7)));
+
+        foreach ($this->cycle->openFinalizedBefore($since) as $documentId) {
+            // Never charged and now outside the window: not charged by
+            // surprise, but counted, so an open invoice nobody is collecting
+            // shows up in the report instead of nowhere (second reviewer).
+            if ($this->paymentBrowse->forDocument($documentId) === []) {
+                $report['outside_window']++;
+            }
+        }
+
+        if ($report['outside_window'] > 0) {
+            Log::warning('ventPay billing cycle found open documents outside the first-charge window that were never charged.', [
+                'count' => $report['outside_window'],
+                'trace_id' => $this->trace->id(),
+            ]);
+        }
 
         foreach ($this->cycle->openFinalizedSince($since) as $documentId) {
             $this->guarded($report, 'charge', $documentId, function () use ($documentId, &$report): void {

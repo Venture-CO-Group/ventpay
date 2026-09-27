@@ -46,4 +46,13 @@ interface BillingCycleDocuments
      * @return list<string>
      */
     public function openFinalizedSince(Carbon $since): array;
+
+    /**
+     * Run-raised documents still open that were finalised BEFORE `$before` —
+     * outside the first-charge window. The cycle counts the uncharged ones so
+     * they are seen rather than silently left open.
+     *
+     * @return list<string>
+     */
+    public function openFinalizedBefore(Carbon $before): array;
 }
