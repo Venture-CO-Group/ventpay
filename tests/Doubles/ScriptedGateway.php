@@ -46,6 +46,7 @@ final class ScriptedGateway implements PaymentGateway
         public ?Closure $onCancel = null,
         public ?Closure $onOffSession = null,
         public ?Closure $onCreate = null,
+        public ?Closure $onFind = null,
     ) {}
 
     public function capabilities(): GatewayCapabilities
@@ -93,7 +94,7 @@ final class ScriptedGateway implements PaymentGateway
 
     public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult
     {
-        return $this->inner->findPaymentIntent($reference, $expected);
+        return $this->onFind !== null ? ($this->onFind)($reference, $expected) : $this->inner->findPaymentIntent($reference, $expected);
     }
 
     public function assertUsable(): void

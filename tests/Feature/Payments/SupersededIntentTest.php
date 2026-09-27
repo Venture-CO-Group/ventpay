@@ -9,6 +9,7 @@ use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
+use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentResult;
@@ -99,17 +100,54 @@ it('ha a régi intent közben sikerült, azt rendezi, és nem terhel másodszor'
     $retried = $this->payments->retryWith($paymentId, $this->method->id);
 
     expect($retried->state)->toBe(PaymentState::Succeeded)
-        ->and($this->gateway->offSession)->toHaveCount(1);
+        ->and($this->gateway->offSession)->toHaveCount(1)
+        ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('paid')
+        ->and(DB::table('payment_attempts')->where('gateway_reference', 'pi_regi')->value('state'))->toBe('succeeded');
 });
 
-it('ha a régi intent nem mondható le, nem indít második élő intentet', function () {
+it('ha a régi intent nem mondható le, nem indít második élő intentet, és a foglalást pontosan visszaadja', function () {
     $paymentId = declined_off_session();
+    $before = (array) DB::table('payments')->where('id', $paymentId)->first(['state', 'payment_method_id', 'mandate_id', 'failure_code', 'gateway_reference']);
+
+    // Másik kártyával és mandátummal próbál: a visszaadásnak azokat is vissza kell írnia.
+    $other = $this->payments->storePaymentMethod($this->customer, 'pm_masik', 'mastercard', '5555');
+    $this->payments->acceptMandate($other->id, 'v1', 'Hozzájárulok.', 'HU');
     $this->gateway->onCancel = fn (string $reference) => new CancelResult($reference, PaymentIntentStatus::Processing);
 
-    expect(fn () => $this->payments->retryWith($paymentId, $this->method->id))->toThrow(GatewayWouldNotCancel::class);
+    expect(fn () => $this->payments->retryWith($paymentId, $other->id))->toThrow(GatewayWouldNotCancel::class);
 
     expect($this->gateway->offSession)->toHaveCount(1)
-        ->and(DB::table('payments')->where('id', $paymentId)->value('state'))->toBe('requires_payment_method');
+        ->and((array) DB::table('payments')->where('id', $paymentId)->first(['state', 'payment_method_id', 'mandate_id', 'failure_code', 'gateway_reference']))->toBe($before);
+});
+
+it('ha a lemondás maga hibát dob, a foglalás akkor is visszaáll', function () {
+    $paymentId = declined_off_session();
+    $this->gateway->onCancel = fn () => throw new RuntimeException('a fiók letiltva');
+
+    expect(fn () => $this->payments->retryWith($paymentId, $this->method->id))->toThrow(RuntimeException::class);
+
+    expect(DB::table('payments')->where('id', $paymentId)->value('state'))->toBe('requires_payment_method')
+        ->and(DB::table('payments')->where('id', $paymentId)->value('gateway_reference'))->toBe('pi_regi');
+});
+
+it('a saját lemondásunk webhookja az új kísérlet közben NEM zárja le a fizetést — nincs második terhelés', function () {
+    $paymentId = declined_off_session();
+
+    // A Stripe a lemondásra azonnal `payment_intent.canceled` eseményt küld;
+    // itt a szolgáltatói hívás közben, szinkron dolgozzuk fel.
+    $this->gateway->onOffSession = function (OffSessionRequest $r) {
+        $this->gateway->onFind = fn (string $reference, Money $expected) => new PaymentIntentResult($reference, PaymentIntentStatus::Canceled, $expected);
+        $this->payments->syncFromProvider('pi_regi', GatewayObjectKind::PaymentIntent);
+        $this->gateway->onFind = null;
+
+        return new PaymentIntentResult('pi_uj', PaymentIntentStatus::Succeeded, $r->amount);
+    };
+
+    $retried = $this->payments->retryWith($paymentId, $this->method->id);
+
+    expect($retried->state)->toBe(PaymentState::Succeeded)
+        ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('paid')
+        ->and(DB::table('payment_attempts')->where('gateway_reference', 'pi_regi')->value('state'))->toBe('canceled');
 });
 
 it('a portálon elutasított fizetés után a dunning-terhelés lemondja azt, és valódi off-session kísérletet indít', function () {

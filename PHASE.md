@@ -6123,4 +6123,20 @@ családi integrációkat.
 - [x] a `ScaAndMitTest` Stripe-sorozatai a lemondási kéréssel; a portálos teszt
       most azt méri, hogy lemondás és mandátumos MIT megy ki (régen a
       kérés nélküli visszaadást — a fokégetést — rögzítette)
+- [x] **a két review BLOKKOLÓJA (mindkettő ugyanazt találta)**: a foglalás a
+      fizetést a régi intentről azonnal leveszi (`gateway_reference = null`),
+      így a saját lemondásunk `payment_intent.canceled` webhookja az új kísérlet
+      közben a felülírt KÍSÉRLET hírének számít, nem a fizetés lezárásának.
+      Enélkül a fizetés `canceled` lett, az új terhelés sikere sehová nem
+      érkezett, és a következő fok újra terhelt. Teszt a versenyre
+- [x] a lemondás közben rendezett fizetés a régi kártyát és mandátumot kapja
+      vissza, a régi kísérlet-sor is rendezve; a lemondás auditált
+      (`payment.attempt_superseded`); egy szolgáltatói kivétel is visszaadja a
+      foglalást; a kulcs a kísérlet sorszámát is viseli (egy cache-elt elutasítás
+      nem mérgez egy napra); a portálos ág az újrapróbálhatóságot is nézi
+- [x] **egy csendes hibaosztály**: a fájlból hiányzott a `use Throwable;`, és
+      a `catch (Throwable $e)` egy nem létező osztályra illesztett — a kivétel
+      szó nélkül átment. Új szerződéses teszt: minden `catch` típusa létező
+      osztályra oldódik fel
+- [x] a szállított ütemterv szerződéses tesztje; docblock-pontosítások
 

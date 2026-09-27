@@ -146,9 +146,6 @@ final class DunningSchedule
     }
 
     /**
-     * @return list<int>
-     */
-    /**
      * The attempt days, measured from the process's start (specifikáció
      * 15.1). Non-negative and strictly increasing — `0` means the day the
      * process opened, at the attempt hour, or the next slot if that hour has

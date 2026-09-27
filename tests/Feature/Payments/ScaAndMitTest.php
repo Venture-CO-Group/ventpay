@@ -1107,11 +1107,12 @@ it('egy félbeszakadt retry (a szolgáltató már terhelt, a rögzítés meghalt
     $first = $this->payments->chargeOffSession($this->documentId, $this->method->id);
 
     // The retry reaches the provider, which charges; the process dies before
-    // the answer is written.
-    $armed = true;
-    DB::listen(function ($query) use (&$armed): void {
-        if ($armed && str_starts_with($query->sql, 'update "payment_attempts"')) {
-            $armed = false;
+    // the answer is written. The FIRST attempt-row update is the superseded
+    // attempt being marked cancelled (#30), before the charge; the one after
+    // the provider answered is the second.
+    $updates = 0;
+    DB::listen(function ($query) use (&$updates): void {
+        if (str_starts_with($query->sql, 'update "payment_attempts"') && ++$updates === 2) {
             throw new RuntimeException('died after the provider answered');
         }
     });

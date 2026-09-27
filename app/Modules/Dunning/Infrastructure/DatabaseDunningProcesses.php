@@ -495,7 +495,10 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
 
             // On a business day when the tenant charges only then: an hour
             // after a Friday-night deferral is Saturday, and the weekend rule
-            // is the tenant's, not the retry clock's (c-3d0 (b)).
+            // is the tenant's, not the retry clock's (c-3d0 (b)). The DAY,
+            // not the hour: `business_hours_only` keeps weekends free, and a
+            // Tuesday 02:30 deferral retries at 03:30 — our side broke, and
+            // the retry is ours to make, not a new ask of the customer.
             $this->update($processId, [
                 'next_attempt_at' => $this->schedule->onBusinessDay(
                     $now->copy()->addSeconds((int) Config::get('ventpay.dunning.deferred_retry_seconds', 3_600)),
