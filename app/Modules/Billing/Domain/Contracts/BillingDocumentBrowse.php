@@ -33,6 +33,22 @@ interface BillingDocumentBrowse
     public function detail(string $documentId): ?DocumentRef;
 
     /**
+     * How many of this customer's documents are not yet settled — drafts and
+     * open ones. What stands between a customer and being forgotten (M6.6):
+     * an unsettled document would be collected from somebody the system can
+     * no longer name.
+     */
+    public function unsettledCountFor(string $customerId): int;
+
+    /**
+     * Every billing document of this customer, any status, oldest first —
+     * for a caller that has to ask another module about all of them.
+     *
+     * @return list<string>
+     */
+    public function documentIdsFor(string $customerId): array;
+
+    /**
      * The document's lines, in their printed order.
      *
      * @return list<DocumentLine>

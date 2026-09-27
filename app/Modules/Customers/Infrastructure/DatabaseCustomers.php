@@ -20,6 +20,9 @@ use InvalidArgumentException;
 
 final class DatabaseCustomers implements Customers
 {
+    /** What a forgotten customer is called: a placeholder, never a guess. */
+    public const FORGOTTEN_NAME = '[forgotten]';
+
     public function __construct(
         private readonly DatabaseManager $database,
         private readonly TenantContext $tenants,
@@ -87,6 +90,72 @@ final class DatabaseCustomers implements Customers
         ?string $line1 = null,
         ?string $line2 = null,
     ): string {
+        // The check and the write in one transaction, under the row's share
+        // lock: checked outside it, a forget committing in between would be
+        // undone by the very write it should have refused.
+        return $this->guarded($customerId, fn (): string => $this->setBillingAddressUnguarded($customerId, $country, $postalCode, $city, $line1, $line2));
+    }
+
+    public function setTaxIdentity(string $customerId, string $kind, string $value, string $country): string
+    {
+        return $this->guarded($customerId, fn (): string => $this->setTaxIdentityUnguarded($customerId, $kind, $value, $country));
+    }
+
+    public function setBillingProfile(
+        string $customerId,
+        string $currency,
+        ?string $billingAddressId = null,
+        ?string $taxIdentityId = null,
+        ?string $invoiceEmail = null,
+    ): string {
+        return $this->guarded($customerId, fn (): string => $this->setBillingProfileUnguarded($customerId, $currency, $billingAddressId, $taxIdentityId, $invoiceEmail));
+    }
+
+    public function assertWritable(string $customerId): void
+    {
+        $row = $this->table('customers')->where('id', $customerId)->sharedLock()->first(['forgotten_at']);
+
+        if ($row === null) {
+            throw new InvalidArgumentException("No customer {$customerId} in this tenant.");
+        }
+
+        if ($row->forgotten_at !== null) {
+            // Emptied on the person's request. Writing something new onto the
+            // same row would undo the erasure a field at a time.
+            throw new InvalidArgumentException("Customer {$customerId} was forgotten; nothing new may be written about them.");
+        }
+    }
+
+    public function lock(string $customerId): void
+    {
+        if ($this->table('customers')->where('id', $customerId)->lockForUpdate()->first(['id']) === null) {
+            throw new InvalidArgumentException("No customer {$customerId} in this tenant.");
+        }
+    }
+
+    /**
+     * @template T
+     *
+     * @param  callable(): T  $write
+     * @return T
+     */
+    private function guarded(string $customerId, callable $write): mixed
+    {
+        return $this->database->connection()->transaction(function () use ($customerId, $write): mixed {
+            $this->assertWritable($customerId);
+
+            return $write();
+        });
+    }
+
+    private function setBillingAddressUnguarded(
+        string $customerId,
+        string $country,
+        ?string $postalCode = null,
+        ?string $city = null,
+        ?string $line1 = null,
+        ?string $line2 = null,
+    ): string {
         $this->find($customerId);
 
         if (preg_match('/^[A-Z]{2}$/', $country) !== 1) {
@@ -125,7 +194,7 @@ final class DatabaseCustomers implements Customers
         return $id;
     }
 
-    public function setTaxIdentity(string $customerId, string $kind, string $value, string $country): string
+    private function setTaxIdentityUnguarded(string $customerId, string $kind, string $value, string $country): string
     {
         $this->find($customerId);
 
@@ -180,7 +249,7 @@ final class DatabaseCustomers implements Customers
         return $id;
     }
 
-    public function setBillingProfile(
+    private function setBillingProfileUnguarded(
         string $customerId,
         string $currency,
         ?string $billingAddressId = null,
@@ -270,6 +339,58 @@ final class DatabaseCustomers implements Customers
             line1: $address->line1 === null ? null : (string) $address->line1,
             line2: $address->line2 === null ? null : (string) $address->line2,
         );
+    }
+
+    public function forget(string $customerId): void
+    {
+        $this->database->connection()->transaction(function () use ($customerId): void {
+            $row = $this->table('customers')->where('id', $customerId)->lockForUpdate()->first();
+
+            if ($row === null) {
+                throw new InvalidArgumentException("No customer {$customerId} in this tenant.");
+            }
+
+            if ($row->forgotten_at !== null) {
+                return;
+            }
+
+            $now = Date::now();
+
+            // The profile first: its foreign keys to the address and the tax
+            // identity would null themselves on delete anyway, but the invoice
+            // e-mail is its own column and would outlive everything else.
+            $this->table('customer_billing_profiles')->where('customer_id', $customerId)->update([
+                'invoice_email' => null,
+                'billing_address_id' => null,
+                'tax_identity_id' => null,
+                'updated_at' => $now,
+            ]);
+
+            $addresses = $this->table('addresses')->where('customer_id', $customerId)->delete();
+            $identities = $this->table('tax_identities')->where('customer_id', $customerId)->delete();
+
+            $this->table('customers')->where('id', $customerId)->update([
+                'name' => self::FORGOTTEN_NAME,
+                'email' => null,
+                'external_ref' => null,
+                'forgotten_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            // What was done, never what was there.
+            $this->audit->record(
+                action: 'customer.forgotten',
+                resourceType: 'customer',
+                resourceId: $customerId,
+                actor: $this->actors->actor(),
+                changes: ['addresses_deleted' => $addresses, 'tax_identities_deleted' => $identities],
+            );
+        });
+    }
+
+    public function isForgotten(string $customerId): bool
+    {
+        return $this->table('customers')->where('id', $customerId)->whereNotNull('forgotten_at')->exists();
     }
 
     public function billingTaxIdentity(string $customerId): ?TaxIdentityRef

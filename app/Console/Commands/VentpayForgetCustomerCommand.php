@@ -1,0 +1,220 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Console\Commands;
+
+use App\Modules\Customers\Application\ForgetCustomer;
+use App\Modules\Customers\Domain\CustomerNotForgettable;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\MaintenanceLog;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Tax\Domain\VatNumber;
+use Illuminate\Console\Command;
+use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+
+/**
+ * Forgets one customer on a data subject's request (M6.6 — HUMAN-QUEUE #10,
+ * #15, #47, #53). The model: anonymise the person, keep the documents.
+ *
+ * Two halves. The application half (`ForgetCustomer`) empties the customer
+ * row, deletes addresses and tax identities, and detaches the cards. The
+ * owner half — this command's own work — reaches what the application role
+ * deliberately cannot, because those tables are append-only by grant:
+ *
+ * - the free text of the customer's subscription changes (`reason`, `note`);
+ * - the consuming app's reference in the customer's own audit rows;
+ * - the entitlement snapshots, which say who the customer was and that they
+ *   stopped paying;
+ * - VIES checks of the customer's VAT numbers that no tax determination
+ *   rests on (for a sole trader the number identifies a person; a check a
+ *   determination cites is tax evidence and stays);
+ * - billed usage references, reduced to the `[retention]` marker the usage
+ *   trigger allows.
+ *
+ * Documents, payments, tax determinations, the ledger and fiscal documents
+ * are not touched: they are the accounting record (eight years).
+ *
+ * A human act with a reason behind it, so it asks — `--force` for a
+ * scripted run that has already been approved.
+ */
+final class VentpayForgetCustomerCommand extends Command
+{
+    private const FORGOTTEN = '[forgotten]';
+
+    private const RETENTION = '[retention]';
+
+    /** @var string */
+    protected $signature = 'ventpay:forget-customer
+        {customer : The customer id}
+        {--tenant= : The tenant the customer belongs to}
+        {--force : Do not ask for confirmation}
+        {--connection=pgsql_owner : The owner connection to run as}';
+
+    /** @var string */
+    protected $description = 'Forget a customer on request: anonymise the person, keep the accounting record.';
+
+    public function __construct(
+        private readonly CurrentActor $actors,
+        private readonly MaintenanceLog $maintenance,
+    ) {
+        parent::__construct();
+    }
+
+    public function handle(TenantContext $context, ForgetCustomer $forget, DatabaseManager $database): int
+    {
+        $customerId = (string) $this->argument('customer');
+        $tenantId = (string) $this->option('tenant');
+
+        if (! Str::isUuid($tenantId) || ! Str::isUuid($customerId)) {
+            $this->error('The customer and --tenant must both be ids: a customer id means nothing outside its tenant.');
+
+            return self::FAILURE;
+        }
+
+        $connectionName = (string) $this->option('connection');
+
+        if ($connectionName === '' || $connectionName === (string) Config::get('database.default')) {
+            // The application role cannot touch the append-only tables, and
+            // finding that out AFTER the application half has committed would
+            // leave the erasure half done.
+            $this->error('--connection must be the owner connection, not the application one.');
+
+            return self::FAILURE;
+        }
+
+        if ($this->option('force') !== true && ! $this->confirm("Forget customer {$customerId}? This cannot be undone.", false)) {
+            return self::FAILURE;
+        }
+
+        $owner = $database->connection($connectionName);
+        $variable = (string) Config::get('ventpay.tenancy.session_variable');
+
+        try {
+            $owner->statement('select set_config(?, ?, false)', [$variable, $tenantId]);
+
+            // Before the application half deletes them: which VAT numbers this
+            // customer ever had — canonical, the way VIES checks are stored —
+            // so their unreferenced checks can go too.
+            $vatNumbers = $owner->table('tax_identities')
+                ->where('tenant_id', $tenantId)
+                ->where('customer_id', $customerId)
+                ->pluck('value')
+                ->map(fn (mixed $value): ?string => VatNumber::looksValid((string) $value) ? VatNumber::parse((string) $value)->value : null)
+                ->filter()
+                ->values()
+                ->all();
+
+            try {
+                $unreached = $context->runFor($tenantId, fn (): int => $forget->handle($customerId));
+            } catch (CustomerNotForgettable|InvalidArgumentException $e) {
+                $this->error($e->getMessage());
+
+                return self::FAILURE;
+            }
+
+            $counts = $owner->transaction(fn (): array => $this->scrub($owner, $connectionName, $tenantId, $customerId, $vatNumbers));
+        } finally {
+            // Reset whatever happened: a reused owner connection must not run
+            // its next job inside this tenant.
+            $owner->statement('select set_config(?, ?, false)', [$variable, '']);
+        }
+
+        $this->info(sprintf(
+            'Customer %s forgotten. Cleared: %d change reason(s)/note(s), %d audit row(s), %d entitlement snapshot(s), %d VIES check(s), %d usage reference(s).',
+            $customerId, $counts['events'], $counts['audit'], $counts['snapshots'], $counts['checks'], $counts['usage'],
+        ));
+
+        if ($unreached > 0) {
+            $this->warn("{$unreached} card(s) are detached here but the provider could not be told; detach them at the provider by hand.");
+        }
+
+        // What stays, said out loud — an answer to the data subject must not
+        // claim more than was done (HUMAN-QUEUE #77).
+        $this->line('Kept by design: billing and fiscal documents, the retained invoice buyer, payments, tax determinations and the ledger (accounting retention).');
+        $this->line('Not reached here: provider-side records (ask the provider), gateway event payloads (pruned after their retention), unbilled usage references.');
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * The owner half. Every query names the tenant: an owner that bypasses
+     * row level security (a superuser — dev and CI, and nothing in the
+     * repository says production is not) would otherwise reach every tenant.
+     *
+     * @param  list<string>  $vatNumbers
+     * @return array{events: int, audit: int, snapshots: int, checks: int, usage: int}
+     */
+    private function scrub(ConnectionInterface $owner, string $connectionName, string $tenantId, string $customerId, array $vatNumbers): array
+    {
+        $subscriptions = $owner->table('subscriptions')->where('tenant_id', $tenantId)->where('customer_id', $customerId)->pluck('id')->all();
+        $methods = $owner->table('payment_methods')->where('tenant_id', $tenantId)->where('customer_id', $customerId)->pluck('id')->all();
+
+        $events = $subscriptions === [] ? 0 : $owner->table('subscription_events')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('subscription_id', $subscriptions)
+            ->where(fn ($query) => $query->whereNotNull('note')->orWhere('reason', '!=', self::FORGOTTEN))
+            ->update(['note' => null, 'reason' => self::FORGOTTEN]);
+
+        // `->>`, not `?`: the query builder reads a bare `?` as a binding.
+        $audit = $owner->table('audit_logs')
+            ->where('tenant_id', $tenantId)
+            ->where('resource_type', 'customer')
+            ->where('resource_id', $customerId)
+            ->whereRaw("changes->>'external_ref' is not null")
+            ->update(['changes' => $owner->raw("changes || jsonb_build_object('external_ref', '".self::FORGOTTEN."')")]);
+
+        // The card's brand and last four, which `payment_method.stored`
+        // carried into an eight-year trail the forget is meant to empty.
+        $audit += $methods === [] ? 0 : $owner->table('audit_logs')
+            ->where('tenant_id', $tenantId)
+            ->where('resource_type', 'payment_method')
+            ->whereIn('resource_id', $methods)
+            ->whereRaw("(changes->>'brand' is not null or changes->>'last_four' is not null)")
+            ->update(['changes' => $owner->raw("changes || jsonb_build_object('brand', '".self::FORGOTTEN."', 'last_four', '".self::FORGOTTEN."')")]);
+
+        $snapshots = $owner->table('entitlement_snapshots')->where('tenant_id', $tenantId)->where('customer_id', $customerId)->delete();
+
+        // Only this tenant's checks of this customer's numbers, only those no
+        // determination cites, and none of a number another customer of the
+        // tenant still holds — a company with two accounts keeps its cache.
+        $checks = $vatNumbers === [] ? 0 : $owner->table('vies_checks')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('vat_number', $vatNumbers)
+            ->whereNotExists(fn ($query) => $query->from('tax_determinations')->whereColumn('tax_determinations.vies_check_id', 'vies_checks.id'))
+            ->whereNotIn('vat_number', $owner->table('tax_identities')
+                ->where('tenant_id', $tenantId)
+                ->where('customer_id', '!=', $customerId)
+                ->pluck('value')
+                ->map(fn (mixed $value): string => VatNumber::looksValid((string) $value) ? VatNumber::parse((string) $value)->value : (string) $value)
+                ->all())
+            ->delete();
+
+        $usage = $subscriptions === [] ? 0 : $owner->table('usage_records')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('subscription_id', $subscriptions)
+            ->whereNotNull('billed_on_document_id')
+            ->where('reference', 'not like', self::RETENTION.'%')
+            ->update(['reference' => $owner->raw("'".self::RETENTION."-' || id")]);
+
+        $counts = compact('events', 'audit', 'snapshots', 'checks', 'usage');
+
+        // In the same transaction: thinning append-only tables is exactly
+        // the operation that has to leave a record of itself. Counts and ids,
+        // nothing that names the person.
+        $this->maintenance->record(
+            connection: $connectionName,
+            command: 'ventpay:forget-customer',
+            target: 'customer_records',
+            affected: array_sum($counts),
+            actor: $this->actors->actor(),
+            options: ['tenant_id' => $tenantId, 'customer_id' => $customerId] + $counts,
+        );
+
+        return $counts;
+    }
+}

@@ -144,6 +144,16 @@ interface Payments
     public function mandateCountryFor(string $customerId): ?string;
 
     /**
+     * Detaches every stored method of a customer who is being forgotten, and
+     * clears what identifies the card — the brand and the last four digits
+     * (M6.6). The rows stay, because payments point at them.
+     *
+     * @return int how many methods the provider could NOT be told about; the
+     *             local detach stands regardless, and the count is for a person
+     */
+    public function forgetPaymentMethods(string $customerId): int;
+
+    /**
      * Records a chargeback the provider has told us about.
      *
      * Keyed by the provider's own reference, so the same dispute reported

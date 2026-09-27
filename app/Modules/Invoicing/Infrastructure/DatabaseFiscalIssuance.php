@@ -94,6 +94,53 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         private Tenants $tenantRecords,
     ) {}
 
+    public function retainBuyer(string $customerId): void
+    {
+        $retained = $this->database->connection()->table('fiscal_buyers')->where('customer_id', $customerId)->exists();
+
+        if ($retained) {
+            // Taken once, at the forget: the buyer as it stood THEN. An
+            // address changed between two invoices is not captured per
+            // invoice — HUMAN-QUEUE #77 says so; a snapshot per fiscal
+            // document at issuance is the complete answer.
+            return;
+        }
+
+        $address = $this->customers->billingAddress($customerId);
+
+        if ($address === null || ! $address->isInvoiceable()) {
+            // No invoice could ever have been made out to an address that was
+            // never complete, so there is nothing a correction would need.
+            return;
+        }
+
+        $now = Date::now();
+
+        $this->database->connection()->table('fiscal_buyers')->insert([
+            'id' => (string) Str::uuid(),
+            'tenant_id' => $this->tenants->id(),
+            'customer_id' => $customerId,
+            'name' => $this->customers->find($customerId)->name,
+            'country' => $address->country,
+            'postal_code' => (string) $address->postalCode,
+            'city' => (string) $address->city,
+            'street' => $address->street(),
+            'tax_number' => $this->customers->billingTaxIdentity($customerId)?->value,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $this->audit->record(
+            action: 'fiscal_buyer.retained',
+            resourceType: 'customer',
+            resourceId: $customerId,
+            actor: $this->actors->actor(),
+            // What was done, not what was kept: the snapshot itself is the
+            // invoice data, and the audit trail is not a second copy of it.
+            changes: [],
+        );
+    }
+
     public function issueFor(string $billingDocumentId): string
     {
         $existing = $this->documents()
@@ -1047,6 +1094,26 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      */
     private function party(string $name, string $customerId, string $billingDocumentId): FiscalParty
     {
+        if ($this->customers->isForgotten($customerId)) {
+            // The live record is gone on the person's request; the invoice's
+            // buyer was kept for exactly this — a correction years later.
+            $buyer = $this->database->connection()->table('fiscal_buyers')->where('customer_id', $customerId)->first();
+
+            if ($buyer === null) {
+                throw RequestNotBuildable::because(
+                    "The customer on billing document {$billingDocumentId} was forgotten and no buyer was retained."
+                );
+            }
+
+            return new FiscalParty(
+                name: (string) $buyer->name,
+                postalCode: (string) $buyer->postal_code,
+                city: (string) $buyer->city,
+                street: (string) $buyer->street,
+                country: (string) $buyer->country,
+            );
+        }
+
         if (trim($name) === '') {
             throw RequestNotBuildable::because(
                 "The customer on billing document {$billingDocumentId} has no name; an invoice needs a buyer."

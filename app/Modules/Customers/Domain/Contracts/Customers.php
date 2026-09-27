@@ -86,4 +86,36 @@ interface Customers
      * none, which the decision reads as a consumer.
      */
     public function billingTaxIdentity(string $customerId): ?TaxIdentityRef;
+
+    /**
+     * Empties the customer's personal data in place (M6.6; the model of
+     * HUMAN-QUEUE #10): the name becomes a placeholder, the e-mail and the
+     * consuming app's reference go, every address and tax identity is
+     * deleted, the invoice e-mail is cleared. The row stays — documents and
+     * payments point at it — and nothing new may be written onto it after.
+     *
+     * Only the Customers half. Whether the customer MAY be forgotten, and what
+     * other modules hold, is the application service's (`ForgetCustomer`).
+     * Idempotent: forgetting a forgotten customer changes nothing.
+     */
+    public function forget(string $customerId): void;
+
+    public function isForgotten(string $customerId): bool;
+
+    /**
+     * Refuses a forgotten customer, holding the row SHARED until the caller's
+     * transaction ends. Every module that writes something new about a
+     * customer (a subscription, a card) calls this inside the transaction
+     * that writes it: the share lock waits for a forget in progress, and a
+     * forget waits for the write — so neither can slip in between the other's
+     * check and its commit.
+     */
+    public function assertWritable(string $customerId): void;
+
+    /**
+     * Holds the customer row EXCLUSIVELY until the caller's transaction ends —
+     * for the forget, whose checks and writes must not interleave with a new
+     * subscription or card.
+     */
+    public function lock(string $customerId): void;
 }

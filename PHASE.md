@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** #73 (2/2) — a számlázási lánc bekötése (utána M6.6 törlési út → #69 → dunning-rések → M6.4b → M6.5)
+**Aktuális packet:** M6.6 — a törlési út (a: vevő elfelejtése) (utána M6.6 törlési út → #69 → dunning-rések → M6.4b → M6.5)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5976,4 +5976,37 @@ családi integrációkat.
       számlálója; tesztek az ablak szélére és a két hibahatárra
 - [ ] a lánc nyitott szélei — HUMAN-QUEUE #76 (kártya nélküli ügyfél
       értesítése, csak törölt fizetéses bizonylat, élesítési lépés)
+
+## M6.6a — a vevő elfelejtése (2026-09-27)
+
+Ág: `feat/m6-forget-customer`. HUMAN-QUEUE #10, #15, #47, #53. A modell a
+2026-09-19-i döntés: a személyt anonimizáljuk, a bizonylat marad.
+
+- [x] **`Customers::forget()`**: a sor marad (a bizonylatok, fizetések és
+      dunning-folyamatok RESTRICT-tel mutatnak rá), a név `[forgotten]`, az
+      e-mail és a külső hivatkozás törlődik, a címek és adóazonosítók törlődnek,
+      a számlázási e-mail kiürül, `forgotten_at`. Utána a címet, azonosítót,
+      profilt író metódusok megtagadják. Idempotens, auditált személyes adat nélkül
+- [x] **`ForgetCustomer`** (Customers Application): élő előfizetéssel vagy
+      rendezetlen (draft/open) bizonylattal megtagad (`CustomerNotForgettable`).
+      Előbb a kártyák (`Payments::forgetPaymentMethods`: leválasztás, márka és
+      utolsó négy számjegy törlése), aztán a személy — fordítva egy
+      szolgáltatói hiba névtelen vevőt hagyna terhelhető kártyával
+- [x] **`ventpay:forget-customer`**: az owner kapcsolaton, bérlőre szűkítve,
+      ami az alkalmazás role-jának append-only: a változások szabad szövege, a
+      külső hivatkozás a vevő auditsoraiban, a jogosultsági pillanatképek, a
+      vevő adószámainak döntésre NEM hivatkozó VIES-ellenőrzései, a számlázott
+      használati hivatkozások (`[retention]`). Megerősítést kér
+- [x] a bizonylat, a fizetés, az adódöntés, a főkönyv és a fiskális dokumentum
+      érintetlen: az a számviteli nyilvántartás (8 év)
+- [x] **a két review nyomán**: az elfelejtés a vevő sorát kizárólagosan
+      zárja, és minden új írás (előfizetés, kártya, cím, azonosító, profil) a
+      saját tranzakciójában megosztottan — egymás közé nem csúszhatnak, és utána
+      semmi nem írható rá; ki nem állított számlával megtagad; a számla vevője
+      `fiscal_buyers`-be kerül, a helyesbítő abból épül; a kártya márkája és
+      utolsó négy számjegye az auditból is kikerül; minden owner-lekérdezés
+      explicit bérlőre szűr; a VIES-törlés kanonikus számra, és nem érinti más
+      vevő azonos számát; `maintenance_runs` nyom; csak szolgáltatói hibát nyel el
+- [ ] ami marad és miért — HUMAN-QUEUE #77; a vevő adószáma a számlán — #78
+- [ ] M6.6b megőrzési takarítások, M6.6c bérlő-megszűnés, M6.6d token-tömörítés
 
