@@ -320,8 +320,15 @@ final class VentpayVerifyDeploymentCommand extends Command
                 $database->statement('select set_config(?, ?, false)', [$variable, $tenant->id]);
 
                 /** @var list<object{digest_key_id: string, total: int}> $rows */
+                // And the tombstones of compacted token keys (M6.6d), signed with
+                // the same secrets: retiring a slot they still stand on would let
+                // a retried consumption key deduct a second time.
                 $rows = $database->select(
-                    'select digest_key_id, count(*) as total from usage_reference_digests group by digest_key_id'
+                    'select digest_key_id, count(*) as total from (
+                        select digest_key_id from usage_reference_digests
+                        union all
+                        select key_id as digest_key_id from token_compacted_keys
+                     ) as signed group by digest_key_id'
                 );
 
                 foreach ($rows as $row) {

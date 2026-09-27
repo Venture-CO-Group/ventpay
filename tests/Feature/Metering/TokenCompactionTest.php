@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Metering\Domain\ConsumptionKeyReused;
+use App\Modules\Metering\Domain\Contracts\TokenBrowse;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
+use App\Modules\Metering\Infrastructure\DatabaseTokenWallets;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
@@ -19,6 +21,7 @@ uses(RebuildsSchemaWithoutTransaction::class);
  * bitre változatlan, és egy tömörített kulcs újrapróbálása nem von le újra.
  */
 beforeEach(function () {
+    config()->set('ventpay.retention.token_compaction_enabled', true);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
     app(TenantContext::class)->bind($this->tenant->id);
     $this->tokens = app(TokenWallets::class);
@@ -106,8 +109,13 @@ it('másodszor futtatva nem von össze semmit', function () {
     $this->artisan('ventpay:compact-tokens')->assertSuccessful()->expectsOutputToContain('0 token movement(s) folded');
 });
 
-it('véletlen történetre is: az egyenleg és a mozgások összege egyezik, és nem változik', function () {
-    mt_srand(20260927);
+it('véletlen történetekre is: a nyitott tételek maradéka, az egyenleg és a mozgások összege nem változik', function (int $seed) {
+    mt_srand($seed);
+
+    // Egy biztosan kimerülő pár az elején: a FIFO az első levonást ebből
+    // az egy tételből húzza, tehát a zárt halmaz nem üres.
+    $this->tokens->purchase($this->wallet, 3, 'csomag-elso');
+    $this->tokens->consume($this->wallet, 3, 'boritek-elso');
 
     foreach (range(1, 40) as $i) {
         $balance = $this->tokens->balance($this->wallet);
@@ -123,18 +131,69 @@ it('véletlen történetre is: az egyenleg és a mozgások összege egyezik, és
         }
     }
 
+    $browse = app(TokenBrowse::class);
+    $lotsBefore = json_encode($browse->openLots($this->wallet));
     $before = $this->tokens->balance($this->wallet);
+    $movementsBefore = movements_of($this->wallet);
 
     $this->artisan('ventpay:compact-tokens')->assertSuccessful();
 
-    expect($this->tokens->balance($this->wallet))->toBe($before)
-        ->and((int) DB::table('token_transactions')->where('wallet_id', $this->wallet)->sum('amount'))->toBe($before);
+    expect(json_encode($browse->openLots($this->wallet)))->toBe($lotsBefore)
+        ->and((int) DB::table('token_transactions')->where('wallet_id', $this->wallet)->sum('amount'))->toBe($before)
+        // Valóban összevont valamit: a mozgások száma csökkent (a nyitó sor
+        // eggyel növeli, tehát legalább két sornak kellett eltűnnie).
+        ->and(movements_of($this->wallet))->toBeLessThan($movementsBefore);
 
-    // És a tárca utána is működik: a FIFO a megmaradt tételekből húz.
     if ($before > 0) {
         $this->tokens->consume($this->wallet, 1, 'utana');
         expect($this->tokens->balance($this->wallet))->toBe($before - 1);
     }
+})->with([20260927, 1, 7, 42, 1234, 99991]);
+
+it('tömörítés után a tárca mozgáslistája megnyílik, a nyitó sorral együtt', function () {
+    $this->tokens->purchase($this->wallet, 10, 'csomag-1');
+    $this->tokens->consume($this->wallet, 10, 'boritek-1');
+    age_movements($this->wallet, 500);
+
+    $this->artisan('ventpay:compact-tokens')->assertSuccessful();
+
+    $page = app(TokenBrowse::class)->transactions($this->wallet);
+
+    expect(collect($page->transactions)->map(fn ($item) => $item->kind->value)->all())->toContain('opening');
+});
+
+it('kikapcsolva semmihez nem nyúl', function () {
+    config()->set('ventpay.retention.token_compaction_enabled', false);
+    $this->tokens->purchase($this->wallet, 10, 'csomag-1');
+    $this->tokens->consume($this->wallet, 10, 'boritek-1');
+    age_movements($this->wallet, 500);
+
+    $before = movements_of($this->wallet);
+    $this->artisan('ventpay:compact-tokens')->assertSuccessful()->expectsOutputToContain('is off');
+
+    expect(movements_of($this->wallet))->toBe($before);
+});
+
+it('a tombstone kulcsforgatás után is fog: a régi kulcs alatt írt digest megtalálható', function () {
+    $this->tokens->purchase($this->wallet, 10, 'csomag-1');
+    $this->tokens->consume($this->wallet, 10, 'boritek-1');
+    age_movements($this->wallet, 500);
+    $this->artisan('ventpay:compact-tokens')->assertSuccessful();
+
+    $keys = config('ventpay.metering.reference_keys');
+    $old = config('ventpay.metering.reference_key_id');
+    config()->set('ventpay.metering.reference_keys', $keys + ['v9' => str_repeat('z', 64)]);
+    config()->set('ventpay.metering.reference_key_id', 'v9');
+
+    $this->tokens->purchase($this->wallet, 10, 'csomag-2');
+
+    expect(fn () => $this->tokens->consume($this->wallet, 10, 'boritek-1'))->toThrow(ConsumptionKeyReused::class);
+
+    config()->set('ventpay.metering.reference_key_id', $old);
+});
+
+it('a tombstone hatóköre rögzített — átírva minden tombstone elveszne (KAT)', function () {
+    expect(DatabaseTokenWallets::COMPACTED_KEY_SCOPE)->toBe('token-consumption-key');
 });
 
 it('egy évnél rövidebb részletességet nem fogad el', function () {

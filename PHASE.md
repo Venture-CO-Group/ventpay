@@ -6072,4 +6072,13 @@ családi integrációkat.
       hatókörrel); a fogyasztás előtte és a tárca zárja alatt is ellenőrzi
 - [x] tesztek: összevonás, tombstone, részben elhasznált tétel, vegyes húzás,
       idempotencia, véletlen történet invariánsa, minimum egy év
+- [x] **a két review nyomán**: az `opening` bekerült az enumba és a
+      fordításokba (a tárca adminoldala különben elszállt volna), a CHECK
+      nulla összeget követel; **kikapcsolt kapcsoló mögött** (#52 és a nyom
+      hossza döntésre vár); tárcánkénti hibahatár; paraméterkorlát nélküli
+      allokáció-lekérdezés, darabolt törlés; a fogyasztás tombstone nélküli
+      bérlőnél nem kér digestet; a telepítési ellenőrzés a tombstone-kulcsokat
+      is számolja; kulcsforgatás-, admin-lista-, kikapcsolás- és KAT-teszt;
+      a véletlen történet hat seeddel, a nyitott tételek maradékával
+- [ ] bekapcsolás — HUMAN-QUEUE #54 (#52 könyvelése és a nyom hossza)
 

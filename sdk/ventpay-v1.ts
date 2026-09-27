@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 0b366f83c0fac32f772f7dc6b213e15f91073bc79b7b93aeb8d730dab6253b29
+// Source: 83be0ed4853e4b30a79a764ecb1bd59b6596df2ed5ff20214789dba4f65394f1
 
-export const VENTPAY_OPENAPI_SHA256 = '0b366f83c0fac32f772f7dc6b213e15f91073bc79b7b93aeb8d730dab6253b29'
+export const VENTPAY_OPENAPI_SHA256 = '83be0ed4853e4b30a79a764ecb1bd59b6596df2ed5ff20214789dba4f65394f1'
 
 /** RFC 7807 problem+json. A `detail` sosem tartalmaz adatbázis- vagy belső hibaüzenetet. */
 export interface Problem {

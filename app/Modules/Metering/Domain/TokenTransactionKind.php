@@ -15,4 +15,6 @@ enum TokenTransactionKind: string
     case Expiry = 'expiry';
     case Adjustment = 'adjustment';
     case Refund = 'refund';
+    // A marker left where older history was folded (M6.6d); always zero.
+    case Opening = 'opening';
 }

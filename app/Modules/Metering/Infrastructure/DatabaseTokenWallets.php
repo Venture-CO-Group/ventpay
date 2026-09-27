@@ -820,6 +820,12 @@ final readonly class DatabaseTokenWallets implements TokenWallets
      */
     private function wasCompacted(string $consumptionKey): bool
     {
+        // A tenant nothing was ever compacted for needs no digest at all — and
+        // so no dependency on the reference secret for a plain consumption.
+        if (! $this->database->connection()->table('token_compacted_keys')->exists()) {
+            return false;
+        }
+
         return $this->database->connection()->table('token_compacted_keys')
             ->whereIn('key_digest', array_values($this->digests->underEveryKey($this->tenants->id(), self::COMPACTED_KEY_SCOPE, $consumptionKey)))
             ->exists();

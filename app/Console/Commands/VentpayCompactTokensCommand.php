@@ -15,8 +15,10 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 /**
  * Compacts old token movements (M6.6d — HUMAN-QUEUE #54).
@@ -61,6 +63,15 @@ final class VentpayCompactTokensCommand extends Command
 
     public function handle(DatabaseManager $database): int
     {
+        if (Config::get('ventpay.retention.token_compaction_enabled') !== true) {
+            // Off until the token liability release is booked (#52) and the
+            // detail window approved (#54): compaction deletes the allocations
+            // that release will be valued from.
+            $this->info('Token compaction is off (ventpay.retention.token_compaction_enabled); nothing was folded.');
+
+            return self::SUCCESS;
+        }
+
         $days = (int) Config::get('ventpay.retention.token_detail_days');
 
         if ($days < 365) {
@@ -86,6 +97,7 @@ final class VentpayCompactTokensCommand extends Command
         $dryRun = (bool) $this->option('dry-run');
         $folded = 0;
         $wallets = 0;
+        $failed = 0;
 
         try {
             foreach ($owner->table('tenants')->orderBy('id')->pluck('id') as $tenantId) {
@@ -93,7 +105,21 @@ final class VentpayCompactTokensCommand extends Command
                 $owner->statement('select set_config(?, ?, false)', [$variable, $tenantId]);
 
                 foreach ($owner->table('token_wallets')->where('tenant_id', $tenantId)->orderBy('id')->pluck('id') as $walletId) {
-                    $count = $this->compactWallet($owner, $connectionName, $tenantId, (string) $walletId, $cutoff, $dryRun);
+                    // Each wallet in its own failure boundary: one that does
+                    // not add up must not stop every wallet after it, every
+                    // month, in the same order.
+                    try {
+                        $count = $this->compactWallet($owner, $connectionName, $tenantId, (string) $walletId, $cutoff, $dryRun);
+                    } catch (Throwable $e) {
+                        $failed++;
+                        Log::error('ventPay could not compact a token wallet.', [
+                            'tenant_id' => $tenantId,
+                            'wallet_id' => (string) $walletId,
+                            'exception' => $e::class,
+                        ]);
+
+                        continue;
+                    }
 
                     if ($count > 0) {
                         $folded += $count;
@@ -107,6 +133,12 @@ final class VentpayCompactTokensCommand extends Command
 
         $verb = $dryRun ? 'would be folded' : 'folded';
         $this->info("{$folded} token movement(s) {$verb} across {$wallets} wallet(s), older than {$cutoff->toDateString()}.");
+
+        if ($failed > 0) {
+            $this->warn("{$failed} wallet(s) could not be compacted; see the log.");
+
+            return self::FAILURE;
+        }
 
         return self::SUCCESS;
     }
@@ -140,9 +172,15 @@ final class VentpayCompactTokensCommand extends Command
                 return 0;
             }
 
+            // By a subquery, not an id list: a busy wallet's first run has tens
+            // of thousands of old rows, and a bound list of them passes the
+            // 65 535-parameter limit.
+            $oldIds = fn ($query) => $query->select('id')->from('token_transactions')
+                ->where('tenant_id', $tenantId)->where('wallet_id', $walletId)->where('created_at', '<', $cutoff);
+
             $allocations = $owner->table('token_allocations')
                 ->where('tenant_id', $tenantId)
-                ->where(fn ($query) => $query->whereIn('transaction_id', $old->keys())->orWhereIn('lot_id', $old->keys()))
+                ->where(fn ($query) => $query->whereIn('transaction_id', $oldIds)->orWhereIn('lot_id', $oldIds))
                 ->get(['transaction_id', 'lot_id', 'amount']);
 
             $removable = $this->closedSet($old, $allocations);
@@ -186,7 +224,9 @@ final class VentpayCompactTokensCommand extends Command
             }
 
             // The allocations go with their transactions (on delete cascade).
-            $owner->table('token_transactions')->where('tenant_id', $tenantId)->whereIn('id', $removable)->delete();
+            foreach (array_chunk($removable, 1000) as $chunk) {
+                $owner->table('token_transactions')->where('tenant_id', $tenantId)->whereIn('id', $chunk)->delete();
+            }
 
             $owner->table('token_transactions')->insert([
                 'id' => (string) Str::uuid(),

@@ -36,7 +36,8 @@ return new class extends Migration
              check (
                 (kind = 'purchase' and amount > 0)
                 or (kind in ('consumption', 'expiry') and amount < 0)
-                or (kind in ('adjustment', 'refund', 'opening'))
+                or (kind in ('adjustment', 'refund'))
+                or (kind = 'opening' and amount = 0)
              )"
         );
 

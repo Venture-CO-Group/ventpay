@@ -380,6 +380,7 @@ export default {
         expiry: 'Lejárat',
         adjustment: 'Korrekció',
         refund: 'Visszatérítés',
+        opening: 'Korábbi előzmények (összevonva)',
     },
     catalog: {
         plans: 'Planok',
