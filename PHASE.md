@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** #69 — naplóinjektálás (utána: dunning-rések → M6.4b → M6.5 → nyitott tételek)
+**Aktuális packet:** a dunning maradék rései (utána: M6.4b → M6.5 → nyitott tételek)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -6101,4 +6101,26 @@ családi integrációkat.
       bidi-override-ot is escape-eli; `papertrail` tap; a CI is
       `zend.exception_ignore_args=1`-gyel fut; minden csatorna tesztelve
 - [ ] `failed_jobs`/Horizon, vészhelyzeti logger — HUMAN-QUEUE #81
+
+## A dunning maradék rései (2026-09-27)
+
+Ág: `fix/dunning-gaps`. HUMAN-QUEUE #30, c-3d0 (b), (c), c-3d2 nyitott pontjai.
+
+- [x] **#30 — a régi intent lemondva**: a `retryWith()` a foglalás UTÁN, az
+      új kísérlet előtt lemondja a régit (két versengő retry közül csak a
+      foglaló kérdez); közben sikerült → abból rendez, nincs második terhelés;
+      nem mondható le → a foglalás visszaáll, nincs második élő intent
+- [x] **a portálon elutasított fizetés nem éget fokot**: a dunning off-session
+      terhelése a mandátum nélküli, `requires_payment_method` portálfizetést
+      lemondja, és valódi, mandátumos kísérletet indít; ügyfél által indított
+      retry mandátum nélkül továbbra sem
+- [x] **c-3d0 (b)**: a halasztás és az ütközés újraütemezése munkanapra tolva,
+      ha a bérlő csak munkanapon terhel
+- [x] **c-3d0 (c)**: a `schedule_days` nemnegatív, szigorúan növekvő; a `0` a
+      folyamat napja a kísérleti órában; minden más konfigurációs hiba
+- [x] **a `recovered` túlszámolás**: a `recordAttempt` megmondja, ő írta-e a
+      kísérletet; csak a saját rögzítése számít
+- [x] a `ScaAndMitTest` Stripe-sorozatai a lemondási kéréssel; a portálos teszt
+      most azt méri, hogy lemondás és mandátumos MIT megy ki (régen a
+      kérés nélküli visszaadást — a fokégetést — rögzítette)
 

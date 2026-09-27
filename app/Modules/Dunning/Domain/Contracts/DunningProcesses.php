@@ -101,6 +101,10 @@ interface DunningProcesses
      * Record what one scheduled attempt did, and schedule the next — or end
      * the process when the schedule has run out. Releases the claim for
      * `$scheduledFor`; a call without one leaves any claim alone.
+     *
+     * @return bool whether THIS call wrote the attempt — false when it stood
+     *              down (the moment was already recorded, the process is no
+     *              longer active), so a caller counts only what it recorded
      */
     public function recordAttempt(
         string $processId,
@@ -111,5 +115,5 @@ interface DunningProcesses
         // already recorded stands down. NULL means no guard at all — a caller
         // outside the scheduled run (an admin override) passes it knowingly.
         ?Carbon $scheduledFor = null,
-    ): void;
+    ): bool;
 }

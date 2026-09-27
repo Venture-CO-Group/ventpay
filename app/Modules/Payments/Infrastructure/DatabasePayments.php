@@ -296,6 +296,47 @@ final class DatabasePayments implements Payments
             );
         }
 
+        // The earlier intent is CANCELLED at the provider before a new one is
+        // opened (HUMAN-QUEUE #30). Left open, a payment page the customer
+        // abandoned could still confirm it — two charges for one invoice, and
+        // the double-settlement alarm the only thing that notices. After the
+        // claim, so of two racing retries only the one holding the payment
+        // asks the provider; keyed by the old intent, so a repeated cancel is
+        // the same cancel.
+        if ($payment->gatewayReference !== null) {
+            $cancelled = $this->gateway()->cancelPaymentIntent(
+                $payment->gatewayReference,
+                'supersede:'.$payment->gatewayReference,
+            );
+
+            if ($cancelled->status === PaymentIntentStatus::Succeeded) {
+                // The old intent was paid meanwhile — the customer went back to
+                // the page. That IS the payment: settled from it, and no second
+                // charge is made.
+                $this->settleFromCancel($paymentId, $this->find($paymentId), $cancelled);
+
+                return $this->find($paymentId);
+            }
+
+            if ($cancelled->status !== PaymentIntentStatus::Canceled) {
+                // Neither cancelled nor paid — processing, or refused. A new
+                // intent now would be the second live one: the claim is given
+                // back exactly as it was, and the retry waits.
+                $this->table('payments')
+                    ->where('id', $paymentId)
+                    ->where('state', PaymentState::RequiresConfirmation->value)
+                    ->update([
+                        'state' => $payment->state->value,
+                        'payment_method_id' => $payment->paymentMethodId,
+                        'mandate_id' => $payment->mandateId,
+                        'failure_code' => $payment->failureCode,
+                        'updated_at' => Date::now(),
+                    ]);
+
+                throw new GatewayWouldNotCancel($paymentId, $cancelled->failureCode ?? $cancelled->status->value);
+            }
+        }
+
         return $this->attempt($paymentId, $method, $mandate, $payment->amount, $payment->customerId, $offSession);
     }
 
@@ -1789,7 +1830,26 @@ final class DatabasePayments implements Payments
                 return $this->retryWith($payment->id, $paymentMethodId);
             }
 
-            return $payment;
+            if ($offSession
+                && $payment->state === PaymentState::RequiresPaymentMethod
+                && $payment->mandateId === null
+                && $document->status === DocumentStatus::Open) {
+                // A CUSTOMER'S OWN portal payment, declined and waiting for
+                // another card. It cannot be retried merchant-initiated — it
+                // has no mandate — and handed back as it was, the dunning rung
+                // "failed" on it without any card being asked, rung after
+                // rung. It is cancelled (at the provider too, so the abandoned
+                // page cannot confirm it later) and a real off-session payment
+                // is opened in its place, below.
+                $superseded = $this->cancel($payment->id, 'superseded by a merchant-initiated charge');
+
+                if ($superseded->state->isSettled()) {
+                    // The customer finished it meanwhile: that is the payment.
+                    return $superseded;
+                }
+            } else {
+                return $payment;
+            }
         }
 
         if ($document->status !== DocumentStatus::Open) {

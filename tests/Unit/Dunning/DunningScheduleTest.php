@@ -134,3 +134,22 @@ it('notBefore: a múltbeli fok a következő kísérleti órára kerül, munkana
     'márciusi óraátállítás hétvégéje → hétfő 10:00 helyi' => ['2026-03-28T12:00:00+01:00', '2026-03-30 10:00'],
     'októberi óraátállítás hétvégéje → hétfő 10:00 helyi' => ['2026-10-24T12:00:00+02:00', '2026-10-26 10:00'],
 ]);
+
+it('a 0. nap a folyamat napja, a kísérleti órában (c-3d0 (c))', function () {
+    config()->set('ventpay.dunning.schedule_days', [0, 2]);
+
+    $at = (new DunningSchedule)->attemptAt(1, Carbon::parse('2026-05-04T08:00:00', 'Europe/Budapest'), 'Europe/Budapest');
+
+    expect($at?->toDateTimeString())->toBe('2026-05-04 10:00:00');
+});
+
+it('a rossz ütemterv konfigurációs hiba, nem csendes ütemterv', function (array $days) {
+    config()->set('ventpay.dunning.schedule_days', $days);
+
+    expect(fn () => (new DunningSchedule)->length())->toThrow(RuntimeException::class, 'strictly increasing');
+})->with([
+    'negatív' => [[-1, 2]],
+    'csökkenő' => [[3, 1]],
+    'ismételt' => [[1, 1, 3]],
+    'nem egész' => [['1', 3]],
+]);

@@ -438,3 +438,26 @@ it('ha a relay a payment.failed-et a kísérlet rögzítése ELŐTT hozza, a kí
         ->and(Carbon::parse((string) DB::table('dunning_attempts')->where('dunning_process_id', $processId)->value('scheduled_for'))->equalTo($seen))->toBeTrue()
         ->and((int) DB::table('dunning_processes')->where('id', $processId)->value('attempts'))->toBe(1);
 });
+
+it('egy péntek esti halasztás vagy ütközés nem esik hétvégére — hétfő reggel jön (c-3d0 (b))', function (string $outcome) {
+    config()->set('ventpay.dunning.business_hours_only', true);
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+    $process = DB::table('dunning_processes')->first();
+
+    // Péntek 23:30 Budapesten: egy óra (vagy hat) múlva szombat.
+    Carbon::setTestNow(Carbon::parse('2026-05-08T23:30:00+02:00'));
+    $this->dunning->recordAttempt((string) $process->id, $outcome, scheduledFor: Carbon::parse((string) $process->next_attempt_at));
+
+    $next = Carbon::parse((string) DB::table('dunning_processes')->value('next_attempt_at'))->setTimezone('Europe/Budapest');
+
+    expect($next->toDateTimeString())->toBe('2026-05-11 10:00:00');
+})->with(['deferred', 'conflicted']);
+
+it('a rögzítés megmondja, ő írta-e a kísérletet — egy már rögzített pillanatnál nem', function () {
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+    $process = DB::table('dunning_processes')->first();
+    $moment = Carbon::parse((string) $process->next_attempt_at);
+
+    expect($this->dunning->recordAttempt((string) $process->id, 'failed', 'insufficient_funds', null, $moment))->toBeTrue()
+        ->and($this->dunning->recordAttempt((string) $process->id, 'failed', 'insufficient_funds', null, $moment))->toBeFalse();
+});
