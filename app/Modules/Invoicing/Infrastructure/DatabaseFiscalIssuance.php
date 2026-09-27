@@ -31,6 +31,7 @@ use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
 use App\Modules\Tax\Domain\RecordedDetermination;
 use App\Modules\Tax\Domain\TaxTreatment;
+use App\Support\Logging\SafeReason;
 use Exception;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -371,7 +372,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         try {
             $result = $call($request, $attempt);
         } catch (InvoicerUnavailable $e) {
-            $this->recordAttempt($id, $attempt, $digest, 'unknown', null, $e->getMessage());
+            $this->recordAttempt($id, $attempt, $digest, 'unknown', null, SafeReason::of($e));
 
             $exhausted = $attempt >= (int) Config::get('ventpay.invoicing.max_attempts', 8);
 
@@ -416,7 +417,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // whole RetrySchedule were code nobody ran.
             throw $e;
         } catch (InvoicerRejected $e) {
-            $this->recordAttempt($id, $attempt, $digest, 'failed', $e->errorCode, $e->getMessage());
+            $this->recordAttempt($id, $attempt, $digest, 'failed', $e->errorCode, SafeReason::of($e));
             $this->documents()->where('id', $id)->update([
                 'state' => 'failed',
                 'last_error_code' => $e->errorCode,
@@ -443,7 +444,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // `unknown`, the same word the build path uses for this same
             // event. Two names for one thing would split any query written
             // over this table, and this table is the eight-year trail.
-            $this->recordAttempt($id, $attempt, $digest, 'unknown', 'request_not_buildable', $e->getMessage());
+            $this->recordAttempt($id, $attempt, $digest, 'unknown', 'request_not_buildable', SafeReason::of($e));
 
             $this->documents()->where('id', $id)->update([
                 'state' => $exhausted ? 'abandoned' : 'pending',
@@ -1341,7 +1342,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // that is not one. Both are ordinary, and both are recoverable.
             Log::warning('The invoice PDF could not be archived; the document is issued regardless.', [
                 'fiscal_document_id' => $id,
-                'reason' => $e->getMessage(),
+                'reason' => SafeReason::of($e),
             ]);
 
             $this->recordArchiveFailure($id, $e);
@@ -1353,7 +1354,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // because nobody's next retry fixes it.
             Log::error('The invoice PDF could not be archived for a reason that is not the provider.', [
                 'fiscal_document_id' => $id,
-                'reason' => $e->getMessage(),
+                'reason' => SafeReason::of($e),
             ]);
 
             $this->recordArchiveFailure($id, $e);
@@ -1375,7 +1376,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         $this->documents()->where('id', $id)->update([
             // The class and a short reason. Not the provider's body and not
             // the buyer's name: this column outlives the log.
-            'last_archive_error' => Str::limit($e::class.': '.$e->getMessage(), 190, ''),
+            'last_archive_error' => Str::limit($e::class.': '.SafeReason::of($e), 190, ''),
             'updated_at' => Date::now(),
         ]);
     }

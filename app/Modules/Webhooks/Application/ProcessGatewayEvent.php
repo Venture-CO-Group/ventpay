@@ -6,6 +6,7 @@ namespace App\Modules\Webhooks\Application;
 
 use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
+use App\Support\Logging\SafeReason;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -71,11 +72,11 @@ final class ProcessGatewayEvent implements ShouldQueue
      */
     public function failed(Throwable $e): void
     {
-        app(GatewayEvents::class)->markFailed($this->gatewayEventId, $e->getMessage());
+        app(GatewayEvents::class)->markFailed($this->gatewayEventId, SafeReason::of($e));
 
         Log::error('A gateway event could not be processed.', [
             'gateway_event_id' => $this->gatewayEventId,
-            'reason' => $e->getMessage(),
+            'reason' => SafeReason::of($e),
         ]);
     }
 }

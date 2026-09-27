@@ -8,6 +8,7 @@ use App\Modules\Fx\Domain\Contracts\FxRates;
 use App\Modules\Fx\Domain\FxSourceUnreadable;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
+use App\Support\Logging\SafeReason;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
@@ -100,7 +101,7 @@ final class VentpayLoadFxRatesCommand extends Command
                 Log::warning('Loading exchange rates failed; will try again.', [
                     'date' => $date,
                     'attempt' => $attempt,
-                    'reason' => $e->getMessage(),
+                    'reason' => SafeReason::of($e),
                 ]);
 
                 if ($attempt < $attempts) {
@@ -115,7 +116,7 @@ final class VentpayLoadFxRatesCommand extends Command
         Log::error('Exchange rates could not be loaded.', [
             'date' => $date,
             'attempts' => $attempts,
-            'reason' => $last->getMessage(),
+            'reason' => SafeReason::of($last),
             // Which quotations, when the source was readable but some of its
             // rows were not: "the load failed" is not actionable, "JPY could
             // not be read" is.

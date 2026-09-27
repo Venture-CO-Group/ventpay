@@ -12,10 +12,13 @@ use App\Modules\Platform\Http\Middleware\ThrottleByTenant;
 use App\Modules\Platform\Http\Problem\Problem;
 use App\Modules\Platform\Http\Problem\ProblemRenderer;
 use App\Support\E2e\E2eRoutes;
+use App\Support\Logging\SafeReason;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -68,4 +71,39 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->render(fn (Throwable $e, Request $request) => ProblemRenderer::render($e, $request));
 
         $exceptions->context(fn (): array => ['trace_id' => Problem::traceId()]);
+
+        // A database error, WITHOUT what it was bound to (HUMAN-QUEUE #69). A
+        // QueryException's message carries the bound values, and the driver's
+        // own message can too ("Key (email)=(…) already exists") — and it
+        // arrives wrapped, too: Laravel rethrows a deadlock in a nested
+        // transaction as a DeadlockException (a PDOException, not a
+        // QueryException) with the same message. So the whole chain is looked
+        // at; the template, the SQLSTATE and where it was thrown are enough to
+        // find the fault. (The trace carries no arguments —
+        // zend.exception_ignore_args.)
+        $exceptions->report(function (Throwable $e): ?false {
+            $database = SafeReason::databaseCause($e);
+
+            if ($database === null) {
+                return null;
+            }
+
+            Log::error('A database statement failed.', [
+                'exception' => $e::class,
+                'sqlstate' => (string) $database->getCode(),
+                'connection' => $database instanceof QueryException ? $database->getConnectionName() : null,
+                'sql' => $database instanceof QueryException ? $database->getSql() : null,
+                'at' => $e->getFile().':'.$e->getLine(),
+                // Frames as file:line only — getTraceAsString() prints the
+                // arguments whenever zend.exception_ignore_args is off, and
+                // an environment that is not our image may have it off.
+                'trace' => array_map(
+                    fn (array $frame): string => ($frame['file'] ?? '?').':'.($frame['line'] ?? '?'),
+                    array_slice($e->getTrace(), 0, 20),
+                ),
+                'trace_id' => Problem::traceId(),
+            ]);
+
+            return false;
+        });
     })->create();

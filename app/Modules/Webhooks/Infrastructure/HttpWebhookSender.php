@@ -12,6 +12,7 @@ use App\Modules\Webhooks\Domain\Contracts\WebhookSender;
 use App\Modules\Webhooks\Domain\EndpointSecret;
 use App\Modules\Webhooks\Domain\PublishedPayload;
 use App\Modules\Webhooks\Domain\WebhookEndpoint;
+use App\Support\Logging\SafeReason;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -278,7 +279,7 @@ final readonly class HttpWebhookSender implements WebhookSender
             // host and why, and that is what somebody reads at three in the
             // morning. It names our own outbound target, nothing of anybody's
             // data.
-            $this->fail($row, $attempts, null, $e->getMessage(), 'connection_error');
+            $this->fail($row, $attempts, null, SafeReason::of($e), 'connection_error');
 
             return false;
         } catch (Throwable $e) {
