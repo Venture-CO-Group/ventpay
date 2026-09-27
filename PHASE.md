@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M6.6 — a törlési út (a: vevő elfelejtése) (utána M6.6 törlési út → #69 → dunning-rések → M6.4b → M6.5)
+**Aktuális packet:** #69 — naplóinjektálás (utána: dunning-rések → M6.4b → M6.5) (utána M6.6 törlési út → #69 → dunning-rések → M6.4b → M6.5)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -6081,4 +6081,17 @@ családi integrációkat.
       is számolja; kulcsforgatás-, admin-lista-, kikapcsolás- és KAT-teszt;
       a véletlen történet hat seeddel, a nyitott tételek maradékával
 - [ ] bekapcsolás — HUMAN-QUEUE #54 (#52 könyvelése és a nyom hossza)
+
+## #69 — a napló nem enged idegen sort (2026-09-27)
+
+Ág: `fix/69-log-injection`.
+
+- [x] **döntés (a tulajdonos megbízásából): JSON-formázó + sortörés-processzor**
+      (`SafeLogTap`, `EscapeLineBreaks`) minden fájl-, stderr-, syslog- és
+      errorlog-csatornán: soronként egy rekord; CR, LF, NEL, U+2028, U+2029
+      látható formára az üzenetben, a contextben és az extrában, mélyen is
+- [x] **a `QueryException` bejelentése** kötött értékek és illesztőprogram-
+      üzenet nélkül: SQLSTATE, sablon, kapcsolat, trace id
+- [x] tesztek: kontextus-injektálás, Unicode-sorvégek, kivétel-PII, a
+      csatornák bekötése
 

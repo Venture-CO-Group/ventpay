@@ -12,10 +12,12 @@ use App\Modules\Platform\Http\Middleware\ThrottleByTenant;
 use App\Modules\Platform\Http\Problem\Problem;
 use App\Modules\Platform\Http\Problem\ProblemRenderer;
 use App\Support\E2e\E2eRoutes;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -68,4 +70,21 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->render(fn (Throwable $e, Request $request) => ProblemRenderer::render($e, $request));
 
         $exceptions->context(fn (): array => ['trace_id' => Problem::traceId()]);
+
+        // A database error, WITHOUT what it was bound to (HUMAN-QUEUE #69). A
+        // QueryException's message carries the bound values, and the driver's
+        // own message can too ("Key (email)=(…) already exists"): an e-mail, a
+        // name, a VAT number would go into the log with it. The statement's
+        // template and the SQLSTATE are enough to find the fault.
+        $exceptions->report(function (QueryException $e): false {
+            Log::error('A database statement failed.', [
+                'exception' => QueryException::class,
+                'sqlstate' => (string) $e->getCode(),
+                'connection' => $e->getConnectionName(),
+                'sql' => $e->getSql(),
+                'trace_id' => Problem::traceId(),
+            ]);
+
+            return false;
+        });
     })->create();
