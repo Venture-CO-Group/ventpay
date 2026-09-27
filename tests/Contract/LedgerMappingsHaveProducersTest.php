@@ -34,6 +34,10 @@ const AWAITING_PRODUCER = [
     'token_package.purchased' => 'HUMAN-QUEUE #52 — a token-lánc ÁFA-kezelése és a tokenenkénti érték',
     'tokens.consumed' => 'HUMAN-QUEUE #52 — a token-lánc ÁFA-kezelése és a tokenenkénti érték',
     'tokens.expired' => 'HUMAN-QUEUE #52 — a token-lánc ÁFA-kezelése és a tokenenkénti érték',
+    // A leképzés megvan (M6.4b PR 1, egycélú utalvány); a kibocsátó a
+    // rendelési folyamattal és a jóváírás/void útjával érkezik.
+    'token_package.credited' => 'M6.4b PR 6 — jóváírás token-bizonylaton',
+    'token_package.voided' => 'M6.4b PR 6 — érvénytelenítés token-bizonylaton',
 
     // A `billing_document.credited` 2026-09-20-án lekerült erről a listáról:
     // a kibocsátója megépült (`DatabaseBillingDocuments::credit()`), a

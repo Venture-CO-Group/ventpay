@@ -77,6 +77,10 @@ final readonly class PublishedPayload
         'ledger_outstanding_minor',
         'ledger_outstanding_tax_minor',
         'ledger_fx_as_of',
+        // Which event books a document (M6.4b): a token-package document's
+        // `billing_document.*` events step aside for `token_package.*`. How
+        // we book it, not what happened.
+        'ledger_scope',
     ];
 
     public const REDACTED = '[not published]';

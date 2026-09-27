@@ -140,13 +140,15 @@ it('az elvesztett chargeback a KÖVETELÉST állítja vissza', function () {
     ]);
 });
 
-it('a token-vásárlás KÖTELEZETTSÉG, nem bevétel', function () {
+it('a token-vásárlás KÖTELEZETTSÉG a nettóig, az ÁFA a vásárláskor keletkezik', function () {
     // A fel nem használt token a vevő pénze, nem a miénk. Bevételként
     // elszámolva a mérleg minden eladott, de fel nem használt tokennel
-    // hazudik.
+    // hazudik. Egycélú utalvány (tulajdonosi döntés, 2026-09-26): az ÁFA a
+    // vásárláskor fizetendő, tehát a kötelezettség csak a nettó.
     $draft = mapper()->map(mapper_event('token_package.purchased', [
         'package_id' => 'tp-1',
-        'amount_minor' => 50_000,
+        'total_minor' => 63_500,
+        'tax_minor' => 13_500,
         'currency' => 'HUF',
     ]));
 
@@ -155,8 +157,88 @@ it('a token-vásárlás KÖTELEZETTSÉG, nem bevétel', function () {
     ])->all();
 
     expect($lines)->toBe([
-        ['1200', 'D', 50_000],
+        ['1200', 'D', 63_500],
         ['2300', 'C', 50_000],
+        ['2100', 'C', 13_500],
+    ]);
+});
+
+it('a token-vásárlás a régi, adó nélküli alakjában hangosan bukik', function () {
+    // Egy `amount_minor`-t hordozó vásárlás az M6.4b előtti alak. Csendben
+    // átugorva a vevőkövetelés és a kötelezettség hiányozna.
+    mapper()->map(mapper_event('token_package.purchased', [
+        'package_id' => 'tp-1',
+        'amount_minor' => 50_000,
+        'currency' => 'HUF',
+    ]));
+})->throws(UnmappedLedgerEvent::class, 'total');
+
+it('a ledger_scope: token_package jelzésű bizonylat-esemény nem könyvel', function (string $event, array $payload) {
+    // A token-bizonylat könyvelése a `token_package.*` eseményeké. Ha a
+    // `billing_document.*` párja is könyvelne, a követelés kétszer állna, és a
+    // bruttó egyszer bevételként, egyszer kötelezettségként.
+    expect(mapper()->map(mapper_event($event, $payload + ['ledger_scope' => 'token_package', 'currency' => 'HUF'])))->toBeNull();
+})->with([
+    'finalized' => ['billing_document.finalized', ['total_minor' => 63_500, 'tax_minor' => 13_500]],
+    'credited' => ['billing_document.credited', ['total_minor' => 63_500, 'tax_minor' => 13_500, 'receivable_relief_minor' => 63_500, 'refund_due_minor' => 0]],
+    'voided' => ['billing_document.voided', ['total_minor' => 63_500, 'ledger_outstanding_minor' => 63_500, 'ledger_outstanding_tax_minor' => 13_500]],
+]);
+
+it('a kihagyásra nem felkészített leképzés ISMERETLEN hatókört nem könyvel el csendben', function (string $event, array $payload, string $scope) {
+    // A leírás token-bizonylaton a nettót 5300-ra vinné, miközben a 2300-as
+    // kötelezettség állva maradna — rossz tétel, ami egyensúlyban van. Ami a
+    // hatókört nem ismeri, az megáll, nem könyvel és nem is hallgat.
+    mapper()->map(mapper_event($event, $payload + ['ledger_scope' => $scope, 'currency' => 'HUF']));
+})->with([
+    'leírás token-bizonylaton' => ['billing_document.uncollectible', ['total_minor' => 63_500, 'tax_minor' => 13_500], 'token_package'],
+    'ÁFA-visszafordítás token-bizonylaton' => ['billing_document.vat_reversed', ['tax_minor' => 13_500], 'token_package'],
+    'ismeretlen hatókör véglegesítésen' => ['billing_document.finalized', ['total_minor' => 12_700, 'tax_minor' => 2_700], 'gift_card'],
+])->throws(UnmappedLedgerEvent::class, 'ledger_scope');
+
+it('a nem szöveges ledger_scope sem könyvel', function () {
+    mapper()->map(mapper_event('billing_document.finalized', [
+        'total_minor' => 12_700, 'tax_minor' => 2_700, 'ledger_scope' => ['token_package'], 'currency' => 'HUF',
+    ]));
+})->throws(UnmappedLedgerEvent::class, 'ledger_scope');
+
+it('a token-bizonylat jóváírása a kötelezettséget fordítja vissza, nem a bevételt', function () {
+    $draft = mapper()->map(mapper_event('token_package.credited', [
+        'package_id' => 'tp-1',
+        'total_minor' => 63_500,
+        'tax_minor' => 13_500,
+        'receivable_relief_minor' => 13_500,
+        'refund_due_minor' => 50_000,
+        'currency' => 'HUF',
+    ]));
+
+    $lines = collect($draft->lines)->map(fn ($line): array => [
+        $line->accountCode, $line->isDebit ? 'D' : 'C', $line->amount->amountMinor,
+    ])->all();
+
+    expect($lines)->toBe([
+        ['2300', 'D', 50_000],
+        ['2100', 'D', 13_500],
+        ['1200', 'C', 13_500],
+        ['2400', 'C', 50_000],
+    ]);
+});
+
+it('a token-bizonylat érvénytelenítése a még álló részt veszi vissza', function () {
+    $draft = mapper()->map(mapper_event('token_package.voided', [
+        'package_id' => 'tp-1',
+        'ledger_outstanding_minor' => 63_500,
+        'ledger_outstanding_tax_minor' => 13_500,
+        'currency' => 'HUF',
+    ]));
+
+    $lines = collect($draft->lines)->map(fn ($line): array => [
+        $line->accountCode, $line->isDebit ? 'D' : 'C', $line->amount->amountMinor,
+    ])->all();
+
+    expect($lines)->toBe([
+        ['2300', 'D', 50_000],
+        ['2100', 'D', 13_500],
+        ['1200', 'C', 63_500],
     ]);
 });
 

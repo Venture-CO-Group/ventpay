@@ -53,3 +53,42 @@ követi, a kód utána megy, és a változás külön commitban, ezzel az indokl
 A 02-es fixture árfolyama (`387.505`) szintén szándékos: kerek árfolyammal a
 soronkénti és a tételszintű konverzió UGYANAZT adja, tehát az aranyminta nem
 bizonyítja azt, amit a saját leírása állít.
+
+## Amit az érvénytelenítés tett hozzá (PR #46)
+
+16. `16-void-open.json` — nyitott bizonylat érvénytelenítése
+17. `17-credit-then-void.json` — helyesbítő, majd érvénytelenítés: csak a még
+    álló rész fordul vissza
+18. `18-void-eur-rate-moved.json` — ugyanez devizában, elmozdult árfolyammal
+
+## A 08-as és 09-es változása — a token-lánc ÁFÁ-ja (M6.4b, 2026-09-27)
+
+A `08-token-purchase-consume.json` és a `09-token-expiry.json` vásárlása ma
+HÁROMSOROS: 1200 tartozik a bruttó (63 500), 2300 követel a nettó (50 000),
+2100 követel az ÁFA (13 500); a fizetés 63 500. **Ez nem a kódhoz igazítás.**
+Az üzleti szabály változott: a tulajdonos 2026-09-26-án jóváhagyta az M6.4b
+tervet (`docs/m6-4b-token-afa-terv.md`), és a token-csomagot **egycélú
+utalványnak** minősítette — a teljesítés helye és az adókulcs a kibocsátáskor
+ismert, tehát az ÁFA a vásárláskor (a fiskális számlával) keletkezik. A régi
+elvárás a bruttót vette kötelezettségnek, azaz a fizetendő ÁFÁ-t a vevő
+pénzeként tartotta volna nyilván, és a fogyasztáskor bevételként ismerte volna
+el. A fogyasztás és a lejárat sorai nem változtak: a felszabadított érték a
+tétel NETTÓ értékéből jön, ÁFA nélkül.
+
+A fixture-ök a megváltozott szabályt követik, a leképzés utána megy. A commit
+gate (`make check`) piros teszttel nem enged commitot, ezért a fixture és a
+leképzés egy PR-ban érkezik — a PR leírása és a külön, könyvelői szemű review
+viszi a tizennegyedik tiltás által kért indoklást.
+
+Új forgatókönyvek ugyanebből:
+
+19. `19-token-reverse-charge.json` — fordított adózású csomag: nincs ÁFA-sor
+20. `20-token-overdraft-settled.json` — overdraft rendezése a következő fizetett
+    tétellel; a tétel nélküli fogyasztás nem könyvel
+21. `21-token-credited.json` — kifizetett csomag jóváírása és visszatérítése:
+    a kötelezettség fordul vissza, nem a bevétel
+22. `22-token-voided.json` — fizetetlen token-bizonylat érvénytelenítése
+23. `23-token-finalized-not-booked.json` — a `ledger_scope: token_package`
+    jelzésű `billing_document.finalized` nem könyvel, a jelzés nélküli igen
+24. `24-token-lot-exhausted.json` — a tétel kiürülésekor a felszabadítások
+    összege pontosan a nettó érték

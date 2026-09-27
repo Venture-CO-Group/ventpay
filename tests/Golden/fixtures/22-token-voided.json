@@ -1,0 +1,98 @@
+{
+  "name": "Fizetetlen token-bizonylat érvénytelenítése",
+  "source": "Érvényteleníteni csak fizetetlen bizonylatot lehet, és a token csak fizetéskor kerül a tárcába — tehát egy void sosem fordít vissza olyan csomagot, amiből már költöttek. A void a véglegesítéskor felvett követelést, kötelezettséget és ÁFÁ-t veszi vissza, a még ÁLLÓ összegből (`ledger_outstanding_*`, mint a 16-osban). A `billing_document.*` párjai `ledger_scope: token_package` jelzéssel érkeznek és nem könyvelnek. A nettó hatás nulla. Tulajdonosi döntés, 2026-09-26 (M6.4b terv, jóváhagyva): a token-csomag EGYCÉLÚ UTALVÁNY — a teljesítés helye és az adókulcs kibocsátáskor ismert, tehát az ÁFA a vásárláskor (a fiskális számla kiállításakor) keletkezik, nem a fogyasztáskor. A 2300-as kötelezettség ezért a NETTÓ, a 2100 az ÁFA, a vevőkövetelés a bruttó; a fogyasztás és a lejárat a tétel nettó értékéből szabadít fel.",
+  "net_zero": true,
+  "events": [
+    {
+      "name": "billing_document.finalized",
+      "payload": {
+        "billing_document_id": "bd-22",
+        "total_minor": 63500,
+        "tax_minor": 13500,
+        "ledger_scope": "token_package",
+        "currency": "HUF"
+      }
+    },
+    {
+      "name": "token_package.purchased",
+      "payload": {
+        "package_id": "tp-22",
+        "billing_document_id": "bd-22",
+        "total_minor": 63500,
+        "tax_minor": 13500,
+        "currency": "HUF"
+      }
+    },
+    {
+      "name": "billing_document.voided",
+      "payload": {
+        "billing_document_id": "bd-22",
+        "total_minor": 63500,
+        "ledger_outstanding_minor": 63500,
+        "ledger_outstanding_tax_minor": 13500,
+        "ledger_scope": "token_package",
+        "currency": "HUF"
+      }
+    },
+    {
+      "name": "token_package.voided",
+      "payload": {
+        "package_id": "tp-22",
+        "billing_document_id": "bd-22",
+        "ledger_outstanding_minor": 63500,
+        "ledger_outstanding_tax_minor": 13500,
+        "currency": "HUF"
+      }
+    }
+  ],
+  "expected_entries": [
+    {
+      "description": "Token package purchased",
+      "currency": "HUF",
+      "lines": [
+        [
+          "1200",
+          "D",
+          63500,
+          63500
+        ],
+        [
+          "2300",
+          "C",
+          50000,
+          50000
+        ],
+        [
+          "2100",
+          "C",
+          13500,
+          13500
+        ]
+      ]
+    },
+    {
+      "description": "Token package voided",
+      "currency": "HUF",
+      "lines": [
+        [
+          "2300",
+          "D",
+          50000,
+          50000
+        ],
+        [
+          "2100",
+          "D",
+          13500,
+          13500
+        ],
+        [
+          "1200",
+          "C",
+          63500,
+          63500
+        ]
+      ]
+    }
+  ]
+}
