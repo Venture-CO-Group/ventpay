@@ -851,6 +851,176 @@ paths:
                       id: { type: string, format: uuid }
                       code: { type: string }
 
+  /token-packages:
+    get:
+      summary: Eladható token-csomagok
+      description: >
+        A publikált, aktív csomagok, amiket a fogyasztó app a vevőinek
+        felkínálhat. Az adókulcs fajtája nem része: arról a vásárláskor dönt a
+        rendszer. v1-ben csak forintos ár létezik.
+      operationId: listSellableTokenPackages
+      security:
+        - serviceToken: [tokens.read]
+      parameters:
+        - name: product_key
+          in: query
+          required: false
+          schema: { type: string, maxLength: 64, pattern: '^[a-z0-9_-]+$' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/TokenPackage' }
+
+  /catalog/token-packages:
+    get:
+      summary: Token-csomagok listája (piszkozatokkal)
+      description: Kurzoros lapozás, kulcs szerint.
+      operationId: listTokenPackages
+      security:
+        - serviceToken: [catalog.read]
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, default: 50 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/TokenPackageAdmin' }
+                  meta:
+                    type: object
+                    required: [next_cursor, limit]
+                    properties:
+                      next_cursor: { type: string, nullable: true }
+                      limit: { type: integer }
+    post:
+      summary: Token-csomag létrehozása (piszkozat)
+      description: >
+        Egy termék minden csomagja EGY adókulcs-fajtájú: a csomag egycélú
+        utalvány, és egy második fajta többcélúvá tenné (409). Adókulcs nem,
+        csak a fajtája. v1-ben csak HUF ár.
+      operationId: createTokenPackage
+      security:
+        - serviceToken: [catalog.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [product_key, package_key, name, token_count, tax_rate_kind, price]
+              properties:
+                product_key: { type: string, maxLength: 64, pattern: '^[a-z0-9_-]+$' }
+                package_key: { type: string, maxLength: 64, pattern: '^[a-z0-9_-]+$' }
+                name: { type: string, maxLength: 200 }
+                token_count: { type: integer, format: int64, minimum: 1 }
+                expires_after_days: { type: integer, minimum: 1, maximum: 36500, nullable: true }
+                tax_rate_kind: { type: string, enum: [standard, reduced, zero, exempt] }
+                price:
+                  type: object
+                  required: [amount_minor, currency]
+                  properties:
+                    amount_minor: { type: integer, format: int64, minimum: 1 }
+                    currency: { type: string, enum: [HUF] }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/TokenPackageAdmin' }
+        '409':
+          description: A kulcs foglalt, vagy a termék csomagjai más adókulcs-fajtájúak.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /catalog/token-packages/{package}/publish:
+    post:
+      summary: Token-csomag publikálása
+      description: A publikált csomag többé nem változik — csak kivezetni lehet.
+      operationId: publishTokenPackage
+      security:
+        - serviceToken: [catalog.write]
+      parameters:
+        - $ref: '#/components/parameters/TokenPackageId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/TokenPackageAdmin' }
+        '404':
+          description: Nincs ilyen csomag EBBEN a bérlőben.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Már publikált.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /catalog/token-packages/{package}/deactivate:
+    post:
+      summary: Token-csomag kivezetése az eladásból
+      description: A már leadott rendeléseket nem érinti.
+      operationId: deactivateTokenPackage
+      security:
+        - serviceToken: [catalog.write]
+      parameters:
+        - $ref: '#/components/parameters/TokenPackageId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/TokenPackageAdmin' }
+        '404':
+          description: Nincs ilyen csomag EBBEN a bérlőben.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
   /reporting/revenue:
     get:
       summary: Futási ütem — MRR és ARR
@@ -1094,6 +1264,32 @@ components:
         tehet — a bérlő megnevezése önmagában semmire nem jogosít.
 
   schemas:
+    TokenPackage:
+      type: object
+      required: [id, product_key, key, name, token_count, expires_after_days, price]
+      properties:
+        id: { type: string, format: uuid }
+        product_key: { type: string }
+        key: { type: string }
+        name: { type: string }
+        token_count: { type: integer, format: int64 }
+        expires_after_days: { type: integer, nullable: true, description: 'null: nem jár le.' }
+        price:
+          type: object
+          required: [amount_minor, currency]
+          properties:
+            amount_minor: { type: integer, format: int64 }
+            currency: { type: string }
+    TokenPackageAdmin:
+      allOf:
+        - $ref: '#/components/schemas/TokenPackage'
+        - type: object
+          required: [tax_rate_kind, published, published_at, active]
+          properties:
+            tax_rate_kind: { type: string, enum: [standard, reduced, zero, exempt] }
+            published: { type: boolean }
+            published_at: { type: string, format: date-time, nullable: true }
+            active: { type: boolean }
     Problem:
       type: object
       description: RFC 7807 problem+json. A `detail` sosem tartalmaz adatbázis- vagy belső hibaüzenetet.
@@ -1331,6 +1527,11 @@ components:
           minLength: 3
           maxLength: 3
   parameters:
+    TokenPackageId:
+      name: package
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     PlanVersionId:
       name: version
       in: path

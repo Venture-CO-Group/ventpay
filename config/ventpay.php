@@ -107,6 +107,8 @@ return [
             'fiscal_document_attempts',
             'fiscal_buyers',
             'token_compacted_keys',
+            'token_packages',
+            'token_package_prices',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',

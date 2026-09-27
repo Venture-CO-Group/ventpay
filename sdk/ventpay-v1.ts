@@ -6,9 +6,30 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 83be0ed4853e4b30a79a764ecb1bd59b6596df2ed5ff20214789dba4f65394f1
+// Source: d0efe3effd1c07522091e7544089ecb700a0d296028a2f3db30ac0574eb7b30f
 
-export const VENTPAY_OPENAPI_SHA256 = '83be0ed4853e4b30a79a764ecb1bd59b6596df2ed5ff20214789dba4f65394f1'
+export const VENTPAY_OPENAPI_SHA256 = 'd0efe3effd1c07522091e7544089ecb700a0d296028a2f3db30ac0574eb7b30f'
+
+export interface TokenPackage {
+  id: string
+  product_key: string
+  key: string
+  name: string
+  token_count: number
+  /** null: nem jár le. */
+  expires_after_days: number | null
+  price: {
+    amount_minor: number
+    currency: string
+  }
+}
+
+export type TokenPackageAdmin = TokenPackage & {
+  tax_rate_kind: 'standard' | 'reduced' | 'zero' | 'exempt'
+  published: boolean
+  published_at: string | null
+  active: boolean
+}
 
 /** RFC 7807 problem+json. A `detail` sosem tartalmaz adatbázis- vagy belső hibaüzenetet. */
 export interface Problem {
@@ -399,6 +420,70 @@ export type CreateCouponResponse = {
   }
 }
 
+/** Path and query parameters of `listSellableTokenPackages`. */
+export interface ListSellableTokenPackagesParams {
+  product_key?: string
+}
+
+/** Successful response body of `listSellableTokenPackages`. */
+export type ListSellableTokenPackagesResponse = {
+  data: TokenPackage[]
+}
+
+/** Path and query parameters of `listTokenPackages`. */
+export interface ListTokenPackagesParams {
+  cursor?: string
+  limit?: number
+}
+
+/** Successful response body of `listTokenPackages`. */
+export type ListTokenPackagesResponse = {
+  data: TokenPackageAdmin[]
+  meta: {
+    next_cursor: string | null
+    limit: number
+  }
+}
+
+/** Request body of `createTokenPackage`. */
+export type CreateTokenPackageRequest = {
+  product_key: string
+  package_key: string
+  name: string
+  token_count: number
+  expires_after_days?: number | null
+  tax_rate_kind: 'standard' | 'reduced' | 'zero' | 'exempt'
+  price: {
+    amount_minor: number
+    currency: 'HUF'
+  }
+}
+
+/** Successful response body of `createTokenPackage`. */
+export type CreateTokenPackageResponse = {
+  data: TokenPackageAdmin
+}
+
+/** Path and query parameters of `publishTokenPackage`. */
+export interface PublishTokenPackageParams {
+  package: string
+}
+
+/** Successful response body of `publishTokenPackage`. */
+export type PublishTokenPackageResponse = {
+  data: TokenPackageAdmin
+}
+
+/** Path and query parameters of `deactivateTokenPackage`. */
+export interface DeactivateTokenPackageParams {
+  package: string
+}
+
+/** Successful response body of `deactivateTokenPackage`. */
+export type DeactivateTokenPackageResponse = {
+  data: TokenPackageAdmin
+}
+
 /** Successful response body of `revenueReport`. */
 export type RevenueReportResponse = {
   as_of: string
@@ -480,6 +565,11 @@ export const operations = {
   setPlanVersionFeature: { method: 'POST', path: '/catalog/plan-versions/{version}/features' },
   publishPlanVersion: { method: 'POST', path: '/catalog/plan-versions/{version}/publish' },
   createCoupon: { method: 'POST', path: '/catalog/coupons' },
+  listSellableTokenPackages: { method: 'GET', path: '/token-packages' },
+  listTokenPackages: { method: 'GET', path: '/catalog/token-packages' },
+  createTokenPackage: { method: 'POST', path: '/catalog/token-packages' },
+  publishTokenPackage: { method: 'POST', path: '/catalog/token-packages/{package}/publish' },
+  deactivateTokenPackage: { method: 'POST', path: '/catalog/token-packages/{package}/deactivate' },
   revenueReport: { method: 'GET', path: '/reporting/revenue' },
   subscriptionsReport: { method: 'GET', path: '/reporting/subscriptions' },
   ledgerReport: { method: 'GET', path: '/reporting/ledger' },
