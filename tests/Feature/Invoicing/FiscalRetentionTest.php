@@ -1,0 +1,149 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Tests\Concerns\CreatesBillingDocuments;
+use Tests\Concerns\RebuildsSchemaWithoutTransaction;
+
+uses(RebuildsSchemaWithoutTransaction::class, CreatesBillingDocuments::class);
+
+/**
+ * M6.6b — a nyolcéves horizont (HUMAN-QUEUE #10, #12, #50). A számviteli
+ * megőrzés a pénzügyi év végétől számít: egy év sorai a kilencedik év
+ * január 1-jétől törölhetők. Tranzakció nélkül, mert a takarítás az owner
+ * kapcsolaton fut.
+ */
+beforeEach(function () {
+    Storage::fake('local');
+    Carbon::setTestNow(Carbon::parse('2026-09-27T10:00:00', 'Europe/Budapest'));
+
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    app(TenantContext::class)->bind($this->tenant->id);
+
+    $this->account = (string) Str::uuid();
+    DB::table('invoicer_accounts')->insert([
+        'id' => $this->account, 'tenant_id' => $this->tenant->id, 'provider' => 'null',
+        'display_name' => 'Teszt', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+});
+
+afterEach(fn () => Carbon::setTestNow());
+
+function fiscal_issued_on(string $moment): array
+{
+    $documentId = test()->createBillingDocument(test()->tenant->id, 'HUF');
+    $id = (string) Str::uuid();
+    $reference = 'ventvault-pending/'.test()->tenant->id.'/'.$id.'.pdf';
+    Storage::disk('local')->put($reference, '%PDF-1.4 teszt');
+
+    DB::table('fiscal_documents')->insert([
+        'id' => $id, 'tenant_id' => test()->tenant->id, 'billing_document_id' => $documentId,
+        'invoicer_account_id' => test()->account, 'kind' => 'invoice', 'state' => 'issued', 'number' => 'T-'.substr($id, 0, 8), 'external_id' => 'X-'.substr($id, 0, 8),
+        'idempotency_key' => 'k-'.$id, 'issued_at' => Carbon::parse($moment), 'pdf_reference' => $reference,
+        'created_at' => Carbon::parse($moment), 'updated_at' => Carbon::parse($moment),
+    ]);
+
+    return [$id, $reference];
+}
+
+function audit_on(string $moment): string
+{
+    $id = (string) Str::uuid();
+    DB::table('audit_logs')->insert([
+        'id' => $id, 'tenant_id' => test()->tenant->id, 'actor_type' => 'system', 'action' => 'teszt.muvelet',
+        'resource_type' => 'teszt', 'created_at' => Carbon::parse($moment),
+    ]);
+
+    return $id;
+}
+
+it('a kilencedik év előtti számla-PDF törlődik, a hivatkozás megjelölve; a nyolc éven belüli marad', function () {
+    [$old, $oldPath] = fiscal_issued_on('2017-12-31T10:00:00Z');
+    [$kept, $keptPath] = fiscal_issued_on('2018-01-02T10:00:00Z');
+
+    $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertSuccessful();
+
+    Storage::disk('local')->assertMissing($oldPath);
+    Storage::disk('local')->assertExists($keptPath);
+
+    expect(DB::table('fiscal_documents')->where('id', $old)->value('pdf_reference'))->toBe('[retention]')
+        ->and(DB::table('fiscal_documents')->where('id', $kept)->value('pdf_reference'))->toBe($keptPath)
+        // A sor maga marad: a számla száma és állapota a nyilvántartás része.
+        ->and(DB::table('fiscal_documents')->where('id', $old)->exists())->toBeTrue();
+});
+
+it('a kilencedik év előtti audit törlődik, a nyolc éven belüli marad', function () {
+    $old = audit_on('2017-06-01T10:00:00Z');
+    $kept = audit_on('2018-03-01T10:00:00Z');
+
+    $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertSuccessful();
+
+    expect(DB::table('audit_logs')->where('id', $old)->exists())->toBeFalse()
+        ->and(DB::table('audit_logs')->where('id', $kept)->exists())->toBeTrue();
+});
+
+it('a próbafuttatás semmit nem töröl', function () {
+    [, $oldPath] = fiscal_issued_on('2017-12-31T10:00:00Z');
+    $old = audit_on('2017-06-01T10:00:00Z');
+
+    $this->artisan('ventpay:prune-fiscal', ['--dry-run' => true])->assertSuccessful();
+
+    Storage::disk('local')->assertExists($oldPath);
+    expect(DB::table('audit_logs')->where('id', $old)->exists())->toBeTrue();
+});
+
+it('a horizontot a konfiguráció adja, és nyolcnál rövidebbet nem fogad el', function () {
+    config()->set('ventpay.retention.fiscal_years', 5);
+
+    $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertFailed();
+});
+
+it('az évhatár a bérlő naptára szerint van, nem UTC szerint', function () {
+    // Budapesten 2018. január 1. 00:30 — UTC-ben még 2017. december 31.
+    [$newYear, $path] = fiscal_issued_on('2017-12-31T23:30:00Z');
+
+    $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertSuccessful();
+
+    Storage::disk('local')->assertExists($path);
+    expect(DB::table('fiscal_documents')->where('id', $newYear)->value('pdf_reference'))->toBe($path);
+});
+
+it('egy bérlő menete nem nyúl a másik bérlő soraihoz — akkor sem, ha az owner megkerüli az RLS-t', function () {
+    [$mine, $minePath] = fiscal_issued_on('2017-06-01T10:00:00Z');
+
+    $other = Tenant::create(['slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'Europe/Budapest']);
+    // A másik bérlőnek is van egy régi PDF-je. Bérlői szűrés nélkül az első
+    // bérlő menete ezt is látná, és a saját bérlőjére kötött archívum
+    // elutasítaná — a parancs hibával lépne ki.
+    $alpha = [$this->tenant, $this->account];
+    [, $otherPath] = app(TenantContext::class)->runFor($other->id, function () use ($other) {
+        $this->tenant = $other;
+        $this->account = (string) Str::uuid();
+        DB::table('invoicer_accounts')->insert([
+            'id' => $this->account, 'tenant_id' => $other->id, 'provider' => 'null',
+            'display_name' => 'Béta', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return fiscal_issued_on('2017-06-01T10:00:00Z');
+    });
+    [$this->tenant, $this->account] = $alpha;
+
+    $otherAudit = (string) Str::uuid();
+    app(TenantContext::class)->runFor($other->id, fn () => DB::table('audit_logs')->insert([
+        'id' => $otherAudit, 'tenant_id' => $other->id, 'actor_type' => 'system', 'action' => 'teszt.muvelet',
+        'resource_type' => 'teszt', 'created_at' => Carbon::parse('2017-06-01T10:00:00Z'),
+    ]));
+
+    $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertSuccessful();
+
+    // Mindkettő a saját bérlője menetében ment el — egyik sem hibával.
+    Storage::disk('local')->assertMissing($minePath);
+    Storage::disk('local')->assertMissing($otherPath);
+    expect(app(TenantContext::class)->runFor($other->id, fn () => DB::table('audit_logs')->where('id', $otherAudit)->exists()))->toBeFalse();
+});

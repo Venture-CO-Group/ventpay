@@ -751,7 +751,14 @@ return [
         // stored response body is not a permanent record.
         'idempotency_grace_hours' => env('VENTPAY_IDEMPOTENCY_RETENTION_HOURS', 72),
         'outbox_days' => env('VENTPAY_OUTBOX_RETENTION_DAYS', 30),
+        // Read by `ventpay:prune-fiscal` (M6.6b): audit rows and archived
+        // invoice PDFs go at the start of the ninth year after the fiscal year
+        // they belong to. Never below eight — the command refuses.
         'fiscal_years' => 8,
+        // A VIES check no tax determination cites is a cache entry, not
+        // evidence (HUMAN-QUEUE #47): for a sole trader the VAT number
+        // identifies a person, and nothing needs it once the cache has aged.
+        'unused_vies_check_days' => 90,
         // `accounting_periods.closed_by` is a ventSSO subject and therefore
         // personal data, and it has no prune of its own on purpose: who closed
         // a month is part of the fiscal record the eight years above cover,

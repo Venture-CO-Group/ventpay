@@ -80,6 +80,7 @@ final class VentpayPruneKernelCommand extends Command
             ->subDays((int) Config::get('ventpay.retention.reconciliation_explanation_days'));
         $deliveriesBefore = Date::now()->subDays((int) Config::get('ventpay.retention.webhook_log_days'));
         $usageBefore = Date::now()->subDays((int) Config::get('ventpay.retention.usage_days'));
+        $viesBefore = Date::now()->subDays((int) Config::get('ventpay.retention.unused_vies_check_days'));
 
         $deletedKeys = 0;
         $deletedEvents = 0;
@@ -87,6 +88,7 @@ final class VentpayPruneKernelCommand extends Command
         $deletedDunning = 0;
         $deletedSnapshots = 0;
         $deletedDeliveries = 0;
+        $deletedChecks = 0;
         $clearedUsage = 0;
         $clearedNotes = 0;
         $clearedExplanations = 0;
@@ -171,6 +173,19 @@ final class VentpayPruneKernelCommand extends Command
             // part a deletion request is about. Clearing it leaves the history
             // standing, which is the whole reason the two are separate
             // columns rather than one careful habit.
+            // A check no determination cites is a cache entry, not tax
+            // evidence (HUMAN-QUEUE #47); for a sole trader the number is a
+            // person. A cited one stays for the document's eight years.
+            // The tenant in the query as well: an owner that bypasses row
+            // level security would otherwise judge one tenant's check by
+            // another tenant's determinations.
+            $checks = $connection->table('vies_checks')
+                ->where('tenant_id', (string) $tenantId)
+                ->where('requested_at', '<', $viesBefore)
+                ->whereNotExists(fn (Builder $query) => $query
+                    ->from('tax_determinations')
+                    ->whereColumn('tax_determinations.vies_check_id', 'vies_checks.id'));
+
             $notes = $connection->table('subscription_events')
                 ->whereNotNull('note')
                 ->where('created_at', '<', $notesBefore);
@@ -187,7 +202,7 @@ final class VentpayPruneKernelCommand extends Command
 
             if ($dryRun) {
                 $wouldDelete += $keys->count() + $events->count() + $runs->count()
-                    + $dunning->count() + $snapshots->count() + $deliveries->count();
+                    + $dunning->count() + $snapshots->count() + $deliveries->count() + $checks->count();
                 $wouldClear += $usageReferences->count();
                 $wouldClear += $notes->count() + $explanations->count();
 
@@ -200,6 +215,7 @@ final class VentpayPruneKernelCommand extends Command
             $deletedEvents += $events->delete();
             $deletedRuns += $runs->delete();
             $deletedDeliveries += $deliveries->delete();
+            $deletedChecks += $checks->delete();
             // The reference becomes its own id, so the row stays unique and
             // stops carrying somebody else's string.
             $clearedUsage += $usageReferences->update([
@@ -231,7 +247,7 @@ final class VentpayPruneKernelCommand extends Command
 
         $this->components->info(
             "Deleted {$deletedKeys} idempotency key(s), {$deletedEvents} delivered outbox event(s), "
-            ."{$deletedDeliveries} delivered webhook(s), "
+            ."{$deletedDeliveries} delivered webhook(s), {$deletedChecks} unused VIES check(s), "
             ."{$deletedRuns} finished billing run(s), {$deletedDunning} finished dunning process(es) "
             ."and {$deletedSnapshots} superseded entitlement snapshot(s); "
             ."cleared {$clearedNotes} change note(s) and {$clearedUsage} usage reference(s). "

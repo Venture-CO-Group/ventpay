@@ -6010,3 +6010,17 @@ családi integrációkat.
 - [ ] ami marad és miért — HUMAN-QUEUE #77; a vevő adószáma a számlán — #78
 - [ ] M6.6b megőrzési takarítások, M6.6c bérlő-megszűnés, M6.6d token-tömörítés
 
+## M6.6b — megőrzési takarítások (2026-09-27)
+
+Ág: `feat/m6-retention`. HUMAN-QUEUE #10, #12, #47, #50.
+
+- [x] **`ventpay:prune-fiscal`** (havonta): a `fiscal_years` (8) most olvasott;
+      a bérlő naptára szerinti kilencedik év január 1-jétől törli az audit
+      sorait és az archivált számla-PDF-eket. A fiskális sor (szám, állapot)
+      marad, a PDF-hivatkozás `[retention]` — különben a kibocsátás újra
+      archiválná. Nyolcnál rövidebb beállítást megtagad; próbafuttatás van
+- [x] **`DocumentArchive::discard()`**: csak a saját, bérlőre szóló, `..`
+      nélküli hivatkozását törli
+- [x] **a döntésre nem hivatkozó VIES-ellenőrzés** 90 nap után törlődik
+      (`ventpay:prune-kernel`); a hivatkozott adóbizonyíték, marad
+

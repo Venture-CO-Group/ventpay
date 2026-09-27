@@ -33,6 +33,8 @@ beforeEach(function () {
 });
 
 afterEach(function () {
+    $this->owner->table('tax_determinations')->where('tenant_id', $this->tenant->id)->delete();
+    $this->owner->table('vies_checks')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('usage_reference_digests')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('usage_records')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('meters')->where('tenant_id', $this->tenant->id)->delete();
@@ -311,4 +313,29 @@ it('a KISZÁMLÁZOTT fogyasztás REFERENCIÁJÁT üríti, a sort meghagyja', fun
     expect($this->owner->table('usage_records')->count())->toBe(3)
         ->and((string) $this->owner->table('usage_records')->where('id', $again->id)->value('reference'))
         ->toStartWith('[retention]-');
+});
+
+it('a döntésre nem hivatkozó régi VIES-ellenőrzést törli; a hivatkozottat és a frisset nem (#47)', function () {
+    $checks = [];
+
+    foreach (['old-loose' => 200, 'old-cited' => 200, 'recent' => 10] as $name => $daysAgo) {
+        $checks[$name] = (string) Str::uuid();
+        $this->owner->table('vies_checks')->insert([
+            'id' => $checks[$name], 'tenant_id' => $this->tenant->id, 'vat_number' => 'HU12345678', 'country' => 'HU',
+            'requested_at' => now()->subDays($daysAgo), 'valid' => true,
+            'created_at' => now()->subDays($daysAgo), 'updated_at' => now()->subDays($daysAgo),
+        ]);
+    }
+
+    $this->owner->table('tax_determinations')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'treatment' => 'domestic', 'rate_bps' => 0,
+        'vies_check_id' => $checks['old-cited'], 'reference' => '', 'decided_at' => now(),
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $this->artisan('ventpay:prune-kernel')->assertSuccessful();
+
+    expect($this->owner->table('vies_checks')->where('id', $checks['old-loose'])->exists())->toBeFalse()
+        ->and($this->owner->table('vies_checks')->where('id', $checks['old-cited'])->exists())->toBeTrue()
+        ->and($this->owner->table('vies_checks')->where('id', $checks['recent'])->exists())->toBeTrue();
 });
