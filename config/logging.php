@@ -99,6 +99,8 @@ return [
                 'connectionString' => 'tls://'.env('PAPERTRAIL_URL').':'.env('PAPERTRAIL_PORT'),
             ],
             'processors' => [PsrLogMessageProcessor::class],
+            // A remote syslog is where a forged line does the most harm.
+            'tap' => [SafeLogTap::class],
         ],
 
         'stderr' => [

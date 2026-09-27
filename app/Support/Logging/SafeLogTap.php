@@ -35,7 +35,7 @@ final class SafeLogTap
 
         foreach ($monolog->getHandlers() as $handler) {
             if ($handler instanceof FormattableHandlerInterface) {
-                $formatter = new JsonFormatter(JsonFormatter::BATCH_MODE_NEWLINES, appendNewline: true);
+                $formatter = new SafeJsonFormatter(JsonFormatter::BATCH_MODE_NEWLINES, appendNewline: true);
                 $formatter->includeStacktraces(true);
                 $handler->setFormatter($formatter);
             }

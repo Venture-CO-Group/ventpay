@@ -31,6 +31,7 @@ use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
 use App\Modules\Tax\Domain\RecordedDetermination;
 use App\Modules\Tax\Domain\TaxTreatment;
+use App\Support\Logging\SafeReason;
 use Exception;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -1353,7 +1354,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // because nobody's next retry fixes it.
             Log::error('The invoice PDF could not be archived for a reason that is not the provider.', [
                 'fiscal_document_id' => $id,
-                'reason' => $e->getMessage(),
+                'reason' => SafeReason::of($e),
             ]);
 
             $this->recordArchiveFailure($id, $e);
@@ -1375,7 +1376,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         $this->documents()->where('id', $id)->update([
             // The class and a short reason. Not the provider's body and not
             // the buyer's name: this column outlives the log.
-            'last_archive_error' => Str::limit($e::class.': '.$e->getMessage(), 190, ''),
+            'last_archive_error' => Str::limit($e::class.': '.SafeReason::of($e), 190, ''),
             'updated_at' => Date::now(),
         ]);
     }

@@ -41,7 +41,15 @@ final class EscapeLineBreaks implements ProcessorInterface
 
     public static function escape(string $value): string
     {
-        return strtr($value, self::TERMINATORS);
+        $value = strtr($value, self::TERMINATORS);
+
+        // The rest of the C1 range (U+009B is a terminal's CSI) and the
+        // bidirectional overrides that make a line read as something else.
+        return (string) preg_replace_callback(
+            '/[\x{80}-\x{9F}\x{202A}-\x{202E}]/u',
+            fn (array $m): string => sprintf('\\u%04x', mb_ord($m[0])),
+            $value,
+        );
     }
 
     /**

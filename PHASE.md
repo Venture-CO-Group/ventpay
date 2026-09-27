@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** #69 — naplóinjektálás (utána: dunning-rések → M6.4b → M6.5) (utána M6.6 törlési út → #69 → dunning-rések → M6.4b → M6.5)
+**Aktuális packet:** #69 — naplóinjektálás (utána: dunning-rések → M6.4b → M6.5 → nyitott tételek)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -6094,4 +6094,11 @@ családi integrációkat.
       üzenet nélkül: SQLSTATE, sablon, kapcsolat, trace id
 - [x] tesztek: kontextus-injektálás, Unicode-sorvégek, kivétel-PII, a
       csatornák bekötése
+- [x] **a két review nyomán**: a hook a kivétel teljes láncát nézi (a
+      `DeadlockException` PDOException, nem QueryException), helyet és trace-t is
+      naplóz; `SafeReason::of()` a közvetlenül naplózott és tárolt okokra (13
+      hely); a formázó a kész JSON-ban a NEL-t, a C1-et, az U+2028/2029-et és a
+      bidi-override-ot is escape-eli; `papertrail` tap; a CI is
+      `zend.exception_ignore_args=1`-gyel fut; minden csatorna tesztelve
+- [ ] `failed_jobs`/Horizon, vészhelyzeti logger — HUMAN-QUEUE #81
 

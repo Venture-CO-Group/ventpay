@@ -12,6 +12,7 @@ use App\Modules\Platform\Http\Middleware\ThrottleByTenant;
 use App\Modules\Platform\Http\Problem\Problem;
 use App\Modules\Platform\Http\Problem\ProblemRenderer;
 use App\Support\E2e\E2eRoutes;
+use App\Support\Logging\SafeReason;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -73,15 +74,27 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // A database error, WITHOUT what it was bound to (HUMAN-QUEUE #69). A
         // QueryException's message carries the bound values, and the driver's
-        // own message can too ("Key (email)=(…) already exists"): an e-mail, a
-        // name, a VAT number would go into the log with it. The statement's
-        // template and the SQLSTATE are enough to find the fault.
-        $exceptions->report(function (QueryException $e): false {
+        // own message can too ("Key (email)=(…) already exists") — and it
+        // arrives wrapped, too: Laravel rethrows a deadlock in a nested
+        // transaction as a DeadlockException (a PDOException, not a
+        // QueryException) with the same message. So the whole chain is looked
+        // at; the template, the SQLSTATE and where it was thrown are enough to
+        // find the fault. (The trace carries no arguments —
+        // zend.exception_ignore_args.)
+        $exceptions->report(function (Throwable $e): ?false {
+            $database = SafeReason::databaseCause($e);
+
+            if ($database === null) {
+                return null;
+            }
+
             Log::error('A database statement failed.', [
-                'exception' => QueryException::class,
-                'sqlstate' => (string) $e->getCode(),
-                'connection' => $e->getConnectionName(),
-                'sql' => $e->getSql(),
+                'exception' => $e::class,
+                'sqlstate' => (string) $database->getCode(),
+                'connection' => $database instanceof QueryException ? $database->getConnectionName() : null,
+                'sql' => $database instanceof QueryException ? $database->getSql() : null,
+                'at' => $e->getFile().':'.$e->getLine(),
+                'trace' => $e->getTraceAsString(),
                 'trace_id' => Problem::traceId(),
             ]);
 

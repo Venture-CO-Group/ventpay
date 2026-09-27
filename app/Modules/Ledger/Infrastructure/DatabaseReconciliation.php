@@ -26,6 +26,7 @@ use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Support\Logging\SafeReason;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -86,7 +87,7 @@ final readonly class DatabaseReconciliation implements Reconciliation
             // came back clean — and close() would grant the month on the
             // strength of the second reading of the first.
             try {
-                $this->recordFailure($provider, $from, $until, $currency, $e->getMessage());
+                $this->recordFailure($provider, $from, $until, $currency, SafeReason::of($e));
             } catch (Throwable $recording) {
                 // The month closed while the provider was not answering. The
                 // outage is what the caller has to hear about; a "the month is
@@ -100,8 +101,8 @@ final readonly class DatabaseReconciliation implements Reconciliation
                     // no row; the original is what actually went wrong, and an
                     // operator reading only the first would chase the wrong
                     // thing.
-                    'reason' => $recording->getMessage(),
-                    'original' => $e->getMessage(),
+                    'reason' => SafeReason::of($recording),
+                    'original' => SafeReason::of($e),
                 ]);
             }
 

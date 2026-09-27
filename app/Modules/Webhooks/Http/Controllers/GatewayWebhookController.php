@@ -8,6 +8,7 @@ use App\Modules\Payments\Domain\Gateway\GatewayEvent;
 use App\Modules\Webhooks\Application\ProcessGatewayEvent;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
 use App\Modules\Webhooks\Domain\Contracts\WebhookGateways;
+use App\Support\Logging\SafeReason;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -66,7 +67,7 @@ final class GatewayWebhookController
             // human has flipped the switch.
             Log::error('A webhook arrived for a gateway that is not answering.', [
                 'provider' => $provider,
-                'reason' => $e->getMessage(),
+                'reason' => SafeReason::of($e),
             ]);
 
             return response()->json(['error' => 'gateway_unavailable'], 503);
@@ -123,7 +124,7 @@ final class GatewayWebhookController
             // bytes would be no more readable.
             Log::error('A verified webhook could not be read.', [
                 'provider' => $provider,
-                'reason' => $e->getMessage(),
+                'reason' => SafeReason::of($e),
             ]);
 
             return response()->json(['error' => 'unreadable_payload'], 400);

@@ -54,6 +54,8 @@ jobs:
         with:
           php-version: ${{ env.PHP_VERSION }}
           extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
+          # As in docker/php/ventpay.ini: traces carry no arguments (HUMAN-QUEUE #69).
+          ini-values: zend.exception_ignore_args=1
           coverage: pcov
 
       - name: Composer install
@@ -119,6 +121,8 @@ jobs:
         with:
           php-version: ${{ env.PHP_VERSION }}
           extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
+          # As in docker/php/ventpay.ini: traces carry no arguments (HUMAN-QUEUE #69).
+          ini-values: zend.exception_ignore_args=1
 
       - name: Composer install
         run: composer install --prefer-dist --no-progress --no-interaction
@@ -169,6 +173,8 @@ jobs:
         with:
           php-version: ${{ env.PHP_VERSION }}
           extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
+          # As in docker/php/ventpay.ini: traces carry no arguments (HUMAN-QUEUE #69).
+          ini-values: zend.exception_ignore_args=1
 
       - name: Composer install
         run: composer install --prefer-dist --no-progress --no-interaction
@@ -227,6 +233,8 @@ jobs:
         with:
           php-version: ${{ env.PHP_VERSION }}
           extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
+          # As in docker/php/ventpay.ini: traces carry no arguments (HUMAN-QUEUE #69).
+          ini-values: zend.exception_ignore_args=1
 
       - name: Composer install
         run: composer install --prefer-dist --no-progress --no-interaction

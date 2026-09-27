@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Support\Logging\SafeLogTap;
+use App\Support\Logging\SafeReason;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Log;
 
@@ -69,8 +71,51 @@ it('a kivétel-bejegyzés a kötött értékeket és az illesztőprogram üzenet
         ->and(probe_lines($this->path))->toHaveCount(1);
 });
 
-it('a naplózó csatornák mind a biztonságos tapet használják', function () {
-    foreach (['single', 'daily', 'stderr'] as $channel) {
-        expect(config("logging.channels.{$channel}.tap"))->toContain(SafeLogTap::class);
+it('minden kimenő csatorna a biztonságos tapet használja', function () {
+    // Nem felsorolás: egy új csatorna, ami tap nélkül kerül be, itt bukik el.
+    foreach (config('logging.channels') as $name => $channel) {
+        if (in_array($channel['driver'] ?? null, ['stack', null], true) || in_array($name, ['null', 'emergency', 'probe', 'slack'], true)) {
+            continue;
+        }
+
+        expect(in_array(SafeLogTap::class, $channel['tap'] ?? [], true))->toBeTrue("channel {$name}");
     }
+});
+
+it('a lánc mélyén lévő adatbázis-kivétel sem viszi be a kötött értékeket — DeadlockException és becsomagolás', function (Closure $make) {
+    config()->set('logging.default', 'probe');
+
+    report($make());
+
+    $contents = (string) file_get_contents($this->path);
+
+    expect($contents)->not->toContain('anna@example.test')
+        ->and($contents)->toContain('A database statement failed.');
+})->with([
+    'deadlock' => [fn () => new DeadlockException(
+        'SQLSTATE[40P01]: Deadlock detected (SQL: update customers set email = anna@example.test)', 40001,
+        new PDOException('deadlock on anna@example.test'),
+    )],
+    'becsomagolt' => [fn () => new RuntimeException('wrapped', 0, new QueryException(
+        'pgsql', 'insert into customers (email) values (?)', ['anna@example.test'], new PDOException('Key (email)=(anna@example.test)'),
+    ))],
+]);
+
+it('a kivétel-contextben érkező NEL és bidi-override sem jut nyersen a kimenetbe', function () {
+    Log::channel('probe')->warning('Kivétel.', ['exception' => new RuntimeException("a\u{85}b\u{202E}c"), "k\u{85}ey" => 1]);
+
+    $raw = (string) file_get_contents($this->path);
+
+    expect($raw)->not->toContain("\u{85}")
+        ->and($raw)->not->toContain("\u{202E}")
+        ->and(probe_lines($this->path))->toHaveCount(1);
+});
+
+it('a SafeReason az adatbázis-kivételt osztályra és SQLSTATE-re redukálja, az URL query-stringjét levágja', function () {
+    $query = new QueryException('pgsql', 'select ?', ['anna@example.test'], new PDOException('x', 0));
+
+    expect(SafeReason::of($query))->not->toContain('anna@example.test')
+        ->and(SafeReason::of(new RuntimeException('cURL error for https://hooks.example.test/in?token=abc123 timed out')))
+        ->toBe('cURL error for https://hooks.example.test/in?[query removed] timed out')
+        ->and(SafeReason::of(new RuntimeException("sor\nhamis")))->toBe('sor\\nhamis');
 });

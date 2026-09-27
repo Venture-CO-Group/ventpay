@@ -12,6 +12,7 @@ use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Money\Currency;
+use App\Support\Logging\SafeReason;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
@@ -113,7 +114,7 @@ final class VentpayReconcileCommand extends Command
                     Log::error('A reconciliation run failed.', [
                         'tenant_id' => $tenant->id,
                         'currency' => $currency->code,
-                        'reason' => $e->getMessage(),
+                        'reason' => SafeReason::of($e),
                     ]);
 
                     continue;
