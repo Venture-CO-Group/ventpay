@@ -41,15 +41,16 @@ interface BillingCycleDocuments
 
     /**
      * Run-raised documents still open that were finalised at or after
-     * `$since`, oldest first — the candidates for a first charge.
+     * `$since` AND whose period ended at or after it, oldest first — the
+     * candidates for a first charge.
      *
      * @return list<string>
      */
     public function openFinalizedSince(Carbon $since): array;
 
     /**
-     * Run-raised documents still open that were finalised BEFORE `$before` —
-     * outside the first-charge window. The cycle counts the uncharged ones so
+     * Run-raised documents still open that were finalised, or whose period
+     * ended, BEFORE `$before` — outside the first-charge window. The cycle counts the uncharged ones so
      * they are seen rather than silently left open.
      *
      * @return list<string>

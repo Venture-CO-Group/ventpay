@@ -81,7 +81,7 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
             if ($locked === null
                 || ! $this->needsTax($locked, $documentId)
                 || (int) $locked->subtotal_minor !== (int) $row->subtotal_minor
-                || $this->linesOf($documentId)->pluck('amount_minor')->all() !== $lines->pluck('amount_minor')->all()) {
+                || $this->fingerprint($this->linesOf($documentId)) !== $this->fingerprint($lines)) {
                 return false;
             }
 
@@ -167,12 +167,18 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
         ));
     }
 
+    // Recent by BOTH clocks. A draft raised long ago and finalised only today
+    // — a pre-#73 draft the cycle has just given its tax — carries today's
+    // `finalized_at`, and on that clock alone it would be charged for a period
+    // that ended months back: the very mass charge the window exists to stop
+    // (second reviewer, PR #64).
     public function openFinalizedSince(Carbon $since): array
     {
         return $this->ids($this->table('billing_documents')
             ->where('status', DocumentStatus::Open->value)
             ->whereNotNull('subscription_id')
-            ->where('finalized_at', '>=', $since));
+            ->where('finalized_at', '>=', $since)
+            ->where('period_end', '>=', $since));
     }
 
     public function openFinalizedBefore(Carbon $before): array
@@ -180,7 +186,9 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
         return $this->ids($this->table('billing_documents')
             ->where('status', DocumentStatus::Open->value)
             ->whereNotNull('subscription_id')
-            ->where('finalized_at', '<', $before));
+            ->where(fn (Builder $query) => $query
+                ->where('finalized_at', '<', $before)
+                ->orWhere('period_end', '<', $before)));
     }
 
     /**
@@ -206,6 +214,19 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
             ->orderBy('line_number')
             ->get(['id', 'amount_minor', 'tax_point_at'])
             ->values();
+    }
+
+    /**
+     * The lines as the assessment saw them: which rows, what amount, which
+     * day. A draft rebuilt with the same amounts but different rows would
+     * otherwise pass, and the tax would be written to rows that are gone.
+     *
+     * @param  Collection<int, \stdClass>  $lines
+     * @return list<string>
+     */
+    private function fingerprint(Collection $lines): array
+    {
+        return $lines->map(fn (object $line): string => $line->id.'|'.$line->amount_minor.'|'.$line->tax_point_at)->values()->all();
     }
 
     private function drafts(): Builder

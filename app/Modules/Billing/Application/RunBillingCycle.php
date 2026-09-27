@@ -86,9 +86,11 @@ final readonly class RunBillingCycle
             // Never charged and now outside the window: not charged by
             // surprise, but counted, so an open invoice nobody is collecting
             // shows up in the report instead of nowhere (second reviewer).
-            if ($this->paymentBrowse->forDocument($documentId) === []) {
-                $report['outside_window']++;
-            }
+            $this->guarded($report, 'count', $documentId, function () use ($documentId, &$report): void {
+                if ($this->paymentBrowse->forDocument($documentId) === []) {
+                    $report['outside_window']++;
+                }
+            });
         }
 
         if ($report['outside_window'] > 0) {

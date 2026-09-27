@@ -239,8 +239,14 @@ it('ha az ok változik, az audit rögzíti', function () {
 
     cycle_at('2026-04-01T01:05:00');
 
+    $audit = DB::table('audit_logs')->where('action', 'billing_document.tax_review_changed')->get();
+
     expect(cycle_document($subscription)->tax_review_reason)->toBe('no_rate')
-        ->and(DB::table('audit_logs')->where('action', 'billing_document.tax_review_changed')->count())->toBe(1);
+        ->and($audit)->toHaveCount(1)
+        ->and(json_decode((string) $audit[0]->changes, true))->toMatchArray([
+            'previous_review_reason' => 'insufficient_evidence',
+            'review_reason' => 'no_rate',
+        ]);
 });
 
 it('a pontosan az ablak szélén véglegesített bizonylatot még terheli', function () {
@@ -251,9 +257,10 @@ it('a pontosan az ablak szélén véglegesített bizonylatot még terheli', func
 
     config()->set('ventpay.live.payments', true);
     config()->set('ventpay.billing.first_charge_window_days', 7);
-    // A véglegesítés 04-01 00:05-kor volt; hét nappal később, pontosan 00:05-kor
-    // az ablak alsó széle épp ez a pillanat — `>=`, tehát még benne van.
-    $report = cycle_at('2026-04-08T00:05:00');
+    // Az időszak 04-01 00:00-kor zárult, a véglegesítés 00:05-kor volt. Hét
+    // nappal később, 00:00-kor az ablak alsó széle épp az időszak vége —
+    // `>=`, tehát még benne van (a véglegesítés órája is).
+    $report = cycle_at('2026-04-08T00:00:00');
 
     expect($report['charged'])->toBe(1)
         ->and(cycle_document($subscription)->status)->toBe('paid');
@@ -321,4 +328,25 @@ it('egy bérlő hibája nem állítja meg a többit, és a parancs hibával lép
 
     $this->context->bind($alpha->id);
     expect(cycle_document($alphaSubscription)->status)->toBe('open');
+});
+
+it('a régen lezárt időszak bizonylatát ma véglegesítve sem terheli — az ablak az időszak végére is vonatkozik', function () {
+    // Egy #73 előtti draft, ami hónapokkal később kap adót: a finalized_at
+    // friss, az időszak régi. Csak a véglegesítés órája szerint terhelnénk.
+    $customer = cycle_customer('Régi Időszak Kft.', address: false);
+    $subscription = cycle_subscription($customer);
+
+    config()->set('ventpay.live.payments', false);
+    cycle_at('2026-04-01T00:05:00');
+
+    $this->customers->setBillingProfile($customer, 'HUF', $this->customers->setBillingAddress($customer, 'HU', '1011', 'Budapest', 'Fő utca 1.'));
+
+    config()->set('ventpay.live.payments', true);
+    $report = cycle_at('2026-06-15T00:05:00');
+
+    $document = DB::table('billing_documents')->where('subscription_id', $subscription)->orderBy('period_start')->first();
+
+    expect($document->status)->toBe('open')
+        ->and(DB::table('payments')->where('billing_document_id', $document->id)->count())->toBe(0)
+        ->and($report['outside_window'])->toBeGreaterThanOrEqual(1);
 });
