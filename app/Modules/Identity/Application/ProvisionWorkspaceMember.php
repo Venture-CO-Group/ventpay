@@ -6,6 +6,8 @@ namespace App\Modules\Identity\Application;
 
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Identity\Infrastructure\Eloquent\WorkspaceMember;
+use App\Modules\Platform\Domain\Contracts\Tenants;
+use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Date;
 
@@ -18,8 +20,16 @@ use Illuminate\Support\Facades\Date;
  */
 final class ProvisionWorkspaceMember
 {
+    public function __construct(private readonly Tenants $tenants) {}
+
     public function __invoke(SsoIdentity $identity): WorkspaceMember
     {
+        if ($this->tenants->isOffboarded()) {
+            // An offboarded tenant's people were removed with it (M6.6c);
+            // a login must not write them back.
+            throw new TenantOffboarded('This workspace has been offboarded; nobody can be let in.');
+        }
+
         $attributes = [
             'email' => $identity->email,
             'name' => $identity->name,

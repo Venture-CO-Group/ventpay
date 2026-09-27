@@ -48,7 +48,15 @@ trait RebuildsSchemaWithoutTransaction
         // table — the same shape `CommitsToDatabase` already uses, for the
         // same reason.
         $this->beforeApplicationDestroyed(function (): void {
-            DB::connection('pgsql_owner')->table('tenants')->delete();
+            // Said out loud: a tenant with accounting records is kept unless
+            // the session declares a retention purge (M6.6c).
+            DB::connection('pgsql_owner')->statement("select set_config('ventpay.retention_purge', 'on', false)");
+
+            try {
+                DB::connection('pgsql_owner')->table('tenants')->delete();
+            } finally {
+                DB::connection('pgsql_owner')->statement("select set_config('ventpay.retention_purge', '', false)");
+            }
         });
     }
 }

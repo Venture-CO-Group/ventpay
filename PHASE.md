@@ -6032,3 +6032,29 @@ családi integrációkat.
       számolódik; a VIES-takarítás nem fut, ha a cache tovább tart
 - [x] a `fiscal_buyers` (M6.6a) a vevő utolsó számlájának horizontjával megy
 
+## M6.6c — a bérlő megszűnése (2026-09-27)
+
+Ág: `feat/m6-offboarding`. HUMAN-QUEUE #14, #48, #50.
+
+- [x] **`tenants_keep_accounting_records`**: amíg a bérlőnek van bizonylata,
+      fiskális dokumentuma, fizetése, főkönyvi tétele vagy adódöntése, a
+      törlést az owner sem hajthatja végre — a kaszkád nyolc év nyilvántartást
+      vitt volna egy utasítással. A trigger maga állítja a bérlő
+      munkamenet-változóját (FORCE RLS alatt különben semmit nem látna).
+      Egyetlen kifejezett út: `ventpay.retention_purge = on`
+- [x] **`ventpay:offboard-tenant`**: élő előfizetéssel megtagad; megjelöl,
+      visszavonja a klienseket, leállítja a webhookokat (`maintenance_runs`
+      nyom), és vevőnként elfelejt; a számlázó- és gateway-fiók marad
+- [x] a tesztek takarítása kimondja a purge-ot
+- [x] **a két review nyomán**: a trigger visszaállítja a hívó bérlő-változóját,
+      az `audit_logs`-ot, a `kyc_profiles`-t és a `payouts`-ot is nézi, és egy
+      statement-trigger a `TRUNCATE`-et is megtagadja; a kivezetés a bérlő sorát
+      zárja, előbb visszavon, utána a tranzakción belül ellenőriz (élő előfizetésre
+      mindent visszagördít); a munkatársak (`workspace_members`) törlődnek, és
+      kivezetett bérlőbe nem lehet belépni; bérlői audit (`tenant.offboarded`)
+      azonosítókkal; vevőnkénti hibahatár, a meg nem felejthető vevők
+      azonosítói kiírva; a terminális állapotok az enumból
+- [ ] behajtás kivezetett bérlőnél, nem-superuser trigger-teszt, ventSSO
+      verifier — HUMAN-QUEUE #80
+- [ ] a megőrzés utáni purge parancs (2035+)
+

@@ -34,6 +34,15 @@ final class DatabaseTenants implements TenantDirectory, Tenants
             ->all();
     }
 
+    public function isOffboarded(): bool
+    {
+        return $this->database->connection()
+            ->table('tenants')
+            ->where('id', $this->context->id())
+            ->whereNotNull('offboarded_at')
+            ->exists();
+    }
+
     public function timezone(): string
     {
         $timezone = $this->database->connection()
