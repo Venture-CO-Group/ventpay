@@ -88,6 +88,10 @@ final readonly class ForgetCustomer
 
             // The cards before the person: a card still chargeable here stops
             // the forget (only a provider that missed the detach is counted).
+            // The provider call runs inside this transaction: should a later
+            // step fail, the local detach rolls back while the provider's
+            // stands — an inconsistency, never a charge (the token is dead),
+            // and the rerun finishes it.
             $unreached = $this->payments->forgetPaymentMethods($customerId);
 
             $this->customers->forget($customerId);

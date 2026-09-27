@@ -24,7 +24,7 @@ final readonly class DatabaseFiscalRecords implements FiscalRecords
 
         return $this->database->connection()->table('fiscal_documents')
             ->whereIn('billing_document_id', $billingDocumentIds)
-            ->whereIn('state', ['pending', 'failed'])
+            ->whereIn('state', [FiscalDocumentState::Pending->value, FiscalDocumentState::Failed->value])
             ->count();
     }
 

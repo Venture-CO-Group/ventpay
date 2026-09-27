@@ -99,7 +99,10 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         $retained = $this->database->connection()->table('fiscal_buyers')->where('customer_id', $customerId)->exists();
 
         if ($retained) {
-            // The first snapshot stands: it is what the invoices said.
+            // Taken once, at the forget: the buyer as it stood THEN. An
+            // address changed between two invoices is not captured per
+            // invoice — HUMAN-QUEUE #77 says so; a snapshot per fiscal
+            // document at issuance is the complete answer.
             return;
         }
 
