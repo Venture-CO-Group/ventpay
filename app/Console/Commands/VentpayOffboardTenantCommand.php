@@ -92,9 +92,12 @@ final class VentpayOffboardTenantCommand extends Command
             $owner->statement('select set_config(?, ?, false)', [$variable, $tenantId]);
 
             // One transaction, the tenant row held: the access is taken FIRST
-            // and the live-subscription check runs after it, so no request
-            // with a still-valid client can create a subscription in between.
-            // A live one found rolls the whole of it back.
+            // and the live-subscription check runs after it; a live one found
+            // rolls the whole of it back. Under READ COMMITTED a request that
+            // authenticated before this commits can still insert after the
+            // check — the subscription paths do not take this row yet
+            // (HUMAN-QUEUE #80) — and the forget then refuses that customer
+            // and lists its id, so it is seen, not lost.
             $outcome = $owner->transaction(function () use ($owner, $tenantId, $connectionName, $terminal): int {
                 $owner->table('tenants')->where('id', $tenantId)->lockForUpdate()->first();
                 $now = Date::now();
