@@ -207,3 +207,24 @@ it('másodszor futtatva semmit nem töröl újra', function () {
         ->assertSuccessful()
         ->expectsOutputToContain('0 invoice PDF(s) removed');
 });
+
+it('az elfelejtett vevő megőrzött adata a horizonton túl megy, a horizonton belüli számla mellett marad', function () {
+    [$old] = fiscal_issued_on('2016-06-01T10:00:00Z');
+    [$recent] = fiscal_issued_on('2025-06-01T10:00:00Z');
+
+    $customerOf = fn (string $fiscal): string => (string) DB::table('billing_documents')
+        ->where('id', DB::table('fiscal_documents')->where('id', $fiscal)->value('billing_document_id'))->value('customer_id');
+
+    foreach ([$old, $recent] as $fiscal) {
+        DB::table('fiscal_buyers')->insert([
+            'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'customer_id' => $customerOf($fiscal),
+            'name' => 'Megőrzött Vevő', 'country' => 'HU', 'postal_code' => '1011', 'city' => 'Budapest',
+            'street' => 'Fő utca 1.', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertSuccessful();
+
+    expect(DB::table('fiscal_buyers')->where('customer_id', $customerOf($old))->exists())->toBeFalse()
+        ->and(DB::table('fiscal_buyers')->where('customer_id', $customerOf($recent))->exists())->toBeTrue();
+});

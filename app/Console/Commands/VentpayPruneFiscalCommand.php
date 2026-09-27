@@ -223,6 +223,35 @@ final class VentpayPruneFiscalCommand extends Command
             );
         }
 
+        // The retained buyer of a forgotten customer (M6.6a) goes when none
+        // of the customer's invoices is still inside the horizon: it exists
+        // to correct those invoices, and outlives them for no reason.
+        $buyers = (int) $owner->transaction(function () use ($owner, $connectionName, $tenantId, $line): int {
+            $removed = $owner->table('fiscal_buyers')
+                ->where('tenant_id', $tenantId)
+                ->whereNotExists(fn ($query) => $query
+                    ->from('fiscal_documents')
+                    ->join('billing_documents', 'billing_documents.id', '=', 'fiscal_documents.billing_document_id')
+                    ->where('fiscal_documents.tenant_id', $tenantId)
+                    ->whereColumn('billing_documents.customer_id', 'fiscal_buyers.customer_id')
+                    ->where(fn ($inner) => $inner->whereNull('fiscal_documents.issued_at')->orWhere('fiscal_documents.issued_at', '>=', $line)))
+                ->delete();
+
+            if ($removed > 0) {
+                $this->maintenance->record(
+                    connection: $connectionName,
+                    command: 'ventpay:prune-fiscal',
+                    target: 'fiscal_buyers',
+                    affected: $removed,
+                    actor: $this->actors->actor(),
+                    options: ['tenant_id' => $tenantId],
+                    cutoff: $line,
+                );
+            }
+
+            return $removed;
+        });
+
         // The audit rows and the record of their going, in one transaction:
         // thinning an append-only table must not be able to leave nothing
         // behind saying how much went.
