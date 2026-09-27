@@ -6,6 +6,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Metering\Domain\ConsumptionKeyReused;
 use App\Modules\Metering\Domain\Contracts\TokenBrowse;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
+use App\Modules\Metering\Domain\ReferenceDigest;
 use App\Modules\Metering\Infrastructure\DatabaseTokenWallets;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -192,8 +193,17 @@ it('a tombstone kulcsforgatás után is fog: a régi kulcs alatt írt digest meg
     config()->set('ventpay.metering.reference_key_id', $old);
 });
 
-it('a tombstone hatóköre rögzített — átírva minden tombstone elveszne (KAT)', function () {
-    expect(DatabaseTokenWallets::COMPACTED_KEY_SCOPE)->toBe('token-consumption-key');
+it('a tombstone digestje rögzített vektort ad — a hatókör vagy a hívás alakja nem mozdulhat (KAT)', function () {
+    // Egy átírt hatókör-konstans vagy egy megváltozott hívás minden meglévő
+    // tombstone-t megtalálhatatlanná tenne: egy tömörített kulcs újra levonna.
+    config()->set('ventpay.metering.reference_key_id', 'v1');
+    config()->set('ventpay.metering.reference_keys', ['v1' => 'ventpay-kat-tombstone-secret-0001-abcdef']);
+
+    expect((new ReferenceDigest)->of(
+        '01a0e0af-0000-7000-8000-000000000001',
+        DatabaseTokenWallets::COMPACTED_KEY_SCOPE,
+        'ventsign:envelope_9f3a',
+    ))->toBe('00b443e586ff177ef44eb4982d89a4baecf7874ee9c770b5ee1f81416aa2476a');
 });
 
 it('egy évnél rövidebb részletességet nem fogad el', function () {

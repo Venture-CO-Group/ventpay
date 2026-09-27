@@ -327,3 +327,27 @@ it('az ALAPÉRTELMEZETT gateway-végpont a SANDBOX', function () {
 
     expect($default)->toBe('sandbox.simplepay.hu');
 });
+
+it('megszólal, ha egy kivezetett kulcson már csak token-tombstone áll (M6.6d)', function () {
+    // A kulcs kiürítése a tombstone-okat is megtalálhatatlanná tenné: egy
+    // tömörített fogyasztási kulcs újrapróbálása újra levonna.
+    $owner = DB::connection('pgsql_owner');
+    $tenant = (string) Str::uuid();
+    $owner->table('tenants')->insert(['id' => $tenant, 'slug' => 'tomb-'.Str::random(6), 'name' => 'Tomb Kft.', 'timezone' => 'UTC', 'created_at' => now(), 'updated_at' => now()]);
+    $customer = (string) Str::uuid();
+    $owner->table('customers')->insert(['id' => $customer, 'tenant_id' => $tenant, 'name' => 'Token Ügyfél', 'created_at' => now(), 'updated_at' => now()]);
+    $wallet = (string) Str::uuid();
+    $owner->table('token_wallets')->insert(['id' => $wallet, 'tenant_id' => $tenant, 'customer_id' => $customer, 'product_key' => 'ventsign', 'created_at' => now(), 'updated_at' => now()]);
+    $owner->table('token_compacted_keys')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $tenant, 'wallet_id' => $wallet,
+        'key_id' => 'v0', 'key_digest' => str_repeat('b', 64), 'created_at' => now(),
+    ]);
+
+    try {
+        $this->artisan('ventpay:verify-deployment')
+            ->expectsOutputToContain('no longer configured')
+            ->assertFailed();
+    } finally {
+        $owner->table('tenants')->where('id', $tenant)->delete();
+    }
+});

@@ -822,7 +822,7 @@ final readonly class DatabaseTokenWallets implements TokenWallets
     {
         // A tenant nothing was ever compacted for needs no digest at all — and
         // so no dependency on the reference secret for a plain consumption.
-        if (! $this->database->connection()->table('token_compacted_keys')->exists()) {
+        if (! $this->database->connection()->table('token_compacted_keys')->where('tenant_id', $this->tenants->id())->exists()) {
             return false;
         }
 
