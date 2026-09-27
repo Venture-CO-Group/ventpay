@@ -60,6 +60,10 @@ final class LedgerMapper
             throw UnmappedLedgerEvent::malformedMapping($event->name);
         }
 
+        if ($this->isBookedElsewhere($event, $mapping)) {
+            return null;
+        }
+
         $currency = $this->currency($event);
         $roles = $this->roles($event, $currency);
 
@@ -110,6 +114,43 @@ final class LedgerMapper
         }
 
         return $draft;
+    }
+
+    /**
+     * Whether another event books this one's document (M6.4b).
+     *
+     * A token-package document is finalised like any other — the invoicer and
+     * the payment run on `billing_document.finalized` — but it is booked by
+     * `token_package.purchased`: the gross is a liability and not revenue. Both
+     * booking would put the claim on the books twice. So the document's events
+     * carry `ledger_scope`, and a mapping names the scopes it steps aside for.
+     *
+     * A scope the mapping does NOT name stops loudly. A write-off on a token
+     * document would book the net to 5300 and leave the 2300 liability
+     * standing — balanced, and wrong — so the absence of a rule is a refusal,
+     * not a licence to book as usual.
+     *
+     * @param  array<mixed>  $mapping
+     */
+    private function isBookedElsewhere(OutboxEvent $event, array $mapping): bool
+    {
+        if (! array_key_exists('ledger_scope', $event->payload)) {
+            return false;
+        }
+
+        $scope = $event->payload['ledger_scope'];
+
+        if (! is_string($scope)) {
+            throw UnmappedLedgerEvent::malformedScope($event->name, get_debug_type($scope));
+        }
+
+        $steps = $mapping['skip_scopes'] ?? [];
+
+        if (is_array($steps) && in_array($scope, $steps, true)) {
+            return true;
+        }
+
+        throw UnmappedLedgerEvent::unhandledScope($event->name, $scope);
     }
 
     /**

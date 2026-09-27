@@ -862,8 +862,14 @@ return [
                 // The invoice is the claim on the customer: the whole of it is
                 // receivable, the net is revenue, and the VAT is owed to the
                 // tax authority rather than earned.
+                //
+                // A token-package document is booked by `token_package.*`
+                // below (M6.4b): its events carry `ledger_scope`, and each
+                // mapping lists the scopes it steps aside for. A scope NOT
+                // listed stops the posting — see LedgerMapper.
                 'finalized' => [
                     'description' => 'Billing document finalised',
+                    'skip_scopes' => ['token_package'],
                     'lines' => [
                         ['account' => '1200', 'side' => 'debit', 'amount' => 'total'],
                         ['account' => '4100', 'side' => 'credit', 'amount' => 'net'],
@@ -885,6 +891,7 @@ return [
                 // two lines because a zero line is dropped.
                 'credited' => [
                     'description' => 'Credit note issued',
+                    'skip_scopes' => ['token_package'],
                     'lines' => [
                         ['account' => '4100', 'side' => 'debit', 'amount' => 'net'],
                         ['account' => '2100', 'side' => 'debit', 'amount' => 'tax'],
@@ -933,6 +940,7 @@ return [
                 // `ventpay:ledger-backfill-voids` books the ones voided before.
                 'voided' => [
                     'description' => 'Billing document voided',
+                    'skip_scopes' => ['token_package'],
                     'lines' => [
                         ['account' => '4100', 'side' => 'debit', 'amount' => 'outstanding_net'],
                         ['account' => '2100', 'side' => 'debit', 'amount' => 'outstanding_tax'],
@@ -1014,25 +1022,57 @@ return [
             // Tokens are the customer's money until they are used. Booked as
             // revenue on purchase, the balance sheet would overstate earnings
             // by every token ever sold and not spent.
+            //
+            // A SINGLE-PURPOSE VOUCHER (owner decision, 2026-09-26, M6.4b):
+            // the place of supply and the rate are known when the package is
+            // sold, so the VAT is due then, with the fiscal invoice — and the
+            // liability is the NET. What consumption and expiry release is
+            // the lot's net value; the tax is not touched again.
+            //
+            // The document these belong to is finalised, credited and voided
+            // like any other, but its `billing_document.*` events carry
+            // `ledger_scope: token_package` and step aside: the lines here
+            // replace them, revenue (4100) with the liability (2300).
             'token_package' => [
                 'purchased' => [
                     'description' => 'Token package purchased',
                     'lines' => [
-                        ['account' => '1200', 'side' => 'debit', 'amount' => 'amount'],
-                        ['account' => '2300', 'side' => 'credit', 'amount' => 'amount'],
+                        ['account' => '1200', 'side' => 'debit', 'amount' => 'total'],
+                        ['account' => '2300', 'side' => 'credit', 'amount' => 'net'],
+                        ['account' => '2100', 'side' => 'credit', 'amount' => 'tax'],
+                    ],
+                ],
+                // The credit note's lines with the liability in place of
+                // revenue. Only unspent value can be credited — that is the
+                // producer's rule (M6.4b PR 6); the mapper books the net it is
+                // given.
+                'credited' => [
+                    'description' => 'Token package credited',
+                    'lines' => [
+                        ['account' => '2300', 'side' => 'debit', 'amount' => 'net'],
+                        ['account' => '2100', 'side' => 'debit', 'amount' => 'tax'],
+                        ['account' => '1200', 'side' => 'credit', 'amount' => 'receivable_relief'],
+                        ['account' => '2400', 'side' => 'credit', 'amount' => 'refund_due'],
+                    ],
+                ],
+                // Only an unpaid document is voided, and tokens reach the
+                // wallet on payment — so nothing voided here was ever spent.
+                'voided' => [
+                    'description' => 'Token package voided',
+                    'lines' => [
+                        ['account' => '2300', 'side' => 'debit', 'amount' => 'outstanding_net'],
+                        ['account' => '2100', 'side' => 'debit', 'amount' => 'outstanding_tax'],
+                        ['account' => '1200', 'side' => 'credit', 'amount' => 'outstanding'],
                     ],
                 ],
             ],
-            // The producer of these three is the PAID purchase flow, which does
-            // not exist yet: a token package is a one_time catalogue item, and
-            // the money reaches here through a billing document. The Metering
-            // module counts tokens and emits `token_wallet.*` events for
-            // consumers; it cannot book them, because releasing a liability
-            // needs a value per token and nobody has priced one.
-            //
-            // HUMAN-QUEUE #52 carries the question, and it is an accountant's:
-            // what a consumed token is worth when a package was bought at a
-            // discount, and how the remainder rounds.
+            // Released at the lot's NET value, per allocation (M6.4b PR 5):
+            // the remaining value split by largest remainder
+            // (`Allocator::largestRemainder`) as [allocated, remaining] tokens,
+            // a tie going to the allocated part, and the allocation that
+            // exhausts a lot takes the whole remainder — so
+            // what a lot releases sums to exactly its net. The payload's
+            // `amount_minor` is that value.
             'tokens' => [
                 'consumed' => [
                     'description' => 'Tokens consumed',

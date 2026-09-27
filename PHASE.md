@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** a dunning maradék rései (utána: M6.4b → M6.5 → nyitott tételek)
+**Aktuális packet:** M6.4b — token-lánc ÁFÁ-val (PR 1: leképzés + aranyminták; utána: M6.5 → nyitott tételek)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---

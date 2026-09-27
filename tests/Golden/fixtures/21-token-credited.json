@@ -1,0 +1,33 @@
+{
+  "name": "Kifizetett, el nem költött token-csomag jóváírása és visszatérítése",
+  "source": "A token-bizonylat helyesbítője a KÖTELEZETTSÉGET fordítja vissza (2300), nem a bevételt (4100) — a token-csomag soha nem volt bevétel. Az ÁFA visszajár (2100 tartozik), és mivel a bizonylat ki volt fizetve, a teljes bruttó visszajáró (2400), amit a refund fizet ki. A `billing_document.finalized` és a `billing_document.credited` a `ledger_scope: token_package` jelzéssel érkezik, és NEM könyvel: a token-bizonylat könyvelése a `token_package.*` eseményeké, különben a bevétel (4100) és a kötelezettség (2300) is felvenné ugyanazt az összeget. A nettó hatás nulla. Tulajdonosi döntés, 2026-09-26 (M6.4b terv, jóváhagyva): a token-csomag EGYCÉLÚ UTALVÁNY — a teljesítés helye és az adókulcs kibocsátáskor ismert, tehát az ÁFA a vásárláskor (a fiskális számla kiállításakor) keletkezik, nem a fogyasztáskor. A 2300-as kötelezettség ezért a NETTÓ, a 2100 az ÁFA, a vevőkövetelés a bruttó; a fogyasztás és a lejárat a tétel nettó értékéből szabadít fel.",
+  "net_zero": true,
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-21", "total_minor": 63500, "tax_minor": 13500, "ledger_scope": "token_package", "currency": "HUF"}},
+    {"name": "token_package.purchased", "payload": {"package_id": "tp-21", "billing_document_id": "bd-21", "total_minor": 63500, "tax_minor": 13500, "currency": "HUF"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-21", "amount_minor": 63500, "currency": "HUF"}},
+    {"name": "billing_document.credited", "payload": {"billing_document_id": "bd-21", "total_minor": 63500, "tax_minor": 13500, "receivable_relief_minor": 0, "refund_due_minor": 63500, "ledger_scope": "token_package", "currency": "HUF"}},
+    {"name": "token_package.credited", "payload": {"package_id": "tp-21", "billing_document_id": "bd-21", "total_minor": 63500, "tax_minor": 13500, "receivable_relief_minor": 0, "refund_due_minor": 63500, "currency": "HUF"}},
+    {"name": "payment.refunded", "payload": {"payment_id": "p-21", "amount_minor": 63500, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Token package purchased", "currency": "HUF", "lines": [
+      ["1200", "D", 63500, 63500],
+      ["2300", "C", 50000, 50000],
+      ["2100", "C", 13500, 13500]
+    ]},
+    {"description": "Payment succeeded", "currency": "HUF", "lines": [
+      ["1100", "D", 63500, 63500],
+      ["1200", "C", 63500, 63500]
+    ]},
+    {"description": "Token package credited", "currency": "HUF", "lines": [
+      ["2300", "D", 50000, 50000],
+      ["2100", "D", 13500, 13500],
+      ["2400", "C", 63500, 63500]
+    ]},
+    {"description": "Refund paid out", "currency": "HUF", "lines": [
+      ["2400", "D", 63500, 63500],
+      ["1100", "C", 63500, 63500]
+    ]}
+  ]
+}

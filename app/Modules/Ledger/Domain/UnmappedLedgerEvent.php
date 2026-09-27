@@ -58,4 +58,17 @@ final class UnmappedLedgerEvent extends RuntimeException
     {
         return new self("The ledger mapping for '{$event}' asks for amount role '{$role}', which no event provides.");
     }
+
+    public static function unhandledScope(string $event, string $scope): self
+    {
+        return new self(
+            "Event '{$event}' carries ledger_scope '{$scope}', and its mapping does not step aside for it. "
+            .'Booking it as usual would state something untrue about a document another event books.'
+        );
+    }
+
+    public static function malformedScope(string $event, string $type): self
+    {
+        return new self("Event '{$event}' carries ledger_scope as {$type}; a scope is a name, and an unreadable one is not a reason to book as usual.");
+    }
 }

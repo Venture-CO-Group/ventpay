@@ -1,0 +1,18 @@
+{
+  "name": "Token-csomag fordított adózással — nincs ÁFA-sor",
+  "source": "Uniós B2B vevő, fordított adózás: a vásárlásnak nincs ÁFÁ-ja, és ez HIÁNYZÓ sor, nem nulla forintos (ugyanaz az elv, mint a 03-asban). A kötelezettség a teljes összeg, mert a nettó egyenlő a bruttóval. v1-ben csak forintos csomag létezik (M6.4b terv, 2. pont). Tulajdonosi döntés, 2026-09-26 (M6.4b terv, jóváhagyva): a token-csomag EGYCÉLÚ UTALVÁNY — a teljesítés helye és az adókulcs kibocsátáskor ismert, tehát az ÁFA a vásárláskor (a fiskális számla kiállításakor) keletkezik, nem a fogyasztáskor. A 2300-as kötelezettség ezért a NETTÓ, a 2100 az ÁFA, a vevőkövetelés a bruttó; a fogyasztás és a lejárat a tétel nettó értékéből szabadít fel.",
+  "events": [
+    {"name": "token_package.purchased", "payload": {"package_id": "tp-19", "billing_document_id": "bd-19", "total_minor": 50000, "tax_minor": 0, "currency": "HUF"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-19", "amount_minor": 50000, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Token package purchased", "currency": "HUF", "lines": [
+      ["1200", "D", 50000, 50000],
+      ["2300", "C", 50000, 50000]
+    ]},
+    {"description": "Payment succeeded", "currency": "HUF", "lines": [
+      ["1100", "D", 50000, 50000],
+      ["1200", "C", 50000, 50000]
+    ]}
+  ]
+}

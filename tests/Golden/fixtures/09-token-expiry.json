@@ -1,19 +1,20 @@
 {
   "name": "Token lejárat",
-  "source": "A lejárat ugyanúgy bevétel, mint a fogyasztás: a szolgáltatási kötelezettség megszűnt, és ami mögötte állt, az a miénk. A különbség nem a könyvelésben van, hanem abban, hogy a vevő nem kapott érte semmit — ezért kell a lejárat előtti értesítés (spec 16).",
+  "source": "A lejárat ugyanúgy bevétel, mint a fogyasztás: a szolgáltatási kötelezettség megszűnt, és ami mögötte állt, az a miénk. A különbség nem a könyvelésben van, hanem abban, hogy a vevő nem kapott érte semmit — ezért kell a lejárat előtti értesítés (spec 16). Tulajdonosi döntés, 2026-09-26 (M6.4b terv, jóváhagyva): a token-csomag EGYCÉLÚ UTALVÁNY — a teljesítés helye és az adókulcs kibocsátáskor ismert, tehát az ÁFA a vásárláskor (a fiskális számla kiállításakor) keletkezik, nem a fogyasztáskor. A 2300-as kötelezettség ezért a NETTÓ, a 2100 az ÁFA, a vevőkövetelés a bruttó; a fogyasztás és a lejárat a tétel nettó értékéből szabadít fel. A lejárat NEM korrigálja az ÁFÁ-t: egycélú utalványnál a fel nem használt rész ÁFÁ-ja nem jár vissza.",
   "events": [
-    {"name": "token_package.purchased", "payload": {"package_id": "tp-9", "amount_minor": 50000, "currency": "HUF"}},
-    {"name": "payment.succeeded", "payload": {"payment_id": "p-9", "amount_minor": 50000, "currency": "HUF"}},
+    {"name": "token_package.purchased", "payload": {"package_id": "tp-9", "billing_document_id": "bd-9", "total_minor": 63500, "tax_minor": 13500, "currency": "HUF"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-9", "amount_minor": 63500, "currency": "HUF"}},
     {"name": "tokens.expired", "payload": {"wallet_id": "w-9", "amount_minor": 2000, "currency": "HUF"}}
   ],
   "expected_entries": [
     {"description": "Token package purchased", "currency": "HUF", "lines": [
-      ["1200", "D", 50000, 50000],
-      ["2300", "C", 50000, 50000]
+      ["1200", "D", 63500, 63500],
+      ["2300", "C", 50000, 50000],
+      ["2100", "C", 13500, 13500]
     ]},
     {"description": "Payment succeeded", "currency": "HUF", "lines": [
-      ["1100", "D", 50000, 50000],
-      ["1200", "C", 50000, 50000]
+      ["1100", "D", 63500, 63500],
+      ["1200", "C", 63500, 63500]
     ]},
     {"description": "Tokens expired", "currency": "HUF", "lines": [
       ["2300", "D", 2000, 2000],
