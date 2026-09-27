@@ -197,7 +197,7 @@ final class VentpayPruneFiscalCommand extends Command
                     resourceType: 'fiscal_document',
                     resourceId: (string) $document->id,
                     actor: $this->actors->actor(),
-                    changes: ['reason' => 'retention', 'cutoff' => $line->toIso8601String()],
+                    changes: ['reason' => 'retention', 'cutoff' => $line->toIso8601String(), 'file' => $document->pdf_reference !== null],
                 ));
 
                 $pdfs++;
@@ -227,14 +227,34 @@ final class VentpayPruneFiscalCommand extends Command
         // of the customer's invoices is still inside the horizon: it exists
         // to correct those invoices, and outlives them for no reason.
         $buyers = (int) $owner->transaction(function () use ($owner, $connectionName, $tenantId, $line): int {
+            // Kept while ANY of the customer's billing documents still needs
+            // it: one with a fiscal document inside the horizon or not issued
+            // yet — and one with no issued fiscal document at all, whose
+            // invoice may still be coming and would be built from this row.
             $removed = $owner->table('fiscal_buyers')
                 ->where('tenant_id', $tenantId)
                 ->whereNotExists(fn ($query) => $query
-                    ->from('fiscal_documents')
-                    ->join('billing_documents', 'billing_documents.id', '=', 'fiscal_documents.billing_document_id')
-                    ->where('fiscal_documents.tenant_id', $tenantId)
+                    ->from('billing_documents')
+                    ->where('billing_documents.tenant_id', $tenantId)
                     ->whereColumn('billing_documents.customer_id', 'fiscal_buyers.customer_id')
-                    ->where(fn ($inner) => $inner->whereNull('fiscal_documents.issued_at')->orWhere('fiscal_documents.issued_at', '>=', $line)))
+                    ->where(fn ($needs) => $needs
+                        // No finished fiscal document before the line: an
+                        // issued one, or one a person abandoned (terminal,
+                        // nothing will retry it) — dated by its creation.
+                        ->whereNotExists(fn ($finished) => $finished
+                            ->from('fiscal_documents')
+                            ->whereColumn('fiscal_documents.billing_document_id', 'billing_documents.id')
+                            ->where(fn ($done) => $done
+                                ->where(fn ($issued) => $issued->where('fiscal_documents.state', 'issued')->where('fiscal_documents.issued_at', '<', $line))
+                                ->orWhere(fn ($abandoned) => $abandoned->where('fiscal_documents.state', 'abandoned')->where('fiscal_documents.created_at', '<', $line))))
+                        // Or one still open (pending, failed) or issued
+                        // inside the horizon.
+                        ->orWhereExists(fn ($recent) => $recent
+                            ->from('fiscal_documents')
+                            ->whereColumn('fiscal_documents.billing_document_id', 'billing_documents.id')
+                            ->where(fn ($open) => $open
+                                ->whereIn('fiscal_documents.state', ['pending', 'failed'])
+                                ->orWhere('fiscal_documents.issued_at', '>=', $line)))))
                 ->delete();
 
             if ($removed > 0) {

@@ -228,3 +228,41 @@ it('az elfelejtett vevő megőrzött adata a horizonton túl megy, a horizonton 
     expect(DB::table('fiscal_buyers')->where('customer_id', $customerOf($old))->exists())->toBeFalse()
         ->and(DB::table('fiscal_buyers')->where('customer_id', $customerOf($recent))->exists())->toBeTrue();
 });
+
+it('a megőrzött vevő marad, ha egy bizonylatához még nincs kiállított számla', function () {
+    // Egy régi, lezárt bizonylat, aminek a számlája még nem jött létre
+    // (aszinkron kiállítás, hiányzó számlázó fiók): a számla ebből a sorból
+    // épülne, tehát nem mehet el.
+    $documentId = $this->createBillingDocument($this->tenant->id, 'HUF');
+    $customerId = (string) DB::table('billing_documents')->where('id', $documentId)->value('customer_id');
+
+    DB::table('fiscal_buyers')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'customer_id' => $customerId,
+        'name' => 'Megőrzött Vevő', 'country' => 'HU', 'postal_code' => '1011', 'city' => 'Budapest',
+        'street' => 'Fő utca 1.', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertSuccessful();
+
+    expect(DB::table('fiscal_buyers')->where('customer_id', $customerId)->exists())->toBeTrue();
+});
+
+it('egy régen félbehagyott számla nem tartja meg örökre a vevőadatot', function () {
+    $documentId = $this->createBillingDocument($this->tenant->id, 'HUF');
+    $customerId = (string) DB::table('billing_documents')->where('id', $documentId)->value('customer_id');
+
+    DB::table('fiscal_documents')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'billing_document_id' => $documentId,
+        'invoicer_account_id' => $this->account, 'kind' => 'invoice', 'state' => 'abandoned',
+        'idempotency_key' => 'k-felbe', 'created_at' => Carbon::parse('2016-03-01T10:00:00Z'), 'updated_at' => now(),
+    ]);
+    DB::table('fiscal_buyers')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'customer_id' => $customerId,
+        'name' => 'Megőrzött Vevő', 'country' => 'HU', 'postal_code' => '1011', 'city' => 'Budapest',
+        'street' => 'Fő utca 1.', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertSuccessful();
+
+    expect(DB::table('fiscal_buyers')->where('customer_id', $customerId)->exists())->toBeFalse();
+});
