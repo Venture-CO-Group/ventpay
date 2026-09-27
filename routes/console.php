@@ -118,6 +118,14 @@ Schedule::command('ventpay:prune-gateway-events')
 // and it should not get one just to enable a prune.
 Schedule::command('ventpay:prune-kernel')->dailyAt('03:20')->name('ventpay:prune-kernel');
 
+// M6.6d: token movements that net to zero, folded into an opening row
+// (HUMAN-QUEUE #54). Every balance stays; the check runs inside the fold.
+Schedule::command('ventpay:compact-tokens')
+    ->monthlyOn(3, '03:50')
+    ->name('ventpay:compact-tokens')
+    ->onOneServer()
+    ->withoutOverlapping(120);
+
 // M6.6b: the eight-year horizon — audit rows and archived invoice PDFs past
 // the fiscal retention (HUMAN-QUEUE #10, #12, #50). Monthly: the line moves
 // once a year, and a month late is still inside the law.

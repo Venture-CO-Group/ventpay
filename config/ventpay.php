@@ -106,6 +106,7 @@ return [
             'fiscal_documents',
             'fiscal_document_attempts',
             'fiscal_buyers',
+            'token_compacted_keys',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -762,6 +763,11 @@ return [
         // evidence (HUMAN-QUEUE #47): for a sole trader the VAT number
         // identifies a person, and nothing needs it once the cache has aged.
         'unused_vies_check_days' => 90,
+        // How long token movements are kept in detail before
+        // `ventpay:compact-tokens` folds what nets to zero into an opening
+        // row (HUMAN-QUEUE #54). Long enough to answer "you charged me four
+        // times for the same signature" about last year's usage.
+        'token_detail_days' => 400,
         // `accounting_periods.closed_by` is a ventSSO subject and therefore
         // personal data, and it has no prune of its own on purpose: who closed
         // a month is part of the fiscal record the eight years above cover,

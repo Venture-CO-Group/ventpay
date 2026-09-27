@@ -6058,3 +6058,18 @@ családi integrációkat.
       verifier — HUMAN-QUEUE #80
 - [ ] a megőrzés utáni purge parancs (2035+)
 
+## M6.6d — token-tömörítés nyitóegyenleggel (2026-09-27)
+
+Ág: `feat/m6-token-compaction`. HUMAN-QUEUE #54.
+
+- [x] **`ventpay:compact-tokens`** (havonta, owner kapcsolaton): a
+      `token_detail_days`-nél (400) régebbi mozgásokból csak a zárt, nullára
+      kijövő halmaz megy — kimerült tételek és a pontosan belőlük húzó, teljesen
+      allokált levonások; helyükre `opening` sor. Az egyenleg = mozgások összege
+      a commit előtt ellenőrizve; a tárca zárja alatt; második futásra semmi
+- [x] **tombstone**: a törölt fogyasztási kulcsok kulcsolt digestje
+      (`token_compacted_keys`, a használati hivatkozások HMAC-je külön
+      hatókörrel); a fogyasztás előtte és a tárca zárja alatt is ellenőrzi
+- [x] tesztek: összevonás, tombstone, részben elhasznált tétel, vegyes húzás,
+      idempotencia, véletlen történet invariánsa, minimum egy év
+

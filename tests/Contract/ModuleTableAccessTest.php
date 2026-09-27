@@ -48,7 +48,7 @@ $ownership = [
     // kerül pénzbe" ígéretet kerüli meg.
     'Metering' => [
         'meters', 'usage_records', 'usage_reference_digests',
-        'token_wallets', 'token_transactions', 'token_allocations',
+        'token_wallets', 'token_transactions', 'token_allocations', 'token_compacted_keys',
     ],
 ];
 
