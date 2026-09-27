@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** #73 — az adó és a számlázási lánc bekötése (utána M6.6 törlési út → #69 → dunning-rések → M6.4b → M6.5)
+**Aktuális packet:** #73 (2/2) — a számlázási lánc bekötése (utána M6.6 törlési út → #69 → dunning-rések → M6.4b → M6.5)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5941,6 +5941,39 @@ családi integrációkat.
       címet kapnak (`untaxed_customer()`), így az összegeik nem változnak, és
       ez ki is van mondva. Cím nélküli vevő bizonylata ma jogosan nem
       véglegesíthető
-- [ ] **(2/2) a lánc bekötése** — lásd HUMAN-QUEUE #73: sem a futás, sem a
-      véglegesítés, sem az első terhelés nincs ütemezve vagy meghívva
+- [x] **a két review nyomán**: a teljesítés napja EGY nap (`SupplyDate`), amit
+      a kulcs és a számla is olvas — az első változat a sor adópontjára kérdezte
+      a kulcsot, a számla az időszak végét írta ki (blokkoló, javítva); a
+      `finalize()` eldöntött döntést és sor=fej adót követel; az azonosító-ág
+      javítva; a teljesítménykapu a valódi adóúton méri (10 000 → 169 mp)
+
+## #73 (2/2) — a számlázási lánc (2026-09-27)
+
+Ág: `feat/m6-billing-pipeline`.
+
+- [x] **`ventpay:bill`**, óránként, bérlőnként, saját hibahatárral: futás →
+      felülvizsgálat-újraértékelés → véglegesítés → első terhelés
+      (`RunBillingCycle`, Billing Application; a táblák kérdései a
+      `BillingCycleDocuments` szerződés mögött)
+- [x] **a futás az órára kulcsolva**: egy újraindított vagy átfedő óra
+      ugyanahhoz a futáshoz csatlakozik
+- [x] **az újraértékelés HELYBEN írja az adót** (fej, sorok, döntés, audit
+      `billing_document.tax_decided`), nem új bizonylatot: az időszak a draft
+      létrejöttekor lezárult. Zár alatt, újraellenőrzéssel
+- [x] **terhelés csak `PAYMENTS_LIVE` mellett**: a null gateway minden
+      terhelésre sikert felel, és a lánc pénz nélkül jelölne fizetettnek
+- [x] **egy első terhelés**: amin volt bármilyen fizetés, azt nem terheli —
+      egy bukott kísérlet után a dunningé. Csak a 7 napos ablakon belül
+      véglegesítettet, hogy az élesítés ne söpörje végig a régi bizonylatokat
+- [x] a „futásból született” a `subscription_id`-ből olvasva, nem a
+      `billing_run_id`-ből: a futásnapló metszhető, és a hivatkozás vele nullázódik
+- [x] **a két review nyomán**: az ok változása is auditba kerül
+      (`billing_document.tax_review_changed`), a `tax_decided` a korábbi
+      összegeket is viszi; az értékelés a sorzár ELŐTT fut (VIES), a zár alatt
+      csak újraellenőrzés és írás; a #73 előtti, döntés nélküli draftokat a kör
+      értékeli, ahelyett hogy óránként elbukna rajtuk; `onOneServer`, 120 perces
+      zár; bérlőhiba a logba is; az ablakon kívüli, soha nem terhelt bizonylatok
+      számlálója; tesztek az ablak szélére és a két hibahatárra
+- [ ] a lánc nyitott szélei — HUMAN-QUEUE #76 (kártya nélküli ügyfél
+      értesítése, csak törölt fizetéses bizonylat, élesítési lépés)
 

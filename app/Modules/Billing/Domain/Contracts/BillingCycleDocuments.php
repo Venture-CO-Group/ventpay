@@ -1,0 +1,59 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Billing\Domain\Contracts;
+
+use Illuminate\Support\Carbon;
+
+/**
+ * The documents the billing cycle moves along (HUMAN-QUEUE #73, 2/2).
+ *
+ * The run raises drafts; nothing used to move them further. These are the
+ * questions the cycle asks of Billing's own tables, kept here so the cycle
+ * itself reads no table.
+ */
+interface BillingCycleDocuments
+{
+    /**
+     * Drafts the run parked for a tax review, oldest first.
+     *
+     * @return list<string>
+     */
+    public function awaitingTaxReview(): array;
+
+    /**
+     * Asks the Tax module again about one parked draft, and when it can now
+     * decide, writes the tax into the draft IN PLACE — header, lines and the
+     * determination — rather than raising a new document: the period was
+     * settled when the draft was raised.
+     *
+     * @return bool whether the tax is now decided
+     */
+    public function reassessTax(string $documentId): bool;
+
+    /**
+     * Run-raised drafts whose tax is decided, oldest first.
+     *
+     * @return list<string>
+     */
+    public function readyToFinalize(): array;
+
+    /**
+     * Run-raised documents still open that were finalised at or after
+     * `$since` AND whose period ended at or after it, oldest first — the
+     * candidates for a first charge.
+     *
+     * @return list<string>
+     */
+    public function openFinalizedSince(Carbon $since): array;
+
+    /**
+     * Run-raised documents still open that were finalised, or whose period
+     * ended, BEFORE `$before` — outside the first-charge window. The cycle counts the uncharged ones so
+     * they are seen rather than silently left open.
+     *
+     * @return list<string>
+     */
+    public function openFinalizedBefore(Carbon $before): array;
+}

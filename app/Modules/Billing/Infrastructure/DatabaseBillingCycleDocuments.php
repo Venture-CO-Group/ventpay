@@ -1,0 +1,252 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Billing\Infrastructure;
+
+use App\Modules\Billing\Domain\Contracts\BillingCycleDocuments;
+use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Date;
+
+final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocuments
+{
+    public function __construct(
+        private DatabaseManager $database,
+        private Currencies $currencies,
+        private DocumentTax $tax,
+        private TaxDeterminations $determinations,
+        private AuditLog $audit,
+        private CurrentActor $actors,
+    ) {}
+
+    /**
+     * Parked drafts — and run-raised drafts with neither a reason nor a
+     * determination: those were raised before #73 wired the tax in, carry a
+     * hardcoded zero, and `finalize()` refuses them. Left out, they failed
+     * every hour for ever; here they get the tax asked for like any other.
+     */
+    public function awaitingTaxReview(): array
+    {
+        $parked = $this->ids($this->drafts()->whereNotNull('tax_review_reason'));
+
+        $undetermined = array_values(array_filter(
+            $this->ids($this->drafts()->whereNull('tax_review_reason')),
+            fn (string $id): bool => $this->determinations->forDocument($id) === null,
+        ));
+
+        return array_values(array_unique([...$parked, ...$undetermined]));
+    }
+
+    public function reassessTax(string $documentId): bool
+    {
+        // Assessed BEFORE the lock. The engine may call VIES for a
+        // cross-border business customer, and a slow VIES must not hold the
+        // draft's row — a finalise or an operator waiting on it would wait for
+        // the network. Under the lock only the re-check and the write happen,
+        // and an assessment of a draft that moved meanwhile is thrown away.
+        $row = $this->table('billing_documents')->where('id', $documentId)->first();
+
+        if ($row === null || ! $this->needsTax($row, $documentId)) {
+            return false;
+        }
+
+        $currency = $this->currencies->get((string) $row->currency);
+        $lines = $this->linesOf($documentId);
+
+        $assessed = $this->tax->assess(
+            (string) $row->customer_id,
+            Money::of((int) $row->subtotal_minor, $currency),
+            $lines->map(fn (object $line): array => [
+                'amount' => Money::of((int) $line->amount_minor, $currency),
+                'tax_point_at' => Carbon::parse((string) $line->tax_point_at),
+            ])->all(),
+            Carbon::parse((string) $row->period_end),
+        );
+
+        return (bool) $this->database->connection()->transaction(function () use ($documentId, $row, $lines, $assessed, $currency): bool {
+            // Held, and re-checked: two cycles reassessing the same draft
+            // would otherwise both record a determination, and the second
+            // would hit the one-per-document index mid-transaction.
+            $locked = $this->table('billing_documents')->where('id', $documentId)->lockForUpdate()->first();
+
+            if ($locked === null
+                || ! $this->needsTax($locked, $documentId)
+                || (int) $locked->subtotal_minor !== (int) $row->subtotal_minor
+                || $this->fingerprint($this->linesOf($documentId)) !== $this->fingerprint($lines)) {
+                return false;
+            }
+
+            $now = Date::now();
+
+            if ($assessed->decision === null) {
+                if ($assessed->reviewReason !== $locked->tax_review_reason) {
+                    // Still undecidable, for a different reason now — the one
+                    // a person reads should be the current one. A domain write,
+                    // so it goes into the audit like every other.
+                    $this->table('billing_documents')->where('id', $documentId)->update([
+                        'tax_review_reason' => $assessed->reviewReason,
+                        'updated_at' => $now,
+                    ]);
+
+                    $this->audit->record(
+                        action: 'billing_document.tax_review_changed',
+                        resourceType: 'billing_document',
+                        resourceId: $documentId,
+                        actor: $this->actors->actor(),
+                        changes: [
+                            'previous_review_reason' => $locked->tax_review_reason === null ? null : (string) $locked->tax_review_reason,
+                            'review_reason' => (string) $assessed->reviewReason,
+                        ],
+                    );
+                }
+
+                return false;
+            }
+
+            foreach ($lines as $index => $line) {
+                $this->table('billing_document_lines')->where('id', $line->id)->update([
+                    'tax_rate_id' => $assessed->decision->taxRateId,
+                    'tax_amount_minor' => $assessed->lineTax($index),
+                    'updated_at' => $now,
+                ]);
+            }
+
+            // The tax base is the subtotal — the run writes no header discount
+            // (`discount_minor` is always 0 today). The day one is written, the
+            // base has to become subtotal + discount, or the discount is taxed.
+            $total = (int) $locked->subtotal_minor + (int) $locked->discount_minor + $assessed->tax->amountMinor;
+
+            $this->table('billing_documents')->where('id', $documentId)->update([
+                'tax_minor' => $assessed->tax->amountMinor,
+                'total_minor' => $total,
+                'tax_review_reason' => null,
+                'updated_at' => $now,
+            ]);
+
+            $this->determinations->record($documentId, $assessed->decision);
+
+            // The amount on this draft changed after it was raised; the audit
+            // has to say from what and why, or "where did this total come
+            // from" has no answer a year later.
+            $this->audit->record(
+                action: 'billing_document.tax_decided',
+                resourceType: 'billing_document',
+                resourceId: $documentId,
+                actor: $this->actors->actor(),
+                changes: [
+                    'previous_review_reason' => $locked->tax_review_reason === null ? null : (string) $locked->tax_review_reason,
+                    'previous_tax_minor' => (int) $locked->tax_minor,
+                    'previous_total_minor' => (int) $locked->total_minor,
+                    'tax_minor' => $assessed->tax->amountMinor,
+                    'total_minor' => $total,
+                    'currency' => $currency->code,
+                ],
+            );
+
+            return true;
+        });
+    }
+
+    // "Run-raised" is read from the subscription, not from `billing_run_id`:
+    // the run's log is prunable and the reference is nulled with it, and a
+    // draft must not fall out of the cycle because its log was tidied away.
+    public function readyToFinalize(): array
+    {
+        return array_values(array_filter(
+            $this->ids($this->drafts()->whereNull('tax_review_reason')),
+            fn (string $id): bool => $this->determinations->forDocument($id) !== null,
+        ));
+    }
+
+    // Recent by BOTH clocks. A draft raised long ago and finalised only today
+    // — a pre-#73 draft the cycle has just given its tax — carries today's
+    // `finalized_at`, and on that clock alone it would be charged for a period
+    // that ended months back: the very mass charge the window exists to stop
+    // (second reviewer, PR #64).
+    public function openFinalizedSince(Carbon $since): array
+    {
+        return $this->ids($this->table('billing_documents')
+            ->where('status', DocumentStatus::Open->value)
+            ->whereNotNull('subscription_id')
+            ->where('finalized_at', '>=', $since)
+            ->where('period_end', '>=', $since));
+    }
+
+    public function openFinalizedBefore(Carbon $before): array
+    {
+        return $this->ids($this->table('billing_documents')
+            ->where('status', DocumentStatus::Open->value)
+            ->whereNotNull('subscription_id')
+            ->where(fn (Builder $query) => $query
+                ->where('finalized_at', '<', $before)
+                ->orWhere('period_end', '<', $before)));
+    }
+
+    /**
+     * A draft that still needs its tax: parked with a reason, or carrying no
+     * determination at all.
+     */
+    private function needsTax(object $row, string $documentId): bool
+    {
+        if ($row->status !== DocumentStatus::Draft->value) {
+            return false;
+        }
+
+        return $row->tax_review_reason !== null || $this->determinations->forDocument($documentId) === null;
+    }
+
+    /**
+     * @return Collection<int, \stdClass>
+     */
+    private function linesOf(string $documentId): Collection
+    {
+        return $this->table('billing_document_lines')
+            ->where('billing_document_id', $documentId)
+            ->orderBy('line_number')
+            ->get(['id', 'amount_minor', 'tax_point_at'])
+            ->values();
+    }
+
+    /**
+     * The lines as the assessment saw them: which rows, what amount, which
+     * day. A draft rebuilt with the same amounts but different rows would
+     * otherwise pass, and the tax would be written to rows that are gone.
+     *
+     * @param  Collection<int, \stdClass>  $lines
+     * @return list<string>
+     */
+    private function fingerprint(Collection $lines): array
+    {
+        return $lines->map(fn (object $line): string => $line->id.'|'.$line->amount_minor.'|'.$line->tax_point_at)->values()->all();
+    }
+
+    private function drafts(): Builder
+    {
+        return $this->table('billing_documents')
+            ->where('status', DocumentStatus::Draft->value)
+            ->whereNotNull('subscription_id');
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function ids(Builder $query): array
+    {
+        return $query->orderBy('created_at')->orderBy('id')->pluck('id')
+            ->map(fn (mixed $id): string => (string) $id)->values()->all();
+    }
+
+    private function table(string $table): Builder
+    {
+        return $this->database->connection()->table($table);
+    }
+}

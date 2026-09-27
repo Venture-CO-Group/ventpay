@@ -664,6 +664,16 @@ return [
         'vies_endpoint' => env('VIES_ENDPOINT', 'https://ec.europa.eu/taxation_customs/vies/services/checkVatService'),
     ],
 
+    'billing' => [
+        // How far back the billing cycle looks for a finalised document that
+        // was never charged (HUMAN-QUEUE #73). A cycle that died between
+        // finalising and charging picks the document up on the next pass;
+        // one finalised longer ago than this is left to a person rather than
+        // charged by surprise — the first thing PAYMENTS_LIVE would otherwise
+        // do is sweep every open document the system ever raised.
+        'first_charge_window_days' => (int) env('VENTPAY_FIRST_CHARGE_WINDOW_DAYS', 7),
+    ],
+
     'subscriptions' => [
         // How long a subscription may wait for its first payment before it
         // expires (spec 9.1). A day is long enough for a bank to settle and
