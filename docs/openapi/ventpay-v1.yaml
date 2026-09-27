@@ -150,6 +150,11 @@ paths:
         új fejlécet — a fogyasztás akkor is egyszeri.
         A kulcs névtere a BÉRLŐ: ugyanaz a kulcs egy másik tárcára hívói hiba,
         és 409-et kap, nem csendes ingyenszolgáltatást.
+        Ha a kulcshoz tartozó fogyasztás részleteit a megőrzési idő után
+        összevontuk (`consumption-key-reused`, „already been used for a
+        consumption whose details have since been compacted"), szintén 409 jön:
+        a fogyasztás megtörtént és az egyenlegben van, csak az eredeti mozgás
+        már nem adható vissza.
       operationId: consumeTokens
       security:
         - serviceToken: [tokens.write]

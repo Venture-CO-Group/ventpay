@@ -7,6 +7,7 @@ namespace App\Modules\Metering\Infrastructure;
 use App\Modules\Metering\Domain\ConsumptionKeyReused;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Metering\Domain\InsufficientTokens;
+use App\Modules\Metering\Domain\ReferenceDigest;
 use App\Modules\Metering\Domain\TokenMovement;
 use App\Modules\Metering\Domain\TokenWallet;
 use App\Modules\Platform\Domain\Audit\AuditActor;
@@ -46,12 +47,20 @@ use Throwable;
  */
 final readonly class DatabaseTokenWallets implements TokenWallets
 {
+    /**
+     * The scope the tombstones of compacted consumption keys are signed
+     * under — distinct from any meter's, so a usage reference and a token key
+     * that happen to be the same string never collide.
+     */
+    public const COMPACTED_KEY_SCOPE = 'token-consumption-key';
+
     public function __construct(
         private DatabaseManager $database,
         private TenantContext $tenants,
         private Outbox $outbox,
         private AuditLog $audit,
         private CurrentActor $actors,
+        private ReferenceDigest $digests,
     ) {}
 
     public function open(string $customerId, string $productKey): TokenWallet
@@ -244,8 +253,19 @@ final readonly class DatabaseTokenWallets implements TokenWallets
             return $this->sameWalletOrRefuse($existing, $walletId, $consumptionKey, $tokens);
         }
 
+        if ($this->wasCompacted($consumptionKey)) {
+            throw $this->compacted($consumptionKey);
+        }
+
         $outcome = $this->database->connection()->transaction(function () use ($walletId, $tokens, $consumptionKey): TokenMovement|InsufficientTokens|ConsumptionKeyReused {
             $wallet = $this->lock($walletId);
+
+            // Again under the wallet's lock: compaction takes the same lock, so
+            // a key it is removing right now is either still a row (found
+            // above) or already a tombstone (found here) — never neither.
+            if ($this->wasCompacted($consumptionKey)) {
+                return $this->compacted($consumptionKey);
+            }
 
             // ONE reading of the clock for the whole consumption. The lapse
             // decides what expired with it, and the allocation which lots are
@@ -791,6 +811,29 @@ final readonly class DatabaseTokenWallets implements TokenWallets
             'balance' => $balance,
             'threshold' => (int) $threshold,
         ]));
+    }
+
+    /**
+     * Whether this key named a consumption whose details were compacted away
+     * (HUMAN-QUEUE #54). Such a key was used — the use is in the balance —
+     * and a retry must not deduct a second time.
+     */
+    private function wasCompacted(string $consumptionKey): bool
+    {
+        // A tenant nothing was ever compacted for needs no digest at all — and
+        // so no dependency on the reference secret for a plain consumption.
+        if (! $this->database->connection()->table('token_compacted_keys')->where('tenant_id', $this->tenants->id())->exists()) {
+            return false;
+        }
+
+        return $this->database->connection()->table('token_compacted_keys')
+            ->whereIn('key_digest', array_values($this->digests->underEveryKey($this->tenants->id(), self::COMPACTED_KEY_SCOPE, $consumptionKey)))
+            ->exists();
+    }
+
+    private function compacted(string $consumptionKey): ConsumptionKeyReused
+    {
+        return new ConsumptionKeyReused($consumptionKey, 'a consumption whose details have since been compacted');
     }
 
     private function write(

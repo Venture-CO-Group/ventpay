@@ -392,6 +392,7 @@ export default {
         expiry: 'Expiry',
         adjustment: 'Adjustment',
         refund: 'Refund',
+        opening: 'Earlier history (folded)',
     },
     catalog: {
         plans: 'Plans',

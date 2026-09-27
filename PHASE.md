@@ -6058,3 +6058,27 @@ családi integrációkat.
       verifier — HUMAN-QUEUE #80
 - [ ] a megőrzés utáni purge parancs (2035+)
 
+## M6.6d — token-tömörítés nyitóegyenleggel (2026-09-27)
+
+Ág: `feat/m6-token-compaction`. HUMAN-QUEUE #54.
+
+- [x] **`ventpay:compact-tokens`** (havonta, owner kapcsolaton): a
+      `token_detail_days`-nél (400) régebbi mozgásokból csak a zárt, nullára
+      kijövő halmaz megy — kimerült tételek és a pontosan belőlük húzó, teljesen
+      allokált levonások; helyükre `opening` sor. Az egyenleg = mozgások összege
+      a commit előtt ellenőrizve; a tárca zárja alatt; második futásra semmi
+- [x] **tombstone**: a törölt fogyasztási kulcsok kulcsolt digestje
+      (`token_compacted_keys`, a használati hivatkozások HMAC-je külön
+      hatókörrel); a fogyasztás előtte és a tárca zárja alatt is ellenőrzi
+- [x] tesztek: összevonás, tombstone, részben elhasznált tétel, vegyes húzás,
+      idempotencia, véletlen történet invariánsa, minimum egy év
+- [x] **a két review nyomán**: az `opening` bekerült az enumba és a
+      fordításokba (a tárca adminoldala különben elszállt volna), a CHECK
+      nulla összeget követel; **kikapcsolt kapcsoló mögött** (#52 és a nyom
+      hossza döntésre vár); tárcánkénti hibahatár; paraméterkorlát nélküli
+      allokáció-lekérdezés, darabolt törlés; a fogyasztás tombstone nélküli
+      bérlőnél nem kér digestet; a telepítési ellenőrzés a tombstone-kulcsokat
+      is számolja; kulcsforgatás-, admin-lista-, kikapcsolás- és KAT-teszt;
+      a véletlen történet hat seeddel, a nyitott tételek maradékával
+- [ ] bekapcsolás — HUMAN-QUEUE #54 (#52 könyvelése és a nyom hossza)
+
