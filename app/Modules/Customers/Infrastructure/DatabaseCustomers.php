@@ -20,6 +20,9 @@ use InvalidArgumentException;
 
 final class DatabaseCustomers implements Customers
 {
+    /** What a forgotten customer is called: a placeholder, never a guess. */
+    public const FORGOTTEN_NAME = '[forgotten]';
+
     public function __construct(
         private readonly DatabaseManager $database,
         private readonly TenantContext $tenants,
@@ -87,6 +90,8 @@ final class DatabaseCustomers implements Customers
         ?string $line1 = null,
         ?string $line2 = null,
     ): string {
+        $this->refuseIfForgotten($customerId);
+
         $this->find($customerId);
 
         if (preg_match('/^[A-Z]{2}$/', $country) !== 1) {
@@ -127,6 +132,8 @@ final class DatabaseCustomers implements Customers
 
     public function setTaxIdentity(string $customerId, string $kind, string $value, string $country): string
     {
+        $this->refuseIfForgotten($customerId);
+
         $this->find($customerId);
 
         $now = Date::now();
@@ -187,6 +194,8 @@ final class DatabaseCustomers implements Customers
         ?string $taxIdentityId = null,
         ?string $invoiceEmail = null,
     ): string {
+        $this->refuseIfForgotten($customerId);
+
         $this->find($customerId);
 
         $now = Date::now();
@@ -270,6 +279,67 @@ final class DatabaseCustomers implements Customers
             line1: $address->line1 === null ? null : (string) $address->line1,
             line2: $address->line2 === null ? null : (string) $address->line2,
         );
+    }
+
+    public function forget(string $customerId): void
+    {
+        $this->database->connection()->transaction(function () use ($customerId): void {
+            $row = $this->table('customers')->where('id', $customerId)->lockForUpdate()->first();
+
+            if ($row === null) {
+                throw new InvalidArgumentException("No customer {$customerId} in this tenant.");
+            }
+
+            if ($row->forgotten_at !== null) {
+                return;
+            }
+
+            $now = Date::now();
+
+            // The profile first: its foreign keys to the address and the tax
+            // identity would null themselves on delete anyway, but the invoice
+            // e-mail is its own column and would outlive everything else.
+            $this->table('customer_billing_profiles')->where('customer_id', $customerId)->update([
+                'invoice_email' => null,
+                'billing_address_id' => null,
+                'tax_identity_id' => null,
+                'updated_at' => $now,
+            ]);
+
+            $addresses = $this->table('addresses')->where('customer_id', $customerId)->delete();
+            $identities = $this->table('tax_identities')->where('customer_id', $customerId)->delete();
+
+            $this->table('customers')->where('id', $customerId)->update([
+                'name' => self::FORGOTTEN_NAME,
+                'email' => null,
+                'external_ref' => null,
+                'forgotten_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            // What was done, never what was there.
+            $this->audit->record(
+                action: 'customer.forgotten',
+                resourceType: 'customer',
+                resourceId: $customerId,
+                actor: $this->actors->actor(),
+                changes: ['addresses_deleted' => $addresses, 'tax_identities_deleted' => $identities],
+            );
+        });
+    }
+
+    public function isForgotten(string $customerId): bool
+    {
+        return $this->table('customers')->where('id', $customerId)->whereNotNull('forgotten_at')->exists();
+    }
+
+    private function refuseIfForgotten(string $customerId): void
+    {
+        if ($this->isForgotten($customerId)) {
+            // Emptied on the person's request. Writing an address back onto
+            // the same row would undo the erasure a field at a time.
+            throw new InvalidArgumentException("Customer {$customerId} was forgotten; no personal data may be written to it.");
+        }
     }
 
     public function billingTaxIdentity(string $customerId): ?TaxIdentityRef

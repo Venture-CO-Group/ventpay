@@ -84,4 +84,14 @@ final class CustomersWithHook implements Customers
     {
         return $this->inner->billingTaxIdentity($customerId);
     }
+
+    public function forget(string $customerId): void
+    {
+        $this->inner->forget($customerId);
+    }
+
+    public function isForgotten(string $customerId): bool
+    {
+        return $this->inner->isForgotten($customerId);
+    }
 }

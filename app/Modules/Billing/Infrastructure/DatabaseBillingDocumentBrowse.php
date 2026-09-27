@@ -64,6 +64,14 @@ final readonly class DatabaseBillingDocumentBrowse implements BillingDocumentBro
         );
     }
 
+    public function unsettledCountFor(string $customerId): int
+    {
+        return $this->database->connection()->table('billing_documents')
+            ->where('customer_id', $customerId)
+            ->whereIn('status', [DocumentStatus::Draft->value, DocumentStatus::Open->value])
+            ->count();
+    }
+
     public function detail(string $documentId): ?DocumentRef
     {
         // A uuid before the query: the id comes from a URL, and a non-uuid

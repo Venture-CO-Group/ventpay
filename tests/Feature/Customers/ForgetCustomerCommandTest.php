@@ -1,0 +1,101 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Pricing\PricingModel;
+use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Concerns\RebuildsSchemaWithoutTransaction;
+
+uses(RebuildsSchemaWithoutTransaction::class);
+
+/**
+ * M6.6: a `ventpay:forget-customer` owner-oldali fele. Tranzakció nélkül,
+ * mert az owner kapcsolat nem látja egy nyitott teszttranzakció sorait.
+ */
+beforeEach(function () {
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    app(TenantContext::class)->bind($this->tenant->id);
+
+    $huf = new Currency('HUF', 0);
+    $catalogue = app(Catalogue::class);
+    $plan = $catalogue->createPlan('ventstudio', 'pro', 'Pro');
+    $version = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice($version->id, $huf, 'month', PricingModel::Flat, Money::of(31_000, $huf));
+    $catalogue->publish($version->id);
+
+    $customers = app(Customers::class);
+    $this->customer = $customers->create('Kovács Anna', 'anna@example.test', 'app-user-42')->id;
+    $identity = $customers->setTaxIdentity($this->customer, 'eu_vat', 'HU12345678', 'HU');
+    $customers->setBillingProfile($this->customer, 'HUF', $customers->setBillingAddress($this->customer, 'HU', '1011', 'Budapest', 'Fő utca 1.'), $identity);
+
+    $subscriptions = app(Subscriptions::class);
+    $this->subscription = $subscriptions->create($this->customer, $version->id, 'HUF')->id;
+    $subscriptions->transition($this->subscription, SubscriptionState::Active, 'Anna kérte telefonon');
+    $subscriptions->transition($this->subscription, SubscriptionState::Canceled, 'Anna szerint drága');
+
+    $now = now();
+    DB::table('entitlement_snapshots')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'customer_id' => $this->customer,
+        'version' => 1, 'plan_key' => 'pro', 'status' => 'canceled', 'access' => 'revoked', 'features' => '{}',
+        'etag' => str_repeat('a', 64), 'created_at' => $now, 'updated_at' => $now,
+    ]);
+
+    // Két VIES-ellenőrzés: egyikre egy adódöntés hivatkozik, a másikra nem.
+    $this->citedCheck = (string) Str::uuid();
+    $this->looseCheck = (string) Str::uuid();
+
+    foreach ([$this->citedCheck, $this->looseCheck] as $id) {
+        DB::table('vies_checks')->insert([
+            'id' => $id, 'tenant_id' => $this->tenant->id, 'vat_number' => 'HU12345678', 'country' => 'HU',
+            'requested_at' => $now, 'valid' => true, 'created_at' => $now, 'updated_at' => $now,
+        ]);
+    }
+
+    DB::table('tax_determinations')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'treatment' => 'domestic',
+        'rate_bps' => 0, 'vies_check_id' => $this->citedCheck, 'reference' => '', 'decided_at' => $now,
+        'created_at' => $now, 'updated_at' => $now,
+    ]);
+});
+
+it('a naplókból is kitakarítja a személyt, és ami adóbizonyíték, azt meghagyja', function () {
+    $this->artisan('ventpay:forget-customer', ['customer' => $this->customer, '--tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful();
+
+    expect(DB::table('customers')->where('id', $this->customer)->value('name'))->toBe('[forgotten]')
+        ->and(DB::table('subscription_events')->where('subscription_id', $this->subscription)->whereNotNull('note')->count())->toBe(0)
+        ->and(DB::table('subscription_events')->where('subscription_id', $this->subscription)->where('reason', 'like', '%Anna%')->count())->toBe(0)
+        ->and(DB::table('entitlement_snapshots')->where('customer_id', $this->customer)->count())->toBe(0)
+        ->and(DB::table('audit_logs')->where('resource_type', 'customer')->where('resource_id', $this->customer)
+            ->whereRaw("changes::text like '%app-user-42%'")->count())->toBe(0)
+        ->and(DB::table('vies_checks')->where('id', $this->looseCheck)->exists())->toBeFalse()
+        ->and(DB::table('vies_checks')->where('id', $this->citedCheck)->exists())->toBeTrue();
+});
+
+it('élő előfizetésnél semmihez nem nyúl, és hibával lép ki', function () {
+    $other = app(Customers::class)->create('Nagy Béla')->id;
+    $version = (string) DB::table('plan_versions')->value('id');
+    $subscription = app(Subscriptions::class)->create($other, $version, 'HUF')->id;
+    app(Subscriptions::class)->transition($subscription, SubscriptionState::Active, 'fizetve');
+
+    $this->artisan('ventpay:forget-customer', ['customer' => $other, '--tenant' => $this->tenant->id, '--force' => true])
+        ->assertFailed();
+
+    expect(DB::table('customers')->where('id', $other)->value('name'))->toBe('Nagy Béla')
+        ->and(DB::table('subscription_events')->where('subscription_id', $subscription)->where('reason', 'fizetve')->exists())->toBeTrue();
+});
+
+it('bérlő nélkül nem fut', function () {
+    $this->artisan('ventpay:forget-customer', ['customer' => $this->customer, '--force' => true])->assertFailed();
+
+    expect(DB::table('customers')->where('id', $this->customer)->value('name'))->toBe('Kovács Anna');
+});

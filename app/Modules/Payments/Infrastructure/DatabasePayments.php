@@ -57,6 +57,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use RuntimeException;
+use Throwable;
 
 /**
  * The payment flow (specifikáció 12.2 and 12.3).
@@ -947,6 +948,43 @@ final class DatabasePayments implements Payments
         $method = $this->usablePaymentMethodFor($customerId);
 
         return $method === null ? null : $this->liveMandate($method)?->acceptedCountry;
+    }
+
+    public function forgetPaymentMethods(string $customerId): int
+    {
+        $unreached = 0;
+
+        foreach ($this->table('payment_methods')->where('customer_id', $customerId)->pluck('id') as $id) {
+            try {
+                // Local first inside, provider second — a provider having a bad
+                // minute must not keep the card chargeable here.
+                $this->detachPaymentMethod((string) $id, 'customer_forgotten');
+            } catch (Throwable $e) {
+                // Detached here already; the provider still holds the card.
+                // Counted for a person, and logged by class only.
+                $unreached++;
+
+                Log::warning('ventPay could not detach a forgotten customer\'s card at the provider.', [
+                    'payment_method_id' => (string) $id,
+                    'exception' => $e::class,
+                ]);
+            }
+        }
+
+        $cleared = $this->table('payment_methods')
+            ->where('customer_id', $customerId)
+            ->where(fn (Builder $query) => $query->whereNotNull('brand')->orWhereNotNull('last_four'))
+            ->update(['brand' => null, 'last_four' => null, 'updated_at' => Date::now()]);
+
+        $this->audit->record(
+            action: 'payment_methods.forgotten',
+            resourceType: 'customer',
+            resourceId: $customerId,
+            actor: $this->actors->actor(),
+            changes: ['cleared' => $cleared, 'provider_unreached' => $unreached],
+        );
+
+        return $unreached;
     }
 
     public function detachPaymentMethod(string $paymentMethodId, string $reason): void

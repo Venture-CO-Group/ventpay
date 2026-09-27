@@ -59,8 +59,10 @@ it('az ŐR maga is megszólal — szintetikus párra is', function () {
 
 it('a FOGYASZTÁST egyetlen osztály írja', function () {
     // A prune a tulajdonosi kapcsolaton a referenciát ÜRÍTI, nem ír sort; ő a
-    // megőrzés, nem egy második beszúrási út.
+    // megőrzés, nem egy második beszúrási út. A kérésre-törlés (M6.6a) ugyanezt
+    // teszi egy vevő számlázott soraival, ugyanazzal a `[retention]` jelzővel.
     expect(files_touching('usage_records'))->toBe([
+        'app/Console/Commands/VentpayForgetCustomerCommand.php',
         'app/Console/Commands/VentpayPruneKernelCommand.php',
         'app/Modules/Metering/Infrastructure/DatabaseUsageRecords.php',
     ]);
