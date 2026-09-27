@@ -105,6 +105,7 @@ Route::prefix('v1')
                 Route::post('token-packages', [TokenPackageController::class, 'store']);
                 Route::post('token-packages/{package}/publish', [TokenPackageController::class, 'publish']);
                 Route::post('token-packages/{package}/deactivate', [TokenPackageController::class, 'deactivate']);
+                Route::delete('token-packages/{package}', [TokenPackageController::class, 'discard']);
             });
         });
     });

@@ -181,6 +181,39 @@ final class DatabaseTokenPackages implements TokenPackages
         });
     }
 
+    public function discard(string $packageId): void
+    {
+        $this->database->connection()->transaction(function () use ($packageId): void {
+            $row = $this->lockedRow($packageId);
+
+            if ($row->published_at !== null) {
+                throw TokenPackageRejected::published($packageId);
+            }
+
+            $productId = (string) $row->product_id;
+
+            // The product first, so a concurrent create of the same product
+            // waits here rather than racing the release below.
+            $this->table('products')->where('id', $productId)->lockForUpdate()->first(['id']);
+
+            $this->table('token_packages')->where('id', $packageId)->delete();
+
+            $released = ! $this->table('token_packages')->where('product_id', $productId)->exists();
+
+            if ($released) {
+                $this->table('products')->where('id', $productId)->update(['token_tax_rate_kind' => null, 'updated_at' => Date::now()]);
+            }
+
+            $this->audit->record(
+                action: 'token_package.discarded',
+                resourceType: 'token_package',
+                resourceId: $packageId,
+                actor: $this->actors->actor(),
+                changes: ['product_tax_rate_kind_released' => $released],
+            );
+        });
+    }
+
     public function package(string $packageId): TokenPackageRef
     {
         return $this->packages([$packageId])[$packageId]
@@ -235,6 +268,11 @@ final class DatabaseTokenPackages implements TokenPackages
 
     public function priceFor(string $packageId, string $currency): Money
     {
+        if (! Str::isUuid($packageId)) {
+            // A malformed id from a request is "no such price", not a 500.
+            throw TokenPackageRejected::noPrice($packageId, $currency);
+        }
+
         $amount = $this->table('token_package_prices')
             ->where('token_package_id', $packageId)
             ->where('currency', $currency)
@@ -248,19 +286,19 @@ final class DatabaseTokenPackages implements TokenPackages
     }
 
     /**
-     * @return object{active: bool, published_at: string|null}
+     * @return object{active: bool, published_at: string|null, product_id: string}
      */
     private function lockedRow(string $packageId): object
     {
         $row = Str::isUuid($packageId)
-            ? $this->table('token_packages')->where('id', $packageId)->lockForUpdate()->first(['active', 'published_at'])
+            ? $this->table('token_packages')->where('id', $packageId)->lockForUpdate()->first(['active', 'published_at', 'product_id'])
             : null;
 
         if ($row === null) {
             throw new InvalidArgumentException("No token package {$packageId} in this tenant.");
         }
 
-        /** @var object{active: bool, published_at: string|null} $row */
+        /** @var object{active: bool, published_at: string|null, product_id: string} $row */
         return $row;
     }
 

@@ -12,6 +12,7 @@ use App\Support\Http\CursorPage;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -100,6 +101,14 @@ final class TokenPackageController
         $this->assertVisible($package);
 
         return response()->json(['data' => self::admin($this->packages->deactivate($package))]);
+    }
+
+    public function discard(string $package): Response
+    {
+        $this->assertVisible($package);
+        $this->packages->discard($package);
+
+        return response()->noContent();
     }
 
     /**

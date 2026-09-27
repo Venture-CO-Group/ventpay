@@ -62,6 +62,24 @@ function post_package(string $uri, array $payload, string $tenantId): TestRespon
 }
 
 /**
+ * Az adatbázis a MEGNEVEZETT okból utasítja el — nem egy RLS- vagy
+ * jogosultsági hiba miatt, ami ugyanúgy QueryException volna. Savepointban,
+ * mert egy elutasított utasítás a körülötte lévő tranzakciót is megszakítaná.
+ */
+function refused_with(Closure $write, string $sqlstate): void
+{
+    try {
+        DB::transaction($write);
+    } catch (QueryException $e) {
+        expect($e->getCode())->toBe($sqlstate);
+
+        return;
+    }
+
+    test()->fail('Az adatbázis elfogadta az írást.');
+}
+
+/**
  * @param  array<string, mixed>  $overrides
  * @return array<string, mixed>
  */
@@ -138,6 +156,24 @@ it('a vevői lista termékre szűrhető', function () {
         ->assertJsonPath('data.0.id', $studio);
 });
 
+it('a vevői lista is kurzorral lapoz — nem vág le csendben', function () {
+    foreach (['signatures-100', 'signatures-500'] as $key) {
+        $id = post_package('/v1/catalog/token-packages', package_body(['package_key' => $key]), $this->alpha->id)->json('data.id');
+        post_package("/v1/catalog/token-packages/{$id}/publish", [], $this->alpha->id)->assertOk();
+    }
+
+    $page = $this->withHeaders(['Authorization' => 'Bearer '.package_token($this->alpha->id, 'tokens.read')])
+        ->getJson('/v1/token-packages?limit=1');
+
+    $page->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.key', 'signatures-100');
+
+    $this->withHeaders(['Authorization' => 'Bearer '.package_token($this->alpha->id, 'tokens.read')])
+        ->getJson('/v1/token-packages?limit=1&cursor='.urlencode((string) $page->json('meta.next_cursor')))
+        ->assertOk()
+        ->assertJsonPath('data.0.key', 'signatures-500')
+        ->assertJsonPath('meta.next_cursor', null);
+});
+
 it('az admin lista a piszkozatokat is mutatja, kurzorral', function () {
     post_package('/v1/catalog/token-packages', package_body(), $this->alpha->id)->assertCreated();
     post_package('/v1/catalog/token-packages', package_body(['package_key' => 'signatures-500', 'token_count' => 500]), $this->alpha->id)->assertCreated();
@@ -170,8 +206,46 @@ it('az adatbázis is megtagadja a vegyes adókulcs-fajtát, nem csak az alkalmaz
 
     $this->context->bind($this->alpha->id);
 
-    expect(fn () => DB::table('token_packages')->where('key', 'signatures-100')->update(['tax_rate_kind' => 'reduced']))
-        ->toThrow(QueryException::class);
+    // 23503: az összetett idegen kulcs. A csomag fajtája nem térhet el a
+    // termékétől — és a terméké sem írható át vagy nullázható, amíg csomag
+    // hivatkozik rá.
+    refused_with(fn () => DB::table('token_packages')->where('key', 'signatures-100')->update(['tax_rate_kind' => 'reduced']), '23503');
+    refused_with(fn () => DB::table('products')->where('key', 'ventsign')->update(['token_tax_rate_kind' => 'reduced']), '23503');
+    refused_with(fn () => DB::table('products')->where('key', 'ventsign')->update(['token_tax_rate_kind' => null]), '23503');
+});
+
+it('a piszkozat eldobható, és az utolsóval a termék adókulcs-fajtája felszabadul', function () {
+    $id = post_package('/v1/catalog/token-packages', package_body(), $this->alpha->id)->json('data.id');
+
+    $this->withHeaders(['Authorization' => 'Bearer '.package_token($this->alpha->id), 'Idempotency-Key' => (string) Str::uuid()])
+        ->deleteJson("/v1/catalog/token-packages/{$id}")
+        ->assertNoContent();
+
+    // Egy elrontott első fajta így nem köti a terméket örökre.
+    post_package('/v1/catalog/token-packages', package_body(['tax_rate_kind' => 'reduced']), $this->alpha->id)
+        ->assertCreated()
+        ->assertJsonPath('data.tax_rate_kind', 'reduced');
+
+    $this->context->bind($this->alpha->id);
+    expect(DB::table('audit_logs')->where('resource_id', $id)->where('action', 'token_package.discarded')->exists())->toBeTrue();
+});
+
+it('amíg marad csomag, a fajta nem szabadul fel; a publikált nem dobható el', function () {
+    $first = post_package('/v1/catalog/token-packages', package_body(), $this->alpha->id)->json('data.id');
+    $second = post_package('/v1/catalog/token-packages', package_body(['package_key' => 'signatures-500']), $this->alpha->id)->json('data.id');
+
+    post_package("/v1/catalog/token-packages/{$first}/publish", [], $this->alpha->id)->assertOk();
+
+    $this->withHeaders(['Authorization' => 'Bearer '.package_token($this->alpha->id), 'Idempotency-Key' => (string) Str::uuid()])
+        ->deleteJson("/v1/catalog/token-packages/{$first}")
+        ->assertStatus(409);
+
+    $this->withHeaders(['Authorization' => 'Bearer '.package_token($this->alpha->id), 'Idempotency-Key' => (string) Str::uuid()])
+        ->deleteJson("/v1/catalog/token-packages/{$second}")
+        ->assertNoContent();
+
+    post_package('/v1/catalog/token-packages', package_body(['package_key' => 'x', 'tax_rate_kind' => 'reduced']), $this->alpha->id)
+        ->assertStatus(409);
 });
 
 it('v1-ben csak forintos ár — és az adatbázis is csak azt fogadja el', function () {
@@ -204,16 +278,33 @@ it('érvénytelen mezőket nem fogad el', function (array $overrides, string $fi
     'ismeretlen adókulcs-fajta' => [['tax_rate_kind' => 'luxury'], 'tax_rate_kind'],
     'nulla ár' => [['price' => ['amount_minor' => 0, 'currency' => 'HUF']], 'price.amount_minor'],
     'tört ár' => [['price' => ['amount_minor' => 500.5, 'currency' => 'HUF']], 'price.amount_minor'],
+    'szövegként küldött ár' => [['price' => ['amount_minor' => '500', 'currency' => 'HUF']], 'price.amount_minor'],
     'rossz kulcs' => [['package_key' => 'Nagy Betű'], 'package_key'],
 ]);
+
+it('a JSON-ban 500.0-ként érkező árat sem fogadja el — az float, nem pénz', function () {
+    // A PHP json_encode a 500.0-t 500-nak írná, ezért nyers törzs: a vezetéken
+    // valóban `500.0` megy, amit a dekódolás floattá tesz, és amit az
+    // `integer` szabály átenged. A controller saját ellenőrzése fogja meg
+    // (első tiltás).
+    $body = json_encode(package_body(), JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+    $body = str_replace('"amount_minor":50000', '"amount_minor":500.0', $body);
+
+    $this->call('POST', '/v1/catalog/token-packages', [], [], [], [
+        'HTTP_AUTHORIZATION' => 'Bearer '.package_token($this->alpha->id),
+        'HTTP_IDEMPOTENCY_KEY' => (string) Str::uuid(),
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_ACCEPT' => 'application/json',
+    ], $body)->assertStatus(422)->assertJsonValidationErrors('price.amount_minor');
+});
 
 it('az adatbázis a nulla tokent és a nem pozitív árat sem fogadja el', function () {
     $id = post_package('/v1/catalog/token-packages', package_body(), $this->alpha->id)->json('data.id');
 
     $this->context->bind($this->alpha->id);
 
-    expect(fn () => DB::transaction(fn () => DB::table('token_packages')->where('id', $id)->update(['token_count' => 0])))->toThrow(QueryException::class)
-        ->and(fn () => DB::transaction(fn () => DB::table('token_package_prices')->where('token_package_id', $id)->update(['amount_minor' => 0])))->toThrow(QueryException::class);
+    refused_with(fn () => DB::table('token_packages')->where('id', $id)->update(['token_count' => 0]), '23514');
+    refused_with(fn () => DB::table('token_package_prices')->where('token_package_id', $id)->update(['amount_minor' => 0]), '23514');
 });
 
 it('a publikált csomag befagy: se a sora, se az ára nem változik — csak kivezetni lehet', function () {
@@ -222,20 +313,30 @@ it('a publikált csomag befagy: se a sora, se az ára nem változik — csak kiv
 
     $this->context->bind($this->alpha->id);
 
-    // Mindegyik a saját savepointjában: egy elutasított utasítás a
-    // körülötte lévő tranzakciót is megszakítaná.
-    $refused = fn (Closure $write) => fn () => DB::transaction($write);
+    // 23514: a fagyasztó trigger check_violation-je.
+    refused_with(fn () => DB::table('token_packages')->where('id', $id)->update(['token_count' => 200]), '23514');
+    refused_with(fn () => DB::table('token_packages')->where('id', $id)->update(['name' => 'Más']), '23514');
+    refused_with(fn () => DB::table('token_package_prices')->where('token_package_id', $id)->update(['amount_minor' => 1]), '23514');
+    refused_with(fn () => DB::table('token_package_prices')->where('token_package_id', $id)->delete(), '23514');
+    refused_with(fn () => DB::table('token_packages')->where('id', $id)->delete(), '23514');
+    refused_with(fn () => DB::table('token_package_prices')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->alpha->id, 'token_package_id' => $id,
+        'currency' => 'HUF', 'amount_minor' => 1, 'created_at' => now(), 'updated_at' => now(),
+    ]), '23514');
 
-    expect($refused(fn () => DB::table('token_packages')->where('id', $id)->update(['token_count' => 200])))->toThrow(QueryException::class)
-        ->and($refused(fn () => DB::table('token_packages')->where('id', $id)->update(['name' => 'Más'])))->toThrow(QueryException::class)
-        ->and($refused(fn () => DB::table('token_package_prices')->where('token_package_id', $id)->update(['amount_minor' => 1])))->toThrow(QueryException::class)
-        ->and($refused(fn () => DB::table('token_package_prices')->where('token_package_id', $id)->delete()))->toThrow(QueryException::class)
-        ->and($refused(fn () => DB::table('token_packages')->where('id', $id)->delete()))->toThrow(QueryException::class);
+    // Egy ár átmozgatása sem: se be a publikált csomag alá, se ki alóla.
+    $draft = post_package('/v1/catalog/token-packages', package_body(['package_key' => 'signatures-500']), $this->alpha->id)->json('data.id');
+    $this->context->bind($this->alpha->id);
+    refused_with(fn () => DB::table('token_package_prices')->where('token_package_id', $draft)->update(['token_package_id' => $id]), '23514');
+    refused_with(fn () => DB::table('token_package_prices')->where('token_package_id', $id)->update(['token_package_id' => $draft]), '23514');
 
     // A kivezetés az egyetlen megengedett változás.
     DB::table('token_packages')->where('id', $id)->update(['active' => false]);
 
     expect(DB::table('token_packages')->where('id', $id)->value('active'))->toBeFalse();
+
+    // Egyirányú: a kivezetett csomag nem kerül vissza az eladásba.
+    refused_with(fn () => DB::table('token_packages')->where('id', $id)->update(['active' => true]), '23514');
 
     // Másodszor publikálni hiba, nem csendes siker.
     $this->context->forget();

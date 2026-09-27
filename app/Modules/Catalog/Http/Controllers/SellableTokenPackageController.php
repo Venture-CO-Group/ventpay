@@ -6,6 +6,7 @@ namespace App\Modules\Catalog\Http\Controllers;
 
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Catalog\Domain\TokenPackageRef;
+use App\Support\Http\CursorPage;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -18,9 +19,6 @@ use Illuminate\Http\Request;
  */
 final class SellableTokenPackageController
 {
-    /** A tenant's packages are few; a page bounds a mistake, not a use. */
-    private const LIMIT = 200;
-
     public function __construct(
         private readonly TokenPackages $packages,
         private readonly DatabaseManager $database,
@@ -30,26 +28,35 @@ final class SellableTokenPackageController
     {
         $validated = $request->validate([
             'product_key' => ['sometimes', 'string', 'max:64', 'regex:/^[a-z0-9_-]+$/'],
+            'limit' => ['sometimes', 'integer', 'min:1', 'max:'.CursorPage::MAX_LIMIT],
+            'cursor' => ['sometimes', 'string'],
         ]);
 
         $query = $this->database->connection()->table('token_packages')
-            ->join('products', 'products.id', '=', 'token_packages.product_id')
-            ->whereNotNull('token_packages.published_at')
-            ->where('token_packages.active', true)
-            ->orderBy('products.key')
-            ->orderBy('token_packages.token_count')
-            ->orderBy('token_packages.id')
-            ->limit(self::LIMIT);
+            ->select(['id', 'key'])
+            ->whereNotNull('published_at')
+            ->where('active', true);
 
         if (isset($validated['product_key'])) {
-            $query->where('products.key', $validated['product_key']);
+            $query->whereIn('product_id', fn ($products) => $products->select('id')->from('products')->where('key', $validated['product_key']));
         }
 
-        $ids = $query->pluck('token_packages.id')->map(fn (mixed $id): string => (string) $id)->all();
+        // Cursor-paged like every list: a hard cap would drop the rest
+        // without a word.
+        $page = CursorPage::from(
+            $query,
+            cursor: $validated['cursor'] ?? null,
+            limit: (int) ($validated['limit'] ?? 50),
+            column: 'key',
+            tiebreak: 'id',
+        );
+
+        $ids = $page->items->map(fn (object $row): string => (string) $row->id)->all();
         $packages = $this->packages->packages($ids);
 
         return response()->json([
             'data' => array_map(fn (string $id): array => self::sellable($packages[$id]), $ids),
+            'meta' => ['next_cursor' => $page->nextCursor, 'limit' => $page->limit],
         ]);
     }
 

@@ -44,6 +44,13 @@ interface TokenPackages
     public function deactivate(string $packageId): TokenPackageRef;
 
     /**
+     * Throws a draft away — a mistake before publishing. When it was the
+     * product's last package, the product's tax rate kind is released with
+     * it, so a wrong first kind is not fixed for ever.
+     */
+    public function discard(string $packageId): void;
+
+    /**
      * One package of the current tenant, whether on sale or not.
      *
      * @throws \InvalidArgumentException when there is no such package

@@ -173,6 +173,14 @@ return new class extends Migration
                   raise exception 'Token package % is published and cannot be changed', old.id
                     using errcode = 'check_violation';
                 end if;
+
+                -- One way only: a package taken off sale is not offered
+                -- again. Selling it again is a new package, with its own
+                -- audit trail.
+                if old.active = false and new.active = true then
+                  raise exception 'Token package % was taken off sale and cannot be put back', old.id
+                    using errcode = 'check_violation';
+                end if;
               end if;
 
               return new;
@@ -194,7 +202,11 @@ return new class extends Migration
               -- Both sides of an UPDATE: a price moved OUT from under a
               -- published package would vanish from it without an error.
               if tg_op <> 'INSERT' then
-                select tp.published_at into published from token_packages tp where tp.id = old.token_package_id;
+                -- The row's own tenant as well: without it, a write naming another
+                -- tenant's package would answer "published or not" across the
+                -- tenant boundary through which error comes back.
+                select tp.published_at into published from token_packages tp
+                  where tp.id = old.token_package_id and tp.tenant_id = old.tenant_id;
 
                 if published is not null then
                   raise exception 'Token package % is published and its prices cannot be changed', old.token_package_id
@@ -203,7 +215,8 @@ return new class extends Migration
               end if;
 
               if tg_op <> 'DELETE' then
-                select tp.published_at into published from token_packages tp where tp.id = new.token_package_id;
+                select tp.published_at into published from token_packages tp
+                  where tp.id = new.token_package_id and tp.tenant_id = new.tenant_id;
 
                 if published is not null then
                   raise exception 'Token package % is published and its prices cannot be changed', new.token_package_id

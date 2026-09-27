@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: d0efe3effd1c07522091e7544089ecb700a0d296028a2f3db30ac0574eb7b30f
+// Source: 41d4c8c7ba64a11fa132ccbfc0fcbca28358b74b7563975a33871406c492ecf3
 
-export const VENTPAY_OPENAPI_SHA256 = 'd0efe3effd1c07522091e7544089ecb700a0d296028a2f3db30ac0574eb7b30f'
+export const VENTPAY_OPENAPI_SHA256 = '41d4c8c7ba64a11fa132ccbfc0fcbca28358b74b7563975a33871406c492ecf3'
 
 export interface TokenPackage {
   id: string
@@ -423,11 +423,17 @@ export type CreateCouponResponse = {
 /** Path and query parameters of `listSellableTokenPackages`. */
 export interface ListSellableTokenPackagesParams {
   product_key?: string
+  cursor?: string
+  limit?: number
 }
 
 /** Successful response body of `listSellableTokenPackages`. */
 export type ListSellableTokenPackagesResponse = {
   data: TokenPackage[]
+  meta: {
+    next_cursor: string | null
+    limit: number
+  }
 }
 
 /** Path and query parameters of `listTokenPackages`. */
@@ -462,6 +468,11 @@ export type CreateTokenPackageRequest = {
 /** Successful response body of `createTokenPackage`. */
 export type CreateTokenPackageResponse = {
   data: TokenPackageAdmin
+}
+
+/** Path and query parameters of `discardTokenPackage`. */
+export interface DiscardTokenPackageParams {
+  package: string
 }
 
 /** Path and query parameters of `publishTokenPackage`. */
@@ -568,6 +579,7 @@ export const operations = {
   listSellableTokenPackages: { method: 'GET', path: '/token-packages' },
   listTokenPackages: { method: 'GET', path: '/catalog/token-packages' },
   createTokenPackage: { method: 'POST', path: '/catalog/token-packages' },
+  discardTokenPackage: { method: 'DELETE', path: '/catalog/token-packages/{package}' },
   publishTokenPackage: { method: 'POST', path: '/catalog/token-packages/{package}/publish' },
   deactivateTokenPackage: { method: 'POST', path: '/catalog/token-packages/{package}/deactivate' },
   revenueReport: { method: 'GET', path: '/reporting/revenue' },

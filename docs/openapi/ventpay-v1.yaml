@@ -866,6 +866,14 @@ paths:
           in: query
           required: false
           schema: { type: string, maxLength: 64, pattern: '^[a-z0-9_-]+$' }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
       responses:
         '200':
           description: OK
@@ -873,11 +881,17 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [data]
+                required: [data, meta]
                 properties:
                   data:
                     type: array
                     items: { $ref: '#/components/schemas/TokenPackage' }
+                  meta:
+                    type: object
+                    required: [next_cursor, limit]
+                    properties:
+                      next_cursor: { type: string, nullable: true }
+                      limit: { type: integer }
 
   /catalog/token-packages:
     get:
@@ -894,7 +908,7 @@ paths:
         - name: limit
           in: query
           required: false
-          schema: { type: integer, minimum: 1, default: 50 }
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
       responses:
         '200':
           description: OK
@@ -956,6 +970,35 @@ paths:
                   data: { $ref: '#/components/schemas/TokenPackageAdmin' }
         '409':
           description: A kulcs foglalt, vagy a termék csomagjai más adókulcs-fajtájúak.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /catalog/token-packages/{package}:
+    delete:
+      summary: Token-csomag piszkozat eldobása
+      description: >
+        Csak piszkozat dobható el (publikáltra 409). Ha a termék utolsó csomagja
+        volt, a termék adókulcs-fajtája felszabadul, így egy elrontott első
+        fajta nem köti a terméket örökre.
+      operationId: discardTokenPackage
+      security:
+        - serviceToken: [catalog.write]
+      parameters:
+        - $ref: '#/components/parameters/TokenPackageId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Eldobva.
+        '404':
+          description: Nincs ilyen csomag EBBEN a bérlőben.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: A csomag publikált.
           content:
             application/problem+json:
               schema:
