@@ -135,10 +135,14 @@ it('a tenant kaszkádoló törlése sem viszi el a tételt az app role alól', f
     }
 });
 
-it('a tulajdonos továbbra is takaríthat — a GDPR-törlés tudatos aktus', function () {
+it('a tulajdonos továbbra is takaríthat — a megőrzés utáni törlés tudatos aktus', function () {
     // Ha a trigger a tulajdonost is fogná, egy tenant adatainak törlése
     // lehetetlenné válna, és az append-only adatmegőrzési csapdává alakulna.
+    // Az M6.6c óta ki kell mondani: a számviteli nyilvántartású bérlőt csak
+    // egy megőrzés-utáni purge-ot bejelentő munkamenet törölheti.
+    $this->owner->statement("select set_config('ventpay.retention_purge', 'on', false)");
     $this->owner->table('tenants')->where('id', $this->tenant->id)->delete();
+    $this->owner->statement("select set_config('ventpay.retention_purge', '', false)");
 
     expect($this->owner->table('journal_lines')->count())->toBe(0);
 });

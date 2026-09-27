@@ -175,7 +175,11 @@ function seed_orphan_identity(callable $makeDocument): callable
     return function () use ($owner, $tenant): void {
         $owner->table('usage_reference_digests')->where('tenant_id', $tenant)->delete();
         $owner->table('usage_records')->where('tenant_id', $tenant)->delete();
+        // A fixture's billing document is an accounting record: the tenant
+        // goes only under a declared retention purge (M6.6c).
+        $owner->statement("select set_config('ventpay.retention_purge', 'on', false)");
         $owner->table('tenants')->where('id', $tenant)->delete();
+        $owner->statement("select set_config('ventpay.retention_purge', '', false)");
     };
 }
 
