@@ -66,4 +66,9 @@ final class UnmappedLedgerEvent extends RuntimeException
             .'Booking it as usual would state something untrue about a document another event books.'
         );
     }
+
+    public static function malformedScope(string $event, string $type): self
+    {
+        return new self("Event '{$event}' carries ledger_scope as {$type}; a scope is a name, and an unreadable one is not a reason to book as usual.");
+    }
 }

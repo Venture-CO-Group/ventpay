@@ -1,7 +1,10 @@
 # M6.4b terv — a token-lánc nettó + ÁFA bontással (#52)
 
-**Állapot:** TERV, tulajdonosi jóváhagyásra vár (döntés 2026-09-24: „előbb
-terv, jóváhagyás után építés”). Kód nem készült.
+**Állapot:** JÓVÁHAGYVA (tulajdonos, 2026-09-26 — `PHASE.md`, „Tulajdonosi
+döntések (2026-09-26)”): a token-csomag **egycélú utalvány**, az adó bekötése
+(#73) az M6.4b előtt. A nyitott kérdésekben (5. pont) a tulajdonos delegálta a
+döntést; ezek a 7. pontban állnak, és nem minősülnek szakmai adótanácsnak.
+PR 1 (leképzés + aranyminták): #71.
 
 ## 0. Amire a terv épül — és egy nagyobb felismerés
 
@@ -119,3 +122,43 @@ jóváírás, void, a `finalized` nem könyvel, tétel kimerülése = pontosan N
    invariáns: a felszabadítások összege = N.
 6. Jóváírás és void token-bizonylaton.
 7. Admin-felület és spec-szinkron.
+
+## 7. Döntések a delegált kérdésekben és feltételek a további PR-okra
+
+A PR #71 két reviewere (venture-reviewer, venture-security könyvelői szemmel)
+nem talált blokkolót, de az alábbiakat a KÉSŐBBI PR-ok blokkoló feltételének
+kérte. A 5. pont kérdéseire a tulajdonos delegálásából hozott döntések:
+
+- **5.2 — átutalásos B2B vevő:** a token ott is fizetéskor kerül a tárcába. Egy
+  szabály, egy út.
+- **5.3 — soha ki nem fizetett overdraft:** fizetett tételes tárcán az
+  overdraft-limit alapértelmezése 0, és nem nulla limitet csak adminisztrátor
+  adhat, amíg a fedezetlen fogyasztás számlázott útja meg nem épül. A
+  fedezetlen, sosem rendezett fogyasztás könyvelése a HUMAN-QUEUE #82-ben áll.
+- **5.4 — behajthatatlanná minősítés token-bizonylaton:** TILOS, helyette void
+  (fizetetlen bizonylatnál). A Dunning a token-bizonylatot nem minősíti le; a
+  ledger ma is hangosan megáll rajta (`unhandledScope`).
+- **5.5 — a régi `/v1/tokens/purchase`:** adminisztrátori, ingyenes jóváírás
+  marad, könyvelés nélkül (nincs mögötte pénz).
+- **5.6 — csak HUF:** a Catalog csak HUF-os token-csomag árat fogad el; a
+  `token_package.*` kibocsátó HUF-on kívül megtagad.
+
+**Feltételek:**
+
+- **PR 2 (Catalog):** egy tárca = egy termék és egy `tax_rate_kind` — a
+  csomagok invariánsa, különben a csomag valójában többcélú utalvány, és az egész
+  ÁFA-kezelés rossz.
+- **PR 3/4 (Billing, rendelés):** a véglegesítés a `billing_document.finalized`
+  (`ledger_scope: token_package`) és a `token_package.purchased` eseményt EGY
+  tranzakcióban írja — integrációs teszt; a token-bizonylat MINDEN
+  `billing_document.*` eseménye hordozza a scope-ot — teszt; egyeztetés: minden
+  kihagyott `billing_document_id`-hoz tartozik egy `token_package.purchased`.
+- **PR 5 (Metering):** az érték `Allocator::largestRemainder` a hátralévő
+  értéken, [allokált, megmaradó] arányban; property-teszt: a felszabadítások
+  összege tételenként bitre N; a `tokens.*` payload vigye a tétel (lot) és a
+  bizonylat azonosítóját; overdraft-rendezés tesztje (a 20-as aranyminta csak a
+  leképzést dokumentálja).
+- **PR 6 (jóváírás/void):** jóváírni legfeljebb a fel nem használt tételértéket
+  lehet — sorzárral, a fogyasztási allokációval egy tranzakcióban; a jóváírás
+  adója a fel nem használt nettó × kulcs, egy kerekítéssel; új aranyminta a
+  „részfogyasztás után jóváírás” esetre.

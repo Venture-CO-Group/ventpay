@@ -141,7 +141,7 @@ final class LedgerMapper
         $scope = $event->payload['ledger_scope'];
 
         if (! is_string($scope)) {
-            throw UnmappedLedgerEvent::unhandledScope($event->name, get_debug_type($scope));
+            throw UnmappedLedgerEvent::malformedScope($event->name, get_debug_type($scope));
         }
 
         $steps = $mapping['skip_scopes'] ?? [];

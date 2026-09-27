@@ -1,146 +1,34 @@
 {
   "name": "A tétel kiürülésekor a felszabadítások összege PONTOSAN a nettó érték",
-  "source": "Hét token 50 000 Ft nettóért: a tokenenkénti érték 7142,857…, tehát egyik felszabadítás sem kerek. A szabály (M6.4b terv, 2. pont): egy allokáció értéke a tétel HÁTRALÉVŐ értékének arányos része, fél felfelé kerekítve (egy kerekítés allokációnként); a tételt kiürítő allokáció a teljes maradékot viszi. 3 token a 7-ből: 50 000 × 3/7 = 21 428,57 → 21 429, marad 28 571 / 4 token; 2 a 4-ből: 28 571 × 2/4 = 14 285,5 → 14 286, marad 14 285 / 2 token; a lejárat kiüríti: 14 285. Összesen 21 429 + 14 286 + 14 285 = 50 000 — a 2300-as egyenlege a tételre NULLA, fillérnyi maradvány nélkül. Tulajdonosi döntés, 2026-09-26 (M6.4b terv, jóváhagyva): a token-csomag EGYCÉLÚ UTALVÁNY — a teljesítés helye és az adókulcs kibocsátáskor ismert, tehát az ÁFA a vásárláskor (a fiskális számla kiállításakor) keletkezik, nem a fogyasztáskor. A 2300-as kötelezettség ezért a NETTÓ, a 2100 az ÁFA, a vevőkövetelés a bruttó; a fogyasztás és a lejárat a tétel nettó értékéből szabadít fel.",
+  "source": "Hét token 50 000 Ft nettóért: a tokenenkénti érték 7142,857…, tehát egyik felszabadítás sem kerek. A szabály (M6.4b terv, 2. pont): egy allokáció értéke a tétel HÁTRALÉVŐ értékének felosztása largest remainder módszerrel (`Allocator::largestRemainder`), [allokált tokenek, megmaradó tokenek] arányban és ebben a sorrendben — egyenlő maradéknál az allokált rész kapja a fillért; a tételt kiürítő allokáció a teljes maradékot viszi. 3 token a 7-ből: 50 000 → [3, 4] = [21 429, 28 571]; 2 a 4-ből: 28 571 → [2, 2] = [14 286, 14 285] (holtverseny, az első kapja); a lejárat kiüríti: 14 285. Összesen 21 429 + 14 286 + 14 285 = 50 000 — a 2300-as egyenlege a tételre NULLA, fillérnyi maradvány nélkül. Tulajdonosi döntés, 2026-09-26 (M6.4b terv, jóváhagyva): a token-csomag EGYCÉLÚ UTALVÁNY — a teljesítés helye és az adókulcs kibocsátáskor ismert, tehát az ÁFA a vásárláskor (a fiskális számla kiállításakor) keletkezik, nem a fogyasztáskor. A 2300-as kötelezettség ezért a NETTÓ, a 2100 az ÁFA, a vevőkövetelés a bruttó; a fogyasztás és a lejárat a tétel nettó értékéből szabadít fel.",
   "events": [
-    {
-      "name": "token_package.purchased",
-      "payload": {
-        "package_id": "tp-24",
-        "billing_document_id": "bd-24",
-        "total_minor": 63500,
-        "tax_minor": 13500,
-        "currency": "HUF"
-      }
-    },
-    {
-      "name": "payment.succeeded",
-      "payload": {
-        "payment_id": "p-24",
-        "amount_minor": 63500,
-        "currency": "HUF"
-      }
-    },
-    {
-      "name": "tokens.consumed",
-      "payload": {
-        "wallet_id": "w-24",
-        "amount_minor": 21429,
-        "currency": "HUF"
-      }
-    },
-    {
-      "name": "tokens.consumed",
-      "payload": {
-        "wallet_id": "w-24",
-        "amount_minor": 14286,
-        "currency": "HUF"
-      }
-    },
-    {
-      "name": "tokens.expired",
-      "payload": {
-        "wallet_id": "w-24",
-        "amount_minor": 14285,
-        "currency": "HUF"
-      }
-    }
+    {"name": "token_package.purchased", "payload": {"package_id": "tp-24", "billing_document_id": "bd-24", "total_minor": 63500, "tax_minor": 13500, "currency": "HUF"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-24", "amount_minor": 63500, "currency": "HUF"}},
+    {"name": "tokens.consumed", "payload": {"wallet_id": "w-24", "amount_minor": 21429, "currency": "HUF"}},
+    {"name": "tokens.consumed", "payload": {"wallet_id": "w-24", "amount_minor": 14286, "currency": "HUF"}},
+    {"name": "tokens.expired", "payload": {"wallet_id": "w-24", "amount_minor": 14285, "currency": "HUF"}}
   ],
   "expected_entries": [
-    {
-      "description": "Token package purchased",
-      "currency": "HUF",
-      "lines": [
-        [
-          "1200",
-          "D",
-          63500,
-          63500
-        ],
-        [
-          "2300",
-          "C",
-          50000,
-          50000
-        ],
-        [
-          "2100",
-          "C",
-          13500,
-          13500
-        ]
-      ]
-    },
-    {
-      "description": "Payment succeeded",
-      "currency": "HUF",
-      "lines": [
-        [
-          "1100",
-          "D",
-          63500,
-          63500
-        ],
-        [
-          "1200",
-          "C",
-          63500,
-          63500
-        ]
-      ]
-    },
-    {
-      "description": "Tokens consumed",
-      "currency": "HUF",
-      "lines": [
-        [
-          "2300",
-          "D",
-          21429,
-          21429
-        ],
-        [
-          "4200",
-          "C",
-          21429,
-          21429
-        ]
-      ]
-    },
-    {
-      "description": "Tokens consumed",
-      "currency": "HUF",
-      "lines": [
-        [
-          "2300",
-          "D",
-          14286,
-          14286
-        ],
-        [
-          "4200",
-          "C",
-          14286,
-          14286
-        ]
-      ]
-    },
-    {
-      "description": "Tokens expired",
-      "currency": "HUF",
-      "lines": [
-        [
-          "2300",
-          "D",
-          14285,
-          14285
-        ],
-        [
-          "4200",
-          "C",
-          14285,
-          14285
-        ]
-      ]
-    }
+    {"description": "Token package purchased", "currency": "HUF", "lines": [
+      ["1200", "D", 63500, 63500],
+      ["2300", "C", 50000, 50000],
+      ["2100", "C", 13500, 13500]
+    ]},
+    {"description": "Payment succeeded", "currency": "HUF", "lines": [
+      ["1100", "D", 63500, 63500],
+      ["1200", "C", 63500, 63500]
+    ]},
+    {"description": "Tokens consumed", "currency": "HUF", "lines": [
+      ["2300", "D", 21429, 21429],
+      ["4200", "C", 21429, 21429]
+    ]},
+    {"description": "Tokens consumed", "currency": "HUF", "lines": [
+      ["2300", "D", 14286, 14286],
+      ["4200", "C", 14286, 14286]
+    ]},
+    {"description": "Tokens expired", "currency": "HUF", "lines": [
+      ["2300", "D", 14285, 14285],
+      ["4200", "C", 14285, 14285]
+    ]}
   ]
 }

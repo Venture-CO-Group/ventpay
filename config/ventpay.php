@@ -1067,8 +1067,10 @@ return [
                 ],
             ],
             // Released at the lot's NET value, per allocation (M6.4b PR 5):
-            // the remaining value's share, rounded half up once, and the
-            // allocation that exhausts a lot takes the whole remainder — so
+            // the remaining value split by largest remainder
+            // (`Allocator::largestRemainder`) as [allocated, remaining] tokens,
+            // a tie going to the allocated part, and the allocation that
+            // exhausts a lot takes the whole remainder — so
             // what a lot releases sums to exactly its net. The payload's
             // `amount_minor` is that value.
             'tokens' => [

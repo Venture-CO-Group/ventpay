@@ -77,8 +77,17 @@ tétel NETTÓ értékéből jön, ÁFA nélkül.
 
 A fixture-ök a megváltozott szabályt követik, a leképzés utána megy. A commit
 gate (`make check`) piros teszttel nem enged commitot, ezért a fixture és a
-leképzés egy PR-ban érkezik — a PR leírása és a külön, könyvelői szemű review
-viszi a tizennegyedik tiltás által kért indoklást.
+leképzés egy PR-ban érkezik (#71).
+
+**A külön review (tizennegyedik tiltás), 2026-09-27:** a PR #71-et két, a
+kódot nem író kontextus nézte át — a `venture-reviewer` (a szabály-, nem
+kódkövetés kérdése) és a `venture-security` könyvelői szemmel (minden sor
+számtana, oldala, számlája, a `net_zero` állítások). Egyik sem talált
+blokkolót. Könyvelő nem nézte: az adódöntést a tulajdonos ventPay-re
+delegálta, szakmai vélemény nélkül (`PHASE.md`, 2026-09-26); a számlatükör
+könyvelői felülvizsgálata a HUMAN-QUEUE #1-ben marad nyitva. A 20-as és 24-es
+forgatókönyv a leképzést dokumentálja; az overdraft és a „felszabadítások
+összege = N” szabályt a Metering tesztjei bizonyítják (M6.4b PR 5).
 
 Új forgatókönyvek ugyanebből:
 

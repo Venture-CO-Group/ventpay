@@ -2,93 +2,23 @@
   "name": "Overdraft rendezése a következő fizetett tétellel",
   "source": "A tárca overdraftban fogyasztott (a tétel nélküli fogyasztásnál nincs mit felszabadítani, ezért ledger-esemény sem keletkezik). A következő csomag kifizetésekor a Metering a meglévő settleOverdraft() útján allokál, és az overdraftot fedező rész AKKOR megy ki `tokens.consumed` eseményként, a tétel nettó értékéből. A főkönyv szemszögéből tehát az overdraft semmit nem könyvel, amíg nincs mögötte kifizetett tétel: a kötelezettség nem mehet negatívba. Tulajdonosi döntés, 2026-09-26 (M6.4b terv, jóváhagyva): a token-csomag EGYCÉLÚ UTALVÁNY — a teljesítés helye és az adókulcs kibocsátáskor ismert, tehát az ÁFA a vásárláskor (a fiskális számla kiállításakor) keletkezik, nem a fogyasztáskor. A 2300-as kötelezettség ezért a NETTÓ, a 2100 az ÁFA, a vevőkövetelés a bruttó; a fogyasztás és a lejárat a tétel nettó értékéből szabadít fel.",
   "events": [
-    {
-      "name": "token_package.purchased",
-      "payload": {
-        "package_id": "tp-20",
-        "billing_document_id": "bd-20",
-        "total_minor": 12700,
-        "tax_minor": 2700,
-        "currency": "HUF"
-      }
-    },
-    {
-      "name": "payment.succeeded",
-      "payload": {
-        "payment_id": "p-20",
-        "amount_minor": 12700,
-        "currency": "HUF"
-      }
-    },
-    {
-      "name": "tokens.consumed",
-      "payload": {
-        "wallet_id": "w-20",
-        "amount_minor": 3000,
-        "currency": "HUF"
-      }
-    }
+    {"name": "token_package.purchased", "payload": {"package_id": "tp-20", "billing_document_id": "bd-20", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-20", "amount_minor": 12700, "currency": "HUF"}},
+    {"name": "tokens.consumed", "payload": {"wallet_id": "w-20", "amount_minor": 3000, "currency": "HUF"}}
   ],
   "expected_entries": [
-    {
-      "description": "Token package purchased",
-      "currency": "HUF",
-      "lines": [
-        [
-          "1200",
-          "D",
-          12700,
-          12700
-        ],
-        [
-          "2300",
-          "C",
-          10000,
-          10000
-        ],
-        [
-          "2100",
-          "C",
-          2700,
-          2700
-        ]
-      ]
-    },
-    {
-      "description": "Payment succeeded",
-      "currency": "HUF",
-      "lines": [
-        [
-          "1100",
-          "D",
-          12700,
-          12700
-        ],
-        [
-          "1200",
-          "C",
-          12700,
-          12700
-        ]
-      ]
-    },
-    {
-      "description": "Tokens consumed",
-      "currency": "HUF",
-      "lines": [
-        [
-          "2300",
-          "D",
-          3000,
-          3000
-        ],
-        [
-          "4200",
-          "C",
-          3000,
-          3000
-        ]
-      ]
-    }
+    {"description": "Token package purchased", "currency": "HUF", "lines": [
+      ["1200", "D", 12700, 12700],
+      ["2300", "C", 10000, 10000],
+      ["2100", "C", 2700, 2700]
+    ]},
+    {"description": "Payment succeeded", "currency": "HUF", "lines": [
+      ["1100", "D", 12700, 12700],
+      ["1200", "C", 12700, 12700]
+    ]},
+    {"description": "Tokens consumed", "currency": "HUF", "lines": [
+      ["2300", "D", 3000, 3000],
+      ["4200", "C", 3000, 3000]
+    ]}
   ]
 }
