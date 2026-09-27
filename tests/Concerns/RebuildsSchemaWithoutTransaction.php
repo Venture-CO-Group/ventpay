@@ -51,8 +51,12 @@ trait RebuildsSchemaWithoutTransaction
             // Said out loud: a tenant with accounting records is kept unless
             // the session declares a retention purge (M6.6c).
             DB::connection('pgsql_owner')->statement("select set_config('ventpay.retention_purge', 'on', false)");
-            DB::connection('pgsql_owner')->table('tenants')->delete();
-            DB::connection('pgsql_owner')->statement("select set_config('ventpay.retention_purge', '', false)");
+
+            try {
+                DB::connection('pgsql_owner')->table('tenants')->delete();
+            } finally {
+                DB::connection('pgsql_owner')->statement("select set_config('ventpay.retention_purge', '', false)");
+            }
         });
     }
 }

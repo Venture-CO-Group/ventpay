@@ -18,4 +18,10 @@ interface Tenants
      * timezone would have every boundary quietly shifted.
      */
     public function timezone(): string;
+
+    /**
+     * Whether the bound tenant has left (M6.6c, `ventpay:offboard-tenant`).
+     * Its records stay; nobody new may be let in.
+     */
+    public function isOffboarded(): bool;
 }

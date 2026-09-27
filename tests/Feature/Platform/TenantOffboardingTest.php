@@ -5,9 +5,12 @@ declare(strict_types=1);
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Identity\Application\ProvisionWorkspaceMember;
+use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -106,4 +109,63 @@ it('a megőrzés utáni purge kimondva átengedi a törlést', function () {
     }
 
     expect($this->owner->table('tenants')->where('id', $this->tenant->id)->exists())->toBeFalse();
+});
+
+it('az auditnapló és az adódöntés is megtartja a bérlőt', function (string $table) {
+    $row = match ($table) {
+        'audit_logs' => ['id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'actor_type' => 'system', 'action' => 'teszt', 'resource_type' => 'teszt', 'created_at' => now()],
+        'tax_determinations' => ['id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'treatment' => 'outside_scope', 'rate_bps' => 0, 'reference' => '', 'decided_at' => now(), 'created_at' => now(), 'updated_at' => now()],
+    };
+    DB::table($table)->insert($row);
+
+    expect(fn () => $this->owner->table('tenants')->where('id', $this->tenant->id)->delete())
+        ->toThrow(QueryException::class, 'accounting records');
+})->with(['audit_logs', 'tax_determinations']);
+
+it('a trigger visszaállítja a hívó bérlő-változóját — a tranzakció többi része nem a törölt bérlőként fut', function () {
+    $other = Tenant::create(['slug' => 'ures', 'name' => 'Üres', 'timezone' => 'Europe/Budapest']);
+
+    $after = $this->owner->transaction(function () use ($other) {
+        $this->owner->statement("select set_config('ventpay.tenant_id', ?, false)", [$this->tenant->id]);
+        $this->owner->table('tenants')->where('id', $other->id)->delete();
+
+        return $this->owner->selectOne("select current_setting('ventpay.tenant_id', true) as v")->v;
+    });
+    $this->owner->statement("select set_config('ventpay.tenant_id', '', false)");
+
+    expect($after)->toBe($this->tenant->id);
+});
+
+it('a bérlők táblája nem ürthető TRUNCATE-tel', function () {
+    expect(fn () => $this->owner->statement('truncate tenants cascade'))
+        ->toThrow(QueryException::class, 'cannot be truncated');
+});
+
+it('ha egy vevő nem felejthető el, a kivezetés megtörténik, a vevő azonosítója kiíródik, és hibával lép ki', function () {
+    $this->createBillingDocument($this->tenant->id, 'HUF');
+    $stuck = (string) DB::table('billing_documents')->value('customer_id');
+    app(Subscriptions::class)->transition((string) DB::table('subscriptions')->value('id'), SubscriptionState::Canceled, 'lemondta');
+
+    $this->artisan('ventpay:offboard-tenant', ['tenant' => $this->tenant->id, '--force' => true])
+        ->assertFailed()
+        ->expectsOutputToContain($stuck);
+
+    expect($this->owner->table('tenants')->where('id', $this->tenant->id)->value('offboarded_at'))->not->toBeNull()
+        ->and(DB::table('customers')->where('id', $stuck)->whereNull('forgotten_at')->exists())->toBeTrue();
+});
+
+it('a munkatársak kikerülnek, és kivezetett bérlőbe senki nem léphet be', function () {
+    DB::table('workspace_members')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'sso_sub' => 'sso-1',
+        'email' => 'admin@example.test', 'name' => 'Admin', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $this->artisan('ventpay:offboard-tenant', ['tenant' => $this->tenant->id, '--force' => true])->assertSuccessful();
+
+    expect(DB::table('workspace_members')->count())->toBe(0)
+        ->and(DB::table('audit_logs')->where('action', 'tenant.offboarded')->count())->toBe(1);
+
+    expect(fn () => app(ProvisionWorkspaceMember::class)(
+        new SsoIdentity(subject: 'sso-1', email: 'admin@example.test', name: 'Admin', roles: ['admin'])
+    ))->toThrow(TenantOffboarded::class);
 });

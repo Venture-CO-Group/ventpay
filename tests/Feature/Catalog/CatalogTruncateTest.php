@@ -77,7 +77,15 @@ it('az alkalmazás role a kiadott verziót nem törölheti', function () {
 it('a tulajdonos viszont le tudja zárni a tenantot', function () {
     // Máskülönben az első kiadott verzió után egyetlen ügyfél sem léptethető
     // ki, és a fagyasztásból adatmegőrzési csapda lesz (HUMAN-QUEUE #14).
-    $this->owner->table('tenants')->where('id', $this->tenant->id)->delete();
+    // The tenant has an audit history, which is kept for the retention
+    // period (M6.6c): closing it now is a declared purge.
+    $this->owner->statement("select set_config('ventpay.retention_purge', 'on', false)");
+
+    try {
+        $this->owner->table('tenants')->where('id', $this->tenant->id)->delete();
+    } finally {
+        $this->owner->statement("select set_config('ventpay.retention_purge', '', false)");
+    }
 
     expect($this->owner->table('plan_versions')->where('id', $this->versionId)->count())->toBe(0);
 });
@@ -132,7 +140,15 @@ it('sávos árral is le tud zárni egy tenantot a tulajdonos', function () {
     );
     $this->catalogue->publish($version->id);
 
-    $this->owner->table('tenants')->where('id', $this->tenant->id)->delete();
+    // The tenant has an audit history, which is kept for the retention
+    // period (M6.6c): closing it now is a declared purge.
+    $this->owner->statement("select set_config('ventpay.retention_purge', 'on', false)");
+
+    try {
+        $this->owner->table('tenants')->where('id', $this->tenant->id)->delete();
+    } finally {
+        $this->owner->statement("select set_config('ventpay.retention_purge', '', false)");
+    }
 
     expect($this->owner->table('price_tiers')->count())->toBe(0)
         ->and($this->owner->table('plan_versions')->where('id', $version->id)->count())->toBe(0);

@@ -58,8 +58,12 @@ trait CommitsToDatabase
         // on purpose (a published version's rows are not disposable), and a
         // tenant delete cascades through products → plans → plan_versions.
         $owner->statement("select set_config('ventpay.retention_purge', 'on', false)");
-        $owner->table('tenants')->delete();
-        $owner->statement("select set_config('ventpay.retention_purge', '', false)");
+
+        try {
+            $owner->table('tenants')->delete();
+        } finally {
+            $owner->statement("select set_config('ventpay.retention_purge', '', false)");
+        }
 
         // The gateway tables have no tenant_id, so the cascade above does not
         // reach them — which is the same property that makes them useful and

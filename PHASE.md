@@ -6046,5 +6046,15 @@ családi integrációkat.
       visszavonja a klienseket, leállítja a webhookokat (`maintenance_runs`
       nyom), és vevőnként elfelejt; a számlázó- és gateway-fiók marad
 - [x] a tesztek takarítása kimondja a purge-ot
+- [x] **a két review nyomán**: a trigger visszaállítja a hívó bérlő-változóját,
+      az `audit_logs`-ot, a `kyc_profiles`-t és a `payouts`-ot is nézi, és egy
+      statement-trigger a `TRUNCATE`-et is megtagadja; a kivezetés a bérlő sorát
+      zárja, előbb visszavon, utána a tranzakción belül ellenőriz (élő előfizetésre
+      mindent visszagördít); a munkatársak (`workspace_members`) törlődnek, és
+      kivezetett bérlőbe nem lehet belépni; bérlői audit (`tenant.offboarded`)
+      azonosítókkal; vevőnkénti hibahatár, a meg nem felejthető vevők
+      azonosítói kiírva; a terminális állapotok az enumból
+- [ ] behajtás kivezetett bérlőnél, nem-superuser trigger-teszt, ventSSO
+      verifier — HUMAN-QUEUE #80
 - [ ] a megőrzés utáni purge parancs (2035+)
 
