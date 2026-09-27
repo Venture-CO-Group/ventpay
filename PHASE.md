@@ -5999,6 +5999,14 @@ családi integrációkat.
       használati hivatkozások (`[retention]`). Megerősítést kér
 - [x] a bizonylat, a fizetés, az adódöntés, a főkönyv és a fiskális dokumentum
       érintetlen: az a számviteli nyilvántartás (8 év)
-- [ ] ismert korlát: elfelejtett vevőre helyesbítő csak kézzel (HUMAN-QUEUE #77)
+- [x] **a két review nyomán**: az elfelejtés a vevő sorát kizárólagosan
+      zárja, és minden új írás (előfizetés, kártya, cím, azonosító, profil) a
+      saját tranzakciójában megosztottan — egymás közé nem csúszhatnak, és utána
+      semmi nem írható rá; ki nem állított számlával megtagad; a számla vevője
+      `fiscal_buyers`-be kerül, a helyesbítő abból épül; a kártya márkája és
+      utolsó négy számjegye az auditból is kikerül; minden owner-lekérdezés
+      explicit bérlőre szűr; a VIES-törlés kanonikus számra, és nem érinti más
+      vevő azonos számát; `maintenance_runs` nyom; csak szolgáltatói hibát nyel el
+- [ ] ami marad és miért — HUMAN-QUEUE #77; a vevő adószáma a számlán — #78
 - [ ] M6.6b megőrzési takarítások, M6.6c bérlő-megszűnés, M6.6d token-tömörítés
 

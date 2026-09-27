@@ -101,4 +101,21 @@ interface Customers
     public function forget(string $customerId): void;
 
     public function isForgotten(string $customerId): bool;
+
+    /**
+     * Refuses a forgotten customer, holding the row SHARED until the caller's
+     * transaction ends. Every module that writes something new about a
+     * customer (a subscription, a card) calls this inside the transaction
+     * that writes it: the share lock waits for a forget in progress, and a
+     * forget waits for the write — so neither can slip in between the other's
+     * check and its commit.
+     */
+    public function assertWritable(string $customerId): void;
+
+    /**
+     * Holds the customer row EXCLUSIVELY until the caller's transaction ends —
+     * for the forget, whose checks and writes must not interleave with a new
+     * subscription or card.
+     */
+    public function lock(string $customerId): void;
 }

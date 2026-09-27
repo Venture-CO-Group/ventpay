@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -36,6 +37,13 @@ beforeEach(function () {
     $this->customer = $customers->create('Kovács Anna', 'anna@example.test', 'app-user-42')->id;
     $identity = $customers->setTaxIdentity($this->customer, 'eu_vat', 'HU12345678', 'HU');
     $customers->setBillingProfile($this->customer, 'HUF', $customers->setBillingAddress($this->customer, 'HU', '1011', 'Budapest', 'Fő utca 1.'), $identity);
+
+    app(Payments::class)->storePaymentMethod($this->customer, 'pm_anna', 'visa', '4242');
+
+    // Egy másik vevő ugyanazzal az adószámmal (egy cég két fiókja): az ő
+    // gyorsítótára nem tűnhet el Anna kérésére.
+    $this->colleague = $customers->create('Kovács Kft. másik fiók')->id;
+    $customers->setTaxIdentity($this->colleague, 'eu_vat', 'HU 1234 5678', 'HU');
 
     $subscriptions = app(Subscriptions::class);
     $this->subscription = $subscriptions->create($this->customer, $version->id, 'HUF')->id;
@@ -77,8 +85,35 @@ it('a naplókból is kitakarítja a személyt, és ami adóbizonyíték, azt meg
         ->and(DB::table('entitlement_snapshots')->where('customer_id', $this->customer)->count())->toBe(0)
         ->and(DB::table('audit_logs')->where('resource_type', 'customer')->where('resource_id', $this->customer)
             ->whereRaw("changes::text like '%app-user-42%'")->count())->toBe(0)
-        ->and(DB::table('vies_checks')->where('id', $this->looseCheck)->exists())->toBeFalse()
+        ->and(DB::table('audit_logs')->where('resource_type', 'payment_method')->whereRaw("changes::text like '%4242%'")->count())->toBe(0)
+        ->and(DB::table('maintenance_runs')->where('command', 'ventpay:forget-customer')->count())->toBe(1);
+});
+
+it('a döntésre nem hivatkozó VIES-ellenőrzést törli, ha az adószámot más vevő nem használja', function () {
+    // A kolléga (ugyanaz a szám, más írásmóddal) előbb elmegy — onnantól a
+    // szám csak Annáé, és az ő kérésére a gyorsítótár is mehet.
+    DB::table('tax_identities')->where('customer_id', $this->colleague)->delete();
+
+    $this->artisan('ventpay:forget-customer', ['customer' => $this->customer, '--tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful();
+
+    expect(DB::table('vies_checks')->where('id', $this->looseCheck)->exists())->toBeFalse()
         ->and(DB::table('vies_checks')->where('id', $this->citedCheck)->exists())->toBeTrue();
+});
+
+it('más vevő által is használt adószám ellenőrzéseit meghagyja', function () {
+    $this->artisan('ventpay:forget-customer', ['customer' => $this->customer, '--tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful();
+
+    expect(DB::table('vies_checks')->where('id', $this->looseCheck)->exists())->toBeTrue();
+});
+
+it('másodszor futtatva sikeres, és semmit nem ír újra', function () {
+    $this->artisan('ventpay:forget-customer', ['customer' => $this->customer, '--tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful();
+    $this->artisan('ventpay:forget-customer', ['customer' => $this->customer, '--tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful()
+        ->expectsOutputToContain('Cleared: 0 change');
 });
 
 it('élő előfizetésnél semmihez nem nyúl, és hibával lép ki', function () {

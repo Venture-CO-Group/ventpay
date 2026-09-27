@@ -105,6 +105,7 @@ return [
             'invoicer_accounts',
             'fiscal_documents',
             'fiscal_document_attempts',
+            'fiscal_buyers',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',

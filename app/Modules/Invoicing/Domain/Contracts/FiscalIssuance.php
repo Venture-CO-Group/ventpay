@@ -24,6 +24,14 @@ interface FiscalIssuance
     public function issueFor(string $billingDocumentId): string;
 
     /**
+     * Keeps the buyer — name, address, tax number — the customer's invoices
+     * were made out to, before the customer is forgotten (M6.6a). A later
+     * correction of those invoices is built from it; the live record is gone
+     * by then. Idempotent: the first snapshot stands.
+     */
+    public function retainBuyer(string $customerId): void;
+
+    /**
      * A fiscal correction for one credit note (specifikáció 13.3).
      *
      * Keyed on the CREDIT NOTE, not the billing document: a document can be

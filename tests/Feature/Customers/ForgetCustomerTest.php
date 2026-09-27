@@ -9,6 +9,11 @@ use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Application\ForgetCustomer;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\CustomerNotForgettable;
+use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
+use App\Modules\Invoicing\Domain\Contracts\Invoicer;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
+use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -18,8 +23,10 @@ use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Concerns\LoadsTaxRates;
 use Tests\Concerns\RefreshesSchema;
+use Tests\Doubles\ScriptedInvoicer;
 
 uses(RefreshesSchema::class, LoadsTaxRates::class);
 
@@ -155,4 +162,75 @@ it('elfelejtett ügyfélre nem írható új személyes adat', function () {
 
     expect(fn () => $this->customers->setBillingAddress($this->customer, 'HU', '1011', 'Budapest', 'Új utca 1.'))
         ->toThrow(InvalidArgumentException::class, 'forgotten');
+});
+
+it('elfelejtett ügyfélre adóazonosító és profil sem írható', function () {
+    cancel_forgettable();
+    app(ForgetCustomer::class)->handle($this->customer);
+
+    expect(fn () => $this->customers->setTaxIdentity($this->customer, 'eu_vat', 'HU87654321', 'HU'))
+        ->toThrow(InvalidArgumentException::class, 'forgotten');
+    expect(fn () => $this->customers->setBillingProfile($this->customer, 'HUF', null, null, 'uj@example.test'))
+        ->toThrow(InvalidArgumentException::class, 'forgotten');
+});
+
+it('elfelejtett ügyfélre előfizetés és kártya sem hozható létre', function () {
+    cancel_forgettable();
+    app(ForgetCustomer::class)->handle($this->customer);
+
+    expect(fn () => $this->subscriptions->create($this->customer, $this->version, 'HUF'))
+        ->toThrow(InvalidArgumentException::class, 'forgotten');
+    expect(fn () => $this->payments->storePaymentMethod($this->customer, 'pm_uj', 'visa', '1111'))
+        ->toThrow(InvalidArgumentException::class, 'forgotten');
+});
+
+it('ki nem állított számlával nem felejthető el', function () {
+    cancel_forgettable();
+
+    $account = (string) Str::uuid();
+    DB::table('invoicer_accounts')->insert(['id' => $account, 'tenant_id' => $this->tenant->id, 'provider' => 'null', 'display_name' => 'T', 'created_at' => now(), 'updated_at' => now()]);
+    DB::table('fiscal_documents')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'billing_document_id' => $this->document,
+        'invoicer_account_id' => $account, 'kind' => 'invoice', 'state' => 'failed', 'idempotency_key' => 'k-teszt',
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    expect(fn () => app(ForgetCustomer::class)->handle($this->customer))
+        ->toThrow(CustomerNotForgettable::class, 'not yet issued');
+
+    expect(DB::table('customers')->where('id', $this->customer)->value('name'))->toBe('Kovács Anna');
+});
+
+it('a számla vevőjét megőrzi, és elfelejtés után abból építi a fiskális kérést', function () {
+    cancel_forgettable();
+
+    app(ForgetCustomer::class)->handle($this->customer);
+
+    $buyer = DB::table('fiscal_buyers')->where('customer_id', $this->customer)->first();
+
+    expect($buyer->name)->toBe('Kovács Anna')
+        ->and($buyer->postal_code)->toBe('1011')
+        ->and($buyer->city)->toBe('Budapest')
+        ->and($buyer->tax_number)->toBe('HU12345678');
+
+    // Egy későbbi kiállítás (újrapróbálás, helyesbítő) a megőrzött vevőből épül,
+    // nem bukik el a törölt címen.
+    $invoicer = new ScriptedInvoicer(
+        onIssue: fn () => new FiscalDocumentResult(
+            externalId: 'X-1', number: 'X-1', kind: FiscalDocumentKind::Invoice,
+            isFiscal: true, pdf: new PdfResult('%PDF-1.4 teszt'), navStatus: 'reported',
+        ),
+        onFetchPdf: fn (): PdfResult => new PdfResult('%PDF-1.4'),
+    );
+    app()->instance(Invoicer::class, $invoicer);
+    app()->forgetInstance(FiscalIssuance::class);
+    DB::table('invoicer_accounts')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'provider' => 'null',
+        'display_name' => 'Teszt', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    app(FiscalIssuance::class)->issueFor($this->document);
+
+    expect($invoicer->lastInvoice?->buyer->name)->toBe('Kovács Anna')
+        ->and($invoicer->lastInvoice?->buyer->street)->toBe('Fő utca 1.');
 });

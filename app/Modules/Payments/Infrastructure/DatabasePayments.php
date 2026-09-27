@@ -6,6 +6,7 @@ namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\Payments;
@@ -57,7 +58,6 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use RuntimeException;
-use Throwable;
 
 /**
  * The payment flow (specifikáció 12.2 and 12.3).
@@ -86,6 +86,7 @@ final class DatabasePayments implements Payments
         private readonly PaymentStateMachine $machine,
         private readonly GatewayObjectOwners $owners,
         private readonly PaymentRows $rows,
+        private readonly Customers $customers,
     ) {}
 
     public function storePaymentMethod(
@@ -94,6 +95,18 @@ final class DatabasePayments implements Payments
         ?string $brand = null,
         ?string $lastFour = null,
     ): PaymentMethodRef {
+        // One transaction, under the customer's share lock: a card stored for
+        // somebody being forgotten would put a brand and last four back onto
+        // the record the forget just emptied (M6.6a).
+        return $this->database->connection()->transaction(function () use ($customerId, $gatewayToken, $brand, $lastFour): PaymentMethodRef {
+            $this->customers->assertWritable($customerId);
+
+            return $this->storePaymentMethodUnguarded($customerId, $gatewayToken, $brand, $lastFour);
+        });
+    }
+
+    private function storePaymentMethodUnguarded(string $customerId, string $gatewayToken, ?string $brand, ?string $lastFour): PaymentMethodRef
+    {
         // The same token stored twice is the same method. The caller is a
         // hosted element's callback, which retries.
         $existing = $this->table('payment_methods')
@@ -959,9 +972,11 @@ final class DatabasePayments implements Payments
                 // Local first inside, provider second — a provider having a bad
                 // minute must not keep the card chargeable here.
                 $this->detachPaymentMethod((string) $id, 'customer_forgotten');
-            } catch (Throwable $e) {
-                // Detached here already; the provider still holds the card.
-                // Counted for a person, and logged by class only.
+            } catch (GatewayCallFailed $e) {
+                // Detached HERE already — the local write comes first inside
+                // detachPaymentMethod — and only the provider missed it. Any
+                // other failure is not caught: a card still chargeable here
+                // must stop the forget, not be counted and walked past.
                 $unreached++;
 
                 Log::warning('ventPay could not detach a forgotten customer\'s card at the provider.', [

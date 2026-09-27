@@ -41,6 +41,14 @@ interface BillingDocumentBrowse
     public function unsettledCountFor(string $customerId): int;
 
     /**
+     * Every billing document of this customer, any status, oldest first —
+     * for a caller that has to ask another module about all of them.
+     *
+     * @return list<string>
+     */
+    public function documentIdsFor(string $customerId): array;
+
+    /**
      * The document's lines, in their printed order.
      *
      * @return list<DocumentLine>

@@ -94,4 +94,14 @@ final class CustomersWithHook implements Customers
     {
         return $this->inner->isForgotten($customerId);
     }
+
+    public function assertWritable(string $customerId): void
+    {
+        $this->inner->assertWritable($customerId);
+    }
+
+    public function lock(string $customerId): void
+    {
+        $this->inner->lock($customerId);
+    }
 }

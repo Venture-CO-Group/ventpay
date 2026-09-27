@@ -25,4 +25,9 @@ final class CustomerNotForgettable extends RuntimeException
     {
         return new self("Customer {$customerId} has {$count} unsettled billing document(s); settle, void or write them off first.");
     }
+
+    public static function unissuedInvoices(string $customerId, int $count): self
+    {
+        return new self("Customer {$customerId} has {$count} invoice(s) not yet issued; issue or abandon them first.");
+    }
 }

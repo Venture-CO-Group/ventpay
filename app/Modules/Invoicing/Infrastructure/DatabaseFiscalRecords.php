@@ -16,6 +16,18 @@ final readonly class DatabaseFiscalRecords implements FiscalRecords
 {
     public function __construct(private DatabaseManager $database) {}
 
+    public function unfinishedAmong(array $billingDocumentIds): int
+    {
+        if ($billingDocumentIds === []) {
+            return 0;
+        }
+
+        return $this->database->connection()->table('fiscal_documents')
+            ->whereIn('billing_document_id', $billingDocumentIds)
+            ->whereIn('state', ['pending', 'failed'])
+            ->count();
+    }
+
     public function forBillingDocument(string $billingDocumentId): array
     {
         if (! Str::isUuid($billingDocumentId)) {

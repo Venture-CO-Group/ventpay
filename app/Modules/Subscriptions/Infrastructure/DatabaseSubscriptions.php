@@ -7,6 +7,7 @@ namespace App\Modules\Subscriptions\Infrastructure;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Catalog\Domain\Pricing\NotProratableByDay;
+use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -60,6 +61,7 @@ final class DatabaseSubscriptions implements Subscriptions
         private readonly Catalogue $catalogue,
         private readonly Trace $trace,
         private readonly Tenants $tenantDirectory,
+        private readonly Customers $customers,
     ) {}
 
     public function create(
@@ -99,6 +101,11 @@ final class DatabaseSubscriptions implements Subscriptions
             $id, $customerId, $planVersionId, $currency, $price, $period, $state,
             $trialDays, $quantity, $now, $interval, $intervalCount, $timezone
         ): void {
+            // Inside the transaction, under the customer's share lock: a
+            // subscription for somebody forgotten would be invoiced next month
+            // to a name that no longer exists (M6.6a).
+            $this->customers->assertWritable($customerId);
+
             $this->table('subscriptions')->insert([
                 'id' => $id,
                 'tenant_id' => $this->tenants->id(),
