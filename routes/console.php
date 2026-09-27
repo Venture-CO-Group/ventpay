@@ -26,6 +26,18 @@ Schedule::call(fn () => app(RelayOutbox::class)->handle())
     // because each event is claimed with a conditional update before dispatch.
     ->withoutOverlapping(5);
 
+// Specifikáció 10.1 and HUMAN-QUEUE #73: the billing cycle — raise what is
+// due, decide its tax, finalise it, make the first charge. It was never
+// scheduled: every piece existed and nothing billed anybody.
+//
+// Hourly, because periods end at midnight in the TENANT's zone. The run is
+// keyed by the hour, so an overlapping or restarted pass joins the same run;
+// the lock is still there because a pass charges cards.
+Schedule::command('ventpay:bill')
+    ->hourly()
+    ->name('ventpay:bill')
+    ->withoutOverlapping(30);
+
 // Specifikáció 15.1: the retry schedule, and the entitlement ladder with it.
 //
 // Hourly rather than daily, because an attempt is due at a time in the

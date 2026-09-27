@@ -1,0 +1,129 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Billing\Application;
+
+use App\Modules\Billing\Domain\Contracts\BillingCycleDocuments;
+use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Contracts\BillingRun;
+use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
+use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Platform\Domain\Contracts\Trace;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+/**
+ * The billing cycle, end to end (HUMAN-QUEUE #73, 2/2).
+ *
+ * Until this, every piece existed and nothing joined them: the run was never
+ * scheduled, `finalize()` had no caller, and no first charge was ever made —
+ * the only caller of an off-session charge was dunning, which starts after a
+ * failure. In production not one subscription would have been billed.
+ *
+ * One pass, in order, for the tenant bound when it runs:
+ *
+ * 1. the run, for the hour — a restarted hour joins the same run;
+ * 2. drafts parked for a tax review are asked about again, and decided ones
+ *    get their tax written in place;
+ * 3. drafts whose tax is decided are finalised;
+ * 4. documents finalised recently and never charged get ONE off-session
+ *    charge — only with PAYMENTS_LIVE on, because the null gateway answers
+ *    every charge with success and the cycle would mark documents paid with
+ *    no money behind them. A document that already saw any payment is left
+ *    alone: after a failure it belongs to dunning.
+ *
+ * Every document inside its own failure boundary: one refusal must not leave
+ * the rest of the tenant unbilled.
+ */
+final readonly class RunBillingCycle
+{
+    public function __construct(
+        private BillingRun $run,
+        private BillingCycleDocuments $cycle,
+        private BillingDocuments $documents,
+        private Payments $payments,
+        private PaymentBrowse $paymentBrowse,
+        private Trace $trace,
+    ) {}
+
+    /**
+     * @return array{raised: int, reassessed: int, finalized: int, charged: int, no_method: int, failed: int}
+     */
+    public function handle(Carbon $at): array
+    {
+        $report = ['raised' => 0, 'reassessed' => 0, 'finalized' => 0, 'charged' => 0, 'no_method' => 0, 'failed' => 0];
+
+        $report['raised'] = $this->run->execute($at->copy()->startOfHour());
+
+        foreach ($this->cycle->awaitingTaxReview() as $documentId) {
+            $this->guarded($report, 'reassess', $documentId, function () use ($documentId, &$report): void {
+                if ($this->cycle->reassessTax($documentId)) {
+                    $report['reassessed']++;
+                }
+            });
+        }
+
+        foreach ($this->cycle->readyToFinalize() as $documentId) {
+            $this->guarded($report, 'finalize', $documentId, function () use ($documentId, &$report): void {
+                $this->documents->finalize($documentId);
+                $report['finalized']++;
+            });
+        }
+
+        if (Config::get('ventpay.live.payments') !== true) {
+            return $report;
+        }
+
+        $since = $at->copy()->subDays(max(1, (int) Config::get('ventpay.billing.first_charge_window_days', 7)));
+
+        foreach ($this->cycle->openFinalizedSince($since) as $documentId) {
+            $this->guarded($report, 'charge', $documentId, function () use ($documentId, &$report): void {
+                if ($this->paymentBrowse->forDocument($documentId) !== []) {
+                    // Charged before — succeeded, pending, or failed and now
+                    // dunning's. A second first charge is a double charge.
+                    return;
+                }
+
+                $customerId = $this->documents->find($documentId)->customerId;
+                $method = $this->payments->usablePaymentMethodFor($customerId);
+
+                if ($method === null) {
+                    // Nothing to charge. The document stays open for the
+                    // customer to pay; not a failure, and not a decline.
+                    $report['no_method']++;
+
+                    return;
+                }
+
+                $this->payments->chargeOffSession($documentId, $method);
+                $report['charged']++;
+            });
+        }
+
+        return $report;
+    }
+
+    /**
+     * @param  array<string, int>  $report
+     */
+    private function guarded(array &$report, string $step, string $documentId, callable $work): void
+    {
+        try {
+            $work();
+        } catch (Throwable $e) {
+            $report['failed']++;
+
+            // The class, not the message: a QueryException's message carries
+            // its bindings, and this line reaches a log.
+            Log::warning('ventPay billing cycle skipped one document.', [
+                'step' => $step,
+                'billing_document_id' => $documentId,
+                'exception' => $e::class,
+                'trace_id' => $this->trace->id(),
+            ]);
+        }
+    }
+}
