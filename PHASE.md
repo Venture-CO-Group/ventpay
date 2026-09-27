@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** M6.4b — TERV, tulajdonosi jóváhagyásra vár (`docs/m6-4b-token-afa-terv.md`)
+**Aktuális packet:** #73 — az adó és a számlázási lánc bekötése (utána M6.6 törlési út → #69 → dunning-rések → M6.4b → M6.5)
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -5890,4 +5890,57 @@ jóváírt tétel, tételenkénti érték a 2300 → 4200 felszabadításhoz, f�
 leképzések, aranyminták, API, migrációk), hét kérdéssel és nyolc PR-ra
 bontva. **A feltárás egy nagyobb hiányt is talált:** ma egyetlen bizonylat
 sem kap adót (HUMAN-QUEUE #73).
+
+## Tulajdonosi döntések (2026-09-26) — a zárás előtti sor
+
+A tulajdonos sorrendje: **#73** (az adó bekötése; a #45 kulcsairól ventPay
+dönt) → **M6.6** törlési út → **#69** → a dunning maradék rései → **M6.4b** →
+**M6.5** → nyitott tételek (#58, #64, #65, #63, #28, #35, #37, #70, magyar
+szerveroldali validációs üzenetek) → **#71 (b), (c)** és **#62 (a), (c)** →
+dokumentumok (alap számlatükör #1, PCI SAQ-A #9, vita-képviselet #7) → a
+fejlesztés zárása. Utána a tulajdonos végzi a tulajdonosi lépéseket és az M6
+családi integrációkat.
+
+| Tétel | Döntés |
+|---|---|
+| sorrend | először az adó bekötése, utána M6.4b |
+| M6.4b | a terv jóváhagyva; a token **egycélú utalvány**: ÁFA a vásárláskor |
+| #72 | az indoklás nyolc évig maradhat az auditban |
+| #71 / #62 | a #71 és a #62 (a), (c) megépül (a #71 (a) titokcsere a KMS nélkül nem építhető, #22) |
+| adótanácsadó (#4, #45) | ventPay dönt — `docs/adodontesek.md`, szakmai vélemény nélkül, kimondva |
+| számlatükör (#1) | ventPay alap számlatükröt hoz létre |
+| PCI SAQ-A (#9), vita-képviselet (#7) | ventPay határozza meg a folyamatot |
+| adatkezelési tájékoztató (#6) | a tulajdonos teszi be később |
+
+## #73 (1/2) — az adó a bizonylaton (2026-09-27)
+
+Ág: `feat/m6-tax-wiring`.
+
+- [x] **a futás a Tax modult kérdezi**, a Domain-szerződéseken át
+      (`TaxEngine`, `TaxRates`, `TaxDeterminations`, valamint a Customers és a Payments
+      egy-egy új lekérdezése: `billingTaxIdentity`, `mandateCountryFor`). A
+      Billing nem dönt semmit: nincs kulcs, nincs alapértelmezés
+- [x] **egy kerekítés**: az adó a bizonylat nettójára kerekedik, a sorok
+      ennek a felosztását kapják (`LineTax`: largest remainder módszer padló-osztással, mert
+      az arányosítás negatív sort is hoz, amit az `Allocator` nem fogad).
+      Property-teszt: a sorok összege bitre a fej, és minden sor a pontos
+      része padlója vagy +1
+- [x] **az adópont a bérlő napja**: budapesti éjfél UTC-ben még az előző nap,
+      és egy elsejétől érvényes kulcsot pont az a bizonylat kerülné el, amire
+      szól. Ha a sorok más-más kulcs alá esnek: felülvizsgálat
+- [x] **a nem eldönthető bizonylat draft marad**, a `tax_review_reason`-nel
+      (cím nélkül, hiányzó kulccsal, ellentmondó vagy kevés bizonyítékkal,
+      nem közösségi formátumú külföldi azonosítóval). Döntés nem rögzül, mert
+      bizonylatonként egy lehet, és az a döntés legyen, ne az elutasítás. A
+      véglegesítést a `finalize()` ÉS egy CHECK is megtagadja
+- [x] **a #45 kulcsai**: a betöltő forrásszövege kimondja, hogy ventPay-döntés,
+      nem szakmai vélemény; a kulcsok ellenőrizve 2026-09-27-én
+- [x] **a fordított adózás számlaszövege rossz jogalapra hivatkozott**
+      (Áfa tv. 142. §, ami a belföldi fordított adózás). Javítva
+- [x] a meglévő tesztek, amelyekben nem az adó a tárgy, harmadik országbeli
+      címet kapnak (`untaxed_customer()`), így az összegeik nem változnak, és
+      ez ki is van mondva. Cím nélküli vevő bizonylata ma jogosan nem
+      véglegesíthető
+- [ ] **(2/2) a lánc bekötése** — lásd HUMAN-QUEUE #73: sem a futás, sem a
+      véglegesítés, sem az első terhelés nincs ütemezve vagy meghívva
 

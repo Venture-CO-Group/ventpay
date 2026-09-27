@@ -31,12 +31,18 @@ use RuntimeException;
  * refuses rather than inventing one.
  *
  * Those figures are published by the Commission and are correct as far as a
- * public source can make them, which is NOT far enough to invoice on: a rate
- * changed last quarter and not reflected here is a false statement on every
- * affected invoice. They are loaded with that said out loud in the `source`
- * column, and HUMAN-QUEUE #45 stays open until a tax adviser has checked them.
- * The engine cannot tell a confirmed rate from an unconfirmed one — only a
- * person can, which is why the column says which this is.
+ * public source can make them. On 2026-09-24 the owner handed the tax-adviser
+ * questions of HUMAN-QUEUE #45 to ventPay's own judgement rather than an
+ * outside adviser, and the figures below were checked on 2026-09-27 against
+ * the changes of the last two years (Finland 25.5% from 2024-09-01, Slovakia
+ * 23% from 2025-01-01, Estonia 24% from 2025-07-01, Romania 21% from
+ * 2025-08-01). That is a decision, not professional tax advice, and the
+ * `source` column says exactly that: the engine cannot tell a confirmed rate
+ * from an unconfirmed one — only a person reading the row can.
+ *
+ * Standard rates only (#45 (f)): no product charges a reduced rate, and the
+ * schema's one `reduced` slot per country cannot hold Hungary's two (18% and
+ * 5%) — loading one of them would be a guess about which product meant which.
  */
 final class VentpayLoadTaxRatesCommand extends Command
 {
@@ -46,7 +52,7 @@ final class VentpayLoadTaxRatesCommand extends Command
         {--connection=pgsql_owner : The owner connection to run as}';
 
     /** @var string */
-    protected $description = 'Load the standard VAT rates (HUMAN-QUEUE #45 — the figures still need a tax adviser).';
+    protected $description = 'Load the standard VAT rates (HUMAN-QUEUE #45 — ventPay decision, not professional tax advice).';
 
     /**
      * Standard rates in basis points, as published by the European Commission
@@ -77,7 +83,9 @@ final class VentpayLoadTaxRatesCommand extends Command
      */
     private const VALID_FROM = '2026-01-01';
 
-    private const SOURCE = 'Európai Bizottság közzététele; tulajdonosi döntés 2026-09-15 — ADÓTANÁCSADÓI MEGERŐSÍTÉSRE VÁR (#45)';
+    // At most 120 characters: the column's width, and a longer one fails the
+    // whole load (the transaction takes every row back with it).
+    private const SOURCE = 'EB-közzététel, ellenőrizve 2026-09-27; ventPay-döntés tulajdonosi megbízásból (#45) — NEM SZAKMAI ADÓTANÁCSADÓI VÉLEMÉNY';
 
     public function handle(): int
     {
@@ -89,7 +97,7 @@ final class VentpayLoadTaxRatesCommand extends Command
 
         $home = (string) Config::get('ventpay.tax.home_country');
 
-        $this->warn('These rates have NOT been confirmed by a tax adviser (HUMAN-QUEUE #45).');
+        $this->warn('These rates are ventPay\'s own decision on the owner\'s instruction (HUMAN-QUEUE #45), not a tax adviser\'s opinion.');
         $this->line('An invoice carries whatever is in this table to a tax authority.');
 
         if ($this->option('force') !== true && ! $this->confirm('Load them anyway?', false)) {

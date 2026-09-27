@@ -15,9 +15,10 @@ use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Concerns\LoadsTaxRates;
 use Tests\Concerns\RebuildsSchemaWithoutTransaction;
 
-uses(RebuildsSchemaWithoutTransaction::class);
+uses(RebuildsSchemaWithoutTransaction::class, LoadsTaxRates::class);
 
 /**
  * A nightly méréshez tartozó teszt: tízezer előfizetés tíz perc alatt.
@@ -43,7 +44,19 @@ it('tízezer előfizetést tíz percen belül számláz', function () {
 
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
-    $customerId = app(Customers::class)->create('Terhelés Kft.')->id;
+    // A Hungarian customer with a rate on file, so every document takes the
+    // REAL tax path — the engine, the determination and its evidence rows,
+    // the audit, the split. Without an address all ten thousand went down
+    // the cheapest branch (a review, nothing recorded) and this gate measured
+    // the one path nobody pays for (venture-reviewer, PR #63).
+    $this->loadTaxRate('HU', 'standard', 2700);
+    // No transaction wraps this test, so the rate would outlive it. Cleared
+    // AFTER the schema trait's own teardown has deleted the tenant — and with
+    // it, by cascade, the determinations that reference this rate.
+    $this->beforeApplicationDestroyed(fn () => $this->clearTaxRates());
+    $customers = app(Customers::class);
+    $customerId = $customers->create('Terhelés Kft.')->id;
+    $customers->setBillingProfile($customerId, 'HUF', $customers->setBillingAddress($customerId, 'HU', '1011', 'Budapest', 'Fő utca 1.'));
 
     // Az első előfizetés a kontraktuson át, hogy az alak biztosan az legyen,
     // amit a rendszer ír; a többi tömeges beszúrással, mert tízezer
@@ -90,6 +103,9 @@ it('tízezer előfizetést tíz percen belül számláz', function () {
 
     expect($raised)->toBe($total)
         ->and(DB::table('billing_documents')->count())->toBe($total)
+        // And every one of them took the decided path, not a review.
+        ->and(DB::table('billing_documents')->whereNull('tax_review_reason')->where('tax_minor', 8_370)->count())->toBe($total)
+        ->and(DB::table('tax_determinations')->count())->toBe($total)
         // Tíz perc a spec kötelezettsége. A mért idő ennek töredéke; a kapu
         // arra való, hogy egy előfizetésenkénti extra lekérdezés vagy egy
         // eltűnt index feltűnjön, ne arra, hogy a gépet mérje.

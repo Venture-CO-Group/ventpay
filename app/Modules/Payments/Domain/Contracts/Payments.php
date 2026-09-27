@@ -42,6 +42,15 @@ interface Payments
      *
      * `$countryCode` and not an address: where consent was given is the
      * question, and the twelfth prohibition answers how much of it we keep.
+     *
+     * It MUST be derived server-side from the request's IP address at the
+     * moment of consent — never taken from a field the client sends, and never
+     * copied from the billing address. Since #73 it is the tax decision's
+     * second, independent piece of location evidence (specifikáció 11.2;
+     * `mandateCountryFor()`): filled from the customer's own statement, one
+     * declaration would count as two and the customer could choose their VAT
+     * country. No public endpoint may accept it as input (second reviewer,
+     * PR #63).
      */
     public function acceptMandate(
         string $paymentMethodId,
@@ -122,6 +131,17 @@ interface Payments
      *                     a failure, and must not be treated as a decline
      */
     public function usablePaymentMethodFor(string $customerId): ?string;
+
+    /**
+     * The country the customer gave their mandate from, for the method that
+     * would be charged (specifikáció 21.4: a country, never an address).
+     *
+     * The tax decision's second piece of location evidence (specifikáció
+     * 11.2): a cross-border consumer needs two that agree, and the billing
+     * address is only one. Null when there is no usable method or its mandate
+     * did not record a country.
+     */
+    public function mandateCountryFor(string $customerId): ?string;
 
     /**
      * Records a chargeback the provider has told us about.

@@ -15,6 +15,8 @@ use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
+use App\Modules\Tax\Domain\TaxTreatment;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
@@ -38,6 +40,7 @@ final class DatabaseBillingDocuments implements BillingDocuments
         private readonly CurrentActor $actors,
         private readonly Outbox $outbox,
         private readonly DocumentRows $rows,
+        private readonly TaxDeterminations $determinations,
     ) {}
 
     public function find(string $documentId): DocumentRef
@@ -67,6 +70,43 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 // Finalising twice would move the freeze to a second moment,
                 // and the amounts are supposed to be fixed at the first.
                 throw new InvalidArgumentException("Billing document {$documentId} is already {$status->value}.");
+            }
+
+            if ($row->tax_review_reason !== null) {
+                // The tax engine could not decide, so the document carries no
+                // tax at all — issuing it would state a zero VAT figure to the
+                // tax authority that nobody decided (HUMAN-QUEUE #73). The
+                // database refuses it too; this says why in words.
+                throw new InvalidArgumentException(
+                    "Billing document {$documentId} is waiting for a tax review ({$row->tax_review_reason})."
+                );
+            }
+
+            // The tax has to be DECIDED, not merely absent-of-a-reason. A draft
+            // from before #73 — zero tax, no determination, no review reason —
+            // would otherwise be finalised and charged, and only the fiscal
+            // issuance would stop, after the money had left (second reviewer,
+            // PR #63).
+            $determination = $this->determinations->forDocument($documentId);
+
+            if ($determination === null || $determination->treatment === TaxTreatment::ManualReview) {
+                throw new InvalidArgumentException(
+                    "Billing document {$documentId} has no decided tax determination and cannot be finalised."
+                );
+            }
+
+            $lineTax = (int) $this->database->connection()
+                ->table('billing_document_lines')
+                ->where('billing_document_id', $documentId)
+                ->sum('tax_amount_minor');
+
+            if ($lineTax !== (int) $row->tax_minor) {
+                throw new InvalidArgumentException(sprintf(
+                    'Billing document %s states %d tax but its lines carry %d.',
+                    $documentId,
+                    (int) $row->tax_minor,
+                    $lineTax,
+                ));
             }
 
             $lineTotal = (int) $this->database->connection()

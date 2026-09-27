@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Invoicing\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Documents\SupplyDate;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Invoicing\Application\CorrectFiscalDocument;
 use App\Modules\Invoicing\Application\IssueFiscalDocument;
@@ -26,6 +27,7 @@ use App\Modules\Invoicing\Domain\StornoOrCorrection;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
 use App\Modules\Tax\Domain\RecordedDetermination;
 use App\Modules\Tax\Domain\TaxTreatment;
@@ -89,6 +91,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         private AuditLog $audit,
         private CurrentActor $actors,
         private TaxDeterminations $determinations,
+        private Tenants $tenantRecords,
     ) {}
 
     public function issueFor(string $billingDocumentId): string
@@ -904,8 +907,8 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // the period the supply did; dating it to the day somebody
             // noticed would move it into a month that has nothing to do
             // with it.
-            fulfilmentDate: $document->periodEnd->toDateString(),
-            dueDate: $this->dueDate($document->periodEnd->toDateString()),
+            fulfilmentDate: $this->supplyDate($document->periodEnd),
+            dueDate: $this->dueDate($this->supplyDate($document->periodEnd)),
             paymentMethod: (string) Config::get('ventpay.invoicing.szamlazz.payment_method', 'Bankkártya'),
             language: (string) Config::get('ventpay.invoicing.szamlazz.language', 'hu'),
             documentReference: $this->correctionReference($creditId),
@@ -1023,8 +1026,8 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // The period's end is the supply, not today: a document finalised
             // in August for a July period was supplied in July, and the
             // fulfilment date is a tax statement.
-            fulfilmentDate: $document->periodEnd->toDateString(),
-            dueDate: $this->dueDate($document->periodEnd->toDateString()),
+            fulfilmentDate: $this->supplyDate($document->periodEnd),
+            dueDate: $this->dueDate($this->supplyDate($document->periodEnd)),
             paymentMethod: (string) Config::get('ventpay.invoicing.szamlazz.payment_method', 'Bankkártya'),
             language: (string) Config::get('ventpay.invoicing.szamlazz.language', 'hu'),
             idempotencyKey: $idempotencyKey,
@@ -1180,6 +1183,18 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      * is what a Hungarian invoice should print is an accountant's call, named
      * in HUMAN-QUEUE #3 alongside the schema itself.
      */
+    /**
+     * The day of supply, from the ONE function the tax decision also reads
+     * (`SupplyDate`): the last day of the period served, in the tenant's
+     * calendar. It used to be the period end's UTC date, while the rate was
+     * asked for a different day — across a rate change the invoice stated a
+     * rate that was not in force on the date it printed (PR #63).
+     */
+    private function supplyDate(Carbon $periodEnd): string
+    {
+        return SupplyDate::of($periodEnd, $this->tenantRecords->timezone());
+    }
+
     private function dueDate(string $fulfilmentDate): string
     {
         $days = (int) Config::get('ventpay.invoicing.szamlazz.payment_terms_days', 0);

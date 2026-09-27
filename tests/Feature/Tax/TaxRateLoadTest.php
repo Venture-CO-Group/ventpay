@@ -31,7 +31,7 @@ it('betölti a tagállami standard kulcsokat, forrásmegjelöléssel', function 
     // A forrás kimondja, hogy a szám még NINCS megerősítve. A motor ezt nem
     // tudja megkülönböztetni — csak ember.
     expect((string) $this->ownedTaxRates()->where('country', 'HU')->value('source'))
-        ->toContain('ADÓTANÁCSADÓI MEGERŐSÍTÉSRE VÁR');
+        ->toContain('NEM SZAKMAI ADÓTANÁCSADÓI VÉLEMÉNY');
 });
 
 it('kétszer futtatva nem ír felül semmit', function () {

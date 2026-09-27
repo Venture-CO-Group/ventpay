@@ -70,7 +70,7 @@ beforeEach(function () {
 
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
-    $this->customer = app(Customers::class)->create('Fizető Kft.')->id;
+    $this->customer = untaxed_customer(app(Customers::class)->create('Fizető Kft.')->id);
     $subscription = app(Subscriptions::class)->create($this->customer, $version->id, 'HUF');
     app(Subscriptions::class)->transition($subscription->id, SubscriptionState::Active, 'fizetve');
 
@@ -455,7 +455,7 @@ it('másik ügyfél kártyájával nem lehet újrapróbálni', function () {
 
     $payment = $this->payments->payDocument($this->documentId, $this->method->id);
 
-    $stranger = app(Customers::class)->create('Idegen Kft.')->id;
+    $stranger = untaxed_customer(app(Customers::class)->create('Idegen Kft.')->id);
     $theirCard = $this->payments->storePaymentMethod($stranger, 'pm_idegen', 'visa', '1111');
 
     expect(fn () => $this->payments->retryWith($payment->id, $theirCard->id))

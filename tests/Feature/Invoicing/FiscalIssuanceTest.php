@@ -13,6 +13,7 @@ use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Concerns\CreatesBillingDocuments;
@@ -230,9 +231,11 @@ it('vevő NÉV nélkül nem kér számlát', function () {
         ->toThrow(RuntimeException::class, 'needs a buyer');
 });
 
-it('a TELJESÍTÉS dátuma a periódus vége, nem a mai nap', function () {
+it('a TELJESÍTÉS dátuma a kiszolgált periódus utolsó napja a bérlő naptárában, nem a mai nap', function () {
     // Egy augusztusban véglegesített, júliusi periódusra szóló bizonylat
-    // júliusban teljesült. A teljesítési dátum adóügyi állítás.
+    // júliusban teljesült. A teljesítési dátum adóügyi állítás — és ugyanaz a
+    // nap, amire az adókulcsot kérdeztük (PR #63: a kettő eltérhetett). A
+    // periódus félig nyitott, [kezdet, vég), tehát az utolsó nap a vég előtti.
     $seen = null;
 
     invoicer_that(function (IssueInvoiceRequest $request) use (&$seen) {
@@ -246,7 +249,9 @@ it('a TELJESÍTÉS dátuma a periódus vége, nem a mai nap', function () {
 
     $this->issuance->issueFor($documentId);
 
-    expect($seen)->toBe(substr($periodEnd, 0, 10));
+    $zone = (string) DB::table('tenants')->where('id', $this->tenant->id)->value('timezone');
+
+    expect($seen)->toBe(Carbon::parse($periodEnd)->subSecond()->setTimezone($zone)->format('Y-m-d'));
 });
 
 it('a NAV-státusz a szolgáltatóé — nem a mienk', function () {

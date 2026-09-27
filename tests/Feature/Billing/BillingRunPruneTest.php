@@ -49,7 +49,7 @@ it('a futás naplója metszhető, a bizonylat marad', function () {
 
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
-    $customerId = app(Customers::class)->create('Metszés Kft.')->id;
+    $customerId = untaxed_customer(app(Customers::class)->create('Metszés Kft.')->id);
     $subscription = $subscriptions->create($customerId, $version->id, 'HUF');
     $subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
 
@@ -103,7 +103,7 @@ it('a futáshivatkozás nullázható, de nem átirányítható', function () {
 
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
-    $customerId = app(Customers::class)->create('Átirányítás Kft.')->id;
+    $customerId = untaxed_customer(app(Customers::class)->create('Átirányítás Kft.')->id);
     $subscription = $subscriptions->create($customerId, $version->id, 'HUF');
     $subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
 
@@ -204,7 +204,7 @@ it('a megjegyzés lejár, az eseménytörténet marad', function () {
 
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
-    $customerId = app(Customers::class)->create('Megjegyzés Kft.')->id;
+    $customerId = untaxed_customer(app(Customers::class)->create('Megjegyzés Kft.')->id);
     $subscription = $subscriptions->create($customerId, $pro->id, 'HUF');
     $subscriptions->transition($subscription->id, SubscriptionState::Active, 'fizetve');
 

@@ -54,7 +54,7 @@ beforeEach(function () {
 
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
-    $this->customerId = app(Customers::class)->create('Kovács Bt.')->id;
+    $this->customerId = untaxed_customer(app(Customers::class)->create('Kovács Bt.')->id);
     $this->subscription = $this->subscriptions->create($this->customerId, $this->pro, 'HUF');
     $this->subscriptions->transition($this->subscription->id, SubscriptionState::Active, 'fizetve');
 });
@@ -289,7 +289,7 @@ it('a futás csak a saját tenant előfizetéseit számlázza', function () {
     $this->catalogue->publish($betaVersion->id);
 
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
-    $betaCustomer = app(Customers::class)->create('Beta ügyfél')->id;
+    $betaCustomer = untaxed_customer(app(Customers::class)->create('Beta ügyfél')->id);
     $betaSubscription = $this->subscriptions->create($betaCustomer, $betaVersion->id, 'HUF');
     $this->subscriptions->transition($betaSubscription->id, SubscriptionState::Active, 'fizetve');
 

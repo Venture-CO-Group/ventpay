@@ -155,7 +155,10 @@ it('a HELYESBÍTŐ az eredeti TELJESÍTÉS napjára szól, nem a maira', functio
 
     app(FiscalIssuance::class)->correctFor($creditId);
 
-    $expected = $this->documents->find($documentId)->periodEnd->toDateString();
+    // Az eredeti bizonylat teljesítési napja: a kiszolgált periódus utolsó
+    // napja a bérlő naptárában (félig nyitott periódus, ezért a vég előtti).
+    $zone = (string) DB::table('tenants')->where('id', app(TenantContext::class)->id())->value('timezone');
+    $expected = $this->documents->find($documentId)->periodEnd->copy()->subSecond()->setTimezone($zone)->format('Y-m-d');
 
     expect($invoicer->lastCorrection->fulfilmentDate)->toBe($expected);
 });
@@ -1377,7 +1380,7 @@ it('a FORDÍTOTT ADÓZÁS saját kódot kap, nem nulla százalékot', function (
         // A jogalap MAGYARUL, a jogszabályhelyre hivatkozva — és nem a belső
         // enum-címke („reverse charge"), ami eddig rákerült volna a vevőnek
         // kiküldött, NAV felé bejelentett bizonylatra.
-        ->and($invoicer->lastInvoice?->taxReference)->toBe('Fordított adózás — Áfa tv. 142. §')
+        ->and($invoicer->lastInvoice?->taxReference)->toBe('Fordított adózás — 2006/112/EK irányelv 196. cikk, Áfa tv. 37. § (1)')
         // És a bizonylat kimondja, hogy NEM magyar áfát tartalmaz: enélkül az
         // Online Számlába magyar áfás számlaként menne fel.
         ->and($invoicer->lastInvoice?->outsideHungarianVat)->toBeTrue();
@@ -1454,7 +1457,13 @@ it('az EMBERI ELBÍRÁLÁSRA váró bizonylatot NEM állítjuk ki', function () 
         'updated_at' => now(),
     ]);
 
-    $this->documents->finalize($documentId);
+    // Since #73 the document does not get this far: finalising it is refused.
+    expect(fn () => $this->documents->finalize($documentId))
+        ->toThrow(InvalidArgumentException::class, 'no decided tax determination');
+
+    // And the invoicer's own guard stays, for a document that reached `open`
+    // some other way — defence in depth, not the only line.
+    DB::table('billing_documents')->where('id', $documentId)->update(['status' => 'open', 'finalized_at' => now()]);
 
     expect(fn () => app(FiscalIssuance::class)->issueFor($documentId))
         ->toThrow(RequestNotBuildable::class, 'awaiting human review');

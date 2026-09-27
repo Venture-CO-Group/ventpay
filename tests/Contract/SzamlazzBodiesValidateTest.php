@@ -175,7 +175,7 @@ it('a FORDÍTOTT ADÓZÁSÚ számla is érvényes — az eusAfa a helyén van', 
 
     app(Invoicer::class)->issue($this->fiscalInvoiceRequest([
         'amounts' => $this->fiscalAmounts(10_000, 0),
-        'taxReference' => 'Fordított adózás — Áfa tv. 142. §',
+        'taxReference' => 'Fordított adózás — 2006/112/EK irányelv 196. cikk, Áfa tv. 37. § (1)',
         'outsideHungarianVat' => true,
     ]));
 
