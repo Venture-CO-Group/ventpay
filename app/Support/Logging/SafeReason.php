@@ -36,7 +36,9 @@ final class SafeReason
             return $e::class.' (SQLSTATE '.(string) $database->getCode().')';
         }
 
-        $message = (string) preg_replace('#(https?://[^\s?"\']+)\?[^\s"\']*#i', '$1?[query removed]', $e->getMessage());
+        // Credentials written into a URL (user:pass@host), then its query string.
+        $message = (string) preg_replace('#(https?://)[^/@\s"\']+@#i', '$1[credentials removed]@', $e->getMessage());
+        $message = (string) preg_replace('#(https?://[^\s?"\']+)\?[^\s"\']*#i', '$1?[query removed]', $message);
 
         return mb_substr(EscapeLineBreaks::escape($message), 0, self::LIMIT);
     }

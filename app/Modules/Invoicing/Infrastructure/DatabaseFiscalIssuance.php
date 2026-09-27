@@ -372,7 +372,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         try {
             $result = $call($request, $attempt);
         } catch (InvoicerUnavailable $e) {
-            $this->recordAttempt($id, $attempt, $digest, 'unknown', null, $e->getMessage());
+            $this->recordAttempt($id, $attempt, $digest, 'unknown', null, SafeReason::of($e));
 
             $exhausted = $attempt >= (int) Config::get('ventpay.invoicing.max_attempts', 8);
 
@@ -417,7 +417,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // whole RetrySchedule were code nobody ran.
             throw $e;
         } catch (InvoicerRejected $e) {
-            $this->recordAttempt($id, $attempt, $digest, 'failed', $e->errorCode, $e->getMessage());
+            $this->recordAttempt($id, $attempt, $digest, 'failed', $e->errorCode, SafeReason::of($e));
             $this->documents()->where('id', $id)->update([
                 'state' => 'failed',
                 'last_error_code' => $e->errorCode,
@@ -444,7 +444,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // `unknown`, the same word the build path uses for this same
             // event. Two names for one thing would split any query written
             // over this table, and this table is the eight-year trail.
-            $this->recordAttempt($id, $attempt, $digest, 'unknown', 'request_not_buildable', $e->getMessage());
+            $this->recordAttempt($id, $attempt, $digest, 'unknown', 'request_not_buildable', SafeReason::of($e));
 
             $this->documents()->where('id', $id)->update([
                 'state' => $exhausted ? 'abandoned' : 'pending',
@@ -1342,7 +1342,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             // that is not one. Both are ordinary, and both are recoverable.
             Log::warning('The invoice PDF could not be archived; the document is issued regardless.', [
                 'fiscal_document_id' => $id,
-                'reason' => $e->getMessage(),
+                'reason' => SafeReason::of($e),
             ]);
 
             $this->recordArchiveFailure($id, $e);

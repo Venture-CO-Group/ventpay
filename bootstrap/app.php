@@ -94,7 +94,13 @@ return Application::configure(basePath: dirname(__DIR__))
                 'connection' => $database instanceof QueryException ? $database->getConnectionName() : null,
                 'sql' => $database instanceof QueryException ? $database->getSql() : null,
                 'at' => $e->getFile().':'.$e->getLine(),
-                'trace' => $e->getTraceAsString(),
+                // Frames as file:line only — getTraceAsString() prints the
+                // arguments whenever zend.exception_ignore_args is off, and
+                // an environment that is not our image may have it off.
+                'trace' => array_map(
+                    fn (array $frame): string => ($frame['file'] ?? '?').':'.($frame['line'] ?? '?'),
+                    array_slice($e->getTrace(), 0, 20),
+                ),
                 'trace_id' => Problem::traceId(),
             ]);
 
