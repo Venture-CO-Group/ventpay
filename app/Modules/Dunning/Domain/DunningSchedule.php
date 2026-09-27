@@ -6,6 +6,7 @@ namespace App\Modules\Dunning\Domain;
 
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
+use RuntimeException;
 
 /**
  * When to ask again (specifikáció 15.1).
@@ -145,15 +146,26 @@ final class DunningSchedule
     }
 
     /**
+     * The attempt days, measured from the process's start (specifikáció
+     * 15.1). Non-negative and strictly increasing — `0` means the day the
+     * process opened, at the attempt hour, or the next slot if that hour has
+     * passed (`notBefore`). Anything else is a configuration error, not a
+     * schedule: a negative day lands before the failure it answers, and a
+     * repeated one would ask the card twice for one rung (c-3d0 (c)).
+     *
      * @return list<int>
      */
     private function days(): array
     {
-        /** @var list<int> $days */
-        $days = array_values(array_filter(
-            (array) Config::get('ventpay.dunning.schedule_days', []),
-            'is_int'
-        ));
+        $days = array_values((array) Config::get('ventpay.dunning.schedule_days', []));
+
+        foreach ($days as $index => $day) {
+            if (! is_int($day) || $day < 0 || ($index > 0 && $day <= $days[$index - 1])) {
+                throw new RuntimeException(
+                    'ventpay.dunning.schedule_days must be whole, non-negative and strictly increasing days, e.g. [0, 3, 5, 7].'
+                );
+            }
+        }
 
         return $days;
     }

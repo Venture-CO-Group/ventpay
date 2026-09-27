@@ -366,6 +366,8 @@ it('az elutasított kártya után a vevő ADHAT másikat — és azzal fizet', f
     // SEMELYIK kártyával nem volt beszedhető.
     Http::fake(['api.stripe.com/*' => Http::sequence()
         ->push(stripe_body('payment_intent_card_declined'), 402)
+        // The declined intent is cancelled before a new one opens (#30).
+        ->push(stripe_body('payment_intent_canceled'), 200)
         ->push(stripe_body('payment_intent_succeeded'), 200),
     ]);
 
@@ -942,6 +944,7 @@ it('egy elutasított off-session fizetés után a következő terhelés ÚJ KÍS
 
     Http::fake(['api.stripe.com/*' => Http::sequence()
         ->push(stripe_body('payment_intent_card_declined'), 402)
+        ->push(stripe_body('payment_intent_canceled'), 200)
         ->push(stripe_body('payment_intent_succeeded'), 200),
     ]);
 
@@ -950,7 +953,8 @@ it('egy elutasított off-session fizetés után a következő terhelés ÚJ KÍS
 
     $second = $this->payments->chargeOffSession($this->documentId, $this->method->id);
 
-    Http::assertSentCount(2);
+    // The decline, the cancel of the declined intent (#30), the new attempt.
+    Http::assertSentCount(3);
 
     expect($second->id)->toBe($first->id)
         ->and($second->state)->toBe(PaymentState::Succeeded)
@@ -996,6 +1000,7 @@ it('a retry kimenő kérése off-session, a mandátummal, új idempotencia-kulcc
 
     Http::fake(['api.stripe.com/*' => Http::sequence()
         ->push(stripe_body('payment_intent_card_declined'), 402)
+        ->push(stripe_body('payment_intent_canceled'), 200)
         ->push(stripe_body('payment_intent_succeeded'), 200),
     ]);
 
@@ -1003,7 +1008,11 @@ it('a retry kimenő kérése off-session, a mandátummal, új idempotencia-kulcc
     $this->payments->chargeOffSession($this->documentId, $this->method->id);
 
     $requests = Http::recorded()->map(fn ($pair) => $pair[0])->values();
-    $second = $requests[1];
+
+    // Between the two: the declined intent cancelled at the provider (#30).
+    expect($requests[1]->url())->toEndWith('/cancel');
+
+    $second = $requests[2];
 
     expect($second->body())->toContain('off_session')
         ->and($second->body())->toContain('mandate')
@@ -1032,16 +1041,31 @@ it('NEM próbál újra, ha az elutasítás oka nem újrapróbálható — authen
     'expired_card' => [stripe_decline('expired_card')],
 ]);
 
-it('egy portálon (mandátum nélkül) indított, elutasított fizetést az off-session terhelés NEM próbálja újra CIT-ként', function () {
-    Http::fake(['api.stripe.com/*' => Http::response(stripe_body('payment_intent_card_declined'), 402)]);
+it('egy portálon (mandátum nélkül) indított, elutasított fizetést az off-session terhelés NEM próbálja újra CIT-ként — lemondja, és valódi MIT-et indít', function () {
+    // Régen a portálfizetés érintetlenül visszajött, és minden dunning-fok
+    // kártyakérdezés nélkül „bukott". Most: a portál intentje lemondva (egy
+    // elhagyott oldal később sem erősítheti meg), és egy mandátumos, off-session
+    // kérés megy ki — ügyfél által indított retry mandátum nélkül soha.
+    Http::fake(['api.stripe.com/*' => Http::sequence()
+        ->push(stripe_body('payment_intent_card_declined'), 402)
+        ->push(stripe_body('payment_intent_canceled'), 200)
+        ->push(stripe_body('payment_intent_succeeded'), 200),
+    ]);
 
     $first = $this->payments->payDocument($this->documentId, $this->method->id);
     expect($first->state)->toBe(PaymentState::RequiresPaymentMethod);
 
     $this->payments->acceptMandate($this->method->id, 'v1', 'Hozzájárulok.', 'HU');
-    $this->payments->chargeOffSession($this->documentId, $this->method->id);
+    $charged = $this->payments->chargeOffSession($this->documentId, $this->method->id);
 
-    Http::assertSentCount(1);
+    $requests = Http::recorded()->map(fn ($pair) => $pair[0])->values();
+
+    Http::assertSentCount(3);
+    expect($requests[1]->url())->toEndWith('/cancel')
+        ->and($requests[2]->body())->toContain('off_session')
+        ->and($requests[2]->body())->toContain('mandate')
+        ->and($charged->id)->not->toBe($first->id)
+        ->and($charged->mandateId)->not->toBeNull();
 });
 
 it('az on-session fizetés egy elutasított fizetésen továbbra is kérés nélkül tér vissza', function () {
@@ -1075,6 +1099,7 @@ it('egy félbeszakadt retry (a szolgáltató már terhelt, a rögzítés meghalt
 
     Http::fake(['api.stripe.com/*' => Http::sequence()
         ->push(stripe_body('payment_intent_card_declined'), 402)
+        ->push(stripe_body('payment_intent_canceled'), 200)
         ->push(stripe_body('payment_intent_succeeded'), 200)
         ->push(stripe_body('payment_intent_succeeded'), 200),
     ]);
@@ -1082,11 +1107,12 @@ it('egy félbeszakadt retry (a szolgáltató már terhelt, a rögzítés meghalt
     $first = $this->payments->chargeOffSession($this->documentId, $this->method->id);
 
     // The retry reaches the provider, which charges; the process dies before
-    // the answer is written.
-    $armed = true;
-    DB::listen(function ($query) use (&$armed): void {
-        if ($armed && str_starts_with($query->sql, 'update "payment_attempts"')) {
-            $armed = false;
+    // the answer is written. The FIRST attempt-row update is the superseded
+    // attempt being marked cancelled (#30), before the charge; the one after
+    // the provider answered is the second.
+    $updates = 0;
+    DB::listen(function ($query) use (&$updates): void {
+        if (str_starts_with($query->sql, 'update "payment_attempts"') && ++$updates === 2) {
             throw new RuntimeException('died after the provider answered');
         }
     });
@@ -1098,7 +1124,8 @@ it('egy félbeszakadt retry (a szolgáltató már terhelt, a rögzítés meghalt
 
     $third = $this->payments->chargeOffSession($this->documentId, $this->method->id);
 
-    Http::assertSentCount(2);
+    // The decline, the cancel, the charge — and nothing for the third call.
+    Http::assertSentCount(3);
     expect($third->id)->toBe($first->id)
         ->and($third->state)->toBe(PaymentState::RequiresConfirmation);
 });

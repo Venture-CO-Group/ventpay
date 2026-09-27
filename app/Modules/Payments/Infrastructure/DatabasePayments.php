@@ -58,6 +58,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use RuntimeException;
+use Throwable;
 
 /**
  * The payment flow (specifikáció 12.2 and 12.3).
@@ -285,6 +286,13 @@ final class DatabasePayments implements Payments
                 'payment_method_id' => $paymentMethodId,
                 'mandate_id' => $mandate?->id,
                 'failure_code' => null,
+                // Off the old intent at once: a `payment_intent.canceled` for
+                // it, arriving while the new attempt is at the provider, must
+                // be read as a superseded ATTEMPT's news, not the payment's —
+                // pointed at the old intent, the webhook closed the payment,
+                // the new charge's success had nowhere to land, and the next
+                // rung charged again. The attempt row keeps the reference.
+                'gateway_reference' => null,
                 'updated_at' => $now,
             ]);
 
@@ -296,7 +304,133 @@ final class DatabasePayments implements Payments
             );
         }
 
+        // The earlier intent is CANCELLED at the provider before a new one is
+        // opened (HUMAN-QUEUE #30). Left open, a payment page the customer
+        // abandoned could still confirm it — two charges for one invoice, and
+        // the double-settlement alarm the only thing that notices. After the
+        // claim, so of two racing retries only the one holding the payment
+        // asks the provider. Keyed by the old intent AND this retry's place
+        // in the history: a refusal the provider cached for one retry must
+        // not answer the next one for a day.
+        if ($payment->gatewayReference !== null) {
+            $oldReference = $payment->gatewayReference;
+            $ordinal = $this->table('payment_attempts')->where('payment_id', $paymentId)->count();
+
+            try {
+                // The claim's own moment too: a cancel refused and given back
+                // leaves the attempt count unmoved, and the next retry must
+                // not be answered with the provider's cached refusal.
+                $cancelled = $this->gateway()->cancelPaymentIntent($oldReference, 'supersede:'.$oldReference.':'.$ordinal.':'.$now->getTimestamp());
+            } catch (Throwable $e) {
+                // Not answered — an account refused, a network gone. The claim
+                // is given back rather than left holding a payment nothing can
+                // retry or pay.
+                $this->giveBackClaim($paymentId, $payment);
+
+                throw $e;
+            }
+
+            if ($cancelled->status === PaymentIntentStatus::Succeeded) {
+                // The old intent was paid meanwhile — the customer went back to
+                // the page. That IS the payment, on THAT card and mandate: the
+                // claim's card is put back before it is settled, and no second
+                // charge is made.
+                $this->giveBackClaim($paymentId, $payment, keepClaimed: true);
+                $this->markSuperseded($paymentId, $oldReference, PaymentState::Succeeded);
+
+                try {
+                    $this->settleFromCancel($paymentId, $this->find($paymentId), $cancelled);
+                } catch (ConcurrentPaymentChange $e) {
+                    // The old intent's own webhook settled it first. That is
+                    // the same outcome, reached by another path — not an error.
+                    $settled = $this->find($paymentId);
+
+                    if (! $settled->state->isSettled()) {
+                        throw $e;
+                    }
+
+                    // But it settled the row while it still carried the
+                    // claim's card: the money came from the OLD one, and a
+                    // chargeback defence reads this row.
+                    $this->table('payments')
+                        ->where('id', $paymentId)
+                        ->where('gateway_reference', $oldReference)
+                        ->update([
+                            'payment_method_id' => $payment->paymentMethodId,
+                            'mandate_id' => $payment->mandateId,
+                            'updated_at' => Date::now(),
+                        ]);
+                }
+
+                return $this->find($paymentId);
+            }
+
+            if ($cancelled->status !== PaymentIntentStatus::Canceled) {
+                // Neither cancelled nor paid — processing, or refused. A new
+                // intent now would be the second live one: the claim is given
+                // back exactly as it was, and the retry waits.
+                $this->giveBackClaim($paymentId, $payment);
+
+                throw new GatewayWouldNotCancel($paymentId, $cancelled->failureCode ?? $cancelled->status->value);
+            }
+
+            $this->markSuperseded($paymentId, $oldReference, PaymentState::Canceled);
+        }
+
         return $this->attempt($paymentId, $method, $mandate, $payment->amount, $payment->customerId, $offSession);
+    }
+
+    /**
+     * Puts a retry's claim back the way it found the payment: its state (or
+     * still claimed, when the caller settles from here), its card, its
+     * mandate, its failure and its intent.
+     */
+    private function giveBackClaim(string $paymentId, PaymentRef $payment, bool $keepClaimed = false): void
+    {
+        $this->table('payments')
+            ->where('id', $paymentId)
+            ->where('state', PaymentState::RequiresConfirmation->value)
+            ->update([
+                'state' => $keepClaimed ? PaymentState::RequiresConfirmation->value : $payment->state->value,
+                'payment_method_id' => $payment->paymentMethodId,
+                'mandate_id' => $payment->mandateId,
+                'failure_code' => $keepClaimed ? null : $payment->failureCode,
+                'gateway_reference' => $payment->gatewayReference,
+                'updated_at' => Date::now(),
+            ]);
+    }
+
+    /**
+     * The superseded attempt's end, written on its own row and audited: a
+     * chargeback defence reads which intent we cancelled, when, and why.
+     */
+    private function markSuperseded(string $paymentId, string $oldReference, PaymentState $state): void
+    {
+        $this->database->connection()->transaction(function () use ($paymentId, $oldReference, $state): void {
+            $attemptId = $this->table('payment_attempts')
+                ->where('payment_id', $paymentId)
+                ->where('gateway_reference', $oldReference)
+                ->orderByDesc('ordinal')
+                ->value('id');
+
+            if ($attemptId !== null) {
+                $this->table('payment_attempts')->where('id', $attemptId)->update([
+                    'state' => $state->value,
+                    'updated_at' => Date::now(),
+                ]);
+            }
+
+            $this->audit->record(
+                action: 'payment.attempt_superseded',
+                resourceType: 'payment',
+                resourceId: $paymentId,
+                actor: $this->actors->actor(),
+                changes: [
+                    'attempt_id' => $attemptId === null ? null : (string) $attemptId,
+                    'outcome' => $state->value,
+                ],
+            );
+        });
     }
 
     public function cancel(string $paymentId, string $reason): PaymentRef
@@ -1789,7 +1923,30 @@ final class DatabasePayments implements Payments
                 return $this->retryWith($payment->id, $paymentMethodId);
             }
 
-            return $payment;
+            if ($offSession
+                && $payment->state === PaymentState::RequiresPaymentMethod
+                && $payment->mandateId === null
+                // The same card refused for a reason that does not pass — an
+                // unusable card, a blocked issuer — is not asked again
+                // silently, portal or not (the payments rules).
+                && ($payment->paymentMethodId !== $paymentMethodId || $failure?->isRetryable() === true)
+                && $document->status === DocumentStatus::Open) {
+                // A CUSTOMER'S OWN portal payment, declined and waiting for
+                // another card. It cannot be retried merchant-initiated — it
+                // has no mandate — and handed back as it was, the dunning rung
+                // "failed" on it without any card being asked, rung after
+                // rung. It is cancelled (at the provider too, so the abandoned
+                // page cannot confirm it later) and a real off-session payment
+                // is opened in its place, below.
+                $superseded = $this->cancel($payment->id, 'superseded by a merchant-initiated charge');
+
+                if ($superseded->state->isSettled()) {
+                    // The customer finished it meanwhile: that is the payment.
+                    return $superseded;
+                }
+            } else {
+                return $payment;
+            }
         }
 
         if ($document->status !== DocumentStatus::Open) {

@@ -153,7 +153,7 @@ final readonly class RunDunning
                 $cardAsked = true;
                 $outcome = self::outcomeOf($earlier);
 
-                $this->processes->recordAttempt(
+                $recorded = $this->processes->recordAttempt(
                     $process->id,
                     $outcome,
                     $outcome === 'failed' ? $earlier->failureCode : null,
@@ -164,7 +164,9 @@ final readonly class RunDunning
                 // This pass's own claim, if the recording did not spend it.
                 $this->processes->releaseClaim($process->id, $process->nextAttemptAt);
 
-                return $outcome === 'succeeded';
+                // Counted as recovered only when THIS pass wrote it: another
+                // pass that already recorded that moment counted it there.
+                return $recorded && $outcome === 'succeeded';
             }
         }
 
@@ -271,7 +273,7 @@ final readonly class RunDunning
 
         $outcome = self::outcomeOf($payment);
 
-        $this->processes->recordAttempt(
+        $recorded = $this->processes->recordAttempt(
             $process->id,
             $outcome,
             $outcome === 'failed' ? $payment->failureCode : null,
@@ -279,7 +281,7 @@ final readonly class RunDunning
             $process->nextAttemptAt,
         );
 
-        return $outcome === 'succeeded';
+        return $recorded && $outcome === 'succeeded';
     }
 
     /**

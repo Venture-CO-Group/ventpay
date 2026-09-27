@@ -1,0 +1,124 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Doubles;
+
+use App\Modules\Payments\Domain\Contracts\PaymentGateway;
+use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
+use App\Modules\Payments\Domain\Gateway\CancelResult;
+use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
+use App\Modules\Payments\Domain\Gateway\GatewayEvent;
+use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
+use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
+use App\Modules\Payments\Domain\Gateway\PaymentIntentResult;
+use App\Modules\Payments\Domain\Gateway\RefundRequest;
+use App\Modules\Payments\Domain\Gateway\RefundResult;
+use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
+use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
+use App\Modules\Payments\Domain\Gateway\WebhookVerification;
+use App\Modules\Payments\Infrastructure\NullGateway;
+use App\Modules\Platform\Domain\Money\Money;
+use Closure;
+use Illuminate\Support\Carbon;
+
+/**
+ * The null gateway with a few answers scripted: the cancel, the off-session
+ * confirm and the customer-present intent. Everything else goes to the null
+ * gateway as it is, and every scripted call is recorded.
+ *
+ * Bound in place of NullGateway (the factory resolves the adapter from the
+ * container), so the Payments module under test is the real one.
+ */
+final class ScriptedGateway implements PaymentGateway
+{
+    /** @var list<array{string, string}> */
+    public array $cancels = [];
+
+    /** @var list<OffSessionRequest> */
+    public array $offSession = [];
+
+    /** @var list<PaymentIntentRequest> */
+    public array $created = [];
+
+    public function __construct(
+        private readonly NullGateway $inner,
+        public ?Closure $onCancel = null,
+        public ?Closure $onOffSession = null,
+        public ?Closure $onCreate = null,
+        public ?Closure $onFind = null,
+    ) {}
+
+    public function capabilities(): GatewayCapabilities
+    {
+        return $this->inner->capabilities();
+    }
+
+    public function createSetupIntent(SetupIntentRequest $request): SetupIntentResult
+    {
+        return $this->inner->createSetupIntent($request);
+    }
+
+    public function createPaymentIntent(PaymentIntentRequest $request): PaymentIntentResult
+    {
+        $this->created[] = $request;
+
+        return $this->onCreate !== null ? ($this->onCreate)($request) : $this->inner->createPaymentIntent($request);
+    }
+
+    public function confirmOffSession(OffSessionRequest $request): PaymentIntentResult
+    {
+        $this->offSession[] = $request;
+
+        return $this->onOffSession !== null ? ($this->onOffSession)($request) : $this->inner->confirmOffSession($request);
+    }
+
+    public function refund(RefundRequest $request): RefundResult
+    {
+        return $this->inner->refund($request);
+    }
+
+    public function cancelPaymentIntent(string $reference, string $idempotencyKey): CancelResult
+    {
+        $this->cancels[] = [$reference, $idempotencyKey];
+
+        return $this->onCancel !== null
+            ? ($this->onCancel)($reference, $idempotencyKey)
+            : $this->inner->cancelPaymentIntent($reference, $idempotencyKey);
+    }
+
+    public function findRefund(string $paymentReference, string $ourReference, Money $expected): ?RefundResult
+    {
+        return $this->inner->findRefund($paymentReference, $ourReference, $expected);
+    }
+
+    public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult
+    {
+        return $this->onFind !== null ? ($this->onFind)($reference, $expected) : $this->inner->findPaymentIntent($reference, $expected);
+    }
+
+    public function assertUsable(): void
+    {
+        $this->inner->assertUsable();
+    }
+
+    public function balanceTransactions(Carbon $from, Carbon $until, ?string $currency = null, ?string $cursor = null): BalanceTransactionPage
+    {
+        return $this->inner->balanceTransactions($from, $until, $currency, $cursor);
+    }
+
+    public function detachPaymentMethod(string $token): void
+    {
+        $this->inner->detachPaymentMethod($token);
+    }
+
+    public function verifyWebhook(string $payload, array $headers): WebhookVerification
+    {
+        return $this->inner->verifyWebhook($payload, $headers);
+    }
+
+    public function parseEvent(string $payload): GatewayEvent
+    {
+        return $this->inner->parseEvent($payload);
+    }
+}

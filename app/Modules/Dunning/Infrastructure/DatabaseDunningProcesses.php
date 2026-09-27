@@ -357,7 +357,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         ?string $failureCode = null,
         ?string $paymentId = null,
         ?Carbon $scheduledFor = null,
-    ): void {
+    ): bool {
         // ONE transaction for the attempt row and everything it moves on the
         // process. Written apart, an interruption between them left the row
         // standing and `attempts`/`next_attempt_at` unmoved: the next pass
@@ -370,8 +370,8 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         //
         // What this does NOT close: the gap between the provider call and
         // this write, which is outside any transaction. See PHASE.md c-3d0.
-        $this->database->connection()->transaction(
-            fn () => $this->recordAttemptLocked($processId, $outcome, $failureCode, $paymentId, $scheduledFor)
+        return (bool) $this->database->connection()->transaction(
+            fn (): bool => $this->recordAttemptLocked($processId, $outcome, $failureCode, $paymentId, $scheduledFor)
         );
     }
 
@@ -381,11 +381,11 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         ?string $failureCode,
         ?string $paymentId,
         ?Carbon $scheduledFor,
-    ): void {
+    ): bool {
         $process = $this->processes()->where('id', $processId)->lockForUpdate()->first();
 
         if ($process === null) {
-            return;
+            return false;
         }
 
         // Whatever happens below — even if the process has left `active`
@@ -399,7 +399,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         }
 
         if ((string) $process->state !== 'active') {
-            return;
+            return false;
         }
 
         // Two overlapping passes both saw this process due for the same
@@ -413,7 +413,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             ->where('dunning_process_id', $processId)
             ->where('scheduled_for', $scheduledFor)
             ->exists()) {
-            return;
+            return false;
         }
 
         // The row's own number, which is not the schedule position: a skipped
@@ -451,7 +451,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             // Two passes overlapped and both counted the same attempt number.
             // The index decided; this one stands down rather than taking the
             // whole tenant's pass down with it.
-            return;
+            return false;
         }
 
         $asked = in_array($outcome, ['succeeded', 'failed'], true);
@@ -490,22 +490,29 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                     'deferrals' => $deferrals,
                 ]);
 
-                return;
+                return true;
             }
 
+            // On a business day when the tenant charges only then: an hour
+            // after a Friday-night deferral is Saturday, and the weekend rule
+            // is the tenant's, not the retry clock's (c-3d0 (b)). The DAY,
+            // not the hour: `business_hours_only` keeps weekends free, and a
+            // Tuesday 02:30 deferral retries at 03:30 — our side broke, and
+            // the retry is ours to make, not a new ask of the customer.
             $this->update($processId, [
-                'next_attempt_at' => $now->copy()->addSeconds(
-                    (int) Config::get('ventpay.dunning.deferred_retry_seconds', 3_600)
-                ),
+                'next_attempt_at' => $this->schedule->onBusinessDay(
+                    $now->copy()->addSeconds((int) Config::get('ventpay.dunning.deferred_retry_seconds', 3_600)),
+                    $this->tenantRecords->timezone(),
+                )->copy()->utc(),
             ]);
 
-            return;
+            return true;
         }
 
         if ($outcome === 'succeeded') {
             $this->end($processId, 'recovered', 'paid', null);
 
-            return;
+            return true;
         }
 
         if ($outcome === 'conflicted') {
@@ -540,19 +547,20 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                     'conflicts' => $conflicts,
                 ]);
 
-                return;
+                return true;
             }
 
             // ITS OWN CLOCK, not the deferral's. A deferral clears by itself;
             // a conflict clears when a person cancels a payment, and half a
             // day of patience does not survive a Friday evening.
             $this->update($processId, [
-                'next_attempt_at' => $now->copy()->addSeconds(
-                    (int) Config::get('ventpay.dunning.conflict_retry_seconds', 21_600)
-                ),
+                'next_attempt_at' => $this->schedule->onBusinessDay(
+                    $now->copy()->addSeconds((int) Config::get('ventpay.dunning.conflict_retry_seconds', 21_600)),
+                    $this->tenantRecords->timezone(),
+                )->copy()->utc(),
             ]);
 
-            return;
+            return true;
         }
 
         if ($outcome === 'skipped') {
@@ -573,7 +581,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 'no_payment_method',
             );
 
-            return;
+            return true;
         }
 
         $failure = $failureCode === null ? null : GatewayFailure::tryFrom($failureCode);
@@ -591,7 +599,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 $paymentId,
             );
 
-            return;
+            return true;
         }
 
         if ($failure !== null && ! DunningDecision::forFailure($failure)->schedulesAnotherAttempt()) {
@@ -605,7 +613,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 $paymentId,
             );
 
-            return;
+            return true;
         }
 
         $timezone = $this->tenantRecords->timezone();
@@ -623,13 +631,15 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         if ($next === null) {
             $this->end($processId, 'exhausted', 'schedule_spent', $failureCode);
 
-            return;
+            return true;
         }
 
         $this->update($processId, [
             'next_attempt_at' => $next->copy()->utc(),
             'last_failure_code' => $failureCode,
         ]);
+
+        return true;
     }
 
     private function open(string $billingDocumentId, string $customerId): object
