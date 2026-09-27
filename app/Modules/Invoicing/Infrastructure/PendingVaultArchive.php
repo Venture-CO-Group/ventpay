@@ -73,6 +73,28 @@ final readonly class PendingVaultArchive implements DocumentArchive
         return $reference;
     }
 
+    public function discard(string $reference): void
+    {
+        $prefix = self::PREFIX.'/'.$this->tenants->id().'/';
+
+        // This archive's own shape, for this tenant, and nothing that could
+        // climb out of it: a reference from the database is data, and a
+        // delete driven by data is exactly where a `..` does damage.
+        if (! str_starts_with($reference, $prefix) || str_contains($reference, '..') || ! str_ends_with($reference, '.pdf')) {
+            throw new InvalidArgumentException('Not a reference this archive handed out for this tenant.');
+        }
+
+        $disk = $this->filesystem->disk('local');
+
+        // The local disk does not throw (`'throw' => false`): a delete that
+        // fails returns false and leaves the file. Marked "gone" regardless,
+        // an unencrypted invoice naming its buyer would stay on the volume
+        // with nothing pointing at it and nothing to try again.
+        if (! $disk->delete($reference) && $disk->exists($reference)) {
+            throw new RuntimeException('The archived document could not be removed.');
+        }
+    }
+
     private function assertIsPdf(PdfResult $pdf): void
     {
         if ($pdf->bytes === '') {
