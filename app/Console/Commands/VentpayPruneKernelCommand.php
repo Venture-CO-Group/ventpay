@@ -80,7 +80,17 @@ final class VentpayPruneKernelCommand extends Command
             ->subDays((int) Config::get('ventpay.retention.reconciliation_explanation_days'));
         $deliveriesBefore = Date::now()->subDays((int) Config::get('ventpay.retention.webhook_log_days'));
         $usageBefore = Date::now()->subDays((int) Config::get('ventpay.retention.usage_days'));
-        $viesBefore = Date::now()->subDays((int) Config::get('ventpay.retention.unused_vies_check_days'));
+        $viesDays = (int) Config::get('ventpay.retention.unused_vies_check_days');
+        $viesBefore = Date::now()->subDays($viesDays);
+
+        // A check the VIES cache may still serve must not be pruned from under
+        // it: the determination citing it would then fail on its foreign key
+        // (or this prune on the delete). Refused loudly, not guessed around.
+        $pruneChecks = $viesDays > (int) Config::get('ventpay.tax.vies_cache_days');
+
+        if (! $pruneChecks) {
+            $this->components->warn('unused_vies_check_days is not longer than vies_cache_days; unused VIES checks are not pruned.');
+        }
 
         $deletedKeys = 0;
         $deletedEvents = 0;
@@ -202,7 +212,7 @@ final class VentpayPruneKernelCommand extends Command
 
             if ($dryRun) {
                 $wouldDelete += $keys->count() + $events->count() + $runs->count()
-                    + $dunning->count() + $snapshots->count() + $deliveries->count() + $checks->count();
+                    + $dunning->count() + $snapshots->count() + $deliveries->count() + ($pruneChecks ? $checks->count() : 0);
                 $wouldClear += $usageReferences->count();
                 $wouldClear += $notes->count() + $explanations->count();
 
@@ -215,7 +225,7 @@ final class VentpayPruneKernelCommand extends Command
             $deletedEvents += $events->delete();
             $deletedRuns += $runs->delete();
             $deletedDeliveries += $deliveries->delete();
-            $deletedChecks += $checks->delete();
+            $deletedChecks += $pruneChecks ? $checks->delete() : 0;
             // The reference becomes its own id, so the row stays unique and
             // stops carrying somebody else's string.
             $clearedUsage += $usageReferences->update([

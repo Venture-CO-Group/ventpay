@@ -755,6 +755,9 @@ return [
         // invoice PDFs go at the start of the ninth year after the fiscal year
         // they belong to. Never below eight — the command refuses.
         'fiscal_years' => 8,
+        // A year kept on top of the eight while the start of the count is an
+        // open legal reading (HUMAN-QUEUE #79). Keeping longer is lawful.
+        'fiscal_margin_years' => 1,
         // A VIES check no tax determination cites is a cache entry, not
         // evidence (HUMAN-QUEUE #47): for a sole trader the VAT number
         // identifies a person, and nothing needs it once the cache has aged.

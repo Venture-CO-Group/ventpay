@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
+use App\Modules\Invoicing\Infrastructure\PendingVaultArchive;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\TenantContextMissing;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Tests\Concerns\RefreshesSchema;
@@ -110,4 +112,41 @@ it('ventVault engedélyezve NEM ír lokálisra — hanem megáll, amíg nincs be
         ->toThrow(RuntimeException::class, 'ventVault');
 
     expect(Storage::disk('local')->allFiles())->toBe([]);
+});
+
+it('a saját hivatkozását törli (M6.6b)', function () {
+    $reference = $this->archive->store('fd-torol', new PdfResult('%PDF-1.4 teszt'));
+
+    $this->archive->discard($reference);
+
+    Storage::disk('local')->assertMissing($reference);
+});
+
+it('mást nem töröl: idegen bérlő, kilépő útvonal, nem PDF, abszolút út', function (string $reference) {
+    Storage::disk('local')->put('ventvault-pending/masik-berlo/fd.pdf', 'x');
+    Storage::disk('local')->put('titok.txt', 'x');
+
+    expect(fn () => $this->archive->discard(str_replace('{tenant}', $this->tenant->id, $reference)))
+        ->toThrow(InvalidArgumentException::class);
+
+    Storage::disk('local')->assertExists('ventvault-pending/masik-berlo/fd.pdf');
+    Storage::disk('local')->assertExists('titok.txt');
+})->with([
+    'idegen bérlő' => ['ventvault-pending/masik-berlo/fd.pdf'],
+    'kilépő útvonal' => ['ventvault-pending/{tenant}/../../titok.txt.pdf'],
+    'nem PDF' => ['ventvault-pending/{tenant}/fd.txt'],
+    'abszolút út' => ['/etc/passwd.pdf'],
+]);
+
+it('ha a fájl a törlés után is ott van, hibát dob — nem jelenti töröltnek', function () {
+    $reference = 'ventvault-pending/'.$this->tenant->id.'/fd-ragad.pdf';
+
+    $disk = Mockery::mock(Filesystem::class);
+    $disk->shouldReceive('delete')->with($reference)->andReturn(false);
+    $disk->shouldReceive('exists')->with($reference)->andReturn(true);
+    Storage::shouldReceive('disk')->with('local')->andReturn($disk);
+
+    $archive = new PendingVaultArchive(app('filesystem'), $this->context);
+
+    expect(fn () => $archive->discard($reference))->toThrow(RuntimeException::class, 'could not be removed');
 });

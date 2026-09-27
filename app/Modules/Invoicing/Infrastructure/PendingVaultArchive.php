@@ -84,7 +84,15 @@ final readonly class PendingVaultArchive implements DocumentArchive
             throw new InvalidArgumentException('Not a reference this archive handed out for this tenant.');
         }
 
-        $this->filesystem->disk('local')->delete($reference);
+        $disk = $this->filesystem->disk('local');
+
+        // The local disk does not throw (`'throw' => false`): a delete that
+        // fails returns false and leaves the file. Marked "gone" regardless,
+        // an unencrypted invoice naming its buyer would stay on the volume
+        // with nothing pointing at it and nothing to try again.
+        if (! $disk->delete($reference) && $disk->exists($reference)) {
+            throw new RuntimeException('The archived document could not be removed.');
+        }
     }
 
     private function assertIsPdf(PdfResult $pdf): void

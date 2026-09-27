@@ -339,3 +339,29 @@ it('a döntésre nem hivatkozó régi VIES-ellenőrzést törli; a hivatkozottat
         ->and($this->owner->table('vies_checks')->where('id', $checks['old-cited'])->exists())->toBeTrue()
         ->and($this->owner->table('vies_checks')->where('id', $checks['recent'])->exists())->toBeTrue();
 });
+
+it('a VIES-takarítás nem fut, ha a cache tovább tart; egyébként minden bérlőnél a saját menetében, hiba nélkül', function () {
+    $other = Tenant::on('pgsql_owner')->create(['slug' => 'prune-masik-'.Str::random(4), 'name' => 'Másik', 'timezone' => 'Europe/Budapest']);
+    $mine = (string) Str::uuid();
+    $theirs = (string) Str::uuid();
+
+    foreach ([[$mine, $this->tenant->id], [$theirs, $other->id]] as [$id, $tenantId]) {
+        $this->context->runFor($tenantId, fn () => $this->owner->table('vies_checks')->insert([
+            'id' => $id, 'tenant_id' => $tenantId, 'vat_number' => 'HU12345678', 'country' => 'HU',
+            'requested_at' => now()->subDays(200), 'valid' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]));
+    }
+
+    config()->set('ventpay.tax.vies_cache_days', 365);
+    $this->artisan('ventpay:prune-kernel')->assertSuccessful()->expectsOutputToContain('are not pruned');
+
+    expect($this->owner->table('vies_checks')->where('id', $mine)->exists())->toBeTrue();
+
+    config()->set('ventpay.tax.vies_cache_days', 30);
+    $this->artisan('ventpay:prune-kernel')->assertSuccessful();
+
+    expect($this->owner->table('vies_checks')->where('id', $mine)->exists())->toBeFalse()
+        ->and($this->owner->table('vies_checks')->where('id', $theirs)->exists())->toBeFalse();
+
+    $this->owner->table('tenants')->where('id', $other->id)->delete();
+});
