@@ -38,6 +38,7 @@ const { t } = useI18n()
     <nav class="cat__tabs" :aria-label="t('nav.catalog')">
       <Link href="/admin/catalog" class="cat__tab">{{ t('catalog.plans') }}</Link>
       <Link href="/admin/catalog/coupons" class="cat__tab" aria-current="page">{{ t('catalog.coupons') }}</Link>
+      <Link href=\"/admin/catalog/token-packages\" class=\"cat__tab\">{{ t('catalog.tokenPackages') }}</Link>
     </nav>
 
     <p v-if="!tenant" class="cat__meta">{{ t('dashboard.pickTenant') }}</p>

@@ -798,8 +798,32 @@ számolható. Kanonikus eset: **ventSign — 1 lezárt aláírás = 1 token.**
 
 ### 16.2 Csomagok és lejárat
 
-Token-csomag = `one_time` katalógustétel. Lejárat opcionális (`expires_after_days`);
-lejárt token FIFO szerint évül el, és a ledgerben `2300 → 4200` mozgással bevétellé válik.
+Token-csomag = a katalógus saját tétele (`token_packages` + `token_package_prices`): termék,
+tokenszám, opcionális lejárat (`expires_after_days`), ár (v1-ben csak HUF) és az
+**adókulcs FAJTÁJA** (soha nem a kulcs). Publikálás után befagyasztott; csak kivezetni lehet.
+Egy termék minden csomagja egy fajtájú — ezt az adatbázis tartja.
+
+**A csomag egycélú utalvány** (tulajdonosi döntés, 2026-09-26): az ÁFA a vásárláskor, a
+fiskális számlával keletkezik. A lánc (M6.4b):
+
+1. `POST /v1/token-orders` — a rendelés maga a bizonylat (`source: token_package`), az
+   azonosítója az idempotencia-kulcsból. A Tax modul a csomag fajtáján dönt; eldöntött
+   adónál a bizonylat azonnal véglegesedik, és a mandátumos kártya off-session terhelődik.
+   Felülvizsgálatra váró adónál a ciklus a teljesítés napján belül véglegesíti, utána a
+   rendelés lemondott.
+2. Véglegesítéskor: `token_package.purchased` → 1200 T bruttó / 2300 K nettó / 2100 K ÁFA.
+   A bizonylat saját `billing_document.*` eseményei `ledger_scope` jelzéssel kihagynak.
+3. **Fizetéskor** kerül a token a tárcába, a tétel **nettó értékével** (N). Minden token, ami
+   elhagyja — fogyasztás vagy lejárat —, a még álló értékből largest remainderrel kap részt;
+   a kiürítő allokáció a maradékot viszi, tehát a felszabadítások összege bitre N. Allokációnként
+   `tokens.consumed` / `tokens.expired` → 2300 T / 4200 K.
+4. Lejárt token FIFO szerint évül el; az ÁFA nem fordul vissza (egycélú utalvány).
+5. Jóváírás (`ventpay:credit-token-order`) csak a **fel nem használt** értékre: a még álló
+   tokenek visszavonódnak, a helyesbítő nettója pontosan az ő értékük, az adója a még álló adó
+   ugyanakkora aránya. A kötelezettség fordul vissza, a felhasznált rész bevétele marad.
+   Fizetetlen token-bizonylatot void-olni kell; leírni nem lehet.
+
+Részletek: `docs/m6-4b-token-afa-terv.md`; aranyminták: `tests/Golden/fixtures/08`, `09`, `19–25`.
 
 ### 16.3 Alacsony egyenleg
 

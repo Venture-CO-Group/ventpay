@@ -6,6 +6,7 @@ use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Contracts\Coupons;
+use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Catalog\Domain\Coupons\CouponDuration;
 use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
@@ -246,4 +247,31 @@ it('egy lemaradt piszkozat nem „a következő" — a lista nem nevezi meg, a r
 
     $versions = $this->withSession($this->session)->get("/admin/catalog/plans/{$plan->id}")->viewData('page')['props']['versions'];
     expect(array_column($versions, 'superseded'))->toBe([false, true]);
+});
+
+it('a token-csomagok fülén minden csomag látszik, a formázott árral és az adókulcs FAJTÁJÁVAL', function () {
+    $packages = app(TokenPackages::class);
+    $sold = $packages->publish($packages->create('ventsign', 'signatures-100', '100 aláírás', 100, 365, 'standard', Money::of(50_000, $this->huf))->id);
+    $packages->create('ventsign', 'signatures-500', '500 aláírás', 500, null, 'standard', Money::of(200_000, $this->huf));
+    $retired = $packages->publish($packages->create('ventsign', 'signatures-10', '10 aláírás', 10, null, 'standard', Money::of(6_000, $this->huf))->id);
+    $packages->deactivate($retired->id);
+
+    $rows = collect($this->withSession($this->session)->get('/admin/catalog/token-packages')->assertOk()->viewData('page')['props']['packages'])->keyBy('key');
+
+    expect($rows)->toHaveCount(3)
+        ->and($rows['signatures-100'])->toMatchArray([
+            'productKey' => 'ventsign',
+            'tokenCount' => 100,
+            'expiresAfterDays' => 365,
+            'taxRateKind' => 'standard',
+            'price' => Money::of(50_000, $this->huf)->formatted(),
+            'published' => true,
+            'active' => true,
+        ])
+        ->and($rows['signatures-500']['published'])->toBeFalse()
+        ->and($rows['signatures-10']['active'])->toBeFalse();
+});
+
+it('a token-csomagok fülét a támogatás nem látja — árak', function () {
+    $this->withSession(($this->sessionAs)('support'))->get('/admin/catalog/token-packages')->assertForbidden();
 });

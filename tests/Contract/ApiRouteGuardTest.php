@@ -154,6 +154,7 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'GET admin/catalog',
         'GET admin/catalog/coupons',
         'GET admin/catalog/plans/{plan}',
+        'GET admin/catalog/token-packages',
         // A connectorok: `admin.session:owner`, `throttle:ventpay-admin`, `web`.
         // Csak olvasás — titok nincs tárolva (#22), kapcsolót kód nem billent.
         'GET admin/connectors',
