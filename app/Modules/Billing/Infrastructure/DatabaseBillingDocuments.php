@@ -800,6 +800,7 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 match ($status) {
                     DocumentStatus::Draft => 'A draft is corrected by editing it.',
                     DocumentStatus::Void => 'A voided document has already been reversed in full.',
+                    DocumentStatus::Credited => 'A fully credited document has nothing left to credit.',
                     default => 'A written-off document has already had its whole gross taken out of the receivable.',
                 },
             ));
@@ -884,13 +885,20 @@ final class DatabaseBillingDocuments implements BillingDocuments
             'updated_at' => $now,
         ]);
 
+        $creditedTotal = $creditedSoFar->plus($amount);
+
+        // HUMAN-QUEUE #65: an UNPAID document credited down to nothing is no
+        // longer open — it owes nothing, and the status says so to a reader
+        // that never asks the outstanding amount. A paid one stays paid.
+        $ends = $status === DocumentStatus::Open && $creditedTotal->amountMinor === (int) $row->total_minor;
+
         $this->documents()
             ->where('id', $documentId)
             ->update([
-                'credited_total_minor' => $creditedSoFar->plus($amount)->amountMinor,
+                'credited_total_minor' => $creditedTotal->amountMinor,
                 'credited_tax_minor' => (int) $row->credited_tax_minor + $creditedTax->amountMinor,
                 'updated_at' => $now,
-            ]);
+            ] + ($ends ? ['status' => DocumentStatus::Credited->value] : []));
 
         $this->audit->record(
             action: 'billing_document.credited',
@@ -902,7 +910,8 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 'total_minor' => $amount->amountMinor,
                 'tax_minor' => $creditedTax->amountMinor,
                 'currency' => $amount->currency->code,
-                'credited_total_minor' => $creditedSoFar->plus($amount)->amountMinor,
+                'credited_total_minor' => $creditedTotal->amountMinor,
+                'status' => $ends ? DocumentStatus::Credited->value : $status->value,
                 // So an audit reader can find the `billing_document_credits`
                 // row this entry belongs to — and so a swallowed retry is
                 // traceable to the operation it repeated.

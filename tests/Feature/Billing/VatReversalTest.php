@@ -276,7 +276,9 @@ it('TELJESEN helyesbített bizonylatot nem lehet leírni', function () {
     test()->documents->credit($documentId, Money::of(12_700, app(Currencies::class)->get('HUF')), 'Teljes', 'k-teljes');
 
     expect(fn () => test()->documents->writeOff($documentId, 'Dunning kimerült'))
-        ->toThrow(InvalidArgumentException::class, 'credited in full');
+        // HUMAN-QUEUE #65 óta a bizonylat `credited` végállapotban van, és a
+        // leírás már az állapotnál megáll.
+        ->toThrow(InvalidArgumentException::class, 'is credited');
 });
 
 it('a PARANCS bizonylat nélkül KILISTÁZZA, ami visszafordításra vár', function () {

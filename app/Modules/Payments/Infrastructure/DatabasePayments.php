@@ -2325,7 +2325,7 @@ final class DatabasePayments implements Payments
             // happen where money is landing for the first time.
             $document = $this->documents->find($payment->billingDocumentId);
 
-            if ($document->status === DocumentStatus::Void) {
+            if ($document->status === DocumentStatus::Void || $document->status === DocumentStatus::Credited) {
                 // Money on a document that no longer exists — a token order
                 // voided while its charge was still waiting on the customer,
                 // or any void that raced a settlement. Marking it paid is
@@ -2333,6 +2333,10 @@ final class DatabasePayments implements Payments
                 // whole settlement back: the money was in the bank with no
                 // record and no alarm. A person decides what happens to it —
                 // almost always a refund — so it is raised, not repaired.
+                //
+                // A document credited in full (HUMAN-QUEUE #65) is the same
+                // case: nothing is owed, and the money is not a payment of
+                // anything.
 
                 // Once per payment: a replayed notification must not raise it
                 // again, in the outbox or in the audit.

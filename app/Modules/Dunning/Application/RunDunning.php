@@ -176,9 +176,10 @@ final readonly class RunDunning
         $status = $document->status;
 
         if ($status === DocumentStatus::Open && ! $document->outstanding()->isPositive()) {
-            // Credited in full while the chase was running. Nothing is owed,
-            // and the status has not moved because a credit note is not a
-            // void — so without this the charge below would be refused for
+            // Credited in full while the chase was running, on a document
+            // from before HUMAN-QUEUE #65 — a credit note now moves such a
+            // document to `credited`, and the branch below takes it. Nothing
+            // is owed, and without this the charge below would be refused for
             // exactly that reason, the refusal would be caught as "our side
             // broke", and twelve deferrals later the process would stop with
             // an operational alarm saying to go and fix a deployment that is
@@ -577,7 +578,7 @@ final readonly class RunDunning
 
         return in_array(
             $document->status,
-            [DocumentStatus::Paid, DocumentStatus::Void, DocumentStatus::Uncollectible],
+            [DocumentStatus::Paid, DocumentStatus::Void, DocumentStatus::Uncollectible, DocumentStatus::Credited],
             true
         );
     }

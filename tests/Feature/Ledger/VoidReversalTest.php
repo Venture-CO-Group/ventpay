@@ -160,16 +160,20 @@ it('a VISSZAJÁTSZÁS a könyveletlen érvénytelenítést egyszer könyveli le 
         ->and(($this->balance)('1200'))->toBe(0);
 });
 
-it('a teljesen jóváírt, majd érvénytelenített bizonylatnál nincs mit visszafordítani', function () {
+it('a teljesen jóváírt bizonylatnál nincs mit visszafordítani — az érvénytelenítése el sem indul', function () {
+    // HUMAN-QUEUE #65 előtt a teljesen jóváírt bizonylat `open` maradt, és
+    // érvényteleníthető volt; a visszafordításnak nem maradt mit mozgatnia.
+    // Most `credited` végállapotban van, tehát a void már az állapotnál
+    // megáll — és továbbra sem keletkezik visszafordító tétel.
     $id = ($this->finalized)();
     app(BillingDocuments::class)->credit($id, Money::of(16_510, $this->huf), 'teljes', 'c-'.Str::random(8));
-    app(BillingDocuments::class)->void($id, 'teszt');
 
-    $posted = app(PostLedgerEntries::class)->handle(($this->eventFor)('billing_document.voided', $id));
+    expect(fn () => app(BillingDocuments::class)->void($id, 'teszt'))
+        ->toThrow(InvalidArgumentException::class, 'is credited');
+
     $this->artisan('ventpay:ledger-backfill-voids')->assertSuccessful();
 
-    expect($posted)->toBeNull()
-        ->and(DB::table('journal_entries')->where('description', 'Billing document voided')->count())->toBe(0);
+    expect(DB::table('journal_entries')->where('description', 'Billing document voided')->count())->toBe(0);
 });
 
 it('az outbox a megadott azonosítót használja — és a meglévő termelőknél véletlent', function () {

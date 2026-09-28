@@ -461,14 +461,20 @@ már van dokumentum, a futás átugorja. Ez az a garancia, ami miatt a job bizto
 draft ──> open ──> paid
    │        │
    │        ├──> void
-   │        └──> uncollectible
+   │        ├──> uncollectible
+   │        └──> credited
    └──> void
 ```
 
 - **draft:** még módosítható, sorok hozzáadhatók (pl. arányosítás, metered használat).
 - **open:** véglegesítve, összegei fagyottak, adó meghatározva, fizetésre vár. Innen sor nem
   módosítható — csak jóváíró dokumentummal ellentételezhető.
-- **paid / void / uncollectible:** végállapotok.
+- **credited:** a helyesbítők a még ki nem fizetett bizonylatot teljesen kivezették — semmivel
+  nem tartozik (HUMAN-QUEUE #65, 2026-09-28). Csak `open`-ből, és csak ha a helyesbített
+  összeg pontosan a végösszeg (adatbázis-kényszer). A kifizetett, teljesen helyesbített
+  bizonylat `paid` marad: ott a helyesbítő visszajárót hozott létre. Ha egy függő fizetés
+  mégis befut egy `credited` bizonylatra, az `payment.money_after_close` riasztás, nem fizetés.
+- **paid / void / uncollectible / credited:** végállapotok.
 
 A `draft → open` átmenet az a pont, ahol az adómeghatározás lefut és **rögzül**. Utólag az
 adókulcs változása nem hat vissza.

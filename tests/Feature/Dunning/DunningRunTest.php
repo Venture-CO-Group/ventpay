@@ -477,9 +477,10 @@ it('a TELJESEN HELYESBÍTETT bizonylat kiszáll a behajtásból — nem mondja l
     expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))
         ->not->toBe(SubscriptionState::Canceled->value);
 
-    // A bizonylat nem lett leírva — nincs mit ráfordításba vinni.
+    // A bizonylat nem lett leírva — nincs mit ráfordításba vinni. A saját
+    // végállapotában áll (HUMAN-QUEUE #65), nem `uncollectible`-ben.
     expect(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))
-        ->toBe('open')
+        ->toBe('credited')
         ->and(DB::table('outbox_events')->where('name', 'billing_document.uncollectible')->count())->toBe(0);
 
     // És a folyamat lezárult, a MAGA okával. A `stopped` itt a helyes állapot —

@@ -10,7 +10,8 @@ namespace App\Modules\Billing\Domain\Documents;
  * draft ──> open ──> paid
  *   │        │
  *   │        ├──> void
- *   │        └──> uncollectible
+ *   │        ├──> uncollectible
+ *   │        └──> credited
  *   └──> void
  */
 enum DocumentStatus: string
@@ -29,6 +30,13 @@ enum DocumentStatus: string
     case Uncollectible = 'uncollectible';
 
     /**
+     * Credit notes took an unpaid document down to nothing owed (HUMAN-QUEUE
+     * #65). A paid document credited in full stays `paid`: the money arrived,
+     * and the credit made money to give back, not a claim that ended.
+     */
+    case Credited = 'credited';
+
+    /**
      * Whether the amounts can still move.
      *
      * The freeze is the point of finalising: specifikáció 10.2 says a later
@@ -42,6 +50,6 @@ enum DocumentStatus: string
 
     public function isTerminal(): bool
     {
-        return $this === self::Paid || $this === self::Void || $this === self::Uncollectible;
+        return $this === self::Paid || $this === self::Void || $this === self::Uncollectible || $this === self::Credited;
     }
 }

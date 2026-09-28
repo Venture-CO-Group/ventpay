@@ -108,7 +108,10 @@ it('a TELJESEN helyesbített bizonylatból nincs mit beszedni', function () {
     );
 
     expect(fn () => $this->payments->payDocument($this->documentId, $this->method->id))
-        ->toThrow(InvalidArgumentException::class, 'Nothing is outstanding');
+        // HUMAN-QUEUE #65: a teljes helyesbítés `credited` végállapotba viszi,
+        // és a beszedés már az állapotnál megáll — a lényeg ugyanaz: nincs
+        // terhelés, nincs fizetési sor.
+        ->toThrow(InvalidArgumentException::class, 'is credited');
 
     expect(DB::table('payments')->count())->toBe(0);
 });

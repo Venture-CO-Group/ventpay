@@ -4,7 +4,7 @@ import { VtGlassPanel } from '@venture-co-group/ui'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 
-type Status = 'draft' | 'open' | 'paid' | 'void' | 'uncollectible'
+type Status = 'draft' | 'open' | 'paid' | 'void' | 'uncollectible' | 'credited'
 
 // Every amount is a formatted string from the server. Nothing on this page
 // adds, subtracts or reformats money.
@@ -35,7 +35,7 @@ const props = defineProps<{
 
 const { t } = useI18n()
 
-const filters: Status[] = ['draft', 'open', 'paid', 'void', 'uncollectible']
+const filters: Status[] = ['draft', 'open', 'paid', 'void', 'uncollectible', 'credited']
 
 function moreHref(): string {
   return `/admin/documents?cursor=${props.nextCursor}${props.status ? `&status=${props.status}` : ''}`
@@ -179,6 +179,7 @@ function moreHref(): string {
 .docs__status[data-status='paid'] { color: var(--vt-color-success); }
 .docs__status[data-status='uncollectible'] { color: var(--vt-color-danger); }
 .docs__status[data-status='void'],
+.docs__status[data-status='credited'],
 .docs__status[data-status='draft'] { color: var(--vt-text-muted); }
 
 .docs__amount {

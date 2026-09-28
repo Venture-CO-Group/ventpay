@@ -259,6 +259,7 @@ const columns = computed<VtColumn<Line>[]>(() => [
 .doc__status[data-status='paid'] { color: var(--vt-color-success); }
 .doc__status[data-status='uncollectible'] { color: var(--vt-color-danger); }
 .doc__status[data-status='void'],
+.doc__status[data-status='credited'],
 .doc__status[data-status='draft'] { color: var(--vt-text-muted); }
 
 .doc__record-state[data-state='issued'] { color: var(--vt-color-success); }
