@@ -9,6 +9,8 @@ use App\Modules\Billing\Domain\Orders\TokenOrder;
 use App\Modules\Billing\Domain\Orders\TokenOrderStatus;
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Identity\Domain\ServiceIdentity;
+use App\Modules\Platform\Domain\Contracts\TenantResolver;
 use App\Modules\Platform\Http\Problem\Problem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -62,7 +64,20 @@ final class TokenOrderController
 
         // The idempotency middleware requires the key on every POST; the
         // order's id is derived from it, so a retry lands on the same order.
-        $order = $this->orders->place($customer->id, $validated['package_id'], (string) $request->header('Idempotency-Key'));
+        $identity = $request->attributes->get(TenantResolver::IDENTITY_ATTRIBUTE);
+
+        if (! $identity instanceof ServiceIdentity) {
+            // An order is placed by a consumer app, named by its token; the
+            // order's id is derived from that name.
+            abort(403);
+        }
+
+        $order = $this->orders->place(
+            $customer->id,
+            $validated['package_id'],
+            $identity->clientId,
+            (string) $request->header('Idempotency-Key'),
+        );
 
         return response()->json(['data' => self::shape($order)], $order->status === TokenOrderStatus::TaxReview ? 202 : 201);
     }

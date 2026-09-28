@@ -14,6 +14,7 @@ use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
 use Ramsey\Uuid\Uuid;
 
 /**
@@ -46,14 +47,23 @@ final readonly class TokenPackageOrders
         private TenantContext $tenants,
     ) {}
 
-    public function idFor(string $orderKey): string
+    /**
+     * The order's id, from who asked and with which key.
+     *
+     * The client is part of it: two consumer apps of one tenant may well both
+     * number their orders from one, and the same key from each is two orders.
+     * The key binds its order FOR GOOD — the idempotency record lives a day,
+     * the document for years — and reusing it for another sale is refused
+     * (`OrderKeyReused`).
+     */
+    public function idFor(string $clientId, string $orderKey): string
     {
-        return Uuid::uuid5(self::NAMESPACE, $this->tenants->id().':'.$orderKey)->toString();
+        return Uuid::uuid5(self::NAMESPACE, $this->tenants->id().':'.$clientId.':'.$orderKey)->toString();
     }
 
-    public function place(string $customerId, string $packageId, string $orderKey): TokenOrder
+    public function place(string $customerId, string $packageId, string $clientId, string $orderKey): TokenOrder
     {
-        $id = $this->idFor($orderKey);
+        $id = $this->idFor($clientId, $orderKey);
 
         if ($this->documents->sale($id) === null && $this->live() && $this->payments->usablePaymentMethodFor($customerId) === null) {
             // Refused before anything is raised: an invoice with no card to
@@ -68,35 +78,72 @@ final readonly class TokenPackageOrders
     }
 
     /**
-     * Finalise a decided draft and charge it once. Safe to repeat: a
-     * finalised document is not finalised again, and one that has seen any
-     * payment is not charged again — after a failure it is dunning's.
+     * Finalise a decided draft and charge it once — what the order says it
+     * did: `completed`, `no_method`, `abandoned`, or `unchanged`.
+     *
+     * Safe to repeat: a finalised document is not finalised again, and one
+     * that has seen any payment is not charged again — after a failure it is
+     * dunning's. A draft whose day of supply has passed, or that has no card
+     * to charge while payments are live, is abandoned rather than issued: an
+     * invoice nobody collects, with its VAT already owed, is the one outcome
+     * worse than no sale.
      */
-    public function complete(string $id): void
+    public function complete(string $id): string
     {
         $sale = $this->documents->sale($id);
 
         if ($sale === null) {
-            return;
+            return 'unchanged';
         }
 
-        if ($sale->document->status === DocumentStatus::Draft && $sale->taxReviewReason === null) {
+        $document = $sale->document;
+
+        if ($document->status === DocumentStatus::Draft) {
+            if ($document->periodEnd->lessThanOrEqualTo(Date::now())) {
+                $this->billing->abandonDraft($id, 'supply_day_passed');
+
+                return 'abandoned';
+            }
+
+            if ($sale->taxReviewReason !== null) {
+                return 'unchanged';
+            }
+
+            if ($this->live() && $this->payments->usablePaymentMethodFor($document->customerId) === null) {
+                $this->billing->abandonDraft($id, 'no_payment_method');
+
+                return 'abandoned';
+            }
+
             $this->billing->finalize($id);
+            $finalized = true;
         }
+
+        // What this call did, so a pass over already-charged documents counts
+        // nothing rather than "completed" every hour.
+        $done = isset($finalized) ? 'completed' : 'unchanged';
 
         if (! $this->live() || $this->billing->find($id)->status !== DocumentStatus::Open) {
-            return;
+            return $done;
         }
 
         if ($this->paymentBrowse->forDocument($id) !== []) {
-            return;
+            return $done;
         }
 
-        $method = $this->payments->usablePaymentMethodFor($sale->document->customerId);
+        $method = $this->payments->usablePaymentMethodFor($document->customerId);
 
-        if ($method !== null) {
-            $this->payments->chargeOffSession($id, $method);
+        if ($method === null) {
+            // Issued, and the card went between the check and here — or it
+            // was issued by an earlier pass that could not charge. Counted by
+            // the cycle and logged, every pass, until somebody acts: it is a
+            // real invoice nobody is collecting.
+            return 'no_method';
         }
+
+        $this->payments->chargeOffSession($id, $method);
+
+        return 'completed';
     }
 
     public function find(string $id): ?TokenOrder
@@ -110,7 +157,9 @@ final readonly class TokenPackageOrders
         $document = $sale->document;
 
         $status = match ($document->status) {
-            DocumentStatus::Draft => $sale->taxReviewReason !== null ? TokenOrderStatus::TaxReview : TokenOrderStatus::AwaitingPayment,
+            // A decided draft is a sale about to be issued; until it is, what
+            // the customer is waiting for is the same as a review.
+            DocumentStatus::Draft => TokenOrderStatus::TaxReview,
             DocumentStatus::Paid => TokenOrderStatus::Paid,
             DocumentStatus::Void => $document->finalizedAt === null ? TokenOrderStatus::Abandoned : TokenOrderStatus::Canceled,
             // A token document is never written off (decision 5.4); if one

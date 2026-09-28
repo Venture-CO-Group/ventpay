@@ -73,4 +73,14 @@ interface BillingCycleDocuments
      * @return list<string>
      */
     public function tokenDraftsExpired(Carbon $at): array;
+
+    /**
+     * Finalised token package documents still open with no payment at all —
+     * a charge that never started (no mandated card by then, or a refusal
+     * before the payment was recorded). Nothing else collects them: dunning
+     * starts on a failed payment, and the first charge is subscriptions'.
+     *
+     * @return list<string>
+     */
+    public function tokenDocumentsUncharged(): array;
 }

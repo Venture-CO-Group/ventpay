@@ -10,6 +10,7 @@ use App\Modules\Billing\Domain\Documents\DocumentSource;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Documents\LineKind;
 use App\Modules\Billing\Domain\Documents\TokenPackageSale;
+use App\Modules\Billing\Domain\Orders\OrderKeyReused;
 use App\Modules\Billing\Domain\TokenPackageNotSellable;
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Catalog\Domain\TokenPackageRef;
@@ -188,9 +189,6 @@ final readonly class DatabaseTokenPackageDocuments implements TokenPackageDocume
             ?? throw new InvalidArgumentException("Billing document {$documentId} vanished after it was raised."));
     }
 
-    /**
-     * The document already raised under this id — if it is this sale.
-     */
     public function sale(string $documentId): ?TokenPackageSale
     {
         if (! Str::isUuid($documentId)) {
@@ -236,6 +234,9 @@ final readonly class DatabaseTokenPackageDocuments implements TokenPackageDocume
         }
     }
 
+    /**
+     * The document already raised under this id — if it is this sale.
+     */
     private function existing(string $documentId, string $customerId, string $packageId): ?DocumentRef
     {
         $row = $this->table('billing_documents')->where('id', $documentId)->first();
@@ -250,7 +251,7 @@ final readonly class DatabaseTokenPackageDocuments implements TokenPackageDocume
             || (string) $row->customer_id !== $customerId
             || $line === null
             || (string) $line->token_package_id !== $packageId) {
-            throw new InvalidArgumentException("Billing document {$documentId} already exists for another sale.");
+            throw OrderKeyReused::forAnotherSale();
         }
 
         return $this->rows->toRef($row);

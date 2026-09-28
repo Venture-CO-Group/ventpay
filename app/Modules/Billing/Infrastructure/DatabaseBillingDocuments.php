@@ -75,6 +75,16 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 throw new InvalidArgumentException("Billing document {$documentId} is already {$status->value}.");
             }
 
+            if ((string) $row->source === DocumentSource::TokenPackage->value
+                && Carbon::parse((string) $row->period_end)->lessThanOrEqualTo(Date::now())) {
+                // A token sale's period IS its day of supply. Finalised after
+                // it, the invoice would state a supply day the ledger does not
+                // book on; the order is abandoned instead (M6.4b). Checked
+                // here, under the row's lock, because every caller's own check
+                // runs before it and the day can end in between.
+                throw new InvalidArgumentException("Billing document {$documentId} sells tokens and its day of supply has passed.");
+            }
+
             if ($row->tax_review_reason !== null) {
                 // The tax engine could not decide, so the document carries no
                 // tax at all — issuing it would state a zero VAT figure to the

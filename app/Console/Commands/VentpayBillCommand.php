@@ -51,6 +51,16 @@ final class VentpayBillCommand extends Command
                     $report['outside_window'],
                     $report['failed'],
                 ));
+
+                if ($report['token_orders_completed'] + $report['token_orders_abandoned'] + $report['token_orders_uncharged'] > 0) {
+                    $this->line(sprintf(
+                        '%s: token orders — %d completed, %d abandoned, %d issued and not charged (no card with a mandate).',
+                        $tenant->slug,
+                        $report['token_orders_completed'],
+                        $report['token_orders_abandoned'],
+                        $report['token_orders_uncharged'],
+                    ));
+                }
             } catch (Throwable $e) {
                 $failed++;
 

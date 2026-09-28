@@ -6,6 +6,7 @@ namespace App\Modules\Billing\Domain\Contracts;
 
 use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\TokenPackageSale;
+use App\Modules\Billing\Domain\Orders\OrderKeyReused;
 use App\Modules\Billing\Domain\TokenPackageNotSellable;
 
 /**
@@ -32,7 +33,8 @@ interface TokenPackageDocuments
      * same id for a different customer or package is refused, not merged.
      *
      * @throws TokenPackageNotSellable when the package is a draft, off sale, or not in forint
-     * @throws \InvalidArgumentException when the customer was forgotten, the package does not exist, or the id is taken by another sale
+     * @throws \InvalidArgumentException when the customer was forgotten, or the package does not exist
+     * @throws OrderKeyReused when the id is taken by another sale
      */
     public function open(string $documentId, string $customerId, string $packageId): DocumentRef;
 

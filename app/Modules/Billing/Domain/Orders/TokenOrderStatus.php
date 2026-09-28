@@ -12,7 +12,7 @@ namespace App\Modules\Billing\Domain\Orders;
  */
 enum TokenOrderStatus: string
 {
-    /** The tax is waiting for a person; finalised the same day, or abandoned. */
+    /** Not issued yet: the tax is waiting for a person, or the sale is about to be issued. Finalised the same day, or abandoned. */
     case TaxReview = 'tax_review';
 
     /** Issued and not yet charged. */

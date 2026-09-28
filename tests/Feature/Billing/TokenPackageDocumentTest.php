@@ -9,6 +9,7 @@ use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\DocumentSource;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Documents\TokenPackageEvents;
+use App\Modules\Billing\Domain\Orders\OrderKeyReused;
 use App\Modules\Billing\Domain\TokenPackageNotSellable;
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Catalog\Domain\TokenPackageRef;
@@ -117,7 +118,7 @@ it('ugyanaz az azonosító más vevővel vagy csomaggal hiba, nem csendes siker'
 
     $other = app(Customers::class)->create('Más Kft.')->id;
 
-    expect(fn () => $this->documents->open($id, $other, $this->package->id))->toThrow(InvalidArgumentException::class);
+    expect(fn () => $this->documents->open($id, $other, $this->package->id))->toThrow(OrderKeyReused::class);
 });
 
 it('piszkozat vagy kivezetett csomag nem adható el', function () {

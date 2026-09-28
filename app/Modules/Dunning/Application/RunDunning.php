@@ -501,11 +501,20 @@ final readonly class RunDunning
                     continue;
                 }
 
-                if (in_array($payment->state, [PaymentState::Processing, PaymentState::Unknown], true)) {
+                // `requires_confirmation` too: that is the moment another
+                // worker is confirming it, with no provider reference yet — a
+                // cancel would close it here while the charge goes through
+                // there.
+                if (in_array($payment->state, [PaymentState::Processing, PaymentState::Unknown, PaymentState::RequiresConfirmation], true)) {
                     return;
                 }
 
-                $this->payments->cancel($payment->id, 'dunning:unpaid_token_package');
+                if ($this->payments->cancel($payment->id, 'dunning:unpaid_token_package')->state->isSettled()) {
+                    // The customer finished paying while we cancelled: the
+                    // settlement marked the document paid, and there is
+                    // nothing left to void.
+                    return;
+                }
             }
 
             $this->documents->void($billingDocumentId, 'dunning:unpaid_token_package');

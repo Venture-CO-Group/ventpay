@@ -3,9 +3,14 @@
 declare(strict_types=1);
 
 use App\Modules\Billing\Application\RunBillingCycle;
+use App\Modules\Billing\Application\TokenPackageOrders;
+use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
+use App\Modules\Billing\Domain\Orders\OrderKeyReused;
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
+use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
@@ -18,10 +23,12 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Mockery\MockInterface;
+use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\LoadsTaxRates;
 use Tests\Concerns\RefreshesSchema;
 
-uses(RefreshesSchema::class, LoadsTaxRates::class);
+uses(RefreshesSchema::class, LoadsTaxRates::class, CreatesBillingDocuments::class);
 
 /**
  * Token-csomag rendelése a /v1-en (M6.4b PR 4).
@@ -234,4 +241,182 @@ it('a rendeléshez tokens.write, a lekérdezéshez tokens.read kell', function (
         'Authorization' => 'Bearer '.order_token($this->tenant->id, 'tokens.read'),
         'Idempotency-Key' => (string) Str::uuid(),
     ])->postJson('/v1/token-orders', ['customer_ref' => 'cust-1', 'package_id' => $this->package->id])->assertForbidden();
+});
+
+function live_payments_mock(?string $method, ?Closure $onCharge = null, array $payments = []): MockInterface
+{
+    config()->set('ventpay.live.payments', true);
+
+    $mock = Mockery::mock(Payments::class);
+    $mock->shouldReceive('usablePaymentMethodFor')->andReturn($method)->byDefault();
+    $mock->shouldReceive('mandateCountryFor')->andReturn(null)->byDefault();
+
+    if ($onCharge !== null) {
+        $mock->shouldReceive('chargeOffSession')->andReturnUsing($onCharge);
+    } else {
+        $mock->shouldNotReceive('chargeOffSession');
+    }
+
+    app()->instance(Payments::class, $mock);
+
+    return $mock;
+}
+
+function processing_payment(string $documentId, string $customerId, string $method): PaymentRef
+{
+    return new PaymentRef(
+        id: (string) Str::uuid(), billingDocumentId: $documentId, customerId: $customerId,
+        state: PaymentState::Processing, amount: Money::of(63_500, new Currency('HUF', 0)), paymentMethodId: $method,
+    );
+}
+
+it('a complete() ismétlése nem terhel, ha a bizonylat már látott fizetést', function () {
+    $id = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+
+    $this->context->bind($this->tenant->id);
+    live_payments_mock('pm-1');
+
+    $browse = Mockery::mock(PaymentBrowse::class);
+    $browse->shouldReceive('forDocument')->andReturn([processing_payment($id, $this->customerId, 'pm-1')]);
+    app()->instance(PaymentBrowse::class, $browse);
+
+    $orders = app(TokenPackageOrders::class);
+
+    expect($orders->complete($id))->toBe('unchanged')
+        ->and($orders->complete($id))->toBe('unchanged');
+});
+
+it('a kiállított, de meg nem terhelt token-bizonylatot a ciklus számolja, és ha lesz kártya, terheli', function () {
+    // Nem élő fizetéssel leadva: kiállítva, terhelés nélkül.
+    $id = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+
+    $this->context->bind($this->tenant->id);
+    $mock = live_payments_mock(null);
+
+    $report = app(RunBillingCycle::class)->handle(now());
+    expect($report['token_orders_uncharged'])->toBe(1);
+
+    $charged = 0;
+    $mock->shouldReceive('usablePaymentMethodFor')->andReturn('pm-1');
+    $mock->shouldReceive('chargeOffSession')->andReturnUsing(function (string $documentId, string $method) use (&$charged): PaymentRef {
+        $charged++;
+
+        return processing_payment($documentId, $this->customerId, $method);
+    });
+    app()->forgetInstance(RunBillingCycle::class);
+    app()->forgetInstance(TokenPackageOrders::class);
+
+    app(RunBillingCycle::class)->handle(now());
+
+    expect($charged)->toBe(1)
+        ->and(DB::table('billing_documents')->where('id', $id)->value('status'))->toBe('open');
+});
+
+it('a ciklus által véglegesített parkolt rendelés kiküldi a vásárlást, és éles fizetésnél terhel', function () {
+    $customers = app(Customers::class);
+    $this->context->bind($this->tenant->id);
+    $late = $customers->create('Cím Nélkül', null, 'cust-2')->id;
+    $this->context->forget();
+
+    $id = place_order(['customer_ref' => 'cust-2', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+
+    $this->context->bind($this->tenant->id);
+    $address = $customers->setBillingAddress($late, 'HU', '1051', 'Budapest', 'Fő utca 3.');
+    $customers->setBillingProfile($late, 'HUF', $address);
+
+    $charged = 0;
+    live_payments_mock('pm-1', function (string $documentId, string $method) use (&$charged, $late): PaymentRef {
+        $charged++;
+
+        return processing_payment($documentId, $late, $method);
+    });
+
+    Carbon::setTestNow(Carbon::parse('2026-10-21T18:00:00Z'));
+    app(RunBillingCycle::class)->handle(now());
+
+    expect(DB::table('outbox_events')->where('name', 'token_package.purchased')->count())->toBe(1)
+        ->and($charged)->toBe(1);
+});
+
+it('éles fizetésnél a kártya nélkül maradt parkolt draft lemondott, nem kiállított', function () {
+    $customers = app(Customers::class);
+    $this->context->bind($this->tenant->id);
+    $late = $customers->create('Cím Nélkül', null, 'cust-2')->id;
+    $this->context->forget();
+
+    $id = place_order(['customer_ref' => 'cust-2', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+
+    $this->context->bind($this->tenant->id);
+    $address = $customers->setBillingAddress($late, 'HU', '1051', 'Budapest', 'Fő utca 3.');
+    $customers->setBillingProfile($late, 'HUF', $address);
+    live_payments_mock(null);
+
+    $report = app(RunBillingCycle::class)->handle(now());
+
+    expect($report['token_orders_abandoned'])->toBe(1)
+        ->and(DB::table('billing_documents')->where('id', $id)->value('status'))->toBe('void')
+        ->and(DB::table('outbox_events')->where('name', 'token_package.purchased')->count())->toBe(0);
+});
+
+it('a véglegesítés zárolt soron is megtagadja a teljesítés napján túli token-draftot', function () {
+    $this->context->bind($this->tenant->id);
+    $document = app(TokenPackageDocuments::class)->open((string) Str::uuid(), $this->customerId, $this->package->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-10-22T00:30:00Z'));
+
+    expect(fn () => app(BillingDocuments::class)->finalize($document->id))
+        ->toThrow(InvalidArgumentException::class, 'day of supply');
+});
+
+it('az abandonDraft csak token-draftot fogad, és másodszor sem hibázik', function () {
+    $this->context->bind($this->tenant->id);
+    $documents = app(TokenPackageDocuments::class);
+    $billing = app(BillingDocuments::class);
+
+    $draft = $documents->open((string) Str::uuid(), $this->customerId, $this->package->id);
+    $billing->abandonDraft($draft->id, 'teszt');
+    expect($billing->abandonDraft($draft->id, 'teszt')->status->value)->toBe('void');
+
+    $issued = $documents->open((string) Str::uuid(), $this->customerId, $this->package->id);
+    $billing->finalize($issued->id);
+    expect(fn () => $billing->abandonDraft($issued->id, 'teszt'))->toThrow(InvalidArgumentException::class);
+});
+
+it('a kulcs örökre köti a rendelést: más vevőre vagy csomagra 422', function () {
+    $key = (string) Str::uuid();
+    place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id, $key)->assertCreated();
+
+    // Ugyanaz a kulcs más törzzsel, még a kulcs élete alatt: a middleware.
+    place_order(['customer_ref' => 'cust-2', 'package_id' => $this->package->id], $this->tenant->id, $key)->assertStatus(422);
+
+    // És a kulcsrekord lejárta után is — a rendelés a bizonylat, az örök. A
+    // middleware rekordját megkerülve, közvetlenül: ugyanaz a kliens és kulcs
+    // más vevőre a rendelés SAJÁT elutasítását kapja.
+    $this->context->bind($this->tenant->id);
+    $other = app(Customers::class)->create('Más', null, 'cust-2')->id;
+
+    expect(fn () => app(TokenPackageOrders::class)->place($other, $this->package->id, 'ventsign', $key))
+        ->toThrow(OrderKeyReused::class);
+
+    // Egy MÁSIK kliens ugyanazzal a kulccsal másik rendelés, nem ütközés.
+    $mine = app(TokenPackageOrders::class)->place($other, $this->package->id, 'ventstudio', $key);
+    expect($mine->sale->document->customerId)->toBe($other);
+});
+
+it('előfizetéses bizonylat azonosítójára a rendelés-lekérdezés 404', function () {
+    $this->context->bind($this->tenant->id);
+    $subscriptionDocument = $this->createBillingDocument($this->tenant->id);
+    $this->context->forget();
+
+    $this->withHeaders(['Authorization' => 'Bearer '.order_token($this->tenant->id, 'tokens.read')])
+        ->getJson("/v1/token-orders/{$subscriptionDocument}")
+        ->assertNotFound();
+});
+
+it('a lekérdezéshez tokens.read kell, a tokens.write nem elég', function () {
+    $id = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+
+    $this->withHeaders(['Authorization' => 'Bearer '.order_token($this->tenant->id, 'tokens.write')])
+        ->getJson("/v1/token-orders/{$id}")
+        ->assertForbidden();
 });

@@ -861,7 +861,11 @@ paths:
         mandátumos kártyája off-session terhelődik (mandátum nélkül 422). Ha az
         adó felülvizsgálatra vár, 202 `tax_review`: a rendelés ugyanazon a
         napon véglegesedik, vagy — ha a teljesítés napja elmúlt — `abandoned`,
-        és újra kell rendelni. A token a FIZETÉSKOR kerül a tárcába.
+        és újra kell rendelni. A token a FIZETÉSKOR kerül a tárcába. A kulcs
+        a rendelést ÖRÖKRE köti (a kulcsrekord egy napig él, a bizonylat
+        évekig): ugyanaz a kliens ugyanazzal a kulccsal más vevőre vagy
+        csomagra később is 422 `idempotency-key-reused`-ot kap — rendelésenként
+        egyedi kulcsot kell küldeni.
       operationId: placeTokenOrder
       security:
         - serviceToken: [tokens.write]

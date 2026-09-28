@@ -54,11 +54,11 @@ final readonly class RunBillingCycle
      * `charged` counts charges STARTED: a charge waiting on strong
      * authentication is one too, and settles or fails on its own path.
      *
-     * @return array{raised: int, reassessed: int, finalized: int, charged: int, no_method: int, outside_window: int, failed: int, token_orders_completed: int, token_orders_abandoned: int}
+     * @return array{raised: int, reassessed: int, finalized: int, charged: int, no_method: int, outside_window: int, failed: int, token_orders_completed: int, token_orders_abandoned: int, token_orders_uncharged: int}
      */
     public function handle(Carbon $at): array
     {
-        $report = ['raised' => 0, 'reassessed' => 0, 'finalized' => 0, 'charged' => 0, 'no_method' => 0, 'outside_window' => 0, 'failed' => 0, 'token_orders_completed' => 0, 'token_orders_abandoned' => 0];
+        $report = ['raised' => 0, 'reassessed' => 0, 'finalized' => 0, 'charged' => 0, 'no_method' => 0, 'outside_window' => 0, 'failed' => 0, 'token_orders_completed' => 0, 'token_orders_abandoned' => 0, 'token_orders_uncharged' => 0];
 
         $report['raised'] = $this->run->execute($at->copy()->startOfHour());
 
@@ -80,11 +80,27 @@ final readonly class RunBillingCycle
             });
         }
 
-        foreach ($this->cycle->tokenDraftsReady($at) as $documentId) {
+        // Ready drafts, and issued ones that never saw a charge. `complete()`
+        // decides — and checks the day of supply itself, since this pass may
+        // run across midnight.
+        $tokenDocuments = array_values(array_unique([...$this->cycle->tokenDraftsReady($at), ...$this->cycle->tokenDocumentsUncharged()]));
+
+        foreach ($tokenDocuments as $documentId) {
             $this->guarded($report, 'token_order', $documentId, function () use ($documentId, &$report): void {
-                $this->tokenOrders->complete($documentId);
-                $report['token_orders_completed']++;
+                match ($this->tokenOrders->complete($documentId)) {
+                    'completed' => $report['token_orders_completed']++,
+                    'abandoned' => $report['token_orders_abandoned']++,
+                    'no_method' => $report['token_orders_uncharged']++,
+                    default => null,
+                };
             });
+        }
+
+        if ($report['token_orders_uncharged'] > 0) {
+            Log::warning('ventPay billing cycle found issued token orders it could not charge: no card with a mandate.', [
+                'count' => $report['token_orders_uncharged'],
+                'trace_id' => $this->trace->id(),
+            ]);
         }
 
         foreach ($this->cycle->readyToFinalize() as $documentId) {

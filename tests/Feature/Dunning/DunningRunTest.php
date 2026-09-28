@@ -1483,3 +1483,70 @@ it('a fizetetlen TOKEN-bizonylatot a harmincadik napon érvényteleníti, nem í
     expect(DB::table('outbox_events')->where('name', 'token_package.voided')->count())->toBe(1)
         ->and(DB::table('dunning_processes')->where('billing_document_id', $tokenDocument->id)->value('state'))->not->toBe('active');
 });
+
+/**
+ * Egy fizetetlen, véglegesített token-bizonylat, rajta egy adott állapotú
+ * fizetéssel — a void előtti visszamondás bemenete.
+ */
+function unpaid_token_document_with_payment(string $customerId, string $methodId, string $state): array
+{
+    untaxed_customer($customerId);
+
+    $packages = app(TokenPackages::class);
+    $package = $packages->publish($packages->create('ventsign', 'sig-'.Str::random(4), '100 aláírás', 100, null, 'standard', dunning_huf(50_000))->id);
+
+    $document = app(TokenPackageDocuments::class)->open((string) Str::uuid(), $customerId, $package->id);
+    app(BillingDocuments::class)->finalize($document->id);
+
+    $paymentId = (string) Str::uuid();
+    DB::table('payments')->insert([
+        'id' => $paymentId, 'tenant_id' => test()->tenant->id, 'billing_document_id' => $document->id,
+        'customer_id' => $customerId, 'payment_method_id' => $methodId, 'state' => $state,
+        'amount_minor' => 50_000, 'currency' => 'HUF', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    return [$document->id, $paymentId];
+}
+
+it('a token-bizonylat void-ja előtt a 3DS-re váró terhelést visszamondja', function () {
+    [$documentId, $paymentId] = unpaid_token_document_with_payment($this->customerId, $this->methodId, 'requires_action');
+
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    app(Payments::class)->shouldReceive('cancel')->once()->with($paymentId, 'dunning:unpaid_token_package')
+        ->andReturn(new PaymentRef($paymentId, $documentId, $this->customerId, PaymentState::Canceled, dunning_huf(50_000)));
+
+    dunning_start($documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-06-03T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('billing_documents')->where('id', $documentId)->value('status'))->toBe('void');
+});
+
+it('feldolgozás alatti vagy megerősítés közbeni terhelésnél NEM voidol — a következő menetre vár', function (string $state) {
+    [$documentId] = unpaid_token_document_with_payment($this->customerId, $this->methodId, $state);
+
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    app(Payments::class)->shouldNotReceive('cancel');
+
+    dunning_start($documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-06-03T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('billing_documents')->where('id', $documentId)->value('status'))->toBe('open')
+        ->and(DB::table('outbox_events')->where('name', 'token_package.voided')->count())->toBe(0);
+})->with(['processing', 'unknown', 'requires_confirmation']);
+
+it('ha a visszamondás közben a vevő fizetett, nem voidol', function () {
+    [$documentId, $paymentId] = unpaid_token_document_with_payment($this->customerId, $this->methodId, 'requires_action');
+
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    app(Payments::class)->shouldReceive('cancel')->once()
+        ->andReturn(new PaymentRef($paymentId, $documentId, $this->customerId, PaymentState::Succeeded, dunning_huf(50_000)));
+
+    dunning_start($documentId, $this->customerId);
+    Carbon::setTestNow(Carbon::parse('2026-06-03T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('outbox_events')->where('name', 'token_package.voided')->count())->toBe(0)
+        ->and(DB::table('billing_documents')->where('id', $documentId)->value('status'))->not->toBe('void');
+});
