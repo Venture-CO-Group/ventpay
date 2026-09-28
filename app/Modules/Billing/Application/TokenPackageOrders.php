@@ -177,12 +177,6 @@ final readonly class TokenPackageOrders
     }
 
     /**
-     * Credit the paid order's tokens to the customer's wallet: the snapshot's
-     * count, its lifetime from now, and the net — total less tax — as the
-     * lot's value, which the ledger releases from the liability as the tokens
-     * leave. Idempotent on the document.
-     */
-    /**
      * A credit note on a paid token order for what is still unspent (M6.4b
      * PR 6): the lot's standing tokens are taken back, and the credit note's
      * net is exactly what they were worth. What was spent was supplied — its
@@ -228,6 +222,12 @@ final readonly class TokenPackageOrders
         return $this->wallets->creditedFor($id);
     }
 
+    /**
+     * Credit the paid order's tokens to the customer's wallet: the snapshot's
+     * count, its lifetime from the payment, and the net — total less tax — as
+     * the lot's value, which the ledger releases from the liability as the
+     * tokens leave. Idempotent on the document.
+     */
     public function creditTokens(string $id, ?Carbon $paidAt = null): bool
     {
         $sale = $this->documents->sale($id);

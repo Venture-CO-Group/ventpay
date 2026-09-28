@@ -598,6 +598,18 @@ final class DatabaseBillingDocuments implements BillingDocuments
 
             [$status, $currency, $remaining] = $checked;
 
+            // THE TAX, apportioned rather than computed. The document's tax
+            // was frozen when it was finalised, and the rate that produced it
+            // may have changed since — so the only honest source is the
+            // document itself.
+            //
+            // Apportioned out of what is LEFT, not out of the original: each
+            // credit splits the remaining tax between what it takes and what
+            // it leaves behind, using the platform's largest-remainder
+            // allocator. That makes the parts add up to the original exactly,
+            // however many credit notes the document is cut into — two
+            // independent roundings against the original total would not.
+
             $remainingTax = Money::of((int) $row->tax_minor, $currency)
                 ->minus(Money::of((int) $row->credited_tax_minor, $currency));
 
@@ -645,11 +657,17 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 ->first(['amount_minor', 'tax_minor']);
 
             if ($existing !== null) {
-                if ((int) $existing->amount_minor - (int) $existing->tax_minor !== $net->amountMinor) {
+                if ((int) $existing->amount_minor - (int) $existing->tax_minor !== $net->amountMinor
+                    || (string) $row->currency !== $net->currency->code) {
                     throw new InvalidArgumentException("Credit note key {$idempotencyKey} was already used on billing document {$documentId} for another net.");
                 }
 
                 return;
+            }
+
+            if ((string) $row->currency !== 'HUF' || $net->currency->code !== 'HUF') {
+                // Token sales are forint only (M6.4b plan, 5.6).
+                throw new InvalidArgumentException("Billing document {$documentId} is not a forint token sale.");
             }
 
             $currency = $this->currencies->get((string) $row->currency);
@@ -811,18 +829,6 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 $remaining->formatted(),
             ));
         }
-
-        // THE TAX, apportioned rather than computed. The document's tax
-        // was frozen when it was finalised, and the rate that produced it
-        // may have changed since — so the only honest source is the
-        // document itself.
-        //
-        // Apportioned out of what is LEFT, not out of the original: each
-        // credit splits the remaining tax between what it takes and what
-        // it leaves behind, using the platform's largest-remainder
-        // allocator. That makes the parts add up to the original exactly,
-        // however many credit notes the document is cut into — two
-        // independent roundings against the original total would not.
 
         return [$status, $currency, $remaining];
     }

@@ -9,6 +9,7 @@ use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Ledger\Application\PostLedgerEntries;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
+use App\Modules\Metering\Domain\InsufficientTokens;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -189,4 +190,140 @@ it('a parancs a fel nem használt részt írja jóvá, összeg megadása nélkü
     $this->artisan('ventpay:credit-token-order', [
         'tenant' => $this->tenant->id, 'order' => $this->documentId, '--reason' => 'Lemondás.',
     ])->assertFailed();
+});
+
+it('ugyanaz a kulcs egy MÁSIK rendelésen nem az első visszavonását kapja — a saját tokenjeit vonja vissza', function () {
+    // PR #76 biztonsági review, B1: a visszavonás kulcsa korábban csak a hívó
+    // kulcsát vitte, így B rendelés az A visszavonását kapta „ismétlésnek",
+    // és olyan helyesbítő ment ki, ami mögött nem vontak vissza tokent.
+    $this->tokens->consume($this->wallet, 30, 'env-1');
+    $this->orders->creditUnspent($this->documentId, 'Lemondás.', 'same-key');
+
+    $packages = app(TokenPackages::class);
+    $other = $packages->publish($packages->create('ventsign', 'signatures-20', '20 aláírás', 20, null, 'standard', Money::of(10_000, new Currency('HUF', 0)))->id);
+    $second = app(TokenPackageDocuments::class)->open((string) Str::uuid(), $this->customerId, $other->id)->id;
+    $billing = app(BillingDocuments::class);
+    $billing->finalize($second);
+    $billing->markPaid($second, 'pay-2');
+    $this->orders->creditTokens($second);
+
+    expect($this->tokens->balance($this->wallet))->toBe(20);
+
+    $credit = $this->orders->creditUnspent($second, 'Lemondás.', 'same-key');
+
+    expect($credit->tokens)->toBe(20)
+        ->and($credit->net->amountMinor)->toBe(10_000)
+        ->and($this->tokens->balance($this->wallet))->toBe(0);
+});
+
+it('fogyasztó app nem küldhet revoke: előtagú fogyasztási kulcsot', function () {
+    expect(fn () => $this->tokens->consume($this->wallet, 1, 'revoke:'.$this->documentId.':x'))
+        ->toThrow(InvalidArgumentException::class, 'revoke:');
+});
+
+it('lejárt, még le nem söpört tételnél a lejárat előbb leíródik — a lejárt rész nem jár vissza', function () {
+    $packages = app(TokenPackages::class);
+    $expiring = $packages->publish($packages->create('ventsign', 'signatures-exp', '10 aláírás', 10, 30, 'standard', Money::of(10_000, new Currency('HUF', 0)))->id);
+    $document = app(TokenPackageDocuments::class)->open((string) Str::uuid(), $this->customerId, $expiring->id)->id;
+    $billing = app(BillingDocuments::class);
+    $billing->finalize($document);
+    $billing->markPaid($document, 'pay-3');
+    $this->orders->creditTokens($document);
+
+    Carbon::setTestNow(now()->addDays(31));
+
+    expect(fn () => $this->orders->creditUnspent($document, 'Lemondás.', 'late'))
+        ->toThrow(InvalidArgumentException::class, 'nothing unspent');
+
+    // Nincs jóváírás. A lejárat leírása a visszautasítással együtt visszagördül
+    // — a napi söprés írja le, bevételként, ahogy minden lejáratot.
+    expect(DB::table('billing_document_credits')->where('billing_document_id', $document)->count())->toBe(0);
+
+    $this->tokens->expire(now());
+    expect(DB::table('outbox_events')->where('name', 'tokens.expired')->count())->toBe(1);
+});
+
+it('a visszavonás a fogyasztó appnak is kimegy terhelésként', function () {
+    $this->tokens->consume($this->wallet, 30, 'env-1');
+    $this->orders->creditUnspent($this->documentId, 'Lemondás.', 'refund-6');
+
+    $debits = DB::table('outbox_events')->where('name', 'token_wallet.debited')->get()
+        ->map(fn (object $row): array => json_decode((string) $row->payload, true))
+        ->filter(fn (array $p): bool => str_starts_with((string) $p['consumption_key'], 'revoke:'))
+        ->values();
+
+    expect($debits)->toHaveCount(1)->and($debits[0]['tokens'])->toBe(70);
+});
+
+it('kerekítő esetben sem ír jóvá több adót, mint ami a még álló nettó arányában jár', function () {
+    // 7 token 1 001 Ft nettóért, 27%: az adó 270 (nem pontos). 3 token
+    // elfogy: 429 szabadul fel, 572 áll. A jóváírás adója a még álló 270
+    // [572, 429] arányában, largest remainderrel: 154.
+    $packages = app(TokenPackages::class);
+    $odd = $packages->publish($packages->create('ventsign', 'signatures-7', '7 aláírás', 7, null, 'standard', Money::of(1_001, new Currency('HUF', 0)))->id);
+    $document = app(TokenPackageDocuments::class)->open((string) Str::uuid(), $this->customerId, $odd->id)->id;
+    $billing = app(BillingDocuments::class);
+    $billing->finalize($document);
+    $billing->markPaid($document, 'pay-4');
+    $this->orders->creditTokens($document);
+
+    $this->tokens->consume($this->wallet, 100 + 3, 'env-odd');
+
+    $credit = $this->orders->creditUnspent($document, 'Lemondás.', 'odd');
+    $documentRef = $billing->find($document);
+
+    expect($documentRef->tax->amountMinor)->toBe(270)
+        ->and($credit->net->amountMinor)->toBe(572)
+        ->and($credit->tax->amountMinor)->toBe(154)
+        ->and($credit->gross->amountMinor)->toBe(726)
+        // A felhasznált rész adója a számlán marad: 270 − 154 = 116.
+        ->and($documentRef->tax->minus($documentRef->creditedTax)->amountMinor)->toBe(116);
+});
+
+it('TULAJDONSÁG: a jóváírt és a megmaradó adó bitre a számla adója, és a 2300 nullára fut', function () {
+    mt_srand(20261028);
+    $packages = app(TokenPackages::class);
+    $billing = app(BillingDocuments::class);
+
+    for ($round = 0; $round < 20; $round++) {
+        $tokens = mt_rand(2, 40);
+        $price = mt_rand(100, 99_999);
+        $package = $packages->publish($packages->create('ventsign', 'prop-'.$round, 'P', $tokens, null, 'standard', Money::of($price, new Currency('HUF', 0)))->id);
+        $document = app(TokenPackageDocuments::class)->open((string) Str::uuid(), $this->customerId, $package->id)->id;
+        $billing->finalize($document);
+        $billing->markPaid($document, 'pay-p'.$round);
+
+        $this->orders->creditTokens($document);
+
+        $wallet = $this->tokens->walletFor($this->customerId, 'ventsign')->id;
+        $spend = mt_rand(0, $tokens - 1);
+        // Előbb a korábbi körök maradékát is elviszi a FIFO — a tétel ettől
+        // csak kevesebb; a jóváírás a SAJÁT még álló részére szól.
+        if ($spend > 0) {
+            $this->tokens->consume($wallet, $spend, "prop-c{$round}");
+        }
+
+        try {
+            $credit = $this->orders->creditUnspent($document, 'Lemondás.', 'prop-'.$round);
+        } catch (InvalidArgumentException) {
+            continue; // semmi nem maradt a tételen
+        }
+
+        $ref = $billing->find($document);
+        $lot = DB::table('token_transactions')->where('billing_document_id', $document)->first(['id', 'value_minor']);
+        $released = (int) DB::table('token_allocations')->where('lot_id', $lot->id)->sum('value_minor');
+
+        expect($credit->tax->plus($ref->tax->minus($ref->creditedTax))->amountMinor)->toBe($ref->tax->amountMinor, "round {$round}: tax")
+            ->and($released)->toBe((int) $lot->value_minor, "round {$round}: the lot released exactly N")
+            ->and($credit->gross->amountMinor)->toBe($credit->net->plus($credit->tax)->amountMinor)
+            ->and($ref->creditedTax->amountMinor)->toBeLessThanOrEqual($ref->tax->amountMinor);
+    }
+});
+
+it('a visszavonás után a tételből már nem lehet fogyasztani', function () {
+    $this->tokens->consume($this->wallet, 30, 'env-1');
+    $this->orders->creditUnspent($this->documentId, 'Lemondás.', 'refund-7');
+
+    expect(fn () => $this->tokens->consume($this->wallet, 1, 'env-after'))
+        ->toThrow(InsufficientTokens::class);
 });

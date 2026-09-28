@@ -101,7 +101,7 @@ final class TokenController
             // The caller's own name for what was paid for. Required, because
             // without it the call is not repeatable — and every caller here
             // repeats.
-            'consumption_key' => ['required', 'string', 'max:190'],
+            'consumption_key' => ['required', 'string', 'max:190', 'not_regex:/^\s*revoke:/'],
         ]);
 
         $customer = $this->customers->findByExternalRef($validated['customer_ref']);
