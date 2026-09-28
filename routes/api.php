@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Billing\Http\Controllers\SubscriptionPreviewController;
+use App\Modules\Billing\Http\Controllers\TokenOrderController;
 use App\Modules\Catalog\Http\Controllers\CouponController;
 use App\Modules\Catalog\Http\Controllers\PlanController;
 use App\Modules\Catalog\Http\Controllers\PlanVersionController;
@@ -84,6 +85,13 @@ Route::prefix('v1')
                 Route::get('subscriptions', [ReportingController::class, 'subscriptions']);
                 Route::get('ledger', [ReportingController::class, 'ledger']);
             });
+
+        // A consumer app sells a package (M6.4b): the order is its billing
+        // document, charged off-session.
+        Route::prefix('token-orders')->group(function (): void {
+            Route::middleware(['scope:tokens.write', 'idempotency'])->post('/', [TokenOrderController::class, 'store']);
+            Route::middleware('scope:tokens.read')->get('{order}', [TokenOrderController::class, 'show']);
+        });
 
         // What a consumer app can sell (M6.4b): published, active packages.
         Route::middleware('scope:tokens.read')->get('token-packages', [SellableTokenPackageController::class, 'index']);

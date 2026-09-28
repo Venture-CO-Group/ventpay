@@ -9,6 +9,7 @@ use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\DocumentSource;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Documents\LineKind;
+use App\Modules\Billing\Domain\Documents\TokenPackageSale;
 use App\Modules\Billing\Domain\TokenPackageNotSellable;
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Catalog\Domain\TokenPackageRef;
@@ -190,6 +191,40 @@ final readonly class DatabaseTokenPackageDocuments implements TokenPackageDocume
     /**
      * The document already raised under this id — if it is this sale.
      */
+    public function sale(string $documentId): ?TokenPackageSale
+    {
+        if (! Str::isUuid($documentId)) {
+            return null;
+        }
+
+        $row = $this->table('billing_documents')
+            ->where('id', $documentId)
+            ->where('source', DocumentSource::TokenPackage->value)
+            ->first();
+
+        if ($row === null) {
+            return null;
+        }
+
+        $line = $this->table('billing_document_lines')
+            ->where('billing_document_id', $documentId)
+            ->where('kind', LineKind::TokenPackage->value)
+            ->first(['token_package_id', 'token_product_key', 'token_count', 'token_expires_after_days']);
+
+        if ($line === null) {
+            throw new InvalidArgumentException("Billing document {$documentId} sells tokens but has no token line.");
+        }
+
+        return new TokenPackageSale(
+            document: $this->rows->toRef($row),
+            packageId: (string) $line->token_package_id,
+            productKey: (string) $line->token_product_key,
+            tokenCount: (int) $line->token_count,
+            expiresAfterDays: $line->token_expires_after_days === null ? null : (int) $line->token_expires_after_days,
+            taxReviewReason: $row->tax_review_reason === null ? null : (string) $row->tax_review_reason,
+        );
+    }
+
     private function assertSellable(TokenPackageRef $package): void
     {
         if (! $package->isSellable()) {

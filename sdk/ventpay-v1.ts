@@ -6,9 +6,28 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 41d4c8c7ba64a11fa132ccbfc0fcbca28358b74b7563975a33871406c492ecf3
+// Source: 43265c991072e87e79cd097660042248fa0121e64a36fccbcd68d2f781e3222b
 
-export const VENTPAY_OPENAPI_SHA256 = '41d4c8c7ba64a11fa132ccbfc0fcbca28358b74b7563975a33871406c492ecf3'
+export const VENTPAY_OPENAPI_SHA256 = '43265c991072e87e79cd097660042248fa0121e64a36fccbcd68d2f781e3222b'
+
+export interface TokenOrder {
+  id: string
+  status: 'tax_review' | 'awaiting_payment' | 'payment_pending' | 'paid' | 'abandoned' | 'canceled'
+  customer_id: string
+  package_id: string
+  product_key: string
+  token_count: number
+  expires_after_days: number | null
+  subtotal: MoneyAmount
+  tax: MoneyAmount
+  total: MoneyAmount
+  billing_document_id: string
+}
+
+export interface MoneyAmount {
+  amount_minor: number
+  currency: string
+}
 
 export interface TokenPackage {
   id: string
@@ -420,6 +439,27 @@ export type CreateCouponResponse = {
   }
 }
 
+/** Request body of `placeTokenOrder`. */
+export type PlaceTokenOrderRequest = {
+  customer_ref: string
+  package_id: string
+}
+
+/** Successful response body of `placeTokenOrder`. */
+export type PlaceTokenOrderResponse = {
+  data: TokenOrder
+}
+
+/** Path and query parameters of `showTokenOrder`. */
+export interface ShowTokenOrderParams {
+  order: string
+}
+
+/** Successful response body of `showTokenOrder`. */
+export type ShowTokenOrderResponse = {
+  data: TokenOrder
+}
+
 /** Path and query parameters of `listSellableTokenPackages`. */
 export interface ListSellableTokenPackagesParams {
   product_key?: string
@@ -576,6 +616,8 @@ export const operations = {
   setPlanVersionFeature: { method: 'POST', path: '/catalog/plan-versions/{version}/features' },
   publishPlanVersion: { method: 'POST', path: '/catalog/plan-versions/{version}/publish' },
   createCoupon: { method: 'POST', path: '/catalog/coupons' },
+  placeTokenOrder: { method: 'POST', path: '/token-orders' },
+  showTokenOrder: { method: 'GET', path: '/token-orders/{order}' },
   listSellableTokenPackages: { method: 'GET', path: '/token-packages' },
   listTokenPackages: { method: 'GET', path: '/catalog/token-packages' },
   createTokenPackage: { method: 'POST', path: '/catalog/token-packages' },

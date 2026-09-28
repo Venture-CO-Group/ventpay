@@ -47,17 +47,18 @@ final readonly class RunBillingCycle
         private Payments $payments,
         private PaymentBrowse $paymentBrowse,
         private Trace $trace,
+        private TokenPackageOrders $tokenOrders,
     ) {}
 
     /**
      * `charged` counts charges STARTED: a charge waiting on strong
      * authentication is one too, and settles or fails on its own path.
      *
-     * @return array{raised: int, reassessed: int, finalized: int, charged: int, no_method: int, outside_window: int, failed: int}
+     * @return array{raised: int, reassessed: int, finalized: int, charged: int, no_method: int, outside_window: int, failed: int, token_orders_completed: int, token_orders_abandoned: int}
      */
     public function handle(Carbon $at): array
     {
-        $report = ['raised' => 0, 'reassessed' => 0, 'finalized' => 0, 'charged' => 0, 'no_method' => 0, 'outside_window' => 0, 'failed' => 0];
+        $report = ['raised' => 0, 'reassessed' => 0, 'finalized' => 0, 'charged' => 0, 'no_method' => 0, 'outside_window' => 0, 'failed' => 0, 'token_orders_completed' => 0, 'token_orders_abandoned' => 0];
 
         $report['raised'] = $this->run->execute($at->copy()->startOfHour());
 
@@ -66,6 +67,23 @@ final readonly class RunBillingCycle
                 if ($this->cycle->reassessTax($documentId)) {
                     $report['reassessed']++;
                 }
+            });
+        }
+
+        // Token orders parked for a review (M6.4b). Past their day of supply
+        // first: finalised now, the invoice would state a day the ledger does
+        // not book on — so they are given up, and the customer orders again.
+        foreach ($this->cycle->tokenDraftsExpired($at) as $documentId) {
+            $this->guarded($report, 'abandon', $documentId, function () use ($documentId, &$report): void {
+                $this->documents->abandonDraft($documentId, 'supply_day_passed');
+                $report['token_orders_abandoned']++;
+            });
+        }
+
+        foreach ($this->cycle->tokenDraftsReady($at) as $documentId) {
+            $this->guarded($report, 'token_order', $documentId, function () use ($documentId, &$report): void {
+                $this->tokenOrders->complete($documentId);
+                $report['token_orders_completed']++;
             });
         }
 

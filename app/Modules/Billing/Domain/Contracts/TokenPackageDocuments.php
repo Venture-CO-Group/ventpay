@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Domain\Contracts;
 
 use App\Modules\Billing\Domain\Documents\DocumentRef;
+use App\Modules\Billing\Domain\Documents\TokenPackageSale;
 use App\Modules\Billing\Domain\TokenPackageNotSellable;
 
 /**
@@ -34,4 +35,10 @@ interface TokenPackageDocuments
      * @throws \InvalidArgumentException when the customer was forgotten, the package does not exist, or the id is taken by another sale
      */
     public function open(string $documentId, string $customerId, string $packageId): DocumentRef;
+
+    /**
+     * The sale behind a token package document, or null when the id is not
+     * one — another tenant's, a subscription's, or nothing at all.
+     */
+    public function sale(string $documentId): ?TokenPackageSale;
 }

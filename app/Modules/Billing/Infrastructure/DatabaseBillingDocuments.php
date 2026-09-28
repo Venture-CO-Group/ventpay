@@ -378,6 +378,63 @@ final class DatabaseBillingDocuments implements BillingDocuments
         return $this->find($documentId);
     }
 
+    public function abandonDraft(string $documentId, string $reason): DocumentRef
+    {
+        if (trim($reason) === '') {
+            throw new InvalidArgumentException('Abandoning a billing document needs a reason.');
+        }
+
+        $this->database->connection()->transaction(function () use ($documentId, $reason): void {
+            $row = $this->documents()->where('id', $documentId)->lockForUpdate()->first();
+
+            if ($row === null) {
+                throw new InvalidArgumentException("No billing document {$documentId} in this tenant.");
+            }
+
+            if ((string) $row->source !== DocumentSource::TokenPackage->value) {
+                // A subscription's draft belongs to its period; giving it up is
+                // the billing run's decision, not an order's.
+                throw new InvalidArgumentException("Billing document {$documentId} is not a token package sale.");
+            }
+
+            $status = DocumentStatus::from((string) $row->status);
+
+            if ($status === DocumentStatus::Void && $row->finalized_at === null) {
+                return;
+            }
+
+            if ($status !== DocumentStatus::Draft) {
+                throw new InvalidArgumentException("Billing document {$documentId} is {$status->value}; only a draft can be abandoned.");
+            }
+
+            $now = Date::now();
+
+            $this->documents()->where('id', $documentId)->where('status', DocumentStatus::Draft->value)->update([
+                'status' => DocumentStatus::Void->value,
+                'voided_at' => $now,
+                // Only a draft may wait for a review (a CHECK); the reason
+                // it was waiting goes into the audit row instead.
+                'tax_review_reason' => null,
+                'updated_at' => $now,
+            ]);
+
+            // No outbox event: nothing was booked, issued or charged, so the
+            // ledger, the invoicer and the payment have nothing to hear.
+            $this->audit->record(
+                action: 'billing_document.abandoned',
+                resourceType: 'billing_document',
+                resourceId: $documentId,
+                actor: $this->actors->actor(),
+                changes: [
+                    'reason' => $reason,
+                    'tax_review_reason' => $row->tax_review_reason === null ? null : (string) $row->tax_review_reason,
+                ],
+            );
+        });
+
+        return $this->find($documentId);
+    }
+
     public function writeOff(string $documentId, string $reason): DocumentRef
     {
         if (trim($reason) === '') {

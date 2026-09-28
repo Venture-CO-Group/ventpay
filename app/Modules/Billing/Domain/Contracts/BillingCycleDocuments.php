@@ -56,4 +56,21 @@ interface BillingCycleDocuments
      * @return list<string>
      */
     public function openFinalizedBefore(Carbon $before): array;
+
+    /**
+     * Token package drafts whose tax is decided and whose day of supply has
+     * not passed — ready to be finalised and charged (M6.4b).
+     *
+     * @return list<string>
+     */
+    public function tokenDraftsReady(Carbon $at): array;
+
+    /**
+     * Token package drafts whose day of supply has passed: finalised now, the
+     * invoice would state a supply day the ledger does not book on, so they
+     * are given up and the customer orders again.
+     *
+     * @return list<string>
+     */
+    public function tokenDraftsExpired(Carbon $at): array;
 }
