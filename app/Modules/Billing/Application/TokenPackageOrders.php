@@ -10,12 +10,15 @@ use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Orders\NoPaymentMethod;
 use App\Modules\Billing\Domain\Orders\TokenOrder;
 use App\Modules\Billing\Domain\Orders\TokenOrderStatus;
+use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Ramsey\Uuid\Uuid;
 
 /**
@@ -46,6 +49,7 @@ final readonly class TokenPackageOrders
         private Payments $payments,
         private PaymentBrowse $paymentBrowse,
         private TenantContext $tenants,
+        private TokenWallets $wallets,
     ) {}
 
     /**
@@ -167,6 +171,54 @@ final readonly class TokenPackageOrders
         $this->payments->chargeOffSession($id, $method);
 
         return 'completed';
+    }
+
+    /**
+     * Credit the paid order's tokens to the customer's wallet: the snapshot's
+     * count, its lifetime from now, and the net — total less tax — as the
+     * lot's value, which the ledger releases from the liability as the tokens
+     * leave. Idempotent on the document.
+     */
+    /** Whether the paid order's tokens are in the wallet. */
+    public function credited(string $id): bool
+    {
+        return $this->wallets->creditedFor($id);
+    }
+
+    public function creditTokens(string $id, ?Carbon $paidAt = null): bool
+    {
+        $sale = $this->documents->sale($id);
+
+        if ($sale === null || $sale->document->status !== DocumentStatus::Paid) {
+            // Asked to credit something that is not a paid token sale. The
+            // listener only asks on `billing_document.paid`, so this is a
+            // document that moved since — money may be in and tokens not.
+            Log::warning('ventPay was asked to credit tokens for a document that is not a paid token sale.', [
+                'billing_document_id' => $id,
+                'status' => $sale?->document->status->value,
+            ]);
+
+            return false;
+        }
+
+        $document = $sale->document;
+        $wallet = $this->wallets->open($document->customerId, $sale->productKey);
+
+        // The lifetime runs from the PAYMENT, not from whenever the relay got
+        // round to it: a relay catching up after an outage must not give a
+        // lot an extra day.
+        $from = $paidAt ?? Date::now();
+
+        $this->wallets->creditPaidLot(
+            $wallet->id,
+            $sale->tokenCount,
+            'token-order:'.$id,
+            $sale->expiresAfterDays === null ? null : $from->copy()->addDays($sale->expiresAfterDays),
+            $document->total->minus($document->tax),
+            $id,
+        );
+
+        return true;
     }
 
     public function find(string $id): ?TokenOrder

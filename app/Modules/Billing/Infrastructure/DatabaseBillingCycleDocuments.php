@@ -200,6 +200,14 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
         return $this->ids($this->openTokenDocuments()->where('finalized_at', '<', $since));
     }
 
+    public function tokenDocumentsPaidSince(Carbon $since): array
+    {
+        return $this->ids($this->table('billing_documents')
+            ->where('status', DocumentStatus::Paid->value)
+            ->where('source', DocumentSource::TokenPackage->value)
+            ->where('updated_at', '>=', $since));
+    }
+
     private function openTokenDocuments(): Builder
     {
         return $this->table('billing_documents')

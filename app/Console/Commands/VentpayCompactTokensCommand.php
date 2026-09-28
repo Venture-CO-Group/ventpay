@@ -64,9 +64,10 @@ final class VentpayCompactTokensCommand extends Command
     public function handle(DatabaseManager $database): int
     {
         if (Config::get('ventpay.retention.token_compaction_enabled') !== true) {
-            // Off until the token liability release is booked (#52) and the
-            // detail window approved (#54): compaction deletes the allocations
-            // that release will be valued from.
+            // Off until the detail window is approved (#54, decision 2). The
+            // liability release is booked per allocation since M6.4b PR 5, and
+            // paid lots are never folded; what remains open is how long the
+            // detail behind a released token must be kept.
             $this->info('Token compaction is off (ventpay.retention.token_compaction_enabled); nothing was folded.');
 
             return self::SUCCESS;
@@ -165,6 +166,12 @@ final class VentpayCompactTokensCommand extends Command
                 ->where('wallet_id', $walletId)
                 ->where('created_at', '<', $cutoff)
                 ->whereIn('kind', ['purchase', 'consumption', 'expiry'])
+                // A PAID lot stays (M6.4b): its row is what makes a replayed
+                // payment credit nothing again (the unique billing document
+                // on it), and the trail from the invoice to the revenue it
+                // released. A draw from it then stays too — the closed set
+                // below narrows to what it can fold without it.
+                ->whereNull('billing_document_id')
                 ->get(['id', 'kind', 'amount', 'consumption_key'])
                 ->keyBy('id');
 

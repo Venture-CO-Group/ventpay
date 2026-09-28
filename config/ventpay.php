@@ -774,11 +774,12 @@ return [
         // row (HUMAN-QUEUE #54). Long enough to answer "you charged me four
         // times for the same signature" about last year's usage.
         'token_detail_days' => 400,
-        // Compaction deletes the lot-to-draw allocations — the very record the
-        // token liability release (2300 -> 4200, HUMAN-QUEUE #52) will be
-        // valued from, and which the accounting retention may want kept for
-        // eight years. OFF until #52 is booked and the owner has approved the
-        // detail window (#54). Not a live switch; a data-lifecycle one.
+        // Compaction deletes lot-to-draw allocations of UNPRICED lots; a paid
+        // lot and the draws from it are never folded (M6.4b PR 5), and the
+        // liability release (2300 -> 4200, #52) is booked per allocation as it
+        // is written. OFF until the owner has approved the detail window —
+        // the accounting retention may want the detail for eight years (#54,
+        // #87). Not a live switch; a data-lifecycle one.
         'token_compaction_enabled' => filter_var(env('VENTPAY_TOKEN_COMPACTION', false), FILTER_VALIDATE_BOOLEAN),
         // `accounting_periods.closed_by` is a ventSSO subject and therefore
         // personal data, and it has no prune of its own on purpose: who closed

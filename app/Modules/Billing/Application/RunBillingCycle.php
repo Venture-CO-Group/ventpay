@@ -54,11 +54,11 @@ final readonly class RunBillingCycle
      * `charged` counts charges STARTED: a charge waiting on strong
      * authentication is one too, and settles or fails on its own path.
      *
-     * @return array{raised: int, reassessed: int, finalized: int, charged: int, no_method: int, outside_window: int, failed: int, token_orders_completed: int, token_orders_abandoned: int, token_orders_uncharged: int}
+     * @return array{raised: int, reassessed: int, finalized: int, charged: int, no_method: int, outside_window: int, failed: int, token_orders_completed: int, token_orders_abandoned: int, token_orders_uncharged: int, token_orders_credited: int}
      */
     public function handle(Carbon $at): array
     {
-        $report = ['raised' => 0, 'reassessed' => 0, 'finalized' => 0, 'charged' => 0, 'no_method' => 0, 'outside_window' => 0, 'failed' => 0, 'token_orders_completed' => 0, 'token_orders_abandoned' => 0, 'token_orders_uncharged' => 0];
+        $report = ['raised' => 0, 'reassessed' => 0, 'finalized' => 0, 'charged' => 0, 'no_method' => 0, 'outside_window' => 0, 'failed' => 0, 'token_orders_completed' => 0, 'token_orders_abandoned' => 0, 'token_orders_uncharged' => 0, 'token_orders_credited' => 0];
 
         $report['raised'] = $this->run->execute($at->copy()->startOfHour());
 
@@ -96,6 +96,24 @@ final readonly class RunBillingCycle
                     default => null,
                 };
             });
+        }
+
+        // Paid, and not in the wallet: the credit runs on the payment event,
+        // and one that dead-lettered is money in with no tokens out. Healed
+        // here — the credit is idempotent on the document — and counted.
+        foreach ($this->cycle->tokenDocumentsPaidSince($at->copy()->subDays(30)) as $documentId) {
+            $this->guarded($report, 'token_credit', $documentId, function () use ($documentId, &$report): void {
+                if (! $this->tokenOrders->credited($documentId) && $this->tokenOrders->creditTokens($documentId)) {
+                    $report['token_orders_credited']++;
+                }
+            });
+        }
+
+        if ($report['token_orders_credited'] > 0) {
+            Log::warning('ventPay billing cycle credited paid token orders the payment event had not.', [
+                'count' => $report['token_orders_credited'],
+                'trace_id' => $this->trace->id(),
+            ]);
         }
 
         if ($report['token_orders_uncharged'] > 0) {
