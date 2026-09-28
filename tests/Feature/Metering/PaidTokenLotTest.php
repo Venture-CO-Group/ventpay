@@ -156,3 +156,96 @@ it('az adatbázis az értéket csak kifizetett vásárláson, és nem negatív f
         'billing_document_id' => (string) Str::uuid(), 'created_at' => now(), 'updated_at' => now(),
     ]));
 });
+
+it('TULAJDONSÁG: több fizetett tétel, árazatlan tétel és overdraft keverékén is tételenként pontosan N', function () {
+    mt_srand(20261028);
+
+    for ($round = 0; $round < 25; $round++) {
+        $wallet = $this->tokens->open($this->customerId, 'mix-'.$round)->id;
+        $this->tokens->allowOverdraft($wallet, 20);
+        $lots = [];
+        $balance = 0;
+
+        for ($step = 0; $step < 30; $step++) {
+            $roll = mt_rand(1, 10);
+
+            if ($roll <= 3) {
+                $tokens = mt_rand(1, 25);
+                $value = mt_rand(0, 90_000);
+                $lot = $this->tokens->creditPaidLot($wallet, $tokens, "mix-{$round}-{$step}", Carbon::parse('2026-12-01'), Money::of($value, $this->huf), (string) Str::uuid());
+                $lots[$lot->id] = [$tokens, $value];
+                $balance += $tokens;
+            } elseif ($roll === 4) {
+                // Árazatlan jóváírás: semmit nem szabadíthat fel.
+                $tokens = mt_rand(1, 10);
+                $this->tokens->purchase($wallet, $tokens, "grant-{$round}-{$step}", Carbon::parse('2026-12-01'));
+                $balance += $tokens;
+            } elseif ($balance + 20 > 0) {
+                $take = mt_rand(1, max(1, min(15, $balance + 20)));
+                $this->tokens->consume($wallet, $take, "mix-{$round}-c{$step}");
+                $balance -= $take;
+            }
+        }
+
+        // A végén egy nagy tétel rendezi az overdraftot, és minden lejár.
+        $closing = $this->tokens->creditPaidLot($wallet, 40, "mix-{$round}-close", Carbon::parse('2026-12-01'), Money::of(40_000, $this->huf), (string) Str::uuid());
+        $lots[$closing->id] = [40, 40_000];
+        $this->tokens->expire(Carbon::parse('2026-12-02'));
+
+        foreach ($lots as $lotId => [$tokens, $value]) {
+            $allocations = DB::table('token_allocations')->where('lot_id', $lotId)->get(['amount', 'value_minor']);
+
+            expect((int) $allocations->sum('amount'))->toBe($tokens, "round {$round}: lot tokens")
+                ->and((int) $allocations->sum('value_minor'))->toBe($value, "round {$round}: lot value");
+        }
+
+        // Árazatlan tételből soha nem szabadul fel érték.
+        expect(DB::table('token_allocations')
+            ->join('token_transactions', 'token_transactions.id', '=', 'token_allocations.lot_id')
+            ->whereNull('token_transactions.value_minor')
+            ->whereNotNull('token_allocations.value_minor')
+            ->where('token_transactions.wallet_id', $wallet)
+            ->count())->toBe(0);
+    }
+});
+
+it('nem forintos értékkel nem ír jóvá kifizetett tételt', function () {
+    expect(fn () => $this->tokens->creditPaidLot($this->wallet, 10, 'eur', null, Money::of(1_000, new Currency('EUR', 2)), (string) Str::uuid()))
+        ->toThrow(InvalidArgumentException::class, 'HUF');
+});
+
+it('ugyanaz a bizonylat más értékkel hiba, nem a régi tétel csendes visszaadása', function () {
+    $document = (string) Str::uuid();
+    $this->tokens->creditPaidLot($this->wallet, 10, 'x', null, Money::of(10_000, $this->huf), $document);
+
+    expect(fn () => $this->tokens->creditPaidLot($this->wallet, 10, 'x', null, Money::of(9_999, $this->huf), $document))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('az adatbázis a negatív felszabadítást és a bizonylat nélküli értéket is megtagadja', function () {
+    $refused = function (Closure $write): void {
+        try {
+            DB::transaction($write);
+        } catch (QueryException $e) {
+            expect($e->getCode())->toBe('23514');
+
+            return;
+        }
+
+        test()->fail('Az adatbázis elfogadta.');
+    };
+
+    $lot = $this->tokens->creditPaidLot($this->wallet, 10, 'y', null, Money::of(10_000, $this->huf), (string) Str::uuid());
+    $draw = $this->tokens->consume($this->wallet, 1, 'env-neg');
+
+    $refused(fn () => DB::table('token_allocations')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'transaction_id' => $draw->id,
+        'lot_id' => $lot->id, 'amount' => 1, 'value_minor' => -1, 'created_at' => now(), 'updated_at' => now(),
+    ]));
+
+    $refused(fn () => DB::table('token_transactions')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'wallet_id' => $this->wallet,
+        'amount' => 5, 'kind' => 'purchase', 'value_minor' => 5_000, 'value_currency' => 'HUF',
+        'created_at' => now(), 'updated_at' => now(),
+    ]));
+});

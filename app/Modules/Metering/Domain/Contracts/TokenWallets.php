@@ -56,6 +56,9 @@ interface TokenWallets
         string $billingDocumentId,
     ): TokenMovement;
 
+    /** Whether a paid lot exists for this billing document. */
+    public function creditedFor(string $billingDocumentId): bool;
+
     /**
      * Spend tokens, once per key.
      *

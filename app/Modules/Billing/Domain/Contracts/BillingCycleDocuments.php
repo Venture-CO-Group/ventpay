@@ -95,4 +95,14 @@ interface BillingCycleDocuments
      * @return list<string>
      */
     public function tokenDocumentsOpenBefore(Carbon $since): array;
+
+    /**
+     * Token package documents paid since `$since` — for the cycle to check
+     * each was credited to its wallet. The credit runs on the payment event;
+     * one that dead-lettered would otherwise leave money in and no tokens out,
+     * with nobody told.
+     *
+     * @return list<string>
+     */
+    public function tokenDocumentsPaidSince(Carbon $since): array;
 }

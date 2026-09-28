@@ -508,3 +508,20 @@ it('a kifizetett rendelés tokenjei a tárcába kerülnek, a nettó értékkel �
         ->and($balance('4200'))->toBe(5_000)
         ->and($balance('2100'))->toBe(13_500);
 });
+
+it('ha a fizetés eseménye nem írta jóvá a tokeneket, a ciklus pótolja — egyszer', function () {
+    $id = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+
+    $this->context->bind($this->tenant->id);
+    // Kifizetve, de az esemény nem jutott el a listenerig (dead letter).
+    app(BillingDocuments::class)->markPaid($id, 'pay-1');
+
+    $first = app(RunBillingCycle::class)->handle(now());
+    $second = app(RunBillingCycle::class)->handle(now());
+
+    $tokens = app(TokenWallets::class);
+
+    expect($first['token_orders_credited'])->toBe(1)
+        ->and($second['token_orders_credited'])->toBe(0)
+        ->and($tokens->balance($tokens->walletFor($this->customerId, 'ventsign')->id))->toBe(100);
+});

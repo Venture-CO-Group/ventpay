@@ -50,7 +50,11 @@ use Throwable;
  */
 final readonly class DatabaseTokenWallets implements TokenWallets
 {
-    /** Fixed forever: the ledger books a release once per derived id. */
+    /**
+     * Fixed forever. A release's event id is derived from its allocation's id
+     * — random, but written once with the row — so the outbox row, and the
+     * ledger entry booked from it, carry one id per release for good.
+     */
     private const RELEASE_NAMESPACE = '0193fb44-8e2a-7c61-b5d9-1f3a7c9e4d28';
 
     /**
@@ -169,7 +173,19 @@ final readonly class DatabaseTokenWallets implements TokenWallets
             throw new InvalidArgumentException('A paid lot cannot be worth less than nothing.');
         }
 
+        if ($value->currency->code !== 'HUF') {
+            // A foreign-currency release would need the purchase's rate on
+            // every allocation (`ledger_fx_as_of`), which is not built; v1
+            // sells forint packages only (M6.4b plan, 5.6).
+            throw new InvalidArgumentException("A paid token lot is valued in HUF only; {$value->currency->code} is not supported.");
+        }
+
         return $this->purchaseLot($walletId, $tokens, $reference, $expiresAt, $value, $billingDocumentId);
+    }
+
+    public function creditedFor(string $billingDocumentId): bool
+    {
+        return $this->transactions()->where('billing_document_id', $billingDocumentId)->exists();
     }
 
     private function purchaseLot(
@@ -201,7 +217,9 @@ final readonly class DatabaseTokenWallets implements TokenWallets
                 $existing = $this->transactions()->where('billing_document_id', $billingDocumentId)->first();
 
                 if ($existing !== null) {
-                    if ((string) $existing->wallet_id !== $walletId || (int) $existing->amount !== $tokens) {
+                    if ((string) $existing->wallet_id !== $walletId
+                        || (int) $existing->amount !== $tokens
+                        || (int) $existing->value_minor !== $value?->amountMinor) {
                         throw new InvalidArgumentException("Billing document {$billingDocumentId} already credited another lot.");
                     }
 
@@ -232,7 +250,11 @@ final readonly class DatabaseTokenWallets implements TokenWallets
                 // amount: the one number the row exists to carry, gone. And
                 // `audit_logs` is append-only with no DELETE grant, so it is
                 // not something a later fix can repair.
-                changes: ['quantity' => $tokens, 'reference' => $reference],
+                changes: ['quantity' => $tokens, 'reference' => $reference]
+                    + ($billingDocumentId === null ? [] : [
+                        'value_minor' => $value?->amountMinor,
+                        'billing_document_id' => $billingDocumentId,
+                    ]),
             );
 
             // A WALLET event, not the ledger's `token_package.purchased`.
@@ -691,7 +713,6 @@ final readonly class DatabaseTokenWallets implements TokenWallets
     private function allocate(string $transactionId, string $walletId, int $tokens, Carbon $asOf, int $coverable): void
     {
         $remaining = $tokens;
-        $now = Date::now();
 
         foreach ($this->openLots($walletId, $asOf) as $lot) {
             if ($remaining <= 0) {
@@ -732,8 +753,6 @@ final readonly class DatabaseTokenWallets implements TokenWallets
      */
     private function settleOverdraft(string $walletId, string $lotId, int $available): void
     {
-        $now = Date::now();
-
         foreach ($this->unbackedConsumptions($walletId) as $consumption) {
             if ($available <= 0) {
                 break;

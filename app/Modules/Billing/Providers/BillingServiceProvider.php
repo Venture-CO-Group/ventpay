@@ -20,6 +20,7 @@ use App\Modules\Billing\Infrastructure\PhaseProrationPlanner;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Providers\ModuleServiceProvider;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Event;
 
 /**
@@ -71,9 +72,14 @@ final class BillingServiceProvider extends ModuleServiceProvider
                 return;
             }
 
+            $paidAt = $event->payload['occurred_at'] ?? $event->occurredAt;
+
             $this->app->make(TenantContext::class)->runFor(
                 $event->tenantId,
-                fn () => $this->app->make(TokenPackageOrders::class)->creditTokens($documentId),
+                fn () => $this->app->make(TokenPackageOrders::class)->creditTokens(
+                    $documentId,
+                    is_string($paidAt) ? Carbon::parse($paidAt) : null,
+                ),
             );
         });
     }

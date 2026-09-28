@@ -9,9 +9,12 @@ use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Metering\Domain\ReferenceDigest;
 use App\Modules\Metering\Infrastructure\DatabaseTokenWallets;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Concerns\RebuildsSchemaWithoutTransaction;
 
 uses(RebuildsSchemaWithoutTransaction::class);
@@ -210,4 +213,24 @@ it('egy évnél rövidebb részletességet nem fogad el', function () {
     config()->set('ventpay.retention.token_detail_days', 30);
 
     $this->artisan('ventpay:compact-tokens')->assertFailed();
+});
+
+it('a KIFIZETETT tételt nem vonja össze: a jóváírás őre és a bizonylat nyoma marad', function () {
+    // M6.4b: a tétel sora hordozza a bizonylatot (egyedi), ami egy
+    // visszajátszott fizetést egyszer ír jóvá — és a számlától a
+    // felszabadított bevételig vezető nyomot.
+    $document = (string) Str::uuid();
+    $huf = new Currency('HUF', 0);
+    $this->tokens->creditPaidLot($this->wallet, 10, 'token-order:x', null, Money::of(10_000, $huf), $document);
+    $this->tokens->consume($this->wallet, 10, 'boritek-paid');
+    age_movements($this->wallet, 500);
+
+    $this->artisan('ventpay:compact-tokens')->assertSuccessful();
+
+    expect(DB::table('token_transactions')->where('billing_document_id', $document)->exists())->toBeTrue()
+        ->and($this->tokens->creditedFor($document))->toBeTrue();
+
+    // És egy visszajátszás nem ír jóvá másodszor.
+    $this->tokens->creditPaidLot($this->wallet, 10, 'token-order:x', null, Money::of(10_000, $huf), $document);
+    expect($this->tokens->balance($this->wallet))->toBe(0);
 });
