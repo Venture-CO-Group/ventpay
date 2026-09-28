@@ -467,3 +467,40 @@ it('a mért eset: 9 990 Ft, 31 nap, 2-án vált, 7-én vége — a Pro-nap 322, 
     expect($recurring + $lines[0]->amount->amountMinor)->toBe(bill_huf(9_990)->allocate([1, 30])[0]->amountMinor)
         ->and($recurring + $lines[0]->amount->amountMinor)->toBe(322);
 });
+
+it('TULAJDONSÁG: két váltásnál a KÖZÉPSŐ plan is pontosan a rövidítés nélküli részét fizeti — 30 napos periódusban, első napi váltással is', function () {
+    // A kioltás a középső planra: a 1. váltás terhelése + a 2. váltás
+    // jóváírása = a rövidítés nélküli út ugyanezen két sora. 30 nap, hogy a
+    // két részre osztásnál holtverseny is előfordulhasson, és az első napi
+    // váltás (előtte nulla nap) is.
+    mt_srand(20261029);
+    $april = new Period(
+        Carbon::parse('2026-04-01T00:00:00', 'Europe/Budapest')->utc(),
+        Carbon::parse('2026-05-01T00:00:00', 'Europe/Budapest')->utc(),
+    );
+    $day = fn (int $n): Carbon => Carbon::parse('2026-04-01T00:00:00', 'Europe/Budapest')->addDays($n - 1)->utc();
+
+    for ($i = 0; $i < 300; $i++) {
+        [$a, $b, $c] = [mt_rand(1, 99_999), mt_rand(1, 99_999), mt_rand(1, 99_999)];
+        $first = mt_rand(1, 29);
+        $second = mt_rand($first, 30);
+        $served = mt_rand($second, 31);
+
+        $short = fn (int $at, int $old, int $new): array => $this->calculator->planChange(
+            period: $april, changeAt: $day($at), oldAmount: bill_huf($old), newAmount: bill_huf($new),
+            timezone: 'Europe/Budapest', servedEnd: $day($served),
+        )->lines;
+        $whole = fn (int $at, int $old, int $new): array => $this->calculator->planChange(
+            period: $april, changeAt: $day($at), oldAmount: bill_huf($old), newAmount: bill_huf($new),
+            timezone: 'Europe/Budapest',
+        )->lines;
+        $sum = fn (array $lines, int $index): int => $lines === [] ? 0 : $lines[$index]->amount->amountMinor;
+
+        // A középső (B) plan a leszolgált végig, ha a vég a periódus vége; és
+        // a két váltás közti része MINDIG ugyanaz, mint rövidítés nélkül.
+        $bShort = $sum($short($first, $a, $b), 1) + $sum($short($second, $b, $c), 0);
+        $bWhole = $sum($whole($first, $a, $b), 1) + $sum($whole($second, $b, $c), 0);
+
+        expect($bShort)->toBe($bWhole, "case {$i}: the middle plan pays the same days either way");
+    }
+});

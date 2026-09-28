@@ -73,7 +73,10 @@ interface ProrationPlanner
      * at `$servedEnd`, before `$period` did (M6.5, HUMAN-QUEUE #20). Each
      * change is prorated from its moment to the served end, a day priced from
      * the whole period. `$period` must be a real one, as for
-     * `forRecordedChange()`.
+     * `forRecordedChange()`, and `$servedEnd` may not be past what the
+     * subscription served. It may be earlier — a pause that started before
+     * the end — and the CALLER answers for it being the served end the run
+     * closes on (`DatabaseBillingRun::servedEndFor()`).
      */
     public function forServedWindow(string $subscriptionId, Period $period, Carbon $servedEnd): ProrationResult;
 }

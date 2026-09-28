@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingRun;
+use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Billing\Domain\Proration\PeriodNotOnBoundary;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
@@ -14,6 +16,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use App\Modules\Subscriptions\Domain\Period;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -1544,4 +1547,23 @@ it('két váltás a rövidített ablakban: mindkettő a leszolgált végig arán
         ])
         ->and($lines->every(fn (object $l): bool => Carbon::parse((string) $l->period_end)->equalTo($end)))->toBeTrue()
         ->and($this->subscriptions->find($this->subscription->id)->billedThrough?->equalTo($end))->toBeTrue();
+});
+
+it('a leszolgált ablak nem nyúlhat túl azon, amit az előfizetés leszolgált', function () {
+    // A futás soha nem küld ilyet; az őr a szerződést védi a jövő hívóitól.
+    Carbon::setTestNow(Carbon::parse('2026-03-11T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->changeNow($this->subscription->id, $this->business, ChangeReason::CustomerRequest);
+    Carbon::setTestNow(Carbon::parse('2026-03-21T00:00:00', 'Europe/Budapest'));
+    $this->subscriptions->cancel($this->subscription->id, immediately: true, reason: 'a vevő felmondott');
+
+    $planner = app(ProrationPlanner::class);
+    $subscription = $this->subscriptions->find($this->subscription->id);
+    $full = new Period($subscription->currentPeriodStart, $subscription->currentPeriodEnd);
+
+    // Pontosan a vége: elfogadja.
+    expect($planner->forServedWindow($this->subscription->id, $full, Carbon::parse('2026-03-21T00:00:00', 'Europe/Budapest'))->lines)->toHaveCount(2);
+
+    // Utána, de még a perióduson belül: elutasítja.
+    expect(fn () => $planner->forServedWindow($this->subscription->id, $full, Carbon::parse('2026-03-25T00:00:00', 'Europe/Budapest')))
+        ->toThrow(PeriodNotOnBoundary::class);
 });
