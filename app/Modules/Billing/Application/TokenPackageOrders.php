@@ -10,6 +10,7 @@ use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Orders\NoPaymentMethod;
 use App\Modules\Billing\Domain\Orders\TokenOrder;
 use App\Modules\Billing\Domain\Orders\TokenOrderStatus;
+use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -46,6 +47,7 @@ final readonly class TokenPackageOrders
         private Payments $payments,
         private PaymentBrowse $paymentBrowse,
         private TenantContext $tenants,
+        private TokenWallets $wallets,
     ) {}
 
     /**
@@ -167,6 +169,33 @@ final readonly class TokenPackageOrders
         $this->payments->chargeOffSession($id, $method);
 
         return 'completed';
+    }
+
+    /**
+     * Credit the paid order's tokens to the customer's wallet: the snapshot's
+     * count, its lifetime from now, and the net — total less tax — as the
+     * lot's value, which the ledger releases from the liability as the tokens
+     * leave. Idempotent on the document.
+     */
+    public function creditTokens(string $id): void
+    {
+        $sale = $this->documents->sale($id);
+
+        if ($sale === null || $sale->document->status !== DocumentStatus::Paid) {
+            return;
+        }
+
+        $document = $sale->document;
+        $wallet = $this->wallets->open($document->customerId, $sale->productKey);
+
+        $this->wallets->creditPaidLot(
+            $wallet->id,
+            $sale->tokenCount,
+            'token-order:'.$id,
+            $sale->expiresAfterDays === null ? null : Date::now()->addDays($sale->expiresAfterDays),
+            $document->total->minus($document->tax),
+            $id,
+        );
     }
 
     public function find(string $id): ?TokenOrder

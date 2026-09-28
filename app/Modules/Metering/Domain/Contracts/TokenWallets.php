@@ -7,6 +7,7 @@ namespace App\Modules\Metering\Domain\Contracts;
 use App\Modules\Metering\Domain\InsufficientTokens;
 use App\Modules\Metering\Domain\TokenMovement;
 use App\Modules\Metering\Domain\TokenWallet;
+use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Support\Carbon;
 
 /**
@@ -36,6 +37,23 @@ interface TokenWallets
         int $tokens,
         string $reference,
         ?Carbon $expiresAt = null,
+    ): TokenMovement;
+
+    /**
+     * A lot that was PAID for (M6.4b): a token package's sale, its net value
+     * N as the lot's value, and the billing document it was paid through.
+     *
+     * Every token that leaves it — consumed or expired — releases its share
+     * of N, and the ledger books that release from the liability to revenue.
+     * Idempotent on the document: a replayed payment credits the wallet once.
+     */
+    public function creditPaidLot(
+        string $walletId,
+        int $tokens,
+        string $reference,
+        ?Carbon $expiresAt,
+        Money $value,
+        string $billingDocumentId,
     ): TokenMovement;
 
     /**

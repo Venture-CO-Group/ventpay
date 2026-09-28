@@ -15,6 +15,8 @@ use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Allocator;
+use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\DeadlockException;
@@ -27,6 +29,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use Ramsey\Uuid\Uuid;
 use RuntimeException;
 use Throwable;
 
@@ -47,6 +50,9 @@ use Throwable;
  */
 final readonly class DatabaseTokenWallets implements TokenWallets
 {
+    /** Fixed forever: the ledger books a release once per derived id. */
+    private const RELEASE_NAMESPACE = '0193fb44-8e2a-7c61-b5d9-1f3a7c9e4d28';
+
     /**
      * The scope the tombstones of compacted consumption keys are signed
      * under — distinct from any meter's, so a usage reference and a token key
@@ -148,6 +154,32 @@ final readonly class DatabaseTokenWallets implements TokenWallets
         string $reference,
         ?Carbon $expiresAt = null,
     ): TokenMovement {
+        return $this->purchaseLot($walletId, $tokens, $reference, $expiresAt, null, null);
+    }
+
+    public function creditPaidLot(
+        string $walletId,
+        int $tokens,
+        string $reference,
+        ?Carbon $expiresAt,
+        Money $value,
+        string $billingDocumentId,
+    ): TokenMovement {
+        if ($value->isNegative()) {
+            throw new InvalidArgumentException('A paid lot cannot be worth less than nothing.');
+        }
+
+        return $this->purchaseLot($walletId, $tokens, $reference, $expiresAt, $value, $billingDocumentId);
+    }
+
+    private function purchaseLot(
+        string $walletId,
+        int $tokens,
+        string $reference,
+        ?Carbon $expiresAt,
+        ?Money $value,
+        ?string $billingDocumentId,
+    ): TokenMovement {
         if ($tokens <= 0) {
             throw new InvalidArgumentException('A token purchase adds tokens; the quantity must be positive.');
         }
@@ -160,10 +192,24 @@ final readonly class DatabaseTokenWallets implements TokenWallets
             throw new InvalidArgumentException('A token lot cannot expire before it is bought.');
         }
 
-        return $this->database->connection()->transaction(function () use ($walletId, $tokens, $reference, $expiresAt): TokenMovement {
+        return $this->database->connection()->transaction(function () use ($walletId, $tokens, $reference, $expiresAt, $value, $billingDocumentId): TokenMovement {
             $wallet = $this->lock($walletId);
 
-            $movement = $this->write($walletId, $tokens, 'purchase', null, $reference, $expiresAt);
+            if ($billingDocumentId !== null) {
+                // Under the wallet's lock: a replayed payment finds the lot it
+                // already paid for, and credits nothing again.
+                $existing = $this->transactions()->where('billing_document_id', $billingDocumentId)->first();
+
+                if ($existing !== null) {
+                    if ((string) $existing->wallet_id !== $walletId || (int) $existing->amount !== $tokens) {
+                        throw new InvalidArgumentException("Billing document {$billingDocumentId} already credited another lot.");
+                    }
+
+                    return $this->movementFrom($existing);
+                }
+            }
+
+            $movement = $this->write($walletId, $tokens, 'purchase', null, $reference, $expiresAt, $value, $billingDocumentId);
 
             // What was spent on overdraft has no lot behind it — it was spent
             // before anything was bought. This purchase is what pays it off,
@@ -427,15 +473,7 @@ final readonly class DatabaseTokenWallets implements TokenWallets
 
         $movement = $this->write($walletId, -$left, 'expiry');
 
-        $this->allocations()->insert([
-            'id' => (string) Str::uuid(),
-            'tenant_id' => $this->tenants->id(),
-            'transaction_id' => $movement->id,
-            'lot_id' => $lotId,
-            'amount' => $left,
-            'created_at' => Date::now(),
-            'updated_at' => Date::now(),
-        ]);
+        $this->allocateFromLot($movement->id, $walletId, $lotId, $left, 'expiry');
 
         $balance = (int) $wallet->balance - $left;
         $this->moveBalance($walletId, $balance);
@@ -662,15 +700,7 @@ final readonly class DatabaseTokenWallets implements TokenWallets
 
             $take = min($remaining, (int) $lot->remaining);
 
-            $this->allocations()->insert([
-                'id' => (string) Str::uuid(),
-                'tenant_id' => $this->tenants->id(),
-                'transaction_id' => $transactionId,
-                'lot_id' => (string) $lot->id,
-                'amount' => $take,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
+            $this->allocateFromLot($transactionId, $walletId, (string) $lot->id, $take, 'consumption');
 
             $remaining -= $take;
         }
@@ -712,15 +742,7 @@ final readonly class DatabaseTokenWallets implements TokenWallets
             $owed = (int) $consumption->unallocated;
             $take = min($available, $owed);
 
-            $this->allocations()->insert([
-                'id' => (string) Str::uuid(),
-                'tenant_id' => $this->tenants->id(),
-                'transaction_id' => (string) $consumption->id,
-                'lot_id' => $lotId,
-                'amount' => $take,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
+            $this->allocateFromLot((string) $consumption->id, $walletId, $lotId, $take, 'consumption');
 
             $available -= $take;
         }
@@ -843,6 +865,8 @@ final readonly class DatabaseTokenWallets implements TokenWallets
         ?string $consumptionKey = null,
         ?string $reference = null,
         ?Carbon $expiresAt = null,
+        ?Money $value = null,
+        ?string $billingDocumentId = null,
     ): TokenMovement {
         $id = (string) Str::uuid();
         $now = Date::now();
@@ -856,11 +880,92 @@ final readonly class DatabaseTokenWallets implements TokenWallets
             'consumption_key' => $consumptionKey,
             'expires_at' => $expiresAt,
             'reference' => $reference,
+            'value_minor' => $value?->amountMinor,
+            'value_currency' => $value?->currency->code,
+            'billing_document_id' => $billingDocumentId,
             'created_at' => $now,
             'updated_at' => $now,
         ]);
 
         return new TokenMovement($id, $walletId, $amount, $kind, $consumptionKey);
+    }
+
+    /**
+     * Record that `$tokens` left lot `$lotId` for movement `$transactionId` —
+     * and, for a PAID lot, what that released of its value (M6.4b).
+     *
+     * The value is the standing value's share, split by largest remainder as
+     * [taken, still on the lot] — one rounding, here, once. The allocation
+     * that empties the lot takes whatever value is left, so a lot releases
+     * exactly its N. Read under the wallet's lock, which every caller holds.
+     *
+     * A released value goes to the ledger as `tokens.consumed` or
+     * `tokens.expired`, with an id derived from the allocation's: a replay
+     * books it once.
+     */
+    private function allocateFromLot(string $transactionId, string $walletId, string $lotId, int $tokens, string $release): void
+    {
+        $now = Date::now();
+        $allocationId = (string) Str::uuid();
+        $lot = $this->transactions()->where('id', $lotId)->first(['amount', 'value_minor', 'value_currency', 'billing_document_id']);
+        $value = null;
+        $currency = null;
+        $documentId = null;
+
+        if ($lot !== null && $lot->value_minor !== null) {
+            $currency = (string) $lot->value_currency;
+            $documentId = (string) $lot->billing_document_id;
+
+            /** @var object{taken: int|string|null, released: int|string|null} $spent */
+            $spent = $this->allocations()->where('lot_id', $lotId)
+                ->selectRaw('coalesce(sum(amount), 0) as taken, coalesce(sum(value_minor), 0) as released')
+                ->first();
+
+            $standingTokens = (int) $lot->amount - (int) $spent->taken;
+            $standingValue = (int) $lot->value_minor - (int) $spent->released;
+
+            if ($tokens > $standingTokens || $standingValue < 0) {
+                throw new RuntimeException("Token lot {$lotId} has {$standingTokens} token(s) standing; {$tokens} cannot leave it.");
+            }
+
+            $value = $tokens === $standingTokens
+                ? $standingValue
+                : Allocator::largestRemainder($standingValue, [$tokens, $standingTokens - $tokens])[0];
+        }
+
+        $this->allocations()->insert([
+            'id' => $allocationId,
+            'tenant_id' => $this->tenants->id(),
+            'transaction_id' => $transactionId,
+            'lot_id' => $lotId,
+            'amount' => $tokens,
+            'value_minor' => $value,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        if ($value === null) {
+            // An unpriced lot — a grant with no money behind it — releases
+            // nothing to book.
+            return;
+        }
+
+        $payload = [
+            'wallet_id' => $walletId,
+            'lot_id' => $lotId,
+            'billing_document_id' => $documentId,
+            'tokens' => $tokens,
+            'amount_minor' => $value,
+            'currency' => $currency,
+            'occurred_at' => $now->toIso8601String(),
+        ];
+        $eventId = Uuid::uuid5(self::RELEASE_NAMESPACE, $allocationId)->toString();
+
+        // The names literally: the contract test that every ledger mapping
+        // has a producer reads `new OutboxEvent('…'`.
+        $this->outbox->record($release === 'expiry'
+            ? new OutboxEvent('tokens.expired', $payload, $eventId)
+            : new OutboxEvent('tokens.consumed', $payload, $eventId));
     }
 
     private function moveBalance(string $walletId, int $balance): void

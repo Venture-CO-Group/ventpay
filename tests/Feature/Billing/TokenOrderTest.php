@@ -10,6 +10,7 @@ use App\Modules\Billing\Domain\Orders\OrderKeyReused;
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
+use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
@@ -17,6 +18,7 @@ use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -462,4 +464,47 @@ it('amíg más tartja a terhelési zárat, a complete() nem terhel; a zár eleng
     expect($orders->complete($id))->toBe('completed')->and($charged)->toBe(1);
     // És a sikeres ág is elengedte: egy új zár megszerezhető.
     expect(Cache::lock('token-order-charge:'.$id, 60)->get())->toBeTrue();
+});
+
+it('a kifizetett rendelés tokenjei a tárcába kerülnek, a nettó értékkel — és a fogyasztás a 2300-ról könyvel', function () {
+    // Végig, a valódi eseményeken át: rendelés → fizetés → a Billing
+    // listenere jóváír → fogyasztás → a ledger a kötelezettséget oldja fel.
+    config()->set('ventpay.fx.provider', 'mnb');
+    $id = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+
+    $this->context->bind($this->tenant->id);
+    app(BillingDocuments::class)->markPaid($id, 'pay-1');
+
+    $relay = function (): void {
+        foreach (DB::table('outbox_events')->whereNull('published_at')->orderBy('created_at')->get() as $row) {
+            event(new OutboxEvent(
+                name: (string) $row->name,
+                payload: json_decode((string) $row->payload, true, flags: JSON_THROW_ON_ERROR),
+                id: (string) $row->id,
+                tenantId: $this->tenant->id,
+            ));
+            DB::table('outbox_events')->where('id', $row->id)->update(['published_at' => now()]);
+        }
+    };
+
+    $relay();
+    // Egy visszajátszott `paid` nem ír jóvá másodszor.
+    $relay();
+
+    $tokens = app(TokenWallets::class);
+    $wallet = $tokens->walletFor($this->customerId, 'ventsign');
+
+    expect($wallet)->not->toBeNull()
+        ->and($tokens->balance($wallet->id))->toBe(100)
+        ->and((int) DB::table('token_transactions')->where('billing_document_id', $id)->value('value_minor'))->toBe(50_000);
+
+    $tokens->consume($wallet->id, 10, 'env-1');
+    $relay();
+
+    $balance = fn (string $account): int => (int) DB::table('journal_lines')->where('account_code', $account)->sum(DB::raw('credit_minor - debit_minor'));
+
+    // 50 000 nettó kötelezettség, 10 token = 5 000 kiszabadítva bevételbe.
+    expect($balance('2300'))->toBe(45_000)
+        ->and($balance('4200'))->toBe(5_000)
+        ->and($balance('2100'))->toBe(13_500);
 });
