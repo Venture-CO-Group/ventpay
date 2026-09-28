@@ -96,8 +96,13 @@ final readonly class DatabaseTokenPackageDocuments implements TokenPackageDocume
                 $this->customers->assertWritable($customerId);
 
                 // Read again under the transaction: the tax was assessed
-                // outside it, and a package taken off sale or re-priced in
-                // between must not be sold at what was read before.
+                // outside it, and a package taken off sale in between must not
+                // be sold at what was read before. An unlocked read NARROWS the
+                // window rather than closing it — a deactivation committing
+                // after this line still lets this sale through, which the
+                // contract accepts ("orders already placed are not touched").
+                // The price and kind comparison is a backstop: a published
+                // package is frozen by trigger, so it cannot differ today.
                 $current = $this->packages->package($package->id);
                 $this->assertSellable($current);
 

@@ -152,7 +152,7 @@ final class VentpayLedgerBackfillVoidsCommand extends Command
 
             if ($booked + $already + $nothing + $refused > 0) {
                 $this->line(sprintf(
-                    '%s: %d reversed now, %d already reversed, %d fully credited before the void, %d refused.',
+                    '%s: %d reversed now, %d already reversed, %d with nothing to reverse here (credited in full, or a token package booked by its own event), %d refused.',
                     $tenant->slug, $booked, $already, $nothing, $refused,
                 ));
             }
