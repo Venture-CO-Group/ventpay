@@ -23,6 +23,7 @@ use App\Modules\Subscriptions\Domain\SubscriptionPaused;
 use App\Modules\Subscriptions\Domain\SubscriptionPhaseRef;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
 
@@ -171,6 +172,23 @@ final class PhaseProrationPlanner implements ProrationPlanner
         return $this->prorateAcross($subscription, $this->phases($subscription, $period), $period);
     }
 
+    public function forServedWindow(string $subscriptionId, Period $period, Carbon $servedEnd): ProrationResult
+    {
+        $subscription = $this->subscriptions->find($subscriptionId);
+
+        $this->assertRealPeriod($subscription, $period);
+
+        if (! $servedEnd->greaterThan($period->start) || $servedEnd->greaterThan($period->end)) {
+            throw new PeriodNotOnBoundary($subscription->id, new Period($period->start, $servedEnd));
+        }
+
+        // The phases of the SERVED window: a change recorded after the service
+        // ended has nothing to prorate.
+        $phases = $this->subscriptions->phasesIn($subscriptionId, $period->start, $servedEnd);
+
+        return $this->prorateAcross($subscription, $phases, $period, $servedEnd);
+    }
+
     /**
      * @return list<SubscriptionPhaseRef>
      */
@@ -295,7 +313,7 @@ final class PhaseProrationPlanner implements ProrationPlanner
      *
      * @param  list<SubscriptionPhaseRef>  $phases
      */
-    private function prorateAcross(SubscriptionRef $subscription, array $phases, Period $period): ProrationResult
+    private function prorateAcross(SubscriptionRef $subscription, array $phases, Period $period, ?Carbon $servedEnd = null): ProrationResult
     {
         $currency = $this->currencies->get($subscription->currency);
         $timezone = $this->tenants->timezone();
@@ -358,6 +376,7 @@ final class PhaseProrationPlanner implements ProrationPlanner
                 newPlanVersionId: $current->planVersionId,
                 oldQuantity: $previous->quantity,
                 newQuantity: $current->quantity,
+                servedEnd: $servedEnd,
             );
 
             $lines = [...$lines, ...$result->lines];

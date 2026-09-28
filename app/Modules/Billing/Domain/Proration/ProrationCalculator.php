@@ -41,6 +41,12 @@ final class ProrationCalculator
         // being bought.
         int $oldQuantity = 1,
         int $newQuantity = 1,
+        // Where the service actually ended, when that is before the period's
+        // end — an immediate cancellation (M6.5, HUMAN-QUEUE #20). The change
+        // is then prorated from the change to HERE, but a day is still priced
+        // from the whole period: a customer who left early does not pay more
+        // per day for the days they had.
+        ?Carbon $servedEnd = null,
     ): ProrationResult {
         if (! $oldAmount->currency->is($newAmount->currency)) {
             throw new InvalidArgumentException('A plan change cannot cross currencies.');
@@ -56,6 +62,13 @@ final class ProrationCalculator
 
         $total = $period->days($timezone);
         $remaining = $this->remainingDays($period, $changeAt, $timezone);
+
+        if ($servedEnd !== null) {
+            return $this->withinServedWindow(
+                $period, $changeAt, $servedEnd, $oldAmount, $newAmount, $timezone,
+                $total, $remaining, $oldPlanVersionId, $newPlanVersionId, $oldQuantity, $newQuantity,
+            );
+        }
 
         if ($remaining === 0 || $total === 0) {
             // Nothing left to prorate: the change takes effect with the next
@@ -96,6 +109,70 @@ final class ProrationCalculator
                 taxPointAt: $changeAt,
                 periodStart: $period->start,
                 periodEnd: $period->end,
+                quantity: $newQuantity,
+                planVersionId: $newPlanVersionId,
+            ),
+        ], $oldAmount->currency);
+    }
+
+    /**
+     * A change inside a window cut short: credit and charge for the days from
+     * the change to the served end, priced from the whole period. The amount
+     * is split three ways — before the change, the change to the served end,
+     * after it — by largest remainder, so each line is one rounding of the
+     * whole and the three parts add back to it exactly.
+     */
+    private function withinServedWindow(
+        Period $period,
+        Carbon $changeAt,
+        Carbon $servedEnd,
+        Money $oldAmount,
+        Money $newAmount,
+        string $timezone,
+        int $total,
+        int $remaining,
+        ?string $oldPlanVersionId,
+        ?string $newPlanVersionId,
+        int $oldQuantity,
+        int $newQuantity,
+    ): ProrationResult {
+        if ($servedEnd->lessThan($changeAt) || $servedEnd->greaterThan($period->end)) {
+            // A served end before the change would credit days nobody had; one
+            // after the period would charge for a window that is the next
+            // period's.
+            throw new InvalidArgumentException('The served end has to be between the change and the end of the period.');
+        }
+
+        $served = $this->remainingDays(new Period($period->start, $servedEnd), $changeAt, $timezone);
+
+        if ($served === 0 || $total === 0) {
+            return new ProrationResult([], $oldAmount->currency);
+        }
+
+        $before = $total - $remaining;
+        $after = $total - $before - $served;
+        $window = [$before, $served, $after];
+
+        return new ProrationResult([
+            new ProrationLine(
+                kind: ProrationLineKind::Credit,
+                amount: $oldAmount->allocate($window)[1]->negate(),
+                days: $served,
+                proratedAt: $changeAt,
+                taxPointAt: $period->start,
+                periodStart: $period->start,
+                periodEnd: $servedEnd,
+                quantity: $oldQuantity,
+                planVersionId: $oldPlanVersionId,
+            ),
+            new ProrationLine(
+                kind: ProrationLineKind::Debit,
+                amount: $newAmount->allocate($window)[1],
+                days: $served,
+                proratedAt: $changeAt,
+                taxPointAt: $changeAt,
+                periodStart: $period->start,
+                periodEnd: $servedEnd,
                 quantity: $newQuantity,
                 planVersionId: $newPlanVersionId,
             ),

@@ -418,6 +418,13 @@ Algoritmus, naptári nap alapon:
 Ami tilos: nettó különbözetet számolni és egy sorként kiírni. A könyvelés és a helyesbítő
 bizonylat is a két külön sort igényli.
 
+**Rövidített ablak** (M6.5, tulajdonosi döntés 2026-09-18, HUMAN-QUEUE #20): ha az előfizetés a
+periódusban csomagot vált, majd a periódus vége előtt megszűnik, az alapsor a periódus eleji
+plan leszolgált napjaié, és minden váltás a váltástól a **leszolgált végig** arányosul. Egy
+nap ára ilyenkor is a TELJES periódusból jön; az összeg háromfelé oszlik (a váltás előtt, a
+váltástól a leszolgált végig, utána) largest remainderrel, a sor a középső rész — egy
+kerekítés összegenként. Így a vevő pontosan azt fizeti, amelyik plan mennyi napig volt érvényben.
+
 ### 9.3 Ütemezett változások
 
 A `subscription_schedules` tábla jövőbeli fázisokat tárol (pl. „a következő megújuláskor Pro-ról

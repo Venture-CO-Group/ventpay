@@ -358,3 +358,76 @@ it('a periódus vége utáni váltási időpontot is elutasítja', function () {
         'Europe/Budapest',
     ))->toThrow(PeriodNotCurrent::class);
 });
+
+it('rövidített ablakban a váltás a leszolgált végig arányosul, a napi díj a TELJES periódusé (M6.5, #20)', function () {
+    // Március 31 nap: 11-én Pro → Business, 21-én vége. A váltás 10 napra
+    // szól, és egy nap ára a teljes periódus 31 napjából jön — nem a
+    // rövidített ablak 20 napjából.
+    $result = $this->calculator->planChange(
+        period: $this->period,
+        changeAt: Carbon::parse('2026-03-11T00:00:00', 'Europe/Budapest')->utc(),
+        oldAmount: bill_huf(31_000),
+        newAmount: bill_huf(62_000),
+        timezone: 'Europe/Budapest',
+        servedEnd: Carbon::parse('2026-03-21T00:00:00', 'Europe/Budapest')->utc(),
+    );
+
+    expect($result->lines)->toHaveCount(2)
+        ->and($result->lines[0]->amount->amountMinor)->toBe(-10_000)
+        ->and($result->lines[1]->amount->amountMinor)->toBe(20_000)
+        ->and($result->lines[0]->days)->toBe(10)
+        ->and($result->lines[1]->periodEnd->equalTo(Carbon::parse('2026-03-21T00:00:00', 'Europe/Budapest')))->toBeTrue();
+});
+
+it('a leszolgált vég a váltás napján: nincs mit arányosítani', function () {
+    $at = Carbon::parse('2026-03-11T00:00:00', 'Europe/Budapest')->utc();
+
+    expect($this->calculator->planChange(
+        period: $this->period, changeAt: $at, oldAmount: bill_huf(31_000), newAmount: bill_huf(62_000),
+        timezone: 'Europe/Budapest', servedEnd: $at,
+    )->lines)->toBe([]);
+});
+
+it('a leszolgált vég nem lehet a perióduson kívül vagy a váltás előtt', function (string $served) {
+    $this->calculator->planChange(
+        period: $this->period,
+        changeAt: Carbon::parse('2026-03-11T00:00:00', 'Europe/Budapest')->utc(),
+        oldAmount: bill_huf(31_000), newAmount: bill_huf(62_000), timezone: 'Europe/Budapest',
+        servedEnd: Carbon::parse($served, 'Europe/Budapest')->utc(),
+    );
+})->with(['2026-03-05T00:00:00', '2026-04-02T00:00:00'])->throws(InvalidArgumentException::class);
+
+it('TULAJDONSÁG: rövidített ablakban a jóváírás és a terhelés a teljes periódus háromfelé osztásának középső része', function () {
+    mt_srand(20261028);
+
+    for ($i = 0; $i < 300; $i++) {
+        $old = mt_rand(1, 500_000);
+        $new = mt_rand(1, 500_000);
+        $changeDay = mt_rand(1, 30);
+        $servedDay = mt_rand($changeDay, 31);
+        $change = Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest')->addDays($changeDay - 1)->utc();
+        $served = Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest')->addDays($servedDay - 1)->utc();
+
+        $lines = $this->calculator->planChange(
+            period: $this->period, changeAt: $change, oldAmount: bill_huf($old), newAmount: bill_huf($new),
+            timezone: 'Europe/Budapest', servedEnd: $served,
+        )->lines;
+
+        $before = $changeDay - 1;
+        $mid = $servedDay - $changeDay;
+        $after = 31 - $before - $mid;
+
+        if ($mid === 0) {
+            expect($lines)->toBe([]);
+
+            continue;
+        }
+
+        // Egy kerekítés összegenként: a három rész pontosan kiadja az egészet.
+        [, $oldMid] = bill_huf($old)->allocate([$before, $mid, $after]);
+        [, $newMid] = bill_huf($new)->allocate([$before, $mid, $after]);
+
+        expect($lines[0]->amount->amountMinor)->toBe(-$oldMid->amountMinor)
+            ->and($lines[1]->amount->amountMinor)->toBe($newMid->amountMinor);
+    }
+});

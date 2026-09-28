@@ -6,6 +6,7 @@ namespace App\Modules\Billing\Domain\Contracts;
 
 use App\Modules\Billing\Domain\Proration\ProrationResult;
 use App\Modules\Subscriptions\Domain\Period;
+use Illuminate\Support\Carbon;
 
 /**
  * What a mid-period change costs — before it happens, and after.
@@ -66,4 +67,13 @@ interface ProrationPlanner
      * structure the real answer needs.
      */
     public function discountsApply(string $subscriptionId): bool;
+
+    /**
+     * The changes recorded in a period that was cut short — the service ended
+     * at `$servedEnd`, before `$period` did (M6.5, HUMAN-QUEUE #20). Each
+     * change is prorated from its moment to the served end, a day priced from
+     * the whole period. `$period` must be a real one, as for
+     * `forRecordedChange()`.
+     */
+    public function forServedWindow(string $subscriptionId, Period $period, Carbon $servedEnd): ProrationResult;
 }

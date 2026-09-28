@@ -832,20 +832,6 @@ final class DatabaseBillingRun implements BillingRun
         $phases = $this->subscriptions->phasesIn($subscription->id, $closing->start, $closing->end);
         $opening = $phases === [] ? null : $phases[0];
 
-        if ($shortened && count($phases) > 1) {
-            // A subscription that ended part-way through a period it also
-            // changed plan in. The recurring fee would have to be cut to the
-            // days served *and* the change prorated inside that shortened
-            // window, and the proration is built for whole periods — it would
-            // refuse this window as not a real boundary. Loud rather than
-            // approximate: a wrong invoice is worse than a failed item
-            // somebody can see. BACKLOG carries it.
-            throw new RuntimeException(sprintf(
-                'Subscription %s ended mid-period after changing plan in it, which this run cannot price.',
-                $subscription->id,
-            ));
-        }
-
         $lines = [];
 
         if ($opening !== null) {
@@ -890,7 +876,16 @@ final class DatabaseBillingRun implements BillingRun
             }
         }
 
-        foreach ($this->proration->forRecordedChange($subscription->id, $full)->lines as $line) {
+        // A window cut short — an immediate cancellation — with changes inside
+        // it: each change is prorated to the day the service ended, a day
+        // priced from the whole period (owner decision, HUMAN-QUEUE #20). The
+        // recurring line above is the opening plan's served part, so the two
+        // together are what each plan was in force for.
+        $proration = $shortened
+            ? $this->proration->forServedWindow($subscription->id, $full, $closing->end)
+            : $this->proration->forRecordedChange($subscription->id, $full);
+
+        foreach ($proration->lines as $line) {
             $lines[] = [
                 'kind' => LineKind::fromProration($line->kind),
                 // One, and the unit is the whole amount. The proration is
