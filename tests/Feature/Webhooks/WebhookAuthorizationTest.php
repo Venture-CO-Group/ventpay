@@ -2,17 +2,22 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Http\Middleware\RequireAdminSession;
+use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Authorization\NotAllowed;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Http\Problem\ProblemRenderer;
+use App\Modules\Platform\Infrastructure\Audit\RoleAuthorization;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Webhooks\Domain\Contracts\OutboundAddresses;
 use App\Modules\Webhooks\Domain\Contracts\WebhookDeadLetter;
 use App\Modules\Webhooks\Domain\Contracts\WebhookEndpoints;
+use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
 use Tests\Concerns\RefreshesSchema;
 use Tests\Doubles\AllowsAnyOutboundAddress;
 
@@ -76,10 +81,11 @@ it('kulcsot forgatni és kiolvasni csak az owner — az admin sem', function () 
     expect($this->endpoints->revealSigningKey($this->endpoint->id, 'Anna'))->toBeString();
 
     // A kiolvasás a nyomban: ki kérte — a kulcs maga soha.
+    $key = $this->endpoints->revealSigningKey($this->endpoint->id, 'Anna');
     $read = DB::table('audit_logs')->where('action', 'webhook_endpoint.key_read')->latest('created_at')->first();
     expect($read)->not->toBeNull()
         ->and((string) $read->changes)->toContain('Anna')
-        ->and((string) $read->changes)->not->toContain($this->endpoints->revealSigningKey($this->endpoint->id, 'Anna'));
+        ->and((string) $read->changes)->not->toContain($key);
 });
 
 it('a kézbesítés újraküldése admin', function () {
@@ -100,4 +106,74 @@ it('a tiltás 403 Problem-válasz, nem 500', function () {
     $response = ProblemRenderer::render(NotAllowed::operation('webhook_endpoint.register', 'admin'), $request);
 
     expect($response?->getStatusCode())->toBe(403);
+});
+
+it('webes kérésben a KÖTETLEN actor nem a rendszer — egy képernyő, ami elfelejt kötni, nem megy át', function () {
+    $web = Mockery::mock(Application::class);
+    $web->shouldReceive('runningInConsole')->andReturn(false);
+    $authorization = new RoleAuthorization(app(CurrentActor::class), $web);
+
+    app(CurrentActor::class)->forget();
+
+    expect(fn () => $authorization->require('admin', 'webhook_endpoint.register'))->toThrow(NotAllowed::class);
+});
+
+it('az admin munkamenet a személyt a szerepköreivel köti, és a kérés végén elengedi', function () {
+    config()->set('ventpay.family.ventsso_issuer', 'https://sso.example');
+    Route::middleware(['web', 'admin.session:readonly'])->get('/admin/__actor_probe', function () {
+        $actors = app(CurrentActor::class);
+
+        return response()->json(['type' => $actors->actor()->type, 'roles' => $actors->roles()]);
+    });
+
+    $this->withSession([RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['finance'])])
+        ->get('/admin/__actor_probe')
+        ->assertOk()
+        ->assertJson(['type' => 'member', 'roles' => ['finance']]);
+
+    expect(app(CurrentActor::class)->actor()->type)->toBe('system');
+});
+
+it('egy képernyőről elutasított művelet 403, nem 500', function () {
+    Route::middleware('web')->get('/__refused_probe', fn () => throw NotAllowed::operation('webhook_endpoint.register', 'admin'));
+
+    $this->get('/__refused_probe')->assertForbidden();
+});
+
+it('a kulcs-kiolvasás auditsora a SZEMÉLYT rögzíti actorként, nem csak a bemondott nevet', function () {
+    as_member('owner');
+    $this->endpoints->revealSigningKey($this->endpoint->id, 'Anna');
+
+    $read = DB::table('audit_logs')->where('action', 'webhook_endpoint.key_read')->latest('created_at')->first();
+
+    expect($read->actor_type)->toBe('member')->and($read->actor_id)->toBe('sso-person');
+});
+
+it('az újraküldés adminnal átmegy az őrön; szolgáltatás-kliensnek nem', function () {
+    as_member('admin');
+
+    // Az őr után a kézbesítés keresése: egy nem létező azonosító már NEM
+    // jogosultsági hiba.
+    try {
+        app(WebhookDeadLetter::class)->resend('00000000-0000-0000-0000-000000000000');
+    } catch (Throwable $e) {
+        expect($e)->not->toBeInstanceOf(NotAllowed::class);
+    }
+
+    app(CurrentActor::class)->bind(AuditActor::serviceClient('ventsign'));
+    expect(fn () => app(WebhookDeadLetter::class)->resend('00000000-0000-0000-0000-000000000000'))->toThrow(NotAllowed::class);
+});
+
+it('szerepkör nélküli vagy ismeretlen szerepkörű személy semmit nem ér el', function (array $roles) {
+    as_member(...$roles);
+
+    expect(fn () => $this->endpoints->register('https://hooks.example.com/e', ['subscription.created']))->toThrow(NotAllowed::class);
+})->with([[[]], [['billing-admin']]]);
+
+it('a kulcs-parancs kiírja a kulcsot, és a kiolvasás a nyomban', function () {
+    $this->artisan('ventpay:webhook-key', ['tenant' => $this->tenant->id, 'endpoint' => $this->endpoint->id, '--actor' => 'ops-anna'])
+        ->expectsOutputToContain('Signing key (hex, use as-is): ')
+        ->assertSuccessful();
+
+    expect(DB::table('audit_logs')->where('action', 'webhook_endpoint.key_read')->where('resource_id', $this->endpoint->id)->count())->toBe(1);
 });

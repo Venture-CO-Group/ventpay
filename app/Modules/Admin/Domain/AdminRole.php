@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Domain;
 
 use App\Modules\Identity\Domain\SsoIdentity;
-use Illuminate\Support\Facades\Config;
+use App\Modules\Platform\Domain\Authorization\RoleRank;
 use InvalidArgumentException;
 
 /**
@@ -34,12 +34,10 @@ final readonly class AdminRole
 
     public static function named(string $name): self
     {
-        if (! in_array($name, self::ranked(), true)) {
-            // A screen asking for a role that does not exist would otherwise
-            // be unreachable for everybody, which looks like a permission
-            // problem and is a typo.
+        if (! RoleRank::isRole($name)) {
+            // A typo in a route is a deploy-time bug, not a 403 for everyone.
             throw new InvalidArgumentException(
-                "'{$name}' is not a ventPay role; the configured ones are: ".implode(', ', self::ranked())
+                "'{$name}' is not a ventPay role; the configured ones are: ".implode(', ', RoleRank::ranked())
             );
         }
 
@@ -47,35 +45,11 @@ final readonly class AdminRole
     }
 
     /**
-     * Does this identity carry at least this much authority?
+     * The same rule the contracts are guarded by (`RoleRank`), so a screen
+     * and the operation behind it cannot disagree about the same person.
      */
     public function satisfiedBy(SsoIdentity $identity): bool
     {
-        $ranked = self::ranked();
-        $needed = array_search($this->name, $ranked, true);
-
-        foreach ($identity->roles as $role) {
-            $held = array_search($role, $ranked, true);
-
-            // A LOWER INDEX IS MORE AUTHORITY. Not a set membership test: an
-            // `owner` who is not also listed as `readonly` still reads every
-            // screen, and nobody should have to enumerate that.
-            if ($held !== false && $held <= $needed) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private static function ranked(): array
-    {
-        /** @var list<string> $roles */
-        $roles = Config::get('ventpay.identity.roles', []);
-
-        return $roles;
+        return RoleRank::satisfies($identity->roles, $this->name);
     }
 }
