@@ -8,12 +8,14 @@ use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Orders\NoPaymentMethod;
+use App\Modules\Billing\Domain\Orders\TokenCredit;
 use App\Modules\Billing\Domain\Orders\TokenOrder;
 use App\Modules\Billing\Domain\Orders\TokenOrderStatus;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
@@ -50,6 +52,7 @@ final readonly class TokenPackageOrders
         private PaymentBrowse $paymentBrowse,
         private TenantContext $tenants,
         private TokenWallets $wallets,
+        private DatabaseManager $database,
     ) {}
 
     /**
@@ -174,17 +177,57 @@ final readonly class TokenPackageOrders
     }
 
     /**
-     * Credit the paid order's tokens to the customer's wallet: the snapshot's
-     * count, its lifetime from now, and the net — total less tax — as the
-     * lot's value, which the ledger releases from the liability as the tokens
-     * leave. Idempotent on the document.
+     * A credit note on a paid token order for what is still unspent (M6.4b
+     * PR 6): the lot's standing tokens are taken back, and the credit note's
+     * net is exactly what they were worth. What was spent was supplied — its
+     * revenue and VAT stay.
+     *
+     * ONE transaction for both: taken back without the credit note, the
+     * customer loses tokens for nothing; credited without taking them back,
+     * they keep tokens they were refunded for.
      */
+    public function creditUnspent(string $id, string $reason, string $idempotencyKey): TokenCredit
+    {
+        return $this->database->connection()->transaction(function () use ($id, $reason, $idempotencyKey): TokenCredit {
+            $sale = $this->documents->sale($id);
+
+            if ($sale === null) {
+                throw new \InvalidArgumentException("Billing document {$id} is not a token package sale.");
+            }
+
+            if ($sale->document->status !== DocumentStatus::Paid) {
+                throw new \InvalidArgumentException("Token order {$id} is {$sale->document->status->value}; an unpaid token sale is voided, not credited.");
+            }
+
+            $revoked = $this->wallets->revokeUnspent($id, 'credit:'.$idempotencyKey);
+
+            if ($revoked->tokens === 0 || ! $revoked->value->isPositive()) {
+                throw new \InvalidArgumentException("Token order {$id} has nothing unspent to credit.");
+            }
+
+            $note = $this->billing->creditTokenSale($id, $revoked->value, $reason, $idempotencyKey);
+
+            return new TokenCredit(
+                tokens: $revoked->tokens,
+                net: $note->amount->minus($note->tax),
+                tax: $note->tax,
+                gross: $note->amount,
+            );
+        });
+    }
+
     /** Whether the paid order's tokens are in the wallet. */
     public function credited(string $id): bool
     {
         return $this->wallets->creditedFor($id);
     }
 
+    /**
+     * Credit the paid order's tokens to the customer's wallet: the snapshot's
+     * count, its lifetime from the payment, and the net — total less tax — as
+     * the lot's value, which the ledger releases from the liability as the
+     * tokens leave. Idempotent on the document.
+     */
     public function creditTokens(string $id, ?Carbon $paidAt = null): bool
     {
         $sale = $this->documents->sale($id);

@@ -27,10 +27,6 @@ use Illuminate\Support\Facades\Config;
  * @var array<string, string>
  */
 const AWAITING_PRODUCER = [
-    // A token-lánc (M6.4b): a vásárlás és a void kibocsátója a PR 3-mal, a
-    // fogyasztás és a lejárat értéke a PR 5-tel megépült; a jóváírásé a PR
-    // 6-tal jön.
-    'token_package.credited' => 'M6.4b PR 6 — jóváírás token-bizonylaton',
 
     // A `billing_document.credited` 2026-09-20-án lekerült erről a listáról:
     // a kibocsátója megépült (`DatabaseBillingDocuments::credit()`), a

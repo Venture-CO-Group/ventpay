@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 0a7e16f1ebc40ef1a731b9d2f5eb00bf87176029fbfa1a3d4efa59c119ed86a9
+// Source: 3e5f24e5dba6c7a4b28ddaba0a92294301174e9551d439f9befb195ce5939dbd
 
-export const VENTPAY_OPENAPI_SHA256 = '0a7e16f1ebc40ef1a731b9d2f5eb00bf87176029fbfa1a3d4efa59c119ed86a9'
+export const VENTPAY_OPENAPI_SHA256 = '3e5f24e5dba6c7a4b28ddaba0a92294301174e9551d439f9befb195ce5939dbd'
 
 export interface TokenOrder {
   id: string
@@ -210,7 +210,7 @@ export type ConsumeTokensRequest = {
   customer_ref: string
   product: string
   tokens?: number
-  /** A hívó saját neve annak, amiért fizet — `ventsign:envelope_9f3a`. Körülvágásra kerül; a kis- és nagybetű SZÁMÍT. */
+  /** A hívó saját neve annak, amiért fizet — `ventsign:envelope_9f3a`. Körülvágásra kerül; a kis- és nagybetű SZÁMÍT. A `revoke:` előtag foglalt (422): azzal a ventPay a jóváírt token-rendelés visszavont tokenjeit jelöli, és így jelenik meg a `token_wallet.debited` webhookban is. */
   consumption_key: string
 }
 

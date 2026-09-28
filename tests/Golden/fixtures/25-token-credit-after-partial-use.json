@@ -1,0 +1,36 @@
+{
+  "name": "Részben elfogyasztott csomag jóváírása: csak a fel nem használt érték fordul vissza",
+  "source": "M6.4b PR 6 — a PR #71 biztonsági reviewere kérte (7. pont, PR 6 feltétele). 100 token 50 000 Ft nettóért (+13 500 ÁFA). 30 token elfogyott: 50 000 × [30, 70] largest remainderrel 15 000 szabadult fel bevételbe. A jóváírás a fel nem használt 70 token még álló értékére szól: nettó 35 000, az adó a még álló 13 500 ÁFA [35 000, 15 000] arányában 9 450, bruttó 44 450 — egy kerekítéssel. A kötelezettség (2300) nullára fut ki, a bevétel (4200) a felhasznált 15 000 marad, az ÁFA a felhasznált rész 4 050-je. A fizetett bizonylat jóváírása visszajáró (2400), amit a visszatérítés fizet ki. Ez nem a kódhoz igazítás: ÚJ fixture, a meglévők nem változtak.",
+  "events": [
+    {"name": "token_package.purchased", "payload": {"package_id": "tp-25", "billing_document_id": "bd-25", "total_minor": 63500, "tax_minor": 13500, "currency": "HUF"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-25", "amount_minor": 63500, "currency": "HUF"}},
+    {"name": "tokens.consumed", "payload": {"wallet_id": "w-25", "amount_minor": 15000, "currency": "HUF"}},
+    {"name": "billing_document.credited", "payload": {"billing_document_id": "bd-25", "total_minor": 44450, "tax_minor": 9450, "receivable_relief_minor": 0, "refund_due_minor": 44450, "ledger_scope": "token_package", "currency": "HUF"}},
+    {"name": "token_package.credited", "payload": {"package_id": "tp-25", "billing_document_id": "bd-25", "total_minor": 44450, "tax_minor": 9450, "receivable_relief_minor": 0, "refund_due_minor": 44450, "currency": "HUF"}},
+    {"name": "payment.refunded", "payload": {"payment_id": "p-25", "amount_minor": 44450, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Token package purchased", "currency": "HUF", "lines": [
+      ["1200", "D", 63500, 63500],
+      ["2300", "C", 50000, 50000],
+      ["2100", "C", 13500, 13500]
+    ]},
+    {"description": "Payment succeeded", "currency": "HUF", "lines": [
+      ["1100", "D", 63500, 63500],
+      ["1200", "C", 63500, 63500]
+    ]},
+    {"description": "Tokens consumed", "currency": "HUF", "lines": [
+      ["2300", "D", 15000, 15000],
+      ["4200", "C", 15000, 15000]
+    ]},
+    {"description": "Token package credited", "currency": "HUF", "lines": [
+      ["2300", "D", 35000, 35000],
+      ["2100", "D", 9450, 9450],
+      ["2400", "C", 44450, 44450]
+    ]},
+    {"description": "Refund paid out", "currency": "HUF", "lines": [
+      ["2400", "D", 44450, 44450],
+      ["1100", "C", 44450, 44450]
+    ]}
+  ]
+}

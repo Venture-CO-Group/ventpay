@@ -288,3 +288,15 @@ it('a MÚLTBELI lejárat 422, nem néma veszteség', function () {
         'expires_at' => '2020-01-01',
     ], $this->tenant->id)->assertStatus(422);
 });
+
+it('a revoke: előtagú fogyasztási kulcs foglalt — 422, és nem fogy token', function () {
+    // M6.4b PR 6: ezzel az előtaggal a ventPay a jóváírt rendelés visszavont
+    // tokenjeit jelöli; egy fogyasztás ilyen kulccsal összetéveszthető volna.
+    post_tokens('/v1/tokens/consume', [
+        'customer_ref' => 'ventsign:tenant_7',
+        'product' => 'ventsign',
+        'consumption_key' => ' revoke:something',
+    ], $this->tenant->id)
+        ->assertStatus(422)
+        ->assertJsonValidationErrors('consumption_key');
+});

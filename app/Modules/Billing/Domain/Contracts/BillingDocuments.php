@@ -107,6 +107,16 @@ interface BillingDocuments
     public function credit(string $documentId, Money $amount, string $reason, string $idempotencyKey): DocumentRef;
 
     /**
+     * A credit note on a PAID token package sale, for its unspent net
+     * (M6.4b PR 6). The caller has taken the unspent tokens out of the
+     * wallet; `$net` is exactly what they were worth. The tax credited is the
+     * standing tax in the share `$net` is of the standing net, with one
+     * rounding, and the gross is the two together. Books against the
+     * liability through `token_package.credited`, not against revenue.
+     */
+    public function creditTokenSale(string $documentId, Money $net, string $reason, string $idempotencyKey): CreditNoteRef;
+
+    /**
      * Reverse the output tax on a written-off receivable (HUMAN-QUEUE #1/b).
      *
      * Separate from `writeOff` because Áfa tv. 77. § (7) makes reducing output
