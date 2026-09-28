@@ -4,11 +4,8 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
-use App\Modules\Platform\Domain\Contracts\AuditLog;
-use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Webhooks\Domain\Contracts\WebhookEndpoints;
-use App\Modules\Webhooks\Domain\EndpointSecret;
 use Illuminate\Console\Command;
 
 /**
@@ -41,9 +38,6 @@ final class VentpayWebhookKeyCommand extends Command
     public function handle(
         TenantContext $context,
         WebhookEndpoints $endpoints,
-        EndpointSecret $secrets,
-        AuditLog $audit,
-        CurrentActor $actors,
     ): int {
         $endpointId = (string) $this->argument('endpoint');
         $actor = trim((string) $this->option('actor'));
@@ -54,26 +48,15 @@ final class VentpayWebhookKeyCommand extends Command
             return self::FAILURE;
         }
 
-        $context->runFor((string) $this->argument('tenant'), function () use (
-            $endpoints, $secrets, $audit, $actors, $endpointId, $actor
-        ): void {
+        $context->runFor((string) $this->argument('tenant'), function () use ($endpoints, $endpointId, $actor): void {
             $endpoint = $endpoints->find($endpointId);
-
-            // The trail records that somebody read it, never the key itself.
-            // A secret in an append-only table is a secret for ever.
-            $audit->record(
-                action: 'webhook_endpoint.key_read',
-                resourceType: 'webhook_endpoint',
-                resourceId: $endpointId,
-                actor: $actors->actor(),
-                changes: ['secret_version' => $endpoint->secretVersion, 'read_by' => $actor],
-            );
+            $key = $endpoints->revealSigningKey($endpointId, $actor);
 
             $this->line('Endpoint: '.$endpoint->url);
             $this->line('Key version: '.$endpoint->secretVersion);
             // Hex, and said so: a consumer that hex-decodes it first will
             // compute a different HMAC and blame us.
-            $this->line('Signing key (hex, use as-is): '.$secrets->for($endpointId, $endpoint->secretVersion));
+            $this->line('Signing key (hex, use as-is): '.$key);
         });
 
         return self::SUCCESS;

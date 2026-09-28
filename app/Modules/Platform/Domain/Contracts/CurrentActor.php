@@ -21,7 +21,17 @@ interface CurrentActor
 {
     public function actor(): AuditActor;
 
-    public function bind(AuditActor $actor): void;
+    /**
+     * @param  list<string>  $roles  the ventPay roles a person holds (their
+     *                               ventSSO identity's), for `Authorization`;
+     *                               none for anyone else
+     */
+    public function bind(AuditActor $actor, array $roles = []): void;
+
+    /**
+     * @return list<string>
+     */
+    public function roles(): array;
 
     public function forget(): void;
 }

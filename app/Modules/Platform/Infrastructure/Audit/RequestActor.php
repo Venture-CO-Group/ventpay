@@ -17,6 +17,9 @@ final class RequestActor implements CurrentActor
 {
     private ?AuditActor $actor = null;
 
+    /** @var list<string> */
+    private array $roles = [];
+
     public function actor(): AuditActor
     {
         // Unbound means nobody asked for this: a scheduled job, a relay, a
@@ -24,13 +27,20 @@ final class RequestActor implements CurrentActor
         return $this->actor ?? AuditActor::system();
     }
 
-    public function bind(AuditActor $actor): void
+    public function bind(AuditActor $actor, array $roles = []): void
     {
         $this->actor = $actor;
+        $this->roles = $actor->type === 'member' ? $roles : [];
+    }
+
+    public function roles(): array
+    {
+        return $this->roles;
     }
 
     public function forget(): void
     {
         $this->actor = null;
+        $this->roles = [];
     }
 }

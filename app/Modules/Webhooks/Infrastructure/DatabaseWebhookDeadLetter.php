@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Webhooks\Infrastructure;
 
 use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\Authorization;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Webhooks\Domain\Contracts\WebhookDeadLetter;
 use App\Modules\Webhooks\Domain\Contracts\WebhookEndpoints;
@@ -20,10 +21,15 @@ final readonly class DatabaseWebhookDeadLetter implements WebhookDeadLetter
         private AuditLog $audit,
         private CurrentActor $actors,
         private WebhookEndpoints $endpoints,
+        private Authorization $authorization,
     ) {}
 
     public function resend(string $deliveryId): void
     {
+        // Sending a tenant's events again is sending its customers' data
+        // again (HUMAN-QUEUE #58).
+        $this->authorization->require('admin', 'webhook_delivery.resend');
+
         $row = $this->deliveries()->where('id', $deliveryId)->first();
 
         if ($row === null) {

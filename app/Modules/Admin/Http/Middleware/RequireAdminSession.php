@@ -6,6 +6,8 @@ namespace App\Modules\Admin\Http\Middleware;
 
 use App\Modules\Admin\Domain\AdminRole;
 use App\Modules\Identity\Domain\SsoIdentity;
+use App\Modules\Platform\Domain\Audit\AuditActor;
+use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
@@ -48,6 +50,8 @@ final class RequireAdminSession
 {
     public const SESSION_KEY = 'ventpay.admin.identity';
 
+    public function __construct(private readonly CurrentActor $actors) {}
+
     public function handle(Request $request, Closure $next, string $role = 'readonly'): Response
     {
         $issuer = Config::get('ventpay.family.ventsso_issuer');
@@ -77,7 +81,16 @@ final class RequireAdminSession
 
         $request->attributes->set('admin_identity', $identity);
 
-        return $next($request);
+        // The person, with their roles, for every write behind a contract
+        // that checks them (HUMAN-QUEUE #58). Unbound, the request would run
+        // as the system — which an admin screen must never be.
+        $this->actors->bind(AuditActor::member($identity->subject), $identity->roles);
+
+        try {
+            return $next($request);
+        } finally {
+            $this->actors->forget();
+        }
     }
 
     /**

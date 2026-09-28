@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Http\Problem;
 
+use App\Modules\Platform\Domain\Authorization\NotAllowed;
 use App\Modules\Platform\Domain\Money\CurrencyMismatch;
 use App\Modules\Platform\Domain\Problem\Conflict;
 use App\Modules\Platform\Domain\Problem\Unprocessable;
@@ -55,7 +56,7 @@ final class ProblemRenderer
                 'Not found',
                 'No such resource exists for this tenant.',
             ),
-            $e instanceof AccessDeniedHttpException => Problem::response(
+            $e instanceof AccessDeniedHttpException, $e instanceof NotAllowed => Problem::response(
                 403,
                 'forbidden',
                 'Forbidden',

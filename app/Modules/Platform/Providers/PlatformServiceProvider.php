@@ -8,6 +8,7 @@ use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\AuditTrail;
+use App\Modules\Platform\Domain\Contracts\Authorization;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\FileStore;
@@ -23,6 +24,7 @@ use App\Modules\Platform\Domain\Money\Rounding;
 use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditLog;
 use App\Modules\Platform\Infrastructure\Audit\DatabaseAuditTrail;
 use App\Modules\Platform\Infrastructure\Audit\RequestActor;
+use App\Modules\Platform\Infrastructure\Audit\RoleAuthorization;
 use App\Modules\Platform\Infrastructure\DatabaseMaintenanceLog;
 use App\Modules\Platform\Infrastructure\Idempotency\DatabaseIdempotencyStore;
 use App\Modules\Platform\Infrastructure\Mail\MailerFactory;
@@ -67,6 +69,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             Outbox::class => DatabaseOutbox::class,
             Trace::class => ContextTrace::class,
             CurrentActor::class => RequestActor::class,
+            Authorization::class => RoleAuthorization::class,
             Tenants::class => DatabaseTenants::class,
             TenantDirectory::class => DatabaseTenants::class,
         ];

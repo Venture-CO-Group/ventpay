@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Admin\Http\Middleware\BindSessionTenant;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Http\Middleware\RequireScope;
+use App\Modules\Platform\Domain\Authorization\NotAllowed;
 use App\Modules\Platform\Http\Middleware\RequireIdempotencyKey;
 use App\Modules\Platform\Http\Middleware\ScopeTenant;
 use App\Modules\Platform\Http\Middleware\StartTrace;
@@ -20,6 +21,7 @@ use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -68,6 +70,9 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions): void {
         // One error shape for the whole API: RFC 7807, with the trace id that
         // the logs and the audit rows carry.
+        // A refused operation is a 403 on every surface — as a Problem on the
+        // API (below), and as Laravel's own 403 on a screen, not a 500.
+        $exceptions->map(NotAllowed::class, fn (NotAllowed $e) => new AccessDeniedHttpException('This caller may not perform that operation.', $e));
         $exceptions->render(fn (Throwable $e, Request $request) => ProblemRenderer::render($e, $request));
 
         $exceptions->context(fn (): array => ['trace_id' => Problem::traceId()]);
