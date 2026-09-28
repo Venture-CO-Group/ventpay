@@ -6,6 +6,7 @@ namespace App\Console\Commands;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
+use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Console\Command;
 
@@ -38,7 +39,7 @@ final class VentpayReverseVatCommand extends Command
 
     protected $description = 'Reverse the output VAT on a receivable already written off as uncollectible.';
 
-    public function handle(TenantContext $context, BillingDocuments $documents): int
+    public function handle(TenantContext $context, BillingDocuments $documents, Payments $payments): int
     {
         $tenantId = (string) $this->argument('tenant');
 
@@ -50,7 +51,7 @@ final class VentpayReverseVatCommand extends Command
             // the reversal waits on somebody REMEMBERING. Nothing in this
             // system showed which documents were waiting, and what is not
             // listed is not done.
-            return $this->listWaiting($context, $documents, $tenantId);
+            return $this->listWaiting($context, $documents, $payments, $tenantId);
         }
 
         $reason = trim((string) $this->option('reason'));
@@ -77,6 +78,15 @@ final class VentpayReverseVatCommand extends Command
 
         $documentId = (string) $this->argument('document');
 
+        if ($context->runFor($tenantId, fn (): bool => $payments->settledAgainst($documentId))) {
+            // Money arrived after the write-off (`payment.money_after_close`):
+            // the claim was recovered, and Áfa tv. 77. § (7) does not apply to
+            // a recovered claim. What to book instead is HUMAN-QUEUE #91.
+            $this->error("Money has settled against billing document {$documentId} since it was written off. The claim is recovered, and its VAT is not reversed (HUMAN-QUEUE #91).");
+
+            return self::FAILURE;
+        }
+
         $context->runFor($tenantId, function () use ($documents, $documentId, $reason, $operator): void {
             $documents->reverseVat($documentId, $reason, $operator);
         });
@@ -97,10 +107,16 @@ final class VentpayReverseVatCommand extends Command
      * right to reduce output tax is not open for ever, and a list ordered by
      * anything else buries the urgent item.
      */
-    private function listWaiting(TenantContext $context, BillingDocuments $documents, string $tenantId): int
+    private function listWaiting(TenantContext $context, BillingDocuments $documents, Payments $payments, string $tenantId): int
     {
         /** @var list<DocumentRef> $waiting */
         $waiting = $context->runFor($tenantId, fn (): array => $documents->awaitingVatReversal());
+
+        /** @var array<string, bool> $recovered */
+        $recovered = $context->runFor($tenantId, fn (): array => array_combine(
+            array_map(fn (DocumentRef $document): string => $document->id, $waiting),
+            array_map(fn (DocumentRef $document): bool => $payments->settledAgainst($document->id), $waiting),
+        ));
 
         if ($waiting === []) {
             $this->line('No written-off document is waiting for a VAT reversal.');
@@ -112,13 +128,15 @@ final class VentpayReverseVatCommand extends Command
         $this->newLine();
 
         $this->table(
-            ['Billing document', 'VAT still standing', 'Written off'],
+            ['Billing document', 'VAT still standing', 'Written off', 'Money since'],
             array_map(fn ($document): array => [
                 $document->id,
                 $document->outstandingTax()->formatted(),
                 // The date the claim was given up on — not the period's end,
                 // which is a different fact and was under this heading.
                 $document->writtenOffAt?->toDateString() ?? '—',
+                // Recovered claims are not reversed; the command refuses them.
+                $recovered[$document->id] ? 'yes — do not reverse (HUMAN-QUEUE #91)' : 'no',
             ], $waiting),
         );
 

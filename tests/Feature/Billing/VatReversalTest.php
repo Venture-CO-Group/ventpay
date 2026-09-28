@@ -3,12 +3,14 @@
 declare(strict_types=1);
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RefreshesSchema;
 
@@ -353,4 +355,41 @@ it('ÜRES listára is beszédes, nem néma', function () {
     $this->artisan('ventpay:reverse-vat', ['tenant' => $this->tenant->id])
         ->assertSuccessful()
         ->expectsOutputToContain('No written-off document is waiting');
+});
+
+it('a PARANCS nem fordítja vissza az ÁFÁ-t, ha a leírás után pénz érkezett — a követelés megtérült', function () {
+    // PR #81 biztonsági review: a leírt bizonylatra utólag befutó fizetés
+    // `payment.money_after_close`, és a bizonylat a visszafordítási sorban
+    // marad. A megtérült követelés ÁFÁ-ját csökkenteni hamis bevallás.
+    $documentId = written_off_document();
+    $customerId = (string) DB::table('billing_documents')->where('id', $documentId)->value('customer_id');
+    $method = app(Payments::class)->storePaymentMethod($customerId, 'pm_teszt', 'visa', '4242');
+
+    DB::table('payments')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'billing_document_id' => $documentId,
+        'customer_id' => $customerId,
+        'payment_method_id' => $method->id,
+        'state' => 'succeeded',
+        'amount_minor' => 12_700,
+        'currency' => 'HUF',
+        'gateway_reference' => 'pi_keso',
+        'settled_at' => now(),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $this->artisan('ventpay:reverse-vat', ['tenant' => $this->tenant->id])
+        ->expectsOutputToContain('do not reverse')
+        ->assertSuccessful();
+
+    $this->artisan('ventpay:reverse-vat', [
+        'tenant' => $this->tenant->id,
+        'document' => $documentId,
+        '--reason' => 'Áfa tv. 77. § (7) feltételei ellenőrizve',
+        '--operator' => 'Teszt Operátor',
+    ])->expectsOutputToContain('recovered')->assertFailed();
+
+    expect(DB::table('outbox_events')->where('name', 'billing_document.vat_reversed')->count())->toBe(0);
 });

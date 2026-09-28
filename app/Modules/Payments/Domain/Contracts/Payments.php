@@ -144,6 +144,17 @@ interface Payments
     public function mandateCountryFor(string $customerId): ?string;
 
     /**
+     * Whether money has settled against a billing document — whatever became
+     * of the document afterwards.
+     *
+     * The question a VAT reversal has to ask (PR #81 review): a written-off
+     * claim that money later arrived on (`payment.money_after_close`) has been
+     * recovered, and reducing output tax on it under Áfa tv. 77. § (7) would be
+     * a false return, not a bookkeeping slip.
+     */
+    public function settledAgainst(string $billingDocumentId): bool;
+
+    /**
      * Detaches every stored method of a customer who is being forgotten, and
      * clears what identifies the card — the brand and the last four digits
      * (M6.6). The rows stay, because payments point at them.

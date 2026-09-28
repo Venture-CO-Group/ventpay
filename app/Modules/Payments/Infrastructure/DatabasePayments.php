@@ -1088,6 +1088,14 @@ final class DatabasePayments implements Payments
         return $id === null ? null : (string) $id;
     }
 
+    public function settledAgainst(string $billingDocumentId): bool
+    {
+        return $this->table('payments')
+            ->where('billing_document_id', $billingDocumentId)
+            ->where('state', PaymentState::Succeeded->value)
+            ->exists();
+    }
+
     public function mandateCountryFor(string $customerId): ?string
     {
         // The method that would be charged, not any method: evidence about
@@ -2355,7 +2363,7 @@ final class DatabasePayments implements Payments
                 $locked = $this->documents->markPaid($payment->billingDocumentId, (string) $payment->gatewayReference);
             } catch (DocumentNoLongerPayable $closed) {
                 // Read open above, closed by the time the lock was ours: a
-                // void or a full credit note committed in between. Without
+                // void, a full credit note or a write-off committed in between. Without
                 // this the refusal rolled the settlement back and the money
                 // stayed in the bank with no record and no alarm.
                 $this->raiseMoneyAfterClose($payment, $closed->status);
