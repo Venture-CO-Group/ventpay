@@ -83,7 +83,9 @@ final readonly class RunBillingCycle
         // Ready drafts, and issued ones that never saw a charge. `complete()`
         // decides — and checks the day of supply itself, since this pass may
         // run across midnight.
-        $tokenDocuments = array_values(array_unique([...$this->cycle->tokenDraftsReady($at), ...$this->cycle->tokenDocumentsUncharged()]));
+        // The same first-charge window as a subscription's documents.
+        $since = $at->copy()->subDays(max(1, (int) Config::get('ventpay.billing.first_charge_window_days', 7)));
+        $tokenDocuments = array_values(array_unique([...$this->cycle->tokenDraftsReady($at), ...$this->cycle->tokenDocumentsUncharged($since)]));
 
         foreach ($tokenDocuments as $documentId) {
             $this->guarded($report, 'token_order', $documentId, function () use ($documentId, &$report): void {
@@ -116,7 +118,7 @@ final readonly class RunBillingCycle
 
         $since = $at->copy()->subDays(max(1, (int) Config::get('ventpay.billing.first_charge_window_days', 7)));
 
-        foreach ($this->cycle->openFinalizedBefore($since) as $documentId) {
+        foreach ([...$this->cycle->openFinalizedBefore($since), ...$this->cycle->tokenDocumentsOpenBefore($since)] as $documentId) {
             // Never charged and now outside the window: not charged by
             // surprise, but counted, so an open invoice nobody is collecting
             // shows up in the report instead of nowhere (second reviewer).

@@ -13,6 +13,7 @@ use App\Modules\Billing\Domain\Orders\TokenOrderStatus;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Ramsey\Uuid\Uuid;
@@ -50,10 +51,11 @@ final readonly class TokenPackageOrders
     /**
      * The order's id, from who asked and with which key.
      *
-     * The client is part of it: two consumer apps of one tenant may well both
-     * number their orders from one, and the same key from each is two orders.
-     * The key binds its order FOR GOOD — the idempotency record lives a day,
-     * the document for years — and reusing it for another sale is refused
+     * The client is part of it, so that after the idempotency record's day two
+     * consumer apps of one tenant reusing a key get two orders. WITHIN that
+     * day the middleware's own key space is the tenant — the same key from
+     * two clients is one request there — which the OpenAPI states. The key
+     * binds its order FOR GOOD: reusing it for another sale is refused
      * (`OrderKeyReused`).
      */
     public function idFor(string $clientId, string $orderKey): string
@@ -97,6 +99,7 @@ final readonly class TokenPackageOrders
         }
 
         $document = $sale->document;
+        $finalized = false;
 
         if ($document->status === DocumentStatus::Draft) {
             if ($document->periodEnd->lessThanOrEqualTo(Date::now())) {
@@ -121,17 +124,37 @@ final readonly class TokenPackageOrders
 
         // What this call did, so a pass over already-charged documents counts
         // nothing rather than "completed" every hour.
-        $done = isset($finalized) ? 'completed' : 'unchanged';
+        $done = $finalized ? 'completed' : 'unchanged';
 
         if (! $this->live() || $this->billing->find($id)->status !== DocumentStatus::Open) {
             return $done;
         }
 
-        if ($this->paymentBrowse->forDocument($id) !== []) {
+        // One charge at a time per document: the synchronous order and the
+        // hourly pass can both reach here between a finalise and the payment
+        // row, and two first charges after one decline would be a retry
+        // outside dunning's schedule. The loser counts nothing and the next
+        // pass sees the payment.
+        $lock = Cache::lock('token-order-charge:'.$id, 60);
+
+        if (! $lock->get()) {
             return $done;
         }
 
-        $method = $this->payments->usablePaymentMethodFor($document->customerId);
+        try {
+            if ($this->paymentBrowse->forDocument($id) !== []) {
+                return $done;
+            }
+
+            return $this->charge($id, $document->customerId, $done);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function charge(string $id, string $customerId, string $done): string
+    {
+        $method = $this->payments->usablePaymentMethodFor($customerId);
 
         if ($method === null) {
             // Issued, and the card went between the check and here — or it

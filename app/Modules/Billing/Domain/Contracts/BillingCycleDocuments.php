@@ -80,7 +80,19 @@ interface BillingCycleDocuments
      * before the payment was recorded). Nothing else collects them: dunning
      * starts on a failed payment, and the first charge is subscriptions'.
      *
+     * Only those finalised since `$since` — the first-charge window: an order
+     * issued while payments were off, or before the customer had a card, is
+     * not charged by surprise months later. The older ones are for
+     * `tokenDocumentsOpenBefore()` to count.
+     *
      * @return list<string>
      */
-    public function tokenDocumentsUncharged(): array;
+    public function tokenDocumentsUncharged(Carbon $since): array;
+
+    /**
+     * Open token package documents finalised before `$since`.
+     *
+     * @return list<string>
+     */
+    public function tokenDocumentsOpenBefore(Carbon $since): array;
 }

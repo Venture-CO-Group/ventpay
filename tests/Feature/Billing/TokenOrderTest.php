@@ -420,3 +420,21 @@ it('a lekérdezéshez tokens.read kell, a tokens.write nem elég', function () {
         ->getJson("/v1/token-orders/{$id}")
         ->assertForbidden();
 });
+
+it('az első terhelési ablakon kívüli, soha meg nem terhelt rendelést nem terheli meglepetésszerűen — csak számolja', function () {
+    // Kikapcsolt fizetéssel leadva, kiállítva, terhelés nélkül. Hónapokkal
+    // később bekapcsol a PAYMENTS_LIVE, és a vevőnek már van kártyája: a
+    // ciklus NEM terheli le egy régi rendelést (ugyanaz az ablak, mint az
+    // előfizetéseknél, PR #64).
+    $id = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+
+    Carbon::setTestNow(now()->addDays(30));
+    $this->context->bind($this->tenant->id);
+    live_payments_mock('pm-1');
+
+    $report = app(RunBillingCycle::class)->handle(now());
+
+    expect($report['outside_window'])->toBe(1)
+        ->and($report['token_orders_uncharged'])->toBe(0)
+        ->and(DB::table('billing_documents')->where('id', $id)->value('status'))->toBe('open');
+});

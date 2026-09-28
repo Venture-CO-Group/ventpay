@@ -188,13 +188,23 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
         return $this->ids($this->tokenDrafts()->where('period_end', '<=', $at));
     }
 
-    public function tokenDocumentsUncharged(): array
+    public function tokenDocumentsUncharged(Carbon $since): array
     {
         // The payments are Payments' table; which of these saw one is asked
         // through its contract by the caller.
-        return $this->ids($this->table('billing_documents')
+        return $this->ids($this->openTokenDocuments()->where('finalized_at', '>=', $since));
+    }
+
+    public function tokenDocumentsOpenBefore(Carbon $since): array
+    {
+        return $this->ids($this->openTokenDocuments()->where('finalized_at', '<', $since));
+    }
+
+    private function openTokenDocuments(): Builder
+    {
+        return $this->table('billing_documents')
             ->where('status', DocumentStatus::Open->value)
-            ->where('source', DocumentSource::TokenPackage->value));
+            ->where('source', DocumentSource::TokenPackage->value);
     }
 
     // Recent by BOTH clocks. A draft raised long ago and finalised only today
