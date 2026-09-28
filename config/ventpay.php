@@ -273,7 +273,11 @@ return [
             'subscription.changed' => ['subscription_id', 'customer_id', 'state', 'plan_version_id'],
             'subscription.canceled' => ['subscription_id', 'customer_id', 'state', 'plan_version_id'],
             'entitlement.changed' => ['customer_id', 'etag'],
-            'billing_document.finalized' => ['billing_document_id', 'subscription_id', 'customer_id', 'total_minor', 'currency'],
+            // `source` (M6.4b): `subscription` or `token_package`. A token
+            // package's document has no subscription — `subscription_id` is
+            // null there — and a consumer should read which it is, not infer
+            // it from the null.
+            'billing_document.finalized' => ['billing_document_id', 'source', 'subscription_id', 'customer_id', 'total_minor', 'currency'],
             // `outstanding_minor` is the addition of HUMAN-QUEUE #66: after a
             // partial credit note the amount paid is not the document's total,
             // and `/v1` grows rather than changes.
@@ -284,8 +288,8 @@ return [
             // `payment_reference` leaves for the opposite reason — it WAS
             // going out, undocumented, and it is the provider's own name for a
             // charge (seventh prohibition). `PublishedPayload` drops it now.
-            'billing_document.paid' => ['billing_document_id', 'customer_id', 'total_minor', 'outstanding_minor', 'currency'],
-            'billing_document.voided' => ['billing_document_id', 'subscription_id', 'reason', 'total_minor', 'currency'],
+            'billing_document.paid' => ['billing_document_id', 'source', 'customer_id', 'total_minor', 'outstanding_minor', 'currency'],
+            'billing_document.voided' => ['billing_document_id', 'source', 'subscription_id', 'reason', 'total_minor', 'currency'],
             // A credit note: the consumer app has to know something came off
             // a document. The TWO COUNTER-ACCOUNT amounts are not here —
             // those are bookkeeping internals, and `PublishedPayload` drops

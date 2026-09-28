@@ -10,6 +10,7 @@ use App\Modules\Billing\Domain\Documents\DocumentSource;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Documents\LineKind;
 use App\Modules\Billing\Domain\TokenPackageNotSellable;
+use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Catalog\Domain\TokenPackageRef;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
@@ -39,6 +40,7 @@ final readonly class DatabaseTokenPackageDocuments implements TokenPackageDocume
         private TenantContext $tenants,
         private Tenants $tenantSettings,
         private Customers $customers,
+        private TokenPackages $packages,
         private DocumentTax $tax,
         private TaxDeterminations $determinations,
         private DocumentRows $rows,
@@ -46,21 +48,24 @@ final readonly class DatabaseTokenPackageDocuments implements TokenPackageDocume
         private CurrentActor $actors,
     ) {}
 
-    public function open(string $documentId, string $customerId, TokenPackageRef $package): DocumentRef
+    public function open(string $documentId, string $customerId, string $packageId): DocumentRef
     {
         if (! Str::isUuid($documentId)) {
             throw new InvalidArgumentException('A billing document id is a UUID.');
         }
 
-        $existing = $this->existing($documentId, $customerId, $package);
+        // Before anything about the package: a retry of a sale that went
+        // through returns it, even if the package has since gone off sale.
+        $existing = $this->existing($documentId, $customerId, $packageId);
 
         if ($existing !== null) {
             return $existing;
         }
 
-        if (! $package->isSellable()) {
-            throw TokenPackageNotSellable::of($package->id);
-        }
+        // From the Catalog, now — never from what the caller holds.
+        $package = $this->packages->package($packageId);
+
+        $this->assertSellable($package);
 
         $this->customers->assertWritable($customerId);
 
@@ -89,6 +94,16 @@ final readonly class DatabaseTokenPackageDocuments implements TokenPackageDocume
                 // Held while the document is written, so a forget cannot land
                 // between the check above and the insert.
                 $this->customers->assertWritable($customerId);
+
+                // Read again under the transaction: the tax was assessed
+                // outside it, and a package taken off sale or re-priced in
+                // between must not be sold at what was read before.
+                $current = $this->packages->package($package->id);
+                $this->assertSellable($current);
+
+                if (! $current->price->equals($price) || $current->taxRateKind !== $package->taxRateKind) {
+                    throw TokenPackageNotSellable::of($package->id);
+                }
 
                 $now = Date::now();
 
@@ -159,7 +174,7 @@ final readonly class DatabaseTokenPackageDocuments implements TokenPackageDocume
         } catch (UniqueConstraintViolationException) {
             // The same id raced in from a retry. Whoever won, the document is
             // there now — the same one, or the check below says why not.
-            return $this->existing($documentId, $customerId, $package)
+            return $this->existing($documentId, $customerId, $packageId)
                 ?? throw new InvalidArgumentException("Billing document {$documentId} could not be raised.");
         }
 
@@ -170,7 +185,18 @@ final readonly class DatabaseTokenPackageDocuments implements TokenPackageDocume
     /**
      * The document already raised under this id — if it is this sale.
      */
-    private function existing(string $documentId, string $customerId, TokenPackageRef $package): ?DocumentRef
+    private function assertSellable(TokenPackageRef $package): void
+    {
+        if (! $package->isSellable()) {
+            throw TokenPackageNotSellable::of($package->id);
+        }
+
+        if ($package->price->currency->code !== 'HUF') {
+            throw TokenPackageNotSellable::currency($package->id, $package->price->currency->code);
+        }
+    }
+
+    private function existing(string $documentId, string $customerId, string $packageId): ?DocumentRef
     {
         $row = $this->table('billing_documents')->where('id', $documentId)->first();
 
@@ -183,7 +209,7 @@ final readonly class DatabaseTokenPackageDocuments implements TokenPackageDocume
         if ((string) $row->source !== DocumentSource::TokenPackage->value
             || (string) $row->customer_id !== $customerId
             || $line === null
-            || (string) $line->token_package_id !== $package->id) {
+            || (string) $line->token_package_id !== $packageId) {
             throw new InvalidArgumentException("Billing document {$documentId} already exists for another sale.");
         }
 

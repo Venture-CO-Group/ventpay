@@ -168,6 +168,7 @@ final class DatabaseBillingDocuments implements BillingDocuments
 
             $this->outbox->record(new OutboxEvent('billing_document.finalized', [
                 'billing_document_id' => $documentId,
+                'source' => (string) $frozen->source,
                 'subscription_id' => $frozen->subscription_id === null ? null : (string) $frozen->subscription_id,
                 'customer_id' => (string) $frozen->customer_id,
                 'total_minor' => (int) $frozen->total_minor,
@@ -263,6 +264,7 @@ final class DatabaseBillingDocuments implements BillingDocuments
 
             $this->outbox->record(new OutboxEvent('billing_document.paid', [
                 'billing_document_id' => $documentId,
+                'source' => (string) $row->source,
                 'customer_id' => (string) $row->customer_id,
                 'total_minor' => (int) $row->total_minor,
                 // HUMAN-QUEUE #66, owner decision of 2026-09-20: an ADDITIVE
@@ -281,7 +283,7 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 'outstanding_minor' => $this->toRef($row)->outstanding()->amountMinor,
                 'currency' => (string) $row->currency,
                 'payment_reference' => $paymentReference,
-            ]));
+            ] + $this->ledgerScope($row)));
         });
 
         return $this->find($documentId);

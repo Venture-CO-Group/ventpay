@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
+use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Dunning\Application\RunDunning;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Payments\Domain\Contracts\Payments;
@@ -1447,4 +1449,37 @@ it('ha az átvételnél maga a Payments-kérdés bukik, a foglalás és az erede
     expect($charges)->toBe(0)
         ->and($attempt->payment_id)->toBe($earlier->id)
         ->and(Carbon::parse((string) $attempt->scheduled_for)->equalTo($originFor))->toBeTrue();
+});
+
+it('a fizetetlen TOKEN-bizonylatot a harmincadik napon érvényteleníti, nem írja le', function () {
+    // 5.4-es döntés (M6.4b): a token-csomag fizetetlenül nem került a tárcába,
+    // tehát az eladás nem történt meg — a leírás egy soha fel nem szabadított
+    // kötelezettség ellen könyvelne veszteséget. A Billing a leírást token-
+    // bizonylaton el is utasítja; ha ez az ág eltörne, a ciklus elnyelné, és a
+    // bizonylat óránként egy naplósort hagyna, örökre nyitva.
+    untaxed_customer($this->customerId);
+
+    $packages = app(TokenPackages::class);
+    $package = $packages->publish($packages->create('ventsign', 'signatures-100', '100 aláírás', 100, null, 'standard', dunning_huf(50_000))->id);
+
+    $tokenDocument = app(TokenPackageDocuments::class)
+        ->open((string) Str::uuid(), $this->customerId, $package->id);
+    app(BillingDocuments::class)->finalize($tokenDocument->id);
+
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    dunning_start($tokenDocument->id, $this->customerId);
+
+    Carbon::setTestNow(Carbon::parse('2026-06-03T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('billing_documents')->where('id', $tokenDocument->id)->value('status'))->toBe('void')
+        ->and(DB::table('outbox_events')->where('name', 'token_package.voided')->count())->toBe(1)
+        ->and(DB::table('outbox_events')->where('name', 'billing_document.uncollectible')->count())->toBe(0);
+
+    // A következő menet a folyamatot zárja, és nem próbálkozik újra.
+    Carbon::setTestNow(Carbon::parse('2026-06-04T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('outbox_events')->where('name', 'token_package.voided')->count())->toBe(1)
+        ->and(DB::table('dunning_processes')->where('billing_document_id', $tokenDocument->id)->value('state'))->not->toBe('active');
 });

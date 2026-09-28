@@ -4,7 +4,7 @@
 döntések (2026-09-26)”): a token-csomag **egycélú utalvány**, az adó bekötése
 (#73) az M6.4b előtt. A nyitott kérdésekben (5. pont) a tulajdonos delegálta a
 döntést; ezek a 7. pontban állnak, és nem minősülnek szakmai adótanácsnak.
-PR 1 (leképzés + aranyminták): #71. PR 2 (Catalog: token-csomagok, `/v1/token-packages`): ez a packet.
+PR 1 (leképzés + aranyminták): #71. PR 2 (Catalog: token-csomagok, `/v1/token-packages`): #72. PR 3 (egyszeri token-bizonylat, Tax, `token_package.purchased`/`voided`): #73.
 
 ## 0. Amire a terv épül — és egy nagyobb felismerés
 
@@ -153,6 +153,15 @@ kérte. A 5. pont kérdéseire a tulajdonos delegálásából hozott döntések:
   tranzakcióban írja — integrációs teszt; a token-bizonylat MINDEN
   `billing_document.*` eseménye hordozza a scope-ot — teszt; egyeztetés: minden
   kihagyott `billing_document_id`-hoz tartozik egy `token_package.purchased`.
+- **PR 4 (rendelés) — a PR #73 review-jaiból:** a nyitás és a véglegesítés egy
+  folyamatban fusson (különben a teljesítési nap és a könyvelési pillanat
+  éjfélen vagy hónapfordulón szétválik); a felülvizsgálatra parkolt token-draftot
+  a rendelés véglegesítse, amint a ciklus eldöntötte az adót (a ciklus csak
+  újraértékel, nem véglegesít); legyen út a fizetetlen DRAFT eldobására, mert a
+  `void` csak nyitott bizonylatot fogad, és egy ott ragadt draft a vevő törlését
+  (`ForgetCustomer`) is megakasztja; a void mondja vissza a függő fizetési
+  szándékot, és a void UTÁN beérkező pénz riasszon (ma a `markPaid` kivételt
+  dob, és a pénz token és könyvelés nélkül marad).
 - **PR 5 (Metering):** az érték `Allocator::largestRemainder` a hátralévő
   értéken, [allokált, megmaradó] arányban; property-teszt: a felszabadítások
   összege tételenként bitre N; a `tokens.*` payload vigye a tétel (lot) és a

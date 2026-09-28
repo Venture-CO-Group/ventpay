@@ -36,10 +36,14 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
      */
     public function awaitingTaxReview(): array
     {
-        $parked = $this->ids($this->drafts()->whereNotNull('tax_review_reason'));
+        // A token package's parked draft too (M6.4b): the tax rate table is
+        // empty until #45 is loaded, so every sale parks, and nothing else
+        // asks again. Finalising one stays the order's business — see
+        // `readyToFinalize()`, which does not list them.
+        $parked = $this->ids($this->anyDraft()->whereNotNull('tax_review_reason'));
 
         $undetermined = array_values(array_filter(
-            $this->ids($this->drafts()->whereNull('tax_review_reason')),
+            $this->ids($this->anyDraft()->whereNull('tax_review_reason')),
             fn (string $id): bool => $this->determinations->forDocument($id) === null,
         ));
 
@@ -230,6 +234,11 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
     private function fingerprint(Collection $lines): array
     {
         return $lines->map(fn (object $line): string => $line->id.'|'.$line->amount_minor.'|'.$line->tax_point_at)->values()->all();
+    }
+
+    private function anyDraft(): Builder
+    {
+        return $this->table('billing_documents')->where('status', DocumentStatus::Draft->value);
     }
 
     private function drafts(): Builder

@@ -212,8 +212,11 @@ it('a webhook NEM viszi ki a ledger belső mezőit', function () {
 
     $published = app(PublishedPayload::class)->of(($this->eventFor)('billing_document.voided', $id)->payload);
 
+    // `source` (M6.4b) a szándékos, publikált bővítés: a fogyasztó ebből
+    // tudja, hogy előfizetéses vagy token-bizonylat — a `ledger_*` továbbra
+    // sem megy ki.
     expect(array_keys($published))->toEqualCanonicalizing(
-        ['billing_document_id', 'subscription_id', 'reason', 'total_minor', 'currency']
+        ['billing_document_id', 'source', 'subscription_id', 'reason', 'total_minor', 'currency']
     );
 });
 

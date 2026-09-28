@@ -2,16 +2,23 @@
 
 declare(strict_types=1);
 
+use App\Modules\Billing\Domain\Contracts\BillingCycleDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
+use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\DocumentSource;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Billing\Domain\Documents\TokenPackageEvents;
 use App\Modules\Billing\Domain\TokenPackageNotSellable;
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
+use App\Modules\Catalog\Domain\TokenPackageRef;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Ledger\Application\PostLedgerEntries;
+use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
 use Illuminate\Database\QueryException;
@@ -65,7 +72,7 @@ function token_outbox(string $name): array
 }
 
 it('a csomagból draft bizonylat lesz, a Tax modul döntésével, a csomag fajtája szerint', function () {
-    $document = $this->documents->open((string) Str::uuid(), $this->customerId, $this->package);
+    $document = $this->documents->open((string) Str::uuid(), $this->customerId, $this->package->id);
 
     expect($document->status)->toBe(DocumentStatus::Draft)
         ->and($document->source)->toBe(DocumentSource::TokenPackage)
@@ -96,8 +103,8 @@ it('a csomagból draft bizonylat lesz, a Tax modul döntésével, a csomag fajt�
 it('ugyanazzal az azonosítóval másodszor ugyanazt a bizonylatot adja — nem nyit újat', function () {
     $id = (string) Str::uuid();
 
-    $first = $this->documents->open($id, $this->customerId, $this->package);
-    $second = $this->documents->open($id, $this->customerId, $this->package);
+    $first = $this->documents->open($id, $this->customerId, $this->package->id);
+    $second = $this->documents->open($id, $this->customerId, $this->package->id);
 
     expect($second->id)->toBe($first->id)
         ->and(DB::table('billing_documents')->where('id', $id)->count())->toBe(1)
@@ -106,29 +113,29 @@ it('ugyanazzal az azonosítóval másodszor ugyanazt a bizonylatot adja — nem 
 
 it('ugyanaz az azonosító más vevővel vagy csomaggal hiba, nem csendes siker', function () {
     $id = (string) Str::uuid();
-    $this->documents->open($id, $this->customerId, $this->package);
+    $this->documents->open($id, $this->customerId, $this->package->id);
 
     $other = app(Customers::class)->create('Más Kft.')->id;
 
-    expect(fn () => $this->documents->open($id, $other, $this->package))->toThrow(InvalidArgumentException::class);
+    expect(fn () => $this->documents->open($id, $other, $this->package->id))->toThrow(InvalidArgumentException::class);
 });
 
 it('piszkozat vagy kivezetett csomag nem adható el', function () {
     $packages = app(TokenPackages::class);
     $draft = $packages->create('ventsign', 'signatures-500', '500 aláírás', 500, null, 'standard', Money::of(200_000, new Currency('HUF', 0)));
 
-    expect(fn () => $this->documents->open((string) Str::uuid(), $this->customerId, $draft))->toThrow(TokenPackageNotSellable::class);
+    expect(fn () => $this->documents->open((string) Str::uuid(), $this->customerId, $draft->id))->toThrow(TokenPackageNotSellable::class);
 
     $retired = $packages->deactivate($this->package->id);
 
-    expect(fn () => $this->documents->open((string) Str::uuid(), $this->customerId, $retired))->toThrow(TokenPackageNotSellable::class);
+    expect(fn () => $this->documents->open((string) Str::uuid(), $this->customerId, $retired->id))->toThrow(TokenPackageNotSellable::class);
 });
 
 it('a felülvizsgálatra váró adónál a bizonylat draft marad, adó nélkül, és nem véglegesíthető', function () {
     // Cím nélküli vevő: a motor nem talál ki teljesítési helyet.
     $nowhere = app(Customers::class)->create('Cím Nélkül')->id;
 
-    $document = $this->documents->open((string) Str::uuid(), $nowhere, $this->package);
+    $document = $this->documents->open((string) Str::uuid(), $nowhere, $this->package->id);
 
     expect($document->status)->toBe(DocumentStatus::Draft)
         ->and($document->tax->amountMinor)->toBe(0)
@@ -140,11 +147,11 @@ it('a felülvizsgálatra váró adónál a bizonylat draft marad, adó nélkül,
 it('az elfelejtett vevőnek nem nyitható bizonylat', function () {
     DB::table('customers')->where('id', $this->customerId)->update(['forgotten_at' => now()]);
 
-    expect(fn () => $this->documents->open((string) Str::uuid(), $this->customerId, $this->package))->toThrow(InvalidArgumentException::class);
+    expect(fn () => $this->documents->open((string) Str::uuid(), $this->customerId, $this->package->id))->toThrow(InvalidArgumentException::class);
 });
 
 it('a véglegesítés ledger_scope-pal írja a finalized-ot, és mellé a token_package.purchased-ot', function () {
-    $document = $this->documents->open((string) Str::uuid(), $this->customerId, $this->package);
+    $document = $this->documents->open((string) Str::uuid(), $this->customerId, $this->package->id);
 
     app(BillingDocuments::class)->finalize($document->id);
 
@@ -171,7 +178,7 @@ it('a véglegesítés ledger_scope-pal írja a finalized-ot, és mellé a token_
 });
 
 it('a fizetetlen token-bizonylat érvényteleníthető: a void ledger_scope-pal, mellé a token_package.voided', function () {
-    $document = $this->documents->open((string) Str::uuid(), $this->customerId, $this->package);
+    $document = $this->documents->open((string) Str::uuid(), $this->customerId, $this->package->id);
     app(BillingDocuments::class)->finalize($document->id);
     app(BillingDocuments::class)->void($document->id, 'customer_abandoned');
 
@@ -189,7 +196,7 @@ it('a fizetetlen token-bizonylat érvényteleníthető: a void ledger_scope-pal,
 });
 
 it('token-bizonylaton nincs leírás, ÁFA-visszafordítás és (még) jóváírás', function (string $operation) {
-    $document = $this->documents->open((string) Str::uuid(), $this->customerId, $this->package);
+    $document = $this->documents->open((string) Str::uuid(), $this->customerId, $this->package->id);
     $billing = app(BillingDocuments::class);
     $billing->finalize($document->id);
 
@@ -205,7 +212,7 @@ it('token-bizonylaton nincs leírás, ÁFA-visszafordítás és (még) jóváír
 })->with(['writeOff', 'reverseVat', 'credit']);
 
 it('az adatbázis tartja a forrás és az előfizetés összefüggését', function () {
-    $document = $this->documents->open((string) Str::uuid(), $this->customerId, $this->package);
+    $document = $this->documents->open((string) Str::uuid(), $this->customerId, $this->package->id);
 
     $refused = function (Closure $write): void {
         try {
@@ -225,4 +232,146 @@ it('az adatbázis tartja a forrás és az előfizetés összefüggését', funct
     $refused(fn () => DB::table('billing_documents')->where('id', $document->id)->update(['tax_rate_kind' => 'reduced']));
     // Token-sor csomag nélkül nem létezhet.
     $refused(fn () => DB::table('billing_document_lines')->where('billing_document_id', $document->id)->update(['token_count' => null]));
+});
+
+it('egy közben kivezetett csomagot a korábban lekért hivatkozás sem ad el — a Catalogból olvas', function () {
+    $stale = $this->package;
+    app(TokenPackages::class)->deactivate($stale->id);
+
+    expect($stale->isSellable())->toBeTrue()
+        ->and(fn () => $this->documents->open((string) Str::uuid(), $this->customerId, $stale->id))->toThrow(TokenPackageNotSellable::class);
+});
+
+it('nem forintos csomagot a kibocsátó is megtagad, nem csak a katalógus', function () {
+    // Ilyen csomag az adatbázisban nem létezhet; a kibocsátó saját védelmét
+    // egy olyan Catalog méri, amelyik mégis ilyet adna.
+    $eur = new TokenPackageRef(
+        id: $this->package->id, productKey: 'ventsign', key: 'x', name: 'x', tokenCount: 10,
+        expiresAfterDays: null, taxRateKind: 'standard', price: Money::of(1_000, new Currency('EUR', 2)), active: true,
+        publishedAt: now()->toIso8601String(),
+    );
+    $catalog = Mockery::mock(TokenPackages::class);
+    $catalog->shouldReceive('package')->andReturn($eur);
+    app()->instance(TokenPackages::class, $catalog);
+    app()->forgetInstance(TokenPackageDocuments::class);
+
+    expect(fn () => app(TokenPackageDocuments::class)->open((string) Str::uuid(), $this->customerId, $this->package->id))
+        ->toThrow(TokenPackageNotSellable::class, 'HUF');
+});
+
+it('a purchased eseményt nem forintos bizonylatra nem építi fel', function () {
+    $eur = new Currency('EUR', 2);
+    $document = new DocumentRef(
+        id: (string) Str::uuid(), subscriptionId: null, customerId: $this->customerId, status: DocumentStatus::Open,
+        periodStart: now(), periodEnd: now()->addDay(), subtotal: Money::of(1_000, $eur), discount: Money::zero($eur),
+        tax: Money::zero($eur), total: Money::of(1_000, $eur), credited: Money::zero($eur), creditedTax: Money::zero($eur),
+        finalizedAt: now(), source: DocumentSource::TokenPackage,
+    );
+    $line = (object) ['token_package_id' => $this->package->id, 'token_product_key' => 'ventsign', 'token_count' => 1, 'token_expires_after_days' => null];
+
+    expect(fn () => TokenPackageEvents::purchased($document, $line, now()->toIso8601String()))->toThrow(InvalidArgumentException::class, 'HUF');
+});
+
+it('a felülvizsgálatra parkolt token-draftot a ciklus újraértékeli, a CSOMAG adókulcs-fajtáján', function () {
+    $this->loadTaxRate('HU', 'reduced', 500);
+    $packages = app(TokenPackages::class);
+    $book = $packages->publish($packages->create('ventbook', 'books-10', '10 könyv', 10, null, 'reduced', Money::of(10_000, new Currency('HUF', 0)))->id);
+
+    $customers = app(Customers::class);
+    $late = $customers->create('Később Címet Adó')->id;
+
+    $document = $this->documents->open((string) Str::uuid(), $late, $book->id);
+    expect(DB::table('billing_documents')->where('id', $document->id)->value('tax_review_reason'))->not->toBeNull();
+
+    $cycle = app(BillingCycleDocuments::class);
+    expect($cycle->awaitingTaxReview())->toContain($document->id);
+
+    $address = $customers->setBillingAddress($late, 'HU', '1051', 'Budapest', 'Fő utca 2.');
+    $customers->setBillingProfile($late, 'HUF', $address);
+
+    expect($cycle->reassessTax($document->id))->toBeTrue();
+
+    // 5%, nem 27%: a bizonylat a saját fajtáját kéri újra.
+    expect((int) DB::table('billing_documents')->where('id', $document->id)->value('tax_minor'))->toBe(500)
+        // A véglegesítés a rendelés dolga (PR 4), a ciklus nem veszi fel.
+        ->and($cycle->readyToFinalize())->not->toContain($document->id);
+});
+
+it('a finalized és a purchased EGY tranzakció: ha a második nem íródik, az első sem', function () {
+    $document = $this->documents->open((string) Str::uuid(), $this->customerId, $this->package->id);
+
+    // A valódi outbox, egy csavarral: a `token_package.purchased`-ot
+    // visszautasítja — mintha a második írás bukna el.
+    $real = app(Outbox::class);
+    app()->instance(Outbox::class, new class($real) implements Outbox
+    {
+        public function __construct(private readonly Outbox $inner) {}
+
+        public function record(OutboxEvent $event): void
+        {
+            if ($event->name === 'token_package.purchased') {
+                throw new RuntimeException('refused for the test');
+            }
+
+            $this->inner->record($event);
+        }
+
+        public function recordOnce(OutboxEvent $event, string $dedupeKey): bool
+        {
+            return $this->inner->recordOnce($event, $dedupeKey);
+        }
+    });
+    app()->forgetInstance(BillingDocuments::class);
+
+    expect(fn () => app(BillingDocuments::class)->finalize($document->id))->toThrow(RuntimeException::class, 'refused for the test');
+
+    expect(DB::table('billing_documents')->where('id', $document->id)->value('status'))->toBe('draft')
+        ->and(DB::table('outbox_events')->where('name', 'billing_document.finalized')->count())->toBe(0);
+});
+
+it('a fizetés eseménye is hordozza a scope-ot és a forrást', function () {
+    $document = $this->documents->open((string) Str::uuid(), $this->customerId, $this->package->id);
+    $billing = app(BillingDocuments::class);
+    $billing->finalize($document->id);
+    $billing->markPaid($document->id, 'pay-1');
+
+    [$paid] = token_outbox('billing_document.paid');
+    [$finalized] = token_outbox('billing_document.finalized');
+
+    expect($paid['ledger_scope'])->toBe('token_package')
+        ->and($paid['source'])->toBe('token_package')
+        ->and($finalized['source'])->toBe('token_package');
+});
+
+it('a VALÓDI kibocsátott eseményeket a ledger a 08-as és 22-es aranyminta szerint könyveli', function () {
+    // Az aranyminták kézzel írt payloadot etetnek; ez a kibocsátó saját
+    // kimenetét viszi át a leképzésen — a kettő közti rés itt nem maradhat.
+    config()->set('ventpay.fx.provider', 'mnb');
+
+    $billing = app(BillingDocuments::class);
+    $document = $this->documents->open((string) Str::uuid(), $this->customerId, $this->package->id);
+    $billing->finalize($document->id);
+    $billing->void($document->id, 'abandoned');
+
+    $posting = app(PostLedgerEntries::class);
+
+    foreach (DB::table('outbox_events')->orderBy('created_at')->get() as $row) {
+        $posting->handle(new OutboxEvent(
+            name: (string) $row->name,
+            payload: json_decode((string) $row->payload, true, flags: JSON_THROW_ON_ERROR),
+            id: (string) $row->id,
+            tenantId: $this->tenant->id,
+        ));
+    }
+
+    $entries = DB::table('journal_entries')->orderBy('sequence')->get();
+
+    expect($entries->pluck('description')->all())->toBe(['Token package purchased', 'Token package voided']);
+
+    $lines = fn (string $entryId): array => DB::table('journal_lines')->where('journal_entry_id', $entryId)->orderBy('line_number')->get()
+        ->map(fn (object $line): array => [(string) $line->account_code, (int) $line->debit_minor > 0 ? 'D' : 'C', max((int) $line->debit_minor, (int) $line->credit_minor)])
+        ->all();
+
+    expect($lines((string) $entries[0]->id))->toBe([['1200', 'D', 63_500], ['2300', 'C', 50_000], ['2100', 'C', 13_500]])
+        ->and($lines((string) $entries[1]->id))->toBe([['2300', 'D', 50_000], ['2100', 'D', 13_500], ['1200', 'C', 63_500]]);
 });

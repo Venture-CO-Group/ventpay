@@ -47,6 +47,7 @@ final class VoidEvent
 
         $payload = [
             'billing_document_id' => $document->id,
+            'source' => $document->source->value,
             'subscription_id' => $document->subscriptionId,
             'reason' => $reason,
             // PUBLISHED as the document's total — the /v1 webhook contract,
