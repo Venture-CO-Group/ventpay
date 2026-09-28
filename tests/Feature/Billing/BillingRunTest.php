@@ -1191,8 +1191,8 @@ it('a periódus közben váltó ÉS korán véget érő előfizetés a leszolgá
 
     expect((int) DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->value('subtotal_minor'))->toBe(23_000)
         ->and(DB::table('billing_run_items')->where('subscription_id', $this->subscription->id)->value('status'))->toBe('done')
-        // És a periódus lezárult: nem számlázzuk újra.
-        ->and($this->subscriptions->find($this->subscription->id)->billedThrough)->not->toBeNull();
+        // És a periódus lezárult a leszolgált végnél: nem számlázzuk újra.
+        ->and($this->subscriptions->find($this->subscription->id)->billedThrough?->equalTo(Carbon::parse('2026-03-20T00:00:00', 'Europe/Budapest')))->toBeTrue();
 });
 
 it('a fagyasztás az adót, a periódust és a feleket is tartja, nem csak az összeget', function (
@@ -1529,6 +1529,19 @@ it('két váltás a rövidített ablakban: mindkettő a leszolgált végig arán
     expect(sweep_at('2026-03-26T01:00:00'))->toBe(1);
 
     $document = DB::table('billing_documents')->where('subscription_id', $this->subscription->id)->first();
+    $lines = DB::table('billing_document_lines')->where('billing_document_id', $document->id)->orderBy('line_number')->get();
+    $end = Carbon::parse('2026-03-26T00:00:00', 'Europe/Budapest');
 
-    expect((int) $document->subtotal_minor)->toBe(35_000);
+    // Pro alapsor 25 nap; 6-án Pro −20 nap / Business +20 nap; 16-án
+    // Business −10 nap / Pro +10 nap — mind a leszolgált végig.
+    expect((int) $document->subtotal_minor)->toBe(35_000)
+        ->and($lines->map(fn (object $l): array => [$l->kind, (int) $l->amount_minor])->all())->toBe([
+            ['subscription', 25_000],
+            ['proration_credit', -20_000],
+            ['proration_debit', 40_000],
+            ['proration_credit', -20_000],
+            ['proration_debit', 10_000],
+        ])
+        ->and($lines->every(fn (object $l): bool => Carbon::parse((string) $l->period_end)->equalTo($end)))->toBeTrue()
+        ->and($this->subscriptions->find($this->subscription->id)->billedThrough?->equalTo($end))->toBeTrue();
 });

@@ -397,37 +397,73 @@ it('a leszolgált vég nem lehet a perióduson kívül vagy a váltás előtt', 
     );
 })->with(['2026-03-05T00:00:00', '2026-04-02T00:00:00'])->throws(InvalidArgumentException::class);
 
-it('TULAJDONSÁG: rövidített ablakban a jóváírás és a terhelés a teljes periódus háromfelé osztásának középső része', function () {
+it('TULAJDONSÁG: a nyitó plan a korai felmondásnál is pontosan annyit fizet a váltás előtti napokért, mint enélkül', function () {
+    // A viselkedés, nem a képlet: a leszolgált alapsor (ugyanazzal a
+    // felosztással, amit a futás `servedPart`-ja használ) mínusz a jóváírás
+    // bitre az a rész, amit a NEM rövidített út ad a váltás előtti napokra.
+    // Ugyanazért a napért nem jár más, attól függően, hogy a vevő korán ment.
     mt_srand(20261028);
 
-    for ($i = 0; $i < 300; $i++) {
-        $old = mt_rand(1, 500_000);
-        $new = mt_rand(1, 500_000);
-        $changeDay = mt_rand(1, 30);
-        $servedDay = mt_rand($changeDay, 31);
+    for ($i = 0; $i < 400; $i++) {
+        $old = mt_rand(1, 250_000);
+        $new = mt_rand(1, 250_000);
+        $changeDay = mt_rand(2, 30);
+        $servedDay = mt_rand($changeDay, 32);
         $change = Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest')->addDays($changeDay - 1)->utc();
         $served = Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest')->addDays($servedDay - 1)->utc();
 
-        $lines = $this->calculator->planChange(
+        $shortened = $this->calculator->planChange(
             period: $this->period, changeAt: $change, oldAmount: bill_huf($old), newAmount: bill_huf($new),
             timezone: 'Europe/Budapest', servedEnd: $served,
         )->lines;
 
+        $whole = $this->calculator->planChange(
+            period: $this->period, changeAt: $change, oldAmount: bill_huf($old), newAmount: bill_huf($new),
+            timezone: 'Europe/Budapest',
+        )->lines;
+
         $before = $changeDay - 1;
-        $mid = $servedDay - $changeDay;
-        $after = 31 - $before - $mid;
+        $servedDays = $servedDay - 1;
+        $recurring = bill_huf($old)->allocate([$servedDays, 31 - $servedDays])[0]->amountMinor;
+        $credit = $shortened === [] ? 0 : $shortened[0]->amount->amountMinor;
+        $debit = $shortened === [] ? 0 : $shortened[1]->amount->amountMinor;
 
-        if ($mid === 0) {
-            expect($lines)->toBe([]);
+        // A nyitó plan nettója = a nem rövidített út váltás előtti része.
+        $oldBefore = $old + $whole[0]->amount->amountMinor;
+        expect($recurring + $credit)->toBe($oldBefore, "case {$i}: the opening plan's days before the change");
 
-            continue;
+        // Az új plan: a váltástól a leszolgált végig — a nem rövidített út
+        // terhelése, ha a vég a periódus vége.
+        if ($servedDay === 32) {
+            expect($debit)->toBe($whole[1]->amount->amountMinor, "case {$i}: served to the end equals the unshortened charge");
         }
 
-        // Egy kerekítés összegenként: a három rész pontosan kiadja az egészet.
-        [, $oldMid] = bill_huf($old)->allocate([$before, $mid, $after]);
-        [, $newMid] = bill_huf($new)->allocate([$before, $mid, $after]);
-
-        expect($lines[0]->amount->amountMinor)->toBe(-$oldMid->amountMinor)
-            ->and($lines[1]->amount->amountMinor)->toBe($newMid->amountMinor);
+        expect($credit)->toBeLessThanOrEqual(0)->and($debit)->toBeGreaterThanOrEqual(0);
     }
+});
+
+it('a leszolgált vég a periódus végén: ugyanazok a sorok, mint rövidítés nélkül', function () {
+    $change = Carbon::parse('2026-03-11T00:00:00', 'Europe/Budapest')->utc();
+    $args = ['period' => $this->period, 'changeAt' => $change, 'oldAmount' => bill_huf(9_990), 'newAmount' => bill_huf(19_990), 'timezone' => 'Europe/Budapest'];
+
+    $plain = $this->calculator->planChange(...$args)->lines;
+    $served = $this->calculator->planChange(...$args, servedEnd: $this->period->end)->lines;
+
+    expect(array_map(fn ($l) => $l->amount->amountMinor, $served))->toBe(array_map(fn ($l) => $l->amount->amountMinor, $plain));
+});
+
+it('a mért eset: 9 990 Ft, 31 nap, 2-án vált, 7-én vége — a Pro-nap 322, nem 323', function () {
+    $lines = $this->calculator->planChange(
+        period: $this->period,
+        changeAt: Carbon::parse('2026-03-02T00:00:00', 'Europe/Budapest')->utc(),
+        oldAmount: bill_huf(9_990),
+        newAmount: bill_huf(19_990),
+        timezone: 'Europe/Budapest',
+        servedEnd: Carbon::parse('2026-03-07T00:00:00', 'Europe/Budapest')->utc(),
+    )->lines;
+
+    $recurring = bill_huf(9_990)->allocate([6, 25])[0]->amountMinor;
+
+    expect($recurring + $lines[0]->amount->amountMinor)->toBe(bill_huf(9_990)->allocate([1, 30])[0]->amountMinor)
+        ->and($recurring + $lines[0]->amount->amountMinor)->toBe(322);
 });

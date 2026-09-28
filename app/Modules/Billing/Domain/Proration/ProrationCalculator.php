@@ -117,10 +117,16 @@ final class ProrationCalculator
 
     /**
      * A change inside a window cut short: credit and charge for the days from
-     * the change to the served end, priced from the whole period. The amount
-     * is split three ways — before the change, the change to the served end,
-     * after it — by largest remainder, so each line is one rounding of the
-     * whole and the three parts add back to it exactly.
+     * the change to the served end, priced from the whole period.
+     *
+     * As a DIFFERENCE OF PREFIXES: the part of an amount for the first d days
+     * is `allocate([d, total - d])[0]` — the same split the served recurring
+     * line uses — and a stretch [b, u) is prefix(u) − prefix(b). The pieces
+     * then telescope: a plan's lines add up to exactly one rounding of its
+     * days in force, the same figure the unshortened path gives for them. A
+     * three-way split rounded each piece independently and let a customer who
+     * left early pay a forint more or less for the same served day (PR #78
+     * review, measured: 9 990 HUF, one day, 323 against 322).
      */
     private function withinServedWindow(
         Period $period,
@@ -150,13 +156,13 @@ final class ProrationCalculator
         }
 
         $before = $total - $remaining;
-        $after = $total - $before - $served;
-        $window = [$before, $served, $after];
+        $prefix = fn (Money $amount, int $days): Money => $amount->allocate([$days, $total - $days])[0];
+        $stretch = fn (Money $amount): Money => $prefix($amount, $before + $served)->minus($prefix($amount, $before));
 
         return new ProrationResult([
             new ProrationLine(
                 kind: ProrationLineKind::Credit,
-                amount: $oldAmount->allocate($window)[1]->negate(),
+                amount: $stretch($oldAmount)->negate(),
                 days: $served,
                 proratedAt: $changeAt,
                 taxPointAt: $period->start,
@@ -167,7 +173,7 @@ final class ProrationCalculator
             ),
             new ProrationLine(
                 kind: ProrationLineKind::Debit,
-                amount: $newAmount->allocate($window)[1],
+                amount: $stretch($newAmount),
                 days: $served,
                 proratedAt: $changeAt,
                 taxPointAt: $changeAt,

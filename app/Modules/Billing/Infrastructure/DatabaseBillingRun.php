@@ -946,6 +946,10 @@ final class DatabaseBillingRun implements BillingRun
         $timezone = $this->tenantDirectory->timezone();
 
         $total = $full->days($timezone);
+        // At least a day for the recurring line: a service that began and
+        // ended on one day was a day of service. The proration has no such
+        // floor on purpose — a change on the day the service ended moved
+        // nothing that was served.
         $used = max(1, $served->days($timezone));
 
         return $whole->allocate([$used, $total - $used])[0];

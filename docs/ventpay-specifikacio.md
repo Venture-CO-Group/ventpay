@@ -421,9 +421,10 @@ bizonylat is a két külön sort igényli.
 **Rövidített ablak** (M6.5, tulajdonosi döntés 2026-09-18, HUMAN-QUEUE #20): ha az előfizetés a
 periódusban csomagot vált, majd a periódus vége előtt megszűnik, az alapsor a periódus eleji
 plan leszolgált napjaié, és minden váltás a váltástól a **leszolgált végig** arányosul. Egy
-nap ára ilyenkor is a TELJES periódusból jön; az összeg háromfelé oszlik (a váltás előtt, a
-váltástól a leszolgált végig, utána) largest remainderrel, a sor a középső rész — egy
-kerekítés összegenként. Így a vevő pontosan azt fizeti, amelyik plan mennyi napig volt érvényben.
+nap ára ilyenkor is a TELJES periódusból jön. Egy szakasz [b, u) része az első u nap része
+mínusz az első b napé (`allocate([d, T−d])[0]`, ugyanaz a felosztás, mint a leszolgált
+alapsoré), így a részek kioltják egymást: egy plan sorai együtt pontosan egy kerekítést adnak
+az érvényben töltött napjaira — ugyanazt, amit rövidítés nélkül fizetne értük.
 
 ### 9.3 Ütemezett változások
 

@@ -178,7 +178,13 @@ final class PhaseProrationPlanner implements ProrationPlanner
 
         $this->assertRealPeriod($subscription, $period);
 
-        if (! $servedEnd->greaterThan($period->start) || $servedEnd->greaterThan($period->end)) {
+        // Tied to what happened, not only to the period: a served end the
+        // subscription did not reach would price a window as believable as a
+        // real one. The run passes the served end it closes on — the end of
+        // service, or a pause that started earlier.
+        if (! $servedEnd->greaterThan($period->start)
+            || $servedEnd->greaterThan($period->end)
+            || $servedEnd->greaterThan($subscription->servedThrough())) {
             throw new PeriodNotOnBoundary($subscription->id, new Period($period->start, $servedEnd));
         }
 
