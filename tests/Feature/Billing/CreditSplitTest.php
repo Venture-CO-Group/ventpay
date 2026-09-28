@@ -102,3 +102,19 @@ it('a kifizetett bizonylaton sem írható át utólag', function () {
     expect(fn () => DB::table('billing_documents')->where('id', $documentId)->update(['paid_minor' => 12_700 - 1]))
         ->toThrow(QueryException::class, 'cannot go down');
 });
+
+it('a kifizetett bizonylaton utólag FELFELÉ sem mozdul', function () {
+    $documentId = split_document();
+    $this->documents->credit($documentId, Money::of(2_700, $this->huf), 'Előbb', 'k-1');
+    $this->documents->markPaid($documentId, 'pi_teszt');
+
+    expect(fn () => DB::table('billing_documents')->where('id', $documentId)->update(['paid_minor' => 11_000]))
+        ->toThrow(QueryException::class, 'moves only when it is paid');
+});
+
+it('a kifizetéskor sem lépheti túl a végösszeget', function () {
+    $documentId = split_document();
+
+    expect(fn () => DB::table('billing_documents')->where('id', $documentId)->update(['status' => 'paid', 'paid_minor' => 12_701]))
+        ->toThrow(QueryException::class, 'billing_documents_paid_within_total');
+});
