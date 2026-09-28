@@ -284,6 +284,8 @@ it('TULAJDONSÁG: a jóváírt és a megmaradó adó bitre a számla adója, és
     mt_srand(20261028);
     $packages = app(TokenPackages::class);
     $billing = app(BillingDocuments::class);
+    // Előbb a kezdő tétel fogy el, hogy minden kör a SAJÁT tételét érje.
+    $this->tokens->consume($this->wallet, 100, 'drain-initial');
 
     for ($round = 0; $round < 20; $round++) {
         $tokens = mt_rand(2, 40);
@@ -313,7 +315,13 @@ it('TULAJDONSÁG: a jóváírt és a megmaradó adó bitre a számla adója, és
         $lot = DB::table('token_transactions')->where('billing_document_id', $document)->first(['id', 'value_minor']);
         $released = (int) DB::table('token_allocations')->where('lot_id', $lot->id)->sum('value_minor');
 
-        expect($credit->tax->plus($ref->tax->minus($ref->creditedTax))->amountMinor)->toBe($ref->tax->amountMinor, "round {$round}: tax")
+        // Az ARÁNYOS elosztás, függetlenül számolva: a számla adója a
+        // [jóváírt nettó, megmaradó nettó] arányában.
+        $netOfDocument = $ref->total->minus($ref->tax);
+        [$expectedTax] = $ref->tax->allocate([$credit->net->amountMinor, $netOfDocument->minus($credit->net)->amountMinor]);
+
+        expect($credit->tax->amountMinor)->toBe($expectedTax->amountMinor, "round {$round}: proportional tax")
+            ->and($credit->tax->plus($ref->tax->minus($ref->creditedTax))->amountMinor)->toBe($ref->tax->amountMinor, "round {$round}: tax")
             ->and($released)->toBe((int) $lot->value_minor, "round {$round}: the lot released exactly N")
             ->and($credit->gross->amountMinor)->toBe($credit->net->plus($credit->tax)->amountMinor)
             ->and($ref->creditedTax->amountMinor)->toBeLessThanOrEqual($ref->tax->amountMinor);
@@ -326,4 +334,10 @@ it('a visszavonás után a tételből már nem lehet fogyasztani', function () {
 
     expect(fn () => $this->tokens->consume($this->wallet, 1, 'env-after'))
         ->toThrow(InsufficientTokens::class);
+});
+
+it('a parancs a túl hosszú kulcsot érthetően elutasítja', function () {
+    $this->artisan('ventpay:credit-token-order', [
+        'tenant' => $this->tenant->id, 'order' => $this->documentId, '--reason' => 'Lemondás.', '--key' => str_repeat('k', 151),
+    ])->expectsOutputToContain('at most 150')->assertFailed();
 });

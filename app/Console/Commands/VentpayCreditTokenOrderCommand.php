@@ -40,6 +40,14 @@ final class VentpayCreditTokenOrderCommand extends Command
             return self::FAILURE;
         }
 
+        if (mb_strlen($key) > 150) {
+            // The credit note stores it (190 at most) and the order's own
+            // operations are keyed from it; a key this long is a mistake.
+            $this->error('--key is at most 150 characters.');
+
+            return self::FAILURE;
+        }
+
         $order = (string) $this->argument('order');
 
         try {

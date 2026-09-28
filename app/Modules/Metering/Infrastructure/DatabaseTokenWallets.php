@@ -202,7 +202,11 @@ final readonly class DatabaseTokenWallets implements TokenWallets
         // credit-note key is unique per document, the movement key per
         // tenant, and the same reference on two orders must be two
         // revocations — not the second finding the first and taking nothing.
-        $key = self::REVOCATION_PREFIX.$billingDocumentId.':'.$reference;
+        //
+        // The caller's reference goes in as a digest: a fixed length whatever
+        // the operator typed, and their words do not travel to the consumer
+        // app in the `token_wallet.debited` it is published as.
+        $key = self::REVOCATION_PREFIX.$billingDocumentId.':'.substr(hash('sha256', $reference), 0, 32);
 
         return $this->database->connection()->transaction(function () use ($lot, $currency, $key, $reference): RevokedTokens {
             $walletId = (string) $lot->wallet_id;
@@ -227,8 +231,11 @@ final readonly class DatabaseTokenWallets implements TokenWallets
 
             // A lot past its day has lapsed, credit note or not: what expired
             // was revenue on its day (specifikáció 16.2), and crediting it
-            // would give it back with its VAT. Written off first, under the
-            // same lock, and only what is left is revoked.
+            // would give it back with its VAT. The lapse takes the whole
+            // remainder, so nothing is left to revoke and the credit is
+            // refused — which rolls this write-off back with it; the daily
+            // sweep books it. Here it only guarantees an expired lot is never
+            // credited.
             if ($lot->expires_at !== null && Carbon::parse((string) $lot->expires_at)->lessThanOrEqualTo(Date::now())) {
                 $this->expireLot((string) $lot->id, $walletId, $wallet);
                 $wallet = $this->wallets()->where('id', $walletId)->first() ?? $wallet;

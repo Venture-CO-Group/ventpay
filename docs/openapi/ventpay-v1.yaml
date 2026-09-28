@@ -177,7 +177,10 @@ paths:
                 consumption_key:
                   type: string
                   maxLength: 190
-                  description: A hívó saját neve annak, amiért fizet — `ventsign:envelope_9f3a`. Körülvágásra kerül; a kis- és nagybetű SZÁMÍT.
+                  description: >
+                    A hívó saját neve annak, amiért fizet — `ventsign:envelope_9f3a`. Körülvágásra kerül; a kis- és nagybetű SZÁMÍT.
+                    A `revoke:` előtag foglalt (422): azzal a ventPay a jóváírt token-rendelés visszavont tokenjeit jelöli,
+                    és így jelenik meg a `token_wallet.debited` webhookban is.
       responses:
         '200':
           description: OK

@@ -62,6 +62,13 @@ meglévő bizonylat sem változik, de aki eddig mindig szöveget várt a
 `subscription_id` helyén, annak a `source` mezőt kell néznie, nem a null-ból
 következtetnie.
 
+### 3.0.1 A `token_wallet.debited` visszavonásnál (M6.4b)
+
+Egy jóváírt token-rendelés fel nem használt tokenjeit a ventPay visszavonja a
+tárcából; ez `token_wallet.debited` eseményként érkezik, `revoke:` előtagú
+`consumption_key`-jel. Ez nem a fogyasztó app fogyasztása — az előtag foglalt,
+az app maga ilyen kulcsot nem küldhet.
+
 ## 3.1 Kulcsforgatás — és ami szivárgáskor történik
 
 Tervezett cserénél a régi kulcs egy ablakon át elfogadott marad, és mindkét
