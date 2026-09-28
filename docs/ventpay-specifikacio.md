@@ -807,7 +807,8 @@ Egy termék minden csomagja egy fajtájú — ezt az adatbázis tartja.
 fiskális számlával keletkezik. A lánc (M6.4b):
 
 1. `POST /v1/token-orders` — a rendelés maga a bizonylat (`source: token_package`), az
-   azonosítója az idempotencia-kulcsból. A Tax modul a csomag fajtáján dönt; eldöntött
+   azonosítója a bérlőből, a hívó kliensből és az idempotencia-kulcsból (a kulcs a rendelést
+   örökre köti). Éles fizetésnél mandátumos kártya nélkül a rendelés el sem indul (422). A Tax modul a csomag fajtáján dönt; eldöntött
    adónál a bizonylat azonnal véglegesedik, és a mandátumos kártya off-session terhelődik.
    Felülvizsgálatra váró adónál a ciklus a teljesítés napján belül véglegesíti, utána a
    rendelés lemondott.
@@ -815,7 +816,7 @@ fiskális számlával keletkezik. A lánc (M6.4b):
    A bizonylat saját `billing_document.*` eseményei `ledger_scope` jelzéssel kihagynak.
 3. **Fizetéskor** kerül a token a tárcába, a tétel **nettó értékével** (N). Minden token, ami
    elhagyja — fogyasztás vagy lejárat —, a még álló értékből largest remainderrel kap részt;
-   a kiürítő allokáció a maradékot viszi, tehát a felszabadítások összege bitre N. Allokációnként
+   a kiürítő allokáció a maradékot viszi, tehát — jóváírás nélkül — a felszabadítások összege bitre N (jóváírt tételnél a visszavont rész értéke a helyesbítőn megy ki, nem bevételként). Allokációnként
    `tokens.consumed` / `tokens.expired` → 2300 T / 4200 K.
 4. Lejárt token FIFO szerint évül el; az ÁFA nem fordul vissza (egycélú utalvány).
 5. Jóváírás (`ventpay:credit-token-order`) csak a **fel nem használt** értékre: a még álló

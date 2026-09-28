@@ -275,3 +275,33 @@ it('a token-csomagok fülén minden csomag látszik, a formázott árral és az 
 it('a token-csomagok fülét a támogatás nem látja — árak', function () {
     $this->withSession(($this->sessionAs)('support'))->get('/admin/catalog/token-packages')->assertForbidden();
 });
+
+it('a token-csomagok fülén más bérlő csomagja nem látszik', function () {
+    $other = Tenant::create(['slug' => 'cat-beta', 'name' => 'Beta Kft.', 'timezone' => 'UTC']);
+    app(TenantContext::class)->runFor($other->id, function (): void {
+        $packages = app(TokenPackages::class);
+        $packages->create('ventsign', 'beta-100', 'Béta', 100, null, 'standard', Money::of(1_000, $this->huf));
+    });
+
+    $rows = $this->withSession($this->session)->get('/admin/catalog/token-packages')->assertOk()->viewData('page')['props']['packages'];
+
+    expect(collect($rows)->pluck('key')->all())->not->toContain('beta-100');
+});
+
+it('a token-csomagok kulcs szerint lapoznak, átfedés nélkül — azonos kulcs két terméken is', function () {
+    $packages = app(TokenPackages::class);
+    $packages->create('ventsign', 'b-pack', 'B', 10, null, 'standard', Money::of(1_000, $this->huf));
+    $packages->create('ventsign', 'a-pack', 'A', 10, null, 'standard', Money::of(1_000, $this->huf));
+    // Ugyanaz a kulcs egy másik terméken: a döntetlent az azonosító bontja.
+    $packages->create('ventstudio', 'a-pack', 'A2', 10, null, 'standard', Money::of(1_000, $this->huf));
+
+    $first = $this->withSession($this->session)->get('/admin/catalog/token-packages?limit=2')->assertOk()->viewData('page')['props'];
+    $second = $this->withSession($this->session)->get('/admin/catalog/token-packages?limit=2&cursor='.urlencode((string) $first['nextCursor']))->assertOk()->viewData('page')['props'];
+
+    $keys = [...array_column($first['packages'], 'key'), ...array_column($second['packages'], 'key')];
+    $ids = [...array_column($first['packages'], 'id'), ...array_column($second['packages'], 'id')];
+
+    expect($keys)->toBe(['a-pack', 'a-pack', 'b-pack'])
+        ->and(array_unique($ids))->toHaveCount(3)
+        ->and($second['nextCursor'])->toBeNull();
+});
