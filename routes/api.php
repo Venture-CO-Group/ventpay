@@ -7,6 +7,8 @@ use App\Modules\Catalog\Http\Controllers\CouponController;
 use App\Modules\Catalog\Http\Controllers\PlanController;
 use App\Modules\Catalog\Http\Controllers\PlanVersionController;
 use App\Modules\Catalog\Http\Controllers\PriceController;
+use App\Modules\Catalog\Http\Controllers\SellableTokenPackageController;
+use App\Modules\Catalog\Http\Controllers\TokenPackageController;
 use App\Modules\Entitlements\Http\Controllers\EntitlementController;
 use App\Modules\Metering\Http\Controllers\TokenController;
 use App\Modules\Metering\Http\Controllers\UsageController;
@@ -83,10 +85,14 @@ Route::prefix('v1')
                 Route::get('ledger', [ReportingController::class, 'ledger']);
             });
 
+        // What a consumer app can sell (M6.4b): published, active packages.
+        Route::middleware('scope:tokens.read')->get('token-packages', [SellableTokenPackageController::class, 'index']);
+
         Route::prefix('catalog')->group(function (): void {
             Route::middleware('scope:catalog.read')->group(function (): void {
                 Route::get('plans', [PlanController::class, 'index']);
                 Route::get('plan-versions/{version}', [PlanVersionController::class, 'show']);
+                Route::get('token-packages', [TokenPackageController::class, 'index']);
             });
 
             Route::middleware(['scope:catalog.write', 'idempotency'])->group(function (): void {
@@ -96,6 +102,10 @@ Route::prefix('v1')
                 Route::post('plan-versions/{version}/features', [PlanVersionController::class, 'setFeature']);
                 Route::post('plan-versions/{version}/publish', [PlanVersionController::class, 'publish']);
                 Route::post('coupons', [CouponController::class, 'store']);
+                Route::post('token-packages', [TokenPackageController::class, 'store']);
+                Route::post('token-packages/{package}/publish', [TokenPackageController::class, 'publish']);
+                Route::post('token-packages/{package}/deactivate', [TokenPackageController::class, 'deactivate']);
+                Route::delete('token-packages/{package}', [TokenPackageController::class, 'discard']);
             });
         });
     });

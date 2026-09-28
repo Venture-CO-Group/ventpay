@@ -4,7 +4,7 @@
 döntések (2026-09-26)”): a token-csomag **egycélú utalvány**, az adó bekötése
 (#73) az M6.4b előtt. A nyitott kérdésekben (5. pont) a tulajdonos delegálta a
 döntést; ezek a 7. pontban állnak, és nem minősülnek szakmai adótanácsnak.
-PR 1 (leképzés + aranyminták): #71.
+PR 1 (leképzés + aranyminták): #71. PR 2 (Catalog: token-csomagok, `/v1/token-packages`): ez a packet.
 
 ## 0. Amire a terv épül — és egy nagyobb felismerés
 
