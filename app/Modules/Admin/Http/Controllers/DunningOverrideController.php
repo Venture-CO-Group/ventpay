@@ -13,8 +13,6 @@ use App\Modules\Dunning\Domain\DunningNotOverridable;
 use App\Modules\Dunning\Domain\DunningProcessNotFound;
 use App\Modules\Dunning\Domain\DunningTooSoon;
 use App\Modules\Identity\Domain\SsoIdentity;
-use App\Modules\Platform\Domain\Audit\AuditActor;
-use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use Closure;
 use Illuminate\Http\RedirectResponse;
 
@@ -35,7 +33,6 @@ final class DunningOverrideController
 {
     public function __construct(
         private readonly DunningProcesses $processes,
-        private readonly CurrentActor $actors,
     ) {}
 
     public function reschedule(string $process, DunningRescheduleRequest $request): RedirectResponse
@@ -71,10 +68,8 @@ final class DunningOverrideController
 
         $back = redirect("/admin/dunning/{$process}");
 
-        // The audit's actor is the person, by the pseudonymous ventSSO
-        // subject — never the e-mail address.
-        $this->actors->bind(AuditActor::member($identity->subject), $identity->roles);
-
+        // The audit's actor is the person — bound, with their roles, by
+        // RequireAdminSession for the whole request (HUMAN-QUEUE #58).
         try {
             $write();
         } catch (DunningProcessNotFound) {
@@ -85,8 +80,6 @@ final class DunningOverrideController
             return $back->withErrors(['override' => 'not_overridable'], $bag);
         } catch (DunningTooSoon) {
             return $back->withErrors(['override' => 'too_soon'], $bag);
-        } finally {
-            $this->actors->forget();
         }
 
         return $bag === 'stop' ? $back->with('overridden', ['action' => 'stop', 'at' => null, 'moved' => false]) : $back;

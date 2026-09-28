@@ -154,11 +154,17 @@ it('az újraküldés adminnal átmegy az őrön; szolgáltatás-kliensnek nem', 
 
     // Az őr után a kézbesítés keresése: egy nem létező azonosító már NEM
     // jogosultsági hiba.
+    $refused = false;
+
     try {
         app(WebhookDeadLetter::class)->resend('00000000-0000-0000-0000-000000000000');
-    } catch (Throwable $e) {
-        expect($e)->not->toBeInstanceOf(NotAllowed::class);
+    } catch (NotAllowed) {
+        $refused = true;
+    } catch (Throwable) {
+        // Past the guard: the delivery is looked up, and it does not exist.
     }
+
+    expect($refused)->toBeFalse();
 
     app(CurrentActor::class)->bind(AuditActor::serviceClient('ventsign'));
     expect(fn () => app(WebhookDeadLetter::class)->resend('00000000-0000-0000-0000-000000000000'))->toThrow(NotAllowed::class);

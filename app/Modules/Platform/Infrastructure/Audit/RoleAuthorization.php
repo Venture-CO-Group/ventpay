@@ -32,6 +32,11 @@ final readonly class RoleAuthorization implements Authorization
             // A command, a queue worker, the scheduler. NOT a web request with
             // nobody bound: an unbound actor defaults to the system, and a
             // screen that forgot to bind would otherwise pass every check.
+            //
+            // True for PHP-FPM today. Under a long-running server (Octane,
+            // RoadRunner, FrankenPHP) the SAPI is `cli` and this branch would
+            // open for web requests again — switching to one needs this
+            // reconsidered.
             return;
         }
 
