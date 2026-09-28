@@ -257,6 +257,10 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 ->where('status', DocumentStatus::Open->value)
                 ->update([
                     'status' => DocumentStatus::Paid->value,
+                    // What the payment covered (HUMAN-QUEUE #63): what was
+                    // still owed at this moment, which is what collection
+                    // charges. A later credit note's split is read from it.
+                    'paid_minor' => $this->toRef($row)->outstanding()->amountMinor,
                     'updated_at' => $now,
                 ]);
 
@@ -859,17 +863,17 @@ final class DatabaseBillingDocuments implements BillingDocuments
     ): array {
         $creditedSoFar = Money::of((int) $row->credited_total_minor, $currency);
 
-        // WHICH COUNTER-ACCOUNT. Paid means the money is here and has to go
-        // back; unpaid means the claim simply stops existing. Stated as two
-        // amounts rather than a flag because the mapping takes two amounts —
-        // and because the day a document can be part paid, this is the line
-        // that changes and nothing else.
-        $paid = $status === DocumentStatus::Paid;
-        $zero = Money::zero($currency);
+        // WHICH COUNTER-ACCOUNT, from what was PAID rather than from the
+        // status (HUMAN-QUEUE #63). What is still unpaid is released first —
+        // the claim simply stops existing —, and only the rest is money that
+        // arrived and has to go back. A document paid in full gives all of it
+        // back, an unpaid one releases all of it, and a part-paid one — which
+        // cannot happen yet — splits instead of silently booking one side.
+        $unpaid = (int) $row->total_minor - $creditedSoFar->amountMinor - (int) $row->paid_minor;
+        $relief = Money::of(max(0, min($amount->amountMinor, $unpaid)), $currency);
+        $refundDue = $amount->minus($relief);
 
         $now = Date::now();
-        $relief = $paid ? $zero : $amount;
-        $refundDue = $paid ? $amount : $zero;
 
         // The credit note itself, as a row. The running totals below are
         // the accumulator the limit check reads under the lock; THIS is

@@ -1255,7 +1255,10 @@ it('a fagyasztás ENGEDÉLYEZŐ lista: amit nem nevez meg, az nem mozdulhat', fu
     // szándékos mozdulat, amit ez a teszt kikényszerít: a leírás pillanata
     // mozdul egyszer, a leíráskor. Hogy CSAK egyszer, azt a következő teszt
     // méri — egy engedélyező listára tett oszlop nem szabadon írható oszlop.
-    $movable = ['status', 'voided_at', 'written_off_at', 'updated_at', 'credited_total_minor', 'credited_tax_minor', 'vat_reversed_at', 'billing_run_id'];
+    //
+    // A `paid_minor` 2026-09-28-án (HUMAN-QUEUE #63): a kifizetett összeg a
+    // kifizetéskor mozdul, és csak FELFELÉ — ezt a `CreditSplitTest` méri.
+    $movable = ['status', 'voided_at', 'written_off_at', 'updated_at', 'credited_total_minor', 'credited_tax_minor', 'vat_reversed_at', 'billing_run_id', 'paid_minor'];
 
     expect(sweep_at('2026-04-01T00:05:00'))->toBe(1);
 
