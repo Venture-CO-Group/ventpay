@@ -2326,7 +2326,7 @@ final class DatabasePayments implements Payments
             // happen where money is landing for the first time.
             $document = $this->documents->find($payment->billingDocumentId);
 
-            if ($document->status === DocumentStatus::Void || $document->status === DocumentStatus::Credited) {
+            if (in_array($document->status, [DocumentStatus::Void, DocumentStatus::Credited, DocumentStatus::Uncollectible], true)) {
                 // Money on a document that no longer exists — a token order
                 // voided while its charge was still waiting on the customer,
                 // or any void that raced a settlement. Marking it paid is
@@ -2337,7 +2337,9 @@ final class DatabasePayments implements Payments
                 //
                 // A document credited in full (HUMAN-QUEUE #65) is the same
                 // case: nothing is owed, and the money is not a payment of
-                // anything.
+                // anything. So is a written-off one: the claim was given up,
+                // and how money arriving on it is booked is an accountant's
+                // decision (HUMAN-QUEUE #91), not this method's.
 
                 $this->raiseMoneyAfterClose($payment, $document->status);
 
@@ -2346,14 +2348,33 @@ final class DatabasePayments implements Payments
 
             $arriving = $document->status !== DocumentStatus::Paid;
 
-            if ($arriving && $payment->amount->isGreaterThan($document->outstanding())) {
+            // Through the contract, not into Billing's table: the document is
+            // Billing's row, and reaching into it from here is a boundary
+            // crossing no import check would notice.
+            try {
+                $locked = $this->documents->markPaid($payment->billingDocumentId, (string) $payment->gatewayReference);
+            } catch (DocumentNoLongerPayable $closed) {
+                // Read open above, closed by the time the lock was ours: a
+                // void or a full credit note committed in between. Without
+                // this the refusal rolled the settlement back and the money
+                // stayed in the bank with no record and no alarm.
+                $this->raiseMoneyAfterClose($payment, $closed->status);
+
+                return;
+            }
+
+            // AFTER the mark, on the figure read under its lock — not the
+            // unlocked read above. A credit note committing in between would
+            // otherwise leave an overshoot unseen, or be reported beside
+            // `money_after_close` with an amount that was already stale.
+            if ($arriving && $payment->amount->isGreaterThan($locked->outstanding())) {
                 $this->outbox->recordOnce(
                     new OutboxEvent('payment.money_exceeds_outstanding', [
                         'payment_id' => $payment->id,
                         'billing_document_id' => $payment->billingDocumentId,
                         'customer_id' => $payment->customerId,
                         'amount_minor' => $payment->amount->amountMinor,
-                        'outstanding_minor' => $document->outstanding()->amountMinor,
+                        'outstanding_minor' => $locked->outstanding()->amountMinor,
                         'currency' => $payment->amount->currency->code,
                     ]),
                     // `recordOnce` although the guard above already makes
@@ -2368,21 +2389,6 @@ final class DatabasePayments implements Payments
                     // every pass of the dunning ladder.
                     'payment.money_exceeds_outstanding:'.$payment->id,
                 );
-            }
-
-            // Through the contract, not into Billing's table: the document is
-            // Billing's row, and reaching into it from here is a boundary
-            // crossing no import check would notice.
-            try {
-                $this->documents->markPaid($payment->billingDocumentId, (string) $payment->gatewayReference);
-            } catch (DocumentNoLongerPayable $closed) {
-                // Read open above, closed by the time the lock was ours: a
-                // void or a full credit note committed in between. Without
-                // this the refusal rolled the settlement back and the money
-                // stayed in the bank with no record and no alarm.
-                $this->raiseMoneyAfterClose($payment, $closed->status);
-
-                return;
             }
 
             // Once, whoever gets here. The settlement can be finished by the

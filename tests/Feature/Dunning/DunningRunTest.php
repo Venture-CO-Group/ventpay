@@ -505,8 +505,17 @@ it('a TELJESEN HELYESBÍTETT bizonylat kiszáll a behajtásból — nem mondja l
  * továbbra is dolgoznia kell rajtuk.
  */
 it('a RÉGI, nyitva maradt teljesen helyesbített bizonylat is kiszáll a behajtásból', function () {
-    fake_payments(fn (): PaymentRef => charged('failed'));
+    // A kísérlet-ág (`RunDunning`: open és nulla kintlévőség) a TERHELÉS
+    // ELŐTT zár. Ezt a terhelések száma méri: a létra saját lezárása
+    // ugyanarra az okra jutna, és egymagában zölden hagyná az ág törlését.
+    $charges = 0;
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        return charged('failed');
+    });
     dunning_start($this->documentId, $this->customerId);
+    $charges = 0;
 
     // Helyesbítő-sor is kell: a lezárás oka abból tudja, hogy helyesbítés
     // volt, nem csak nulla kintlévőség.
@@ -531,7 +540,8 @@ it('a RÉGI, nyitva maradt teljesen helyesbített bizonylat is kiszáll a behajt
         ->not->toBe(SubscriptionState::Canceled->value)
         ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('open')
         ->and($process->state)->toBe('stopped')
-        ->and($process->ended_reason)->toBe('document_credited');
+        ->and($process->ended_reason)->toBe('document_credited')
+        ->and($charges)->toBe(0);
 });
 
 it('a RÉSZLEGES helyesbítő és egy úton lévő fizetés ütközése NEM „elromlottunk”', function () {

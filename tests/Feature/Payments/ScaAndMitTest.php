@@ -1274,6 +1274,10 @@ it('a rendezés és a teljes helyesbítés VERSENYE sem nyeli el a pénzt — ri
     // commitol, a `markPaid` elutasítása az egész rendezést visszagörgette —
     // pénz a bankban, riasztás nélkül. A rés itt pontosan abban a pillanatban
     // nyílik: a fizetés `succeeded`-re lépése UTÁNI első olvasáskor.
+    //
+    // SZIMULÁCIÓ, nem valódi párhuzamosság: a figyelő ugyanazon a kapcsolaton,
+    // a rendezés tranzakciójában írja át a sort, SQL-szövegre illesztve. Egy
+    // lekérdezés-átírás ezt csendben kiütheti — ezért áll lent a `$raced`.
     $intent = stripe_body('payment_intent_requires_action');
     $reference = (string) $intent['id'];
 

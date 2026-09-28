@@ -235,7 +235,7 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 return;
             }
 
-            if ($status === DocumentStatus::Void || $status === DocumentStatus::Credited) {
+            if ($status === DocumentStatus::Void || $status === DocumentStatus::Credited || $status === DocumentStatus::Uncollectible) {
                 // Closed without being paid. Typed, because a settlement that
                 // lost the race to this close has real money to raise.
                 throw new DocumentNoLongerPayable($documentId, $status);

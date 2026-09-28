@@ -7,8 +7,8 @@ namespace App\Modules\Billing\Domain\Documents;
 use InvalidArgumentException;
 
 /**
- * A document closed without being paid — voided, or credited in full — was
- * asked to be marked paid.
+ * A document closed without being paid — voided, credited in full, or
+ * written off — was asked to be marked paid.
  *
  * Its own type because the caller has to tell it apart from a mistake. A
  * settlement that read the document open and lost the race to a void or a
