@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Catalog\Infrastructure;
 
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
+use App\Modules\Catalog\Domain\TokenPackagePage;
 use App\Modules\Catalog\Domain\TokenPackageRef;
 use App\Modules\Catalog\Domain\TokenPackageRejected;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
@@ -12,6 +13,7 @@ use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Support\Http\CursorPage;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -264,6 +266,25 @@ final class DatabaseTokenPackages implements TokenPackages
         }
 
         return $packages;
+    }
+
+    public function browse(?string $cursor, int $limit): TokenPackagePage
+    {
+        $page = CursorPage::from(
+            $this->table('token_packages')->select(['id', 'key']),
+            cursor: $cursor,
+            limit: $limit,
+            column: 'key',
+            tiebreak: 'id',
+        );
+
+        $ids = $page->items->map(fn (object $row): string => (string) $row->id)->all();
+        $packages = $this->packages($ids);
+
+        return new TokenPackagePage(
+            array_values(array_map(fn (string $id): TokenPackageRef => $packages[$id], $ids)),
+            $page->nextCursor,
+        );
     }
 
     public function priceFor(string $packageId, string $currency): Money

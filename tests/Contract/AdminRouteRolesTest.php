@@ -39,6 +39,7 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'GET admin/catalog' => 'finance',
         'GET admin/catalog/plans/{plan}' => 'finance',
         'GET admin/catalog/coupons' => 'finance',
+        'GET admin/catalog/token-packages' => 'finance',
         // A legszélesebb rálátás.
         'GET admin/audit' => 'admin',
         // Minden bérlő egyszerre, összesítve.

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Domain\Contracts;
 
+use App\Modules\Catalog\Domain\TokenPackagePage;
 use App\Modules\Catalog\Domain\TokenPackageRef;
 use App\Modules\Platform\Domain\Money\Money;
 
@@ -65,6 +66,12 @@ interface TokenPackages
      * @return array<string, TokenPackageRef>
      */
     public function packages(array $packageIds): array;
+
+    /**
+     * Every package of the tenant, drafts and retired ones too, by key —
+     * cursor-paged, for the admin console.
+     */
+    public function browse(?string $cursor, int $limit): TokenPackagePage;
 
     public function priceFor(string $packageId, string $currency): Money;
 }

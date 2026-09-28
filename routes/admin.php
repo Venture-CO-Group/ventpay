@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Admin\Http\Controllers\AuditController;
 use App\Modules\Admin\Http\Controllers\CatalogueController;
 use App\Modules\Admin\Http\Controllers\CataloguePlanController;
+use App\Modules\Admin\Http\Controllers\CatalogueTokenPackagesController;
 use App\Modules\Admin\Http\Controllers\ConnectorsController;
 use App\Modules\Admin\Http\Controllers\CouponsController;
 use App\Modules\Admin\Http\Controllers\CustomerController;
@@ -97,6 +98,7 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::get('/catalog', CatalogueController::class)->name('catalog');
             Route::get('/catalog/plans/{plan}', CataloguePlanController::class)->name('catalog.plan');
             Route::get('/catalog/coupons', CouponsController::class)->name('catalog.coupons');
+            Route::get('/catalog/token-packages', CatalogueTokenPackagesController::class)->name('catalog.token-packages');
         });
 
         // Every write, who and what changed: the widest view there is, so

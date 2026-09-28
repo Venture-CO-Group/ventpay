@@ -4,7 +4,7 @@
 döntések (2026-09-26)”): a token-csomag **egycélú utalvány**, az adó bekötése
 (#73) az M6.4b előtt. A nyitott kérdésekben (5. pont) a tulajdonos delegálta a
 döntést; ezek a 7. pontban állnak, és nem minősülnek szakmai adótanácsnak.
-PR 1 (leképzés + aranyminták): #71. PR 2 (Catalog: token-csomagok, `/v1/token-packages`): #72. PR 3 (egyszeri token-bizonylat, Tax, `token_package.purchased`/`voided`): #73. PR 4 (rendelés, `/v1/token-orders`): #74 — a 7. pont PR 4-es feltételei teljesítve: nyitás és véglegesítés egy folyamatban; parkolt draft csak a teljesítés napján belül véglegesedik, utána lemondott (`abandonDraft`, könyvelés nélkül, a vevő törlését sem akasztja meg); a dunning a void előtt visszamondja az élő terhelést; a void utáni pénz `payment.money_after_close` riasztást ad. PR 5 (Metering: fizetett tétel, tételérték, `tokens.*`): #75 — a 7. pont PR 5-ös feltételei: `Allocator::largestRemainder` [elvitt, megmaradó] arányban, property-teszt a felszabadítások összegére, a `tokens.*` payload a tétel és a bizonylat azonosítójával, overdraft-rendezés tesztje. PR 6 (jóváírás token-bizonylaton): ez a packet — a 7. pont PR 6-os feltételei: csak a fel nem használt érték írható jóvá (a tétel még álló tokenjei a tárcából visszavonódnak, a jóváírás nettója pontosan az ő értékük, egy tranzakcióban), az adó a még álló adó azonos aránya egy kerekítéssel, és új aranyminta (25) a részfogyasztás utáni jóváírásra.
+PR 1 (leképzés + aranyminták): #71. PR 2 (Catalog: token-csomagok, `/v1/token-packages`): #72. PR 3 (egyszeri token-bizonylat, Tax, `token_package.purchased`/`voided`): #73. PR 4 (rendelés, `/v1/token-orders`): #74 — a 7. pont PR 4-es feltételei teljesítve: nyitás és véglegesítés egy folyamatban; parkolt draft csak a teljesítés napján belül véglegesedik, utána lemondott (`abandonDraft`, könyvelés nélkül, a vevő törlését sem akasztja meg); a dunning a void előtt visszamondja az élő terhelést; a void utáni pénz `payment.money_after_close` riasztást ad. PR 5 (Metering: fizetett tétel, tételérték, `tokens.*`): #75 — a 7. pont PR 5-ös feltételei: `Allocator::largestRemainder` [elvitt, megmaradó] arányban, property-teszt a felszabadítások összegére, a `tokens.*` payload a tétel és a bizonylat azonosítójával, overdraft-rendezés tesztje. PR 6 (jóváírás token-bizonylaton): #76 — a 7. pont PR 6-os feltételei: csak a fel nem használt érték írható jóvá (a tétel még álló tokenjei a tárcából visszavonódnak, a jóváírás nettója pontosan az ő értékük, egy tranzakcióban), az adó a még álló adó azonos aránya egy kerekítéssel, és új aranyminta (25) a részfogyasztás utáni jóváírásra.
 
 ## 0. Amire a terv épül — és egy nagyobb felismerés
 
@@ -171,3 +171,9 @@ kérte. A 5. pont kérdéseire a tulajdonos delegálásából hozott döntések:
   lehet — sorzárral, a fogyasztási allokációval egy tranzakcióban; a jóváírás
   adója a fel nem használt nettó × kulcs, egy kerekítéssel; új aranyminta a
   „részfogyasztás után jóváírás” esetre.
+
+**PR 7 (admin + spec):** az admin katalógusban token-csomag fül (csak olvasás, `finance`-tól),
+a spec 16.2 a láncot írja le. **A terv ezzel lezárult.** Élesítés előtti nyitott tételek:
+HUMAN-QUEUE #82 (overdraft, lejárt utalvány bevétele, Áfa tv. hivatkozás), #84 (a számla
+szövege), #85 (void utáni pénz), #86 (`requires_confirmation`), #87 (chargeback), #88
+(`paid_at`), #89 (a helyesbítő ÁFA-módszere), és a kulcsok betöltése (#45).
