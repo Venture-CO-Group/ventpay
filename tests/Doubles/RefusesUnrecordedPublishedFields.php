@@ -22,6 +22,10 @@ use LogicException;
  * each field is either recorded as published or named internal, or the test
  * fails. Deciding which is a `/v1` decision, and this makes it one somebody
  * has to take.
+ *
+ * IT MEASURES ONLY THE BRANCHES THAT RUN. A producer branch no test executes
+ * is not compared — a new producer of a publishable event needs a test that
+ * records it, not only a line in the list.
  */
 final readonly class RefusesUnrecordedPublishedFields implements Outbox
 {
@@ -48,7 +52,17 @@ final readonly class RefusesUnrecordedPublishedFields implements Outbox
             return;
         }
 
-        foreach (array_keys($event->payload) as $field) {
+        foreach ($event->payload as $field => $value) {
+            if (in_array($field, $listed, true) && is_array($value)) {
+                // The publisher drops it (nothing nested has been decided on),
+                // so a listed field would vanish exactly as an unlisted one.
+                throw new LogicException(sprintf(
+                    'The %s event carries `%s` as an array; a published field is a scalar, and this one would not be published.',
+                    $event->name,
+                    $field,
+                ));
+            }
+
             if (! in_array($field, $listed, true) && ! PublishedPayload::isInternal((string) $field)) {
                 throw new LogicException(sprintf(
                     'The %s event carries `%s`, which is neither in ventpay.webhooks.published_fields nor internal to PublishedPayload. Decide which.',

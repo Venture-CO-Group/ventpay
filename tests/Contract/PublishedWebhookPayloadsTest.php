@@ -2,8 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Modules\Platform\Domain\Contracts\Outbox;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Webhooks\Domain\PublishedPayload;
 use Illuminate\Support\Facades\Config;
+use Tests\Doubles\RefusesUnrecordedPublishedFields;
 
 /**
  * Amit egy publikált esemény VISZ, az a szerződés része.
@@ -116,4 +119,45 @@ it('listázott mező tömbértéke nem megy ki — beágyazott tartalomról senk
         'amount_minor' => 1_000,
         'currency' => 'HUF',
     ]);
+});
+
+it('a teszt-őr a listán nem szereplő, nem belső mezőre megáll', function () {
+    $guard = new RefusesUnrecordedPublishedFields(app(Outbox::class));
+
+    expect(fn () => $guard->record(new OutboxEvent('payment.succeeded', ['payment_id' => 'p', 'gateway_fee_minor' => 35])))
+        ->toThrow(LogicException::class, '`gateway_fee_minor`');
+});
+
+it('a teszt-őr a listázott mező tömbértékére is megáll — az is szó nélkül esne ki', function () {
+    $guard = new RefusesUnrecordedPublishedFields(app(Outbox::class));
+
+    expect(fn () => $guard->record(new OutboxEvent('payment.succeeded', ['payment_id' => ['id' => 'p']])))
+        ->toThrow(LogicException::class, 'as an array');
+});
+
+it('a teszt-őr a belső mezőt és a nem publikálható eseményt átengedi', function () {
+    $recorded = [];
+    $inner = new class($recorded) implements Outbox
+    {
+        /** @param  list<string>  $recorded */
+        public function __construct(private array &$recorded) {}
+
+        public function record(OutboxEvent $event): void
+        {
+            $this->recorded[] = $event->name;
+        }
+
+        public function recordOnce(OutboxEvent $event, string $dedupeKey): bool
+        {
+            $this->recorded[] = $event->name;
+
+            return true;
+        }
+    };
+    $guard = new RefusesUnrecordedPublishedFields($inner);
+
+    $guard->record(new OutboxEvent('billing_document.finalized', ['billing_document_id' => 'd', 'ledger_scope' => 'token_package']));
+    $guard->recordOnce(new OutboxEvent('tokens.consumed', ['wallet_id' => 'w', 'anything' => [1]]), 'k');
+
+    expect($recorded)->toBe(['billing_document.finalized', 'tokens.consumed']);
 });
