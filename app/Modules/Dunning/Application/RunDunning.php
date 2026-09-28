@@ -485,6 +485,16 @@ final readonly class RunDunning
         // Idempotent in Billing: a document already written off comes back
         // unchanged. The status and the ledger event move together there, in
         // one transaction, so "written off" and "booked" cannot disagree.
+        if ($this->documents->find($billingDocumentId)->sellsTokens()) {
+            // A token package is voided, not written off (M6.4b, decision
+            // 5.4): unpaid, its tokens never reached the wallet, so the sale
+            // simply did not happen — and a write-off would book a loss
+            // against a liability that was never released.
+            $this->documents->void($billingDocumentId, 'dunning:unpaid_token_package');
+
+            return;
+        }
+
         $this->documents->writeOff($billingDocumentId, 'dunning:uncollectible');
     }
 

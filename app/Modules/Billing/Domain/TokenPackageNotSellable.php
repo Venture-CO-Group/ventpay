@@ -1,0 +1,33 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Billing\Domain;
+
+use App\Modules\Platform\Domain\Problem\Conflict;
+use RuntimeException;
+
+/**
+ * A token package that is not on sale: a draft can still change under the
+ * order, and one taken off sale is not offered again.
+ */
+final class TokenPackageNotSellable extends RuntimeException implements Conflict
+{
+    public static function of(string $packageId): self
+    {
+        return new self("Token package {$packageId} is not on sale.");
+    }
+
+    public static function currency(string $packageId, string $currency): self
+    {
+        // v1 sells forint packages only (M6.4b plan, 5.6): a foreign-currency
+        // fiscal document cannot be issued, and a foreign-currency release of
+        // the liability is not built.
+        return new self("Token package {$packageId} is priced in {$currency}; only HUF packages are sold.");
+    }
+
+    public function problemType(): string
+    {
+        return 'token-package-not-sellable';
+    }
+}

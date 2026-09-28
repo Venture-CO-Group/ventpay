@@ -181,6 +181,7 @@ export default {
         usage: 'Használat',
         one_time: 'Egyszeri',
         discount: 'Kedvezmény',
+        token_package: 'Token-csomag',
     },
     taxTreatment: {
         domestic: 'Belföldi',

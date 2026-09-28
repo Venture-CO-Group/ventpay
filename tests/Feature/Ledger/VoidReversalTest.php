@@ -3,7 +3,10 @@
 declare(strict_types=1);
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
 use App\Modules\Billing\Domain\Documents\VoidEvent;
+use App\Modules\Catalog\Domain\Contracts\TokenPackages;
+use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Ledger\Application\PostLedgerEntries;
 use App\Modules\Ledger\Domain\UnmappedLedgerEvent;
 use App\Modules\Platform\Domain\Contracts\Currencies;
@@ -212,8 +215,11 @@ it('a webhook NEM viszi ki a ledger belső mezőit', function () {
 
     $published = app(PublishedPayload::class)->of(($this->eventFor)('billing_document.voided', $id)->payload);
 
+    // `source` (M6.4b) a szándékos, publikált bővítés: a fogyasztó ebből
+    // tudja, hogy előfizetéses vagy token-bizonylat — a `ledger_*` továbbra
+    // sem megy ki.
     expect(array_keys($published))->toEqualCanonicalizing(
-        ['billing_document_id', 'subscription_id', 'reason', 'total_minor', 'currency']
+        ['billing_document_id', 'source', 'subscription_id', 'reason', 'total_minor', 'currency']
     );
 });
 
@@ -276,3 +282,23 @@ it('a ledger_fx_as_of üres vagy relatív értéke HIBA, nem csendben a mai nap'
         $this->tenant->id,
     )))->toThrow(UnmappedLedgerEvent::class);
 })->with(['üres' => '', 'most' => 'now', 'holnap' => 'tomorrow', 'csak dátum szóközzel' => '2026-08-10 10:00']);
+
+it('a visszajátszás a token-bizonylatot kihagyja — azt a token_package.voided könyveli', function () {
+    // M6.4b: a scope-olt `billing_document.voided`-ot a ledger kihagyja. Ha a
+    // parancs mégis elküldené, „könyvelt"-nek számolná, és a riport hamis
+    // visszafordítást mutatna; ha a párját kezelné, kétszer fordítana vissza.
+    untaxed_customer($customerId = app(Customers::class)->create('Token Vevő')->id);
+
+    $packages = app(TokenPackages::class);
+    $package = $packages->publish($packages->create('ventsign', 'signatures-100', '100 aláírás', 100, null, 'standard', Money::of(50_000, $this->huf))->id);
+
+    $document = app(TokenPackageDocuments::class)->open((string) Str::uuid(), $customerId, $package->id);
+    app(BillingDocuments::class)->finalize($document->id);
+    app(BillingDocuments::class)->void($document->id, 'teszt');
+
+    $this->artisan('ventpay:ledger-backfill-voids')
+        ->expectsOutputToContain('0 reversed now, 0 already reversed, 1 with nothing to reverse here')
+        ->assertSuccessful();
+
+    expect(DB::table('journal_entries')->count())->toBe(0);
+});

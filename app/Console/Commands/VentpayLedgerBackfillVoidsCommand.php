@@ -70,6 +70,17 @@ final class VentpayLedgerBackfillVoidsCommand extends Command
                     $page = $documents->page($cursor, 100, DocumentStatus::Void);
 
                     foreach ($page->documents as $document) {
+                        if ($document->sellsTokens()) {
+                            // Booked by `token_package.voided`, written with
+                            // the void since the day token documents exist
+                            // (M6.4b); the scoped `billing_document.voided`
+                            // books nothing. There is no backlog to fill, and
+                            // counting it as reversed would be a false claim.
+                            $counts[2]++;
+
+                            continue;
+                        }
+
                         if ($document->outstanding()->isZero()) {
                             // Credited in full before the void: every share was
                             // already reversed by the credit notes themselves.
@@ -141,7 +152,7 @@ final class VentpayLedgerBackfillVoidsCommand extends Command
 
             if ($booked + $already + $nothing + $refused > 0) {
                 $this->line(sprintf(
-                    '%s: %d reversed now, %d already reversed, %d fully credited before the void, %d refused.',
+                    '%s: %d reversed now, %d already reversed, %d with nothing to reverse here (credited in full, or a token package booked by its own event), %d refused.',
                     $tenant->slug, $booked, $already, $nothing, $refused,
                 ));
             }

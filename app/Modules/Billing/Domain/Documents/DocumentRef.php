@@ -14,7 +14,8 @@ final readonly class DocumentRef
 {
     public function __construct(
         public string $id,
-        public string $subscriptionId,
+        /** Null exactly when the document sells a token package (M6.4b). */
+        public ?string $subscriptionId,
         public string $customerId,
         public DocumentStatus $status,
         public Carbon $periodStart,
@@ -43,7 +44,13 @@ final readonly class DocumentRef
          * and the tax stays on the receivable meanwhile.
          */
         public ?Carbon $vatReversedAt = null,
+        public DocumentSource $source = DocumentSource::Subscription,
     ) {}
+
+    public function sellsTokens(): bool
+    {
+        return $this->source === DocumentSource::TokenPackage;
+    }
 
     /**
      * What is still owed on this document: the total less what has been

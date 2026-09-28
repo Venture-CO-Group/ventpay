@@ -26,6 +26,9 @@ enum LineKind: string
     /** Negative, and its own line rather than a changed unit price. */
     case Discount = 'discount';
 
+    /** A one-off token package — a single-purpose voucher (M6.4b). */
+    case TokenPackage = 'token_package';
+
     public static function fromProration(ProrationLineKind $kind): self
     {
         return match ($kind) {

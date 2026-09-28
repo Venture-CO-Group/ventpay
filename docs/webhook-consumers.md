@@ -53,6 +53,15 @@ kérdezz vissza a `/v1` API-n.
 `note`, `description`), az `[not published]` értékkel érkezik. Belül hasznos,
 egy bizalmi határon át nem.
 
+### 3.0 A `billing_document.*` események forrása (M6.4b)
+
+A `billing_document.finalized`, `.paid` és `.voided` mostantól `source` mezőt
+visz: `subscription` vagy `token_package`. Token-csomag bizonylatánál nincs
+előfizetés, ezért ott a **`subscription_id` `null`**. Ez bővítés: egyetlen
+meglévő bizonylat sem változik, de aki eddig mindig szöveget várt a
+`subscription_id` helyén, annak a `source` mezőt kell néznie, nem a null-ból
+következtetnie.
+
 ## 3.1 Kulcsforgatás — és ami szivárgáskor történik
 
 Tervezett cserénél a régi kulcs egy ablakon át elfogadott marad, és mindkét
