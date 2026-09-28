@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -32,19 +33,9 @@ return new class extends Migration
             $table->bigInteger('paid_minor')->default(0);
         });
 
-        // The trigger first: the backfill moves a column the old function has
-        // never heard of, and on a paid document it would refuse it.
         $this->freeze(['paid', 'void', 'uncollectible', 'credited'], true);
 
-        DB::statement(
-            "update billing_documents d
-                set paid_minor = d.total_minor - coalesce((
-                    select sum(c.receivable_relief_minor)
-                      from billing_document_credits c
-                     where c.billing_document_id = d.id
-                ), 0)
-              where d.status = 'paid'"
-        );
+        $this->backfill();
 
         DB::statement(
             'alter table billing_documents add constraint billing_documents_paid_within_total
@@ -52,8 +43,80 @@ return new class extends Migration
         );
     }
 
+    /**
+     * The backfill, run where row level security cannot hide it.
+     *
+     * Both tables are under `force row level security`, which binds the owner
+     * too, and a migration binds no tenant: a plain UPDATE touches NO row on
+     * any deployment whose owner is not a superuser — silently, with every
+     * paid document left at 0, and the next credit note releasing a settled
+     * claim a second time. Dev and CI never show it (their owner has
+     * BYPASSRLS), so FORCE is lifted for the length of the write, as
+     * `2026_09_28_100000`'s count does, and the result is checked.
+     *
+     * The freeze trigger is disabled for the write: it lets `paid_minor` move
+     * only with `open → paid`, and these documents are paid already.
+     */
+    private function backfill(): void
+    {
+        $tables = ['billing_documents', 'billing_document_credits'];
+
+        foreach ($tables as $table) {
+            try {
+                DB::statement("alter table {$table} no force row level security");
+            } catch (QueryException $exception) {
+                throw new RuntimeException(
+                    "Cannot backfill paid_minor: row level security hides part of {$table} from this role, "
+                    .'so the update would silently touch nothing. Run this migration as the table owner. ('
+                    .$exception->getMessage().')'
+                );
+            }
+        }
+
+        try {
+            DB::statement('alter table billing_documents disable trigger billing_documents_frozen');
+
+            try {
+                DB::statement(
+                    "update billing_documents d
+                        set paid_minor = d.total_minor - coalesce((
+                            select sum(c.receivable_relief_minor)
+                              from billing_document_credits c
+                             where c.billing_document_id = d.id
+                        ), 0)
+                      where d.status = 'paid'"
+                );
+            } finally {
+                DB::statement('alter table billing_documents enable trigger billing_documents_frozen');
+            }
+
+            /** @var object{wrong: int} $check */
+            $check = DB::selectOne(
+                "select count(*) as wrong
+                   from billing_documents d
+                  where d.status = 'paid'
+                    and d.paid_minor <> d.total_minor - coalesce((
+                        select sum(c.receivable_relief_minor)
+                          from billing_document_credits c
+                         where c.billing_document_id = d.id
+                    ), 0)"
+            );
+
+            if ((int) $check->wrong > 0) {
+                throw new RuntimeException("{$check->wrong} paid billing documents did not receive their paid amount.");
+            }
+        } finally {
+            foreach ($tables as $table) {
+                DB::statement("alter table {$table} force row level security");
+            }
+        }
+    }
+
     public function down(): void
     {
+        // paid_minor is lost on the way down. Harmless while every payment is
+        // a full one — the up() backfill recomputes it exactly — and the day
+        // part payments exist, this rollback has to refuse instead.
         DB::statement('alter table billing_documents drop constraint billing_documents_paid_within_total');
 
         $this->freeze(['paid', 'void', 'uncollectible', 'credited'], false);
@@ -64,8 +127,8 @@ return new class extends Migration
     }
 
     /**
-     * The freeze trigger of 2026_10_22, with `paid_minor` movable — upward
-     * only — in up, and exactly as before in down.
+     * The freeze trigger of 2026_10_22, with `paid_minor` movable in up —
+     * upward, and only with `open → paid` — and exactly as before in down.
      *
      * @param  list<string>  $fromOpen
      */
@@ -81,11 +144,20 @@ return new class extends Migration
         $movable = $paidMinor ? ",\n                    'paid_minor'" : '';
         $paidOnce = $paidMinor ? <<<'SQL'
 
-                -- What was paid only grows: a payment that has happened does
-                -- not un-happen, and a credit note's split is read from it.
+                -- What was paid only grows, and only when an open document is
+                -- paid: a credit note's split is read from it, and a raise on
+                -- an open document would owe back money that never arrived.
                 if new.paid_minor < old.paid_minor then
                     raise exception
                         'What was paid on billing document % cannot go down.', old.id
+                        using errcode = 'restrict_violation';
+                end if;
+
+                if new.paid_minor is distinct from old.paid_minor
+                    and not (old.status = 'open' and new.status = 'paid')
+                then
+                    raise exception
+                        'What was paid on billing document % moves only when it is paid.', old.id
                         using errcode = 'restrict_violation';
                 end if;
             SQL : '';

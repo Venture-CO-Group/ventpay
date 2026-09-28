@@ -73,69 +73,32 @@ it('a kifizetés rögzíti, MENNYIT fedezett — a kintlévőséget, nem a vég�
     expect((int) DB::table('billing_documents')->where('id', $documentId)->value('paid_minor'))->toBe(10_000);
 });
 
-it('a RÉSZBEN fizetett bizonylat helyesbítője előbb a kifizetetlen részt engedi el, a maradék visszajáró', function () {
+it('a VALÓDI úton: helyesbítő, kifizetés, újabb helyesbítő — a második egészében visszajáró', function () {
     $documentId = split_document();
 
-    // Részfizetés ma nem érhető el az alkalmazásból; a sor az, amit egy
-    // jövőbeli részfizetés írna. A trigger felfelé engedi.
-    DB::table('billing_documents')->where('id', $documentId)->update(['paid_minor' => 4_000]);
+    $this->documents->credit($documentId, Money::of(2_700, $this->huf), 'Előbb', 'k-1');
+    $this->documents->markPaid($documentId, 'pi_teszt');
+    $this->documents->credit($documentId, Money::of(4_000, $this->huf), 'Utána', 'k-2');
 
-    $this->documents->credit($documentId, Money::of(10_000, $this->huf), 'Elállás', 'k-1');
-
-    // 12 700 − 4 000 = 8 700 kifizetetlen: az elengedhető; a maradék 1 300
-    // megérkezett pénz, ami visszajár.
-    expect(split_of_credit($documentId, 'k-1'))->toBe(['relief' => 8_700, 'refund' => 1_300]);
+    // Az első a még kifizetetlen követelést engedte el; a második már
+    // beérkezett pénzre szól.
+    expect(split_of_credit($documentId, 'k-1'))->toBe(['relief' => 2_700, 'refund' => 0])
+        ->and(split_of_credit($documentId, 'k-2'))->toBe(['relief' => 0, 'refund' => 4_000]);
 });
 
-it('a felosztás VÉLETLEN fizetéseken és helyesbítőkön is kiadja az összeget, és nem enged el többet a kifizetetlennél', function () {
-    mt_srand(6_3);
-
-    for ($round = 0; $round < 40; $round++) {
-        $total = mt_rand(1, 500_000);
-        $documentId = split_document($total, intdiv($total, 5));
-        $paid = mt_rand(0, $total);
-        DB::table('billing_documents')->where('id', $documentId)->update(['paid_minor' => $paid]);
-
-        $credited = 0;
-        $released = 0;
-
-        foreach (range(1, mt_rand(1, 4)) as $i) {
-            $left = $total - $credited;
-
-            if ($left === 0) {
-                break;
-            }
-
-            $amount = mt_rand(1, $left);
-            $this->documents->credit($documentId, Money::of($amount, $this->huf), 'kör', "k-{$round}-{$i}");
-
-            $split = split_of_credit($documentId, "k-{$round}-{$i}");
-            $unpaid = max(0, $total - $credited - $paid);
-
-            expect($split['relief'] + $split['refund'])->toBe($amount)
-                ->and($split['relief'])->toBe(min($amount, $unpaid))
-                ->and($split['refund'])->toBeGreaterThanOrEqual(0);
-
-            $credited += $amount;
-            $released += $split['relief'];
-        }
-
-        // Összesen soha nem enged el többet, mint ami kifizetetlen volt.
-        expect($released)->toBeLessThanOrEqual($total - $paid);
-    }
-});
-
-it('a kifizetett összeg nem csökkenhet', function () {
+it('a kifizetett összeg csak a kifizetéssel mozdul — nyitott bizonylaton nem', function () {
+    // Egy nyitott bizonylaton emelt `paid_minor` visszajárót könyveltetne
+    // olyan pénzre, ami meg sem érkezett.
     $documentId = split_document();
-    DB::table('billing_documents')->where('id', $documentId)->update(['paid_minor' => 4_000]);
 
-    expect(fn () => DB::table('billing_documents')->where('id', $documentId)->update(['paid_minor' => 3_000]))
+    expect(fn () => DB::table('billing_documents')->where('id', $documentId)->update(['paid_minor' => 4_000]))
+        ->toThrow(QueryException::class, 'moves only when it is paid');
+});
+
+it('a kifizetett bizonylaton sem írható át utólag', function () {
+    $documentId = split_document();
+    $this->documents->markPaid($documentId, 'pi_teszt');
+
+    expect(fn () => DB::table('billing_documents')->where('id', $documentId)->update(['paid_minor' => 12_700 - 1]))
         ->toThrow(QueryException::class, 'cannot go down');
-});
-
-it('a kifizetett összeg nem lépheti túl a végösszeget', function () {
-    $documentId = split_document();
-
-    expect(fn () => DB::table('billing_documents')->where('id', $documentId)->update(['paid_minor' => 12_701]))
-        ->toThrow(QueryException::class, 'billing_documents_paid_within_total');
 });

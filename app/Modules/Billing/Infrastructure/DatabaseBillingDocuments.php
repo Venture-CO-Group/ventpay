@@ -6,6 +6,7 @@ namespace App\Modules\Billing\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Documents\CreditNoteRef;
+use App\Modules\Billing\Domain\Documents\CreditSplit;
 use App\Modules\Billing\Domain\Documents\DocumentNoLongerPayable;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\DocumentSource;
@@ -864,14 +865,20 @@ final class DatabaseBillingDocuments implements BillingDocuments
         $creditedSoFar = Money::of((int) $row->credited_total_minor, $currency);
 
         // WHICH COUNTER-ACCOUNT, from what was PAID rather than from the
-        // status (HUMAN-QUEUE #63). What is still unpaid is released first —
-        // the claim simply stops existing —, and only the rest is money that
-        // arrived and has to go back. A document paid in full gives all of it
-        // back, an unpaid one releases all of it, and a part-paid one — which
-        // cannot happen yet — splits instead of silently booking one side.
-        $unpaid = (int) $row->total_minor - $creditedSoFar->amountMinor - (int) $row->paid_minor;
-        $relief = Money::of(max(0, min($amount->amountMinor, $unpaid)), $currency);
-        $refundDue = $amount->minus($relief);
+        // status (HUMAN-QUEUE #63) — see `CreditSplit`.
+        //
+        // `paid_minor` is what the payment SETTLED on this document, not the
+        // money that arrived: a charge that raced a credit note brings in more
+        // than it settles, and that difference is `money_exceeds_outstanding`
+        // for a person to give back, not something a credit note refunds.
+        $split = CreditSplit::of(
+            $amount,
+            Money::of((int) $row->total_minor, $currency),
+            $creditedSoFar,
+            Money::of((int) $row->paid_minor, $currency),
+        );
+        $relief = $split->relief;
+        $refundDue = $split->refundDue;
 
         $now = Date::now();
 
