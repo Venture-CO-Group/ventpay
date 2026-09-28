@@ -268,10 +268,10 @@ return [
          * it here — a `/v1` addition made on purpose.
          */
         'published_fields' => [
-            'subscription.created' => ['subscription_id', 'customer_id', 'state', 'plan_version_id'],
-            'subscription.changed' => ['subscription_id', 'customer_id', 'state', 'plan_version_id'],
-            'subscription.canceled' => ['subscription_id', 'customer_id', 'state', 'plan_version_id'],
-            'entitlement.changed' => ['customer_id', 'etag'],
+            'subscription.created' => ['subscription_id', 'customer_id', 'plan_version_id', 'state', 'currency'],
+            'subscription.changed' => ['subscription_id', 'customer_id', 'from', 'to', 'reason', 'change', 'plan_version_id', 'effective'],
+            'subscription.canceled' => ['subscription_id', 'customer_id', 'from', 'to', 'reason'],
+            'entitlement.changed' => ['customer_id', 'version', 'plan', 'status', 'access', 'etag'],
             // `source` (M6.4b): `subscription` or `token_package`. A token
             // package's document has no subscription — `subscription_id` is
             // null there — and a consumer should read which it is, not infer
@@ -298,20 +298,20 @@ return [
             // them by name.
             'billing_document.credited' => ['credit_id', 'billing_document_id', 'source', 'subscription_id', 'customer_id', 'reason', 'total_minor', 'tax_minor', 'currency', 'occurred_at'],
             'payment.succeeded' => ['payment_id', 'billing_document_id', 'customer_id', 'amount_minor', 'currency'],
-            'payment.failed' => ['payment_id', 'billing_document_id', 'customer_id', 'failure_code'],
-            'payment.refunded' => ['payment_id', 'refund_id', 'amount_minor', 'currency'],
-            'payment.requires_action' => ['payment_id', 'billing_document_id', 'customer_id'],
-            'dispute.opened' => ['dispute_id', 'payment_id', 'amount_minor', 'currency'],
-            'dispute.lost' => ['dispute_id', 'payment_id', 'amount_minor', 'currency'],
-            'dispute.won' => ['dispute_id', 'payment_id', 'amount_minor', 'currency'],
+            'payment.failed' => ['payment_id', 'billing_document_id', 'customer_id', 'payment_state', 'failure_code', 'retryable', 'needs_customer'],
+            'payment.refunded' => ['payment_id', 'refund_id', 'amount_minor', 'currency', 'reason_code', 'state'],
+            'payment.requires_action' => ['payment_id', 'billing_document_id', 'customer_id', 'off_session', 'action_url'],
+            'dispute.opened' => ['dispute_id', 'payment_id', 'customer_id', 'state', 'amount_minor', 'currency', 'respond_by', 'exceeds_payment'],
+            'dispute.lost' => ['dispute_id', 'payment_id', 'customer_id', 'billing_document_id', 'amount_minor', 'currency', 'entitlement_decision'],
+            'dispute.won' => ['dispute_id', 'payment_id', 'customer_id', 'amount_minor', 'currency'],
             'token.balance_low' => ['wallet_id', 'customer_id', 'balance', 'threshold'],
             'token_wallet.credited' => ['wallet_id', 'customer_id', 'tokens', 'reference'],
             'token_wallet.debited' => ['wallet_id', 'customer_id', 'tokens', 'consumption_key'],
             'token_wallet.expired' => ['wallet_id', 'customer_id', 'tokens', 'lot_id'],
             'dunning.started' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'failure_code'],
-            'dunning.recovered' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'reason'],
-            'dunning.exhausted' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'reason'],
-            'dunning.customer_action_required' => ['dunning_process_id', 'billing_document_id', 'customer_id'],
+            'dunning.recovered' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'reason', 'attempts'],
+            'dunning.exhausted' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'reason', 'attempts'],
+            'dunning.customer_action_required' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'failure_code'],
         ],
 
         'deliverable' => [

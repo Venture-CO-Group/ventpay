@@ -60,6 +60,21 @@ Minden esemény payloadja **pontosan** a számára rögzített mezőket hordozza
 sem megy ki, ha a belső esemény tartalmazza. Új mező csak a listára vétellel
 kerül a szerződésbe — ez `/v1` bővítés. A szabad szöveges mezők (pl. `reason`)
 `[not published]` értékkel jelennek meg.
+Minden kimenő mező skalár; beágyazott (tömb) érték nem publikálható.
+
+**Egyetlen korábban kimenő mező sem szűnt meg** a belső könyvelési mezőkön
+túl, amik már korábban sem voltak a szerződés részei (`payment_reference`,
+`receivable_relief_minor`, `refund_due_minor`, `ledger_*`). A listák a gyártók
+valódi mezőihez igazodnak; a kulcsok sorrendje a lista sorrendje.
+
+A `token_wallet.credited` `reference` mezője azt mondja meg, mi írta jóvá a
+tételt. Fizetett token-rendelésnél ez `token-order:<rendelés-azonosító>`;
+egyéb jóváírásnál a jóváíró művelet saját hivatkozása. Nem fizetési
+azonosító, és nem a PSP-é.
+
+A `dunning.recovered` / `.exhausted` `reason` mezője `[not published]` — a
+nyelvi szabály (szabad szöveg nem megy ki) szerint, akkor is, ha egy kód áll
+benne. Ha egy fogyasztónak kell az ok, azt külön, kódlistaként vesszük fel.
 
 ### 3.0 A `billing_document.*` események forrása (M6.4b)
 

@@ -22,6 +22,9 @@ use Illuminate\Support\Facades\Config;
  *   listed, so a consumer knows one existed without reading it;
  * - INTERNAL — bookkeeping fields — never leave even if a list named them by
  *   mistake; a contract test refuses any list that does.
+ *
+ * A listed field whose value is an array is dropped: the lists record flat
+ * fields, and nothing nested has been decided on.
  */
 final readonly class PublishedPayload
 {
@@ -93,7 +96,11 @@ final readonly class PublishedPayload
                 continue;
             }
 
-            $published[$field] = $this->scrub($field, $payload[$field]);
+            $value = $this->scrub($field, $payload[$field]);
+
+            if ($value !== null || $payload[$field] === null) {
+                $published[$field] = $value;
+            }
         }
 
         return $published;
@@ -126,17 +133,11 @@ final readonly class PublishedPayload
         }
 
         if (is_array($value)) {
-            $nested = [];
-
-            foreach ($value as $key => $inner) {
-                if (is_string($key) && self::isInternal($key)) {
-                    continue;
-                }
-
-                $nested[$key] = $this->scrub((string) $key, $inner);
-            }
-
-            return $nested;
+            // A recorded field is a scalar. Everything inside an array would
+            // be judged by the deny-list alone — the rule this class stopped
+            // trusting — so a nested value is not published until somebody
+            // records what of it may be.
+            return null;
         }
 
         return $value;

@@ -8,15 +8,14 @@ use Illuminate\Support\Facades\Config;
 /**
  * Amit egy publikált esemény VISZ, az a szerződés része.
  *
- * A `PublishedPayload` deny-listája a prózát fogja meg, és a gyengesége
- * kimondott: ami nincs a listán, az kimegy. A valódi kockázat viszont nem a
- * következő prózamező, hanem a következő ADATMEZŐ — ha egy kibocsátó holnap
- * `customer_email`-t vagy `ip`-t tesz egy publikált esemény payloadjába, az
- * szó nélkül elhagyja a rendszert.
+ * A `PublishedPayload` engedélyező lista (HUMAN-QUEUE #64): pontosan az esemény
+ * rögzített mezői mennek ki. Ha egy kibocsátó holnap `customer_email`-t vagy
+ * `ip`-t tesz egy publikált esemény payloadjába, az nem hagyja el a rendszert.
  *
- * Ezért a mezőnevek eseményenként RÖGZÍTVE vannak, aranyminta-szerűen. Egy új
- * mező nem hiba — de döntés, és ez a teszt kényszeríti ki, hogy valaki
- * meghozza.
+ * A fordított irány a `Tests\Doubles\RefusesUnrecordedPublishedFields` dolga:
+ * minden teszt alatt rögzített publikálható esemény minden mezője vagy a
+ * listán van, vagy belső — különben a teszt bukik. Egy új mező így nem tűnik
+ * el szó nélkül a webhookból; döntés, és valakinek meg kell hoznia.
  *
  * A listák a KONFIGURÁCIÓBAN élnek (`ventpay.webhooks.published_fields`),
  * mert két helyen kellenek: itt, és azokban a tesztekben, amik egy VALÓDI
@@ -100,4 +99,21 @@ it('egyetlen rögzített lista sem nevez meg belső könyvelési mezőt', functi
     }
 
     expect($leaks)->toBe([], 'Belső mező a publikált listán: '.implode(', ', $leaks));
+});
+
+it('listázott mező tömbértéke nem megy ki — beágyazott tartalomról senki nem döntött', function () {
+    $published = (new PublishedPayload)->of('payment.succeeded', [
+        'payment_id' => 'p-1',
+        'billing_document_id' => ['id' => 'doc-1', 'gateway_fee_minor' => 35],
+        'customer_id' => null,
+        'amount_minor' => 1_000,
+        'currency' => 'HUF',
+    ]);
+
+    expect($published)->toBe([
+        'payment_id' => 'p-1',
+        'customer_id' => null,
+        'amount_minor' => 1_000,
+        'currency' => 'HUF',
+    ]);
 });
