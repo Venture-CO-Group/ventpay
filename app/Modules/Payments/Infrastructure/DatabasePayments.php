@@ -1492,8 +1492,9 @@ final class DatabasePayments implements Payments
             //
             // Re-decide from what is actually there. The `$from === $to` and
             // resolved-state arms above answer the cases where there really is
-            // nothing left to do.
-            return $this->advanceDispute($disputeId, $to);
+            // nothing left to do. With the provider's moment kept: dropping it
+            // here left a won dispute whose return no reconciliation finds.
+            return $this->advanceDispute($disputeId, $to, $resolvedAt);
         }
 
         return $this->disputeFrom($this->table('disputes')->where('id', $disputeId)->first());
@@ -1538,6 +1539,10 @@ final class DatabasePayments implements Payments
                 'customer_id' => $payment->customerId,
                 'amount_minor' => $amount->amountMinor,
                 'currency' => $amount->currency->code,
+                // An inquiry closed without a chargeback ends `won` too, and
+                // no money ever left (PR #83 review): without this a consumer
+                // reads it as a chargeback won back. Additive to /v1.
+                'funds_withdrawn' => $this->table('disputes')->where('id', $disputeId)->whereNotNull('provider_opened_at')->exists(),
             ]));
         }
     }
@@ -1678,6 +1683,9 @@ final class DatabasePayments implements Payments
         $row = $this->table('disputes')->where('gateway_reference', $gatewayReference)->first();
 
         if ($row === null) {
+            // A racing worker may open it first with an OLDER answer; its
+            // row is then returned here unchanged, so this one carries on
+            // below with its own answer rather than stopping (PR #83 review).
             $this->openDispute(
                 (string) $paymentId,
                 $gatewayReference,
@@ -1689,7 +1697,11 @@ final class DatabasePayments implements Payments
                 $found->state === DisputeState::Won ? $found->reinstatedAt : null,
             );
 
-            return;
+            $row = $this->table('disputes')->where('gateway_reference', $gatewayReference)->first();
+
+            if ($row === null) {
+                throw new RuntimeException("Dispute {$gatewayReference} was opened and cannot be read back.");
+            }
         }
 
         $dispute = $this->disputeFrom($row);
@@ -1718,22 +1730,91 @@ final class DatabasePayments implements Payments
         }
 
         // The provider may skip a step we model — an inquiry straight to
-        // review — so the dispute walks through what lies between.
+        // review — so the dispute walks through what lies between. Three
+        // rules, and each one closed a way to write what the provider never
+        // said (PR #83 review):
+        //
+        // - an answer BEHIND ours is an older version of the object — two
+        //   workers on one dispute, the slower one reading first — and
+        //   writes nothing (payments.md: an older version never overwrites
+        //   a newer one);
+        // - a step on the way is only ever an OPEN state, and only one the
+        //   answer lies beyond;
+        // - won or lost is written when the provider says exactly that. A
+        //   fabricated `won` would swallow the real `lost` that follows,
+        //   because resolved is resolved.
         $from = DisputeState::from((string) $row->state);
 
-        for ($guard = 0; $from !== $found->state && ! $from->isResolved() && $guard < 3; $guard++) {
-            $next = in_array($found->state, $from->next(), true)
-                ? $found->state
-                : $from->next()[0];
+        if ($from !== $found->state && ! $from->isResolved()) {
+            if (self::disputeRank($found->state) <= self::disputeRank($from)) {
+                return;
+            }
 
-            $this->advanceDispute(
-                $dispute->id,
-                $next,
-                $next === DisputeState::Won ? $found->reinstatedAt : null,
-            );
+            while ($from !== $found->state) {
+                if (in_array($found->state, $from->next(), true)) {
+                    $next = $found->state;
+                } else {
+                    $between = array_values(array_filter(
+                        $from->next(),
+                        fn (DisputeState $state): bool => ! $state->isResolved()
+                            && self::disputeRank($state) < self::disputeRank($found->state),
+                    ));
 
-            $from = $next;
+                    if ($between === []) {
+                        throw ForbiddenDisputeTransition::between($from, $found->state);
+                    }
+
+                    $next = $between[0];
+                }
+
+                $this->advanceDispute(
+                    $dispute->id,
+                    $next,
+                    $next === DisputeState::Won ? $found->reinstatedAt : null,
+                );
+
+                $from = $next;
+            }
         }
+
+        $reinstatedAt = $found->reinstatedAt;
+
+        if ($from === DisputeState::Won && $reinstatedAt !== null && $row->provider_resolved_at === null) {
+            // Won before the provider's return showed: the date arrives with a
+            // later event (`funds_reinstated`), and without this the return
+            // would never enter the reconciliation (#35).
+            $this->database->connection()->transaction(function () use ($dispute, $reinstatedAt): void {
+                $updated = $this->table('disputes')
+                    ->where('id', $dispute->id)
+                    ->where('state', DisputeState::Won->value)
+                    ->whereNull('provider_resolved_at')
+                    ->update(['provider_resolved_at' => $reinstatedAt, 'updated_at' => Date::now()]);
+
+                if ($updated > 0) {
+                    $this->audit->record(
+                        action: 'dispute.funds_reinstated',
+                        resourceType: 'dispute',
+                        resourceId: $dispute->id,
+                        actor: AuditActor::system(),
+                        changes: ['provider_resolved_at' => $reinstatedAt->toIso8601String()],
+                    );
+                }
+            });
+        }
+    }
+
+    /**
+     * How far along its life a dispute is: an inquiry, a chargeback waiting
+     * for our answer, one under the network's review, and decided.
+     */
+    private static function disputeRank(DisputeState $state): int
+    {
+        return match ($state) {
+            DisputeState::WarningNeedsResponse => 0,
+            DisputeState::NeedsResponse => 1,
+            DisputeState::UnderReview => 2,
+            DisputeState::Won, DisputeState::Lost => 3,
+        };
     }
 
     private function syncRefund(string $gatewayReference): void

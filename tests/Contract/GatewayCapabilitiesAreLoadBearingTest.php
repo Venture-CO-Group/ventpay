@@ -161,3 +161,18 @@ function gateway_for(string $driver): PaymentGateway
 
     return app(PaymentGateway::class);
 }
+
+it('amit az adapter a vitáról TAGAD, azt a visszakérdezése is elutasítja — nem csendes null', function (string $driver) {
+    // Egy tagadott képesség után adott `null` a hívónak azt mondaná, hogy a
+    // szolgáltató nem tudott válaszolni — és a vita-esemény örökké
+    // újrapróbálna (PR #83 review).
+    $gateway = gateway_for($driver);
+
+    if ($gateway->capabilities()->supports('disputes')) {
+        expect(true)->toBeTrue();
+
+        return;
+    }
+
+    expect(fn () => $gateway->findDispute('dp_teszt'))->toThrow(UnsupportedCapability::class);
+})->with(['null', 'simplepay']);

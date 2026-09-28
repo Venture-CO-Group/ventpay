@@ -24,9 +24,10 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RefreshesSchema;
 
-uses(RefreshesSchema::class);
+uses(RefreshesSchema::class, CreatesBillingDocuments::class);
 
 /**
  * A vita-webhook útja (HUMAN-QUEUE #28, #35).
@@ -222,4 +223,130 @@ it('ismeretlen fizetésre mutató vita-esemény nem talál bérlőt — újrapr�
 
     Http::assertNothingSent();
     expect(DB::table('disputes')->count())->toBe(0);
+});
+
+/**
+ * @param  array<string, mixed>  $changes
+ * @return array<string, mixed>
+ */
+function dispute_answer(string $fixture, array $changes): array
+{
+    return $changes + dispute_stripe_body($fixture);
+}
+
+it('a RÉGEBBI szolgáltatói válasz nem írja vissza az újabb állapotot — és nem talál ki megnyert vitát', function () {
+    Http::fake(['api.stripe.com/v1/disputes/'.DISPUTE.'*' => Http::sequence()
+        ->push(dispute_answer('dispute_needs_response', ['status' => 'under_review']))
+        // A lassabb worker egy korábbi verziót olvasott.
+        ->push(dispute_stripe_body('dispute_needs_response'))
+        ->push(dispute_stripe_body('dispute_warning'))]);
+
+    $this->processor->process(dispute_event('charge.dispute.created'));
+    $this->processor->process(dispute_event('charge.dispute.updated'));
+    $this->processor->process(dispute_event('charge.dispute.updated'));
+
+    expect(DB::table('disputes')->where('gateway_reference', DISPUTE)->value('state'))->toBe('under_review')
+        ->and(DB::table('outbox_events')->where('name', 'dispute.won')->count())->toBe(0)
+        ->and(DB::table('outbox_events')->where('name', 'dispute.lost')->count())->toBe(0);
+});
+
+it('a KIHAGYOTT lépésen át halad: figyelmeztetésből egyenesen felülvizsgálatba', function () {
+    Http::fake(['api.stripe.com/v1/disputes/'.DISPUTE.'*' => Http::sequence()
+        ->push(dispute_stripe_body('dispute_warning'))
+        ->push(dispute_answer('dispute_needs_response', ['status' => 'under_review']))]);
+
+    $this->processor->process(dispute_event('charge.dispute.created'));
+    $this->processor->process(dispute_event('charge.dispute.updated'));
+
+    expect(DB::table('disputes')->where('gateway_reference', DISPUTE)->value('state'))->toBe('under_review')
+        ->and(DB::table('audit_logs')->where('action', 'dispute.needs_response')->count())->toBe(1)
+        ->and(DB::table('audit_logs')->where('action', 'dispute.under_review')->count())->toBe(1);
+});
+
+it('az elveszített vita elveszítettként zárul — válaszra várásból, figyelmeztetésből és első látásra is', function (string $first) {
+    $lost = dispute_answer('dispute_needs_response', ['status' => 'lost']);
+    $sequence = Http::sequence();
+
+    if ($first !== 'lost') {
+        $sequence->push(dispute_stripe_body($first));
+    }
+
+    $sequence->push($lost);
+    Http::fake(['api.stripe.com/v1/disputes/'.DISPUTE.'*' => $sequence]);
+
+    if ($first !== 'lost') {
+        $this->processor->process(dispute_event('charge.dispute.created'));
+    }
+
+    $this->processor->process(dispute_event('charge.dispute.closed'));
+
+    expect(DB::table('disputes')->where('gateway_reference', DISPUTE)->value('state'))->toBe('lost')
+        ->and(DB::table('outbox_events')->where('name', 'dispute.lost')->count())->toBe(1)
+        ->and(DB::table('outbox_events')->where('name', 'dispute.won')->count())->toBe(0);
+})->with(['dispute_needs_response', 'dispute_warning', 'lost']);
+
+it('a megnyert vita visszaadásának napja utólag is rákerül, ha a lezárás előbb érkezett', function () {
+    $wonWithoutReturn = dispute_answer('dispute_won', ['balance_transactions' => dispute_stripe_body('dispute_needs_response')['balance_transactions']]);
+
+    Http::fake(['api.stripe.com/v1/disputes/'.DISPUTE.'*' => Http::sequence()
+        ->push(dispute_stripe_body('dispute_needs_response'))
+        ->push($wonWithoutReturn)
+        ->push(dispute_stripe_body('dispute_won'))]);
+
+    $this->processor->process(dispute_event('charge.dispute.created'));
+    $this->processor->process(dispute_event('charge.dispute.closed'));
+
+    expect(DB::table('disputes')->where('gateway_reference', DISPUTE)->value('provider_resolved_at'))->toBeNull();
+
+    $this->processor->process(dispute_event('charge.dispute.funds_reinstated'));
+
+    expect(Carbon::parse((string) DB::table('disputes')->where('gateway_reference', DISPUTE)->value('provider_resolved_at'))->getTimestamp())->toBe(1777629660)
+        ->and(DB::table('audit_logs')->where('action', 'dispute.funds_reinstated')->count())->toBe(1)
+        ->and(DB::table('outbox_events')->where('name', 'dispute.won')->count())->toBe(1);
+});
+
+it('a lezárt figyelmeztetés `won`, pénzmozgás nélkül — és a fogyasztó tudja, hogy pénz sosem ment el', function () {
+    Http::fake(['api.stripe.com/v1/disputes/'.DISPUTE.'*' => Http::response(dispute_answer('dispute_warning', ['status' => 'warning_closed']))]);
+
+    $this->processor->process(dispute_event('charge.dispute.closed'));
+
+    $dispute = DB::table('disputes')->where('gateway_reference', DISPUTE)->first();
+    $won = json_decode((string) DB::table('outbox_events')->where('name', 'dispute.won')->value('payload'), true);
+
+    expect($dispute->state)->toBe('won')
+        ->and($dispute->provider_opened_at)->toBeNull()
+        ->and($dispute->provider_resolved_at)->toBeNull()
+        ->and($won['funds_withdrawn'])->toBeFalse();
+});
+
+it('egy MÁSIK bérlő valódi fizetésére szóló válasz itt semmit nem ír', function () {
+    // A teszt tranzakcióján belül, mert a tulajdonosi kapcsolat a még nem
+    // véglegesített sorokat nem látja; a bérlő kötése a beszúrás idejére a
+    // másiké, ahogy az RLS megköveteli.
+    $other = Tenant::create(['slug' => 'beta', 'name' => 'Beta Kft.', 'timezone' => 'Europe/Budapest']);
+    $this->context->runFor($other->id, function () use ($other): void {
+        $documentId = test()->createFinalizableDocument($other->id, 31_000, 0);
+        $document = DB::table('billing_documents')->where('id', $documentId)->first();
+
+        DB::table('payments')->insert([
+            'id' => (string) Str::uuid(),
+            'tenant_id' => $other->id,
+            'billing_document_id' => $documentId,
+            'customer_id' => $document->customer_id,
+            'state' => 'succeeded',
+            'amount_minor' => 31_000,
+            'currency' => 'HUF',
+            'gateway_reference' => 'pi_3Oq1aB2eZvKYlo2Cbetafizet',
+            'settled_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    });
+
+    Http::fake(['api.stripe.com/v1/disputes/'.DISPUTE.'*' => Http::response(dispute_answer('dispute_needs_response', ['payment_intent' => 'pi_3Oq1aB2eZvKYlo2Cbetafizet']))]);
+
+    expect(fn () => $this->processor->process(dispute_event('charge.dispute.created')))->toThrow(UnknownGatewayObject::class);
+
+    expect(DB::table('disputes')->count())->toBe(0)
+        ->and($this->context->runFor($other->id, fn (): int => DB::table('disputes')->count()))->toBe(0);
 });

@@ -303,7 +303,7 @@ return [
             'payment.requires_action' => ['payment_id', 'billing_document_id', 'customer_id', 'off_session', 'action_url'],
             'dispute.opened' => ['dispute_id', 'payment_id', 'customer_id', 'state', 'amount_minor', 'currency', 'respond_by', 'exceeds_payment'],
             'dispute.lost' => ['dispute_id', 'payment_id', 'customer_id', 'billing_document_id', 'amount_minor', 'currency', 'entitlement_decision'],
-            'dispute.won' => ['dispute_id', 'payment_id', 'customer_id', 'amount_minor', 'currency'],
+            'dispute.won' => ['dispute_id', 'payment_id', 'customer_id', 'amount_minor', 'currency', 'funds_withdrawn'],
             'token.balance_low' => ['wallet_id', 'customer_id', 'balance', 'threshold'],
             'token_wallet.credited' => ['wallet_id', 'customer_id', 'tokens', 'reference'],
             'token_wallet.debited' => ['wallet_id', 'customer_id', 'tokens', 'consumption_key'],

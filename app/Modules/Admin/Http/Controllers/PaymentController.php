@@ -93,8 +93,9 @@ final class PaymentController
                 // NO REASON. It is the provider's own vocabulary
                 // ('fraudulent', 'product_not_received'), free text in the
                 // column; failure codes are already mapped to a domain enum,
-                // disputes are not (#28 wires them). It goes out when it has
-                // a domain meaning.
+                // dispute reasons are not — #28 wired the events, not the
+                // vocabulary (HUMAN-QUEUE #92). It goes out when it has a
+                // domain meaning.
                 'openedAt' => $d->openedAt->toDateString(),
                 'respondBy' => $d->respondBy?->toDateString(),
                 'resolvedAt' => $d->resolvedAt?->toDateString(),
