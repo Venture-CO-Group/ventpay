@@ -19,6 +19,7 @@ use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -437,4 +438,28 @@ it('az első terhelési ablakon kívüli, soha meg nem terhelt rendelést nem te
     expect($report['outside_window'])->toBe(1)
         ->and($report['token_orders_uncharged'])->toBe(0)
         ->and(DB::table('billing_documents')->where('id', $id)->value('status'))->toBe('open');
+});
+
+it('amíg más tartja a terhelési zárat, a complete() nem terhel; a zár elengedése után igen', function () {
+    $id = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+
+    $this->context->bind($this->tenant->id);
+    $charged = 0;
+    live_payments_mock('pm-1', function (string $documentId, string $method) use (&$charged): PaymentRef {
+        $charged++;
+
+        return processing_payment($documentId, $this->customerId, $method);
+    });
+
+    $orders = app(TokenPackageOrders::class);
+    $held = Cache::lock('token-order-charge:'.$id, 60);
+    expect($held->get())->toBeTrue();
+
+    expect($orders->complete($id))->toBe('unchanged')->and($charged)->toBe(0);
+
+    $held->release();
+
+    expect($orders->complete($id))->toBe('completed')->and($charged)->toBe(1);
+    // És a sikeres ág is elengedte: egy új zár megszerezhető.
+    expect(Cache::lock('token-order-charge:'.$id, 60)->get())->toBeTrue();
 });

@@ -83,7 +83,7 @@ final readonly class RunBillingCycle
         // Ready drafts, and issued ones that never saw a charge. `complete()`
         // decides — and checks the day of supply itself, since this pass may
         // run across midnight.
-        // The same first-charge window as a subscription's documents.
+        // ONE first-charge window, for token orders and subscriptions alike.
         $since = $at->copy()->subDays(max(1, (int) Config::get('ventpay.billing.first_charge_window_days', 7)));
         $tokenDocuments = array_values(array_unique([...$this->cycle->tokenDraftsReady($at), ...$this->cycle->tokenDocumentsUncharged($since)]));
 
@@ -115,8 +115,6 @@ final readonly class RunBillingCycle
         if (Config::get('ventpay.live.payments') !== true) {
             return $report;
         }
-
-        $since = $at->copy()->subDays(max(1, (int) Config::get('ventpay.billing.first_charge_window_days', 7)));
 
         foreach ([...$this->cycle->openFinalizedBefore($since), ...$this->cycle->tokenDocumentsOpenBefore($since)] as $documentId) {
             // Never charged and now outside the window: not charged by
