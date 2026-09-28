@@ -173,6 +173,7 @@ export default {
         paid: 'Fizetve',
         void: 'Érvénytelen',
         uncollectible: 'Leírva',
+        credited: 'Helyesbítve',
     },
     lineKind: {
         subscription: 'Előfizetés',

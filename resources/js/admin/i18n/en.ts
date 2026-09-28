@@ -172,13 +172,14 @@ export default {
         lastError: 'Last error code',
         none: '—',
     },
-    // One entry per value of each enum; a contract test measures all five.
+    // One entry per value of each enum; a contract test measures every one.
     documentStatus: {
         draft: 'Draft',
         open: 'Open',
         paid: 'Paid',
         void: 'Void',
         uncollectible: 'Written off',
+        credited: 'Credited',
     },
     lineKind: {
         subscription: 'Subscription',

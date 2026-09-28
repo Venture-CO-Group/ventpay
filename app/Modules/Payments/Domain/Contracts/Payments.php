@@ -144,6 +144,21 @@ interface Payments
     public function mandateCountryFor(string $customerId): ?string;
 
     /**
+     * Whether money that settled against a billing document is still ours —
+     * settled, less what has DEFINITELY gone back (succeeded refunds, lost
+     * disputes), whatever became of the document afterwards.
+     *
+     * The question a VAT reversal has to ask (PR #81 review): a written-off
+     * claim that money later arrived on (`payment.money_after_close`) and was
+     * kept has been recovered, and reducing output tax on it under Áfa tv.
+     * 77. § (7) would be a false return. Money that arrived and was given
+     * back recovered nothing. An in-flight refund does not count as gone: if
+     * it fails, the money stayed, and the error must fall on the side of not
+     * reversing.
+     */
+    public function retainsMoneyFor(string $billingDocumentId): bool;
+
+    /**
      * Detaches every stored method of a customer who is being forgotten, and
      * clears what identifies the card — the brand and the last four digits
      * (M6.6). The rows stay, because payments point at them.

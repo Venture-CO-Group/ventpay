@@ -283,6 +283,9 @@ final readonly class TokenPackageOrders
             // A token document is never written off (decision 5.4); if one
             // were, it is not being paid.
             DocumentStatus::Uncollectible => TokenOrderStatus::Canceled,
+            // An unpaid token document is voided, not credited; if one were
+            // credited, nothing is being paid for.
+            DocumentStatus::Credited => TokenOrderStatus::Canceled,
             DocumentStatus::Open => $this->paymentPending($id) ? TokenOrderStatus::PaymentPending : TokenOrderStatus::AwaitingPayment,
         };
 

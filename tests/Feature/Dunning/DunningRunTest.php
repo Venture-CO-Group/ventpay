@@ -477,9 +477,10 @@ it('a TELJESEN HELYESBÍTETT bizonylat kiszáll a behajtásból — nem mondja l
     expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))
         ->not->toBe(SubscriptionState::Canceled->value);
 
-    // A bizonylat nem lett leírva — nincs mit ráfordításba vinni.
+    // A bizonylat nem lett leírva — nincs mit ráfordításba vinni. A saját
+    // végállapotában áll (HUMAN-QUEUE #65), nem `uncollectible`-ben.
     expect(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))
-        ->toBe('open')
+        ->toBe('credited')
         ->and(DB::table('outbox_events')->where('name', 'billing_document.uncollectible')->count())->toBe(0);
 
     // És a folyamat lezárult, a MAGA okával. A `stopped` itt a helyes állapot —
@@ -496,6 +497,51 @@ it('a TELJESEN HELYESBÍTETT bizonylat kiszáll a behajtásból — nem mondja l
     expect($process->state)->toBe('stopped')
         ->and($process->ended_reason)->toBe('document_credited')
         ->and($process->ended_at)->not->toBeNull();
+});
+
+/**
+ * A HUMAN-QUEUE #65 előtti állapot: nyitott bizonylat, amit helyesbítők
+ * teljesen kivezettek. A migráció ezeket nem írja át, tehát a régi ágnak
+ * továbbra is dolgoznia kell rajtuk.
+ */
+it('a RÉGI, nyitva maradt teljesen helyesbített bizonylat is kiszáll a behajtásból', function () {
+    // A kísérlet-ág (`RunDunning`: open és nulla kintlévőség) a TERHELÉS
+    // ELŐTT zár. Ezt a terhelések száma méri: a létra saját lezárása
+    // ugyanarra az okra jutna, és egymagában zölden hagyná az ág törlését.
+    $charges = 0;
+    fake_payments(function () use (&$charges): PaymentRef {
+        $charges++;
+
+        return charged('failed');
+    });
+    dunning_start($this->documentId, $this->customerId);
+    $charges = 0;
+
+    // Helyesbítő-sor is kell: a lezárás oka abból tudja, hogy helyesbítés
+    // volt, nem csak nulla kintlévőség.
+    app(BillingDocuments::class)->credit($this->documentId, Money::of(1, new Currency('HUF', 0)), 'Részben', 'k-resz');
+    DB::table('billing_documents')->where('id', $this->documentId)->update([
+        'credited_total_minor' => DB::raw('total_minor'),
+        'credited_tax_minor' => DB::raw('tax_minor'),
+    ]);
+
+    foreach ([
+        '2026-05-18T11:00:00+02:00',
+        '2026-06-03T11:00:00+02:00',
+        '2026-06-20T11:00:00+02:00',
+    ] as $moment) {
+        Carbon::setTestNow(Carbon::parse($moment));
+        $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    }
+
+    $process = DB::table('dunning_processes')->where('billing_document_id', $this->documentId)->first();
+
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))
+        ->not->toBe(SubscriptionState::Canceled->value)
+        ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('open')
+        ->and($process->state)->toBe('stopped')
+        ->and($process->ended_reason)->toBe('document_credited')
+        ->and($charges)->toBe(0);
 });
 
 it('a RÉSZLEGES helyesbítő és egy úton lévő fizetés ütközése NEM „elromlottunk”', function () {

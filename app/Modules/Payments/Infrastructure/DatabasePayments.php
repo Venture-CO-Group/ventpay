@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Documents\DocumentNoLongerPayable;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
@@ -1085,6 +1086,32 @@ final class DatabasePayments implements Payments
             ->value('id');
 
         return $id === null ? null : (string) $id;
+    }
+
+    public function retainsMoneyFor(string $billingDocumentId): bool
+    {
+        $payments = $this->table('payments')
+            ->where('billing_document_id', $billingDocumentId)
+            ->where('state', PaymentState::Succeeded->value)
+            ->get(['id', 'amount_minor']);
+
+        foreach ($payments as $payment) {
+            $refunded = (int) $this->table('refunds')
+                ->where('payment_id', $payment->id)
+                ->where('state', PaymentState::Succeeded->value)
+                ->sum('amount_minor');
+
+            $lost = (int) $this->table('disputes')
+                ->where('payment_id', $payment->id)
+                ->where('state', DisputeState::Lost->value)
+                ->sum('amount_minor');
+
+            if ((int) $payment->amount_minor - $refunded - $lost > 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function mandateCountryFor(string $customerId): ?string
@@ -2325,7 +2352,7 @@ final class DatabasePayments implements Payments
             // happen where money is landing for the first time.
             $document = $this->documents->find($payment->billingDocumentId);
 
-            if ($document->status === DocumentStatus::Void) {
+            if (in_array($document->status, [DocumentStatus::Void, DocumentStatus::Credited, DocumentStatus::Uncollectible], true)) {
                 // Money on a document that no longer exists — a token order
                 // voided while its charge was still waiting on the customer,
                 // or any void that raced a settlement. Marking it paid is
@@ -2333,50 +2360,47 @@ final class DatabasePayments implements Payments
                 // whole settlement back: the money was in the bank with no
                 // record and no alarm. A person decides what happens to it —
                 // almost always a refund — so it is raised, not repaired.
+                //
+                // A document credited in full (HUMAN-QUEUE #65) is the same
+                // case: nothing is owed, and the money is not a payment of
+                // anything. So is a written-off one: the claim was given up,
+                // and how money arriving on it is booked is an accountant's
+                // decision (HUMAN-QUEUE #91), not this method's.
 
-                // Once per payment: a replayed notification must not raise it
-                // again, in the outbox or in the audit.
-                $first = $this->outbox->recordOnce(
-                    new OutboxEvent('payment.money_after_close', [
-                        'payment_id' => $payment->id,
-                        'payment_state' => $payment->state->value,
-                        'document_status' => $document->status->value,
-                        'billing_document_id' => $payment->billingDocumentId,
-                        'customer_id' => $payment->customerId,
-                        'amount_minor' => $payment->amount->amountMinor,
-                        'currency' => $payment->amount->currency->code,
-                    ]),
-                    'payment.money_after_close:document:'.$payment->id,
-                );
-
-                if ($first) {
-                    $this->audit->record(
-                        action: 'payment.money_after_close',
-                        resourceType: 'payment',
-                        resourceId: $payment->id,
-                        actor: $this->actors->actor(),
-                        changes: [
-                            'document_status' => $document->status->value,
-                            'billing_document_id' => $payment->billingDocumentId,
-                            'amount_minor' => $payment->amount->amountMinor,
-                            'currency' => $payment->amount->currency->code,
-                        ],
-                    );
-                }
+                $this->raiseMoneyAfterClose($payment, $document->status);
 
                 return;
             }
 
             $arriving = $document->status !== DocumentStatus::Paid;
 
-            if ($arriving && $payment->amount->isGreaterThan($document->outstanding())) {
+            // Through the contract, not into Billing's table: the document is
+            // Billing's row, and reaching into it from here is a boundary
+            // crossing no import check would notice.
+            try {
+                $locked = $this->documents->markPaid($payment->billingDocumentId, (string) $payment->gatewayReference);
+            } catch (DocumentNoLongerPayable $closed) {
+                // Read open above, closed by the time the lock was ours: a
+                // void, a full credit note or a write-off committed in between. Without
+                // this the refusal rolled the settlement back and the money
+                // stayed in the bank with no record and no alarm.
+                $this->raiseMoneyAfterClose($payment, $closed->status);
+
+                return;
+            }
+
+            // AFTER the mark, on the figure read under its lock — not the
+            // unlocked read above. A credit note committing in between would
+            // otherwise leave an overshoot unseen, or be reported beside
+            // `money_after_close` with an amount that was already stale.
+            if ($arriving && $payment->amount->isGreaterThan($locked->outstanding())) {
                 $this->outbox->recordOnce(
                     new OutboxEvent('payment.money_exceeds_outstanding', [
                         'payment_id' => $payment->id,
                         'billing_document_id' => $payment->billingDocumentId,
                         'customer_id' => $payment->customerId,
                         'amount_minor' => $payment->amount->amountMinor,
-                        'outstanding_minor' => $document->outstanding()->amountMinor,
+                        'outstanding_minor' => $locked->outstanding()->amountMinor,
                         'currency' => $payment->amount->currency->code,
                     ]),
                     // `recordOnce` although the guard above already makes
@@ -2393,11 +2417,6 @@ final class DatabasePayments implements Payments
                 );
             }
 
-            // Through the contract, not into Billing's table: the document is
-            // Billing's row, and reaching into it from here is a boundary
-            // crossing no import check would notice.
-            $this->documents->markPaid($payment->billingDocumentId, (string) $payment->gatewayReference);
-
             // Once, whoever gets here. The settlement can be finished by the
             // call that made it, by a later call healing an interrupted one,
             // or — from M2.3 — by a webhook; announcing it twice makes the
@@ -2413,6 +2432,42 @@ final class DatabasePayments implements Payments
                 'payment.succeeded:'.$payment->id,
             );
         });
+    }
+
+    /**
+     * Money that arrived on a document closed without being paid, raised once.
+     */
+    private function raiseMoneyAfterClose(PaymentRef $payment, DocumentStatus $status): void
+    {
+        // Once per payment: a replayed notification must not raise it
+        // again, in the outbox or in the audit.
+        $first = $this->outbox->recordOnce(
+            new OutboxEvent('payment.money_after_close', [
+                'payment_id' => $payment->id,
+                'payment_state' => $payment->state->value,
+                'document_status' => $status->value,
+                'billing_document_id' => $payment->billingDocumentId,
+                'customer_id' => $payment->customerId,
+                'amount_minor' => $payment->amount->amountMinor,
+                'currency' => $payment->amount->currency->code,
+            ]),
+            'payment.money_after_close:document:'.$payment->id,
+        );
+
+        if ($first) {
+            $this->audit->record(
+                action: 'payment.money_after_close',
+                resourceType: 'payment',
+                resourceId: $payment->id,
+                actor: $this->actors->actor(),
+                changes: [
+                    'document_status' => $status->value,
+                    'billing_document_id' => $payment->billingDocumentId,
+                    'amount_minor' => $payment->amount->amountMinor,
+                    'currency' => $payment->amount->currency->code,
+                ],
+            );
+        }
     }
 
     private function stateFrom(PaymentIntentStatus $status): PaymentState

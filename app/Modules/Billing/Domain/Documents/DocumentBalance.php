@@ -23,6 +23,7 @@ use App\Modules\Platform\Domain\Money\Money;
  *   open           owed = outstanding()
  *   paid           owed 0
  *   void           owed 0 — there never was a debt
+ *   credited       owed 0 — credit notes ended the claim before payment
  *   uncollectible  owed NULL, not 0: a claim whose tax has not been reversed
  *                  is still a claim (HUMAN-QUEUE #1/b), and the ledger's
  *                  1200 is not zero — "owed 0" disagreed with it. Instead:
@@ -61,7 +62,7 @@ final readonly class DocumentBalance
         return match ($document->status) {
             DocumentStatus::Draft => new self(null, null, null, null),
             DocumentStatus::Open => new self($document->outstanding(), $refund, null, null),
-            DocumentStatus::Paid, DocumentStatus::Void => new self($zero, $refund, null, null),
+            DocumentStatus::Paid, DocumentStatus::Void, DocumentStatus::Credited => new self($zero, $refund, null, null),
             DocumentStatus::Uncollectible => new self(
                 owed: null,
                 creditedAfterPayment: $refund,

@@ -108,6 +108,26 @@ it('a TELJESEN helyesbített bizonylatból nincs mit beszedni', function () {
     );
 
     expect(fn () => $this->payments->payDocument($this->documentId, $this->method->id))
+        // HUMAN-QUEUE #65: a teljes helyesbítés `credited` végállapotba viszi,
+        // és a beszedés már az állapotnál megáll — a lényeg ugyanaz: nincs
+        // terhelés, nincs fizetési sor.
+        ->toThrow(InvalidArgumentException::class, 'is credited');
+
+    expect(DB::table('payments')->count())->toBe(0);
+});
+
+/**
+ * A HUMAN-QUEUE #65 előtti állapot: nyitott bizonylat, amit helyesbítők
+ * teljesen kivezettek. A migráció ezeket nem írja át, tehát a régi ágnak
+ * továbbra is dolgoznia kell rajtuk.
+ */
+it('a RÉGI, nyitva maradt teljesen helyesbített bizonylatból sincs mit beszedni', function () {
+    DB::table('billing_documents')->where('id', $this->documentId)->update([
+        'credited_total_minor' => DB::raw('total_minor'),
+        'credited_tax_minor' => DB::raw('tax_minor'),
+    ]);
+
+    expect(fn () => $this->payments->payDocument($this->documentId, $this->method->id))
         ->toThrow(InvalidArgumentException::class, 'Nothing is outstanding');
 
     expect(DB::table('payments')->count())->toBe(0);
