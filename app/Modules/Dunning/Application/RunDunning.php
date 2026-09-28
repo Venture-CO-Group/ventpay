@@ -9,6 +9,7 @@ use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Dunning\Domain\DunningClaim;
 use App\Modules\Dunning\Domain\DunningProcess;
+use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
@@ -38,6 +39,7 @@ final readonly class RunDunning
     public function __construct(
         private DunningProcesses $processes,
         private Payments $payments,
+        private PaymentBrowse $paymentBrowse,
         private BillingDocuments $documents,
         private Subscriptions $subscriptions,
         private Tenants $tenants,
@@ -490,6 +492,31 @@ final readonly class RunDunning
             // 5.4): unpaid, its tokens never reached the wallet, so the sale
             // simply did not happen — and a write-off would book a loss
             // against a liability that was never released.
+            // A live charge first: voided with a payment still able to
+            // succeed, the money would arrive on a sale that no longer exists.
+            // An outcome nobody knows yet (processing, unknown) waits for the
+            // next pass rather than voiding under it.
+            foreach ($this->paymentBrowse->forDocument($billingDocumentId) as $payment) {
+                if ($payment->state->isFinal()) {
+                    continue;
+                }
+
+                // `requires_confirmation` too: that is the moment another
+                // worker is confirming it, with no provider reference yet — a
+                // cancel would close it here while the charge goes through
+                // there.
+                if (in_array($payment->state, [PaymentState::Processing, PaymentState::Unknown, PaymentState::RequiresConfirmation], true)) {
+                    return;
+                }
+
+                if ($this->payments->cancel($payment->id, 'dunning:unpaid_token_package')->state->isSettled()) {
+                    // The customer finished paying while we cancelled: the
+                    // settlement marked the document paid, and there is
+                    // nothing left to void.
+                    return;
+                }
+            }
+
             $this->documents->void($billingDocumentId, 'dunning:unpaid_token_package');
 
             return;

@@ -1205,3 +1205,35 @@ it('ha a fizetés állapota a retry olvasása és a feltételes UPDATE között 
 
     Http::assertSentCount(1);
 });
+
+it('az érvénytelenített bizonylatra beérkező pénz riaszt, és nem görgeti vissza a rendezést', function () {
+    // M6.4b PR 4: egy 3DS-re váró terhelés közben a bizonylat void lesz (a
+    // token-rendelésnél a dunning így zár le egy fizetetlen eladást). Ha a
+    // vevő MÉGIS befejezi a hitelesítést, a pénz megérkezik — a `markPaid`
+    // void bizonylaton hibát dob, és korábban az egész rendezés visszagördült:
+    // pénz a bankban, nyom és riasztás nélkül.
+    $intent = stripe_body('payment_intent_requires_action');
+    $reference = (string) $intent['id'];
+
+    Http::fake(['api.stripe.com/*' => Http::sequence()
+        ->push($intent)
+        ->whenEmpty(Http::response(['status' => 'succeeded'] + $intent)),
+    ]);
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    expect($payment->state)->toBe(PaymentState::RequiresAction);
+
+    DB::table('billing_documents')->where('id', $this->documentId)->update(['status' => 'void', 'voided_at' => now()]);
+
+    $this->payments->syncFromProvider($reference, GatewayObjectKind::PaymentIntent);
+    // Egy visszajátszott értesítés nem ad második riadót.
+    $this->payments->syncFromProvider($reference, GatewayObjectKind::PaymentIntent);
+
+    $alarms = DB::table('outbox_events')->where('name', 'payment.money_after_close')->get();
+
+    expect(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('void')
+        ->and($alarms)->toHaveCount(1)
+        ->and(json_decode((string) $alarms[0]->payload, true)['document_status'])->toBe('void')
+        ->and(DB::table('outbox_events')->where('name', 'payment.succeeded')->count())->toBe(0)
+        ->and(DB::table('audit_logs')->where('action', 'payment.money_after_close')->count())->toBe(1);
+});

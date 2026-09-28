@@ -4,7 +4,7 @@
 döntések (2026-09-26)”): a token-csomag **egycélú utalvány**, az adó bekötése
 (#73) az M6.4b előtt. A nyitott kérdésekben (5. pont) a tulajdonos delegálta a
 döntést; ezek a 7. pontban állnak, és nem minősülnek szakmai adótanácsnak.
-PR 1 (leképzés + aranyminták): #71. PR 2 (Catalog: token-csomagok, `/v1/token-packages`): #72. PR 3 (egyszeri token-bizonylat, Tax, `token_package.purchased`/`voided`): #73.
+PR 1 (leképzés + aranyminták): #71. PR 2 (Catalog: token-csomagok, `/v1/token-packages`): #72. PR 3 (egyszeri token-bizonylat, Tax, `token_package.purchased`/`voided`): #73. PR 4 (rendelés, `/v1/token-orders`): ez a packet — a 7. pont PR 4-es feltételei teljesítve: nyitás és véglegesítés egy folyamatban; parkolt draft csak a teljesítés napján belül véglegesedik, utána lemondott (`abandonDraft`, könyvelés nélkül, a vevő törlését sem akasztja meg); a dunning a void előtt visszamondja az élő terhelést; a void utáni pénz `payment.money_after_close` riasztást ad.
 
 ## 0. Amire a terv épül — és egy nagyobb felismerés
 

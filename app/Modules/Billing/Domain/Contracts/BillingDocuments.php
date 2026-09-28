@@ -46,6 +46,14 @@ interface BillingDocuments
     public function void(string $documentId, string $reason): DocumentRef;
 
     /**
+     * Gives up a token package's DRAFT — a sale that never became a document
+     * (M6.4b): parked for a tax review past its day of supply, or ordered and
+     * not wanted. Draft to void, with nothing to reverse: nothing was booked,
+     * issued or charged. Idempotent; refused for anything but a token draft.
+     */
+    public function abandonDraft(string $documentId, string $reason): DocumentRef;
+
+    /**
      * Give up on collecting it (specifikáció 15.2).
      *
      * Not the same as voiding: a voided document was never owed, and an

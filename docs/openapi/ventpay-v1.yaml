@@ -851,6 +851,104 @@ paths:
                       id: { type: string, format: uuid }
                       code: { type: string }
 
+  /token-orders:
+    post:
+      summary: Token-csomag rendelése
+      description: >
+        A rendelés maga a bizonylat: az azonosítója az Idempotency-Key-ből
+        származik, tehát egy ismételt kérés ugyanazt a rendelést adja. Eldöntött
+        adónál a bizonylat azonnal véglegesedik, és éles fizetésnél a vevő
+        mandátumos kártyája off-session terhelődik (mandátum nélkül 422). Ha az
+        adó felülvizsgálatra vár, 202 `tax_review`: a rendelés ugyanazon a
+        napon véglegesedik, vagy — ha a teljesítés napja elmúlt — `abandoned`,
+        és újra kell rendelni. A token a FIZETÉSKOR kerül a tárcába. A kulcs
+        a rendelést ÖRÖKRE köti (a kulcsrekord egy napig él, a bizonylat
+        évekig): ugyanaz a kliens ugyanazzal a kulccsal más vevőre vagy
+        csomagra később is 422 `idempotency-key-reused`-ot kap — rendelésenként
+        egyedi kulcsot kell küldeni. Az idempotencia-kulcs tere a BÉRLŐ: két
+        fogyasztó app ugyanazon bérlőben ne használja ugyanazt a kulcsot (egy
+        napon belül az egy kérésnek számít).
+      operationId: placeTokenOrder
+      security:
+        - serviceToken: [tokens.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customer_ref, package_id]
+              properties:
+                customer_ref: { type: string, maxLength: 255 }
+                package_id: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Leadva (véglegesítve).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/TokenOrder' }
+        '202':
+          description: Leadva, az adó felülvizsgálatra vár.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/TokenOrder' }
+        '404':
+          description: Ismeretlen vevő vagy csomag EBBEN a bérlőben.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: A csomag nincs eladásra.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Nincs mandátumos fizetési mód (`no-payment-method`), vagy érvénytelen kérés.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /token-orders/{order}:
+    get:
+      summary: Token-rendelés állapota
+      operationId: showTokenOrder
+      security:
+        - serviceToken: [tokens.read]
+      parameters:
+        - name: order
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/TokenOrder' }
+        '404':
+          description: Nincs ilyen rendelés EBBEN a bérlőben.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
   /token-packages:
     get:
       summary: Eladható token-csomagok
@@ -1307,6 +1405,27 @@ components:
         tehet — a bérlő megnevezése önmagában semmire nem jogosít.
 
   schemas:
+    TokenOrder:
+      type: object
+      required: [id, status, customer_id, package_id, product_key, token_count, expires_after_days, subtotal, tax, total, billing_document_id]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [tax_review, awaiting_payment, payment_pending, paid, abandoned, canceled] }
+        customer_id: { type: string, format: uuid }
+        package_id: { type: string, format: uuid }
+        product_key: { type: string }
+        token_count: { type: integer, format: int64 }
+        expires_after_days: { type: integer, nullable: true }
+        subtotal: { $ref: '#/components/schemas/MoneyAmount' }
+        tax: { $ref: '#/components/schemas/MoneyAmount' }
+        total: { $ref: '#/components/schemas/MoneyAmount' }
+        billing_document_id: { type: string, format: uuid }
+    MoneyAmount:
+      type: object
+      required: [amount_minor, currency]
+      properties:
+        amount_minor: { type: integer, format: int64 }
+        currency: { type: string }
     TokenPackage:
       type: object
       required: [id, product_key, key, name, token_count, expires_after_days, price]

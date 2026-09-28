@@ -1,0 +1,212 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Billing\Application;
+
+use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
+use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Billing\Domain\Orders\NoPaymentMethod;
+use App\Modules\Billing\Domain\Orders\TokenOrder;
+use App\Modules\Billing\Domain\Orders\TokenOrderStatus;
+use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
+use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
+use Ramsey\Uuid\Uuid;
+
+/**
+ * Token package orders (M6.4b PR 4).
+ *
+ * An order IS its billing document — there is no second record to disagree
+ * with it. Its id comes from the caller's idempotency key, so a retried POST
+ * lands on the same document even when the first attempt died half way.
+ *
+ * Placing one opens the document with the Tax module's decision and, when
+ * the tax is decided, finalises it and charges it in the same call: the day
+ * of supply the invoice states and the moment the ledger books are then the
+ * same day. A sale parked for a tax review is finalised by the billing cycle
+ * once decided — but only within its day of supply; past it, the draft is
+ * abandoned and the customer orders again (`RunBillingCycle`).
+ *
+ * The charge is off-session, on the card with a mandate, and only with
+ * PAYMENTS_LIVE on: the null gateway answers every charge with success.
+ */
+final readonly class TokenPackageOrders
+{
+    /** Fixed forever: changing it would give a retried order a new document. */
+    private const NAMESPACE = '0193fa21-5d7c-7e18-9a3b-4c8d2e6f1b90';
+
+    public function __construct(
+        private TokenPackageDocuments $documents,
+        private BillingDocuments $billing,
+        private Payments $payments,
+        private PaymentBrowse $paymentBrowse,
+        private TenantContext $tenants,
+    ) {}
+
+    /**
+     * The order's id, from who asked and with which key.
+     *
+     * The client is part of it, so that after the idempotency record's day two
+     * consumer apps of one tenant reusing a key get two orders. WITHIN that
+     * day the middleware's own key space is the tenant — the same key from
+     * two clients is one request there — which the OpenAPI states. The key
+     * binds its order FOR GOOD: reusing it for another sale is refused
+     * (`OrderKeyReused`).
+     */
+    public function idFor(string $clientId, string $orderKey): string
+    {
+        return Uuid::uuid5(self::NAMESPACE, $this->tenants->id().':'.$clientId.':'.$orderKey)->toString();
+    }
+
+    public function place(string $customerId, string $packageId, string $clientId, string $orderKey): TokenOrder
+    {
+        $id = $this->idFor($clientId, $orderKey);
+
+        if ($this->documents->sale($id) === null && $this->live() && $this->payments->usablePaymentMethodFor($customerId) === null) {
+            // Refused before anything is raised: an invoice with no card to
+            // charge is one nobody collects.
+            throw NoPaymentMethod::forCustomer();
+        }
+
+        $this->documents->open($id, $customerId, $packageId);
+        $this->complete($id);
+
+        return $this->find($id) ?? throw new \LogicException("Token order {$id} vanished after it was placed.");
+    }
+
+    /**
+     * Finalise a decided draft and charge it once — what the order says it
+     * did: `completed`, `no_method`, `abandoned`, or `unchanged`.
+     *
+     * Safe to repeat: a finalised document is not finalised again, and one
+     * that has seen any payment is not charged again — after a failure it is
+     * dunning's. A draft whose day of supply has passed, or that has no card
+     * to charge while payments are live, is abandoned rather than issued: an
+     * invoice nobody collects, with its VAT already owed, is the one outcome
+     * worse than no sale.
+     */
+    public function complete(string $id): string
+    {
+        $sale = $this->documents->sale($id);
+
+        if ($sale === null) {
+            return 'unchanged';
+        }
+
+        $document = $sale->document;
+        $finalized = false;
+
+        if ($document->status === DocumentStatus::Draft) {
+            if ($document->periodEnd->lessThanOrEqualTo(Date::now())) {
+                $this->billing->abandonDraft($id, 'supply_day_passed');
+
+                return 'abandoned';
+            }
+
+            if ($sale->taxReviewReason !== null) {
+                return 'unchanged';
+            }
+
+            if ($this->live() && $this->payments->usablePaymentMethodFor($document->customerId) === null) {
+                $this->billing->abandonDraft($id, 'no_payment_method');
+
+                return 'abandoned';
+            }
+
+            $this->billing->finalize($id);
+            $finalized = true;
+        }
+
+        // What this call did, so a pass over already-charged documents counts
+        // nothing rather than "completed" every hour.
+        $done = $finalized ? 'completed' : 'unchanged';
+
+        if (! $this->live() || $this->billing->find($id)->status !== DocumentStatus::Open) {
+            return $done;
+        }
+
+        // One charge at a time per document: the synchronous order and the
+        // hourly pass can both reach here between a finalise and the payment
+        // row, and two first charges after one decline would be a retry
+        // outside dunning's schedule. The loser counts nothing and the next
+        // pass sees the payment.
+        $lock = Cache::lock('token-order-charge:'.$id, 60);
+
+        if (! $lock->get()) {
+            return $done;
+        }
+
+        try {
+            if ($this->paymentBrowse->forDocument($id) !== []) {
+                return $done;
+            }
+
+            return $this->charge($id, $document->customerId, $done);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function charge(string $id, string $customerId, string $done): string
+    {
+        $method = $this->payments->usablePaymentMethodFor($customerId);
+
+        if ($method === null) {
+            // Issued, and the card went between the check and here — or it
+            // was issued by an earlier pass that could not charge. Counted by
+            // the cycle and logged, every pass, until somebody acts: it is a
+            // real invoice nobody is collecting.
+            return 'no_method';
+        }
+
+        $this->payments->chargeOffSession($id, $method);
+
+        return 'completed';
+    }
+
+    public function find(string $id): ?TokenOrder
+    {
+        $sale = $this->documents->sale($id);
+
+        if ($sale === null) {
+            return null;
+        }
+
+        $document = $sale->document;
+
+        $status = match ($document->status) {
+            // A decided draft is a sale about to be issued; until it is, what
+            // the customer is waiting for is the same as a review.
+            DocumentStatus::Draft => TokenOrderStatus::TaxReview,
+            DocumentStatus::Paid => TokenOrderStatus::Paid,
+            DocumentStatus::Void => $document->finalizedAt === null ? TokenOrderStatus::Abandoned : TokenOrderStatus::Canceled,
+            // A token document is never written off (decision 5.4); if one
+            // were, it is not being paid.
+            DocumentStatus::Uncollectible => TokenOrderStatus::Canceled,
+            DocumentStatus::Open => $this->paymentPending($id) ? TokenOrderStatus::PaymentPending : TokenOrderStatus::AwaitingPayment,
+        };
+
+        return new TokenOrder($sale, $status);
+    }
+
+    private function paymentPending(string $id): bool
+    {
+        foreach ($this->paymentBrowse->forDocument($id) as $payment) {
+            if (! $payment->state->isFinal()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function live(): bool
+    {
+        return Config::get('ventpay.live.payments') === true;
+    }
+}

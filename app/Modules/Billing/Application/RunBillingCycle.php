@@ -47,17 +47,18 @@ final readonly class RunBillingCycle
         private Payments $payments,
         private PaymentBrowse $paymentBrowse,
         private Trace $trace,
+        private TokenPackageOrders $tokenOrders,
     ) {}
 
     /**
      * `charged` counts charges STARTED: a charge waiting on strong
      * authentication is one too, and settles or fails on its own path.
      *
-     * @return array{raised: int, reassessed: int, finalized: int, charged: int, no_method: int, outside_window: int, failed: int}
+     * @return array{raised: int, reassessed: int, finalized: int, charged: int, no_method: int, outside_window: int, failed: int, token_orders_completed: int, token_orders_abandoned: int, token_orders_uncharged: int}
      */
     public function handle(Carbon $at): array
     {
-        $report = ['raised' => 0, 'reassessed' => 0, 'finalized' => 0, 'charged' => 0, 'no_method' => 0, 'outside_window' => 0, 'failed' => 0];
+        $report = ['raised' => 0, 'reassessed' => 0, 'finalized' => 0, 'charged' => 0, 'no_method' => 0, 'outside_window' => 0, 'failed' => 0, 'token_orders_completed' => 0, 'token_orders_abandoned' => 0, 'token_orders_uncharged' => 0];
 
         $report['raised'] = $this->run->execute($at->copy()->startOfHour());
 
@@ -67,6 +68,41 @@ final readonly class RunBillingCycle
                     $report['reassessed']++;
                 }
             });
+        }
+
+        // Token orders parked for a review (M6.4b). Past their day of supply
+        // first: finalised now, the invoice would state a day the ledger does
+        // not book on — so they are given up, and the customer orders again.
+        foreach ($this->cycle->tokenDraftsExpired($at) as $documentId) {
+            $this->guarded($report, 'abandon', $documentId, function () use ($documentId, &$report): void {
+                $this->documents->abandonDraft($documentId, 'supply_day_passed');
+                $report['token_orders_abandoned']++;
+            });
+        }
+
+        // Ready drafts, and issued ones that never saw a charge. `complete()`
+        // decides — and checks the day of supply itself, since this pass may
+        // run across midnight.
+        // ONE first-charge window, for token orders and subscriptions alike.
+        $since = $at->copy()->subDays(max(1, (int) Config::get('ventpay.billing.first_charge_window_days', 7)));
+        $tokenDocuments = array_values(array_unique([...$this->cycle->tokenDraftsReady($at), ...$this->cycle->tokenDocumentsUncharged($since)]));
+
+        foreach ($tokenDocuments as $documentId) {
+            $this->guarded($report, 'token_order', $documentId, function () use ($documentId, &$report): void {
+                match ($this->tokenOrders->complete($documentId)) {
+                    'completed' => $report['token_orders_completed']++,
+                    'abandoned' => $report['token_orders_abandoned']++,
+                    'no_method' => $report['token_orders_uncharged']++,
+                    default => null,
+                };
+            });
+        }
+
+        if ($report['token_orders_uncharged'] > 0) {
+            Log::warning('ventPay billing cycle found issued token orders it could not charge: no card with a mandate.', [
+                'count' => $report['token_orders_uncharged'],
+                'trace_id' => $this->trace->id(),
+            ]);
         }
 
         foreach ($this->cycle->readyToFinalize() as $documentId) {
@@ -80,9 +116,7 @@ final readonly class RunBillingCycle
             return $report;
         }
 
-        $since = $at->copy()->subDays(max(1, (int) Config::get('ventpay.billing.first_charge_window_days', 7)));
-
-        foreach ($this->cycle->openFinalizedBefore($since) as $documentId) {
+        foreach ([...$this->cycle->openFinalizedBefore($since), ...$this->cycle->tokenDocumentsOpenBefore($since)] as $documentId) {
             // Never charged and now outside the window: not charged by
             // surprise, but counted, so an open invoice nobody is collecting
             // shows up in the report instead of nowhere (second reviewer).

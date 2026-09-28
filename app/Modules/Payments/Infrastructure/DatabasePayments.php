@@ -2324,6 +2324,49 @@ final class DatabasePayments implements Payments
             // A document already `paid` is that replay. The overshoot can only
             // happen where money is landing for the first time.
             $document = $this->documents->find($payment->billingDocumentId);
+
+            if ($document->status === DocumentStatus::Void) {
+                // Money on a document that no longer exists — a token order
+                // voided while its charge was still waiting on the customer,
+                // or any void that raced a settlement. Marking it paid is
+                // refused (a void is terminal), and throwing here rolled the
+                // whole settlement back: the money was in the bank with no
+                // record and no alarm. A person decides what happens to it —
+                // almost always a refund — so it is raised, not repaired.
+
+                // Once per payment: a replayed notification must not raise it
+                // again, in the outbox or in the audit.
+                $first = $this->outbox->recordOnce(
+                    new OutboxEvent('payment.money_after_close', [
+                        'payment_id' => $payment->id,
+                        'payment_state' => $payment->state->value,
+                        'document_status' => $document->status->value,
+                        'billing_document_id' => $payment->billingDocumentId,
+                        'customer_id' => $payment->customerId,
+                        'amount_minor' => $payment->amount->amountMinor,
+                        'currency' => $payment->amount->currency->code,
+                    ]),
+                    'payment.money_after_close:document:'.$payment->id,
+                );
+
+                if ($first) {
+                    $this->audit->record(
+                        action: 'payment.money_after_close',
+                        resourceType: 'payment',
+                        resourceId: $payment->id,
+                        actor: $this->actors->actor(),
+                        changes: [
+                            'document_status' => $document->status->value,
+                            'billing_document_id' => $payment->billingDocumentId,
+                            'amount_minor' => $payment->amount->amountMinor,
+                            'currency' => $payment->amount->currency->code,
+                        ],
+                    );
+                }
+
+                return;
+            }
+
             $arriving = $document->status !== DocumentStatus::Paid;
 
             if ($arriving && $payment->amount->isGreaterThan($document->outstanding())) {

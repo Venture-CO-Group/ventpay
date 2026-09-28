@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingCycleDocuments;
+use App\Modules\Billing\Domain\Documents\DocumentSource;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
@@ -174,6 +175,38 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
         ));
     }
 
+    public function tokenDraftsReady(Carbon $at): array
+    {
+        return array_values(array_filter(
+            $this->ids($this->tokenDrafts()->whereNull('tax_review_reason')->where('period_end', '>', $at)),
+            fn (string $id): bool => $this->determinations->forDocument($id) !== null,
+        ));
+    }
+
+    public function tokenDraftsExpired(Carbon $at): array
+    {
+        return $this->ids($this->tokenDrafts()->where('period_end', '<=', $at));
+    }
+
+    public function tokenDocumentsUncharged(Carbon $since): array
+    {
+        // The payments are Payments' table; which of these saw one is asked
+        // through its contract by the caller.
+        return $this->ids($this->openTokenDocuments()->where('finalized_at', '>=', $since));
+    }
+
+    public function tokenDocumentsOpenBefore(Carbon $since): array
+    {
+        return $this->ids($this->openTokenDocuments()->where('finalized_at', '<', $since));
+    }
+
+    private function openTokenDocuments(): Builder
+    {
+        return $this->table('billing_documents')
+            ->where('status', DocumentStatus::Open->value)
+            ->where('source', DocumentSource::TokenPackage->value);
+    }
+
     // Recent by BOTH clocks. A draft raised long ago and finalised only today
     // — a pre-#73 draft the cycle has just given its tax — carries today's
     // `finalized_at`, and on that clock alone it would be charged for a period
@@ -234,6 +267,11 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
     private function fingerprint(Collection $lines): array
     {
         return $lines->map(fn (object $line): string => $line->id.'|'.$line->amount_minor.'|'.$line->tax_point_at)->values()->all();
+    }
+
+    private function tokenDrafts(): Builder
+    {
+        return $this->anyDraft()->where('source', DocumentSource::TokenPackage->value);
     }
 
     private function anyDraft(): Builder

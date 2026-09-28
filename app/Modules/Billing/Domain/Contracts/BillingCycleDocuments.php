@@ -56,4 +56,43 @@ interface BillingCycleDocuments
      * @return list<string>
      */
     public function openFinalizedBefore(Carbon $before): array;
+
+    /**
+     * Token package drafts whose tax is decided and whose day of supply has
+     * not passed — ready to be finalised and charged (M6.4b).
+     *
+     * @return list<string>
+     */
+    public function tokenDraftsReady(Carbon $at): array;
+
+    /**
+     * Token package drafts whose day of supply has passed: finalised now, the
+     * invoice would state a supply day the ledger does not book on, so they
+     * are given up and the customer orders again.
+     *
+     * @return list<string>
+     */
+    public function tokenDraftsExpired(Carbon $at): array;
+
+    /**
+     * Finalised token package documents still open with no payment at all —
+     * a charge that never started (no mandated card by then, or a refusal
+     * before the payment was recorded). Nothing else collects them: dunning
+     * starts on a failed payment, and the first charge is subscriptions'.
+     *
+     * Only those finalised since `$since` — the first-charge window: an order
+     * issued while payments were off, or before the customer had a card, is
+     * not charged by surprise months later. The older ones are for
+     * `tokenDocumentsOpenBefore()` to count.
+     *
+     * @return list<string>
+     */
+    public function tokenDocumentsUncharged(Carbon $since): array;
+
+    /**
+     * Open token package documents finalised before `$since`.
+     *
+     * @return list<string>
+     */
+    public function tokenDocumentsOpenBefore(Carbon $since): array;
 }
