@@ -85,6 +85,10 @@ final class PayloadRedaction
         'payment_method_options', 'billing_details', 'owner', 'shipping',
         'customer_details', 'address', 'ip_address_location', 'source',
         'radar_options',
+        // A dispute's evidence (HUMAN-QUEUE #28): the customer's name, billing
+        // and shipping address, email and purchase IP — as plain strings, so
+        // no `address` object catches them. Processing reads nothing from it.
+        'evidence',
     ];
 
     /**

@@ -1,0 +1,16 @@
+{
+  "id": "dp_1Oq1aB2eZvKYlo2Cdisputed",
+  "object": "dispute",
+  "amount": 3100000,
+  "currency": "huf",
+  "charge": "ch_3Oq1aB2eZvKYlo2C0charge",
+  "payment_intent": "pi_3Oq1aB2eZvKYlo2C0abcdefg",
+  "reason": "fraudulent",
+  "status": "needs_response",
+  "created": 1775037600,
+  "evidence_details": {"due_by": 1775728800, "has_evidence": false, "past_due": false, "submission_count": 0},
+  "balance_transactions": [
+    {"id": "txn_1Oq1aB2eZvKYlo2Cwithdraw", "object": "balance_transaction", "amount": -3100000, "currency": "huf", "created": 1775037660, "type": "adjustment"}
+  ],
+  "livemode": false
+}

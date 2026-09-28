@@ -7,6 +7,7 @@ namespace App\Modules\Payments\Infrastructure\SimplePay;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
+use App\Modules\Payments\Domain\Gateway\DisputeResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
@@ -107,6 +108,14 @@ final class SimplePayGateway implements PaymentGateway
         return new GatewayCapabilities([
             'recurring', 'mit', 'three_ds', 'partial_refund', 'multi_currency',
         ]);
+    }
+
+    public function findDispute(string $reference): ?DisputeResult
+    {
+        // No dispute object this adapter can read; the provider handles chargebacks outside its API (HUMAN-QUEUE #61).
+        $this->capabilities()->require('disputes');
+
+        return null;
     }
 
     public function assertUsable(): void

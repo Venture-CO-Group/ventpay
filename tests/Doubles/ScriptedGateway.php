@@ -7,6 +7,7 @@ namespace Tests\Doubles;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
+use App\Modules\Payments\Domain\Gateway\DisputeResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
@@ -95,6 +96,11 @@ final class ScriptedGateway implements PaymentGateway
     public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult
     {
         return $this->onFind !== null ? ($this->onFind)($reference, $expected) : $this->inner->findPaymentIntent($reference, $expected);
+    }
+
+    public function findDispute(string $reference): ?DisputeResult
+    {
+        return $this->inner->findDispute($reference);
     }
 
     public function assertUsable(): void

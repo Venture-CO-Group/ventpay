@@ -316,3 +316,28 @@ it('a MÁSIK szolgáltató írásmódját is kitakarja', function () {
         expect($redacted)->not->toContain($leak, $leak);
     }
 });
+
+it('a vita bizonyítékai (név, cím, e-mail, vásárlási IP) nem kerülnek a tárolt törzsbe (HUMAN-QUEUE #28)', function () {
+    $payload = (string) json_encode([
+        'id' => 'evt_1', 'type' => 'charge.dispute.updated',
+        'data' => ['object' => [
+            'id' => 'dp_1', 'object' => 'dispute', 'payment_intent' => 'pi_1',
+            'evidence' => [
+                'customer_name' => 'Minta Péter',
+                'billing_address' => 'Budapest, Fő utca 1.',
+                'shipping_address' => 'Budapest, Fő utca 1.',
+                'customer_email_address' => 'peter@example.com',
+                'customer_purchase_ip' => '203.0.113.9',
+            ],
+        ]],
+    ]);
+
+    $stored = PayloadRedaction::apply($payload);
+    $decoded = json_decode($stored, true);
+
+    expect($decoded['data']['object']['evidence'])->toBe(PayloadRedaction::MARK)
+        ->and($stored)->not->toContain('Minta Péter')
+        ->and($stored)->not->toContain('Fő utca')
+        // Amit az útválasztás használ, megmarad.
+        ->and($decoded['data']['object']['payment_intent'])->toBe('pi_1');
+});

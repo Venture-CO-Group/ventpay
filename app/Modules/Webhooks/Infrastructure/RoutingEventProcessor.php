@@ -7,6 +7,7 @@ namespace App\Modules\Webhooks\Infrastructure;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
+use App\Modules\Payments\Domain\Gateway\GatewayObjectOwner;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
@@ -47,6 +48,14 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         'charge.refund.updated' => GatewayObjectKind::Refund,
         'refund.updated' => GatewayObjectKind::Refund,
         'refund.failed' => GatewayObjectKind::Refund,
+        // Chargebacks (HUMAN-QUEUE #28). Every step of the dispute's life, so
+        // a won or lost outcome and the provider's money movements arrive —
+        // each one only a reason to ask the provider what the dispute is now.
+        'charge.dispute.created' => GatewayObjectKind::Dispute,
+        'charge.dispute.updated' => GatewayObjectKind::Dispute,
+        'charge.dispute.closed' => GatewayObjectKind::Dispute,
+        'charge.dispute.funds_withdrawn' => GatewayObjectKind::Dispute,
+        'charge.dispute.funds_reinstated' => GatewayObjectKind::Dispute,
 
         // The second provider. Its notification is the ONLY one it sends —
         // the payment finishes on a hosted page, and with no ledger export
@@ -137,6 +146,16 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         }
 
         $owner = $this->owners->find($event->provider, $reference);
+
+        if ($owner === null && $kind === GatewayObjectKind::Dispute && $event->relatedReference !== null) {
+            // The first word of a dispute names an object nobody has seen; the
+            // payment it disputes is ours, and it says whose tenant this is.
+            // Only the TENANT is taken from it — the dispute is still synced
+            // by its own reference, and Payments checks that the provider's
+            // answer disputes a payment of that tenant.
+            $payment = $this->owners->find($event->provider, $event->relatedReference);
+            $owner = $payment === null ? null : new GatewayObjectOwner($payment->tenantId, GatewayObjectKind::Dispute);
+        }
 
         if ($owner === null) {
             // Usually the notification overtaking our own commit: Stripe fires

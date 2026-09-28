@@ -19,5 +19,11 @@ final readonly class GatewayEvent
         public string $type,
         public string $objectReference,
         public string $occurredAt,
+        /**
+         * Another object of ours the event is about, for finding the tenant
+         * only — never read as state (HUMAN-QUEUE #28). A dispute names the
+         * disputed payment here, because its own reference is new to us.
+         */
+        public ?string $relatedReference = null,
     ) {}
 }
