@@ -2,21 +2,23 @@
 
 declare(strict_types=1);
 
+use App\Modules\Platform\Domain\Contracts\Outbox;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Webhooks\Domain\PublishedPayload;
 use Illuminate\Support\Facades\Config;
+use Tests\Doubles\RefusesUnrecordedPublishedFields;
 
 /**
  * Amit egy publikált esemény VISZ, az a szerződés része.
  *
- * A `PublishedPayload` deny-listája a prózát fogja meg, és a gyengesége
- * kimondott: ami nincs a listán, az kimegy. A valódi kockázat viszont nem a
- * következő prózamező, hanem a következő ADATMEZŐ — ha egy kibocsátó holnap
- * `customer_email`-t vagy `ip`-t tesz egy publikált esemény payloadjába, az
- * szó nélkül elhagyja a rendszert.
+ * A `PublishedPayload` engedélyező lista (HUMAN-QUEUE #64): pontosan az esemény
+ * rögzített mezői mennek ki. Ha egy kibocsátó holnap `customer_email`-t vagy
+ * `ip`-t tesz egy publikált esemény payloadjába, az nem hagyja el a rendszert.
  *
- * Ezért a mezőnevek eseményenként RÖGZÍTVE vannak, aranyminta-szerűen. Egy új
- * mező nem hiba — de döntés, és ez a teszt kényszeríti ki, hogy valaki
- * meghozza.
+ * A fordított irány a `Tests\Doubles\RefusesUnrecordedPublishedFields` dolga:
+ * minden teszt alatt rögzített publikálható esemény minden mezője vagy a
+ * listán van, vagy belső — különben a teszt bukik. Egy új mező így nem tűnik
+ * el szó nélkül a webhookból; döntés, és valakinek meg kell hoznia.
  *
  * A listák a KONFIGURÁCIÓBAN élnek (`ventpay.webhooks.published_fields`),
  * mert két helyen kellenek: itt, és azokban a tesztekben, amik egy VALÓDI
@@ -59,7 +61,7 @@ it('a lista nem hivatkozik nem publikálható eseményre', function () {
 it('a PRÓZAMEZŐK ki vannak véve a publikált alakból', function () {
     // A listán szereplő `reason` mezők szándékosan ott vannak: a payload
     // hordozza őket, a publikált alak viszont `[not published]`-ként adja ki.
-    $published = (new PublishedPayload)->of([
+    $published = (new PublishedPayload)->of('billing_document.voided', [
         'billing_document_id' => 'doc-1',
         'reason' => 'amit egy ember beírt',
         'total_minor' => 1_000,
@@ -67,4 +69,95 @@ it('a PRÓZAMEZŐK ki vannak véve a publikált alakból', function () {
 
     expect($published['reason'])->toBe(PublishedPayload::REDACTED)
         ->and($published['total_minor'])->toBe(1_000);
+});
+
+it('ENGEDÉLYEZŐ LISTA: ami nincs az esemény rögzített listáján, az nem megy ki (HUMAN-QUEUE #64)', function () {
+    $published = (new PublishedPayload)->of('payment.succeeded', [
+        'payment_id' => 'p-1',
+        'billing_document_id' => 'doc-1',
+        'customer_id' => 'c-1',
+        'amount_minor' => 1_000,
+        'currency' => 'HUF',
+        // Egy új mező, amit senki nem döntött el publikálni.
+        'gateway_fee_minor' => 35,
+        'internal_note' => 'x',
+    ]);
+
+    expect(array_keys($published))->toBe(['payment_id', 'billing_document_id', 'customer_id', 'amount_minor', 'currency']);
+});
+
+it('nem publikálható esemény semmit nem visz ki', function () {
+    expect((new PublishedPayload)->of('tokens.consumed', ['wallet_id' => 'w', 'amount_minor' => 1]))->toBe([]);
+});
+
+it('egyetlen rögzített lista sem nevez meg belső könyvelési mezőt', function () {
+    $leaks = [];
+
+    foreach (published_fields() as $event => $fields) {
+        foreach ($fields as $field) {
+            if (PublishedPayload::isInternal($field)) {
+                $leaks[] = "{$event}.{$field}";
+            }
+        }
+    }
+
+    expect($leaks)->toBe([], 'Belső mező a publikált listán: '.implode(', ', $leaks));
+});
+
+it('listázott mező tömbértéke nem megy ki — beágyazott tartalomról senki nem döntött', function () {
+    $published = (new PublishedPayload)->of('payment.succeeded', [
+        'payment_id' => 'p-1',
+        'billing_document_id' => ['id' => 'doc-1', 'gateway_fee_minor' => 35],
+        'customer_id' => null,
+        'amount_minor' => 1_000,
+        'currency' => 'HUF',
+    ]);
+
+    expect($published)->toBe([
+        'payment_id' => 'p-1',
+        'customer_id' => null,
+        'amount_minor' => 1_000,
+        'currency' => 'HUF',
+    ]);
+});
+
+it('a teszt-őr a listán nem szereplő, nem belső mezőre megáll', function () {
+    $guard = new RefusesUnrecordedPublishedFields(app(Outbox::class));
+
+    expect(fn () => $guard->record(new OutboxEvent('payment.succeeded', ['payment_id' => 'p', 'gateway_fee_minor' => 35])))
+        ->toThrow(LogicException::class, '`gateway_fee_minor`');
+});
+
+it('a teszt-őr a listázott mező tömbértékére is megáll — az is szó nélkül esne ki', function () {
+    $guard = new RefusesUnrecordedPublishedFields(app(Outbox::class));
+
+    expect(fn () => $guard->record(new OutboxEvent('payment.succeeded', ['payment_id' => ['id' => 'p']])))
+        ->toThrow(LogicException::class, 'as an array');
+});
+
+it('a teszt-őr a belső mezőt és a nem publikálható eseményt átengedi', function () {
+    $recorded = [];
+    $inner = new class($recorded) implements Outbox
+    {
+        /** @param  list<string>  $recorded */
+        public function __construct(private array &$recorded) {}
+
+        public function record(OutboxEvent $event): void
+        {
+            $this->recorded[] = $event->name;
+        }
+
+        public function recordOnce(OutboxEvent $event, string $dedupeKey): bool
+        {
+            $this->recorded[] = $event->name;
+
+            return true;
+        }
+    };
+    $guard = new RefusesUnrecordedPublishedFields($inner);
+
+    $guard->record(new OutboxEvent('billing_document.finalized', ['billing_document_id' => 'd', 'ledger_scope' => 'token_package']));
+    $guard->recordOnce(new OutboxEvent('tokens.consumed', ['wallet_id' => 'w', 'anything' => [1]]), 'k');
+
+    expect($recorded)->toBe(['billing_document.finalized', 'tokens.consumed']);
 });

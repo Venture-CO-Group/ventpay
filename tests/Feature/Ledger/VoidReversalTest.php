@@ -213,7 +213,7 @@ it('a webhook NEM viszi ki a ledger belső mezőit', function () {
     $id = ($this->finalized)();
     app(BillingDocuments::class)->void($id, 'teszt');
 
-    $published = app(PublishedPayload::class)->of(($this->eventFor)('billing_document.voided', $id)->payload);
+    $published = app(PublishedPayload::class)->of('billing_document.voided', ($this->eventFor)('billing_document.voided', $id)->payload);
 
     // `source` (M6.4b) a szándékos, publikált bővítés: a fogyasztó ebből
     // tudja, hogy előfizetéses vagy token-bizonylat — a `ledger_*` továbbra
