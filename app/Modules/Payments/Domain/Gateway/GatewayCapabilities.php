@@ -20,7 +20,7 @@ final readonly class GatewayCapabilities
      */
     public const NAMES = [
         'recurring', 'mit', 'three_ds', 'delayed_capture',
-        'partial_refund', 'multi_currency', 'payout_reporting',
+        'partial_refund', 'multi_currency', 'payout_reporting', 'disputes',
     ];
 
     /**

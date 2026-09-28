@@ -7,6 +7,7 @@ use App\Modules\Ledger\Infrastructure\ProviderLedger;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
+use App\Modules\Payments\Domain\Gateway\DisputeResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
@@ -140,6 +141,11 @@ it('a MAGOT is méri: a hazudó adaptert a CORE fogja meg, nem az adapter maga',
         }
 
         public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult
+        {
+            return null;
+        }
+
+        public function findDispute(string $reference): ?DisputeResult
         {
             return null;
         }

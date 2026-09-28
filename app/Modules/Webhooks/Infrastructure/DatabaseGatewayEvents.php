@@ -53,6 +53,7 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
                     // what this is about", and '' is not a reference — it
                     // would only ever match other events that name nothing.
                     'object_reference' => $event->objectReference === '' ? null : $event->objectReference,
+                    'related_reference' => $event->relatedReference === '' ? null : $event->relatedReference,
                     'provider_created_at' => $event->occurredAt,
                     'received_at' => $now,
                     'created_at' => $now,
@@ -81,7 +82,7 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
     {
         /** @var object{
          *     id: string, provider: string, external_event_id: string, type: string,
-         *     payload: string, object_reference: ?string, provider_created_at: ?string,
+         *     payload: string, object_reference: ?string, related_reference: ?string, provider_created_at: ?string,
          *     state: string, attempts: int|string, object_version_at: ?string
          * }|null $row */
         $row = $this->events()
@@ -94,6 +95,7 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
                 'gateway_events.type',
                 'gateway_events.payload',
                 'gateway_events.object_reference',
+                'gateway_events.related_reference',
                 'gateway_events.provider_created_at',
                 'gateway_event_processing.state',
                 'gateway_event_processing.attempts',
@@ -112,6 +114,7 @@ final readonly class DatabaseGatewayEvents implements GatewayEvents
             type: $row->type,
             payload: $row->payload,
             objectReference: $row->object_reference,
+            relatedReference: $row->related_reference,
             providerCreatedAt: $row->provider_created_at,
             state: $row->state,
             attempts: (int) $row->attempts,

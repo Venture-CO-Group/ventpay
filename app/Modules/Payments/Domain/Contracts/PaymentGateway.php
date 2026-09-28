@@ -6,6 +6,7 @@ namespace App\Modules\Payments\Domain\Contracts;
 
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
+use App\Modules\Payments\Domain\Gateway\DisputeResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
@@ -88,6 +89,14 @@ interface PaymentGateway
      * failed because a read timed out is a double charge waiting for dunning.
      */
     public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult;
+
+    /**
+     * Asks the provider what a dispute is right now (HUMAN-QUEUE #28).
+     *
+     * The dispute webhook's query-back. Null means the question could not be
+     * answered; an adapter without the `disputes` capability refuses instead.
+     */
+    public function findDispute(string $reference): ?DisputeResult;
 
     /**
      * The provider's own ledger for a window, a page at a time

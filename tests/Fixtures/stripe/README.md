@@ -40,3 +40,12 @@ elutasítás után az intentet `requires_payment_method` állapotban hagyja — 
 a `ScaAndMitTest` `stripe_decline()` segédje adja, és a retry-őr tesztjei arra
 épülnek. A két alak nem ellentmondás, hanem két út; új tesztnél azt válaszd,
 amelyik a mért útnak megfelel.
+
+## `dispute_*.json` — a vita (HUMAN-QUEUE #28/#35)
+
+A publikus dokumentáció dispute-objektumából, szintén NEM rögzítve. Az
+adapter ebből ezt olvassa: `payment_intent`, `amount`/`currency`, `status`,
+`reason`, `evidence_details.due_by`, és a `balance_transactions` tömb
+negatív (elvitt) és pozitív (visszaadott) tételének `created` időpontját —
+ez utóbbi a rekonciliáció napja. A #21 újrarögzítésekor külön nézendő, hogy a
+`balance_transactions` a GET válaszban kibontva érkezik-e.

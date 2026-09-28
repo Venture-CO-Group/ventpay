@@ -1552,14 +1552,7 @@ final class DatabasePayments implements Payments
         match ($kind) {
             GatewayObjectKind::PaymentIntent => $this->syncPayment($gatewayReference),
             GatewayObjectKind::Refund => $this->syncRefund($gatewayReference),
-            // Claimed so the reconciliation can tell whose a `dp_…` movement
-            // is, but not yet synced: a dispute event names an object we have
-            // never seen, and resolving the tenant for it is its own design
-            // question (HUMAN-QUEUE #28). Loud rather than a silent no-op —
-            // the processor's dead letter is where an unhandled kind belongs.
-            GatewayObjectKind::Dispute => throw new RuntimeException(
-                "Dispute {$gatewayReference} cannot be synced yet; the dispute event path is not wired (#28)."
-            ),
+            GatewayObjectKind::Dispute => $this->syncDispute($gatewayReference),
         };
     }
 
@@ -1637,6 +1630,110 @@ final class DatabasePayments implements Payments
         }
 
         $this->syncSupersededAttempt($payment, $attempt, $observed, $offSession);
+    }
+
+    /**
+     * What the provider says a dispute is now, applied (HUMAN-QUEUE #28).
+     *
+     * The processor found the tenant — through the dispute's own reference,
+     * or on its first word through the disputed payment's. What the dispute
+     * IS comes from here: the provider is asked, and its answer has to name a
+     * payment of THIS tenant, or nothing is written. The routing hint picked
+     * the tenant; it does not get to pick the payment.
+     *
+     * The dates are the provider's money movements (HUMAN-QUEUE #35): taken
+     * on one day, given back — if won — on another, each where the
+     * reconciliation will look for it.
+     */
+    private function syncDispute(string $gatewayReference): void
+    {
+        $gateway = $this->gateway();
+        $gateway->capabilities()->require('disputes');
+
+        $found = $gateway->findDispute($gatewayReference);
+
+        if ($found === null) {
+            // Could not ask, or could not read the answer. Thrown so the
+            // queue asks again, rather than recording nothing as if it were
+            // an answer.
+            throw new RuntimeException("The provider could not say what dispute {$gatewayReference} is.");
+        }
+
+        $attempt = $this->table('payment_attempts')
+            ->where('gateway_reference', $found->paymentReference)
+            ->orderBy('ordinal')
+            ->first();
+        $paymentId = $attempt === null
+            ? $this->table('payments')->where('gateway_reference', $found->paymentReference)->value('id')
+            : $attempt->payment_id;
+
+        if ($paymentId === null) {
+            // The dispute disputes a payment this tenant does not have. Either
+            // the hint routed it wrong or the payment is not ours at all; in
+            // both cases writing it here would be somebody else's chargeback
+            // on our books.
+            throw UnknownGatewayObject::reference($found->paymentReference);
+        }
+
+        $row = $this->table('disputes')->where('gateway_reference', $gatewayReference)->first();
+
+        if ($row === null) {
+            $this->openDispute(
+                (string) $paymentId,
+                $gatewayReference,
+                $found->state,
+                $found->amount,
+                $found->reason,
+                $found->respondBy,
+                $found->withdrawnAt,
+                $found->state === DisputeState::Won ? $found->reinstatedAt : null,
+            );
+
+            return;
+        }
+
+        $dispute = $this->disputeFrom($row);
+
+        $withdrawnAt = $found->withdrawnAt;
+
+        if ($row->provider_opened_at === null && $withdrawnAt !== null) {
+            // An inquiry that became a chargeback: the money left after we
+            // first heard of it, and that is the day the movement belongs to.
+            $this->database->connection()->transaction(function () use ($dispute, $withdrawnAt): void {
+                $updated = $this->table('disputes')
+                    ->where('id', $dispute->id)
+                    ->whereNull('provider_opened_at')
+                    ->update(['provider_opened_at' => $withdrawnAt, 'updated_at' => Date::now()]);
+
+                if ($updated > 0) {
+                    $this->audit->record(
+                        action: 'dispute.funds_withdrawn',
+                        resourceType: 'dispute',
+                        resourceId: $dispute->id,
+                        actor: AuditActor::system(),
+                        changes: ['provider_opened_at' => $withdrawnAt->toIso8601String()],
+                    );
+                }
+            });
+        }
+
+        // The provider may skip a step we model — an inquiry straight to
+        // review — so the dispute walks through what lies between.
+        $from = DisputeState::from((string) $row->state);
+
+        for ($guard = 0; $from !== $found->state && ! $from->isResolved() && $guard < 3; $guard++) {
+            $next = in_array($found->state, $from->next(), true)
+                ? $found->state
+                : $from->next()[0];
+
+            $this->advanceDispute(
+                $dispute->id,
+                $next,
+                $next === DisputeState::Won ? $found->reinstatedAt : null,
+            );
+
+            $from = $next;
+        }
     }
 
     private function syncRefund(string $gatewayReference): void

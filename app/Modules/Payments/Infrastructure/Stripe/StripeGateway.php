@@ -9,6 +9,7 @@ use App\Modules\Payments\Domain\Gateway\BalanceTransaction;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionType;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
+use App\Modules\Payments\Domain\Gateway\DisputeResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
@@ -23,6 +24,7 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentRequest;
 use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\UnsupportedAmount;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
+use App\Modules\Payments\Domain\Payment\DisputeState;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\UnknownCurrency;
 use App\Modules\Platform\Domain\ReadsPayloadDepth;
@@ -71,7 +73,7 @@ final class StripeGateway implements PaymentGateway
         // was documentation, and documentation rots.
         return new GatewayCapabilities([
             'recurring', 'mit', 'three_ds', 'partial_refund', 'multi_currency',
-            'payout_reporting',
+            'payout_reporting', 'disputes',
         ]);
     }
 
@@ -252,6 +254,113 @@ final class StripeGateway implements PaymentGateway
         }
 
         return $reference;
+    }
+
+    public function findDispute(string $reference): ?DisputeResult
+    {
+        if (preg_match('/^dp_[A-Za-z0-9_]+$/', $reference) !== 1) {
+            // The same guard as every other reference headed for a path.
+            throw new InvalidArgumentException(
+                'A dispute reference has the shape dp_… and nothing else. This one does not, '
+                .'and it was about to be interpolated into a request path.'
+            );
+        }
+
+        // `balance_transactions` is on the dispute object itself: the money the
+        // provider took (negative) and, for a won dispute, gave back (positive)
+        // — each with its own moment, which is what the reconciliation windows
+        // on (HUMAN-QUEUE #35).
+        $body = $this->client->get('disputes/'.$reference, []);
+
+        if ($this->client->failureIn($body, $this->errors) !== null) {
+            return null;
+        }
+
+        try {
+            $answered = is_string($body['id'] ?? null) ? $body['id'] : '';
+
+            if ($answered !== $reference) {
+                throw GatewayContradiction::differentObject($reference, $answered);
+            }
+
+            $intent = $body['payment_intent'] ?? null;
+            $amount = $body['amount'] ?? null;
+            $currency = $body['currency'] ?? null;
+
+            if (! is_string($intent) || ! is_int($amount) || ! is_string($currency)) {
+                // A dispute we cannot tie to a payment, or without a figure,
+                // is not an answer to record.
+                return null;
+            }
+
+            [$withdrawnAt, $reinstatedAt] = $this->disputeMovements($body);
+            $evidence = is_array($body['evidence_details'] ?? null) ? $body['evidence_details'] : [];
+
+            return new DisputeResult(
+                reference: $answered,
+                paymentReference: $intent,
+                state: $this->disputeState($body['status'] ?? null),
+                amount: $this->amounts->fromStripe($amount, $currency),
+                reason: is_string($body['reason'] ?? null) ? $body['reason'] : null,
+                respondBy: is_int($evidence['due_by'] ?? null) ? Carbon::createFromTimestampUTC($evidence['due_by']) : null,
+                withdrawnAt: $withdrawnAt,
+                reinstatedAt: $reinstatedAt,
+            );
+        } catch (InvalidArgumentException) {
+            // An unmapped status or an amount the mapper refuses: could not
+            // read the answer, which the processor retries.
+            return null;
+        }
+    }
+
+    /**
+     * Stripe's dispute statuses in the core's words.
+     *
+     * `warning_*` is an INQUIRY: no money has moved, and it may never become a
+     * chargeback. `warning_under_review` is still one. `warning_closed` ends
+     * one without a chargeback — nothing was taken and nothing is owed, which
+     * is what `won` means here; with no money movement it is recorded without
+     * being a reconciliation item. Anything else is not guessed.
+     */
+    private function disputeState(mixed $status): DisputeState
+    {
+        return match ($status) {
+            'warning_needs_response', 'warning_under_review' => DisputeState::WarningNeedsResponse,
+            'warning_closed', 'won' => DisputeState::Won,
+            'needs_response' => DisputeState::NeedsResponse,
+            'under_review' => DisputeState::UnderReview,
+            'lost' => DisputeState::Lost,
+            default => throw new InvalidArgumentException('Unmapped dispute status.'),
+        };
+    }
+
+    /**
+     * The first withdrawal and the first reinstatement on a dispute.
+     *
+     * @param  array<string, mixed>  $body
+     * @return array{0: ?Carbon, 1: ?Carbon}
+     */
+    private function disputeMovements(array $body): array
+    {
+        $withdrawn = null;
+        $reinstated = null;
+        $movements = is_array($body['balance_transactions'] ?? null) ? $body['balance_transactions'] : [];
+
+        foreach ($movements as $movement) {
+            if (! is_array($movement) || ! is_int($movement['amount'] ?? null) || ! is_int($movement['created'] ?? null)) {
+                continue;
+            }
+
+            $at = Carbon::createFromTimestampUTC($movement['created']);
+
+            if ($movement['amount'] < 0) {
+                $withdrawn = $withdrawn === null || $at->lessThan($withdrawn) ? $at : $withdrawn;
+            } elseif ($movement['amount'] > 0) {
+                $reinstated = $reinstated === null || $at->lessThan($reinstated) ? $at : $reinstated;
+            }
+        }
+
+        return [$withdrawn, $reinstated];
     }
 
     public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult
@@ -788,6 +897,11 @@ final class StripeGateway implements PaymentGateway
             // provider's clock, and reading it here would make every replay
             // look newer than everything before it.
             occurredAt: Carbon::createFromTimestampUTC((int) ($decoded['created'] ?? 0))->toIso8601String(),
+            // A dispute's `dp_…` is new to us; the payment it disputes is not.
+            // Only for finding the tenant — the dispute itself is asked for.
+            relatedReference: ($object['object'] ?? null) === 'dispute' && is_string($object['payment_intent'] ?? null)
+                ? $object['payment_intent']
+                : null,
         );
     }
 

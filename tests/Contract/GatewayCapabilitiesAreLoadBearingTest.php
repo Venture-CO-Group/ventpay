@@ -104,7 +104,9 @@ it('minden adapter TELJES képességhalmaza ki van mondva', function (string $dr
     expect($declared)->toEqualCanonicalizing($expected);
 })->with([
     ['null', ['recurring', 'mit', 'partial_refund', 'multi_currency']],
-    ['stripe', ['recurring', 'mit', 'three_ds', 'partial_refund', 'multi_currency', 'payout_reporting']],
+    // A `disputes` 2026-09-29 óta (HUMAN-QUEUE #28): a vitát a Stripe adapter
+    // vissza tudja kérdezni, a másik kettő nem.
+    ['stripe', ['recurring', 'mit', 'three_ds', 'partial_refund', 'multi_currency', 'payout_reporting', 'disputes']],
     // A MÁSODIK adapter, és a lista a lényeg: nincs benne `payout_reporting`.
     // A szolgáltatónak nincs a rekonciliáció által olvasott alakú főkönyvi
     // exportja, és ezt a magnak tudnia kell — ez az a különbség, amiért az

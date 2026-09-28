@@ -163,7 +163,8 @@ final class GatewayWebhookController
     {
         return strlen($event->id) <= 255
             && strlen($event->type) <= 255
-            && strlen($event->objectReference) <= 255;
+            && strlen($event->objectReference) <= 255
+            && strlen((string) $event->relatedReference) <= 255;
     }
 
     /**

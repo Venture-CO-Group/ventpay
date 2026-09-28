@@ -7,6 +7,7 @@ namespace App\Modules\Payments\Infrastructure;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
+use App\Modules\Payments\Domain\Gateway\DisputeResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
@@ -103,6 +104,14 @@ final class NullGateway implements PaymentGateway
         // Nothing is stored, so there is nothing to find. Null means "the
         // provider has no such refund", which is true here and is what the
         // caller has to be able to act on.
+        return null;
+    }
+
+    public function findDispute(string $reference): ?DisputeResult
+    {
+        // No provider, so no dispute to ask about — and a null that read as "the provider could not answer" would retry for ever.
+        $this->capabilities()->require('disputes');
+
         return null;
     }
 

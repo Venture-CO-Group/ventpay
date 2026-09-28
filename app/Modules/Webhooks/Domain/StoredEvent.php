@@ -20,6 +20,8 @@ final readonly class StoredEvent
         public string $type,
         public string $payload,
         public ?string $objectReference,
+        /** For finding the tenant only; see GatewayEvent::$relatedReference. */
+        public ?string $relatedReference,
         public ?string $providerCreatedAt,
         public string $state,
         public int $attempts,
