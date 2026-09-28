@@ -9,10 +9,12 @@ use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingRun;
 use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
+use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
 use App\Modules\Billing\Infrastructure\DatabaseBillingCycleDocuments;
 use App\Modules\Billing\Infrastructure\DatabaseBillingDocumentBrowse;
 use App\Modules\Billing\Infrastructure\DatabaseBillingDocuments;
 use App\Modules\Billing\Infrastructure\DatabaseBillingRun;
+use App\Modules\Billing\Infrastructure\DatabaseTokenPackageDocuments;
 use App\Modules\Billing\Infrastructure\PhaseProrationPlanner;
 use App\Providers\ModuleServiceProvider;
 
@@ -31,6 +33,7 @@ final class BillingServiceProvider extends ModuleServiceProvider
             BillingRun::class => DatabaseBillingRun::class,
             BillingDocumentBrowse::class => DatabaseBillingDocumentBrowse::class,
             BillingDocuments::class => DatabaseBillingDocuments::class,
+            TokenPackageDocuments::class => DatabaseTokenPackageDocuments::class,
             BillingCycleDocuments::class => DatabaseBillingCycleDocuments::class,
         ];
     }

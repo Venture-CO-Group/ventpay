@@ -187,6 +187,7 @@ export default {
         usage: 'Usage',
         one_time: 'One-off',
         discount: 'Discount',
+        token_package: 'Token package',
     },
     taxTreatment: {
         domestic: 'Domestic',

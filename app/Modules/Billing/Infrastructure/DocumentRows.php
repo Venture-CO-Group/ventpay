@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Infrastructure;
 
 use App\Modules\Billing\Domain\Documents\DocumentRef;
+use App\Modules\Billing\Domain\Documents\DocumentSource;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Money;
@@ -30,7 +31,7 @@ final readonly class DocumentRows
 
         return new DocumentRef(
             id: (string) $row->id,
-            subscriptionId: (string) $row->subscription_id,
+            subscriptionId: $row->subscription_id === null ? null : (string) $row->subscription_id,
             customerId: (string) $row->customer_id,
             status: DocumentStatus::from((string) $row->status),
             periodStart: Carbon::parse((string) $row->period_start),
@@ -47,6 +48,9 @@ final readonly class DocumentRows
             // Read directly, like every other column: a narrowed select that
             // left it out must fail, not read as "never reversed".
             vatReversedAt: $row->vat_reversed_at === null ? null : Carbon::parse((string) $row->vat_reversed_at),
+            // Read directly too: a select that left it out must fail, not
+            // read a token document as a subscription's.
+            source: DocumentSource::from((string) $row->source),
         );
     }
 }

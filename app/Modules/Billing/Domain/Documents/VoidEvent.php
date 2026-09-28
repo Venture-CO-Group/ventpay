@@ -45,7 +45,7 @@ final class VoidEvent
             throw new \InvalidArgumentException("Billing document {$document->id} was never finalized.");
         }
 
-        return [
+        $payload = [
             'billing_document_id' => $document->id,
             'subscription_id' => $document->subscriptionId,
             'reason' => $reason,
@@ -71,5 +71,13 @@ final class VoidEvent
             // carries the original rate for the same reason.
             'ledger_fx_as_of' => $document->finalizedAt->toIso8601String(),
         ];
+
+        if ($document->sellsTokens()) {
+            // Booked by `token_package.voided`, against the liability; the
+            // ledger steps aside for this one (M6.4b).
+            $payload['ledger_scope'] = TokenPackageEvents::LEDGER_SCOPE;
+        }
+
+        return $payload;
     }
 }

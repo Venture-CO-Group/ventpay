@@ -7,7 +7,10 @@ namespace App\Modules\Billing\Infrastructure;
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Documents\CreditNoteRef;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
+use App\Modules\Billing\Domain\Documents\DocumentSource;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Billing\Domain\Documents\LineKind;
+use App\Modules\Billing\Domain\Documents\TokenPackageEvents;
 use App\Modules\Billing\Domain\Documents\VoidEvent;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
@@ -157,7 +160,7 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 resourceId: $documentId,
                 actor: $this->actors->actor(),
                 changes: [
-                    'subscription_id' => (string) $frozen->subscription_id,
+                    'subscription_id' => $frozen->subscription_id === null ? null : (string) $frozen->subscription_id,
                     'total_minor' => (int) $frozen->total_minor,
                     'currency' => (string) $frozen->currency,
                 ],
@@ -165,7 +168,7 @@ final class DatabaseBillingDocuments implements BillingDocuments
 
             $this->outbox->record(new OutboxEvent('billing_document.finalized', [
                 'billing_document_id' => $documentId,
-                'subscription_id' => (string) $frozen->subscription_id,
+                'subscription_id' => $frozen->subscription_id === null ? null : (string) $frozen->subscription_id,
                 'customer_id' => (string) $frozen->customer_id,
                 'total_minor' => (int) $frozen->total_minor,
                 // The split, because the ledger needs it and reading it back
@@ -180,7 +183,21 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 // The moment the entry belongs to. A relay catching up after
                 // an outage must not book Friday's revenue at Monday's rate.
                 'occurred_at' => $now->toIso8601String(),
-            ]));
+            ] + $this->ledgerScope($frozen)));
+
+            if ((string) $frozen->source === DocumentSource::TokenPackage->value) {
+                // Beside the document's own event, in the same transaction:
+                // the ledger books a token document from this one — gross to
+                // the receivable, net to the liability, tax to the authority —
+                // and steps aside for the other. Apart, one could commit
+                // without the other, and the claim would be booked twice or
+                // not at all.
+                $this->outbox->record(new OutboxEvent(
+                    'token_package.purchased',
+                    TokenPackageEvents::purchased($this->rows->toRef($frozen), $this->tokenLine($documentId), $now->toIso8601String()),
+                    TokenPackageEvents::idFor('token_package.purchased', $documentId),
+                ));
+            }
         });
 
         return $this->find($documentId);
@@ -344,6 +361,16 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 VoidEvent::payload($this->rows->toRef($row), $reason),
                 VoidEvent::idFor($documentId),
             ));
+
+            if ((string) $row->source === DocumentSource::TokenPackage->value) {
+                // Only an unpaid document is voided, and tokens reach the
+                // wallet on payment — nothing reversed here was ever spent.
+                $this->outbox->record(new OutboxEvent(
+                    'token_package.voided',
+                    TokenPackageEvents::voided($this->rows->toRef($row), $this->tokenLine($documentId)),
+                    TokenPackageEvents::idFor('token_package.voided', $documentId),
+                ));
+            }
         });
 
         return $this->find($documentId);
@@ -361,6 +388,8 @@ final class DatabaseBillingDocuments implements BillingDocuments
             if ($row === null) {
                 throw new InvalidArgumentException("No billing document {$documentId} in this tenant.");
             }
+
+            $this->refuseOnTokenDocument($row, 'written off');
 
             $status = DocumentStatus::from((string) $row->status);
 
@@ -488,6 +517,8 @@ final class DatabaseBillingDocuments implements BillingDocuments
             if ($row === null) {
                 throw new InvalidArgumentException("No billing document {$documentId} in this tenant.");
             }
+
+            $this->refuseOnTokenDocument($row, 'credited');
 
             // Under the lock, so a concurrent retry with the same key waits
             // here rather than racing to the unique index. Read before the
@@ -704,6 +735,8 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 throw new InvalidArgumentException("No billing document {$documentId} in this tenant.");
             }
 
+            $this->refuseOnTokenDocument($row, 'VAT-reversed');
+
             $status = DocumentStatus::from((string) $row->status);
 
             if ($status !== DocumentStatus::Uncollectible) {
@@ -839,6 +872,45 @@ final class DatabaseBillingDocuments implements BillingDocuments
             ->get()
             ->map(fn (object $row): DocumentRef => $this->toRef($row))
             ->all();
+    }
+
+    /**
+     * The document's events say which ledger mapping books them (M6.4b).
+     *
+     * @return array<string, string>
+     */
+    private function ledgerScope(object $row): array
+    {
+        return (string) $row->source === DocumentSource::TokenPackage->value
+            ? ['ledger_scope' => TokenPackageEvents::LEDGER_SCOPE]
+            : [];
+    }
+
+    /**
+     * @return object{token_package_id: string, token_product_key: string, token_count: int|string, token_expires_after_days: int|string|null}
+     */
+    private function tokenLine(string $documentId): object
+    {
+        /** @var object{token_package_id: string, token_product_key: string, token_count: int|string, token_expires_after_days: int|string|null}|null $line */
+        $line = $this->database->connection()->table('billing_document_lines')
+            ->where('billing_document_id', $documentId)
+            ->where('kind', LineKind::TokenPackage->value)
+            ->first(['token_package_id', 'token_product_key', 'token_count', 'token_expires_after_days']);
+
+        return $line ?? throw new InvalidArgumentException("Billing document {$documentId} sells tokens but has no token line.");
+    }
+
+    /**
+     * A token document is voided, not written off (owner-delegated decision
+     * 5.4, `docs/m6-4b-token-afa-terv.md`), and its credit note — limited to
+     * the unspent value — is M6.4b PR 6. Until then these refuse rather than
+     * booking a token sale as revenue.
+     */
+    private function refuseOnTokenDocument(object $row, string $what): void
+    {
+        if ((string) $row->source === DocumentSource::TokenPackage->value) {
+            throw new InvalidArgumentException("Billing document {$row->id} sells a token package and cannot be {$what}; void it while unpaid instead.");
+        }
     }
 
     private function row(string $documentId): object

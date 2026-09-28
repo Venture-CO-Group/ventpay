@@ -70,6 +70,9 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
                 'tax_point_at' => Carbon::parse((string) $line->tax_point_at),
             ])->all(),
             Carbon::parse((string) $row->period_end),
+            // What the document was raised to ask for: `standard` for a
+            // subscription's, the package's kind for a token sale.
+            (string) $row->tax_rate_kind,
         );
 
         return (bool) $this->database->connection()->transaction(function () use ($documentId, $row, $lines, $assessed, $currency): bool {
