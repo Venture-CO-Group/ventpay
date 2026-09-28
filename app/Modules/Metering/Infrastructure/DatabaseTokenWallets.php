@@ -8,10 +8,12 @@ use App\Modules\Metering\Domain\ConsumptionKeyReused;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Metering\Domain\InsufficientTokens;
 use App\Modules\Metering\Domain\ReferenceDigest;
+use App\Modules\Metering\Domain\RevokedTokens;
 use App\Modules\Metering\Domain\TokenMovement;
 use App\Modules\Metering\Domain\TokenWallet;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -71,6 +73,7 @@ final readonly class DatabaseTokenWallets implements TokenWallets
         private AuditLog $audit,
         private CurrentActor $actors,
         private ReferenceDigest $digests,
+        private Currencies $currencies,
     ) {}
 
     public function open(string $customerId, string $productKey): TokenWallet
@@ -181,6 +184,54 @@ final readonly class DatabaseTokenWallets implements TokenWallets
         }
 
         return $this->purchaseLot($walletId, $tokens, $reference, $expiresAt, $value, $billingDocumentId);
+    }
+
+    public function revokeUnspent(string $billingDocumentId, string $reference): RevokedTokens
+    {
+        $lot = $this->transactions()->where('billing_document_id', $billingDocumentId)->first(['id', 'wallet_id', 'value_currency']);
+
+        if ($lot === null) {
+            throw new InvalidArgumentException("No paid token lot for billing document {$billingDocumentId}.");
+        }
+
+        $currency = $this->currencies->get((string) $lot->value_currency);
+        $key = 'revoke:'.$reference;
+
+        return $this->database->connection()->transaction(function () use ($lot, $currency, $key, $reference): RevokedTokens {
+            $walletId = (string) $lot->wallet_id;
+            $wallet = $this->lock($walletId);
+
+            $existing = $this->transactions()->where('consumption_key', $key)->first(['id', 'amount']);
+
+            if ($existing !== null) {
+                // A retry: what that revocation took, as it took it.
+                return new RevokedTokens(
+                    -(int) $existing->amount,
+                    Money::of((int) $this->allocations()->where('transaction_id', $existing->id)->sum('value_minor'), $currency),
+                );
+            }
+
+            $standing = $this->remainingOn((string) $lot->id);
+
+            if ($standing <= 0) {
+                return new RevokedTokens(0, Money::zero($currency));
+            }
+
+            $movement = $this->write($walletId, -$standing, 'refund', $key, $reference);
+            $value = $this->allocateFromLot($movement->id, $walletId, (string) $lot->id, $standing, 'revocation');
+            $this->moveBalance($walletId, (int) $wallet->balance - $standing);
+
+            $this->audit->record(
+                action: 'token_wallet.revoked',
+                resourceType: 'token_wallet',
+                resourceId: $walletId,
+                actor: $this->actors->actor(),
+                // `quantity`: the audit redaction would hide a `tokens` field.
+                changes: ['quantity' => $standing, 'lot_id' => (string) $lot->id, 'value_minor' => $value, 'reference' => $reference],
+            );
+
+            return new RevokedTokens($standing, Money::of((int) $value, $currency));
+        });
     }
 
     public function creditedFor(string $billingDocumentId): bool
@@ -922,7 +973,7 @@ final readonly class DatabaseTokenWallets implements TokenWallets
      * `tokens.expired`, with an id derived from the allocation's: a replay
      * books it once.
      */
-    private function allocateFromLot(string $transactionId, string $walletId, string $lotId, int $tokens, string $release): void
+    private function allocateFromLot(string $transactionId, string $walletId, string $lotId, int $tokens, string $release): ?int
     {
         $now = Date::now();
         $allocationId = (string) Str::uuid();
@@ -966,7 +1017,14 @@ final readonly class DatabaseTokenWallets implements TokenWallets
         if ($value === null) {
             // An unpriced lot — a grant with no money behind it — releases
             // nothing to book.
-            return;
+            return null;
+        }
+
+        if ($release === 'revocation') {
+            // Taken back for a credit note, which reverses the liability
+            // itself (`token_package.credited`). Booking it here too would
+            // release the same value to revenue.
+            return $value;
         }
 
         $payload = [
@@ -985,6 +1043,8 @@ final readonly class DatabaseTokenWallets implements TokenWallets
         $this->outbox->record($release === 'expiry'
             ? new OutboxEvent('tokens.expired', $payload, $eventId)
             : new OutboxEvent('tokens.consumed', $payload, $eventId));
+
+        return $value;
     }
 
     private function moveBalance(string $walletId, int $balance): void

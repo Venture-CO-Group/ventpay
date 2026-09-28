@@ -294,7 +294,7 @@ return [
             // a document. The TWO COUNTER-ACCOUNT amounts are not here —
             // those are bookkeeping internals, and `PublishedPayload` drops
             // them by name.
-            'billing_document.credited' => ['credit_id', 'billing_document_id', 'subscription_id', 'customer_id', 'reason', 'total_minor', 'tax_minor', 'currency', 'occurred_at'],
+            'billing_document.credited' => ['credit_id', 'billing_document_id', 'source', 'subscription_id', 'customer_id', 'reason', 'total_minor', 'tax_minor', 'currency', 'occurred_at'],
             'payment.succeeded' => ['payment_id', 'billing_document_id', 'customer_id', 'amount_minor', 'currency'],
             'payment.failed' => ['payment_id', 'billing_document_id', 'customer_id', 'failure_code'],
             'payment.refunded' => ['payment_id', 'refund_id', 'amount_minor', 'currency'],

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Metering\Domain\Contracts;
 
 use App\Modules\Metering\Domain\InsufficientTokens;
+use App\Modules\Metering\Domain\RevokedTokens;
 use App\Modules\Metering\Domain\TokenMovement;
 use App\Modules\Metering\Domain\TokenWallet;
 use App\Modules\Platform\Domain\Money\Money;
@@ -55,6 +56,14 @@ interface TokenWallets
         Money $value,
         string $billingDocumentId,
     ): TokenMovement;
+
+    /**
+     * Take back what is still unspent on the lot paid through this document
+     * — its tokens and the value they carried — for a credit note (M6.4b PR
+     * 6). Released to no one: the credit note reverses the liability itself,
+     * so no `tokens.*` event is written. Idempotent on the reference.
+     */
+    public function revokeUnspent(string $billingDocumentId, string $reference): RevokedTokens;
 
     /** Whether a paid lot exists for this billing document. */
     public function creditedFor(string $billingDocumentId): bool;

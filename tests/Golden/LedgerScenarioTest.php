@@ -242,6 +242,7 @@ it('van aranyminta, és minden kötelező forgatókönyv megvan', function () {
     // vezetné ki a helyesbített részt. A tizennyolcadik ugyanez devizában,
     // elmozdult árfolyammal: a visszafordítás az EREDETI jegyzésen vált át,
     // különben a forint-oszlop — a főkönyv — maradványt tart. A 19–24. a
-    // token-lánc ÁFÁ-ja (M6.4b): egycélú utalvány, az ÁFA a vásárláskor.
-    expect(ledger_scenarios())->toHaveCount(24);
+    // token-lánc ÁFÁ-ja (M6.4b): egycélú utalvány, az ÁFA a vásárláskor. A
+    // 25. a részfogyasztás utáni jóváírás (M6.4b PR 6).
+    expect(ledger_scenarios())->toHaveCount(25);
 });

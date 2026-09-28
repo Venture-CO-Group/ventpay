@@ -101,3 +101,7 @@ forgatókönyv a leképzést dokumentálja; az overdraft és a „felszabadítá
     jelzésű `billing_document.finalized` nem könyvel, a jelzés nélküli igen
 24. `24-token-lot-exhausted.json` — a tétel kiürülésekor a felszabadítások
     összege pontosan a nettó érték
+25. `25-token-credit-after-partial-use.json` — részben elfogyasztott csomag
+    jóváírása (M6.4b PR 6): csak a fel nem használt érték fordul vissza a
+    kötelezettségből, a felhasznált rész bevétele és ÁFÁ-ja marad. A PR #71
+    biztonsági reviewere kérte feltételként; ÚJ fixture, meglévő nem változott.

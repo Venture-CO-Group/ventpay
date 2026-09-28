@@ -1,0 +1,192 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Billing\Application\TokenPackageOrders;
+use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
+use App\Modules\Catalog\Domain\Contracts\TokenPackages;
+use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Ledger\Application\PostLedgerEntries;
+use App\Modules\Metering\Domain\Contracts\TokenWallets;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Currency;
+use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Tests\Concerns\LoadsTaxRates;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class, LoadsTaxRates::class);
+
+/**
+ * Jóváírás token-bizonylaton (M6.4b PR 6).
+ *
+ * Csak a FEL NEM HASZNÁLT érték írható jóvá: ami elfogyott, az teljesített
+ * szolgáltatás, a bevétele (4200) és az ÁFÁ-ja marad. A tárcából a tétel még
+ * álló tokenjei visszavonódnak, a jóváírás nettója pontosan a tétel még álló
+ * értéke, az adója a még álló adó ugyanakkora aránya — egy kerekítéssel. A
+ * főkönyvben a kötelezettség (2300) fordul vissza, nem a bevétel.
+ */
+beforeEach(function () {
+    Queue::fake();
+    Carbon::setTestNow(Carbon::parse('2026-10-21T08:00:00Z'));
+    config()->set('ventpay.fx.provider', 'mnb');
+
+    $this->context = app(TenantContext::class);
+    $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    $this->context->bind($this->tenant->id);
+    $this->loadTaxRate('HU', 'standard', 2_700);
+
+    $customers = app(Customers::class);
+    $this->customerId = $customers->create('Vevő Kft.')->id;
+    $address = $customers->setBillingAddress($this->customerId, 'HU', '1051', 'Budapest', 'Fő utca 1.');
+    $customers->setBillingProfile($this->customerId, 'HUF', $address);
+
+    $packages = app(TokenPackages::class);
+    $package = $packages->publish($packages->create('ventsign', 'signatures-100', '100 aláírás', 100, null, 'standard', Money::of(50_000, new Currency('HUF', 0)))->id);
+
+    // Kifizetett rendelés, a tárcában 100 token 50 000 nettó értékkel.
+    $this->documentId = app(TokenPackageDocuments::class)->open((string) Str::uuid(), $this->customerId, $package->id)->id;
+    $billing = app(BillingDocuments::class);
+    $billing->finalize($this->documentId);
+    $billing->markPaid($this->documentId, 'pay-1');
+    app(TokenPackageOrders::class)->creditTokens($this->documentId);
+
+    $this->tokens = app(TokenWallets::class);
+    $this->wallet = $this->tokens->walletFor($this->customerId, 'ventsign')->id;
+    $this->orders = app(TokenPackageOrders::class);
+});
+
+afterEach(fn () => Carbon::setTestNow());
+
+function book_everything(string $tenantId): void
+{
+    $posting = app(PostLedgerEntries::class);
+
+    foreach (DB::table('outbox_events')->orderBy('created_at')->get() as $row) {
+        $posting->handle(new OutboxEvent(
+            name: (string) $row->name,
+            payload: json_decode((string) $row->payload, true, flags: JSON_THROW_ON_ERROR),
+            id: (string) $row->id,
+            tenantId: $tenantId,
+        ));
+    }
+}
+
+function ledger_balance(string $account): int
+{
+    return (int) DB::table('journal_lines')->where('account_code', $account)->sum(DB::raw('debit_minor - credit_minor'));
+}
+
+it('a fel nem használt 70 tokent visszavonja, és csak az ő értékükre állít ki jóváírást', function () {
+    $this->tokens->consume($this->wallet, 30, 'env-1');
+
+    $credit = $this->orders->creditUnspent($this->documentId, 'A vevő lemondta a csomagot.', 'refund-1');
+
+    // 30 token 50 000-ből: 15 000 felszabadult; 35 000 áll. Adó: 13 500 a
+    // [35 000, 15 000] arányban = 9 450. Bruttó 44 450.
+    expect($credit->net->amountMinor)->toBe(35_000)
+        ->and($credit->tax->amountMinor)->toBe(9_450)
+        ->and($credit->gross->amountMinor)->toBe(44_450)
+        ->and($credit->tokens)->toBe(70)
+        ->and($this->tokens->balance($this->wallet))->toBe(0);
+
+    $document = app(BillingDocuments::class)->find($this->documentId);
+    expect($document->credited->amountMinor)->toBe(44_450)
+        ->and($document->creditedTax->amountMinor)->toBe(9_450);
+
+    book_everything($this->tenant->id);
+
+    // A kötelezettség nullán, a bevétel a felhasznált 15 000, az ÁFA a
+    // felhasznált rész 4 050-je; a visszajáró 44 450 a 2400-on vár a
+    // visszatérítésre.
+    expect(ledger_balance('2300'))->toBe(0)
+        ->and(ledger_balance('4200'))->toBe(-15_000)
+        ->and(ledger_balance('2100'))->toBe(-4_050)
+        ->and(ledger_balance('2400'))->toBe(-44_450)
+        ->and(ledger_balance('4100'))->toBe(0);
+});
+
+it('ugyanazzal a kulccsal másodszor ugyanazt adja — nem von vissza és nem ír jóvá kétszer', function () {
+    $this->tokens->consume($this->wallet, 30, 'env-1');
+
+    $first = $this->orders->creditUnspent($this->documentId, 'Lemondás.', 'refund-1');
+    $second = $this->orders->creditUnspent($this->documentId, 'Lemondás.', 'refund-1');
+
+    expect($second->gross->amountMinor)->toBe($first->gross->amountMinor)
+        ->and(DB::table('billing_document_credits')->where('billing_document_id', $this->documentId)->count())->toBe(1)
+        ->and(DB::table('outbox_events')->where('name', 'token_package.credited')->count())->toBe(1)
+        ->and(DB::table('token_transactions')->where('kind', 'refund')->count())->toBe(1);
+});
+
+it('ha minden token elfogyott, nincs mit jóváírni', function () {
+    $this->tokens->consume($this->wallet, 100, 'env-all');
+
+    expect(fn () => $this->orders->creditUnspent($this->documentId, 'Lemondás.', 'refund-2'))
+        ->toThrow(InvalidArgumentException::class, 'nothing unspent');
+
+    expect(DB::table('billing_document_credits')->count())->toBe(0);
+});
+
+it('a visszavonás és a jóváírás EGY tranzakció: ha a jóváírás bukik, a tokenek maradnak', function () {
+    $this->tokens->consume($this->wallet, 30, 'env-1');
+
+    // Más valutájú összeg nem lehet, de egy üres ok a jóváírásban bukik —
+    // MIUTÁN a visszavonás már lefutott volna.
+    expect(fn () => $this->orders->creditUnspent($this->documentId, '   ', 'refund-3'))->toThrow(InvalidArgumentException::class);
+
+    expect($this->tokens->balance($this->wallet))->toBe(70)
+        ->and(DB::table('token_transactions')->where('kind', 'refund')->count())->toBe(0);
+});
+
+it('fizetetlen token-bizonylatot nem ír jóvá — azt void-olni kell', function () {
+    $packages = app(TokenPackages::class);
+    $other = $packages->publish($packages->create('ventsign', 'signatures-10', '10 aláírás', 10, null, 'standard', Money::of(5_000, new Currency('HUF', 0)))->id);
+    $open = app(TokenPackageDocuments::class)->open((string) Str::uuid(), $this->customerId, $other->id)->id;
+    app(BillingDocuments::class)->finalize($open);
+
+    expect(fn () => $this->orders->creditUnspent($open, 'Lemondás.', 'refund-4'))->toThrow(InvalidArgumentException::class, 'void');
+});
+
+it('az általános jóváírás token-bizonylatot továbbra sem fogad — csak a fel nem használt értékre szóló', function () {
+    expect(fn () => app(BillingDocuments::class)->credit($this->documentId, Money::of(1_000, new Currency('HUF', 0)), 'x', 'k'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a jóváírás eseménye scope-pal megy, mellé a token_package.credited a tényleges bontással', function () {
+    $this->tokens->consume($this->wallet, 30, 'env-1');
+    $this->orders->creditUnspent($this->documentId, 'Lemondás.', 'refund-5');
+
+    $credited = json_decode((string) DB::table('outbox_events')->where('name', 'billing_document.credited')->value('payload'), true);
+    $token = json_decode((string) DB::table('outbox_events')->where('name', 'token_package.credited')->value('payload'), true);
+
+    expect($credited['ledger_scope'])->toBe('token_package')
+        ->and($token)->toMatchArray([
+            'billing_document_id' => $this->documentId,
+            'total_minor' => 44_450,
+            'tax_minor' => 9_450,
+            'receivable_relief_minor' => 0,
+            'refund_due_minor' => 44_450,
+            'currency' => 'HUF',
+        ]);
+});
+
+it('a parancs a fel nem használt részt írja jóvá, összeg megadása nélkül', function () {
+    $this->tokens->consume($this->wallet, 30, 'env-1');
+
+    $this->artisan('ventpay:credit-token-order', [
+        'tenant' => $this->tenant->id,
+        'order' => $this->documentId,
+        '--reason' => 'Lemondás.',
+        '--key' => 'cli-1',
+    ])->expectsOutputToContain('70 unspent token(s) taken back')->assertSuccessful();
+
+    $this->artisan('ventpay:credit-token-order', [
+        'tenant' => $this->tenant->id, 'order' => $this->documentId, '--reason' => 'Lemondás.',
+    ])->assertFailed();
+});
