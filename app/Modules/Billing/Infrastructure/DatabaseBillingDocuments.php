@@ -6,6 +6,7 @@ namespace App\Modules\Billing\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Documents\CreditNoteRef;
+use App\Modules\Billing\Domain\Documents\CreditSplit;
 use App\Modules\Billing\Domain\Documents\DocumentNoLongerPayable;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\DocumentSource;
@@ -257,6 +258,10 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 ->where('status', DocumentStatus::Open->value)
                 ->update([
                     'status' => DocumentStatus::Paid->value,
+                    // What the payment covered (HUMAN-QUEUE #63): what was
+                    // still owed at this moment, which is what collection
+                    // charges. A later credit note's split is read from it.
+                    'paid_minor' => $this->toRef($row)->outstanding()->amountMinor,
                     'updated_at' => $now,
                 ]);
 
@@ -859,17 +864,23 @@ final class DatabaseBillingDocuments implements BillingDocuments
     ): array {
         $creditedSoFar = Money::of((int) $row->credited_total_minor, $currency);
 
-        // WHICH COUNTER-ACCOUNT. Paid means the money is here and has to go
-        // back; unpaid means the claim simply stops existing. Stated as two
-        // amounts rather than a flag because the mapping takes two amounts —
-        // and because the day a document can be part paid, this is the line
-        // that changes and nothing else.
-        $paid = $status === DocumentStatus::Paid;
-        $zero = Money::zero($currency);
+        // WHICH COUNTER-ACCOUNT, from what was PAID rather than from the
+        // status (HUMAN-QUEUE #63) — see `CreditSplit`.
+        //
+        // `paid_minor` is what the payment SETTLED on this document, not the
+        // money that arrived: a charge that raced a credit note brings in more
+        // than it settles, and that difference is `money_exceeds_outstanding`
+        // for a person to give back, not something a credit note refunds.
+        $split = CreditSplit::of(
+            $amount,
+            Money::of((int) $row->total_minor, $currency),
+            $creditedSoFar,
+            Money::of((int) $row->paid_minor, $currency),
+        );
+        $relief = $split->relief;
+        $refundDue = $split->refundDue;
 
         $now = Date::now();
-        $relief = $paid ? $zero : $amount;
-        $refundDue = $paid ? $amount : $zero;
 
         // The credit note itself, as a row. The running totals below are
         // the accumulator the limit check reads under the lock; THIS is

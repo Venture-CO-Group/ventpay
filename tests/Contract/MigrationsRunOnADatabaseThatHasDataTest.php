@@ -119,3 +119,95 @@ it('a leírás-oszlop migrációja LEFUT egy olyan bázison, amin már van leír
         $owner->table('tenants')->where('id', $tenantId)->delete();
     }
 });
+
+it('a kifizetett összeg migrációja PONTOSAN visszatölti a meglévő kifizetett bizonylatot (HUMAN-QUEUE #63)', function () {
+    // Egy kifizetett bizonylat, amit a fizetés ELŐTT 2 000-rel (követelés-
+    // kivezetés) és UTÁNA 1 000-rel (visszajáró) helyesbítettek. A fizetés
+    // tehát 12 700 − 2 000 = 10 700-at fedezett, és a visszatöltésnek pont ezt
+    // kell adnia — nem a végösszeget, és nem nullát.
+    //
+    // Amit ez NEM mér: hogy a visszatöltés nem-superuser tulajdonos alatt is
+    // lát sorokat. A teszt tulajdonosa BYPASSRLS superuser; a FORCE-feloldást
+    // és az utóellenőrzést a migráció maga viszi.
+    $owner = DB::connection('pgsql_owner');
+    $target = '2026_10_23_100000_a_billing_document_records_what_was_paid';
+
+    expect($owner->table('migrations')->where('migration', $target)->exists())
+        ->toBeTrue("Nincs ilyen migráció: {$target}");
+
+    $steps = $owner->table('migrations')->where('migration', '>=', $target)->count();
+
+    $tenantId = (string) Str::uuid();
+    $documentId = (string) Str::uuid();
+    $draftId = null;
+    $now = now();
+
+    try {
+        Artisan::call('migrate:rollback', ['--step' => $steps, '--database' => 'pgsql_owner', '--force' => true]);
+
+        expect($owner->getSchemaBuilder()->hasColumn('billing_documents', 'paid_minor'))->toBeFalse();
+
+        $owner->table('tenants')->insert([
+            'id' => $tenantId, 'slug' => 'mig-'.Str::random(6), 'name' => 'Migrációs bérlő',
+            'timezone' => 'Europe/Budapest', 'default_currency' => 'HUF',
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+
+        $draftId = $this->createBillingDocument($tenantId, 'HUF', 'pgsql_owner');
+        $draft = $owner->table('billing_documents')->where('id', $draftId)->first();
+
+        $owner->table('billing_documents')->insert([
+            'id' => $documentId,
+            'tenant_id' => $tenantId,
+            'subscription_id' => $draft->subscription_id,
+            'customer_id' => $draft->customer_id,
+            'status' => 'paid',
+            'currency' => 'HUF',
+            'period_start' => $now->copy()->subMonths(2),
+            'period_end' => $now->copy()->subMonth(),
+            'subtotal_minor' => 10_000,
+            'discount_minor' => 0,
+            'tax_minor' => 2_700,
+            'total_minor' => 12_700,
+            'finalized_at' => $now->copy()->subDays(30),
+            'credited_total_minor' => 3_000,
+            'credited_tax_minor' => 638,
+            'created_at' => $now->copy()->subDays(40),
+            'updated_at' => $now->copy()->subDays(30),
+        ]);
+
+        foreach ([['k-elotte', 2_000, 425, 2_000, 0], ['k-utana', 1_000, 213, 0, 1_000]] as [$key, $amount, $tax, $relief, $refund]) {
+            $owner->table('billing_document_credits')->insert([
+                'id' => (string) Str::uuid(),
+                'tenant_id' => $tenantId,
+                'billing_document_id' => $documentId,
+                'amount_minor' => $amount,
+                'tax_minor' => $tax,
+                'receivable_relief_minor' => $relief,
+                'refund_due_minor' => $refund,
+                'currency' => 'HUF',
+                'reason' => 'migrációs teszt',
+                'idempotency_key' => $key,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        }
+
+        Artisan::call('migrate', ['--database' => 'pgsql_owner', '--force' => true]);
+
+        expect((int) $owner->table('billing_documents')->where('id', $documentId)->value('paid_minor'))->toBe(10_700);
+    } finally {
+        Artisan::call('migrate', ['--database' => 'pgsql_owner', '--force' => true]);
+
+        $owner->table('billing_document_credits')->where('tenant_id', $tenantId)->delete();
+        $owner->table('billing_documents')->whereIn('id', array_filter([$documentId, $draftId]))->delete();
+        $owner->table('subscriptions')->where('tenant_id', $tenantId)->delete();
+        $owner->table('customer_billing_profiles')->where('tenant_id', $tenantId)->delete();
+        $owner->table('addresses')->where('tenant_id', $tenantId)->delete();
+        $owner->table('customers')->where('tenant_id', $tenantId)->delete();
+        $owner->table('plan_versions')->where('tenant_id', $tenantId)->delete();
+        $owner->table('plans')->where('tenant_id', $tenantId)->delete();
+        $owner->table('products')->where('tenant_id', $tenantId)->delete();
+        $owner->table('tenants')->where('id', $tenantId)->delete();
+    }
+});
