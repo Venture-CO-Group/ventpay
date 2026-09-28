@@ -1088,12 +1088,30 @@ final class DatabasePayments implements Payments
         return $id === null ? null : (string) $id;
     }
 
-    public function settledAgainst(string $billingDocumentId): bool
+    public function retainsMoneyFor(string $billingDocumentId): bool
     {
-        return $this->table('payments')
+        $payments = $this->table('payments')
             ->where('billing_document_id', $billingDocumentId)
             ->where('state', PaymentState::Succeeded->value)
-            ->exists();
+            ->get(['id', 'amount_minor']);
+
+        foreach ($payments as $payment) {
+            $refunded = (int) $this->table('refunds')
+                ->where('payment_id', $payment->id)
+                ->where('state', PaymentState::Succeeded->value)
+                ->sum('amount_minor');
+
+            $lost = (int) $this->table('disputes')
+                ->where('payment_id', $payment->id)
+                ->where('state', DisputeState::Lost->value)
+                ->sum('amount_minor');
+
+            if ((int) $payment->amount_minor - $refunded - $lost > 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function mandateCountryFor(string $customerId): ?string

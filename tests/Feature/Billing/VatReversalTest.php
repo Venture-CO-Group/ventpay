@@ -393,3 +393,31 @@ it('a PARANCS nem fordítja vissza az ÁFÁ-t, ha a leírás után pénz érkeze
 
     expect(DB::table('outbox_events')->where('name', 'billing_document.vat_reversed')->count())->toBe(0);
 });
+
+it('a TELJESEN VISSZATÉRÍTETT utólagos pénz nem akadályozza a visszafordítást — a követelés nem térült meg', function () {
+    $documentId = written_off_document();
+    $customerId = (string) DB::table('billing_documents')->where('id', $documentId)->value('customer_id');
+    $method = app(Payments::class)->storePaymentMethod($customerId, 'pm_teszt', 'visa', '4242');
+    $paymentId = (string) Str::uuid();
+
+    DB::table('payments')->insert([
+        'id' => $paymentId, 'tenant_id' => $this->tenant->id, 'billing_document_id' => $documentId,
+        'customer_id' => $customerId, 'payment_method_id' => $method->id, 'state' => 'succeeded',
+        'amount_minor' => 12_700, 'currency' => 'HUF', 'gateway_reference' => 'pi_keso',
+        'settled_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    DB::table('refunds')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'payment_id' => $paymentId, 'amount_minor' => 12_700,
+        'currency' => 'HUF', 'state' => 'succeeded', 'reason_code' => 'money_after_close',
+        'gateway_reference' => 're_vissza', 'refunded_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $this->artisan('ventpay:reverse-vat', [
+        'tenant' => $this->tenant->id,
+        'document' => $documentId,
+        '--reason' => 'Áfa tv. 77. § (7) feltételei ellenőrizve; a késő pénz visszament',
+        '--operator' => 'Teszt Operátor',
+    ])->assertSuccessful();
+
+    expect(last_reversal_event()['tax_minor'])->toBe(2_700);
+});

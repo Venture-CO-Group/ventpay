@@ -78,10 +78,13 @@ final class VentpayReverseVatCommand extends Command
 
         $documentId = (string) $this->argument('document');
 
-        if ($context->runFor($tenantId, fn (): bool => $payments->settledAgainst($documentId))) {
-            // Money arrived after the write-off (`payment.money_after_close`):
-            // the claim was recovered, and Áfa tv. 77. § (7) does not apply to
-            // a recovered claim. What to book instead is HUMAN-QUEUE #91.
+        if ($context->runFor($tenantId, fn (): bool => $payments->retainsMoneyFor($documentId))) {
+            // Money arrived after the write-off (`payment.money_after_close`)
+            // and was kept: the claim was recovered, and Áfa tv. 77. § (7)
+            // does not apply to a recovered claim. What to book instead is
+            // HUMAN-QUEUE #91. Checked outside the document's lock — a
+            // settlement landing between this and the reversal slips through,
+            // and #91's restoration is what covers it.
             $this->error("Money has settled against billing document {$documentId} since it was written off. The claim is recovered, and its VAT is not reversed (HUMAN-QUEUE #91).");
 
             return self::FAILURE;
@@ -115,7 +118,7 @@ final class VentpayReverseVatCommand extends Command
         /** @var array<string, bool> $recovered */
         $recovered = $context->runFor($tenantId, fn (): array => array_combine(
             array_map(fn (DocumentRef $document): string => $document->id, $waiting),
-            array_map(fn (DocumentRef $document): bool => $payments->settledAgainst($document->id), $waiting),
+            array_map(fn (DocumentRef $document): bool => $payments->retainsMoneyFor($document->id), $waiting),
         ));
 
         if ($waiting === []) {
