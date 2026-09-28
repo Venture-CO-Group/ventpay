@@ -262,11 +262,10 @@ return [
          * two ledger-internal amounts crossed the trust boundary unnoticed —
          * the contract test only ever checked that a list EXISTED.
          *
-         * The list is not yet what the publisher enforces: `PublishedPayload`
-         * is still a deny-list, so a field nobody named goes out. Driving the
-         * publisher from this table is the right shape and a `/v1` decision
-         * rather than a refactor, because it would stop fields that go out
-         * today — HUMAN-QUEUE #64.
+         * AND IT IS WHAT THE PUBLISHER ENFORCES (HUMAN-QUEUE #64, owner
+         * decision 2026-09-28): `PublishedPayload` sends exactly these fields
+         * and nothing else. A new field reaches a consumer when somebody adds
+         * it here — a `/v1` addition made on purpose.
          */
         'published_fields' => [
             'subscription.created' => ['subscription_id', 'customer_id', 'state', 'plan_version_id'],
@@ -277,7 +276,10 @@ return [
             // package's document has no subscription — `subscription_id` is
             // null there — and a consumer should read which it is, not infer
             // it from the null.
-            'billing_document.finalized' => ['billing_document_id', 'source', 'subscription_id', 'customer_id', 'total_minor', 'currency'],
+            // The split of the total (HUMAN-QUEUE #64, owner decision
+            // 2026-09-28): it went out before the allow-list, and a consumer
+            // showing an invoice needs it.
+            'billing_document.finalized' => ['billing_document_id', 'source', 'subscription_id', 'customer_id', 'subtotal_minor', 'discount_minor', 'tax_minor', 'total_minor', 'currency', 'occurred_at'],
             // `outstanding_minor` is the addition of HUMAN-QUEUE #66: after a
             // partial credit note the amount paid is not the document's total,
             // and `/v1` grows rather than changes.

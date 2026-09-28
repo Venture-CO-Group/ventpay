@@ -503,7 +503,7 @@ it('a KÖNYVELÉSI BELSŐSÉGEK nem lépik át a bizalmi határot', function () 
     $documentId = finalized_document();
     test()->documents->credit($documentId, Money::of(5_000, test()->huf), 'Reklamáció', 'k-belso');
 
-    $published = (new PublishedPayload)->of(last_credit_event($documentId));
+    $published = (new PublishedPayload)->of('billing_document.credited', last_credit_event($documentId));
 
     // A KULCSHALMAZ EGYEZÉSE, nem csak a két belsőség hiánya. A reviewer
     // szerint az első alakom pont abban az eseményben hagyta nyitva a rést,
@@ -617,7 +617,7 @@ it('a SZOLGÁLTATÓI hivatkozás nem lépi át a bizalmi határt', function () {
     expect($payload['payment_reference'])->toBe('pi_titkos_hivatkozas');
 
     // A publikált alakból viszont eltűnik.
-    $published = (new PublishedPayload)->of($payload);
+    $published = (new PublishedPayload)->of('billing_document.paid', $payload);
 
     expect($published)->not->toHaveKey('payment_reference');
 
@@ -625,4 +625,18 @@ it('a SZOLGÁLTATÓI hivatkozás nem lépi át a bizalmi határt', function () {
     $contract = config('ventpay.webhooks.published_fields');
 
     expect(array_keys($published))->toEqualCanonicalizing($contract['billing_document.paid']);
+});
+
+it('a VALÓDI véglegesítési esemény publikált mezői pontosan a rögzített lista (HUMAN-QUEUE #64)', function () {
+    $documentId = finalized_document();
+
+    $row = DB::table('outbox_events')->where('name', 'billing_document.finalized')->whereRaw("payload->>'billing_document_id' = ?", [$documentId])->first();
+    $payload = json_decode((string) $row->payload, true, flags: JSON_THROW_ON_ERROR);
+
+    $published = (new PublishedPayload)->of('billing_document.finalized', $payload);
+
+    /** @var array<string, list<string>> $contract */
+    $contract = config('ventpay.webhooks.published_fields');
+
+    expect(array_keys($published))->toEqualCanonicalizing($contract['billing_document.finalized']);
 });

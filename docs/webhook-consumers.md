@@ -53,6 +53,14 @@ kérdezz vissza a `/v1` API-n.
 `note`, `description`), az `[not published]` értékkel érkezik. Belül hasznos,
 egy bizalmi határon át nem.
 
+### 3.0.0 Pontosan a rögzített mezők mennek ki (HUMAN-QUEUE #64)
+
+Minden esemény payloadja **pontosan** a számára rögzített mezőket hordozza
+(`ventpay.webhooks.published_fields`), mást nem. Ami nincs a listán, az akkor
+sem megy ki, ha a belső esemény tartalmazza. Új mező csak a listára vétellel
+kerül a szerződésbe — ez `/v1` bővítés. A szabad szöveges mezők (pl. `reason`)
+`[not published]` értékkel jelennek meg.
+
 ### 3.0 A `billing_document.*` események forrása (M6.4b)
 
 A `billing_document.finalized`, `.paid` és `.voided` mostantól `source` mezőt

@@ -177,11 +177,9 @@ final readonly class HttpWebhookSender implements WebhookSender
                 'endpoint_id' => $endpoint->id,
                 'event_id' => $eventId,
                 'event_name' => $eventName,
-                // What may be published, not what the outbox carries. The
-                // payload is written for our own listeners and some of it is
-                // prose an operator typed; across a trust boundary that is
-                // somebody's free text in a consumer's logs for ever.
-                'payload' => json_encode($this->published->of($payload)),
+                // What may be published — the event's recorded field list —
+                // not what the outbox carries (HUMAN-QUEUE #64).
+                'payload' => json_encode($this->published->of($eventName, $payload)),
                 'status' => 'pending',
                 'attempts' => 0,
                 'next_attempt_at' => $now,

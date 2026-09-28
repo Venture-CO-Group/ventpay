@@ -59,7 +59,7 @@ it('a lista nem hivatkozik nem publikálható eseményre', function () {
 it('a PRÓZAMEZŐK ki vannak véve a publikált alakból', function () {
     // A listán szereplő `reason` mezők szándékosan ott vannak: a payload
     // hordozza őket, a publikált alak viszont `[not published]`-ként adja ki.
-    $published = (new PublishedPayload)->of([
+    $published = (new PublishedPayload)->of('billing_document.voided', [
         'billing_document_id' => 'doc-1',
         'reason' => 'amit egy ember beírt',
         'total_minor' => 1_000,
@@ -67,4 +67,37 @@ it('a PRÓZAMEZŐK ki vannak véve a publikált alakból', function () {
 
     expect($published['reason'])->toBe(PublishedPayload::REDACTED)
         ->and($published['total_minor'])->toBe(1_000);
+});
+
+it('ENGEDÉLYEZŐ LISTA: ami nincs az esemény rögzített listáján, az nem megy ki (HUMAN-QUEUE #64)', function () {
+    $published = (new PublishedPayload)->of('payment.succeeded', [
+        'payment_id' => 'p-1',
+        'billing_document_id' => 'doc-1',
+        'customer_id' => 'c-1',
+        'amount_minor' => 1_000,
+        'currency' => 'HUF',
+        // Egy új mező, amit senki nem döntött el publikálni.
+        'gateway_fee_minor' => 35,
+        'internal_note' => 'x',
+    ]);
+
+    expect(array_keys($published))->toBe(['payment_id', 'billing_document_id', 'customer_id', 'amount_minor', 'currency']);
+});
+
+it('nem publikálható esemény semmit nem visz ki', function () {
+    expect((new PublishedPayload)->of('tokens.consumed', ['wallet_id' => 'w', 'amount_minor' => 1]))->toBe([]);
+});
+
+it('egyetlen rögzített lista sem nevez meg belső könyvelési mezőt', function () {
+    $leaks = [];
+
+    foreach (published_fields() as $event => $fields) {
+        foreach ($fields as $field) {
+            if (PublishedPayload::isInternal($field)) {
+                $leaks[] = "{$event}.{$field}";
+            }
+        }
+    }
+
+    expect($leaks)->toBe([], 'Belső mező a publikált listán: '.implode(', ', $leaks));
 });

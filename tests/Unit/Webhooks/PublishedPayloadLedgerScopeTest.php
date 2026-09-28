@@ -10,7 +10,7 @@ use App\Modules\Webhooks\Domain\PublishedPayload;
  * ki: a publikált payload tiltólista, és egy fel nem sorolt belső mező kimenne.
  */
 it('a webhook nem viszi ki a ledger_scope mezőt', function () {
-    $published = (new PublishedPayload)->of([
+    $published = (new PublishedPayload)->of('billing_document.finalized', [
         'billing_document_id' => 'bd-1',
         'total_minor' => 63_500,
         'currency' => 'HUF',

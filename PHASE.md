@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** nyitott tételek — #58 (webhook szerepkörök); utána #64, #65, #63, #28, #35, #37, #70, magyar validációs üzenetek. M6.4b (#71–#77) és M6.5 (#78) kész.
+**Aktuális packet:** nyitott tételek — #58 ✅; #64 (webhook engedélyező lista); utána #65, #63, #28, #35, #37, #70, magyar validációs üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok.
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---

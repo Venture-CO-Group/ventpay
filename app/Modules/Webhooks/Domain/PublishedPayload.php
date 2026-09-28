@@ -4,32 +4,24 @@ declare(strict_types=1);
 
 namespace App\Modules\Webhooks\Domain;
 
+use Illuminate\Support\Facades\Config;
+
 /**
- * What of an event's payload may be published.
+ * What of an event's payload may be published (HUMAN-QUEUE #64).
  *
- * The outbox payload is written for US — the ledger mapper, the entitlement
- * cache, the dunning listener — and some of it is prose a person typed:
- * `billing_document.voided` carries the operator's own words for why. Inside
- * the building that is useful. Published, it is somebody's free text crossing
- * a trust boundary into a consumer's logs, screenshots and support tickets,
- * with no retention rule on the other side and no way to take it back.
+ * AN ALLOW-LIST: only the fields the event's recorded list names
+ * (`ventpay.webhooks.published_fields`) leave. The outbox payload is written
+ * for our own listeners — the ledger mapper, the entitlement cache, dunning —
+ * and a field nobody decided to publish is not published. The deny-list this
+ * replaced let one through twice (a credit note's counter-account amounts, a
+ * provider's charge reference) before anybody named them.
  *
- * The repository already refuses free text in durable places elsewhere — a
- * subscription event stores the CODE and not the note. This applies the same
- * rule at the edge.
+ * Two lists stay beside it, as defence rather than as the rule:
  *
- * A deny-list, and the weakness is stated rather than hidden: a field nobody
- * listed goes out. It fails toward publishing, which is why a new event on the
- * deliverable list is a decision somebody makes on purpose, and why the names
- * below are the ones a person can type into.
- *
- * THAT WEAKNESS HAS NOW COST SOMETHING ONCE. A credit note's two
- * counter-account amounts went out because nobody had named them, and the
- * contract test beside this class did not catch it — it only checked that
- * every deliverable event HAD a recorded field list, never that the list
- * matched a real payload. An allow-list driven by those lists is the right
- * shape, and it is a `/v1` decision rather than a refactor, because it would
- * stop fields that go out today. HUMAN-QUEUE #64 carries it.
+ * - PROSE — fields a person types — go out as `[not published]` even when
+ *   listed, so a consumer knows one existed without reading it;
+ * - INTERNAL — bookkeeping fields — never leave even if a list named them by
+ *   mistake; a contract test refuses any list that does.
  */
 final readonly class PublishedPayload
 {
@@ -89,27 +81,64 @@ final readonly class PublishedPayload
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
-    public function of(array $payload): array
+    public function of(string $eventName, array $payload): array
     {
+        $allowed = self::fieldsFor($eventName);
         $published = [];
 
-        foreach ($payload as $key => $value) {
-            if (in_array(strtolower((string) $key), self::INTERNAL, true)) {
+        foreach ($allowed as $field) {
+            if (! array_key_exists($field, $payload) || self::isInternal($field)) {
+                // Absent stays absent: a listed field an event does not carry
+                // is not invented as null.
                 continue;
             }
 
-            if (in_array(strtolower((string) $key), self::PROSE, true)) {
-                // Present, and marked. Dropping the key entirely would make a
-                // consumer think the event never had one, and the next person
-                // to read the contract would add it back.
-                $published[$key] = self::REDACTED;
-
-                continue;
-            }
-
-            $published[$key] = is_array($value) ? $this->of($value) : $value;
+            $published[$field] = $this->scrub($field, $payload[$field]);
         }
 
         return $published;
+    }
+
+    /**
+     * The recorded fields of a publishable event; none for any other.
+     *
+     * @return list<string>
+     */
+    public static function fieldsFor(string $eventName): array
+    {
+        /** @var array<string, list<string>> $fields */
+        $fields = Config::get('ventpay.webhooks.published_fields', []);
+
+        return $fields[$eventName] ?? [];
+    }
+
+    public static function isInternal(string $field): bool
+    {
+        return in_array(strtolower($field), self::INTERNAL, true);
+    }
+
+    private function scrub(string $field, mixed $value): mixed
+    {
+        if (in_array(strtolower($field), self::PROSE, true)) {
+            // Present, and marked. Dropping the key entirely would make a
+            // consumer think the event never had one.
+            return self::REDACTED;
+        }
+
+        if (is_array($value)) {
+            $nested = [];
+
+            foreach ($value as $key => $inner) {
+                if (is_string($key) && self::isInternal($key)) {
+                    continue;
+                }
+
+                $nested[$key] = $this->scrub((string) $key, $inner);
+            }
+
+            return $nested;
+        }
+
+        return $value;
     }
 }
