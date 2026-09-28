@@ -8,6 +8,10 @@ use App\Modules\Webhooks\Domain\WebhookEndpoint;
 
 /**
  * The endpoints a tenant's applications listen on (specifikáció 19).
+ *
+ * Writing to it is guarded behind the contract (HUMAN-QUEUE #58): register,
+ * deactivate — `admin`; rotate and read a signing key — `owner`. A command
+ * or job is the system and passes; a service client passes nothing.
  */
 interface WebhookEndpoints
 {
@@ -42,4 +46,11 @@ interface WebhookEndpoints
      * immediately.
      */
     public function rotateSecret(string $endpointId, bool $overlap = true): int;
+
+    /**
+     * The endpoint's current signing key, for handing to its consumer — the
+     * owner's to read, and every read audited with who asked (`$readBy`).
+     * The delivery path signs with the key directly and never asks this.
+     */
+    public function revealSigningKey(string $endpointId, string $readBy): string;
 }

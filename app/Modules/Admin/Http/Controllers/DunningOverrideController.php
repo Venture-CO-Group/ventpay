@@ -73,7 +73,7 @@ final class DunningOverrideController
 
         // The audit's actor is the person, by the pseudonymous ventSSO
         // subject — never the e-mail address.
-        $this->actors->bind(AuditActor::member($identity->subject));
+        $this->actors->bind(AuditActor::member($identity->subject), $identity->roles);
 
         try {
             $write();

@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Webhooks\Infrastructure;
 
 use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\Authorization;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Webhooks\Domain\Contracts\OutboundAddresses;
 use App\Modules\Webhooks\Domain\Contracts\WebhookEndpoints;
+use App\Modules\Webhooks\Domain\EndpointSecret;
 use App\Modules\Webhooks\Domain\WebhookEndpoint;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -28,10 +30,16 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
         private AuditLog $audit,
         private CurrentActor $actors,
         private OutboundAddresses $addresses,
+        private Authorization $authorization,
+        private EndpointSecret $secrets,
     ) {}
 
     public function register(string $url, array $eventNames, ?string $description = null): WebhookEndpoint
     {
+        // Behind the contract (HUMAN-QUEUE #58): where events go is where a
+        // tenant's customer data goes.
+        $this->authorization->require('admin', 'webhook_endpoint.register');
+
         $url = trim($url);
 
         if (! str_starts_with($url, 'https://')) {
@@ -95,6 +103,27 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
         return new WebhookEndpoint($id, $url, $names, 1, true, $description);
     }
 
+    public function revealSigningKey(string $endpointId, string $readBy): string
+    {
+        // The owner's: a live signing key is the ability to forge events to
+        // a consumer for as long as the version lives.
+        $this->authorization->require('owner', 'webhook_endpoint.key_read');
+
+        $endpoint = $this->find($endpointId);
+
+        // The trail records that somebody read it, never the key itself — a
+        // secret in an append-only table is a secret for ever.
+        $this->audit->record(
+            action: 'webhook_endpoint.key_read',
+            resourceType: 'webhook_endpoint',
+            resourceId: $endpointId,
+            actor: $this->actors->actor(),
+            changes: ['secret_version' => $endpoint->secretVersion, 'read_by' => $readBy],
+        );
+
+        return $this->secrets->for($endpointId, $endpoint->secretVersion);
+    }
+
     public function listeningFor(string $eventName): array
     {
         $rows = $this->endpoints()
@@ -122,6 +151,8 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
 
     public function deactivate(string $endpointId): void
     {
+        $this->authorization->require('admin', 'webhook_endpoint.deactivate');
+
         $endpoint = $this->find($endpointId);
 
         $this->endpoints()->where('id', $endpointId)->update([
@@ -141,6 +172,10 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
 
     public function rotateSecret(string $endpointId, bool $overlap = true): int
     {
+        // The owner's: a rotation without overlap cuts every consumer off at
+        // once, and it is the step an incident is answered with.
+        $this->authorization->require('owner', 'webhook_endpoint.rotate_secret');
+
         return $this->database->connection()->transaction(function () use ($endpointId, $overlap): int {
             $row = $this->endpoints()->where('id', $endpointId)->lockForUpdate()->first();
 
