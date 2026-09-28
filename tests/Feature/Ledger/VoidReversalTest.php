@@ -176,6 +176,26 @@ it('a teljesen jóváírt bizonylatnál nincs mit visszafordítani — az érvé
     expect(DB::table('journal_entries')->where('description', 'Billing document voided')->count())->toBe(0);
 });
 
+/**
+ * A HUMAN-QUEUE #65 előtti állapot: nyitott bizonylat, amit helyesbítők
+ * teljesen kivezettek. A migráció ezeket nem írja át, tehát a régi ágnak
+ * továbbra is dolgoznia kell rajtuk.
+ */
+it('a RÉGI, nyitva maradt teljesen jóváírt bizonylat érvénytelenítésénél nincs mit visszafordítani', function () {
+    $id = ($this->finalized)();
+    DB::table('billing_documents')->where('id', $id)->update([
+        'credited_total_minor' => DB::raw('total_minor'),
+        'credited_tax_minor' => DB::raw('tax_minor'),
+    ]);
+    app(BillingDocuments::class)->void($id, 'teszt');
+
+    $posted = app(PostLedgerEntries::class)->handle(($this->eventFor)('billing_document.voided', $id));
+    $this->artisan('ventpay:ledger-backfill-voids')->assertSuccessful();
+
+    expect($posted)->toBeNull()
+        ->and(DB::table('journal_entries')->where('description', 'Billing document voided')->count())->toBe(0);
+});
+
 it('az outbox a megadott azonosítót használja — és a meglévő termelőknél véletlent', function () {
     $id = ($this->finalized)();
     app(BillingDocuments::class)->void($id, 'teszt');

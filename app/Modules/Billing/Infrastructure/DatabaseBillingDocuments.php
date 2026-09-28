@@ -6,6 +6,7 @@ namespace App\Modules\Billing\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Documents\CreditNoteRef;
+use App\Modules\Billing\Domain\Documents\DocumentNoLongerPayable;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\DocumentSource;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
@@ -232,6 +233,12 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 // case, and raising here would turn a duplicate notification
                 // into a failed job that retries for ever.
                 return;
+            }
+
+            if ($status === DocumentStatus::Void || $status === DocumentStatus::Credited) {
+                // Closed without being paid. Typed, because a settlement that
+                // lost the race to this close has real money to raise.
+                throw new DocumentNoLongerPayable($documentId, $status);
             }
 
             if ($status !== DocumentStatus::Open) {
@@ -911,12 +918,11 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 'tax_minor' => $creditedTax->amountMinor,
                 'currency' => $amount->currency->code,
                 'credited_total_minor' => $creditedTotal->amountMinor,
-                'status' => $ends ? DocumentStatus::Credited->value : $status->value,
                 // So an audit reader can find the `billing_document_credits`
                 // row this entry belongs to — and so a swallowed retry is
                 // traceable to the operation it repeated.
                 'idempotency_key' => $idempotencyKey,
-            ],
+            ] + ($ends ? ['status_from' => $status->value, 'status_to' => DocumentStatus::Credited->value] : []),
         );
 
         $this->outbox->record(new OutboxEvent('billing_document.credited', [

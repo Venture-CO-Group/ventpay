@@ -499,6 +499,41 @@ it('a TELJESEN HELYESBÍTETT bizonylat kiszáll a behajtásból — nem mondja l
         ->and($process->ended_at)->not->toBeNull();
 });
 
+/**
+ * A HUMAN-QUEUE #65 előtti állapot: nyitott bizonylat, amit helyesbítők
+ * teljesen kivezettek. A migráció ezeket nem írja át, tehát a régi ágnak
+ * továbbra is dolgoznia kell rajtuk.
+ */
+it('a RÉGI, nyitva maradt teljesen helyesbített bizonylat is kiszáll a behajtásból', function () {
+    fake_payments(fn (): PaymentRef => charged('failed'));
+    dunning_start($this->documentId, $this->customerId);
+
+    // Helyesbítő-sor is kell: a lezárás oka abból tudja, hogy helyesbítés
+    // volt, nem csak nulla kintlévőség.
+    app(BillingDocuments::class)->credit($this->documentId, Money::of(1, new Currency('HUF', 0)), 'Részben', 'k-resz');
+    DB::table('billing_documents')->where('id', $this->documentId)->update([
+        'credited_total_minor' => DB::raw('total_minor'),
+        'credited_tax_minor' => DB::raw('tax_minor'),
+    ]);
+
+    foreach ([
+        '2026-05-18T11:00:00+02:00',
+        '2026-06-03T11:00:00+02:00',
+        '2026-06-20T11:00:00+02:00',
+    ] as $moment) {
+        Carbon::setTestNow(Carbon::parse($moment));
+        $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    }
+
+    $process = DB::table('dunning_processes')->where('billing_document_id', $this->documentId)->first();
+
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))
+        ->not->toBe(SubscriptionState::Canceled->value)
+        ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('open')
+        ->and($process->state)->toBe('stopped')
+        ->and($process->ended_reason)->toBe('document_credited');
+});
+
 it('a RÉSZLEGES helyesbítő és egy úton lévő fizetés ütközése NEM „elromlottunk”', function () {
     // A harmadik review-kör blokkolója, és pont abból, amivel a B4-et zártam.
     // Részleges helyesbítőnél a kintlévőség POZITÍV marad, tehát a folyamat

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Documents\DocumentNoLongerPayable;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
@@ -2338,35 +2339,7 @@ final class DatabasePayments implements Payments
                 // case: nothing is owed, and the money is not a payment of
                 // anything.
 
-                // Once per payment: a replayed notification must not raise it
-                // again, in the outbox or in the audit.
-                $first = $this->outbox->recordOnce(
-                    new OutboxEvent('payment.money_after_close', [
-                        'payment_id' => $payment->id,
-                        'payment_state' => $payment->state->value,
-                        'document_status' => $document->status->value,
-                        'billing_document_id' => $payment->billingDocumentId,
-                        'customer_id' => $payment->customerId,
-                        'amount_minor' => $payment->amount->amountMinor,
-                        'currency' => $payment->amount->currency->code,
-                    ]),
-                    'payment.money_after_close:document:'.$payment->id,
-                );
-
-                if ($first) {
-                    $this->audit->record(
-                        action: 'payment.money_after_close',
-                        resourceType: 'payment',
-                        resourceId: $payment->id,
-                        actor: $this->actors->actor(),
-                        changes: [
-                            'document_status' => $document->status->value,
-                            'billing_document_id' => $payment->billingDocumentId,
-                            'amount_minor' => $payment->amount->amountMinor,
-                            'currency' => $payment->amount->currency->code,
-                        ],
-                    );
-                }
+                $this->raiseMoneyAfterClose($payment, $document->status);
 
                 return;
             }
@@ -2400,7 +2373,17 @@ final class DatabasePayments implements Payments
             // Through the contract, not into Billing's table: the document is
             // Billing's row, and reaching into it from here is a boundary
             // crossing no import check would notice.
-            $this->documents->markPaid($payment->billingDocumentId, (string) $payment->gatewayReference);
+            try {
+                $this->documents->markPaid($payment->billingDocumentId, (string) $payment->gatewayReference);
+            } catch (DocumentNoLongerPayable $closed) {
+                // Read open above, closed by the time the lock was ours: a
+                // void or a full credit note committed in between. Without
+                // this the refusal rolled the settlement back and the money
+                // stayed in the bank with no record and no alarm.
+                $this->raiseMoneyAfterClose($payment, $closed->status);
+
+                return;
+            }
 
             // Once, whoever gets here. The settlement can be finished by the
             // call that made it, by a later call healing an interrupted one,
@@ -2417,6 +2400,42 @@ final class DatabasePayments implements Payments
                 'payment.succeeded:'.$payment->id,
             );
         });
+    }
+
+    /**
+     * Money that arrived on a document closed without being paid, raised once.
+     */
+    private function raiseMoneyAfterClose(PaymentRef $payment, DocumentStatus $status): void
+    {
+        // Once per payment: a replayed notification must not raise it
+        // again, in the outbox or in the audit.
+        $first = $this->outbox->recordOnce(
+            new OutboxEvent('payment.money_after_close', [
+                'payment_id' => $payment->id,
+                'payment_state' => $payment->state->value,
+                'document_status' => $status->value,
+                'billing_document_id' => $payment->billingDocumentId,
+                'customer_id' => $payment->customerId,
+                'amount_minor' => $payment->amount->amountMinor,
+                'currency' => $payment->amount->currency->code,
+            ]),
+            'payment.money_after_close:document:'.$payment->id,
+        );
+
+        if ($first) {
+            $this->audit->record(
+                action: 'payment.money_after_close',
+                resourceType: 'payment',
+                resourceId: $payment->id,
+                actor: $this->actors->actor(),
+                changes: [
+                    'document_status' => $status->value,
+                    'billing_document_id' => $payment->billingDocumentId,
+                    'amount_minor' => $payment->amount->amountMinor,
+                    'currency' => $payment->amount->currency->code,
+                ],
+            );
+        }
     }
 
     private function stateFrom(PaymentIntentStatus $status): PaymentState

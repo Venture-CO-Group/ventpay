@@ -281,6 +281,23 @@ it('TELJESEN helyesbített bizonylatot nem lehet leírni', function () {
         ->toThrow(InvalidArgumentException::class, 'is credited');
 });
 
+/**
+ * A HUMAN-QUEUE #65 előtti állapot: nyitott bizonylat, amit helyesbítők
+ * teljesen kivezettek. A migráció ezeket nem írja át, tehát a régi ágnak
+ * továbbra is dolgoznia kell rajtuk.
+ */
+it('a RÉGI, nyitva maradt teljesen helyesbített bizonylatot sem lehet leírni', function () {
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+    test()->documents->finalize($documentId);
+    DB::table('billing_documents')->where('id', $documentId)->update([
+        'credited_total_minor' => 12_700,
+        'credited_tax_minor' => 2_700,
+    ]);
+
+    expect(fn () => test()->documents->writeOff($documentId, 'Dunning kimerült'))
+        ->toThrow(InvalidArgumentException::class, 'credited in full');
+});
+
 it('a PARANCS bizonylat nélkül KILISTÁZZA, ami visszafordításra vár', function () {
     // A #1-es döntés másik fele. A nettó kivezetés helyes — egy követelés,
     // aminek az adóját még nem szereztük vissza, továbbra is követelés —, és

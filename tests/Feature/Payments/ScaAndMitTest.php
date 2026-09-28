@@ -1267,3 +1267,51 @@ it('a TELJESEN HELYESBÍTETT bizonylatra beérkező pénz ugyanúgy riaszt — n
         ->and(json_decode((string) $alarms[0]->payload, true)['document_status'])->toBe('credited')
         ->and(DB::table('outbox_events')->where('name', 'payment.succeeded')->count())->toBe(0);
 });
+
+it('a rendezés és a teljes helyesbítés VERSENYE sem nyeli el a pénzt — riaszt, nem gördül vissza', function () {
+    // A biztonsági review lelete (PR #81): a rendezés zár nélkül olvassa a
+    // bizonylatot, a `markPaid` zár alatt. Ha közöttük egy teljes helyesbítő
+    // commitol, a `markPaid` elutasítása az egész rendezést visszagörgette —
+    // pénz a bankban, riasztás nélkül. A rés itt pontosan abban a pillanatban
+    // nyílik: a fizetés `succeeded`-re lépése UTÁNI első olvasáskor.
+    $intent = stripe_body('payment_intent_requires_action');
+    $reference = (string) $intent['id'];
+
+    Http::fake(['api.stripe.com/*' => Http::sequence()
+        ->push($intent)
+        ->whenEmpty(Http::response(['status' => 'succeeded'] + $intent)),
+    ]);
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $total = (int) DB::table('billing_documents')->where('id', $this->documentId)->value('total_minor');
+    $tax = (int) DB::table('billing_documents')->where('id', $this->documentId)->value('tax_minor');
+
+    $settled = false;
+    $raced = false;
+    DB::listen(function ($query) use (&$settled, &$raced, $total, $tax): void {
+        if (! $settled && str_starts_with($query->sql, 'update "payments"') && in_array('succeeded', $query->bindings, true)) {
+            $settled = true;
+
+            return;
+        }
+
+        if ($settled && ! $raced && str_contains($query->sql, 'from "billing_documents"') && ! str_contains($query->sql, 'for update')) {
+            $raced = true;
+            DB::table('billing_documents')->where('id', $this->documentId)->update([
+                'credited_total_minor' => $total,
+                'credited_tax_minor' => $tax,
+                'status' => 'credited',
+            ]);
+        }
+    });
+
+    $this->payments->syncFromProvider($reference, GatewayObjectKind::PaymentIntent);
+
+    $alarms = DB::table('outbox_events')->where('name', 'payment.money_after_close')->get();
+
+    expect($raced)->toBeTrue()
+        ->and($alarms)->toHaveCount(1)
+        ->and(json_decode((string) $alarms[0]->payload, true)['document_status'])->toBe('credited')
+        ->and(DB::table('outbox_events')->where('name', 'payment.succeeded')->count())->toBe(0)
+        ->and(DB::table('payments')->where('id', $payment->id)->value('state'))->toBe('succeeded');
+});

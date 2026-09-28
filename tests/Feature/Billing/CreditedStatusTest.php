@@ -95,7 +95,8 @@ it('az állapotváltás az AUDITSORBAN is látszik', function () {
         ->where('resource_id', $documentId)
         ->value('changes'), true);
 
-    expect($changes['status'])->toBe('credited');
+    expect($changes['status_from'])->toBe('open')
+        ->and($changes['status_to'])->toBe('credited');
 });
 
 it('ugyanaz a kulcs újra: csendes ismétlés, nem hiba a lezárt bizonylaton', function () {
@@ -140,5 +141,5 @@ it('a PISZKOZAT nem ugorhat `credited`-be', function () {
         'status' => 'credited',
         'finalized_at' => now(),
         'credited_total_minor' => 12_700,
-    ]))->toThrow(QueryException::class);
+    ]))->toThrow(QueryException::class, 'cannot go from draft to credited');
 });
