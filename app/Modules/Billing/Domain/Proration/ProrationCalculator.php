@@ -41,6 +41,12 @@ final class ProrationCalculator
         // being bought.
         int $oldQuantity = 1,
         int $newQuantity = 1,
+        // Where the service actually ended, when that is before the period's
+        // end — an immediate cancellation (M6.5, HUMAN-QUEUE #20). The change
+        // is then prorated from the change to HERE, but a day is still priced
+        // from the whole period: a customer who left early does not pay more
+        // per day for the days they had.
+        ?Carbon $servedEnd = null,
     ): ProrationResult {
         if (! $oldAmount->currency->is($newAmount->currency)) {
             throw new InvalidArgumentException('A plan change cannot cross currencies.');
@@ -56,6 +62,13 @@ final class ProrationCalculator
 
         $total = $period->days($timezone);
         $remaining = $this->remainingDays($period, $changeAt, $timezone);
+
+        if ($servedEnd !== null) {
+            return $this->withinServedWindow(
+                $period, $changeAt, $servedEnd, $oldAmount, $newAmount, $timezone,
+                $total, $remaining, $oldPlanVersionId, $newPlanVersionId, $oldQuantity, $newQuantity,
+            );
+        }
 
         if ($remaining === 0 || $total === 0) {
             // Nothing left to prorate: the change takes effect with the next
@@ -96,6 +109,76 @@ final class ProrationCalculator
                 taxPointAt: $changeAt,
                 periodStart: $period->start,
                 periodEnd: $period->end,
+                quantity: $newQuantity,
+                planVersionId: $newPlanVersionId,
+            ),
+        ], $oldAmount->currency);
+    }
+
+    /**
+     * A change inside a window cut short: credit and charge for the days from
+     * the change to the served end, priced from the whole period.
+     *
+     * As a DIFFERENCE OF PREFIXES: the part of an amount for the first d days
+     * is `allocate([d, total - d])[0]` — the same split the served recurring
+     * line uses — and a stretch [b, u) is prefix(u) − prefix(b). The pieces
+     * then telescope: a plan's lines add up to exactly one rounding of its
+     * days in force, the same figure the unshortened path gives for them. A
+     * three-way split rounded each piece independently and let a customer who
+     * left early pay a forint more or less for the same served day (PR #78
+     * review, measured: 9 990 HUF, one day, 323 against 322).
+     */
+    private function withinServedWindow(
+        Period $period,
+        Carbon $changeAt,
+        Carbon $servedEnd,
+        Money $oldAmount,
+        Money $newAmount,
+        string $timezone,
+        int $total,
+        int $remaining,
+        ?string $oldPlanVersionId,
+        ?string $newPlanVersionId,
+        int $oldQuantity,
+        int $newQuantity,
+    ): ProrationResult {
+        if ($servedEnd->lessThan($changeAt) || $servedEnd->greaterThan($period->end)) {
+            // A served end before the change would credit days nobody had; one
+            // after the period would charge for a window that is the next
+            // period's.
+            throw new InvalidArgumentException('The served end has to be between the change and the end of the period.');
+        }
+
+        $served = $this->remainingDays(new Period($period->start, $servedEnd), $changeAt, $timezone);
+
+        if ($served === 0 || $total === 0) {
+            return new ProrationResult([], $oldAmount->currency);
+        }
+
+        $before = $total - $remaining;
+        $prefix = fn (Money $amount, int $days): Money => $amount->allocate([$days, $total - $days])[0];
+        $stretch = fn (Money $amount): Money => $prefix($amount, $before + $served)->minus($prefix($amount, $before));
+
+        return new ProrationResult([
+            new ProrationLine(
+                kind: ProrationLineKind::Credit,
+                amount: $stretch($oldAmount)->negate(),
+                days: $served,
+                proratedAt: $changeAt,
+                taxPointAt: $period->start,
+                periodStart: $period->start,
+                periodEnd: $servedEnd,
+                quantity: $oldQuantity,
+                planVersionId: $oldPlanVersionId,
+            ),
+            new ProrationLine(
+                kind: ProrationLineKind::Debit,
+                amount: $stretch($newAmount),
+                days: $served,
+                proratedAt: $changeAt,
+                taxPointAt: $changeAt,
+                periodStart: $period->start,
+                periodEnd: $servedEnd,
                 quantity: $newQuantity,
                 planVersionId: $newPlanVersionId,
             ),
