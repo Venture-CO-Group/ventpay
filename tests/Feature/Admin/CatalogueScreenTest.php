@@ -283,13 +283,18 @@ it('a token-csomagok fülén más bérlő csomagja nem látszik', function () {
         $packages->create('ventsign', 'beta-100', 'Béta', 100, null, 'standard', Money::of(1_000, $this->huf));
     });
 
+    app(TokenPackages::class)->create('ventsign', 'alpha-100', 'Alfa', 100, null, 'standard', Money::of(1_000, $this->huf));
+
     $rows = $this->withSession($this->session)->get('/admin/catalog/token-packages')->assertOk()->viewData('page')['props']['packages'];
 
-    expect(collect($rows)->pluck('key')->all())->not->toContain('beta-100');
+    expect(collect($rows)->pluck('key')->all())->toBe(['alpha-100']);
 });
 
 it('a token-csomagok kulcs szerint lapoznak, átfedés nélkül — azonos kulcs két terméken is', function () {
     $packages = app(TokenPackages::class);
+    // Egy korábbi kulcs elöl, hogy az oldalhatár a két AZONOS kulcs közé
+    // essen: egy csak kulcsra épülő kurzor a második `a-pack`-et elnyelné.
+    $packages->create('ventsign', '0-pack', 'Z', 10, null, 'standard', Money::of(1_000, $this->huf));
     $packages->create('ventsign', 'b-pack', 'B', 10, null, 'standard', Money::of(1_000, $this->huf));
     $packages->create('ventsign', 'a-pack', 'A', 10, null, 'standard', Money::of(1_000, $this->huf));
     // Ugyanaz a kulcs egy másik terméken: a döntetlent az azonosító bontja.
@@ -301,7 +306,8 @@ it('a token-csomagok kulcs szerint lapoznak, átfedés nélkül — azonos kulcs
     $keys = [...array_column($first['packages'], 'key'), ...array_column($second['packages'], 'key')];
     $ids = [...array_column($first['packages'], 'id'), ...array_column($second['packages'], 'id')];
 
-    expect($keys)->toBe(['a-pack', 'a-pack', 'b-pack'])
-        ->and(array_unique($ids))->toHaveCount(3)
+    expect(array_column($first['packages'], 'key'))->toBe(['0-pack', 'a-pack'])
+        ->and($keys)->toBe(['0-pack', 'a-pack', 'a-pack', 'b-pack'])
+        ->and(array_unique($ids))->toHaveCount(4)
         ->and($second['nextCursor'])->toBeNull();
 });
