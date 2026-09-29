@@ -69,6 +69,7 @@ final readonly class PaymentRows
             gatewayReference: $row->gateway_reference === null ? null : (string) $row->gateway_reference,
             failureCode: $row->failure_code === null ? null : (string) $row->failure_code,
             refundedAt: $row->refunded_at === null ? null : Carbon::parse((string) $row->refunded_at),
+            reversedAt: ($row->reversed_at ?? null) === null ? null : Carbon::parse((string) $row->reversed_at),
         );
     }
 }

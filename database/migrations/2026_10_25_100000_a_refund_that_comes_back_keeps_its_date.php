@@ -27,7 +27,7 @@ return new class extends Migration
 
         DB::statement(
             'alter table refunds add constraint refunds_reversed_after_refunded
-             check (reversed_at is null or refunded_at is not null)'
+             check (reversed_at is null or (refunded_at is not null and state <> \'succeeded\'))'
         );
     }
 

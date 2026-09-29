@@ -82,6 +82,9 @@ final class PaymentController
                 'reasonCode' => $r->reasonCode,
                 'failureCode' => $r->failureCode,
                 'refundedAt' => $r->refundedAt?->toDateString(),
+                // Went out and came back: `failed` alone would read as "never
+                // left", and here a new refund is owed (HUMAN-QUEUE #37).
+                'reversedAt' => $r->reversedAt?->toDateString(),
             ], $found['refunds']),
             'disputes' => array_map(fn (DisputeRef $d): array => [
                 'state' => $d->state->value,

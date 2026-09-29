@@ -811,6 +811,10 @@ final class DatabasePayments implements Payments
                         'currency' => $amount->currency->code,
                         'reason_code' => $reasonCode,
                         'state' => $state->value,
+                        // The quotation of the day the money went back — and
+                        // the one a later reversal converts at, so a refund
+                        // that comes back leaves no forint residue (#37).
+                        'ledger_fx_as_of' => ($result->settledAt ?? $now)->toIso8601String(),
                     ]),
                     'payment.refunded:'.$refundId,
                 );
@@ -900,30 +904,57 @@ final class DatabasePayments implements Payments
         // that CAME BACK, not a refund that never happened. Its first date
         // stays — the provider's ledger keeps that movement — and the return
         // is a movement of its own, which the ledger books back.
-        $reversed = $refund->state === PaymentState::Succeeded && $state->isFinal() && ! $state->isSettled();
+        //
+        // Two ways to know the money moved first: we had it `succeeded`, or
+        // the provider says it booked the failure against a movement it had
+        // made — a refund still pending here that failed after the provider
+        // had already taken the money (PR #84 review). Only the first was ever
+        // booked in our ledger, so only the first is booked back.
+        $failed = $state->isFinal() && ! $state->isSettled();
+        $wasBooked = $refund->state === PaymentState::Succeeded;
+        $reversed = $failed && ($wasBooked || $found->reversedAt !== null);
+        $refundedFor = $refund->refundedAt ?? $found->settledAt ?? $now;
 
-        if (! $state->isSettled() && $this->table('refunds')->where('id', $refund->id)->whereNotNull('reversed_at')->exists()) {
-            // Already came back, and the provider says so again — a replayed
-            // notification. Clearing either date here would erase both
-            // movements the provider's ledger still holds.
+        if ($reversed && $found->reversedAt === null) {
+            Log::warning('The provider did not say when a refund came back; using our own clock.', [
+                'refund_id' => $refund->id,
+                'payment_id' => $paymentId,
+            ]);
+        }
+
+        if ($this->table('refunds')->where('id', $refund->id)->whereNotNull('reversed_at')->exists()) {
+            // Came back already: final. A replayed failure changes nothing,
+            // and clearing either date would erase both movements the
+            // provider's ledger still holds. A SETTLED answer now contradicts
+            // what we booked — the 1100 D / 2400 C stands — so it is raised
+            // for a person, not written over.
+            if ($state->isSettled()) {
+                Log::warning('The provider reports a refund settled that had already come back; nothing written.', [
+                    'refund_id' => $refund->id,
+                    'payment_id' => $paymentId,
+                ]);
+            }
+
             return $this->refundFrom($this->table('refunds')->where('id', $refund->id)->first());
         }
 
-        $this->database->connection()->transaction(function () use ($refund, $found, $state, $now, $reversed): void {
-            $this->table('refunds')->where('id', $refund->id)->update([
-                'state' => $state->value,
-                'gateway_reference' => $found->reference === '' ? null : $found->reference,
-                'refunded_at' => $state->isSettled() ? ($found->settledAt ?? $now) : ($reversed ? $refund->refundedAt : null),
-                // The provider says a refund failed, not when; our clock is
-                // the best there is (the reconciliation may place it a day
-                // off — HUMAN-QUEUE #34's sandbox run is where to check).
-                'reversed_at' => $reversed ? $now : null,
-                // Cleared when it settled, kept otherwise: a settled refund
-                // carrying the reason its first attempt went unanswered is the
-                // kind of stale field a reconciliation reads and believes.
-                'failure_code' => $state->isSettled() ? null : $this->refundFailureCode($refund->id),
-                'updated_at' => $now,
-            ]);
+        $this->database->connection()->transaction(function () use ($refund, $found, $state, $now, $reversed, $wasBooked, $refundedFor): void {
+            $this->table('refunds')->where('id', $refund->id)
+                // Two workers on one reversal: the date is written once.
+                ->when($reversed, fn (Builder $query) => $query->whereNull('reversed_at'))
+                ->update([
+                    'state' => $state->value,
+                    'gateway_reference' => $found->reference === '' ? null : $found->reference,
+                    'refunded_at' => $state->isSettled() ? ($found->settledAt ?? $now) : ($reversed ? $refundedFor : null),
+                    // The provider's own moment for the failure's balance
+                    // transaction; our clock only where it did not give one.
+                    'reversed_at' => $reversed ? ($found->reversedAt ?? $now) : null,
+                    // Cleared when it settled, kept otherwise: a settled refund
+                    // carrying the reason its first attempt went unanswered is the
+                    // kind of stale field a reconciliation reads and believes.
+                    'failure_code' => $state->isSettled() ? null : $this->refundFailureCode($refund->id),
+                    'updated_at' => $now,
+                ]);
 
             // The reference may be the first one we have ever seen for this
             // refund: a timeout leaves us with our own id only, and the answer
@@ -939,6 +970,7 @@ final class DatabasePayments implements Payments
                         'currency' => $refund->amount->currency->code,
                         'reason_code' => $refund->reasonCode,
                         'state' => $state->value,
+                        'ledger_fx_as_of' => ($found->settledAt ?? $now)->toIso8601String(),
                     ]),
                     'payment.refunded:'.$refund->id,
                 );
@@ -946,13 +978,17 @@ final class DatabasePayments implements Payments
                 return;
             }
 
-            if ($reversed) {
+            if ($reversed && $wasBooked) {
                 $first = $this->outbox->recordOnce(
                     new OutboxEvent('payment.refund_reversed', [
                         'payment_id' => $refund->paymentId,
                         'refund_id' => $refund->id,
                         'amount_minor' => $refund->amount->amountMinor,
                         'currency' => $refund->amount->currency->code,
+                        // Back at the refund's own quotation, not today's: a
+                        // reversal converted at another rate leaves a forint
+                        // residue on 1100 and 2400 (the rule golden 18 set).
+                        'ledger_fx_as_of' => $refundedFor->toIso8601String(),
                     ]),
                     'payment.refund_reversed:'.$refund->id,
                 );

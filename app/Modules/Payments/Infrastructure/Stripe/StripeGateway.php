@@ -495,7 +495,7 @@ final class StripeGateway implements PaymentGateway
             // A read, so the expansion is free of the idempotency hazard that
             // keeps it off the create call: this is where the moment the money
             // went back can be had, and it is the path a webhook drives.
-            'expand' => ['data.balance_transaction'],
+            'expand' => ['data.balance_transaction', 'data.failure_balance_transaction'],
         ]);
 
         if ($this->client->failureIn($body, $this->errors) !== null) {
@@ -555,6 +555,7 @@ final class StripeGateway implements PaymentGateway
                 amount: $settled,
                 status: $status,
                 settledAt: $this->refundMoment($refund),
+                reversedAt: $this->refundReversalMoment($refund),
             );
         }
 
@@ -584,6 +585,22 @@ final class StripeGateway implements PaymentGateway
 
         return is_int($refund['created'] ?? null)
             ? Carbon::createFromTimestampUTC($refund['created'])
+            : null;
+    }
+
+    /**
+     * When a refund that had moved money came back: its failure balance
+     * transaction's own moment (HUMAN-QUEUE #37), which is the day the
+     * reconciliation looks for the `refund_failure`.
+     *
+     * @param  array<string, mixed>  $refund
+     */
+    private function refundReversalMoment(array $refund): ?Carbon
+    {
+        $failure = $refund['failure_balance_transaction'] ?? null;
+
+        return is_array($failure) && is_int($failure['created'] ?? null)
+            ? Carbon::createFromTimestampUTC($failure['created'])
             : null;
     }
 

@@ -18,5 +18,7 @@ final readonly class RefundRef
         public ?string $gatewayReference = null,
         public ?string $failureCode = null,
         public ?Carbon $refundedAt = null,
+        /** When it came back after going out (HUMAN-QUEUE #37); the customer is owed it again. */
+        public ?Carbon $reversedAt = null,
     ) {}
 }

@@ -7,7 +7,7 @@ import AdminLayout from '../Layouts/AdminLayout.vue'
 import MoneyRail, { type PaymentRailState } from '../Components/MoneyRail.vue'
 
 type Attempt = { ordinal: number; offSession: boolean; state: PaymentRailState; failureCode: string | null; attemptedAt: string }
-type Refund = { amount: string; state: PaymentRailState; reasonCode: string; failureCode: string | null; refundedAt: string | null }
+type Refund = { amount: string; state: PaymentRailState; reasonCode: string; failureCode: string | null; refundedAt: string | null; reversedAt: string | null }
 type Dispute = {
   state: string
   amount: string
@@ -53,6 +53,7 @@ const refundColumns = computed<VtColumn<Refund>[]>(() => [
   { key: 'state', label: t('payment.refunds') },
   { key: 'reasonCode', label: t('payment.reasonCode'), mono: true },
   { key: 'refundedAt', label: t('payment.settled'), mono: true },
+  { key: 'reversedAt', label: t('payment.cameBack'), mono: true },
 ])
 </script>
 

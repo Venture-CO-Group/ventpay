@@ -76,7 +76,7 @@ A `dunning.recovered` / `.exhausted` `reason` mezője `[not published]` — a
 nyelvi szabály (szabad szöveg nem megy ki) szerint, akkor is, ha egy kód áll
 benne. Ha egy fogyasztónak kell az ok, azt külön, kódlistaként vesszük fel.
 
-### 3.0.0.1 `payment.refund_reversed` és `dispute.won.funds_withdrawn` (2026-09-29)
+### 3.0.2 `payment.refund_reversed` és `dispute.won.funds_withdrawn` (2026-09-29)
 
 **Új esemény: `payment.refund_reversed`** (HUMAN-QUEUE #37). Egy visszatérítés
 kimehet (`payment.refunded`), és utólag elbukhat — például megszűnt kártyán. A
