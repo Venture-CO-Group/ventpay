@@ -351,6 +351,23 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             throw $e;
         }
 
+        // WHAT VENTPAY ITSELF ASKED FOR, before anything is sent — the source
+        // of truth for HUMAN-QUEUE #62 (c). Written here rather than only at
+        // `open()`/`openCorrection()`, because the row exists before its
+        // amounts do: they live on the REQUEST, and building it is the
+        // earliest point in this method they can be read. And written on
+        // EVERY attempt rather than once, which is what makes it correct on a
+        // retry too — the figures come from a frozen billing document or a
+        // frozen credit note, so recomputing them is idempotent, and a row
+        // whose very first attempt happened to fail before reaching here
+        // still ends up with an expected total once a later attempt succeeds.
+        // A storno carries no amounts at all (it says the supply never
+        // happened, not that it happened for a different figure), so nothing
+        // is written for one.
+        if ($request instanceof IssueInvoiceRequest || $request instanceof CorrectionRequest) {
+            $this->recordExpectedAmounts($id, $request->amounts);
+        }
+
         $digest = $this->digest($request);
 
         if (! $this->claim($id, (int) $document->attempts, $attempt)) {
@@ -589,6 +606,16 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                     // makes a reopened storno any different from the attempt
                     // before it: they went and looked.
                     'outcome_established_at' => Date::now(),
+                    // A SEPARATE moment from the one above, on purpose:
+                    // `outcome_established_at` is spent by the very next
+                    // `claim()` — it authorises exactly one send — so the
+                    // first failed retry after this reopening would already
+                    // read null there, and `stuck()`'s age calculation would
+                    // have nothing to tell it this row is fresh. This column
+                    // is never cleared by `claim()` or `release()`, so it
+                    // keeps saying "reopened just now" for as long as that is
+                    // still true.
+                    'reopened_at' => Date::now(),
                     'updated_at' => Date::now(),
                 ]);
         }
@@ -1270,6 +1297,33 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         return Carbon::parse($fulfilmentDate)->addDays(max($days, 0))->toDateString();
     }
 
+    /**
+     * What ventPay itself asked for (HUMAN-QUEUE #62 (c)) — the source of
+     * truth a reconciliation compares the invoicer's own account against.
+     *
+     * Gated on `state = 'pending'`: it runs BEFORE the claim, while the
+     * document may be under a first attempt or a retry alike, and the values
+     * recomputed from a frozen billing document or a frozen credit note are
+     * the same every time — so writing them again costs nothing and heals a
+     * row whose earlier attempt failed before reaching this point. The gate
+     * itself is a second line behind the schema's own one: the database
+     * trigger refuses a DIFFERENT figure once one exists, but a row that has
+     * already moved to `issued`/`failed`/`abandoned` between the build and
+     * this write is not this attempt's to touch at all — the state check
+     * turns that race into a silent no-op instead of a query that reaches the
+     * trigger only to be refused.
+     */
+    private function recordExpectedAmounts(string $id, FiscalAmounts $amounts): void
+    {
+        $this->documents()->where('id', $id)->where('state', 'pending')->update([
+            'expected_net_minor' => $amounts->net->amountMinor,
+            'expected_vat_minor' => $amounts->vat->amountMinor,
+            'expected_gross_minor' => $amounts->gross->amountMinor,
+            'amount_currency' => $amounts->gross->currency->code,
+            'updated_at' => Date::now(),
+        ]);
+    }
+
     private function recordIssued(string $id, int $attempt, string $digest, FiscalDocumentResult $result): void
     {
         $now = Date::now();
@@ -1295,6 +1349,19 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                     'issued_at' => $now,
                     'attempts' => $attempt,
                     'last_error_code' => null,
+                    // What the invoicer says it printed, when it said anything
+                    // at all (HUMAN-QUEUE #62 (c)). Null on every driver that
+                    // reports nothing — the null driver is not a real
+                    // invoicer, and a query-back this adapter could not read a
+                    // total off — and null is read downstream as "nothing
+                    // reported to compare", never as a mismatch.
+                    'reported_net_minor' => $result->reportedNet?->amountMinor,
+                    'reported_gross_minor' => $result->reportedGross?->amountMinor,
+                    // A total the answer carried but this adapter could not
+                    // read — a different fact from both figures above being
+                    // null, and the health check alarms on it precisely
+                    // because "we cannot say" is not "nothing to compare".
+                    'reported_unreadable' => $result->reportedUnreadable,
                     'updated_at' => $now,
                 ]);
 

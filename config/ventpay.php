@@ -409,6 +409,14 @@ return [
         // days, and the customer is waiting for the invoice now.
         'retry_ceiling_seconds' => (int) env('INVOICING_RETRY_CEILING_SECONDS', 3600),
 
+        // HUMAN-QUEUE #62 (a): how old a `pending` row may be before
+        // `ventpay:check-fiscal` treats it as stuck rather than merely
+        // in flight. A day, because the retry ceiling on `max_attempts`
+        // attempts is measured in hours, not weeks — a row still pending
+        // after this many hours is not "on its way", it is waiting on a
+        // person.
+        'stuck_after_hours' => (int) env('INVOICING_STUCK_AFTER_HOURS', 24),
+
         'szamlazz' => [
             /*
              * Three things a fiscal document must say that this system does
