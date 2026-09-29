@@ -1227,3 +1227,52 @@ it('a LÉTREHOZÓ kérés nem kap új paramétert — az idempotencia-kulcsok mi
     Http::assertSent(fn (Request $request): bool => $request->method() === 'POST'
         && ! array_key_exists('expand', (array) $request->data()));
 });
+
+it('a vita visszakérdezése: amit nem tud elolvasni, arra null — nem kitalált állapot (HUMAN-QUEUE #28)', function (array $body) {
+    Http::fake(['api.stripe.com/v1/disputes/*' => Http::response($body)]);
+
+    expect($this->gateway->findDispute('dp_1Oq1aB2eZvKYlo2Cdisputed'))->toBeNull();
+})->with([
+    'ismeretlen állapot' => [['id' => 'dp_1Oq1aB2eZvKYlo2Cdisputed', 'payment_intent' => 'pi_1', 'amount' => 3_100_000, 'currency' => 'huf', 'status' => 'charge_refunded']],
+    'fizetés nélkül' => [['id' => 'dp_1Oq1aB2eZvKYlo2Cdisputed', 'amount' => 3_100_000, 'currency' => 'huf', 'status' => 'needs_response']],
+    'összeg nélkül' => [['id' => 'dp_1Oq1aB2eZvKYlo2Cdisputed', 'payment_intent' => 'pi_1', 'currency' => 'huf', 'status' => 'needs_response']],
+]);
+
+it('a vita visszakérdezése: szolgáltatói hibára null', function () {
+    Http::fake(['api.stripe.com/v1/disputes/*' => Http::response(['error' => ['type' => 'api_error', 'message' => 'x']], 500)]);
+
+    expect($this->gateway->findDispute('dp_1Oq1aB2eZvKYlo2Cdisputed'))->toBeNull();
+});
+
+it('a vita visszakérdezése: MÁSIK objektumról szóló válasz ellentmondás', function () {
+    Http::fake(['api.stripe.com/v1/disputes/*' => Http::response(['id' => 'dp_masik', 'payment_intent' => 'pi_1', 'amount' => 3_100_000, 'currency' => 'huf', 'status' => 'lost'])]);
+
+    expect(fn () => $this->gateway->findDispute('dp_1Oq1aB2eZvKYlo2Cdisputed'))->toThrow(GatewayContradiction::class);
+});
+
+it('a vita-hivatkozás útvonalba kerül, ezért csak dp_ alakú lehet', function () {
+    Http::fake();
+
+    expect(fn () => $this->gateway->findDispute('dp_1/../charges'))->toThrow(InvalidArgumentException::class);
+
+    Http::assertNothingSent();
+});
+
+it('a vita pénzmozgásai: a legkorábbi elvitel és a legkorábbi visszaadás, a hibás tételek nélkül', function () {
+    Http::fake(['api.stripe.com/v1/disputes/*' => Http::response([
+        'id' => 'dp_1Oq1aB2eZvKYlo2Cdisputed', 'payment_intent' => 'pi_1', 'amount' => 3_100_000, 'currency' => 'huf', 'status' => 'won',
+        'balance_transactions' => [
+            ['amount' => -3_100_000, 'created' => 1775037700],
+            ['amount' => -3_100_000, 'created' => 1775037660],
+            ['amount' => 3_100_000, 'created' => 1777629660],
+            'nem tétel',
+            ['amount' => 'x', 'created' => 1],
+        ],
+    ])]);
+
+    $found = $this->gateway->findDispute('dp_1Oq1aB2eZvKYlo2Cdisputed');
+
+    expect($found?->withdrawnAt?->getTimestamp())->toBe(1775037660)
+        ->and($found?->reinstatedAt?->getTimestamp())->toBe(1777629660)
+        ->and($found?->amount->amountMinor)->toBe(31_000);
+});
