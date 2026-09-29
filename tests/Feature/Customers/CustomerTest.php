@@ -25,6 +25,20 @@ it('az ügyfél a külső hivatkozásával kereshető vissza', function () {
     expect($this->customers->find($this->customerId)->externalRef)->toBe('ventos-42');
 });
 
+it('a külső hivatkozás az ügyfél azonosítója alapján is lekérdezhető', function () {
+    // A `entitlement.changed` és a `subscription.*` kibocsátók ezt olvassák:
+    // ők a MI azonosítónkat ismerik, és a fogyasztó app hivatkozását kell
+    // mellétenniük ahhoz, hogy a fogyasztó app tudja, melyik saját bérlőjét
+    // frissítse.
+    expect($this->customers->externalRefOf($this->customerId))->toBe('ventos-42');
+});
+
+it('hivatkozás nélküli ügyfélre null-t ad, nem üres sztringet', function () {
+    $id = $this->customers->create('Nincs hivatkozás Kft.')->id;
+
+    expect($this->customers->externalRefOf($id))->toBeNull();
+});
+
 it('a külső hivatkozás tenantonként egyedi', function () {
     expect(fn () => $this->customers->create('Másik', null, 'ventos-42'))
         ->toThrow(QueryException::class);

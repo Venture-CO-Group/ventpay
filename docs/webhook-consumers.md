@@ -88,6 +88,58 @@ pénz ilyenkor visszajön, és a vevőnek újra jár. Aki a `payment.refunded`-r
 inquiry is `won`-ként zárul, pedig pénz sosem ment el. `false` esetén nem egy
 visszanyert chargebackről van szó.
 
+### 3.0.3 Új mező: `customer_ref` az `entitlement.changed`, `subscription.changed`
+és `subscription.canceled` eseményeken (M6 family-integration, 2026-09-29)
+
+Egy `entitlement.changed` vagy `subscription.*` webhook eddig csak a **ventPay
+saját** `customer_id`-ját vitte — azt az azonosítót, amit MI adtunk ki. Egy
+fogyasztó app viszont a SAJÁT hivatkozását ismeri, amit `create()`-kor adott át
+(`customers.external_ref`, pl. `ventcookie:tenant_42`), és amivel a
+`GET /v1/entitlements?customer_ref=…`-t hívja. `customer_id`-ból önmagában nem
+derül ki, MELYIK saját bérlőjét kell frissíteni — ez a hiba, amit egy család-app
+(elsőként a ventCookie) a bevezetéssel jelzett.
+
+A `customer_ref` mostantól minden ilyen esemény payloadjában ott van, a lista
+végén (a kulcsok sorrendje a `ventpay.webhooks.published_fields` lista
+sorrendje — spec 3.0.0):
+
+- `entitlement.changed`
+- `subscription.changed`
+- `subscription.canceled`
+
+**Null, ha az ügyfélnek nincs hivatkozása** — ez ugyanolyan érvényes válasz,
+mint egy string, és nem tévesztendő össze a mező hiányával. Egy ilyen ügyfél
+általában azt jelenti, hogy a fogyasztó app soha nem adott át hivatkozást
+`create()`-kor.
+
+**Ez bővítés, nem törés**: egy régebbi kézbesítés — akár egy még várakozó,
+akár egy már kézbesített sor — a bevezetés előtti alakot hordozza, `customer_ref`
+kulcs nélkül. A `PublishedPayload` egy hiányzó mezőt nem talál ki (3.0.0), tehát
+egy ilyen kézbesítés attól még sikeresen megy ki; a fogyasztó appnak egy
+hiányzó kulcsot úgy kell kezelnie, mint egy ismeretlen/nem meghatározott
+hivatkozást.
+
+**Az ajánlott feldolgozás egy `entitlement.changed` vagy `subscription.*`
+eseményre** — ez nem újdonság, csak most van kimondva egy helyen:
+
+1. **Ellenőrizd az aláírást** (1. fejezet). Egy ellenőrizetlen payload nem
+   trigger, hanem bárki állítása.
+2. **Dedupe-olj az `X-VentPay-Event-Id`-n** (2. fejezet). Ugyanaz az esemény
+   többször is megérkezhet — újrapróbálás, holtlevél-visszatétel — és minden
+   kísérlet ugyanazt az azonosítót viszi.
+3. **Az eseményt TRIGGERKÉNT kezeld, nem adatforrásként** (3. fejezet: a
+   sorrend sincs ígérve). A payload elég ahhoz, hogy eldöntsd, KIRŐL szól — a
+   `customer_ref`-ből —, de a friss állapotot mindig kérdezd vissza:
+   `GET /v1/entitlements?customer_ref=<a payload customer_ref mezője>`.
+4. **Küldd az utoljára eltárolt `ETag`-et `If-None-Match`-ként.** `304` esetén
+   a nálad lévő pillanatkép még érvényes, törzs nélkül; ezt egy generált
+   kliensnek külön kezelnie kell. `200` esetén az új pillanatkép (és `ETag`)
+   lecseréli a régit.
+5. **`customer_ref` hiánya vagy `null` értéke** azt jelenti, hogy ennek az
+   ügyfélnek nincs hivatkozása nálunk — ellenőrizd, hogy `create()`-kor
+   átadtad-e, mert enélkül a `/v1/entitlements?customer_ref=…` lekérdezés sem
+   fog találni semmit.
+
 ### 3.0 A `billing_document.*` események forrása (M6.4b)
 
 A `billing_document.finalized`, `.paid` és `.voided` mostantól `source` mezőt

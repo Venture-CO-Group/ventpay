@@ -243,6 +243,11 @@ final readonly class DatabaseEntitlements implements Entitlements
                     'status' => $snapshot->status,
                     'access' => $snapshot->access->value,
                     'etag' => $snapshot->etag,
+                    // The family app's OWN reference — through the contract,
+                    // not the table (M6 family-integration): a consumer that
+                    // only knows its own reference cannot tell which of its
+                    // tenants this snapshot is about from `customer_id` alone.
+                    'customer_ref' => $this->customers->externalRefOf($snapshot->customerId),
                 ]));
             });
         } catch (UniqueConstraintViolationException) {

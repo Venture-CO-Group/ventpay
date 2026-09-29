@@ -698,6 +698,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 'from' => $from->value,
                 'to' => $to->value,
                 'reason' => $reason,
+                'customer_ref' => $this->customerRefFor($subscriptionId),
             ]));
 
             if ($from === SubscriptionState::Paused && $to !== SubscriptionState::Canceled) {
@@ -941,6 +942,7 @@ final class DatabaseSubscriptions implements Subscriptions
                     'customer_id' => $this->customerIdFor($subscriptionId),
                     'change' => 'cancel_at_period_end',
                     'reason' => ChangeReason::CustomerRequest->value,
+                    'customer_ref' => $this->customerRefFor($subscriptionId),
                 ]));
             });
 
@@ -1113,6 +1115,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 'customer_id' => $this->customerIdFor($subscriptionId),
                 'change' => 'cancellation_revoked',
                 'reason' => ChangeReason::CustomerRequest->value,
+                'customer_ref' => $this->customerRefFor($subscriptionId),
             ]));
         });
 
@@ -1628,6 +1631,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 'change' => 'plan_version',
                 'plan_version_id' => $planVersionId,
                 'effective' => 'immediately',
+                'customer_ref' => $this->customerRefFor($subscriptionId),
             ]));
 
             $this->audit->record(
@@ -2192,6 +2196,7 @@ final class DatabaseSubscriptions implements Subscriptions
                 'customer_id' => $this->customerIdFor($subscriptionId),
                 'change' => 'plan_version',
                 'plan_version_id' => (string) $schedule->plan_version_id,
+                'customer_ref' => $this->customerRefFor($subscriptionId),
             ]));
 
             $this->audit->record(
@@ -2278,6 +2283,20 @@ final class DatabaseSubscriptions implements Subscriptions
     private function customerIdFor(string $subscriptionId): string
     {
         return (string) $this->table('subscriptions')->where('id', $subscriptionId)->value('customer_id');
+    }
+
+    /**
+     * The family app's OWN reference for this subscription's customer —
+     * `customer_id` names our record, not theirs (M6 family-integration).
+     *
+     * Through the Customers contract, not the table: the module boundary is
+     * crossed by a Domain query, never by reading another module's columns
+     * directly. Null when the customer carries no reference, published as-is
+     * rather than guessed at.
+     */
+    private function customerRefFor(string $subscriptionId): ?string
+    {
+        return $this->customers->externalRefOf($this->customerIdFor($subscriptionId));
     }
 
     private function row(string $subscriptionId): object

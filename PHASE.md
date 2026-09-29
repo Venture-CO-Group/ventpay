@@ -18,6 +18,17 @@
 | M5 — Admin UI, reporting, SDK | ✅ kész (2026-09-29) | `m5` |
 | M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész; #83 ✅) | — |
 
+## M6.9 — család-integráció, a ventPay oldala: `customer_ref` az eseményekben (2026-09-29)
+
+- Az `entitlement.changed`, a `subscription.changed` és a `subscription.canceled` a lista végén
+  viszi a fogyasztó app saját ügyfél-hivatkozását (`customer_ref`, a `customers.external_ref`,
+  null, ha nincs). Ez `/v1`-bővítés. A Customers Domain `externalRefOf()`-ján át olvasva.
+- A `docs/webhook-consumers.md` 3.0.3 leírja az ajánlott fogyasztói folyamatot: aláírás,
+  deduplikálás az `X-VentPay-Event-Id`-n, visszakérdezés a
+  `GET /v1/entitlements?customer_ref=` végponton, ETag/304.
+- Következő lépés: a ventCookie fogadója erre a szerződésre áll át (külön PR a ventcookie
+  repóban).
+
 ## M6.8 — ventVault archiválás, a ventPay oldala (2026-09-29)
 
 - A `DocumentArchive` driver-választón át kötött (`ventpay.invoicing.archive.driver`, alapértelmezés

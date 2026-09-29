@@ -70,6 +70,11 @@ final class CustomersWithHook implements Customers
         return $this->inner->findByExternalRef($externalRef);
     }
 
+    public function externalRefOf(string $customerId): ?string
+    {
+        return $this->inner->externalRefOf($customerId);
+    }
+
     public function billingCountry(string $customerId): ?string
     {
         return $this->inner->billingCountry($customerId);

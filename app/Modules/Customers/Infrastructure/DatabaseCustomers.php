@@ -82,6 +82,13 @@ final class DatabaseCustomers implements Customers
             : new CustomerRef((string) $row->id, (string) $row->name, $row->external_ref);
     }
 
+    public function externalRefOf(string $customerId): ?string
+    {
+        $ref = $this->table('customers')->where('id', $customerId)->value('external_ref');
+
+        return is_string($ref) && $ref !== '' ? $ref : null;
+    }
+
     public function setBillingAddress(
         string $customerId,
         string $country,

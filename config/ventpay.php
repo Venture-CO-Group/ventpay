@@ -270,9 +270,15 @@ return [
          */
         'published_fields' => [
             'subscription.created' => ['subscription_id', 'customer_id', 'plan_version_id', 'state', 'currency'],
-            'subscription.changed' => ['subscription_id', 'customer_id', 'from', 'to', 'reason', 'change', 'plan_version_id', 'effective'],
-            'subscription.canceled' => ['subscription_id', 'customer_id', 'from', 'to', 'reason'],
-            'entitlement.changed' => ['customer_id', 'version', 'plan', 'status', 'access', 'etag'],
+            // `customer_ref` (M6 family-integration): the customer's OWN
+            // reference (`customers.external_ref`), appended at the end —
+            // key order is list order (spec 3.0.0). A webhook only ever
+            // carries OUR `customer_id`, and a family app that queries
+            // `/v1/entitlements?customer_ref=…` cannot tell which of its own
+            // tenants changed without it. Null when the customer carries none.
+            'subscription.changed' => ['subscription_id', 'customer_id', 'from', 'to', 'reason', 'change', 'plan_version_id', 'effective', 'customer_ref'],
+            'subscription.canceled' => ['subscription_id', 'customer_id', 'from', 'to', 'reason', 'customer_ref'],
+            'entitlement.changed' => ['customer_id', 'version', 'plan', 'status', 'access', 'etag', 'customer_ref'],
             // `source` (M6.4b): `subscription` or `token_package`. A token
             // package's document has no subscription — `subscription_id` is
             // null there — and a consumer should read which it is, not infer
