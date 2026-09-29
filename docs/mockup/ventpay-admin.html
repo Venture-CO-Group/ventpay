@@ -1,0 +1,1641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ventPay — Admin (mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* =========================================================================
+   TOKENS — copied verbatim from node_modules/@venture-co-group/design/dist/tokens.css
+   [data-theme="dark"] block. Nothing here is invented; every value below
+   this comment and above "MOCKUP CHROME" traces to that file.
+   ========================================================================= */
+:root{
+  --vt-color-accent-500:#5B7CFF;
+  --vt-color-violet-500:#8B5BFF;
+  --vt-color-cyan-400:#46D6FF;
+  --vt-color-neutral-0:#FFFFFF;
+  --vt-color-success:#34D399;
+  --vt-color-warning:#F5B14C;
+  --vt-color-danger:#FF6B6B;
+  --vt-color-info:#5B7CFF;
+  --vt-font-display:"Space Grotesk","Inter",system-ui,sans-serif;
+  --vt-font-body:"Inter",system-ui,-apple-system,sans-serif;
+  --vt-font-mono:"JetBrains Mono",ui-monospace,"SFMono-Regular",monospace;
+  --vt-fs-caption:0.75rem;
+  --vt-fs-body-sm:0.875rem;
+  --vt-fs-body:1rem;
+  --vt-fs-lead:1.125rem;
+  --vt-fs-h6:1.25rem;
+  --vt-fs-h5:1.5rem;
+  --vt-fs-h4:1.875rem;
+  --vt-fs-h3:2.25rem;
+  --vt-fs-h2:3rem;
+  --vt-fs-h1:3.75rem;
+  --vt-weight-regular:400;
+  --vt-weight-medium:500;
+  --vt-weight-semibold:600;
+  --vt-weight-bold:700;
+  --vt-leading-tight:1.05;
+  --vt-leading-normal:1.5;
+  --vt-tracking-tight:-0.02em;
+  --vt-tracking-wide:0.04em;
+  --vt-tracking-wider:0.14em;
+  --vt-space-0:0; --vt-space-1:0.25rem; --vt-space-2:0.5rem; --vt-space-3:0.75rem;
+  --vt-space-4:1rem; --vt-space-5:1.25rem; --vt-space-6:1.5rem; --vt-space-8:2rem;
+  --vt-space-10:2.5rem; --vt-space-12:3rem; --vt-space-16:4rem; --vt-space-20:5rem;
+  --vt-space-24:6rem; --vt-space-32:8rem;
+  --vt-radius-sm:8px; --vt-radius-md:12px; --vt-radius-lg:16px; --vt-radius-xl:24px;
+  --vt-radius-2xl:32px; --vt-radius-full:9999px;
+  --vt-blur-sm:8px;
+  --vt-duration-fast:120ms; --vt-duration-base:220ms; --vt-duration-slow:420ms; --vt-duration-glow:3200ms;
+  --vt-ease-standard:cubic-bezier(0.4,0,0.2,1);
+  --vt-ease-venture:cubic-bezier(0.22,1,0.36,1);
+  --vt-z-modal:1300; --vt-z-toast:1400;
+  --vt-glow-gradient:linear-gradient(90deg,#5B7CFF 0%,#8B5BFF 50%,#46D6FF 100%);
+  --vt-bg:#080B16; --vt-bg-elevated:#0E1322; --vt-surface:#161A28;
+  --vt-text:#E9ECF6; --vt-text-muted:#8A93AD; --vt-text-subtle:#5A6076;
+  --vt-border:rgba(255,255,255,0.08); --vt-border-strong:rgba(255,255,255,0.16);
+  --vt-accent:#5B7CFF; --vt-accent-hover:#7389FF; --vt-on-accent:#FFFFFF;
+  --vt-ring:rgba(91,124,255,0.55);
+  --vt-shadow-sm:0 2px 8px rgba(0,0,0,0.40); --vt-shadow-md:0 8px 28px rgba(0,0,0,0.45); --vt-shadow-lg:0 24px 64px rgba(0,0,0,0.55);
+  --vt-glass-thin-fill:rgba(255,255,255,0.04); --vt-glass-thin-stroke:rgba(255,255,255,0.08); --vt-glass-thin-highlight:rgba(255,255,255,0.10);
+  --vt-glass-base-fill:rgba(255,255,255,0.06); --vt-glass-base-stroke:rgba(255,255,255,0.12); --vt-glass-base-highlight:rgba(255,255,255,0.14);
+  --vt-glass-base-blur:16px; --vt-glass-base-saturate:150%; --vt-glass-base-shadow:0 8px 40px rgba(0,0,0,0.45);
+  --vt-glass-thick-fill:rgba(255,255,255,0.10); --vt-glass-thick-stroke:rgba(255,255,255,0.16); --vt-glass-thick-highlight:rgba(255,255,255,0.18);
+  --vt-glass-thick-blur:24px; --vt-glass-thick-saturate:160%;
+  --vt-glow-line-bloom:0 0 12px rgba(91,124,255,0.55), 0 0 28px rgba(70,214,255,0.30);
+}
+
+*{box-sizing:border-box;}
+html,body{margin:0;padding:0;}
+body{
+  background:var(--vt-bg);
+  color:var(--vt-text);
+  font-family:var(--vt-font-body);
+  font-size:var(--vt-fs-body);
+  line-height:var(--vt-leading-normal);
+  -webkit-font-smoothing:antialiased;
+}
+body::before{
+  content:'';
+  position:fixed; inset:0; z-index:-1;
+  background:
+    radial-gradient(60rem 40rem at 85% -10%, rgba(91,124,255,0.16), transparent 60%),
+    radial-gradient(50rem 30rem at -10% 110%, rgba(139,91,255,0.12), transparent 60%);
+}
+h1,h2,h3{font-family:var(--vt-font-display); font-weight:var(--vt-weight-semibold); letter-spacing:var(--vt-tracking-tight); margin:0;}
+a{color:var(--vt-accent);}
+code,.mono{font-family:var(--vt-font-mono); font-variant-numeric:tabular-nums;}
+
+/* ---- vt-glass / vt-card ------------------------------------------------ */
+.glass{
+  position:relative;
+  border-radius:var(--vt-radius-lg);
+  background:var(--vt-glass-base-fill);
+  border:1px solid var(--vt-glass-base-stroke);
+  backdrop-filter:blur(var(--vt-glass-base-blur)) saturate(var(--vt-glass-base-saturate));
+  -webkit-backdrop-filter:blur(var(--vt-glass-base-blur)) saturate(var(--vt-glass-base-saturate));
+  box-shadow:var(--vt-glass-base-shadow), inset 0 1px 0 var(--vt-glass-base-highlight);
+}
+.card{padding:var(--vt-space-5);}
+.card__head{display:flex; align-items:center; justify-content:space-between; gap:var(--vt-space-3); margin-bottom:var(--vt-space-4);}
+.card__title{font-size:var(--vt-fs-body); font-weight:var(--vt-weight-semibold);}
+
+/* ---- buttons ------------------------------------------------------------ */
+.btn{
+  display:inline-flex; align-items:center; justify-content:center; gap:var(--vt-space-2);
+  height:40px; padding:0 var(--vt-space-4);
+  font-family:var(--vt-font-body); font-weight:var(--vt-weight-semibold); font-size:var(--vt-fs-body-sm);
+  border-radius:var(--vt-radius-md); border:1px solid transparent; cursor:pointer;
+  transition:background-color var(--vt-duration-base) var(--vt-ease-standard), border-color var(--vt-duration-base) var(--vt-ease-standard);
+  user-select:none;
+}
+.btn--solid{background:var(--vt-accent); color:var(--vt-on-accent);}
+.btn--solid:hover{background:var(--vt-accent-hover);}
+.btn--glass{background:var(--vt-glass-base-fill); border-color:var(--vt-glass-base-stroke); color:var(--vt-text);}
+.btn--glass:hover{border-color:var(--vt-border-strong);}
+.btn--ghost{background:transparent; border-color:var(--vt-border-strong); color:var(--vt-text);}
+.btn--sm{height:32px; padding:0 var(--vt-space-3); font-size:var(--vt-fs-caption);}
+.btn:disabled{opacity:.55; cursor:not-allowed;}
+
+/* ---- pills / badges ------------------------------------------------------ */
+.pill{display:inline-flex; align-items:center; padding:var(--vt-space-1) var(--vt-space-3); border-radius:var(--vt-radius-full); font-size:var(--vt-fs-body-sm); color:var(--vt-text-subtle); text-decoration:none; cursor:pointer; border:1px solid transparent;}
+.pill[aria-current='page']{background:var(--vt-surface); color:var(--vt-text);}
+.tag{font-size:var(--vt-fs-caption); letter-spacing:var(--vt-tracking-wide); text-transform:uppercase;}
+.flag{padding:var(--vt-space-1) var(--vt-space-2); border-radius:var(--vt-radius-full); font-size:var(--vt-fs-caption);}
+/* No --vt-on-success / on-light-surface text token exists in @venture-co-group/design
+   (checked node_modules/@venture-co-group/design/dist/tokens.css) — only --vt-on-accent,
+   which is for the accent background, not the success one. --vt-bg is the nearest token
+   that reads well on the light success fill; a real --vt-on-success token is a genuine gap. */
+.flag--on{background:var(--vt-color-success); color:var(--vt-bg);}
+.flag--off{background:var(--vt-surface); color:var(--vt-text-muted);}
+.tone-warning{color:var(--vt-color-warning);}
+.tone-danger{color:var(--vt-color-danger);}
+.tone-success{color:var(--vt-color-success);}
+.tone-muted{color:var(--vt-text-subtle);}
+.tone-accent{color:var(--vt-accent);}
+
+/* ---- fields --------------------------------------------------------------*/
+.field{display:flex; flex-direction:column; gap:var(--vt-space-2); margin-bottom:var(--vt-space-3);}
+.field__label{font-size:var(--vt-fs-body-sm); font-weight:var(--vt-weight-medium);}
+.field__hint{margin:0; font-size:var(--vt-fs-caption); color:var(--vt-text-muted);}
+.input,.textarea,.select{
+  width:100%; font-family:var(--vt-font-body); color:var(--vt-text);
+  background:var(--vt-glass-thin-fill); border:1px solid var(--vt-border-strong); border-radius:var(--vt-radius-md);
+  padding:0 var(--vt-space-4); height:40px;
+}
+.textarea{height:auto; padding:var(--vt-space-3) var(--vt-space-4); resize:vertical;}
+.radiorow{display:flex; gap:var(--vt-space-4); align-items:center; font-size:var(--vt-fs-body-sm);}
+
+/* ---- tables ---------------------------------------------------------------*/
+.table-wrap{overflow-x:auto; border-radius:var(--vt-radius-lg); border:1px solid var(--vt-border);}
+table.vt{width:100%; border-collapse:collapse; font-size:var(--vt-fs-body-sm);}
+table.vt caption{padding:var(--vt-space-3) var(--vt-space-4); text-align:left; font-size:var(--vt-fs-caption); color:var(--vt-text-muted);}
+table.vt thead{background:var(--vt-bg-elevated);}
+table.vt th{padding:var(--vt-space-3) var(--vt-space-4); font-family:var(--vt-font-mono); font-size:var(--vt-fs-caption); font-weight:var(--vt-weight-medium); letter-spacing:var(--vt-tracking-wider); text-transform:uppercase; color:var(--vt-text-muted); border-bottom:1px solid var(--vt-border); text-align:left;}
+table.vt th.r,table.vt td.r{text-align:right;}
+table.vt td{padding:var(--vt-space-3) var(--vt-space-4); border-bottom:1px solid var(--vt-border);}
+table.vt tbody tr:last-child td{border-bottom:none;}
+table.vt tbody tr:hover td{background:var(--vt-glass-thin-fill);}
+
+/* ---- money rail (spec 20.2 — ventPay's signature glow-line) --------------*/
+.rail{display:flex; align-items:center; gap:var(--vt-space-3); min-width:0;}
+.rail__line{position:relative; flex:1 1 auto; min-width:0;}
+.rail__glow{display:block; position:relative; inline-size:100%; height:1px; border-radius:var(--vt-radius-full);
+  background-image:var(--vt-glow-gradient); box-shadow:var(--vt-glow-line-bloom); overflow:hidden;
+  animation-duration:var(--vt-duration-glow);}
+.rail__glow::after{content:''; position:absolute; inset:0; width:40%;
+  background-image:linear-gradient(90deg,transparent,rgba(255,255,255,.85),transparent);
+  transform:translateX(-130%); animation:railSweep var(--vt-duration-glow) var(--vt-ease-standard) infinite;}
+@keyframes railSweep{to{transform:translateX(330%);}}
+.rail__glow[data-step='1']{animation-duration:var(--vt-duration-glow);}
+.rail__glow[data-step='1']::after{animation-duration:var(--vt-duration-glow);}
+.rail__glow[data-step='2']::after{animation-duration:var(--vt-duration-slow);}
+.rail__glow[data-step='3']::after{animation-duration:var(--vt-duration-base);}
+.rail__glow[data-step='4']::after{animation-duration:var(--vt-duration-fast);}
+.rail__marker{position:absolute; top:50%; width:var(--vt-space-2); height:var(--vt-space-2); border-radius:var(--vt-radius-full);
+  background:currentColor; transform:translate(-50%,-50%); transition:left var(--vt-duration-base) var(--vt-ease-standard);
+  box-shadow:0 0 0 4px rgba(0,0,0,.35);}
+.rail__label{flex:0 0 auto; font-size:var(--vt-fs-caption); letter-spacing:var(--vt-tracking-wide); text-transform:uppercase;}
+.rail--accent{color:var(--vt-accent);}
+.rail--warning{color:var(--vt-color-warning);}
+.rail--danger{color:var(--vt-color-danger);}
+.rail--muted{color:var(--vt-text-muted);}
+.rail--broken .rail__line::after{content:''; position:absolute; inset-block:0; left:50%; width:var(--vt-space-2); background:var(--vt-bg); transform:translateX(-50%);}
+@media (prefers-reduced-motion: reduce){
+  .rail__glow::after{animation:none; display:none;}
+  .rail__marker{transition:none;}
+}
+:root.force-reduced-motion .rail__glow::after{animation:none !important; display:none !important;}
+:root.force-reduced-motion .rail__marker{transition:none !important;}
+
+/* =========================================================================
+   MOCKUP CHROME — layout for this standalone file only (topbar, sidebar,
+   dock, master-detail grids). Colours and type come from the tokens above;
+   the frame's own layout values (sidebar width, control heights, backdrop
+   gradients) are this mockup's, not design tokens.
+   ========================================================================= */
+.app{display:grid; grid-template-columns:240px minmax(0,1fr); min-height:100vh;}
+.topbar{grid-column:1/-1; display:flex; align-items:center; justify-content:space-between; gap:var(--vt-space-4);
+  padding:var(--vt-space-4) var(--vt-space-6); border-bottom:1px solid var(--vt-border);}
+.topbar__brand{display:flex; align-items:baseline; gap:var(--vt-space-3);}
+.topbar__brand b{font-family:var(--vt-font-display); font-size:var(--vt-fs-h6);}
+.topbar__env{font-size:var(--vt-fs-caption); color:var(--vt-text-muted); font-family:var(--vt-font-mono);}
+.topbar__right{display:flex; align-items:center; gap:var(--vt-space-3);}
+.topbar__id{font-size:var(--vt-fs-body-sm); color:var(--vt-text-muted);}
+
+.nav{grid-column:1; padding:var(--vt-space-5) var(--vt-space-4); border-right:1px solid var(--vt-border); align-self:start; position:sticky; top:0;}
+.nav ul{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--vt-space-1);}
+.nav a{display:block; padding:var(--vt-space-2) var(--vt-space-3); border-radius:var(--vt-radius-md); color:var(--vt-text-subtle); text-decoration:none; font-size:var(--vt-fs-body-sm); cursor:pointer;}
+.nav a[aria-current='page']{background:var(--vt-surface); color:var(--vt-text); font-weight:var(--vt-weight-medium);}
+
+main{grid-column:2; padding:var(--vt-space-6); padding-bottom:calc(var(--vt-space-24) + var(--vt-space-8)); min-inline-size:0;}
+
+.screen{display:none; opacity:0; transition:opacity var(--vt-duration-slow) var(--vt-ease-standard);}
+.screen.is-shown{opacity:1;}
+@media (prefers-reduced-motion: reduce){.screen{transition:none;}}
+
+.h1{font-size:var(--vt-fs-h2); margin-bottom:var(--vt-space-5);}
+.section{margin-bottom:var(--vt-space-6);}
+.section__title{font-size:var(--vt-fs-h6); margin-bottom:var(--vt-space-3);}
+.meta{color:var(--vt-text-subtle); font-size:var(--vt-fs-body-sm);}
+.label{color:var(--vt-text-muted); font-size:var(--vt-fs-caption); letter-spacing:var(--vt-tracking-wide); text-transform:uppercase;}
+.notice{padding:var(--vt-space-3) var(--vt-space-4); border-radius:var(--vt-radius-md); border-inline-start:var(--vt-space-1) solid var(--vt-color-warning); background:var(--vt-surface); font-size:var(--vt-fs-body-sm); margin-bottom:var(--vt-space-3);}
+
+.tiles{display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:var(--vt-space-4); margin-bottom:var(--vt-space-6);}
+.tile p{margin:0;}
+.tile .figure{font-family:var(--vt-font-display); font-size:var(--vt-fs-h3); margin-top:var(--vt-space-2); font-variant-numeric:tabular-nums;}
+
+.states{display:flex; flex-wrap:wrap; gap:var(--vt-space-5);}
+.state-item dd{margin:var(--vt-space-1) 0 0; font-size:var(--vt-fs-h5); font-variant-numeric:tabular-nums; font-family:var(--vt-font-display);}
+.state-item dt{margin:0;}
+
+.switches{display:flex; flex-wrap:wrap; gap:var(--vt-space-4); list-style:none; margin:0; padding:0;}
+.switches li{display:flex; align-items:center; gap:var(--vt-space-2);}
+
+.mdgrid{display:grid; grid-template-columns:minmax(260px,360px) minmax(0,1fr); gap:var(--vt-space-4); align-items:start;}
+@media (max-width:64rem){.mdgrid{grid-template-columns:minmax(0,1fr);}}
+.list{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--vt-space-2); max-height:78vh; overflow:auto;}
+.row{display:block; width:100%; text-align:left; padding:var(--vt-space-3) var(--vt-space-4); border-radius:var(--vt-radius-md); border:1px solid transparent; background:var(--vt-glass-thin-fill); cursor:pointer; color:var(--vt-text);}
+.row:hover{border-color:var(--vt-border-strong);}
+.row.is-active{border-color:var(--vt-accent); background:var(--vt-glass-base-fill); box-shadow:inset 0 0 0 1px rgba(91,124,255,.25);}
+.row__top{display:flex; justify-content:space-between; gap:var(--vt-space-2); font-weight:var(--vt-weight-semibold);}
+.row__bottom{margin-top:var(--vt-space-1); display:flex; justify-content:space-between; gap:var(--vt-space-2); font-size:var(--vt-fs-body-sm); color:var(--vt-text-subtle);}
+
+dt,dd{overflow-wrap:anywhere; min-width:0;}
+.facts{display:flex; flex-direction:column; gap:var(--vt-space-3); margin:0;}
+.fact dt{margin:0;} .fact dd{margin:var(--vt-space-1) 0 0;}
+.factgrid{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--vt-space-4);}
+@media (max-width:48rem){.factgrid{grid-template-columns:minmax(0,1fr);}}
+.panelgrid{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--vt-space-4); margin-bottom:var(--vt-space-4);}
+@media (max-width:64rem){.panelgrid{grid-template-columns:minmax(0,1fr);}}
+
+.status{font-size:var(--vt-fs-caption); letter-spacing:var(--vt-tracking-wide); text-transform:uppercase;}
+.status--open{color:var(--vt-accent);} .status--paid{color:var(--vt-color-success);} .status--uncollectible{color:var(--vt-color-danger);}
+.status--void,.status--credited,.status--draft{color:var(--vt-text-muted);}
+
+.tabs{display:flex; gap:var(--vt-space-4); margin-bottom:var(--vt-space-5); border-bottom:1px solid var(--vt-border); padding-bottom:var(--vt-space-2);}
+.tabs button{background:none; border:none; color:var(--vt-text-subtle); font:inherit; font-size:var(--vt-fs-body-sm); cursor:pointer; padding:var(--vt-space-1) 0;}
+.tabs button.is-active{color:var(--vt-text); font-weight:var(--vt-weight-semibold); border-bottom:2px solid var(--vt-accent);}
+
+.legend{display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:var(--vt-space-3);}
+.legend .rail{padding:var(--vt-space-2) 0;}
+
+.dock{position:fixed; left:50%; bottom:var(--vt-space-4); transform:translateX(-50%); z-index:var(--vt-z-toast);
+  display:flex; gap:var(--vt-space-1); padding:var(--vt-space-2); max-width:calc(100vw - var(--vt-space-6));
+  overflow-x:auto; border-radius:var(--vt-radius-full);
+  background:var(--vt-glass-thick-fill); border:1px solid var(--vt-glass-thick-stroke);
+  backdrop-filter:blur(var(--vt-glass-thick-blur)) saturate(var(--vt-glass-thick-saturate));
+  box-shadow:var(--vt-shadow-lg), inset 0 1px 0 var(--vt-glass-thick-highlight);}
+.dock__btn{flex:0 0 auto; padding:var(--vt-space-2) var(--vt-space-4); border-radius:var(--vt-radius-full); border:none;
+  background:transparent; color:var(--vt-text-subtle); font:inherit; font-size:var(--vt-fs-body-sm); cursor:pointer; white-space:nowrap;}
+.dock__btn.is-active{background:var(--vt-accent); color:var(--vt-on-accent);}
+
+.confirm-note{display:inline-flex; align-items:center; gap:var(--vt-space-2); margin-top:var(--vt-space-2);
+  padding:var(--vt-space-2) var(--vt-space-3); border-radius:var(--vt-radius-md); background:var(--vt-surface);
+  color:var(--vt-color-warning); font-size:var(--vt-fs-caption); opacity:0; transition:opacity var(--vt-duration-base) var(--vt-ease-standard);}
+.confirm-note.is-shown{opacity:1;}
+
+.provider-row{display:grid; gap:var(--vt-space-4); padding:var(--vt-space-3) 0; border-top:1px solid var(--vt-border);}
+.provider-row--4{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr); align-items:start;}
+.provider-row--3{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr); align-items:center;}
+
+@media (max-width:48rem){
+  .provider-row--4,.provider-row--3{grid-template-columns:minmax(0,1fr); align-items:start;}
+}
+
+@media (max-width:60rem){
+  .app{grid-template-columns:minmax(0,1fr);}
+  .nav{display:none;}
+  main{grid-column:1;}
+}
+
+@media (max-width:34rem){
+  .topbar{flex-wrap:wrap; row-gap:var(--vt-space-2);}
+  .topbar__env{display:none;}
+  .topbar__id{display:none;}
+}
+</style>
+</head>
+<body data-theme="dark">
+<div class="app">
+
+  <header class="topbar">
+    <div class="topbar__brand"><b>ventPay</b><span class="topbar__env">admin · dev.ventpay.app · mockup, spec ch. 20</span></div>
+    <div class="topbar__right">
+      <button class="btn btn--glass btn--sm" id="motion-toggle" onclick="toggleReducedMotion()">Reduced motion: off</button>
+      <span class="topbar__id">Példa Adminisztrátor · owner</span>
+    </div>
+  </header>
+
+  <aside class="nav" aria-label="Screens">
+    <ul id="side-nav"></ul>
+  </aside>
+
+  <main>
+
+  <!-- ============================================================ 1. DASHBOARD ============================================================ -->
+  <section class="screen" id="dashboard">
+    <h1 class="h1">Dashboard</h1>
+    <p class="notice">Provisional — the ledger is not yet the book of record.</p>
+
+    <div class="tiles">
+      <div class="glass card tile">
+        <p class="label">Monthly run rate</p>
+        <p class="figure">3218400 HUF</p>
+        <p class="meta">As of 2026-09-29 06:00</p>
+      </div>
+      <div class="glass card tile">
+        <p class="label">Annual run rate</p>
+        <p class="figure">38620800 HUF</p>
+      </div>
+      <div class="glass card tile">
+        <p class="label">Subscriptions</p>
+        <p class="figure">428</p>
+        <p class="meta">+19 started · −7 ended</p>
+      </div>
+    </div>
+
+    <div class="section glass card">
+      <h2 class="section__title">Subscriptions</h2>
+      <dl class="states">
+        <div class="state-item"><dt class="label">Trial</dt><dd>34</dd></div>
+        <div class="state-item"><dt class="label">Active</dt><dd>342</dd></div>
+        <div class="state-item"><dt class="label">Past due</dt><dd>21</dd></div>
+        <div class="state-item"><dt class="label">Unpaid</dt><dd>4</dd></div>
+        <div class="state-item"><dt class="label">Paused</dt><dd>9</dd></div>
+        <div class="state-item"><dt class="label">Cancelled</dt><dd>15</dd></div>
+        <div class="state-item"><dt class="label">Incomplete</dt><dd>2</dd></div>
+        <div class="state-item"><dt class="label">Never started</dt><dd>1</dd></div>
+      </dl>
+    </div>
+
+    <div class="section glass card">
+      <h2 class="section__title">By currency</h2>
+      <div class="table-wrap">
+        <table class="vt">
+          <caption>By currency</caption>
+          <thead><tr><th>Currency</th><th class="r">Monthly</th><th class="r">In dunning</th><th class="r">Cancelling at period end</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">HUF</td><td class="r mono">3072400 HUF</td><td class="r mono">184000 HUF</td><td class="r mono">42900 HUF</td></tr>
+            <tr><td class="mono">EUR</td><td class="r mono">376.00 EUR</td><td class="r mono">0.00 EUR</td><td class="r mono">32.00 EUR</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="section glass card">
+      <h2 class="section__title">Live switches</h2>
+      <ul class="switches">
+        <li><span>Payments</span><span class="flag flag--off">off</span></li>
+        <li><span>Invoicing</span><span class="flag flag--off">off</span></li>
+        <li><span>FX</span><span class="flag flag--off">off</span></li>
+        <li><span>Ledger authoritative</span><span class="flag flag--off">off</span></li>
+      </ul>
+      <p class="meta" style="margin-top:var(--vt-space-3)">Every switch defaults to <code>false</code>; a HUMAN-QUEUE entry is the only way one moves (CLAUDE.md §6, §9).</p>
+    </div>
+  </section>
+
+  <!-- ============================================================ 2. SUBSCRIPTIONS ============================================================ -->
+  <section class="screen" id="subscriptions">
+    <h1 class="h1">Subscriptions</h1>
+
+    <nav style="display:flex; flex-wrap:wrap; gap:var(--vt-space-2); margin-bottom:var(--vt-space-5)">
+      <a class="pill" aria-current="page">All</a>
+      <a class="pill">Trial</a><a class="pill">Active</a><a class="pill">Past due</a>
+      <a class="pill">Unpaid</a><a class="pill">Paused</a><a class="pill">Cancelled</a>
+    </nav>
+
+    <ul class="list" style="max-height:none; margin-bottom:var(--vt-space-6)">
+      <li class="glass" style="padding:var(--vt-space-4); display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:var(--vt-space-4); align-items:center;">
+        <div class="rail rail--accent"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:60%"></span></div><span class="rail__label">Active</span></div>
+        <dl class="facts" style="flex-direction:row; flex-wrap:wrap; gap:var(--vt-space-5)">
+          <div class="fact"><dt class="label">Interval</dt><dd>1 month · HUF</dd></div>
+          <div class="fact"><dt class="label">Period ends</dt><dd class="mono">2026-10-14</dd></div>
+          <div class="fact"><dt class="label">Ending</dt><dd>At period end</dd></div>
+        </dl>
+      </li>
+      <li class="glass" style="padding:var(--vt-space-4); display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:var(--vt-space-4); align-items:center;">
+        <div class="rail rail--accent"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:25%"></span></div><span class="rail__label">Trial</span></div>
+        <dl class="facts" style="flex-direction:row; flex-wrap:wrap; gap:var(--vt-space-5)">
+          <div class="fact"><dt class="label">Interval</dt><dd>1 month · EUR</dd></div>
+          <div class="fact"><dt class="label">Period ends</dt><dd class="mono">2026-10-05</dd></div>
+        </dl>
+      </li>
+      <li class="glass" style="padding:var(--vt-space-4); display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:var(--vt-space-4); align-items:center;">
+        <div class="rail rail--warning"><div class="rail__line"><span class="rail__glow" data-step="2"></span><span class="rail__marker" style="left:80%"></span></div><span class="rail__label">Past due</span></div>
+        <dl class="facts" style="flex-direction:row; flex-wrap:wrap; gap:var(--vt-space-5)">
+          <div class="fact"><dt class="label">Interval</dt><dd>1 month · HUF</dd></div>
+          <div class="fact"><dt class="label">Period ends</dt><dd class="mono">2026-09-25</dd></div>
+        </dl>
+      </li>
+      <li class="glass" style="padding:var(--vt-space-4); display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:var(--vt-space-4); align-items:center;">
+        <div class="rail rail--warning"><div class="rail__line"><span class="rail__glow" data-step="3"></span><span class="rail__marker" style="left:80%"></span></div><span class="rail__label">Past due</span></div>
+        <dl class="facts" style="flex-direction:row; flex-wrap:wrap; gap:var(--vt-space-5)">
+          <div class="fact"><dt class="label">Interval</dt><dd>1 month · HUF</dd></div>
+          <div class="fact"><dt class="label">Period ends</dt><dd class="mono">2026-09-20</dd></div>
+        </dl>
+      </li>
+      <li class="glass" style="padding:var(--vt-space-4); display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:var(--vt-space-4); align-items:center;">
+        <div class="rail rail--danger rail--broken"><div class="rail__line"><span class="rail__glow" data-step="4"></span><span class="rail__marker" style="left:100%"></span></div><span class="rail__label">Unpaid</span></div>
+        <dl class="facts" style="flex-direction:row; flex-wrap:wrap; gap:var(--vt-space-5)">
+          <div class="fact"><dt class="label">Interval</dt><dd>1 month · HUF</dd></div>
+          <div class="fact"><dt class="label">Period ends</dt><dd class="mono">2026-09-10</dd></div>
+        </dl>
+      </li>
+      <li class="glass" style="padding:var(--vt-space-4); display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:var(--vt-space-4); align-items:center;">
+        <div class="rail rail--muted"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:40%"></span></div><span class="rail__label">Paused</span></div>
+        <dl class="facts" style="flex-direction:row; flex-wrap:wrap; gap:var(--vt-space-5)">
+          <div class="fact"><dt class="label">Interval</dt><dd>1 month · EUR</dd></div>
+          <div class="fact"><dt class="label">Period ends</dt><dd class="mono">2026-11-01</dd></div>
+        </dl>
+      </li>
+      <li class="glass" style="padding:var(--vt-space-4); display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:var(--vt-space-4); align-items:center;">
+        <div class="rail rail--muted"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:100%"></span></div><span class="rail__label">Cancelled</span></div>
+        <dl class="facts" style="flex-direction:row; flex-wrap:wrap; gap:var(--vt-space-5)">
+          <div class="fact"><dt class="label">Interval</dt><dd>1 month · HUF</dd></div>
+          <div class="fact"><dt class="label">Period ends</dt><dd class="mono">2026-08-30</dd></div>
+        </dl>
+      </li>
+      <li class="glass" style="padding:var(--vt-space-4); display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:var(--vt-space-4); align-items:center;">
+        <div class="rail rail--muted"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:0%"></span></div><span class="rail__label">Never started</span></div>
+        <dl class="facts" style="flex-direction:row; flex-wrap:wrap; gap:var(--vt-space-5)">
+          <div class="fact"><dt class="label">Interval</dt><dd>1 month · HUF</dd></div>
+          <div class="fact"><dt class="label">Period ends</dt><dd>—</dd></div>
+        </dl>
+      </li>
+      <li class="glass" style="padding:var(--vt-space-4); display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:var(--vt-space-4); align-items:center;">
+        <div class="rail rail--accent"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:0%"></span></div><span class="rail__label">Incomplete</span></div>
+        <dl class="facts" style="flex-direction:row; flex-wrap:wrap; gap:var(--vt-space-5)">
+          <div class="fact"><dt class="label">Interval</dt><dd>1 month · HUF</dd></div>
+          <div class="fact"><dt class="label">Period ends</dt><dd class="mono">2026-10-06</dd></div>
+        </dl>
+      </li>
+      <li><a class="mono" style="display:inline-block; margin-top:var(--vt-space-2)">Load more</a></li>
+    </ul>
+
+    <div class="glass card">
+      <h2 class="section__title">Money rail — every state (specifikáció 20.2)</h2>
+      <p class="meta" style="margin-bottom:var(--vt-space-4)">Subscription lifecycle: <code>trial → active → dunning → canceled</code>. The pulse speeds up with each dunning attempt (1→4); an exhausted dunning breaks the line. The word and the marker's position carry every fact the animation shows — turn on "Reduced motion" above, or set your OS preference, and nothing is lost.</p>
+      <div class="legend">
+        <div class="rail rail--accent"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:0%"></span></div><span class="rail__label">Incomplete</span></div>
+        <div class="rail rail--muted"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:0%"></span></div><span class="rail__label">Never started</span></div>
+        <div class="rail rail--accent"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:25%"></span></div><span class="rail__label">Trial</span></div>
+        <div class="rail rail--muted"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:40%"></span></div><span class="rail__label">Paused</span></div>
+        <div class="rail rail--accent"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:60%"></span></div><span class="rail__label">Active</span></div>
+        <div class="rail rail--warning"><div class="rail__line"><span class="rail__glow" data-step="1"></span><span class="rail__marker" style="left:80%"></span></div><span class="rail__label">Past due · step 1</span></div>
+        <div class="rail rail--warning"><div class="rail__line"><span class="rail__glow" data-step="4"></span><span class="rail__marker" style="left:80%"></span></div><span class="rail__label">Past due · step 4</span></div>
+        <div class="rail rail--danger rail--broken"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:100%"></span></div><span class="rail__label">Unpaid</span></div>
+        <div class="rail rail--muted"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:100%"></span></div><span class="rail__label">Cancelled</span></div>
+      </div>
+      <p class="meta" style="margin-top:var(--vt-space-4)">Payment lifecycle: <code>requires payment method → requires action → processing → succeeded/failed</code>.</p>
+      <div class="legend">
+        <div class="rail rail--warning"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:0%"></span></div><span class="rail__label">Awaiting a payment method</span></div>
+        <div class="rail rail--accent"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:0%"></span></div><span class="rail__label">Awaiting confirmation</span></div>
+        <div class="rail rail--warning"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:25%"></span></div><span class="rail__label">Customer action needed</span></div>
+        <div class="rail rail--accent"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:60%"></span></div><span class="rail__label">Processing</span></div>
+        <div class="rail rail--warning"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:60%"></span></div><span class="rail__label">Outcome unknown</span></div>
+        <div class="rail rail--accent"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:100%"></span></div><span class="rail__label">Succeeded</span></div>
+        <div class="rail rail--danger rail--broken"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:100%"></span></div><span class="rail__label">Failed</span></div>
+        <div class="rail rail--muted"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:100%"></span></div><span class="rail__label">Cancelled</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ 3. CUSTOMERS ============================================================ -->
+  <section class="screen" id="customers">
+    <h1 class="h1">Customers</h1>
+    <div class="mdgrid">
+      <ul class="list">
+        <li class="row is-active" data-group="customers" data-row="c1" onclick="select('customers','c1')">
+          <div class="row__top"><span>Példa Ügyfél Kft.</span></div>
+          <div class="row__bottom"><span>pelda@example.test</span><span>Since 2025-11-03</span></div>
+        </li>
+        <li class="row" data-group="customers" data-row="c2" onclick="select('customers','c2')">
+          <div class="row__top"><span>Teszt Éva (példa)</span></div>
+          <div class="row__bottom"><span>teszt.eva@example.test</span><span>Since 2026-02-14</span></div>
+        </li>
+        <li class="row" data-group="customers" data-row="c3" onclick="select('customers','c3')">
+          <div class="row__top"><span>Minta Bt.</span></div>
+          <div class="row__bottom"><span>info@example.test</span><span>Since 2024-06-20</span></div>
+        </li>
+        <li><a class="mono">Load more</a></li>
+      </ul>
+
+      <div>
+        <div class="glass card" data-group="customers" data-detail="c1">
+          <div class="panelgrid">
+            <div><h2 class="section__title">Profile</h2>
+              <dl class="facts">
+                <div class="fact"><dt class="label">E-mail</dt><dd>pelda@example.test</dd></div>
+                <div class="fact"><dt class="label">Reference in the consuming app</dt><dd class="mono">app:customer-0001</dd></div>
+                <div class="fact"><dt class="label">Customer since</dt><dd>2025-11-03</dd></div>
+              </dl>
+            </div>
+            <div><h2 class="section__title">Billing</h2>
+              <dl class="facts">
+                <div class="fact"><dt class="label">Billing currency</dt><dd>HUF</dd></div>
+                <div class="fact"><dt class="label">Invoices go to</dt><dd>pelda@example.test</dd></div>
+                <div class="fact"><dt class="label">Billing address</dt><dd>Példa utca 1.<br>1092 Budapest<br>HU</dd></div>
+                <div class="fact"><dt class="label">Tax identity</dt><dd class="tone-warning">No tax identity on file.</dd></div>
+              </dl>
+            </div>
+            <div><h2 class="section__title">Payment methods</h2>
+              <div style="display:flex; gap:var(--vt-space-3); align-items:baseline; flex-wrap:wrap;">
+                <span>Mastercard</span><span class="mono">•••• 4412</span><span class="meta">Attached</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="glass card" data-group="customers" data-detail="c2" style="display:none">
+          <div class="panelgrid">
+            <div><h2 class="section__title">Profile</h2>
+              <dl class="facts">
+                <div class="fact"><dt class="label">E-mail</dt><dd>teszt.eva@example.test</dd></div>
+                <div class="fact"><dt class="label">Reference in the consuming app</dt><dd>—</dd></div>
+                <div class="fact"><dt class="label">Customer since</dt><dd>2026-02-14</dd></div>
+              </dl>
+            </div>
+            <div><h2 class="section__title">Billing</h2>
+              <dl class="facts">
+                <div class="fact"><dt class="label">Billing currency</dt><dd>EUR</dd></div>
+                <div class="fact"><dt class="label">Invoices go to</dt><dd>teszt.eva@example.test</dd></div>
+                <div class="fact"><dt class="label">Billing address</dt><dd class="tone-warning">No billing address yet — an invoice cannot be issued without one.</dd></div>
+                <div class="fact"><dt class="label">Tax identity</dt><dd class="tone-warning">No tax identity on file.</dd></div>
+              </dl>
+            </div>
+            <div><h2 class="section__title">Payment methods</h2>
+              <p class="tone-warning">No payment method on file.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="glass card" data-group="customers" data-detail="c3" style="display:none">
+          <div class="panelgrid">
+            <div><h2 class="section__title">Profile</h2>
+              <dl class="facts">
+                <div class="fact"><dt class="label">E-mail</dt><dd>info@example.test</dd></div>
+                <div class="fact"><dt class="label">Reference in the consuming app</dt><dd class="mono">app:customer-0002</dd></div>
+                <div class="fact"><dt class="label">Customer since</dt><dd>2024-06-20</dd></div>
+              </dl>
+            </div>
+            <div><h2 class="section__title">Billing</h2>
+              <dl class="facts">
+                <div class="fact"><dt class="label">Billing currency</dt><dd>HUF</dd></div>
+                <div class="fact"><dt class="label">Invoices go to</dt><dd>info@example.test</dd></div>
+                <div class="fact"><dt class="label">Billing address</dt><dd>Minta utca 3.<br>1139 Budapest<br>HU</dd></div>
+                <div class="fact"><dt class="label">Tax identity</dt><dd><span class="mono">HU87654321</span> · HU<br><span class="meta">Confirmed on 2024-06-21</span></dd></div>
+              </dl>
+            </div>
+            <div><h2 class="section__title">Payment methods</h2>
+              <div style="display:flex; gap:var(--vt-space-3); align-items:baseline; flex-wrap:wrap;">
+                <span>Visa</span><span class="mono">•••• 0099</span><span class="meta">Attached</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ 4. CATALOGUE ============================================================ -->
+  <section class="screen" id="catalog">
+    <h1 class="h1" style="margin-bottom:var(--vt-space-3)">Catalogue</h1>
+    <nav class="tabs">
+      <button class="is-active" data-cat-tab="plans" onclick="catalogTab('plans')">Plans</button>
+      <button data-cat-tab="coupons" onclick="catalogTab('coupons')">Coupons</button>
+      <button data-cat-tab="packages" onclick="catalogTab('packages')">Token packages</button>
+    </nav>
+
+    <div data-cat-panel="plans">
+      <div class="mdgrid">
+        <ul class="list">
+          <li class="row is-active" data-group="plans" data-row="p1" onclick="select('plans','p1')">
+            <div class="row__top"><span>ventDocs Pro</span></div>
+            <div class="row__bottom"><span class="mono">ventdocs / pro</span><span>Selling version 3</span></div>
+          </li>
+          <li class="row" data-group="plans" data-row="p2" onclick="select('plans','p2')">
+            <div class="row__top"><span>ventDocs Starter</span></div>
+            <div class="row__bottom"><span class="mono">ventdocs / starter</span><span>Selling version 1</span></div>
+          </li>
+          <li class="row" data-group="plans" data-row="p3" onclick="select('plans','p3')">
+            <div class="row__top"><span>ventSign Standard</span></div>
+            <div class="row__bottom"><span class="mono">ventsign / standard</span><span class="tone-warning">Nothing published — cannot be sold yet</span></div>
+          </li>
+          <li class="row" data-group="plans" data-row="p4" onclick="select('plans','p4')">
+            <div class="row__top"><span>ventDocs Legacy</span></div>
+            <div class="row__bottom"><span class="mono">ventdocs / legacy</span><span class="tone-warning">Inactive</span></div>
+          </li>
+        </ul>
+
+        <div>
+          <div data-group="plans" data-detail="p1">
+            <p class="meta" style="margin-bottom:var(--vt-space-3)"><span class="mono">ventdocs / pro</span> · ventDocs</p>
+            <div class="glass card" style="margin-bottom:var(--vt-space-4)">
+              <h2 class="section__title">Version 4 <span class="tone-warning" style="font-size:var(--vt-fs-body-sm)">Draft</span></h2>
+              <p class="meta">Not published — can still change</p>
+              <p class="meta">No prices.</p>
+            </div>
+            <div class="glass card">
+              <h2 class="section__title">Version 3 <span class="tone-accent" style="font-size:var(--vt-fs-body-sm)">Selling now</span></h2>
+              <p class="meta">Published 2026-06-01 — frozen · Effective from 2026-06-01</p>
+              <div class="table-wrap" style="margin:var(--vt-space-3) 0">
+                <table class="vt">
+                  <caption>Prices</caption>
+                  <thead><tr><th>Currency</th><th>Every</th><th>Pricing</th><th class="r">Amount</th></tr></thead>
+                  <tbody>
+                    <tr><td class="mono">HUF</td><td>1 month</td><td>Flat</td><td class="r mono">12900 HUF</td></tr>
+                    <tr><td class="mono">EUR</td><td>1 month</td><td>Flat</td><td class="r mono">32.00 EUR</td></tr>
+                    <tr><td class="mono">HUF</td><td>1 month</td><td>Tiered, graduated<br><span class="meta mono">pages.generated</span></td>
+                      <td class="r mono">Up to 1000: 4 HUF<br>Above: 3 HUF + 1200 HUF</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="table-wrap">
+                <table class="vt">
+                  <caption>Features</caption>
+                  <thead><tr><th>Feature</th><th class="r">Limit</th></tr></thead>
+                  <tbody>
+                    <tr><td class="mono">pages.per_month</td><td class="r mono">500</td></tr>
+                    <tr><td class="mono">storage.gb</td><td class="r mono">20</td></tr>
+                    <tr><td class="mono">seats</td><td class="r mono">5</td></tr>
+                    <tr><td class="mono">api.access</td><td class="r">Unlimited</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div data-group="plans" data-detail="p2" style="display:none">
+            <p class="meta" style="margin-bottom:var(--vt-space-3)"><span class="mono">ventdocs / starter</span> · ventDocs</p>
+            <div class="glass card">
+              <h2 class="section__title">Version 1 <span class="tone-accent" style="font-size:var(--vt-fs-body-sm)">Selling now</span></h2>
+              <p class="meta">Published 2025-09-01 — frozen · Effective from 2025-09-01</p>
+              <div class="table-wrap" style="margin:var(--vt-space-3) 0">
+                <table class="vt">
+                  <caption>Prices</caption>
+                  <thead><tr><th>Currency</th><th>Every</th><th>Pricing</th><th class="r">Amount</th></tr></thead>
+                  <tbody><tr><td class="mono">EUR</td><td>1 month</td><td>Flat</td><td class="r mono">9.00 EUR</td></tr></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div data-group="plans" data-detail="p3" style="display:none">
+            <p class="meta" style="margin-bottom:var(--vt-space-3)"><span class="mono">ventsign / standard</span> · ventSign</p>
+            <div class="glass card">
+              <h2 class="section__title">Version 1 <span class="tone-warning" style="font-size:var(--vt-fs-body-sm)">Draft</span></h2>
+              <p class="meta">Not published — can still change</p>
+              <p class="meta">No prices.</p>
+            </div>
+          </div>
+
+          <div data-group="plans" data-detail="p4" style="display:none">
+            <p class="meta" style="margin-bottom:var(--vt-space-3)"><span class="mono">ventdocs / legacy</span> · ventDocs <span class="tone-warning">Inactive</span></p>
+            <div class="glass card">
+              <h2 class="section__title">Version 2 <span class="tone-accent" style="font-size:var(--vt-fs-body-sm)">Selling now</span></h2>
+              <p class="meta">Published 2024-01-10 — frozen · Effective from 2024-01-10</p>
+              <div class="table-wrap" style="margin:var(--vt-space-3) 0">
+                <table class="vt">
+                  <thead><tr><th>Currency</th><th>Every</th><th>Pricing</th><th class="r">Amount</th></tr></thead>
+                  <tbody><tr><td class="mono">HUF</td><td>1 month</td><td>Flat</td><td class="r mono">6900 HUF</td></tr></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div data-cat-panel="coupons" style="display:none">
+      <ul class="list" style="max-height:none">
+        <li class="glass" style="padding:var(--vt-space-4)">
+          <div class="row__top"><span class="mono">WELCOME25</span><span>25% off</span></div>
+          <div class="row__bottom"><span>Once</span><span>Redeemed 128 times</span></div>
+        </li>
+        <li class="glass" style="padding:var(--vt-space-4)">
+          <div class="row__top"><span class="mono">PARTNER10</span><span>10% off</span></div>
+          <div class="row__bottom"><span>Repeating · 3 periods · Stacks with other coupons</span><span>Redeemed 42 times</span></div>
+        </li>
+        <li class="glass" style="padding:var(--vt-space-4)">
+          <div class="row__top"><span class="mono">SUMMER24</span><span class="tone-warning">Redeem by 2024-09-01</span></div>
+          <div class="row__bottom"><span>Once</span><span>Redeemed 300 of 300</span></div>
+        </li>
+      </ul>
+    </div>
+
+    <div data-cat-panel="packages" style="display:none">
+      <ul class="list" style="max-height:none">
+        <li class="glass" style="padding:var(--vt-space-4)">
+          <div class="row__top"><span>500 oldal csomag</span><span class="mono">4900 HUF</span></div>
+          <div class="row__bottom"><span>500 tokens</span><span>Never expires · On sale</span></div>
+        </li>
+        <li class="glass" style="padding:var(--vt-space-4)">
+          <div class="row__top"><span>2000 oldal csomag</span><span class="mono">16900 HUF</span></div>
+          <div class="row__bottom"><span>2000 tokens</span><span>Expires after 365 days · On sale</span></div>
+        </li>
+        <li class="glass" style="padding:var(--vt-space-4)">
+          <div class="row__top"><span>Bővítő csomag</span><span class="mono">8900 HUF</span></div>
+          <div class="row__bottom"><span>1000 tokens</span><span class="tone-warning">Draft — not on sale yet</span></div>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ============================================================ 5. BILLING DOCUMENTS ============================================================ -->
+  <section class="screen" id="documents">
+    <h1 class="h1">Billing documents</h1>
+    <div class="mdgrid">
+      <ul class="list">
+        <li class="row is-active" data-group="docs" data-row="d1" onclick="select('docs','d1')">
+          <div class="row__top"><span>Példa Ügyfél Kft.</span><span class="status status--open">Open</span></div>
+          <div class="row__bottom"><span>2026-09-01 – 2026-09-30</span><span class="mono">54483 HUF</span></div>
+        </li>
+        <li class="row" data-group="docs" data-row="d2" onclick="select('docs','d2')">
+          <div class="row__top"><span>Minta Klára (példa)</span><span class="status status--paid">Paid</span></div>
+          <div class="row__bottom"><span>2026-08-14 – 2026-09-13</span><span class="mono">38.08 EUR</span></div>
+        </li>
+        <li class="row" data-group="docs" data-row="d3" onclick="select('docs','d3')">
+          <div class="row__top"><span>Alfa Teszt Kft.</span><span class="status status--draft">Draft</span></div>
+          <div class="row__bottom"><span>2026-09-28 – 2026-10-27</span><span class="mono">19900 HUF</span></div>
+        </li>
+        <li class="row" data-group="docs" data-row="d4" onclick="select('docs','d4')">
+          <div class="row__top"><span>Próba Elemző Kft. (példa)</span><span class="status status--uncollectible">Written off</span></div>
+          <div class="row__bottom"><span>2026-07-10 – 2026-08-09</span><span class="mono">81534 HUF</span></div>
+        </li>
+        <li class="row" data-group="docs" data-row="d5" onclick="select('docs','d5')">
+          <div class="row__top"><span>Sablon Ügyvédi Iroda (példa)</span><span class="status status--void">Void</span></div>
+          <div class="row__bottom"><span>2026-09-12 – 2026-10-11</span><span class="mono">0 HUF</span></div>
+        </li>
+        <li class="row" data-group="docs" data-row="d6" onclick="select('docs','d6')">
+          <div class="row__top"><span>Kísérleti Média Kft. (példa)</span><span class="status status--credited">Credited</span></div>
+          <div class="row__bottom"><span>2026-08-01 – 2026-08-31</span><span class="mono">0 HUF</span></div>
+        </li>
+        <li><a class="mono">Load more</a></li>
+      </ul>
+
+      <div>
+        <!-- D1 open -->
+        <div data-group="docs" data-detail="d1">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Példa Ügyfél Kft. <span class="status status--open">Open</span></h2>
+          <div class="panelgrid">
+            <div class="glass card"><h3 class="section__title">Amounts</h3>
+              <dl class="facts">
+                <div class="fact"><dt class="label">Net</dt><dd class="mono">42900 HUF</dd></div>
+                <div class="fact"><dt class="label">Discount</dt><dd class="mono">0 HUF</dd></div>
+                <div class="fact"><dt class="label">Tax</dt><dd class="mono">11583 HUF</dd></div>
+                <div class="fact"><dt class="label">Total</dt><dd class="mono">54483 HUF</dd></div>
+                <div class="fact"><dt class="label">Credited</dt><dd class="mono">0 HUF</dd></div>
+                <div class="fact"><dt class="label">Owed</dt><dd class="mono">54483 HUF</dd></div>
+              </dl>
+            </div>
+            <div class="glass card"><h3 class="section__title">Period</h3>
+              <dl class="facts">
+                <div class="fact"><dt class="label">Period</dt><dd>2026-09-01 – 2026-09-30</dd></div>
+                <div class="fact"><dt class="label">Finalized</dt><dd>2026-09-01</dd></div>
+                <div class="fact"><dt class="label">Customer</dt><dd><a onclick="go('customers'); select('customers','c1')">Példa Ügyfél Kft.</a></dd></div>
+              </dl>
+            </div>
+            <div class="glass card"><h3 class="section__title">Tax</h3>
+              <dl class="facts">
+                <div class="fact"><dt class="label">Treatment</dt><dd>Domestic</dd></div>
+                <div class="fact"><dt class="label">Rate</dt><dd class="mono">27%</dd></div>
+              </dl>
+            </div>
+          </div>
+          <div class="glass card" style="margin-bottom:var(--vt-space-4)">
+            <h3 class="section__title">Lines</h3>
+            <div class="table-wrap"><table class="vt">
+              <thead><tr><th>#</th><th>Lines</th><th class="r">Qty</th><th class="r">Unit</th><th class="r">Net</th><th class="r">Tax</th></tr></thead>
+              <tbody><tr><td>1</td><td>Subscription<br><span class="meta">2026-09-01 – 2026-09-30</span></td><td class="r mono">1</td><td class="r mono">42900 HUF</td><td class="r mono">42900 HUF</td><td class="r mono">11583 HUF</td></tr></tbody>
+            </table></div>
+          </div>
+          <div class="glass card" style="margin-bottom:var(--vt-space-4)">
+            <h3 class="section__title">Payments</h3>
+            <div style="display:flex; gap:var(--vt-space-3); align-items:center; flex-wrap:wrap">
+              <a onclick="go('payments')" class="mono">54483 HUF</a>
+              <div class="rail rail--accent" style="max-width:220px"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:60%"></span></div><span class="rail__label">Processing</span></div>
+              <span class="meta">Refunded: 0 HUF</span>
+            </div>
+          </div>
+          <div class="glass card">
+            <h3 class="section__title">Fiscal documents</h3>
+            <div style="display:flex; gap:var(--vt-space-3); flex-wrap:wrap; align-items:baseline">
+              <span style="font-weight:var(--vt-weight-semibold)">Invoice</span>
+              <span class="tone-success">Issued</span>
+              <span class="mono">SZ-2026-004821</span>
+              <span class="meta">Issued: 2026-09-01</span>
+              <span class="meta">Attempts: 1</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- D2 paid -->
+        <div data-group="docs" data-detail="d2" style="display:none">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Minta Klára (példa) <span class="status status--paid">Paid</span></h2>
+          <div class="panelgrid">
+            <div class="glass card"><h3 class="section__title">Amounts</h3>
+              <dl class="facts">
+                <div class="fact"><dt class="label">Net</dt><dd class="mono">32.00 EUR</dd></div>
+                <div class="fact"><dt class="label">Discount</dt><dd class="mono">0.00 EUR</dd></div>
+                <div class="fact"><dt class="label">Tax</dt><dd class="mono">6.08 EUR</dd></div>
+                <div class="fact"><dt class="label">Total</dt><dd class="mono">38.08 EUR</dd></div>
+                <div class="fact"><dt class="label">Owed</dt><dd class="mono">0.00 EUR</dd></div>
+              </dl>
+            </div>
+            <div class="glass card"><h3 class="section__title">Period</h3>
+              <dl class="facts">
+                <div class="fact"><dt class="label">Period</dt><dd>2026-08-14 – 2026-09-13</dd></div>
+                <div class="fact"><dt class="label">Finalized</dt><dd>2026-08-14</dd></div>
+              </dl>
+            </div>
+            <div class="glass card"><h3 class="section__title">Tax</h3>
+              <dl class="facts">
+                <div class="fact"><dt class="label">Treatment</dt><dd>OSS</dd></div>
+                <div class="fact"><dt class="label">Rate</dt><dd class="mono">19%</dd></div>
+              </dl>
+            </div>
+          </div>
+          <div class="glass card">
+            <h3 class="section__title">Payments</h3>
+            <div style="display:flex; gap:var(--vt-space-3); align-items:center; flex-wrap:wrap">
+              <span class="mono">38.08 EUR</span>
+              <div class="rail rail--accent" style="max-width:220px"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:100%"></span></div><span class="rail__label">Succeeded</span></div>
+              <span class="meta">Settled 2026-08-14</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- D3 draft -->
+        <div data-group="docs" data-detail="d3" style="display:none">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Alfa Teszt Kft. <span class="status status--draft">Draft</span></h2>
+          <div class="panelgrid">
+            <div class="glass card"><h3 class="section__title">Amounts</h3>
+              <dl class="facts">
+                <div class="fact"><dt class="label">Net</dt><dd class="mono">19900 HUF</dd></div>
+                <div class="fact"><dt class="label">Total</dt><dd class="mono">19900 HUF</dd></div>
+                <div class="fact"><dt class="label">Owed</dt><dd>Not a claim yet</dd></div>
+              </dl>
+            </div>
+            <div class="glass card"><h3 class="section__title">Period</h3>
+              <dl class="facts">
+                <div class="fact"><dt class="label">Period</dt><dd>2026-09-28 – 2026-10-27</dd></div>
+                <div class="fact"><dt class="label">Finalized</dt><dd>—</dd></div>
+              </dl>
+            </div>
+            <div class="glass card"><h3 class="section__title">Tax</h3>
+              <p class="tone-warning">No tax determination yet — the tax has not been decided, which is not the same as zero.</p>
+            </div>
+          </div>
+          <div class="glass card"><h3 class="section__title">Fiscal documents</h3><p class="tone-warning">Nothing issued at the invoicer yet.</p></div>
+        </div>
+
+        <!-- D4 uncollectible -->
+        <div data-group="docs" data-detail="d4" style="display:none">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Próba Elemző Kft. (példa) <span class="status status--uncollectible">Written off</span></h2>
+          <div class="panelgrid">
+            <div class="glass card"><h3 class="section__title">Amounts</h3>
+              <dl class="facts">
+                <div class="fact"><dt class="label">Net</dt><dd class="mono">64200 HUF</dd></div>
+                <div class="fact"><dt class="label">Tax</dt><dd class="mono">17334 HUF</dd></div>
+                <div class="fact"><dt class="label">Total</dt><dd class="mono">81534 HUF</dd></div>
+                <div class="fact"><dt class="label">Owed</dt><dd>Written off</dd></div>
+                <div class="fact"><dt class="label">Net written off</dt><dd class="mono">81534 HUF</dd></div>
+                <div class="fact"><dt class="label">Output tax awaiting reversal</dt><dd class="mono tone-warning">17334 HUF</dd></div>
+              </dl>
+            </div>
+            <div class="glass card"><h3 class="section__title">Period</h3>
+              <dl class="facts">
+                <div class="fact"><dt class="label">Period</dt><dd>2026-07-10 – 2026-08-09</dd></div>
+                <div class="fact"><dt class="label">Written off</dt><dd>2026-09-15</dd></div>
+              </dl>
+            </div>
+            <div class="glass card"><h3 class="section__title">Tax</h3>
+              <dl class="facts"><div class="fact"><dt class="label">Treatment</dt><dd>Domestic</dd></div><div class="fact"><dt class="label">Rate</dt><dd class="mono">27%</dd></div></dl>
+            </div>
+          </div>
+          <div class="glass card"><h3 class="section__title">Fiscal documents</h3>
+            <div style="display:flex; gap:var(--vt-space-3); flex-wrap:wrap; align-items:baseline; margin-bottom:var(--vt-space-2)">
+              <span style="font-weight:var(--vt-weight-semibold)">Invoice</span><span class="tone-success">Issued</span><span class="mono">SZ-2026-004411</span><span class="meta">Issued: 2026-07-10</span>
+            </div>
+            <div style="display:flex; gap:var(--vt-space-3); flex-wrap:wrap; align-items:baseline">
+              <span style="font-weight:var(--vt-weight-semibold)">Cancellation (storno)</span><span class="tone-success">Issued</span><span class="mono">SZ-2026-005190</span><span class="meta">Issued: 2026-09-15</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- D5 void -->
+        <div data-group="docs" data-detail="d5" style="display:none">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Sablon Ügyvédi Iroda (példa) <span class="status status--void">Void</span></h2>
+          <div class="panelgrid">
+            <div class="glass card"><h3 class="section__title">Amounts</h3>
+              <dl class="facts"><div class="fact"><dt class="label">Total</dt><dd class="mono">47200 HUF</dd></div><div class="fact"><dt class="label">Owed</dt><dd class="mono">0 HUF</dd></div></dl>
+            </div>
+            <div class="glass card"><h3 class="section__title">Period</h3>
+              <dl class="facts"><div class="fact"><dt class="label">Period</dt><dd>2026-09-12 – 2026-10-11</dd></div><div class="fact"><dt class="label">Voided</dt><dd>2026-09-12</dd></div></dl>
+            </div>
+            <div class="glass card"><h3 class="section__title">Fiscal documents</h3>
+              <span style="font-weight:var(--vt-weight-semibold)">Cancellation (storno)</span> <span class="tone-success">Issued</span> <span class="mono">SZ-2026-004977</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- D6 credited -->
+        <div data-group="docs" data-detail="d6" style="display:none">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Kísérleti Média Kft. (példa) <span class="status status--credited">Credited</span></h2>
+          <div class="panelgrid">
+            <div class="glass card"><h3 class="section__title">Amounts</h3>
+              <dl class="facts">
+                <div class="fact"><dt class="label">Total</dt><dd class="mono">24000 HUF</dd></div>
+                <div class="fact"><dt class="label">Credited</dt><dd class="mono">24000 HUF</dd></div>
+                <div class="fact"><dt class="label">Credited after payment</dt><dd class="mono">24000 HUF</dd></div>
+                <div class="fact"><dt class="label">Owed</dt><dd class="mono">0 HUF</dd></div>
+              </dl>
+              <p class="meta" style="margin-top:var(--vt-space-2)">Whether it was paid back is shown on the payments screen.</p>
+            </div>
+            <div class="glass card"><h3 class="section__title">Period</h3>
+              <dl class="facts"><div class="fact"><dt class="label">Period</dt><dd>2026-08-01 – 2026-08-31</dd></div><div class="fact"><dt class="label">Finalized</dt><dd>2026-08-01</dd></div></dl>
+            </div>
+            <div class="glass card"><h3 class="section__title">Fiscal documents</h3>
+              <div style="display:flex; gap:var(--vt-space-3); flex-wrap:wrap; align-items:baseline; margin-bottom:var(--vt-space-2)">
+                <span style="font-weight:var(--vt-weight-semibold)">Invoice</span><span class="tone-success">Issued</span><span class="mono">SZ-2026-004102</span>
+              </div>
+              <div style="display:flex; gap:var(--vt-space-3); flex-wrap:wrap; align-items:baseline">
+                <span style="font-weight:var(--vt-weight-semibold)">Correction</span><span class="tone-success">Issued</span><span class="mono">SZ-2026-004980</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ 6. PAYMENTS ============================================================ -->
+  <section class="screen" id="payments">
+    <h1 class="h1">Payments</h1>
+    <div class="mdgrid">
+      <ul class="list">
+        <li class="row is-active" data-group="pays" data-row="pay1" onclick="select('pays','pay1')">
+          <div class="row__top"><span>Példa Ügyfél Kft.</span><span class="mono">54483 HUF</span></div>
+          <div class="row__bottom"><span>2026-09-27 10:14</span><span>Processing</span></div>
+        </li>
+        <li class="row" data-group="pays" data-row="pay2" onclick="select('pays','pay2')">
+          <div class="row__top"><span>Minta Klára (példa)</span><span class="mono">38.08 EUR</span></div>
+          <div class="row__bottom"><span>Settled 2026-08-14</span><span class="tone-success">Succeeded</span></div>
+        </li>
+        <li class="row" data-group="pays" data-row="pay3" onclick="select('pays','pay3')">
+          <div class="row__top"><span>Minta Bt.</span><span class="mono">81534 HUF</span></div>
+          <div class="row__bottom"><span>Failure: card_declined</span><span class="tone-danger">Failed</span></div>
+        </li>
+        <li class="row" data-group="pays" data-row="pay4" onclick="select('pays','pay4')">
+          <div class="row__top"><span>Sablon Ügyvédi Iroda (példa)</span><span class="mono">47200 HUF</span></div>
+          <div class="row__bottom"><span>2026-09-28 08:51</span><span class="tone-warning">Customer action needed</span></div>
+        </li>
+        <li class="row" data-group="pays" data-row="pay5" onclick="select('pays','pay5')">
+          <div class="row__top"><span>Próba Elemző Kft. (példa)</span><span class="mono">19900 HUF</span></div>
+          <div class="row__bottom"><span>2026-09-29 07:40</span><span class="tone-warning">Awaiting a payment method</span></div>
+        </li>
+        <li><a class="mono">Load more</a></li>
+      </ul>
+
+      <div>
+        <div data-group="pays" data-detail="pay1">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-3)">Példa Ügyfél Kft.</h2>
+          <div class="glass card" style="margin-bottom:var(--vt-space-4)">
+            <div class="rail rail--accent" style="margin-bottom:var(--vt-space-4)"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:60%"></span></div><span class="rail__label">Processing</span></div>
+            <dl class="facts factgrid">
+              <div class="fact"><dt class="label">Amount</dt><dd class="mono">54483 HUF</dd></div>
+              <div class="fact"><dt class="label">Refunded (succeeded refunds only)</dt><dd class="mono">0 HUF</dd></div>
+              <div class="fact"><dt class="label">Refunds in flight</dt><dd class="mono">0 HUF</dd></div>
+              <div class="fact"><dt class="label">Held by a dispute</dt><dd class="mono">0 HUF</dd></div>
+              <div class="fact"><dt class="label">Opened</dt><dd>2026-09-27 10:14</dd></div>
+              <div class="fact"><dt class="label">Settled</dt><dd>—</dd></div>
+              <div class="fact"><dt class="label">Billing document</dt><dd><a onclick="go('documents'); select('docs','d1')">Billing document</a></dd></div>
+            </dl>
+          </div>
+          <div class="glass card"><h3 class="section__title">Attempts</h3>
+            <div class="table-wrap"><table class="vt">
+              <thead><tr><th>#</th><th>State</th><th>Initiated by</th><th>Failure</th><th>Opened</th></tr></thead>
+              <tbody><tr><td>1</td><td>Processing</td><td>Merchant-initiated</td><td>—</td><td class="mono">2026-09-27 10:14</td></tr></tbody>
+            </table></div>
+          </div>
+        </div>
+
+        <div data-group="pays" data-detail="pay2" style="display:none">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-3)">Minta Klára (példa)</h2>
+          <div class="glass card" style="margin-bottom:var(--vt-space-4)">
+            <div class="rail rail--accent" style="margin-bottom:var(--vt-space-4)"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:100%"></span></div><span class="rail__label">Succeeded</span></div>
+            <dl class="facts factgrid">
+              <div class="fact"><dt class="label">Amount</dt><dd class="mono">38.08 EUR</dd></div>
+              <div class="fact"><dt class="label">Refunded</dt><dd class="mono">0.00 EUR</dd></div>
+              <div class="fact"><dt class="label">Opened</dt><dd>2026-08-14 09:02</dd></div>
+              <div class="fact"><dt class="label">Settled</dt><dd>2026-08-14 09:03</dd></div>
+            </dl>
+          </div>
+          <div class="glass card"><h3 class="section__title">Refunds</h3>
+            <div class="table-wrap"><table class="vt">
+              <thead><tr><th class="r">Amount</th><th>State</th><th>Reason</th><th>Settled</th><th>Came back</th></tr></thead>
+              <tbody><tr><td class="r mono">8.00 EUR</td><td>Succeeded</td><td class="mono">requested_by_customer</td><td class="mono">2026-08-20</td><td>—</td></tr></tbody>
+            </table></div>
+          </div>
+        </div>
+
+        <div data-group="pays" data-detail="pay3" style="display:none">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-3)">Minta Bt.</h2>
+          <div class="glass card" style="margin-bottom:var(--vt-space-4)">
+            <div class="rail rail--danger rail--broken" style="margin-bottom:var(--vt-space-4)"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:100%"></span></div><span class="rail__label">Failed</span></div>
+            <dl class="facts factgrid">
+              <div class="fact"><dt class="label">Amount</dt><dd class="mono">81534 HUF</dd></div>
+              <div class="fact"><dt class="label">Held by a dispute</dt><dd class="mono">81534 HUF</dd></div>
+              <div class="fact"><dt class="label">Failure code</dt><dd class="mono">card_declined</dd></div>
+              <div class="fact"><dt class="label">Opened</dt><dd>2026-08-25 12:00</dd></div>
+            </dl>
+          </div>
+          <div class="glass card" style="margin-bottom:var(--vt-space-4)"><h3 class="section__title">Attempts</h3>
+            <div class="table-wrap"><table class="vt">
+              <thead><tr><th>#</th><th>State</th><th>Initiated by</th><th>Failure</th><th>Opened</th></tr></thead>
+              <tbody>
+                <tr><td>1</td><td>Failed</td><td>Merchant-initiated</td><td class="mono">card_declined</td><td class="mono">2026-08-25 12:00</td></tr>
+                <tr><td>2</td><td>Failed</td><td>Merchant-initiated</td><td class="mono">insufficient_funds</td><td class="mono">2026-09-01 12:00</td></tr>
+              </tbody>
+            </table></div>
+          </div>
+          <div class="glass card"><h3 class="section__title">Disputes</h3>
+            <div style="display:flex; gap:var(--vt-space-3); flex-wrap:wrap; align-items:baseline">
+              <span class="tone-warning tag">Response needed</span><span class="mono">81534 HUF</span>
+              <span class="tone-warning">Money held</span><span class="meta">Insufficient funds</span>
+              <span class="meta">Opened: 2026-09-02</span><span class="tone-warning">Respond by: 2026-10-05</span>
+            </div>
+          </div>
+        </div>
+
+        <div data-group="pays" data-detail="pay4" style="display:none">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-3)">Sablon Ügyvédi Iroda (példa)</h2>
+          <div class="glass card">
+            <div class="rail rail--warning" style="margin-bottom:var(--vt-space-4)"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:25%"></span></div><span class="rail__label">Customer action needed</span></div>
+            <dl class="facts factgrid">
+              <div class="fact"><dt class="label">Amount</dt><dd class="mono">47200 HUF</dd></div>
+              <div class="fact"><dt class="label">Opened</dt><dd>2026-09-28 08:51</dd></div>
+              <div class="fact"><dt class="label">Customer present</dt><dd>Customer present (3-D Secure)</dd></div>
+            </dl>
+          </div>
+        </div>
+
+        <div data-group="pays" data-detail="pay5" style="display:none">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-3)">Próba Elemző Kft. (példa)</h2>
+          <div class="glass card">
+            <div class="rail rail--warning" style="margin-bottom:var(--vt-space-4)"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:0%"></span></div><span class="rail__label">Awaiting a payment method</span></div>
+            <dl class="facts factgrid">
+              <div class="fact"><dt class="label">Amount</dt><dd class="mono">19900 HUF</dd></div>
+              <div class="fact"><dt class="label">Opened</dt><dd>2026-09-29 07:40</dd></div>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ 7. DUNNING ============================================================ -->
+  <section class="screen" id="dunning">
+    <h1 class="h1">Dunning</h1>
+    <div class="mdgrid">
+      <ul class="list">
+        <li class="row is-active" data-group="dun" data-row="dp1" onclick="select('dun','dp1')">
+          <div class="row__top"><span>Minta Bt.</span><span class="tone-warning tag">In progress</span></div>
+          <div class="row__bottom"><span>Started 2026-09-20</span><span>Attempt 2 of 4</span></div>
+        </li>
+        <li class="row" data-group="dun" data-row="dp2" onclick="select('dun','dp2')">
+          <div class="row__top"><span>Sablon Ügyvédi Iroda (példa)</span><span class="tone-warning tag">Waiting for the customer</span></div>
+          <div class="row__bottom"><span>Started 2026-09-14</span><span>Attempt 3 of 4</span></div>
+        </li>
+        <li class="row" data-group="dun" data-row="dp3" onclick="select('dun','dp3')">
+          <div class="row__top"><span>Próba Elemző Kft. (példa)</span><span class="tone-danger tag">Exhausted</span></div>
+          <div class="row__bottom"><span>Started 2026-07-10</span><span>Attempt 4 of 4</span></div>
+        </li>
+        <li class="row" data-group="dun" data-row="dp4" onclick="select('dun','dp4')">
+          <div class="row__top"><span>Kísérleti Média Kft. (példa)</span><span class="tone-success tag">Recovered</span></div>
+          <div class="row__bottom"><span>Started 2026-08-02</span><span>Attempt 1 of 4</span></div>
+        </li>
+        <li class="row" data-group="dun" data-row="dp5" onclick="select('dun','dp5')">
+          <div class="row__top"><span>Példa Bence (minta)</span><span class="meta tag">Stopped</span></div>
+          <div class="row__bottom"><span>Started 2026-09-18</span><span>Attempt 1 of 4</span></div>
+        </li>
+        <li><a class="mono">Load more</a></li>
+      </ul>
+
+      <div>
+        <div data-group="dun" data-detail="dp1">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Minta Bt. <span class="tone-warning tag">In progress</span></h2>
+          <div class="glass card" style="margin-bottom:var(--vt-space-4)">
+            <h3 class="section__title">Schedule</h3>
+            <p class="tone-warning" style="margin:0 0 var(--vt-space-3)">Next attempt: 2026-10-02 09:00</p>
+            <ol style="list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--vt-space-2)">
+              <li style="display:flex; gap:var(--vt-space-3)"><span class="tag">Done</span><span class="mono">Step 1</span><time class="mono">2026-09-20 09:00</time></li>
+              <li style="display:flex; gap:var(--vt-space-3)"><span class="tag">Done</span><span class="mono">Step 2</span><time class="mono">2026-09-25 09:00</time></li>
+              <li style="display:flex; gap:var(--vt-space-3); color:var(--vt-color-warning)"><span class="tag">Next</span><span class="mono">Step 3</span><time class="mono">2026-10-02 09:00</time></li>
+              <li style="display:flex; gap:var(--vt-space-3); color:var(--vt-text-subtle)"><span class="tag">Planned</span><span class="mono">Step 4</span><time class="mono">2026-10-09 09:00</time></li>
+            </ol>
+            <p class="meta" style="margin-top:var(--vt-space-3)"><a onclick="go('documents')">Billing document</a></p>
+          </div>
+          <div class="glass card" style="margin-bottom:var(--vt-space-4)">
+            <h3 class="section__title">Attempts</h3>
+            <div class="table-wrap"><table class="vt">
+              <thead><tr><th>Row</th><th>Outcome</th><th>Failure</th><th>Scheduled for</th><th>Attempted at</th></tr></thead>
+              <tbody>
+                <tr><td>1</td><td class="tone-danger">Failed</td><td class="mono">card_declined</td><td class="mono">2026-09-20 09:00</td><td class="mono">2026-09-20 09:01</td></tr>
+                <tr><td>2</td><td class="tone-danger">Failed</td><td class="mono">insufficient_funds</td><td class="mono">2026-09-25 09:00</td><td class="mono">2026-09-25 09:02</td></tr>
+              </tbody>
+            </table></div>
+          </div>
+          <div class="glass card">
+            <h3 class="section__title">Override</h3>
+            <p class="meta" style="margin-bottom:var(--vt-space-3)">Neither action charges the card. A reschedule moves the next attempt; the charge still happens in the scheduled run, with all its checks.</p>
+            <h4 style="margin:0 0 var(--vt-space-2); font-size:var(--vt-fs-body-sm)">Reschedule the next attempt</h4>
+            <div class="radiorow" style="margin-bottom:var(--vt-space-3)">
+              <label><input type="radio" name="when1" checked> Now</label>
+              <label><input type="radio" name="when1"> At a later moment</label>
+            </div>
+            <div class="field"><label class="field__label">Reason</label>
+              <textarea class="textarea" rows="2" placeholder="Required — kept in the audit trail, no personal data about the customer"></textarea>
+            </div>
+            <button class="btn btn--solid" onclick="demoNote(this)">Reschedule</button>
+            <span class="confirm-note">Demo mockup — no backend write.</span>
+            <h4 style="margin:var(--vt-space-4) 0 var(--vt-space-2); font-size:var(--vt-fs-body-sm)">Stop the chase</h4>
+            <p class="meta" style="margin-bottom:var(--vt-space-2)">The process ends with our reason. The customer is not charged again by it.</p>
+            <button class="btn btn--ghost" onclick="demoNote(this)">Stop</button>
+            <span class="confirm-note">Demo mockup — would ask for confirmation, then write nothing here.</span>
+          </div>
+        </div>
+
+        <div data-group="dun" data-detail="dp2" style="display:none">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Sablon Ügyvédi Iroda (példa) <span class="tone-warning tag">Waiting for the customer</span></h2>
+          <div class="glass card">
+            <h3 class="section__title">Schedule</h3>
+            <p class="tone-warning" style="margin:0 0 var(--vt-space-3)">Next attempt: 2026-09-30 09:00 (customer action pending — 3-D Secure)</p>
+            <ol style="list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--vt-space-2)">
+              <li style="display:flex; gap:var(--vt-space-3)"><span class="tag">Done</span><span class="mono">Step 1</span><time class="mono">2026-09-14</time></li>
+              <li style="display:flex; gap:var(--vt-space-3)"><span class="tag">Done</span><span class="mono">Step 2</span><time class="mono">2026-09-21</time></li>
+              <li style="display:flex; gap:var(--vt-space-3); color:var(--vt-color-warning)"><span class="tag">Waiting for the customer</span><span class="mono">Step 3</span><time class="mono">2026-09-28</time></li>
+              <li style="display:flex; gap:var(--vt-space-3); color:var(--vt-text-subtle)"><span class="tag">Planned</span><span class="mono">Step 4</span><time class="mono">2026-10-05</time></li>
+            </ol>
+          </div>
+        </div>
+
+        <div data-group="dun" data-detail="dp3" style="display:none">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Próba Elemző Kft. (példa) <span class="tone-danger tag">Exhausted</span></h2>
+          <div class="glass card">
+            <h3 class="section__title">Schedule</h3>
+            <ol style="list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--vt-space-2)">
+              <li style="display:flex; gap:var(--vt-space-3)"><span class="tag">Done</span><span class="mono">Step 1</span><time class="mono">2026-07-10</time></li>
+              <li style="display:flex; gap:var(--vt-space-3)"><span class="tag">Done</span><span class="mono">Step 2</span><time class="mono">2026-07-17</time></li>
+              <li style="display:flex; gap:var(--vt-space-3)"><span class="tag">Done</span><span class="mono">Step 3</span><time class="mono">2026-07-24</time></li>
+              <li style="display:flex; gap:var(--vt-space-3)"><span class="tag">Done</span><span class="mono">Step 4</span><time class="mono">2026-07-31</time></li>
+            </ol>
+            <p class="meta" style="margin-top:var(--vt-space-3)">Ended 2026-09-15 — the entitlement was withdrawn and the invoice written off.</p>
+          </div>
+        </div>
+
+        <div data-group="dun" data-detail="dp4" style="display:none">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Kísérleti Média Kft. (példa) <span class="tone-success tag">Recovered</span></h2>
+          <p class="meta">Ended 2026-08-05 — the customer paid on the first retry.</p>
+        </div>
+
+        <div data-group="dun" data-detail="dp5" style="display:none">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Példa Bence (minta) <span class="meta tag">Stopped</span></h2>
+          <p class="meta">Ended 2026-09-19 — stopped by support after the customer opened a ticket about a duplicate charge.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ 8. LEDGER ============================================================ -->
+  <section class="screen" id="ledger">
+    <h1 class="h1">Ledger</h1>
+    <p class="notice">Provisional — the ledger is not yet the book of record.</p>
+    <p class="meta">Balances as of 2026-09-29 06:15</p>
+    <p class="meta" style="margin-bottom:var(--vt-space-4)">Balances show their side: D (debit) or C (credit). Revenue and liabilities normally stand on the credit side. The forint column is at each entry's own rate, so its side can differ from the currency column.</p>
+
+    <nav class="tabs">
+      <button class="is-active" data-led-tab="balances" onclick="ledgerTab('balances')">Balances</button>
+      <button data-led-tab="journal" onclick="ledgerTab('journal')">Journal</button>
+      <button data-led-tab="periods" onclick="ledgerTab('periods')">Closed months</button>
+    </nav>
+
+    <div data-led-panel="balances">
+      <div class="glass card">
+        <div class="table-wrap"><table class="vt">
+          <caption>Balances by account</caption>
+          <thead><tr><th>Account</th><th>Name</th><th>Type</th><th class="r">Balance</th><th class="r">Balance in HUF</th><th class="r">Lines</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">1100</td><td>PSP követelés</td><td>Asset</td><td class="r mono">19450 HUF D</td><td class="r mono">19450 HUF D</td><td class="r mono">3</td></tr>
+            <tr><td class="mono">1200</td><td>Vevőkövetelés</td><td>Asset</td><td class="r mono">5083 HUF D</td><td class="r mono">5083 HUF D</td><td class="r mono">7</td></tr>
+            <tr><td class="mono">2100</td><td>Fizetendő ÁFA</td><td>Liability</td><td class="r mono">22433 HUF C</td><td class="r mono">22433 HUF C</td><td class="r mono">6</td></tr>
+            <tr><td class="mono">2300</td><td>Token-kötelezettség</td><td>Liability</td><td class="r mono">4407 HUF C</td><td class="r mono">4407 HUF C</td><td class="r mono">2</td></tr>
+            <tr><td class="mono">2400</td><td>Visszatérítési kötelezettség</td><td>Liability</td><td class="r mono">4000 HUF C</td><td class="r mono">4000 HUF C</td><td class="r mono">2</td></tr>
+            <tr><td class="mono">4100</td><td>Előfizetési bevétel</td><td>Revenue</td><td class="r mono">69777 HUF C</td><td class="r mono">69777 HUF C</td><td class="r mono">5</td></tr>
+            <tr><td class="mono">4200</td><td>Token bevétel</td><td>Revenue</td><td class="r mono">8900 HUF C</td><td class="r mono">8900 HUF C</td><td class="r mono">1</td></tr>
+            <tr><td class="mono">5100</td><td>PSP díj</td><td>Expense</td><td class="r mono">1650 HUF D</td><td class="r mono">1650 HUF D</td><td class="r mono">2</td></tr>
+            <tr><td class="mono">5200</td><td>Chargeback díj</td><td>Expense</td><td class="r mono">1800 HUF D</td><td class="r mono">1800 HUF D</td><td class="r mono">1</td></tr>
+            <tr><td class="mono">5300</td><td>Árfolyam-különbözet</td><td>Expense</td><td class="r mono">81534 HUF D</td><td class="r mono">81534 HUF D</td><td class="r mono">1</td></tr>
+          </tbody>
+        </table></div>
+        <p class="meta" style="margin-top:var(--vt-space-3)">Debits 109517 HUF = credits 109517 HUF. Accounts 1300 (bank) and 2500 (merchant payable) are seeded but inactive until the v2 facilitator mode; 2200 and 4300 are seeded but nothing posts to them yet (docs/szamlatukor.md §1, §3.3). 5300 today books bad-debt write-offs only, never an actual exchange-rate difference — a naming question still open at HUMAN-QUEUE #1.</p>
+      </div>
+    </div>
+
+    <div data-led-panel="journal" style="display:none">
+      <ol style="list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--vt-space-3)">
+        <li class="glass card">
+          <div style="display:flex; flex-wrap:wrap; gap:var(--vt-space-3); align-items:baseline; margin-bottom:var(--vt-space-2)">
+            <span style="font-weight:var(--vt-weight-semibold)">Billing document finalized — Példa Ügyfél Kft.</span>
+            <time class="meta mono">2026-09-27 10:05</time>
+          </div>
+          <div class="table-wrap"><table class="vt">
+            <thead><tr><th>Account</th><th class="r">D</th><th class="r">C</th><th class="r">HUF</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">1200</td><td class="r mono">D 54483 HUF</td><td class="r"></td><td class="r meta mono">54483 HUF D</td></tr>
+              <tr><td class="mono">4100</td><td class="r"></td><td class="r mono">C 42900 HUF</td><td class="r meta mono">42900 HUF C</td></tr>
+              <tr><td class="mono">2100</td><td class="r"></td><td class="r mono">C 11583 HUF</td><td class="r meta mono">11583 HUF C</td></tr>
+            </tbody>
+          </table></div>
+        </li>
+        <li class="glass card">
+          <div style="display:flex; flex-wrap:wrap; gap:var(--vt-space-3); align-items:baseline; margin-bottom:var(--vt-space-2)">
+            <span style="font-weight:var(--vt-weight-semibold)">Billing document voided — duplicate invoice (Sablon Ügyvédi Iroda (példa))</span>
+            <time class="meta mono">2026-09-20 14:22</time>
+          </div>
+          <p class="meta" style="margin:0 0 var(--vt-space-2)">Only the still-outstanding part reverses: the document was never paid, so the whole total is outstanding.</p>
+          <div class="table-wrap"><table class="vt">
+            <thead><tr><th>Account</th><th class="r">D</th><th class="r">C</th><th class="r">HUF</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">4100</td><td class="r mono">D 37165 HUF</td><td class="r"></td><td class="r meta mono">37165 HUF D</td></tr>
+              <tr><td class="mono">2100</td><td class="r mono">D 10035 HUF</td><td class="r"></td><td class="r meta mono">10035 HUF D</td></tr>
+              <tr><td class="mono">1200</td><td class="r"></td><td class="r mono">C 47200 HUF</td><td class="r meta mono">47200 HUF C</td></tr>
+            </tbody>
+          </table></div>
+        </li>
+        <li class="glass card">
+          <div style="display:flex; flex-wrap:wrap; gap:var(--vt-space-3); align-items:baseline; margin-bottom:var(--vt-space-2)">
+            <span style="font-weight:var(--vt-weight-semibold)">Token package purchased — Példa Ügyfél Kft.</span>
+            <time class="meta mono">2026-08-01 00:00</time>
+          </div>
+          <div class="table-wrap"><table class="vt">
+            <thead><tr><th>Account</th><th class="r">D</th><th class="r">C</th><th class="r">HUF</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">1200</td><td class="r mono">D 16900 HUF</td><td class="r"></td><td class="r meta mono">16900 HUF D</td></tr>
+              <tr><td class="mono">2300</td><td class="r"></td><td class="r mono">C 13307 HUF</td><td class="r meta mono">13307 HUF C</td></tr>
+              <tr><td class="mono">2100</td><td class="r"></td><td class="r mono">C 3593 HUF</td><td class="r meta mono">3593 HUF C</td></tr>
+            </tbody>
+          </table></div>
+        </li>
+        <li class="glass card">
+          <div style="display:flex; flex-wrap:wrap; gap:var(--vt-space-3); align-items:baseline; margin-bottom:var(--vt-space-2)">
+            <span style="font-weight:var(--vt-weight-semibold)">Manual correction — PSP fee reclassified as chargeback fee</span>
+            <span class="tone-warning tag">Manual</span>
+            <time class="meta mono">2026-09-18 09:00</time>
+          </div>
+          <p class="meta" style="margin:0 0 var(--vt-space-2)">Created by Minta Könyvelő, approved by Próba Könyvelő — a manual entry always needs someone other than its author (specifikáció 14.4).</p>
+          <div class="table-wrap"><table class="vt">
+            <thead><tr><th>Account</th><th class="r">D</th><th class="r">C</th><th class="r">HUF</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">5200</td><td class="r mono">D 1800 HUF</td><td class="r"></td><td class="r meta mono">1800 HUF D</td></tr>
+              <tr><td class="mono">5100</td><td class="r"></td><td class="r mono">C 1800 HUF</td><td class="r meta mono">1800 HUF C</td></tr>
+            </tbody>
+          </table></div>
+        </li>
+      </ol>
+      <a class="mono" style="display:inline-block; margin-top:var(--vt-space-4)">Newer entries</a>
+    </div>
+
+    <div data-led-panel="periods" style="display:none">
+      <div class="glass card">
+        <ul style="list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--vt-space-3)">
+          <li style="display:flex; flex-wrap:wrap; gap:var(--vt-space-3); align-items:baseline">
+            <span class="mono">2026-08</span><span>Closed 2026-09-01</span><span class="meta">closed by Minta Könyvelő</span>
+          </li>
+          <li style="display:flex; flex-wrap:wrap; gap:var(--vt-space-3); align-items:baseline">
+            <span class="mono">2026-07</span><span>Closed 2026-08-01</span><span class="meta">closed by Próba Könyvelő</span>
+            <span class="tone-warning">Reopened 2026-08-03 by Példa Adminisztrátor</span>
+            <span class="meta">Reason: Hibás storno tétel javítása</span>
+          </li>
+          <li style="display:flex; flex-wrap:wrap; gap:var(--vt-space-3); align-items:baseline">
+            <span class="mono">2026-06</span><span>Closed 2026-07-01</span><span class="meta">closed by Minta Könyvelő</span>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ 9. TOKENS ============================================================ -->
+  <section class="screen" id="tokens">
+    <h1 class="h1">Tokens</h1>
+    <div class="mdgrid">
+      <ul class="list">
+        <li class="row is-active" data-group="tok" data-row="w1" onclick="select('tok','w1')">
+          <div class="row__top"><span>Példa Ügyfél Kft.</span><span class="mono">1240 tokens</span></div>
+          <div class="row__bottom"><span class="mono">ventdocs.pages</span><span>Overdraft up to 200</span></div>
+        </li>
+        <li class="row" data-group="tok" data-row="w2" onclick="select('tok','w2')">
+          <div class="row__top"><span>Próba Elemző Kft. (példa)</span><span class="mono">42 tokens</span></div>
+          <div class="row__bottom"><span class="mono">ventdocs.pages</span><span class="tone-warning">Below the low-balance threshold</span></div>
+        </li>
+        <li class="row" data-group="tok" data-row="w3" onclick="select('tok','w3')">
+          <div class="row__top"><span>Minta Bt.</span><span class="mono tone-danger">−18 tokens</span></div>
+          <div class="row__bottom"><span class="mono">ventdocs.storage_gb</span><span class="tone-warning">Below the low-balance threshold</span></div>
+        </li>
+        <li><a class="mono">Load more</a></li>
+      </ul>
+
+      <div>
+        <div data-group="tok" data-detail="w1">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-2)">Példa Ügyfél Kft.</h2>
+          <p class="meta" style="margin-bottom:var(--vt-space-4)"><span class="mono">ventdocs.pages</span> · 1240 tokens</p>
+          <div class="glass card" style="margin-bottom:var(--vt-space-4)">
+            <h3 class="section__title">Tokens still available, in the order they will be used</h3>
+            <div class="table-wrap"><table class="vt">
+              <thead><tr><th>Bought</th><th class="r">Bought</th><th class="r">Left</th><th>Expires</th></tr></thead>
+              <tbody>
+                <tr><td class="mono">2026-08-01</td><td class="r mono">1500</td><td class="r mono">900</td><td class="mono">2027-08-01</td></tr>
+                <tr><td class="mono">2026-06-01</td><td class="r mono">500</td><td class="r mono">340</td><td class="mono">2026-10-15</td></tr>
+                <tr><td class="mono">2025-09-01</td><td class="r mono">200</td><td class="r mono">15</td><td class="mono">2026-09-01 <span class="tone-warning tag">Expired — awaiting write-off</span></td></tr>
+              </tbody>
+            </table></div>
+          </div>
+          <div class="glass card">
+            <h3 class="section__title">Movements, newest first</h3>
+            <div class="table-wrap"><table class="vt">
+              <thead><tr><th>When</th><th>Kind</th><th class="r">Tokens</th><th>Expires</th></tr></thead>
+              <tbody>
+                <tr><td class="mono">2026-09-05 08:00</td><td>Consumption</td><td class="r mono">-10</td><td>—</td></tr>
+                <tr><td class="mono">2026-08-22 11:20</td><td>Consumption</td><td class="r mono">-90</td><td>—</td></tr>
+                <tr><td class="mono">2026-08-10 09:00</td><td>Consumption</td><td class="r mono">-160</td><td>—</td></tr>
+                <tr><td class="mono">2026-08-01 00:00</td><td>Purchase</td><td class="r mono">+1500</td><td class="mono">2027-08-01</td></tr>
+              </tbody>
+            </table></div>
+            <a class="mono" style="display:inline-block; margin-top:var(--vt-space-3)">Older movements</a>
+          </div>
+        </div>
+
+        <div data-group="tok" data-detail="w2" style="display:none">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-2)">Próba Elemző Kft. (példa)</h2>
+          <p class="meta tone-warning" style="margin-bottom:var(--vt-space-4)"><span class="mono">ventdocs.pages</span> · 42 tokens · Below the low-balance threshold</p>
+          <div class="glass card"><h3 class="section__title">Tokens still available</h3>
+            <div class="table-wrap"><table class="vt">
+              <thead><tr><th>Bought</th><th class="r">Bought</th><th class="r">Left</th><th>Expires</th></tr></thead>
+              <tbody><tr><td class="mono">2026-07-01</td><td class="r mono">200</td><td class="r mono">42</td><td class="mono">2026-10-01</td></tr></tbody>
+            </table></div>
+          </div>
+        </div>
+
+        <div data-group="tok" data-detail="w3" style="display:none">
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-2)">Minta Bt.</h2>
+          <p class="meta tone-warning" style="margin-bottom:var(--vt-space-4)"><span class="mono">ventdocs.storage_gb</span> · −18 tokens · overdraft in use</p>
+          <div class="glass card"><h3 class="section__title">No tokens left in any purchase.</h3>
+            <p class="meta">Overdraft up to 50 tokens; 18 currently drawn.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ 10. CONNECTORS ============================================================ -->
+  <section class="screen" id="connectors">
+    <h1 class="h1">Connectors</h1>
+
+    <div class="glass card" style="margin-bottom:var(--vt-space-4)">
+      <h2 class="section__title">Live switches</h2>
+      <p class="meta" style="margin-bottom:var(--vt-space-3)">Set in the environment by a person, never from this screen or from code.</p>
+      <ul class="switches" style="margin-bottom:var(--vt-space-3)">
+        <li><span class="mono">PAYMENTS_LIVE</span><span class="flag flag--off">Off</span></li>
+        <li><span class="mono">INVOICING_LIVE</span><span class="flag flag--off">Off</span></li>
+        <li><span class="mono">FX_LIVE</span><span class="flag flag--off">Off</span></li>
+        <li><span class="mono">LEDGER_AUTHORITATIVE</span><span class="flag flag--off">Off</span></li>
+        <li><span class="mono">VENTVAULT_ENABLED</span><span class="flag flag--off">Off</span></li>
+        <li><span class="mono">VENTMAIL_ENABLED</span><span class="flag flag--off">Off</span></li>
+        <li><span class="mono">FACILITATOR_LIVE</span><span class="flag flag--off">Off</span></li>
+      </ul>
+      <p class="meta">Payments driver: <span class="mono">stripe</span> · Invoicing driver: <span class="mono">szamlazz_hu</span>. With the null driver, a payments or invoicing switch that is on moves nothing.</p>
+    </div>
+
+    <div class="glass card" style="margin-bottom:var(--vt-space-4)">
+      <h2 class="section__title">Payment providers</h2>
+      <p class="meta" style="margin-bottom:var(--vt-space-3)">Credentials come from the environment, one set per deployment, until per-tenant keys are possible. There is no secret here to show or replace.</p>
+
+      <div class="provider-row provider-row--4">
+        <div><div style="font-weight:var(--vt-weight-semibold)">Stripe (teszt)</div><div class="meta mono">stripe</div></div>
+        <div><div class="tone-warning" style="font-weight:var(--vt-weight-semibold)">Test account</div><div class="meta">Credential: environment</div></div>
+        <div><div>Webhook endpoint configured</div><div class="meta">Verified 2026-09-15 11:02</div></div>
+        <div>
+          <div style="margin-bottom:var(--vt-space-2)">Takes new charges</div>
+          <div class="field"><textarea class="textarea" rows="2" placeholder="Reason (kept in the audit trail)"></textarea></div>
+          <button class="btn btn--glass btn--sm" onclick="demoNote(this)">Stop new charges</button>
+          <span class="confirm-note">Demo mockup — would confirm, then write nothing here.</span>
+        </div>
+      </div>
+
+      <div class="provider-row provider-row--4">
+        <div><div style="font-weight:var(--vt-weight-semibold)">Stripe (élő)</div><div class="meta mono">stripe</div></div>
+        <div><div class="tone-warning" style="font-weight:var(--vt-weight-semibold)">Live account</div><div class="meta">Credential: environment</div></div>
+        <div><div class="tone-warning">No webhook endpoint — provider events will not arrive</div><div class="meta">Not verified yet</div></div>
+        <div>
+          <div class="tone-warning" style="margin-bottom:var(--vt-space-2)">Stopped for new charges since 2026-09-20 08:00 — settlements, refunds and disputes under way continue</div>
+          <div class="meta" style="margin-bottom:var(--vt-space-2)">HUMAN-QUEUE #71 jóváhagyásra vár — production hitelesítő adatok ellenőrzés alatt</div>
+          <div class="field"><textarea class="textarea" rows="2" placeholder="Reason (kept in the audit trail)"></textarea></div>
+          <button class="btn btn--glass btn--sm" onclick="demoNote(this)">Resume new charges</button>
+          <span class="confirm-note">Demo mockup — no backend write.</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="glass card">
+      <h2 class="section__title">Invoicer</h2>
+      <p class="meta" style="margin-bottom:var(--vt-space-3)">At most one is active per tenant. Documents already created — issued or still pending — keep the account they started on; new ones start on the one you activate.</p>
+
+      <div class="provider-row provider-row--3">
+        <div><div style="font-weight:var(--vt-weight-semibold)">Számlázz.hu — éles fiók</div><div class="meta mono">szamlazz_hu</div></div>
+        <div class="tone-muted" style="font-weight:var(--vt-weight-semibold)">Active</div>
+        <div></div>
+      </div>
+      <div class="provider-row provider-row--3">
+        <div><div style="font-weight:var(--vt-weight-semibold)">Számlázz.hu — teszt fiók</div><div class="meta mono">szamlazz_hu</div></div>
+        <div class="tone-muted" style="font-weight:var(--vt-weight-semibold)">Inactive</div>
+        <div>
+          <div class="field"><textarea class="textarea" rows="2" placeholder="Reason (kept in the audit trail)"></textarea></div>
+          <button class="btn btn--glass btn--sm" onclick="demoNote(this)">Issue new documents on this account</button>
+          <span class="confirm-note">Demo mockup — no backend write.</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ 11. AUDIT ============================================================ -->
+  <section class="screen" id="audit">
+    <h1 class="h1">Audit</h1>
+
+    <p id="audit-filter-banner" style="display:none; margin-bottom:var(--vt-space-4)">
+      <span id="audit-filter-text" class="meta"></span> · <a onclick="auditClear()">Show everything</a>
+    </p>
+
+    <ol style="list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--vt-space-3)">
+      <li class="glass card" data-audit-entry data-res-type="customer" data-res-id="4f6a1c2e-8b3d-4a91-9c05-7e2f1a6b9d34">
+        <div style="display:flex; justify-content:space-between; gap:var(--vt-space-3); flex-wrap:wrap">
+          <span style="font-weight:var(--vt-weight-semibold)">customer.tax_identity_set</span>
+          <time class="meta mono">2026-09-04 10:12</time>
+        </div>
+        <p class="meta">Member 33445566-7788-49aa-8bcc-ddeeff001122 · HU</p>
+        <p class="meta">customer <a class="mono" onclick="auditFilter('customer','4f6a1c2e-8b3d-4a91-9c05-7e2f1a6b9d34')">4f6a1c2e-8b3d-4a91-9c05-7e2f1a6b9d34</a></p>
+        <dl style="display:flex; flex-direction:column; gap:var(--vt-space-1); margin:var(--vt-space-2) 0 0">
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">kind</dt><dd class="mono" style="margin:0">"domestic"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">country</dt><dd class="mono" style="margin:0">"HU"</dd></div>
+        </dl>
+        <p class="meta mono" style="margin-top:var(--vt-space-2)">Trace 5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b</p>
+      </li>
+
+      <li class="glass card" data-audit-entry data-res-type="subscription" data-res-id="7d2e9c41-5b8a-4f13-8e6d-2a9c0b4f7e18">
+        <div style="display:flex; justify-content:space-between; gap:var(--vt-space-3); flex-wrap:wrap">
+          <span style="font-weight:var(--vt-weight-semibold)">subscription.created</span>
+          <time class="meta mono">2026-09-28 09:03</time>
+        </div>
+        <p class="meta">Service client 44556677-8899-4aab-8ccd-deeff0011223</p>
+        <p class="meta">subscription <a class="mono" onclick="auditFilter('subscription','7d2e9c41-5b8a-4f13-8e6d-2a9c0b4f7e18')">7d2e9c41-5b8a-4f13-8e6d-2a9c0b4f7e18</a></p>
+        <dl style="display:flex; flex-direction:column; gap:var(--vt-space-1); margin:var(--vt-space-2) 0 0">
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">plan_version_id</dt><dd class="mono" style="margin:0">"1a9f3d6e-4c72-4e85-b031-9f6a2d8c5b17"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">currency</dt><dd class="mono" style="margin:0">"HUF"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">trial_days</dt><dd class="mono" style="margin:0">14</dd></div>
+        </dl>
+      </li>
+
+      <li class="glass card" data-audit-entry data-res-type="journal_entry" data-res-id="e3b0c442-98fc-4e1a-8b5c-2f6d9a1e7c34">
+        <div style="display:flex; justify-content:space-between; gap:var(--vt-space-3); flex-wrap:wrap">
+          <span style="font-weight:var(--vt-weight-semibold)">journal_entry.reversed</span>
+          <time class="meta mono">2026-09-20 14:22</time>
+        </div>
+        <p class="meta">ventPay itself</p>
+        <p class="meta">journal_entry <a class="mono" onclick="auditFilter('journal_entry','e3b0c442-98fc-4e1a-8b5c-2f6d9a1e7c34')">e3b0c442-98fc-4e1a-8b5c-2f6d9a1e7c34</a></p>
+        <dl style="display:flex; flex-direction:column; gap:var(--vt-space-1); margin:var(--vt-space-2) 0 0">
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">description</dt><dd class="mono" style="margin:0">"Reversal — misbooked PSP fee from an earlier period"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">currency</dt><dd class="mono" style="margin:0">"HUF"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">debit_total_minor</dt><dd class="mono" style="margin:0">1240</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">reverses_entry_id</dt><dd class="mono" style="margin:0">"9c1d4e7a-3f28-4b96-a5c0-6e8b2d4f1a90"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">approved_by</dt><dd class="mono" style="margin:0">null</dd></div>
+        </dl>
+        <p class="meta mono" style="margin-top:var(--vt-space-2)">Trace 6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b9c</p>
+      </li>
+
+      <li class="glass card" data-audit-entry data-res-type="gateway_account" data-res-id="c3d4e5f6-7a89-4bcd-9ef0-123456789abc">
+        <div style="display:flex; justify-content:space-between; gap:var(--vt-space-3); flex-wrap:wrap">
+          <span style="font-weight:var(--vt-weight-semibold)">gateway_account.new_charges_stopped</span>
+          <time class="meta mono">2026-09-20 08:00</time>
+        </div>
+        <p class="meta">Member 11223344-5566-4788-99aa-bbccddeeff00 · HU</p>
+        <p class="meta">gateway_account <a class="mono" onclick="auditFilter('gateway_account','c3d4e5f6-7a89-4bcd-9ef0-123456789abc')">c3d4e5f6-7a89-4bcd-9ef0-123456789abc</a></p>
+        <dl style="display:flex; flex-direction:column; gap:var(--vt-space-1); margin:var(--vt-space-2) 0 0">
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">provider</dt><dd class="mono" style="margin:0">"stripe"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">reason</dt><dd class="mono" style="margin:0">"HUMAN-QUEUE #71 jóváhagyásra vár"</dd></div>
+        </dl>
+      </li>
+
+      <li class="glass card" data-audit-entry data-res-type="dunning_process" data-res-id="d4e5f6a7-8b90-4cde-9f01-23456789abcd">
+        <div style="display:flex; justify-content:space-between; gap:var(--vt-space-3); flex-wrap:wrap">
+          <span style="font-weight:var(--vt-weight-semibold)">dunning.rescheduled</span>
+          <time class="meta mono">2026-09-25 15:40</time>
+        </div>
+        <p class="meta">Member 22334455-6677-4899-8abb-ccddeeff0011 · HU</p>
+        <p class="meta">dunning_process <a class="mono" onclick="auditFilter('dunning_process','d4e5f6a7-8b90-4cde-9f01-23456789abcd')">d4e5f6a7-8b90-4cde-9f01-23456789abcd</a></p>
+        <dl style="display:flex; flex-direction:column; gap:var(--vt-space-1); margin:var(--vt-space-2) 0 0">
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">reason</dt><dd class="mono" style="margin:0">"Ügyfél kérésére, telefonon egyeztetve"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">from</dt><dd class="mono" style="margin:0">"2026-09-26T09:00:00Z"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">requested</dt><dd class="mono" style="margin:0">"2026-09-25T15:40:00Z"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">to</dt><dd class="mono" style="margin:0">"2026-09-29T09:00:00+02:00"</dd></div>
+        </dl>
+      </li>
+
+      <li class="glass card" data-audit-entry data-res-type="accounting_period" data-res-id="2026-08">
+        <div style="display:flex; justify-content:space-between; gap:var(--vt-space-3); flex-wrap:wrap">
+          <span style="font-weight:var(--vt-weight-semibold)">accounting_period.closed</span>
+          <time class="meta mono">2026-09-01 00:05</time>
+        </div>
+        <p class="meta">Member 11223344-5566-4788-99aa-bbccddeeff00 · HU</p>
+        <p class="meta">accounting_period <a class="mono" onclick="auditFilter('accounting_period','2026-08')">2026-08</a></p>
+        <dl style="display:flex; flex-direction:column; gap:var(--vt-space-1); margin:var(--vt-space-2) 0 0">
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">closed_by</dt><dd class="mono" style="margin:0">"11223344-5566-4788-99aa-bbccddeeff00"</dd></div>
+        </dl>
+      </li>
+    </ol>
+    <a class="mono" style="display:inline-block; margin-top:var(--vt-space-5)">Older entries</a>
+  </section>
+
+</main>
+</div>
+
+<nav class="dock" id="dock"></nav>
+
+<script>
+const SCREENS = [
+  ['dashboard','Dashboard'],['subscriptions','Subscriptions'],['customers','Customers'],
+  ['catalog','Catalogue'],['documents','Billing documents'],['payments','Payments'],
+  ['dunning','Dunning'],['ledger','Ledger'],['tokens','Tokens'],
+  ['connectors','Connectors'],['audit','Audit'],
+];
+
+function buildChrome(){
+  const dock = document.getElementById('dock');
+  const side = document.getElementById('side-nav');
+  SCREENS.forEach(([id,label])=>{
+    const b = document.createElement('button');
+    b.className='dock__btn'; b.dataset.go=id; b.textContent=label; b.onclick=()=>go(id);
+    dock.appendChild(b);
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.dataset.go=id; a.textContent=label; a.onclick=()=>go(id);
+    li.appendChild(a); side.appendChild(li);
+  });
+}
+
+function go(id){
+  document.querySelectorAll('.screen').forEach(s=>{
+    if(s.id===id){
+      s.style.display='block';
+      requestAnimationFrame(()=>requestAnimationFrame(()=>s.classList.add('is-shown')));
+    } else {
+      s.classList.remove('is-shown');
+      s.style.display='none';
+    }
+  });
+  document.querySelectorAll('.dock__btn').forEach(b=>b.classList.toggle('is-active', b.dataset.go===id));
+  document.querySelectorAll('#side-nav a').forEach(a=>a.toggleAttribute('aria-current', a.dataset.go===id) || a.setAttribute('aria-current', a.dataset.go===id?'page':'false'));
+  document.querySelectorAll('#side-nav a').forEach(a=>{ if(a.dataset.go===id){a.setAttribute('aria-current','page');} else {a.removeAttribute('aria-current');}});
+  window.scrollTo(0,0);
+}
+
+function toggleReducedMotion(){
+  const root = document.documentElement;
+  const on = root.classList.toggle('force-reduced-motion');
+  document.getElementById('motion-toggle').textContent = 'Reduced motion: ' + (on?'on':'off');
+}
+
+function catalogTab(name){
+  document.querySelectorAll('[data-cat-tab]').forEach(el=>el.classList.toggle('is-active', el.dataset.catTab===name));
+  document.querySelectorAll('[data-cat-panel]').forEach(el=>{ el.style.display = el.dataset.catPanel===name ? '' : 'none'; });
+}
+
+function ledgerTab(name){
+  document.querySelectorAll('[data-led-tab]').forEach(el=>el.classList.toggle('is-active', el.dataset.ledTab===name));
+  document.querySelectorAll('[data-led-panel]').forEach(el=>{ el.style.display = el.dataset.ledPanel===name ? '' : 'none'; });
+}
+
+function auditFilter(type,resId,label){
+  document.getElementById('audit-filter-banner').style.display='';
+  document.getElementById('audit-filter-text').textContent = 'History of ' + type + ' ' + resId;
+  document.querySelectorAll('[data-audit-entry]').forEach(el=>{
+    el.style.display = (el.dataset.resType===type && el.dataset.resId===resId) ? '' : 'none';
+  });
+}
+function auditClear(){
+  document.getElementById('audit-filter-banner').style.display='none';
+  document.querySelectorAll('[data-audit-entry]').forEach(el=>{ el.style.display=''; });
+}
+
+function demoNote(el){
+  const note = el.parentElement.querySelector('.confirm-note');
+  if(!note) return;
+  note.classList.add('is-shown');
+  clearTimeout(note._t);
+  note._t = setTimeout(()=>note.classList.remove('is-shown'), 2600);
+}
+
+function select(group,id){
+  document.querySelectorAll(`[data-group="${group}"][data-row]`).forEach(el=>el.classList.toggle('is-active', el.dataset.row===id));
+  document.querySelectorAll(`[data-group="${group}"][data-detail]`).forEach(el=>{ el.style.display = el.dataset.detail===id ? '' : 'none'; });
+}
+
+buildChrome();
+go('dashboard');
+</script>
+</body>
+</html>
