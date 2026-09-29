@@ -127,7 +127,11 @@ code,.mono{font-family:var(--vt-font-mono); font-variant-numeric:tabular-nums;}
 .pill[aria-current='page']{background:var(--vt-surface); color:var(--vt-text);}
 .tag{font-size:var(--vt-fs-caption); letter-spacing:var(--vt-tracking-wide); text-transform:uppercase;}
 .flag{padding:var(--vt-space-1) var(--vt-space-2); border-radius:var(--vt-radius-full); font-size:var(--vt-fs-caption);}
-.flag--on{background:var(--vt-color-success); color:#04150E;}
+/* No --vt-on-success / on-light-surface text token exists in @venture-co-group/design
+   (checked node_modules/@venture-co-group/design/dist/tokens.css) — only --vt-on-accent,
+   which is for the accent background, not the success one. --vt-bg is the nearest token
+   that reads well on the light success fill; a real --vt-on-success token is a genuine gap. */
+.flag--on{background:var(--vt-color-success); color:var(--vt-bg);}
 .flag--off{background:var(--vt-surface); color:var(--vt-text-muted);}
 .tone-warning{color:var(--vt-color-warning);}
 .tone-danger{color:var(--vt-color-danger);}
@@ -180,7 +184,7 @@ table.vt tbody tr:hover td{background:var(--vt-glass-thin-fill);}
 .rail--accent{color:var(--vt-accent);}
 .rail--warning{color:var(--vt-color-warning);}
 .rail--danger{color:var(--vt-color-danger);}
-.rail--muted{color:var(--vt-text-subtle);}
+.rail--muted{color:var(--vt-text-muted);}
 .rail--broken .rail__line::after{content:''; position:absolute; inset-block:0; left:50%; width:var(--vt-space-2); background:var(--vt-bg); transform:translateX(-50%);}
 @media (prefers-reduced-motion: reduce){
   .rail__glow::after{animation:none; display:none;}
@@ -302,7 +306,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
     <div class="topbar__brand"><b>ventPay</b><span class="topbar__env">admin · dev.ventpay.app · mockup, spec ch. 20</span></div>
     <div class="topbar__right">
       <button class="btn btn--glass btn--sm" id="motion-toggle" onclick="toggleReducedMotion()">Reduced motion: off</button>
-      <span class="topbar__id">Vezér Tamás Dániel · owner</span>
+      <span class="topbar__id">Példa Adminisztrátor · owner</span>
     </div>
   </header>
 
@@ -486,16 +490,16 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
     <div class="mdgrid">
       <ul class="list">
         <li class="row is-active" data-group="customers" data-row="c1" onclick="select('customers','c1')">
-          <div class="row__top"><span>Zenit Consulting Kft.</span></div>
-          <div class="row__bottom"><span>billing@zenitconsulting.hu</span><span>Since 2025-11-03</span></div>
+          <div class="row__top"><span>Példa Ügyfél Kft.</span></div>
+          <div class="row__bottom"><span>pelda@example.test</span><span>Since 2025-11-03</span></div>
         </li>
         <li class="row" data-group="customers" data-row="c2" onclick="select('customers','c2')">
-          <div class="row__top"><span>Lucas Bergmann</span></div>
-          <div class="row__bottom"><span>lucas.bergmann@webmail.de</span><span>Since 2026-02-14</span></div>
+          <div class="row__top"><span>Teszt Éva (példa)</span></div>
+          <div class="row__bottom"><span>teszt.eva@example.test</span><span>Since 2026-02-14</span></div>
         </li>
         <li class="row" data-group="customers" data-row="c3" onclick="select('customers','c3')">
-          <div class="row__top"><span>Present Consulting Kft.</span></div>
-          <div class="row__bottom"><span>info@presentconsulting.hu</span><span>Since 2024-06-20</span></div>
+          <div class="row__top"><span>Minta Bt.</span></div>
+          <div class="row__bottom"><span>info@example.test</span><span>Since 2024-06-20</span></div>
         </li>
         <li><a class="mono">Load more</a></li>
       </ul>
@@ -505,17 +509,17 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
           <div class="panelgrid">
             <div><h2 class="section__title">Profile</h2>
               <dl class="facts">
-                <div class="fact"><dt class="label">E-mail</dt><dd>billing@zenitconsulting.hu</dd></div>
-                <div class="fact"><dt class="label">Reference in the consuming app</dt><dd class="mono">ext_cust_8841</dd></div>
+                <div class="fact"><dt class="label">E-mail</dt><dd>pelda@example.test</dd></div>
+                <div class="fact"><dt class="label">Reference in the consuming app</dt><dd class="mono">app:customer-0001</dd></div>
                 <div class="fact"><dt class="label">Customer since</dt><dd>2025-11-03</dd></div>
               </dl>
             </div>
             <div><h2 class="section__title">Billing</h2>
               <dl class="facts">
                 <div class="fact"><dt class="label">Billing currency</dt><dd>HUF</dd></div>
-                <div class="fact"><dt class="label">Invoices go to</dt><dd>billing@zenitconsulting.hu</dd></div>
-                <div class="fact"><dt class="label">Billing address</dt><dd>Ferenc krt. 22.<br>1092 Budapest<br>HU</dd></div>
-                <div class="fact"><dt class="label">Tax identity</dt><dd><span class="mono">HU12345676</span> · HU<br><span class="meta">Confirmed on 2025-11-04</span></dd></div>
+                <div class="fact"><dt class="label">Invoices go to</dt><dd>pelda@example.test</dd></div>
+                <div class="fact"><dt class="label">Billing address</dt><dd>Példa utca 1.<br>1092 Budapest<br>HU</dd></div>
+                <div class="fact"><dt class="label">Tax identity</dt><dd class="tone-warning">No tax identity on file.</dd></div>
               </dl>
             </div>
             <div><h2 class="section__title">Payment methods</h2>
@@ -530,7 +534,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
           <div class="panelgrid">
             <div><h2 class="section__title">Profile</h2>
               <dl class="facts">
-                <div class="fact"><dt class="label">E-mail</dt><dd>lucas.bergmann@webmail.de</dd></div>
+                <div class="fact"><dt class="label">E-mail</dt><dd>teszt.eva@example.test</dd></div>
                 <div class="fact"><dt class="label">Reference in the consuming app</dt><dd>—</dd></div>
                 <div class="fact"><dt class="label">Customer since</dt><dd>2026-02-14</dd></div>
               </dl>
@@ -538,7 +542,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
             <div><h2 class="section__title">Billing</h2>
               <dl class="facts">
                 <div class="fact"><dt class="label">Billing currency</dt><dd>EUR</dd></div>
-                <div class="fact"><dt class="label">Invoices go to</dt><dd>lucas.bergmann@webmail.de</dd></div>
+                <div class="fact"><dt class="label">Invoices go to</dt><dd>teszt.eva@example.test</dd></div>
                 <div class="fact"><dt class="label">Billing address</dt><dd class="tone-warning">No billing address yet — an invoice cannot be issued without one.</dd></div>
                 <div class="fact"><dt class="label">Tax identity</dt><dd class="tone-warning">No tax identity on file.</dd></div>
               </dl>
@@ -553,16 +557,16 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
           <div class="panelgrid">
             <div><h2 class="section__title">Profile</h2>
               <dl class="facts">
-                <div class="fact"><dt class="label">E-mail</dt><dd>info@presentconsulting.hu</dd></div>
-                <div class="fact"><dt class="label">Reference in the consuming app</dt><dd class="mono">ext_cust_2290</dd></div>
+                <div class="fact"><dt class="label">E-mail</dt><dd>info@example.test</dd></div>
+                <div class="fact"><dt class="label">Reference in the consuming app</dt><dd class="mono">app:customer-0002</dd></div>
                 <div class="fact"><dt class="label">Customer since</dt><dd>2024-06-20</dd></div>
               </dl>
             </div>
             <div><h2 class="section__title">Billing</h2>
               <dl class="facts">
                 <div class="fact"><dt class="label">Billing currency</dt><dd>HUF</dd></div>
-                <div class="fact"><dt class="label">Invoices go to</dt><dd>info@presentconsulting.hu</dd></div>
-                <div class="fact"><dt class="label">Billing address</dt><dd>Váci út 91.<br>1139 Budapest<br>HU</dd></div>
+                <div class="fact"><dt class="label">Invoices go to</dt><dd>info@example.test</dd></div>
+                <div class="fact"><dt class="label">Billing address</dt><dd>Minta utca 3.<br>1139 Budapest<br>HU</dd></div>
                 <div class="fact"><dt class="label">Tax identity</dt><dd><span class="mono">HU87654321</span> · HU<br><span class="meta">Confirmed on 2024-06-21</span></dd></div>
               </dl>
             </div>
@@ -626,7 +630,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
                     <tr><td class="mono">HUF</td><td>1 month</td><td>Flat</td><td class="r mono">12900 HUF</td></tr>
                     <tr><td class="mono">EUR</td><td>1 month</td><td>Flat</td><td class="r mono">32.00 EUR</td></tr>
                     <tr><td class="mono">HUF</td><td>1 month</td><td>Tiered, graduated<br><span class="meta mono">pages.generated</span></td>
-                      <td class="r mono">Up to 1000: 3.50 HUF<br>Above: 2.80 HUF + 1200 HUF</td></tr>
+                      <td class="r mono">Up to 1000: 4 HUF<br>Above: 3 HUF + 1200 HUF</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -727,27 +731,27 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
     <div class="mdgrid">
       <ul class="list">
         <li class="row is-active" data-group="docs" data-row="d1" onclick="select('docs','d1')">
-          <div class="row__top"><span>Zenit Consulting Kft.</span><span class="status status--open">Open</span></div>
+          <div class="row__top"><span>Példa Ügyfél Kft.</span><span class="status status--open">Open</span></div>
           <div class="row__bottom"><span>2026-09-01 – 2026-09-30</span><span class="mono">54483 HUF</span></div>
         </li>
         <li class="row" data-group="docs" data-row="d2" onclick="select('docs','d2')">
-          <div class="row__top"><span>Anna Fischer</span><span class="status status--paid">Paid</span></div>
+          <div class="row__top"><span>Minta Klára (példa)</span><span class="status status--paid">Paid</span></div>
           <div class="row__bottom"><span>2026-08-14 – 2026-09-13</span><span class="mono">38.08 EUR</span></div>
         </li>
         <li class="row" data-group="docs" data-row="d3" onclick="select('docs','d3')">
-          <div class="row__top"><span>Prime Facility Kft.</span><span class="status status--draft">Draft</span></div>
+          <div class="row__top"><span>Alfa Teszt Kft.</span><span class="status status--draft">Draft</span></div>
           <div class="row__bottom"><span>2026-09-28 – 2026-10-27</span><span class="mono">19900 HUF</span></div>
         </li>
         <li class="row" data-group="docs" data-row="d4" onclick="select('docs','d4')">
-          <div class="row__top"><span>Border Analytics Kft.</span><span class="status status--uncollectible">Written off</span></div>
+          <div class="row__top"><span>Próba Elemző Kft. (példa)</span><span class="status status--uncollectible">Written off</span></div>
           <div class="row__bottom"><span>2026-07-10 – 2026-08-09</span><span class="mono">81534 HUF</span></div>
         </li>
         <li class="row" data-group="docs" data-row="d5" onclick="select('docs','d5')">
-          <div class="row__top"><span>Kovács Ügyvédi Iroda</span><span class="status status--void">Void</span></div>
+          <div class="row__top"><span>Sablon Ügyvédi Iroda (példa)</span><span class="status status--void">Void</span></div>
           <div class="row__bottom"><span>2026-09-12 – 2026-10-11</span><span class="mono">0 HUF</span></div>
         </li>
         <li class="row" data-group="docs" data-row="d6" onclick="select('docs','d6')">
-          <div class="row__top"><span>Sixtep Media Kft.</span><span class="status status--credited">Credited</span></div>
+          <div class="row__top"><span>Kísérleti Média Kft. (példa)</span><span class="status status--credited">Credited</span></div>
           <div class="row__bottom"><span>2026-08-01 – 2026-08-31</span><span class="mono">0 HUF</span></div>
         </li>
         <li><a class="mono">Load more</a></li>
@@ -756,7 +760,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
       <div>
         <!-- D1 open -->
         <div data-group="docs" data-detail="d1">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Zenit Consulting Kft. <span class="status status--open">Open</span></h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Példa Ügyfél Kft. <span class="status status--open">Open</span></h2>
           <div class="panelgrid">
             <div class="glass card"><h3 class="section__title">Amounts</h3>
               <dl class="facts">
@@ -772,7 +776,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
               <dl class="facts">
                 <div class="fact"><dt class="label">Period</dt><dd>2026-09-01 – 2026-09-30</dd></div>
                 <div class="fact"><dt class="label">Finalized</dt><dd>2026-09-01</dd></div>
-                <div class="fact"><dt class="label">Customer</dt><dd><a onclick="go('customers'); select('customers','c1')">Zenit Consulting Kft.</a></dd></div>
+                <div class="fact"><dt class="label">Customer</dt><dd><a onclick="go('customers'); select('customers','c1')">Példa Ügyfél Kft.</a></dd></div>
               </dl>
             </div>
             <div class="glass card"><h3 class="section__title">Tax</h3>
@@ -811,7 +815,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
 
         <!-- D2 paid -->
         <div data-group="docs" data-detail="d2" style="display:none">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Anna Fischer <span class="status status--paid">Paid</span></h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Minta Klára (példa) <span class="status status--paid">Paid</span></h2>
           <div class="panelgrid">
             <div class="glass card"><h3 class="section__title">Amounts</h3>
               <dl class="facts">
@@ -847,7 +851,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
 
         <!-- D3 draft -->
         <div data-group="docs" data-detail="d3" style="display:none">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Prime Facility Kft. <span class="status status--draft">Draft</span></h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Alfa Teszt Kft. <span class="status status--draft">Draft</span></h2>
           <div class="panelgrid">
             <div class="glass card"><h3 class="section__title">Amounts</h3>
               <dl class="facts">
@@ -871,7 +875,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
 
         <!-- D4 uncollectible -->
         <div data-group="docs" data-detail="d4" style="display:none">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Border Analytics Kft. <span class="status status--uncollectible">Written off</span></h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Próba Elemző Kft. (példa) <span class="status status--uncollectible">Written off</span></h2>
           <div class="panelgrid">
             <div class="glass card"><h3 class="section__title">Amounts</h3>
               <dl class="facts">
@@ -905,7 +909,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
 
         <!-- D5 void -->
         <div data-group="docs" data-detail="d5" style="display:none">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Kovács Ügyvédi Iroda <span class="status status--void">Void</span></h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Sablon Ügyvédi Iroda (példa) <span class="status status--void">Void</span></h2>
           <div class="panelgrid">
             <div class="glass card"><h3 class="section__title">Amounts</h3>
               <dl class="facts"><div class="fact"><dt class="label">Total</dt><dd class="mono">47200 HUF</dd></div><div class="fact"><dt class="label">Owed</dt><dd class="mono">0 HUF</dd></div></dl>
@@ -921,7 +925,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
 
         <!-- D6 credited -->
         <div data-group="docs" data-detail="d6" style="display:none">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Sixtep Media Kft. <span class="status status--credited">Credited</span></h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Kísérleti Média Kft. (példa) <span class="status status--credited">Credited</span></h2>
           <div class="panelgrid">
             <div class="glass card"><h3 class="section__title">Amounts</h3>
               <dl class="facts">
@@ -955,23 +959,23 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
     <div class="mdgrid">
       <ul class="list">
         <li class="row is-active" data-group="pays" data-row="pay1" onclick="select('pays','pay1')">
-          <div class="row__top"><span>Zenit Consulting Kft.</span><span class="mono">54483 HUF</span></div>
+          <div class="row__top"><span>Példa Ügyfél Kft.</span><span class="mono">54483 HUF</span></div>
           <div class="row__bottom"><span>2026-09-27 10:14</span><span>Processing</span></div>
         </li>
         <li class="row" data-group="pays" data-row="pay2" onclick="select('pays','pay2')">
-          <div class="row__top"><span>Anna Fischer</span><span class="mono">38.08 EUR</span></div>
+          <div class="row__top"><span>Minta Klára (példa)</span><span class="mono">38.08 EUR</span></div>
           <div class="row__bottom"><span>Settled 2026-08-14</span><span class="tone-success">Succeeded</span></div>
         </li>
         <li class="row" data-group="pays" data-row="pay3" onclick="select('pays','pay3')">
-          <div class="row__top"><span>Present Consulting Kft.</span><span class="mono">81534 HUF</span></div>
+          <div class="row__top"><span>Minta Bt.</span><span class="mono">81534 HUF</span></div>
           <div class="row__bottom"><span>Failure: card_declined</span><span class="tone-danger">Failed</span></div>
         </li>
         <li class="row" data-group="pays" data-row="pay4" onclick="select('pays','pay4')">
-          <div class="row__top"><span>Kovács Ügyvédi Iroda</span><span class="mono">47200 HUF</span></div>
+          <div class="row__top"><span>Sablon Ügyvédi Iroda (példa)</span><span class="mono">47200 HUF</span></div>
           <div class="row__bottom"><span>2026-09-28 08:51</span><span class="tone-warning">Customer action needed</span></div>
         </li>
         <li class="row" data-group="pays" data-row="pay5" onclick="select('pays','pay5')">
-          <div class="row__top"><span>Border Analytics Kft.</span><span class="mono">19900 HUF</span></div>
+          <div class="row__top"><span>Próba Elemző Kft. (példa)</span><span class="mono">19900 HUF</span></div>
           <div class="row__bottom"><span>2026-09-29 07:40</span><span class="tone-warning">Awaiting a payment method</span></div>
         </li>
         <li><a class="mono">Load more</a></li>
@@ -979,7 +983,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
 
       <div>
         <div data-group="pays" data-detail="pay1">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-3)">Zenit Consulting Kft.</h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-3)">Példa Ügyfél Kft.</h2>
           <div class="glass card" style="margin-bottom:var(--vt-space-4)">
             <div class="rail rail--accent" style="margin-bottom:var(--vt-space-4)"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:60%"></span></div><span class="rail__label">Processing</span></div>
             <dl class="facts factgrid">
@@ -1001,7 +1005,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
         </div>
 
         <div data-group="pays" data-detail="pay2" style="display:none">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-3)">Anna Fischer</h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-3)">Minta Klára (példa)</h2>
           <div class="glass card" style="margin-bottom:var(--vt-space-4)">
             <div class="rail rail--accent" style="margin-bottom:var(--vt-space-4)"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:100%"></span></div><span class="rail__label">Succeeded</span></div>
             <dl class="facts factgrid">
@@ -1020,7 +1024,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
         </div>
 
         <div data-group="pays" data-detail="pay3" style="display:none">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-3)">Present Consulting Kft.</h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-3)">Minta Bt.</h2>
           <div class="glass card" style="margin-bottom:var(--vt-space-4)">
             <div class="rail rail--danger rail--broken" style="margin-bottom:var(--vt-space-4)"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:100%"></span></div><span class="rail__label">Failed</span></div>
             <dl class="facts factgrid">
@@ -1049,7 +1053,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
         </div>
 
         <div data-group="pays" data-detail="pay4" style="display:none">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-3)">Kovács Ügyvédi Iroda</h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-3)">Sablon Ügyvédi Iroda (példa)</h2>
           <div class="glass card">
             <div class="rail rail--warning" style="margin-bottom:var(--vt-space-4)"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:25%"></span></div><span class="rail__label">Customer action needed</span></div>
             <dl class="facts factgrid">
@@ -1061,7 +1065,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
         </div>
 
         <div data-group="pays" data-detail="pay5" style="display:none">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-3)">Border Analytics Kft.</h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-3)">Próba Elemző Kft. (példa)</h2>
           <div class="glass card">
             <div class="rail rail--warning" style="margin-bottom:var(--vt-space-4)"><div class="rail__line"><span class="rail__glow"></span><span class="rail__marker" style="left:0%"></span></div><span class="rail__label">Awaiting a payment method</span></div>
             <dl class="facts factgrid">
@@ -1080,23 +1084,23 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
     <div class="mdgrid">
       <ul class="list">
         <li class="row is-active" data-group="dun" data-row="dp1" onclick="select('dun','dp1')">
-          <div class="row__top"><span>Present Consulting Kft.</span><span class="tone-warning tag">In progress</span></div>
+          <div class="row__top"><span>Minta Bt.</span><span class="tone-warning tag">In progress</span></div>
           <div class="row__bottom"><span>Started 2026-09-20</span><span>Attempt 2 of 4</span></div>
         </li>
         <li class="row" data-group="dun" data-row="dp2" onclick="select('dun','dp2')">
-          <div class="row__top"><span>Kovács Ügyvédi Iroda</span><span class="tone-warning tag">Waiting for the customer</span></div>
+          <div class="row__top"><span>Sablon Ügyvédi Iroda (példa)</span><span class="tone-warning tag">Waiting for the customer</span></div>
           <div class="row__bottom"><span>Started 2026-09-14</span><span>Attempt 3 of 4</span></div>
         </li>
         <li class="row" data-group="dun" data-row="dp3" onclick="select('dun','dp3')">
-          <div class="row__top"><span>Border Analytics Kft.</span><span class="tone-danger tag">Exhausted</span></div>
+          <div class="row__top"><span>Próba Elemző Kft. (példa)</span><span class="tone-danger tag">Exhausted</span></div>
           <div class="row__bottom"><span>Started 2026-07-10</span><span>Attempt 4 of 4</span></div>
         </li>
         <li class="row" data-group="dun" data-row="dp4" onclick="select('dun','dp4')">
-          <div class="row__top"><span>Sixtep Media Kft.</span><span class="tone-success tag">Recovered</span></div>
+          <div class="row__top"><span>Kísérleti Média Kft. (példa)</span><span class="tone-success tag">Recovered</span></div>
           <div class="row__bottom"><span>Started 2026-08-02</span><span>Attempt 1 of 4</span></div>
         </li>
         <li class="row" data-group="dun" data-row="dp5" onclick="select('dun','dp5')">
-          <div class="row__top"><span>Nagy Bence</span><span class="meta tag">Stopped</span></div>
+          <div class="row__top"><span>Példa Bence (minta)</span><span class="meta tag">Stopped</span></div>
           <div class="row__bottom"><span>Started 2026-09-18</span><span>Attempt 1 of 4</span></div>
         </li>
         <li><a class="mono">Load more</a></li>
@@ -1104,7 +1108,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
 
       <div>
         <div data-group="dun" data-detail="dp1">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Present Consulting Kft. <span class="tone-warning tag">In progress</span></h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Minta Bt. <span class="tone-warning tag">In progress</span></h2>
           <div class="glass card" style="margin-bottom:var(--vt-space-4)">
             <h3 class="section__title">Schedule</h3>
             <p class="tone-warning" style="margin:0 0 var(--vt-space-3)">Next attempt: 2026-10-02 09:00</p>
@@ -1147,7 +1151,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
         </div>
 
         <div data-group="dun" data-detail="dp2" style="display:none">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Kovács Ügyvédi Iroda <span class="tone-warning tag">Waiting for the customer</span></h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Sablon Ügyvédi Iroda (példa) <span class="tone-warning tag">Waiting for the customer</span></h2>
           <div class="glass card">
             <h3 class="section__title">Schedule</h3>
             <p class="tone-warning" style="margin:0 0 var(--vt-space-3)">Next attempt: 2026-09-30 09:00 (customer action pending — 3-D Secure)</p>
@@ -1161,7 +1165,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
         </div>
 
         <div data-group="dun" data-detail="dp3" style="display:none">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Border Analytics Kft. <span class="tone-danger tag">Exhausted</span></h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Próba Elemző Kft. (példa) <span class="tone-danger tag">Exhausted</span></h2>
           <div class="glass card">
             <h3 class="section__title">Schedule</h3>
             <ol style="list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--vt-space-2)">
@@ -1175,12 +1179,12 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
         </div>
 
         <div data-group="dun" data-detail="dp4" style="display:none">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Sixtep Media Kft. <span class="tone-success tag">Recovered</span></h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Kísérleti Média Kft. (példa) <span class="tone-success tag">Recovered</span></h2>
           <p class="meta">Ended 2026-08-05 — the customer paid on the first retry.</p>
         </div>
 
         <div data-group="dun" data-detail="dp5" style="display:none">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Nagy Bence <span class="meta tag">Stopped</span></h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-4)">Példa Bence (minta) <span class="meta tag">Stopped</span></h2>
           <p class="meta">Ended 2026-09-19 — stopped by support after the customer opened a ticket about a duplicate charge.</p>
         </div>
       </div>
@@ -1206,15 +1210,19 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
           <caption>Balances by account</caption>
           <thead><tr><th>Account</th><th>Name</th><th>Type</th><th class="r">Balance</th><th class="r">Balance in HUF</th><th class="r">Lines</th></tr></thead>
           <tbody>
-            <tr><td class="mono">1000</td><td>Cash — Stripe payouts</td><td>Asset</td><td class="r mono">812400 HUF D</td><td class="r mono">812400 HUF D</td><td class="r mono">42</td></tr>
-            <tr><td class="mono">1200</td><td>Accounts receivable (HUF)</td><td>Asset</td><td class="r mono">154017 HUF D</td><td class="r mono">154017 HUF D</td><td class="r mono">16</td></tr>
-            <tr><td class="mono">1201</td><td>Accounts receivable (EUR)</td><td>Asset</td><td class="r mono">38.08 EUR D</td><td class="r mono">15380 HUF D</td><td class="r mono">2</td></tr>
-            <tr><td class="mono">2100</td><td>VAT payable</td><td>Liability</td><td class="r mono">28917 HUF C</td><td class="r mono">28917 HUF C</td><td class="r mono">9</td></tr>
-            <tr><td class="mono">3000</td><td>Owner's equity</td><td>Equity</td><td class="r mono">0 HUF C</td><td class="r mono">0 HUF C</td><td class="r mono">0</td></tr>
-            <tr><td class="mono">4000</td><td>Revenue — Subscriptions</td><td>Revenue</td><td class="r mono">742900 HUF C</td><td class="r mono">742900 HUF C</td><td class="r mono">54</td></tr>
-            <tr><td class="mono">5000</td><td>Refund expense</td><td>Expense</td><td class="r mono">24000 HUF D</td><td class="r mono">24000 HUF D</td><td class="r mono">2</td></tr>
+            <tr><td class="mono">1100</td><td>PSP receivable</td><td>Asset</td><td class="r mono">19450 HUF D</td><td class="r mono">19450 HUF D</td><td class="r mono">3</td></tr>
+            <tr><td class="mono">1200</td><td>Accounts receivable</td><td>Asset</td><td class="r mono">5083 HUF D</td><td class="r mono">5083 HUF D</td><td class="r mono">7</td></tr>
+            <tr><td class="mono">2100</td><td>VAT payable</td><td>Liability</td><td class="r mono">22433 HUF C</td><td class="r mono">22433 HUF C</td><td class="r mono">6</td></tr>
+            <tr><td class="mono">2300</td><td>Token liability</td><td>Liability</td><td class="r mono">4407 HUF C</td><td class="r mono">4407 HUF C</td><td class="r mono">2</td></tr>
+            <tr><td class="mono">2400</td><td>Refund liability</td><td>Liability</td><td class="r mono">4000 HUF C</td><td class="r mono">4000 HUF C</td><td class="r mono">2</td></tr>
+            <tr><td class="mono">4100</td><td>Subscription revenue</td><td>Revenue</td><td class="r mono">69777 HUF C</td><td class="r mono">69777 HUF C</td><td class="r mono">5</td></tr>
+            <tr><td class="mono">4200</td><td>Token revenue</td><td>Revenue</td><td class="r mono">8900 HUF C</td><td class="r mono">8900 HUF C</td><td class="r mono">1</td></tr>
+            <tr><td class="mono">5100</td><td>PSP fee</td><td>Expense</td><td class="r mono">1650 HUF D</td><td class="r mono">1650 HUF D</td><td class="r mono">2</td></tr>
+            <tr><td class="mono">5200</td><td>Chargeback fee</td><td>Expense</td><td class="r mono">1800 HUF D</td><td class="r mono">1800 HUF D</td><td class="r mono">1</td></tr>
+            <tr><td class="mono">5300</td><td>FX difference</td><td>Expense</td><td class="r mono">81534 HUF D</td><td class="r mono">81534 HUF D</td><td class="r mono">1</td></tr>
           </tbody>
         </table></div>
+        <p class="meta" style="margin-top:var(--vt-space-3)">Debits 109517 HUF = credits 109517 HUF. Accounts 1300 (bank) and 2500 (merchant payable) are seeded but inactive until the v2 facilitator mode; 2200 and 4300 are seeded but nothing posts to them yet (docs/szamlatukor.md §1, §3.3). 5300 today books bad-debt write-offs only, never an actual exchange-rate difference — a naming question still open at HUMAN-QUEUE #1.</p>
       </div>
     </div>
 
@@ -1222,43 +1230,59 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
       <ol style="list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--vt-space-3)">
         <li class="glass card">
           <div style="display:flex; flex-wrap:wrap; gap:var(--vt-space-3); align-items:baseline; margin-bottom:var(--vt-space-2)">
-            <span style="font-weight:var(--vt-weight-semibold)">Invoice OPEN-2026-000412 finalized</span>
+            <span style="font-weight:var(--vt-weight-semibold)">Billing document finalized — Példa Ügyfél Kft.</span>
             <time class="meta mono">2026-09-27 10:05</time>
           </div>
           <div class="table-wrap"><table class="vt">
             <thead><tr><th>Account</th><th class="r">D</th><th class="r">C</th><th class="r">HUF</th></tr></thead>
             <tbody>
               <tr><td class="mono">1200</td><td class="r mono">D 54483 HUF</td><td class="r"></td><td class="r meta mono">54483 HUF D</td></tr>
-              <tr><td class="mono">4000</td><td class="r"></td><td class="r mono">C 42900 HUF</td><td class="r meta mono">42900 HUF C</td></tr>
+              <tr><td class="mono">4100</td><td class="r"></td><td class="r mono">C 42900 HUF</td><td class="r meta mono">42900 HUF C</td></tr>
               <tr><td class="mono">2100</td><td class="r"></td><td class="r mono">C 11583 HUF</td><td class="r meta mono">11583 HUF C</td></tr>
             </tbody>
           </table></div>
         </li>
         <li class="glass card">
           <div style="display:flex; flex-wrap:wrap; gap:var(--vt-space-3); align-items:baseline; margin-bottom:var(--vt-space-2)">
-            <span style="font-weight:var(--vt-weight-semibold)">Reversal — duplicate invoice VOID-2026-000388</span>
-            <span class="tone-warning tag">Reversal</span>
+            <span style="font-weight:var(--vt-weight-semibold)">Billing document voided — duplicate invoice (Sablon Ügyvédi Iroda (példa))</span>
             <time class="meta mono">2026-09-20 14:22</time>
           </div>
+          <p class="meta" style="margin:0 0 var(--vt-space-2)">Only the still-outstanding part reverses: the document was never paid, so the whole total is outstanding.</p>
           <div class="table-wrap"><table class="vt">
             <thead><tr><th>Account</th><th class="r">D</th><th class="r">C</th><th class="r">HUF</th></tr></thead>
             <tbody>
-              <tr><td class="mono">4000</td><td class="r mono">D 47200 HUF</td><td class="r"></td><td class="r meta mono">47200 HUF D</td></tr>
+              <tr><td class="mono">4100</td><td class="r mono">D 37165 HUF</td><td class="r"></td><td class="r meta mono">37165 HUF D</td></tr>
+              <tr><td class="mono">2100</td><td class="r mono">D 10035 HUF</td><td class="r"></td><td class="r meta mono">10035 HUF D</td></tr>
               <tr><td class="mono">1200</td><td class="r"></td><td class="r mono">C 47200 HUF</td><td class="r meta mono">47200 HUF C</td></tr>
             </tbody>
           </table></div>
         </li>
         <li class="glass card">
           <div style="display:flex; flex-wrap:wrap; gap:var(--vt-space-3); align-items:baseline; margin-bottom:var(--vt-space-2)">
-            <span style="font-weight:var(--vt-weight-semibold)">Manual correction — FX rate override</span>
-            <span class="tone-warning tag">Manual</span>
-            <time class="meta mono">2026-09-18 09:00</time>
+            <span style="font-weight:var(--vt-weight-semibold)">Token package purchased — Példa Ügyfél Kft.</span>
+            <time class="meta mono">2026-08-01 00:00</time>
           </div>
           <div class="table-wrap"><table class="vt">
             <thead><tr><th>Account</th><th class="r">D</th><th class="r">C</th><th class="r">HUF</th></tr></thead>
             <tbody>
-              <tr><td class="mono">1201</td><td class="r mono">D 0.40 EUR</td><td class="r"></td><td class="r meta mono">160 HUF D</td></tr>
-              <tr><td class="mono">2100</td><td class="r"></td><td class="r mono">C 160 HUF</td><td class="r meta mono">160 HUF C</td></tr>
+              <tr><td class="mono">1200</td><td class="r mono">D 16900 HUF</td><td class="r"></td><td class="r meta mono">16900 HUF D</td></tr>
+              <tr><td class="mono">2300</td><td class="r"></td><td class="r mono">C 13307 HUF</td><td class="r meta mono">13307 HUF C</td></tr>
+              <tr><td class="mono">2100</td><td class="r"></td><td class="r mono">C 3593 HUF</td><td class="r meta mono">3593 HUF C</td></tr>
+            </tbody>
+          </table></div>
+        </li>
+        <li class="glass card">
+          <div style="display:flex; flex-wrap:wrap; gap:var(--vt-space-3); align-items:baseline; margin-bottom:var(--vt-space-2)">
+            <span style="font-weight:var(--vt-weight-semibold)">Manual correction — PSP fee reclassified as chargeback fee</span>
+            <span class="tone-warning tag">Manual</span>
+            <time class="meta mono">2026-09-18 09:00</time>
+          </div>
+          <p class="meta" style="margin:0 0 var(--vt-space-2)">Created by Minta Könyvelő, approved by Próba Könyvelő — a manual entry always needs someone other than its author (specifikáció 14.4).</p>
+          <div class="table-wrap"><table class="vt">
+            <thead><tr><th>Account</th><th class="r">D</th><th class="r">C</th><th class="r">HUF</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">5200</td><td class="r mono">D 1800 HUF</td><td class="r"></td><td class="r meta mono">1800 HUF D</td></tr>
+              <tr><td class="mono">5100</td><td class="r"></td><td class="r mono">C 1800 HUF</td><td class="r meta mono">1800 HUF C</td></tr>
             </tbody>
           </table></div>
         </li>
@@ -1270,15 +1294,15 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
       <div class="glass card">
         <ul style="list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--vt-space-3)">
           <li style="display:flex; flex-wrap:wrap; gap:var(--vt-space-3); align-items:baseline">
-            <span class="mono">2026-08</span><span>Closed 2026-09-01</span><span class="meta">closed by Nagy Réka</span>
+            <span class="mono">2026-08</span><span>Closed 2026-09-01</span><span class="meta">closed by Minta Könyvelő</span>
           </li>
           <li style="display:flex; flex-wrap:wrap; gap:var(--vt-space-3); align-items:baseline">
-            <span class="mono">2026-07</span><span>Closed 2026-08-01</span><span class="meta">closed by Kiss Dániel</span>
-            <span class="tone-warning">Reopened 2026-08-03 by Vezér Tamás Dániel</span>
+            <span class="mono">2026-07</span><span>Closed 2026-08-01</span><span class="meta">closed by Próba Könyvelő</span>
+            <span class="tone-warning">Reopened 2026-08-03 by Példa Adminisztrátor</span>
             <span class="meta">Reason: Hibás storno tétel javítása</span>
           </li>
           <li style="display:flex; flex-wrap:wrap; gap:var(--vt-space-3); align-items:baseline">
-            <span class="mono">2026-06</span><span>Closed 2026-07-01</span><span class="meta">closed by Nagy Réka</span>
+            <span class="mono">2026-06</span><span>Closed 2026-07-01</span><span class="meta">closed by Minta Könyvelő</span>
           </li>
         </ul>
       </div>
@@ -1291,15 +1315,15 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
     <div class="mdgrid">
       <ul class="list">
         <li class="row is-active" data-group="tok" data-row="w1" onclick="select('tok','w1')">
-          <div class="row__top"><span>Zenit Consulting Kft.</span><span class="mono">1240 tokens</span></div>
+          <div class="row__top"><span>Példa Ügyfél Kft.</span><span class="mono">1240 tokens</span></div>
           <div class="row__bottom"><span class="mono">ventdocs.pages</span><span>Overdraft up to 200</span></div>
         </li>
         <li class="row" data-group="tok" data-row="w2" onclick="select('tok','w2')">
-          <div class="row__top"><span>Border Analytics Kft.</span><span class="mono">42 tokens</span></div>
+          <div class="row__top"><span>Próba Elemző Kft. (példa)</span><span class="mono">42 tokens</span></div>
           <div class="row__bottom"><span class="mono">ventdocs.pages</span><span class="tone-warning">Below the low-balance threshold</span></div>
         </li>
         <li class="row" data-group="tok" data-row="w3" onclick="select('tok','w3')">
-          <div class="row__top"><span>Present Consulting Kft.</span><span class="mono tone-danger">−18 tokens</span></div>
+          <div class="row__top"><span>Minta Bt.</span><span class="mono tone-danger">−18 tokens</span></div>
           <div class="row__bottom"><span class="mono">ventdocs.storage_gb</span><span class="tone-warning">Below the low-balance threshold</span></div>
         </li>
         <li><a class="mono">Load more</a></li>
@@ -1307,7 +1331,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
 
       <div>
         <div data-group="tok" data-detail="w1">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-2)">Zenit Consulting Kft.</h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-2)">Példa Ügyfél Kft.</h2>
           <p class="meta" style="margin-bottom:var(--vt-space-4)"><span class="mono">ventdocs.pages</span> · 1240 tokens</p>
           <div class="glass card" style="margin-bottom:var(--vt-space-4)">
             <h3 class="section__title">Tokens still available, in the order they will be used</h3>
@@ -1336,7 +1360,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
         </div>
 
         <div data-group="tok" data-detail="w2" style="display:none">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-2)">Border Analytics Kft.</h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-2)">Próba Elemző Kft. (példa)</h2>
           <p class="meta tone-warning" style="margin-bottom:var(--vt-space-4)"><span class="mono">ventdocs.pages</span> · 42 tokens · Below the low-balance threshold</p>
           <div class="glass card"><h3 class="section__title">Tokens still available</h3>
             <div class="table-wrap"><table class="vt">
@@ -1347,7 +1371,7 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
         </div>
 
         <div data-group="tok" data-detail="w3" style="display:none">
-          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-2)">Present Consulting Kft.</h2>
+          <h2 class="h1" style="font-size:var(--vt-fs-h4); margin-bottom:var(--vt-space-2)">Minta Bt.</h2>
           <p class="meta tone-warning" style="margin-bottom:var(--vt-space-4)"><span class="mono">ventdocs.storage_gb</span> · −18 tokens · overdraft in use</p>
           <div class="glass card"><h3 class="section__title">No tokens left in any purchase.</h3>
             <p class="meta">Overdraft up to 50 tokens; 18 currently drawn.</p>
@@ -1436,78 +1460,89 @@ dt,dd{overflow-wrap:anywhere; min-width:0;}
     </p>
 
     <ol style="list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--vt-space-3)">
-      <li class="glass card" data-audit-entry data-res-type="customer" data-res-id="cust_zenit_001">
+      <li class="glass card" data-audit-entry data-res-type="customer" data-res-id="4f6a1c2e-8b3d-4a91-9c05-7e2f1a6b9d34">
         <div style="display:flex; justify-content:space-between; gap:var(--vt-space-3); flex-wrap:wrap">
-          <span style="font-weight:var(--vt-weight-semibold)">customer.tax_identity.updated</span>
+          <span style="font-weight:var(--vt-weight-semibold)">customer.tax_identity_set</span>
           <time class="meta mono">2026-09-04 10:12</time>
         </div>
-        <p class="meta">Member 291 · HU</p>
-        <p class="meta">customer <a class="mono" onclick="auditFilter('customer','cust_zenit_001')">cust_zenit_001</a></p>
+        <p class="meta">Member 33445566-7788-49aa-8bcc-ddeeff001122 · HU</p>
+        <p class="meta">customer <a class="mono" onclick="auditFilter('customer','4f6a1c2e-8b3d-4a91-9c05-7e2f1a6b9d34')">4f6a1c2e-8b3d-4a91-9c05-7e2f1a6b9d34</a></p>
         <dl style="display:flex; flex-direction:column; gap:var(--vt-space-1); margin:var(--vt-space-2) 0 0">
-          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">tax_identity.value</dt><dd class="mono" style="margin:0">"HU12345676"</dd></div>
-          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">tax_identity.validated_at</dt><dd class="mono" style="margin:0">"2026-09-04T10:12:00Z"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">kind</dt><dd class="mono" style="margin:0">"domestic"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">country</dt><dd class="mono" style="margin:0">"HU"</dd></div>
         </dl>
-        <p class="meta mono" style="margin-top:var(--vt-space-2)">Trace trc_8f21ac</p>
+        <p class="meta mono" style="margin-top:var(--vt-space-2)">Trace 5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b</p>
       </li>
 
-      <li class="glass card" data-audit-entry data-res-type="subscription" data-res-id="sub_prime_010">
+      <li class="glass card" data-audit-entry data-res-type="subscription" data-res-id="7d2e9c41-5b8a-4f13-8e6d-2a9c0b4f7e18">
         <div style="display:flex; justify-content:space-between; gap:var(--vt-space-3); flex-wrap:wrap">
           <span style="font-weight:var(--vt-weight-semibold)">subscription.created</span>
           <time class="meta mono">2026-09-28 09:03</time>
         </div>
-        <p class="meta">Service client sc_webhooks_01</p>
-        <p class="meta">subscription <a class="mono" onclick="auditFilter('subscription','sub_prime_010')">sub_prime_010</a></p>
+        <p class="meta">Service client 44556677-8899-4aab-8ccd-deeff0011223</p>
+        <p class="meta">subscription <a class="mono" onclick="auditFilter('subscription','7d2e9c41-5b8a-4f13-8e6d-2a9c0b4f7e18')">7d2e9c41-5b8a-4f13-8e6d-2a9c0b4f7e18</a></p>
         <dl style="display:flex; flex-direction:column; gap:var(--vt-space-1); margin:var(--vt-space-2) 0 0">
-          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">state</dt><dd class="mono" style="margin:0">"incomplete"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">plan_version_id</dt><dd class="mono" style="margin:0">"1a9f3d6e-4c72-4e85-b031-9f6a2d8c5b17"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">currency</dt><dd class="mono" style="margin:0">"HUF"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">trial_days</dt><dd class="mono" style="margin:0">14</dd></div>
         </dl>
       </li>
 
-      <li class="glass card" data-audit-entry data-res-type="ledger_entry" data-res-id="le_88214">
+      <li class="glass card" data-audit-entry data-res-type="journal_entry" data-res-id="e3b0c442-98fc-4e1a-8b5c-2f6d9a1e7c34">
         <div style="display:flex; justify-content:space-between; gap:var(--vt-space-3); flex-wrap:wrap">
-          <span style="font-weight:var(--vt-weight-semibold)">ledger.entry.reversed</span>
+          <span style="font-weight:var(--vt-weight-semibold)">journal_entry.reversed</span>
           <time class="meta mono">2026-09-20 14:22</time>
         </div>
         <p class="meta">ventPay itself</p>
-        <p class="meta">ledger_entry <a class="mono" onclick="auditFilter('ledger_entry','le_88214')">le_88214</a></p>
+        <p class="meta">journal_entry <a class="mono" onclick="auditFilter('journal_entry','e3b0c442-98fc-4e1a-8b5c-2f6d9a1e7c34')">e3b0c442-98fc-4e1a-8b5c-2f6d9a1e7c34</a></p>
         <dl style="display:flex; flex-direction:column; gap:var(--vt-space-1); margin:var(--vt-space-2) 0 0">
-          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">reason</dt><dd class="mono" style="margin:0">"duplicate invoice VOID-2026-000388"</dd></div>
-          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">original_entry_id</dt><dd class="mono" style="margin:0">"le_88213"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">description</dt><dd class="mono" style="margin:0">"Reversal — misbooked PSP fee from an earlier period"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">currency</dt><dd class="mono" style="margin:0">"HUF"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">debit_total_minor</dt><dd class="mono" style="margin:0">1240</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">reverses_entry_id</dt><dd class="mono" style="margin:0">"9c1d4e7a-3f28-4b96-a5c0-6e8b2d4f1a90"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">approved_by</dt><dd class="mono" style="margin:0">null</dd></div>
         </dl>
-        <p class="meta mono" style="margin-top:var(--vt-space-2)">Trace trc_11ffa0</p>
+        <p class="meta mono" style="margin-top:var(--vt-space-2)">Trace 6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b9c</p>
       </li>
 
-      <li class="glass card" data-audit-entry data-res-type="gateway_account" data-res-id="gw_stripe_live_01">
+      <li class="glass card" data-audit-entry data-res-type="gateway_account" data-res-id="c3d4e5f6-7a89-4bcd-9ef0-123456789abc">
         <div style="display:flex; justify-content:space-between; gap:var(--vt-space-3); flex-wrap:wrap">
-          <span style="font-weight:var(--vt-weight-semibold)">connector.gateway.new_charges_stopped</span>
+          <span style="font-weight:var(--vt-weight-semibold)">gateway_account.new_charges_stopped</span>
           <time class="meta mono">2026-09-20 08:00</time>
         </div>
-        <p class="meta">Member 1042 · HU</p>
-        <p class="meta">gateway_account <a class="mono" onclick="auditFilter('gateway_account','gw_stripe_live_01')">gw_stripe_live_01</a></p>
+        <p class="meta">Member 11223344-5566-4788-99aa-bbccddeeff00 · HU</p>
+        <p class="meta">gateway_account <a class="mono" onclick="auditFilter('gateway_account','c3d4e5f6-7a89-4bcd-9ef0-123456789abc')">c3d4e5f6-7a89-4bcd-9ef0-123456789abc</a></p>
         <dl style="display:flex; flex-direction:column; gap:var(--vt-space-1); margin:var(--vt-space-2) 0 0">
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">provider</dt><dd class="mono" style="margin:0">"stripe"</dd></div>
           <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">reason</dt><dd class="mono" style="margin:0">"HUMAN-QUEUE #71 jóváhagyásra vár"</dd></div>
         </dl>
       </li>
 
-      <li class="glass card" data-audit-entry data-res-type="dunning_process" data-res-id="dp_kovacs_002">
+      <li class="glass card" data-audit-entry data-res-type="dunning_process" data-res-id="d4e5f6a7-8b90-4cde-9f01-23456789abcd">
         <div style="display:flex; justify-content:space-between; gap:var(--vt-space-3); flex-wrap:wrap">
           <span style="font-weight:var(--vt-weight-semibold)">dunning.rescheduled</span>
           <time class="meta mono">2026-09-25 15:40</time>
         </div>
-        <p class="meta">Member 2291 · HU</p>
-        <p class="meta">dunning_process <a class="mono" onclick="auditFilter('dunning_process','dp_kovacs_002')">dp_kovacs_002</a></p>
+        <p class="meta">Member 22334455-6677-4899-8abb-ccddeeff0011 · HU</p>
+        <p class="meta">dunning_process <a class="mono" onclick="auditFilter('dunning_process','d4e5f6a7-8b90-4cde-9f01-23456789abcd')">d4e5f6a7-8b90-4cde-9f01-23456789abcd</a></p>
         <dl style="display:flex; flex-direction:column; gap:var(--vt-space-1); margin:var(--vt-space-2) 0 0">
-          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">moved_to</dt><dd class="mono" style="margin:0">"2026-09-29T09:00:00+02:00"</dd></div>
           <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">reason</dt><dd class="mono" style="margin:0">"Ügyfél kérésére, telefonon egyeztetve"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">from</dt><dd class="mono" style="margin:0">"2026-09-26T09:00:00Z"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">requested</dt><dd class="mono" style="margin:0">"2026-09-25T15:40:00Z"</dd></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">to</dt><dd class="mono" style="margin:0">"2026-09-29T09:00:00+02:00"</dd></div>
         </dl>
       </li>
 
-      <li class="glass card" data-audit-entry data-res-type="ledger_period" data-res-id="2026-08">
+      <li class="glass card" data-audit-entry data-res-type="accounting_period" data-res-id="2026-08">
         <div style="display:flex; justify-content:space-between; gap:var(--vt-space-3); flex-wrap:wrap">
-          <span style="font-weight:var(--vt-weight-semibold)">ledger.period.closed</span>
+          <span style="font-weight:var(--vt-weight-semibold)">accounting_period.closed</span>
           <time class="meta mono">2026-09-01 00:05</time>
         </div>
-        <p class="meta">Member 1042 · HU</p>
-        <p class="meta">ledger_period <a class="mono" onclick="auditFilter('ledger_period','2026-08')">2026-08</a></p>
+        <p class="meta">Member 11223344-5566-4788-99aa-bbccddeeff00 · HU</p>
+        <p class="meta">accounting_period <a class="mono" onclick="auditFilter('accounting_period','2026-08')">2026-08</a></p>
+        <dl style="display:flex; flex-direction:column; gap:var(--vt-space-1); margin:var(--vt-space-2) 0 0">
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:var(--vt-space-3)"><dt class="mono">closed_by</dt><dd class="mono" style="margin:0">"11223344-5566-4788-99aa-bbccddeeff00"</dd></div>
+        </dl>
       </li>
     </ol>
     <a class="mono" style="display:inline-block; margin-top:var(--vt-space-5)">Older entries</a>

@@ -20,7 +20,7 @@
 
 ## M5 lezárva (2026-09-29)
 
-A DoD (`docs/ventpay-fejlesztesi-terv.md`, M5) három pontja:
+A DoD (`docs/ventpay-fejlesztesi-terv.md`, M5) négy pontja — a negyedik az `m5` tag, amely a lezáró PR merge-commitjára kerül:
 
 - **A 11 képernyő Playwright-tal igazolt.** `make e2e`: 22 teszt zöld (2026-09-29, a PR #91 ágán).
   A 11 képernyő mellett a kupon- és a platform-nézet, a részletnézetek, a money rail, a
@@ -32,7 +32,12 @@ A DoD (`docs/ventpay-fejlesztesi-terv.md`, M5) három pontja:
   - A money rail mind a 8 előfizetés- és 8 fizetési állapotban szerepel, a dunning-lépésenként
     gyorsuló pulzussal és a `prefers-reduced-motion` statikus változattal.
   - Hat hurok-iteráció 1440 és 390 px szélességen. Javítva a mobil topbar, a rács-túlcsordulás
-    (`minmax(0,1fr)`) és a `dt`/`dd` szövegtörés. Hiányzó token vagy komponens nem volt.
+    (`minmax(0,1fr)`) és a `dt`/`dd` szövegtörés. **Egy hiányzó token:** a `@venture-co-group/design`-ban nincs
+    világos (success) felületre való szövegszín (`--vt-on-success`); a mockup addig `--vt-bg`-t használ.
+    Jelentendő a design-csomagnak (HUMAN-QUEUE #98).
+  - A review után a példaadat felismerhetően kitalált (`@example.test`, „Példa”/„Minta” nevek, érvénytelen
+    ellenőrzőjegyű adószám), a főkönyv a valós számlatükörrel és kiegyenlített egyenleggel, az audit a
+    valós akciónevekkel szerepel.
 - **Az SDK szinkronban az OpenAPI-val.** `SdkTypesInSyncTest` (M5.2b); a `/v1` változásai
   után `make sdk-types`.
 
