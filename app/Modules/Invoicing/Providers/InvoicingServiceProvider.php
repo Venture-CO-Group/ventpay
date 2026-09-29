@@ -7,11 +7,13 @@ namespace App\Modules\Invoicing\Providers;
 use App\Modules\Invoicing\Application\CorrectFiscalDocument;
 use App\Modules\Invoicing\Application\IssueFiscalDocument;
 use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
+use App\Modules\Invoicing\Domain\Contracts\FiscalHealth;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Invoicing\Domain\Contracts\FiscalRecords;
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountBrowse;
 use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountSwitch;
+use App\Modules\Invoicing\Infrastructure\DatabaseFiscalHealth;
 use App\Modules\Invoicing\Infrastructure\DatabaseFiscalIssuance;
 use App\Modules\Invoicing\Infrastructure\DatabaseFiscalRecords;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerAccountBrowse;
@@ -35,6 +37,7 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
         return [
             FiscalIssuance::class => DatabaseFiscalIssuance::class,
             FiscalRecords::class => DatabaseFiscalRecords::class,
+            FiscalHealth::class => DatabaseFiscalHealth::class,
             InvoicerAccountBrowse::class => DatabaseInvoicerAccountBrowse::class,
             InvoicerAccountSwitch::class => DatabaseInvoicerAccountSwitch::class,
             DocumentArchive::class => PendingVaultArchive::class,

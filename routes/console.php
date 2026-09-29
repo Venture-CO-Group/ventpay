@@ -107,6 +107,20 @@ Schedule::command('ventpay:reconcile')
     // configuration problem, and it should wake somebody.
     ->skip(fn (): bool => ! Config::get('ventpay.live.payments'));
 
+// HUMAN-QUEUE #62 (a)(c): stuck fiscal documents and a mismatch with the
+// invoicer, both alarmed daily until a person acts. After the reconciliation
+// above so the two nightly checks do not compete for the same window's
+// attention, and independent of `PAYMENTS_LIVE` — a stuck or mismatched
+// fiscal document is a fact about THIS system's own table, not about whether
+// a live payment provider is configured, so unlike `ventpay:reconcile` it is
+// never skipped.
+Schedule::command('ventpay:check-fiscal')
+    ->dailyAt('05:10')
+    ->name('ventpay:check-fiscal')
+    // A run that overlaps its predecessor would double every aggregated log
+    // line for no new information.
+    ->withoutOverlapping(30);
+
 // The raw provider events have a retention period too, and the application
 // role cannot enforce it — no DELETE grant, deliberately.
 Schedule::command('ventpay:prune-gateway-events')

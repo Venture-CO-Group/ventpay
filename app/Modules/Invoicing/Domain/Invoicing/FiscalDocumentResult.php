@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Invoicing\Domain\Invoicing;
 
+use App\Modules\Platform\Domain\Money\Money;
+
 /**
  * What the invoicer issued.
  *
@@ -32,5 +34,20 @@ final readonly class FiscalDocumentResult
          * tell a yes from the invoice itself coming back.
          */
         public ?string $providerType = null,
+        /**
+         * The net and gross the invoicer says it printed, when the answer
+         * carried a total at all (HUMAN-QUEUE #62 (c)).
+         *
+         * Named args and a default of null on both, so every existing
+         * constructor call — and every driver that has nothing to report —
+         * keeps working unchanged. `NullInvoicer` never sets these: it is not
+         * a real invoicer, and a placeholder that answered "the total agrees"
+         * would be reporting on a document that does not exist.
+         *
+         * Absence is not a failure: `ventpay:check-fiscal` reads a null total
+         * as "nothing reported to compare", never as a mismatch.
+         */
+        public ?Money $reportedNet = null,
+        public ?Money $reportedGross = null,
     ) {}
 }

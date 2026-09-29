@@ -20,6 +20,7 @@ use App\Modules\Invoicing\Domain\Invoicing\ReceiptRequest;
 use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Invoicing\Domain\RequestNotBuildable;
 use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as Http;
@@ -191,6 +192,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         return $this->orTheOneAlreadyThere(
             fn (): FiscalDocumentResult => $this->send(
                 self::ACTION_INVOICE, FiscalDocumentKind::Invoice, $this->invoiceBody($request),
+                $request->amounts->gross->currency,
             ),
             $request->documentReference,
         );
@@ -260,6 +262,7 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         return $this->orTheOneAlreadyThere(
             fn (): FiscalDocumentResult => $this->send(
                 self::ACTION_INVOICE, FiscalDocumentKind::Correction, $this->correctionBody($request),
+                $request->amounts->gross->currency,
             ),
             $request->documentReference,
         );
@@ -362,7 +365,23 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         return $result->pdf ?? throw InvoicerUnavailable::because('the answer carried no document');
     }
 
-    private function send(string $action, FiscalDocumentKind $kind, string $body): FiscalDocumentResult
+    /**
+     * @param  ?Currency  $currency  the currency of the amounts THIS request
+     *                               carries, when it carries any — so a
+     *                               reported total in the answer can be turned
+     *                               into a `Money` here, in the one place that
+     *                               knows the provider's decimal shape. Null
+     *                               from a storno (no amounts to state) and
+     *                               from every bare lookup (`findByReference`,
+     *                               `findByExternalKey`, a PDF fetch): none of
+     *                               those has a request to read a currency
+     *                               off, and guessing one would be the fourth
+     *                               prohibition through a different door. A
+     *                               null in produces a null reported total,
+     *                               which the health check reads as
+     *                               "unreported", not a mismatch.
+     */
+    private function send(string $action, FiscalDocumentKind $kind, string $body, ?Currency $currency = null): FiscalDocumentResult
     {
         try {
             $response = $this->http
@@ -400,10 +419,10 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             throw InvoicerRejected::withCode($errorCode);
         }
 
-        return $this->read($kind, $response->body());
+        return $this->read($kind, $response->body(), $currency);
     }
 
-    private function read(FiscalDocumentKind $kind, string $body): FiscalDocumentResult
+    private function read(FiscalDocumentKind $kind, string $body, ?Currency $currency = null): FiscalDocumentResult
     {
         $parsed = $this->parse($body);
 
@@ -439,6 +458,15 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
                 // knows which question it asked, and this adapter would have
                 // to guess at a mapping it has not confirmed.
                 providerType: trim((string) ($parsed->alap->tipus ?? '')) ?: null,
+                // `osszegek/totalossz/netto` and `…/brutto` — read ALONGSIDE
+                // the success answer's own total below, on the same UNVERIFIED
+                // footing (see the class docblock; HUMAN-QUEUE #51 carries the
+                // confirmation for both). Absent on a query-back the schema
+                // itself does not document as required, which is exactly why
+                // a missing total is read as "nothing to compare" rather than
+                // as a parse failure.
+                reportedNet: $this->reportedTotal($parsed->osszegek->totalossz->netto ?? null, $currency),
+                reportedGross: $this->reportedTotal($parsed->osszegek->totalossz->brutto ?? null, $currency),
             );
         }
 
@@ -471,6 +499,13 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             isFiscal: true,
             pdf: $this->pdf($parsed),
             navStatus: trim((string) ($parsed->navStatus ?? 'not_reported')) ?: 'not_reported',
+            // `szamlanetto`/`szamlabrutto` — NOT verified against the live
+            // provider (see the class docblock; HUMAN-QUEUE #51 carries the
+            // confirmation). Absent or unreadable answers null, never an
+            // exception: a total this adapter cannot read is not a reason to
+            // fail an otherwise-successful issuance.
+            reportedNet: $this->reportedTotal($parsed->szamlanetto ?? null, $currency),
+            reportedGross: $this->reportedTotal($parsed->szamlabrutto ?? null, $currency),
         );
     }
 
@@ -932,6 +967,59 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
         $sign = $total->amountMinor < 0 ? '-' : '';
 
         return $sign.$units.'.'.str_pad($fraction, $total->currency->exponent, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * A reported total, read off a SimpleXML node that may not exist.
+     *
+     * @param  ?SimpleXMLElement  $node  the element itself, or null when the
+     *                                   answer did not carry one — an absent
+     *                                   optional element, from SimpleXML's own
+     *                                   `??`
+     */
+    private function reportedTotal(?SimpleXMLElement $node, ?Currency $currency): ?Money
+    {
+        $raw = trim((string) $node);
+
+        return $raw === '' ? null : $this->parseReportedTotal($raw, $currency);
+    }
+
+    /**
+     * The inverse of `amount()`: a decimal string the provider reported, back
+     * into minor units.
+     *
+     * String arithmetic only, mirroring `amount()` the other way — turning
+     * this into a float to split it would be the first prohibition arriving
+     * through the same back door a second time. Malformed input answers null,
+     * never an exception: a total this adapter cannot read is not a reason to
+     * fail an otherwise-successful answer, and `ventpay:check-fiscal` reads a
+     * null as "nothing reported to compare", never as a mismatch.
+     *
+     * `$currency` absent answers null too, for the same reason: without an
+     * exponent there is nothing to divide the digits by, and guessing one
+     * would be the fourth prohibition through a different door.
+     */
+    private function parseReportedTotal(string $raw, ?Currency $currency): ?Money
+    {
+        if ($currency === null || preg_match('/^-?\d+(?:\.\d+)?$/', $raw) !== 1) {
+            return null;
+        }
+
+        $negative = str_starts_with($raw, '-');
+        [$whole, $fraction] = array_pad(explode('.', ltrim($raw, '-'), 2), 2, '');
+
+        if (strlen($fraction) > $currency->exponent) {
+            // More fractional digits than the currency's own minor unit can
+            // hold — a HUF total of "127.005", say. Rounding here would be a
+            // SECOND rounding on a figure that already had its one; refusing
+            // to guess is the safer failure.
+            return null;
+        }
+
+        $fraction = str_pad($fraction, $currency->exponent, '0', STR_PAD_RIGHT);
+        $minor = bcadd(bcmul($whole, (string) $currency->minorUnits(), 0), $fraction === '' ? '0' : $fraction, 0);
+
+        return Money::of((int) ($negative ? '-'.$minor : $minor), $currency);
     }
 
     /**

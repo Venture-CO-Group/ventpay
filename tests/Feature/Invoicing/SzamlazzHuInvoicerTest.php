@@ -820,3 +820,147 @@ it('és a képességlista sem ígéri, amit nem tud', function () {
     // állításból, mert megépült: a lista és a metódusok együtt mozognak.
     expect(app(Invoicer::class)->capabilities()->supports('receipt'))->toBeFalse();
 });
+
+/**
+ * HUMAN-QUEUE #62 (c): amit a szolgáltató a `szamlanetto`/`szamlabrutto`
+ * elemekben visszamond, összevetve azzal, amit ventPay küldött.
+ *
+ * A mezőnevek NINCSENEK ellenőrizve az élő szolgáltató ellen — lásd az
+ * osztály docblockját —, és a #51 viszi tovább a megerősítést.
+ */
+it('a szolgáltató VISSZAJELENTETT nettóját és bruttóját is felolvassa, deviza szerint', function () {
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0" encoding="UTF-8"?><xmlszamlavalasz><sikeres>true</sikeres>'
+        .'<szamlaszam>2026-A-1</szamlaszam>'
+        .'<szamlanetto>100.00</szamlanetto><szamlabrutto>127.50</szamlabrutto>'
+        .'</xmlszamlavalasz>'
+    )]);
+
+    $result = app(Invoicer::class)->issue(szamlazz_request([
+        'amounts' => test()->fiscalAmounts(12_700, 2_700, 'EUR'),
+    ]));
+
+    expect($result->reportedNet?->amountMinor)->toBe(10_000)
+        ->and($result->reportedNet?->currency->code)->toBe('EUR')
+        ->and($result->reportedGross?->amountMinor)->toBe(12_750);
+});
+
+it('a forintot EGÉSZBEN olvassa vissza — a kitevője nulla', function () {
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0" encoding="UTF-8"?><xmlszamlavalasz><sikeres>true</sikeres>'
+        .'<szamlaszam>2026-A-1</szamlaszam>'
+        .'<szamlanetto>10000</szamlanetto><szamlabrutto>12700</szamlabrutto>'
+        .'</xmlszamlavalasz>'
+    )]);
+
+    $result = app(Invoicer::class)->issue(szamlazz_request());
+
+    expect($result->reportedGross?->amountMinor)->toBe(12_700)
+        ->and($result->reportedGross?->currency->code)->toBe('HUF');
+});
+
+it('az OLVASHATATLAN visszajelentett összeget null-nak veszi, nem dobja el a kiállítást', function () {
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0" encoding="UTF-8"?><xmlszamlavalasz><sikeres>true</sikeres>'
+        .'<szamlaszam>2026-A-1</szamlaszam>'
+        .'<szamlanetto>10000</szamlanetto><szamlabrutto>12,7x</szamlabrutto>'
+        .'</xmlszamlavalasz>'
+    )]);
+
+    $result = app(Invoicer::class)->issue(szamlazz_request());
+
+    expect($result->number)->toBe('2026-A-1')
+        ->and($result->reportedGross)->toBeNull()
+        // A NETTÓ olvasható maradt — az egyik mező hibája nem viszi el a
+        // másikat.
+        ->and($result->reportedNet?->amountMinor)->toBe(10_000);
+});
+
+it('a HIÁNYZÓ visszajelentett összeg is null — nem parse-hiba, csak nincs mit összevetni', function () {
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0" encoding="UTF-8"?><xmlszamlavalasz><sikeres>true</sikeres>'
+        .'<szamlaszam>2026-A-1</szamlaszam></xmlszamlavalasz>'
+    )]);
+
+    $result = app(Invoicer::class)->issue(szamlazz_request());
+
+    expect($result->reportedNet)->toBeNull()
+        ->and($result->reportedGross)->toBeNull();
+});
+
+it('a VISSZAKÉRDEZÉS találata is hordozza az `osszegek/totalossz` összeget', function () {
+    Http::fake(['szamlazz.example/*' => Http::response(
+        '<?xml version="1.0"?><szamla><alap><szamlaszam>2026-A-9</szamlaszam></alap>'
+        .'<osszegek><totalossz><netto>100.00</netto><brutto>127.50</brutto></totalossz></osszegek></szamla>'
+    )]);
+
+    // findByReference-nek nincs kérése, tehát nincs devizája sem — a
+    // visszaadott érték itt null, ami a helyes válasz addig, amíg a hívó nem
+    // tudja megmondani, milyen devizában olvassa a számjegyeket.
+    $found = app(Invoicer::class)->findByReference('BD-1');
+
+    expect($found)->not->toBeNull()
+        ->and($found->reportedNet)->toBeNull()
+        ->and($found->reportedGross)->toBeNull();
+});
+
+it('a NULL INVOICER nem jelent vissza semmit — nem valódi szolgáltató', function () {
+    config()->set('ventpay.invoicing.driver', 'null');
+    app()->forgetInstance(Invoicer::class);
+
+    $result = app(Invoicer::class)->issue(test()->fiscalInvoiceRequest());
+
+    expect($result->reportedNet)->toBeNull()
+        ->and($result->reportedGross)->toBeNull();
+});
+
+/**
+ * Tulajdonképpeni property-teszt: véletlen fillér/egész összegre és a két
+ * valós kitevőre (0 és 2) formázva-visszaolvasva ugyanaz jön ki, amit az
+ * `amount()` maga is termel — lásd `StripeAmountMapperTest`-et hasonló
+ * mintáért.
+ */
+it('a decimális-string → minor unit olvasás FORDÍTOTTJA az amount() formázásának, tetszőleges összegre', function () {
+    mt_srand(20261029);
+
+    // EGYETLEN regisztrált dubló, ami a törzsbe kerülő számjegyet egy
+    // hivatkozott változóból olvassa ki minden híváskor — nem egy
+    // `Http::fake()` a ciklus belsejében. A Laravel HTTP kliens a fake-eket
+    // FELHALMOZZA és az ELSŐT találja meg minden kéréshez, tehát egy ciklusban
+    // ismételt `Http::fake()` a második körtől kezdve az ELSŐ kör válaszát
+    // adná vissza — ez volt az első alak hibája, amit ez a komment őriz.
+    $raw = '0';
+
+    // `use (&$raw)`, nem `fn()`: az arrow function ÉRTÉK szerint zárná be a
+    // változót a regisztráció pillanatában, és minden kérés az induló '0'-t
+    // látná — pont azt a hibát ismételve meg, amit a fenti komment leír, csak
+    // egy szinttel lejjebb.
+    Http::fake(['szamlazz.example/*' => function () use (&$raw) {
+        return Http::response(
+            '<?xml version="1.0" encoding="UTF-8"?><xmlszamlavalasz><sikeres>true</sikeres>'
+            ."<szamlaszam>2026-A-1</szamlaszam><szamlabrutto>{$raw}</szamlabrutto></xmlszamlavalasz>"
+        );
+    }]);
+
+    foreach ([0, 2] as $exponent) {
+        $currency = new Currency($exponent === 0 ? 'HUF' : 'EUR', $exponent);
+
+        for ($i = 0; $i < 200; $i++) {
+            $minor = mt_rand(0, 999_999_999);
+
+            // Ugyanaz az alak, amit `amount()` termelne: kitevő nélkül az
+            // egész szám, kitevővel az egész rész, pont, és a törtrész balra
+            // töltve — a teszt ezt saját maga építi, mert `amount()` privát.
+            $raw = $exponent === 0
+                ? (string) $minor
+                : (string) intdiv($minor, 10 ** $exponent).'.'.str_pad((string) ($minor % (10 ** $exponent)), $exponent, '0', STR_PAD_LEFT);
+
+            $result = app(Invoicer::class)->issue(szamlazz_request([
+                'amounts' => test()->fiscalAmounts($minor > 0 ? $minor : 1, 0, $currency->code),
+            ]));
+
+            expect($result->reportedGross?->amountMinor)->toBe($minor)
+                ->and($result->reportedGross?->currency->code)->toBe($currency->code);
+        }
+    }
+});

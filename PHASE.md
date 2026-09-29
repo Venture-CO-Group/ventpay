@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** nyitott tételek — #58 ✅; #64 ✅; #65 ✅; #63 ✅; #28 ✅; #35 ✅; #37 ✅; #70 ✅; magyar szerveroldali validációs üzenetek ✅; #71 (b)(c) (connector-írások); utána #62 (a)(c), dokumentumok.
+**Aktuális packet:** nyitott tételek — #58 ✅; #64 ✅; #65 ✅; #63 ✅; #28 ✅; #35 ✅; #37 ✅; #70 ✅; magyar szerveroldali validációs üzenetek ✅; #71 (b)(c) ✅; #62 (a)(c) (fiskális riasztás és egyeztetés); utána a dokumentumok, majd a fejlesztés lezárása.
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
