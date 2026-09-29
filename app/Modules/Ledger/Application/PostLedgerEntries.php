@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Application;
 
+use App\Modules\Billing\Domain\Documents\FinalizedEvent;
+use App\Modules\Billing\Domain\Documents\TokenPackageEvents;
 use App\Modules\Fx\Domain\Contracts\Fx;
 use App\Modules\Ledger\Domain\AwaitingEarlierEvent;
 use App\Modules\Ledger\Domain\HufNormalisation;
@@ -11,7 +13,6 @@ use App\Modules\Ledger\Domain\LedgerMapper;
 use App\Modules\Ledger\Domain\PostedEntry;
 use App\Modules\Ledger\Domain\UnmappedLedgerEvent;
 use App\Modules\Ledger\Infrastructure\LedgerPoster;
-use App\Modules\Platform\Domain\Contracts\OutboxBacklog;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
@@ -43,22 +44,21 @@ final readonly class PostLedgerEntries
         private Fx $fx,
         private TenantContext $tenants,
         private Tenants $tenantRecords,
-        private OutboxBacklog $backlog,
     ) {}
 
     /**
-     * Events that correct a document, and the event that must be booked
-     * before them (HUMAN-QUEUE #70).
+     * Events that correct a booked document (HUMAN-QUEUE #70). Each waits for
+     * the entry that booked the document, and converts at ITS quotation.
      *
-     * @var array<string, string>
+     * @var list<string>
      */
-    private const DEPENDS_ON = [
-        'billing_document.credited' => 'billing_document.finalized',
-        'billing_document.voided' => 'billing_document.finalized',
-        'billing_document.uncollectible' => 'billing_document.finalized',
-        'billing_document.vat_reversed' => 'billing_document.finalized',
-        'token_package.credited' => 'token_package.purchased',
-        'token_package.voided' => 'token_package.purchased',
+    private const CORRECTIONS = [
+        'billing_document.credited',
+        'billing_document.voided',
+        'billing_document.uncollectible',
+        'billing_document.vat_reversed',
+        'token_package.credited',
+        'token_package.voided',
     ];
 
     public function handle(OutboxEvent $event): ?PostedEntry
@@ -89,18 +89,36 @@ final readonly class PostLedgerEntries
         }
 
         return $this->tenants->runFor($event->tenantId, function () use ($event): ?PostedEntry {
-            $earlier = self::DEPENDS_ON[$event->name] ?? null;
-            $documentId = $event->payload['billing_document_id'] ?? null;
-
-            if ($earlier !== null && is_string($documentId) && $this->backlog->holds($earlier, 'billing_document_id', $documentId)) {
-                throw AwaitingEarlierEvent::for($event->name, $earlier, $documentId);
-            }
-
             $draft = $this->mapper->map($event);
 
             if ($draft === null) {
                 // Most domain events are not ledger events.
                 return null;
+            }
+
+            // A correction books only against a document the ledger has
+            // booked — asked of the JOURNAL, not the outbox, whose delivery
+            // mark is set when a relay claims an event and before any listener
+            // runs — and converts at the quotation that entry used.
+            $bookedQuote = null;
+
+            if (in_array($event->name, self::CORRECTIONS, true)) {
+                $documentId = $event->payload['billing_document_id'] ?? null;
+
+                if (! is_string($documentId) || $documentId === '') {
+                    throw UnmappedLedgerEvent::missingField($event->name, 'billing_document_id');
+                }
+
+                $booked = $this->poster->bookedEntryFor([
+                    FinalizedEvent::idFor($documentId),
+                    TokenPackageEvents::idFor('token_package.purchased', $documentId),
+                ]);
+
+                if ($booked === null) {
+                    throw AwaitingEarlierEvent::for($event->name, 'finalisation', $documentId);
+                }
+
+                $bookedQuote = $booked['fx_quote_date'];
             }
 
             // The day the entry is for, which decides the quotation. Two
@@ -119,7 +137,10 @@ final readonly class PostLedgerEntries
             // the finalisation's quotation, so its forint lines cancel the
             // ones that were booked (`VoidEvent::payload`).
             $moment = Carbon::instance($draft->occurredAt ?? Date::now()->toDateTimeImmutable());
-            $onDate = $this->conversionMoment($event, $moment)
+            // The booked document's own quotation date when there is one: the
+            // quote that date names is the one that entry cited, whatever may
+            // have been loaded for the same day since.
+            $onDate = $bookedQuote ?? $this->conversionMoment($event, $moment)
                 ->setTimezone($this->tenantRecords->timezone())
                 ->format('Y-m-d');
 
@@ -130,7 +151,6 @@ final readonly class PostLedgerEntries
                 $event->id,
                 $normalised->rateIds,
                 $normalised->quoteDate,
-                $this->tenantRecords->timezone(),
             );
         });
     }

@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Billing\Domain\Documents\FinalizedEvent;
+use App\Modules\Billing\Domain\Documents\TokenPackageEvents;
 use App\Modules\Ledger\Application\PostLedgerEntries;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
@@ -97,7 +99,7 @@ it('a forgatókönyv tételei bitre egyeznek az aranymintával', function (strin
         $posting->handle(new OutboxEvent(
             name: $event['name'],
             payload: $event['payload'],
-            id: (string) Str::uuid(),
+            id: golden_event_id($event),
             tenantId: $this->tenant->id,
         ));
     }
@@ -150,7 +152,7 @@ it('minden forgatókönyv végén a mérleg egyensúlyban van', function (string
         $posting->handle(new OutboxEvent(
             name: $event['name'],
             payload: $event['payload'],
-            id: (string) Str::uuid(),
+            id: golden_event_id($event),
             tenantId: $this->tenant->id,
         ));
     }
@@ -195,7 +197,7 @@ it('az ellentételezés után a nettó hatás NULLA', function (string $file) {
         $posting->handle(new OutboxEvent(
             name: $event['name'],
             payload: $event['payload'],
-            id: (string) Str::uuid(),
+            id: golden_event_id($event),
             tenantId: $this->tenant->id,
         ));
     }
@@ -249,3 +251,21 @@ it('van aranyminta, és minden kötelező forgatókönyv megvan', function () {
     // A 28. a devizás helyesbítő (HUMAN-QUEUE #70 b): az alapszámla jegyzésén.
     expect(ledger_scenarios())->toHaveCount(28);
 });
+
+/**
+ * The id the event would have in production: a finalisation's and a token
+ * sale's are deterministic, because a correction finds the entry they booked
+ * by it (HUMAN-QUEUE #70). Any other event's is random, as the outbox makes it.
+ *
+ * @param  array{name: string, payload: array<string, mixed>}  $event
+ */
+function golden_event_id(array $event): string
+{
+    $documentId = (string) ($event['payload']['billing_document_id'] ?? '');
+
+    return match ($event['name']) {
+        'billing_document.finalized' => FinalizedEvent::idFor($documentId),
+        'token_package.purchased' => TokenPackageEvents::idFor('token_package.purchased', $documentId),
+        default => (string) Str::uuid(),
+    };
+}

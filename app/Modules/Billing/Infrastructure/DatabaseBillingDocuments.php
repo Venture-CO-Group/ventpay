@@ -11,6 +11,7 @@ use App\Modules\Billing\Domain\Documents\DocumentNoLongerPayable;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\DocumentSource;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Billing\Domain\Documents\FinalizedEvent;
 use App\Modules\Billing\Domain\Documents\LineKind;
 use App\Modules\Billing\Domain\Documents\TokenPackageEvents;
 use App\Modules\Billing\Domain\Documents\VoidEvent;
@@ -198,7 +199,10 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 // The moment the entry belongs to. A relay catching up after
                 // an outage must not book Friday's revenue at Monday's rate.
                 'occurred_at' => $now->toIso8601String(),
-            ] + $this->ledgerScope($frozen)));
+            ] + $this->ledgerScope($frozen),
+                // Deterministic: the ledger finds this entry by it (HUMAN-QUEUE #70).
+                FinalizedEvent::idFor($documentId),
+            ));
 
             if ((string) $frozen->source === DocumentSource::TokenPackage->value) {
                 // Beside the document's own event, in the same transaction:

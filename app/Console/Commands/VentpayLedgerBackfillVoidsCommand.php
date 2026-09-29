@@ -62,7 +62,7 @@ final class VentpayLedgerBackfillVoidsCommand extends Command
                 continue;
             }
 
-            [$booked, $already, $nothing, $refused] = $context->runFor($tenant->id, function () use ($documents, $ledger, $periods, $tenant): array {
+            [$booked, $already, $nothing, $refused] = $context->runFor($tenant->id, function () use ($documents, $ledger, $tenant): array {
                 $counts = [0, 0, 0, 0];
                 $cursor = null;
 
@@ -96,21 +96,11 @@ final class VentpayLedgerBackfillVoidsCommand extends Command
                             $voidedAt = $document->voidedAt
                                 ?? throw new \RuntimeException('void document without voided_at');
 
-                            // A CLOSED MONTH IS REFUSED, not written into. The
-                            // first version's docblock promised the poster
-                            // would refuse it — nothing does: the journal has
-                            // no period lock, and the poster never reads
-                            // `accounting_periods`. So the check is here, in
-                            // the tenant's own calendar, where months close.
-                            $local = $voidedAt->copy()->setTimezone($tenant->timezone);
-
-                            if ($periods->isClosed((int) $local->format('Y'), (int) $local->format('n'))) {
-                                $counts[3]++;
-                                $this->error($tenant->slug.': '.$document->id.' was voided in '.$local->format('Y-m')
-                                    .', which is closed. Reopen it first (ventpay:reopen-period) if the reversal belongs there.');
-
-                                continue;
-                            }
+                            // A CLOSED MONTH is no longer this command's to
+                            // refuse: the poster books a reversal whose month
+                            // is final into the first open month, citing when
+                            // it happened (HUMAN-QUEUE #70, owner decision of
+                            // 2026-09-28) — the same rule the relay follows.
 
                             // A finalisation not yet PUBLISHED was never
                             // booked — dead-lettered, or still retrying.

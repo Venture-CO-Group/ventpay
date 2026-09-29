@@ -2,17 +2,28 @@
 
 declare(strict_types=1);
 
+use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Documents\FinalizedEvent;
 use App\Modules\Ledger\Application\PostLedgerEntries;
 use App\Modules\Ledger\Domain\AwaitingEarlierEvent;
+use App\Modules\Ledger\Domain\JournalEntryDraft;
+use App\Modules\Ledger\Domain\JournalLineDraft;
+use App\Modules\Ledger\Infrastructure\DatabaseReconciliation;
+use App\Modules\Ledger\Infrastructure\LedgerPoster;
+use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Platform\Infrastructure\Outbox\RelayOutbox;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RefreshesSchema;
 
-uses(RefreshesSchema::class);
+uses(RefreshesSchema::class, CreatesBillingDocuments::class);
 
 /**
  * Késve érkező és sorrendjükből kiesett könyvelési események (HUMAN-QUEUE #70
@@ -92,16 +103,6 @@ it('a nyitott hónap eseménye nincs megjelölve', function () {
 
 it('a helyesbítő VÁR, amíg a véglegesítése nincs lekönyvelve — és utána könyvel', function () {
     $documentId = (string) Str::uuid();
-    $now = now();
-
-    // A véglegesítés az outboxban áll, még kézbesítetlenül (újrapróbálás
-    // vagy dead letter).
-    $finalizedId = (string) Str::uuid();
-    DB::table('outbox_events')->insert([
-        'id' => $finalizedId, 'tenant_id' => $this->tenant->id, 'name' => 'billing_document.finalized',
-        'payload' => json_encode(['billing_document_id' => $documentId, 'total_minor' => 12_700, 'tax_minor' => 2_700, 'currency' => 'HUF']),
-        'attempts' => 0, 'created_at' => $now, 'updated_at' => $now,
-    ]);
 
     $credited = new OutboxEvent('billing_document.credited', [
         'billing_document_id' => $documentId, 'total_minor' => 12_700, 'tax_minor' => 2_700,
@@ -111,11 +112,113 @@ it('a helyesbítő VÁR, amíg a véglegesítése nincs lekönyvelve — és ut�
     expect(fn () => $this->posting->handle($credited))->toThrow(AwaitingEarlierEvent::class);
     expect(DB::table('journal_entries')->count())->toBe(0);
 
-    // A véglegesítés befut.
-    $this->posting->handle(new OutboxEvent('billing_document.finalized', json_decode((string) DB::table('outbox_events')->where('id', $finalizedId)->value('payload'), true), $finalizedId, $this->tenant->id));
-    DB::table('outbox_events')->where('id', $finalizedId)->update(['published_at' => now()]);
+    // A véglegesítés befut — a saját, determinisztikus azonosítójával.
+    $finalized = ($this->finalized)($documentId, '2026-07-20T10:00:00+00:00');
+    $this->posting->handle(new OutboxEvent($finalized->name, $finalized->payload, FinalizedEvent::idFor($documentId), $this->tenant->id));
 
     $this->posting->handle($credited);
 
     expect(DB::table('journal_entries')->pluck('description')->all())->toBe(['Billing document finalised', 'Credit note issued']);
+});
+
+it('a relay által már LEFOGLALT, de le nem könyvelt véglegesítés mellett is vár — a főkönyvet kérdezi, nem az outboxot', function () {
+    // A második relay a lefoglalás pillanatában már „kézbesítettnek" látná az
+    // outbox-sort (a `published_at` a dispatch ELŐTT íródik); a főkönyvben
+    // viszont még nincs tétel — és ha a véglegesítés elbukik, nem is lesz.
+    $documentId = (string) Str::uuid();
+    DB::table('outbox_events')->insert([
+        'id' => FinalizedEvent::idFor($documentId), 'tenant_id' => $this->tenant->id, 'name' => 'billing_document.finalized',
+        'payload' => json_encode(['billing_document_id' => $documentId, 'total_minor' => 12_700, 'tax_minor' => 2_700, 'currency' => 'HUF']),
+        'attempts' => 0, 'published_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    expect(fn () => $this->posting->handle(new OutboxEvent('billing_document.voided', [
+        'billing_document_id' => $documentId, 'total_minor' => 12_700, 'currency' => 'HUF',
+        'ledger_outstanding_minor' => 12_700, 'ledger_outstanding_tax_minor' => 2_700,
+    ], (string) Str::uuid(), $this->tenant->id)))->toThrow(AwaitingEarlierEvent::class);
+});
+
+it('a token-csomag javítása a token-eladás lekönyvelésére vár', function () {
+    $documentId = (string) Str::uuid();
+
+    expect(fn () => $this->posting->handle(new OutboxEvent('token_package.voided', [
+        'billing_document_id' => $documentId, 'total_minor' => 12_700, 'tax_minor' => 2_700, 'currency' => 'HUF',
+        'ledger_outstanding_minor' => 12_700, 'ledger_outstanding_tax_minor' => 2_700,
+    ], (string) Str::uuid(), $this->tenant->id)))->toThrow(AwaitingEarlierEvent::class);
+});
+
+it('a könyvelés a hónapzárás zárját tartja — egy párhuzamos zárás nem csúszhat el mellette', function () {
+    // A teszt tranzakciója nyitva tartja a könyvelés osztott zárját; egy
+    // másik kapcsolat a zárás KIZÁRÓLAGOS zárját most nem kaphatja meg.
+    $this->posting->handle(($this->finalized)((string) Str::uuid(), '2026-07-20T10:00:00+00:00'));
+
+    $taken = DB::connection('pgsql_owner')->selectOne(
+        'select pg_try_advisory_lock(hashtext(?), hashtext(?)) as taken',
+        [DatabaseReconciliation::PERIOD_LOCK_NAMESPACE, $this->tenant->id],
+    );
+
+    if ($taken->taken) {
+        // Should not happen — but a session lock left on the owner connection
+        // would outlive this test.
+        DB::connection('pgsql_owner')->select('select pg_advisory_unlock(hashtext(?), hashtext(?))', [
+            DatabaseReconciliation::PERIOD_LOCK_NAMESPACE, $this->tenant->id,
+        ]);
+    }
+
+    expect($taken->taken)->toBeFalse();
+});
+
+it('kézi tétel LEZÁRT hónapba nem kerül — elutasítva, nem áthelyezve', function () {
+    ($this->close)(2026, 7);
+
+    $huf = app(Currencies::class)->get('HUF');
+    $draft = new JournalEntryDraft('Kézi helyesbítés', $huf, [
+        JournalLineDraft::debit('1100', Money::of(100, $huf), Money::of(100, $huf)),
+        JournalLineDraft::credit('1200', Money::of(100, $huf), Money::of(100, $huf)),
+    ], new DateTimeImmutable('2026-07-15T10:00:00Z'));
+
+    expect(fn () => app(LedgerPoster::class)->postManual($draft, 'sso-anna', 'sso-bela'))
+        ->toThrow(RuntimeException::class, 'closed through 2026-07');
+});
+
+it('egy lezárt hónap ELŐTTI, soha le nem zárt hónap sem nyitott — a tétel a zárás UTÁN kerül', function () {
+    // Április zárása azt mondja, március is végleges.
+    ($this->close)(2026, 8);
+
+    $this->posting->handle(($this->finalized)((string) Str::uuid(), '2026-06-20T10:00:00+00:00'));
+
+    expect(Carbon::parse((string) DB::table('journal_entries')->value('occurred_at'))->equalTo(Carbon::parse('2026-08-31T22:00:00Z')))->toBeTrue();
+});
+
+it('a RELAY a várakozó helyesbítőt újrapróbálásra teszi, és a véglegesítés után lekönyveli', function () {
+    Queue::fake();
+
+    $this->travelTo('2026-04-10 09:00:00');
+    $documentId = $this->createFinalizableDocument($this->tenant->id, 12_700, 2_700);
+    $documents = app(BillingDocuments::class);
+    $documents->finalize($documentId);
+    $documents->credit($documentId, Money::of(12_700, app(Currencies::class)->get('HUF')), 'Elállás', 'k-1');
+
+    // A véglegesítés éppen újrapróbálásra vár.
+    DB::table('outbox_events')->where('id', FinalizedEvent::idFor($documentId))
+        ->update(['attempts' => 1, 'available_at' => now()->addHour()]);
+
+    $relay = app(RelayOutbox::class);
+    $relay->handle();
+
+    $credited = DB::table('outbox_events')->where('name', 'billing_document.credited')->first();
+
+    expect($credited->published_at)->toBeNull()
+        ->and((int) $credited->attempts)->toBe(1)
+        ->and(DB::table('journal_entries')->where('description', 'Credit note issued')->exists())->toBeFalse();
+
+    // A véglegesítés sorra kerül, és lekönyvelődik; a helyesbítő a saját
+    // ablakában utána.
+    DB::table('outbox_events')->where('id', FinalizedEvent::idFor($documentId))->update(['available_at' => now()]);
+    $relay->handle();
+    DB::table('outbox_events')->where('id', $credited->id)->update(['available_at' => now()]);
+    $relay->handle();
+
+    expect(DB::table('journal_entries')->orderBy('sequence')->pluck('description')->all())
+        ->toBe(['Billing document finalised', 'Credit note issued']);
 });

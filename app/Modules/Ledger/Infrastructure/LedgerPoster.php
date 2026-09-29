@@ -13,6 +13,7 @@ use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -44,11 +45,18 @@ final class LedgerPoster implements Ledger
         private readonly AuditLog $audit,
         private readonly Trace $trace,
         private readonly Currencies $currencies,
+        private readonly Tenants $tenantRecords,
     ) {}
 
     public function post(JournalEntryDraft $draft): PostedEntry
     {
-        return $this->write($draft, createdBy: 'system', approvedBy: null, manual: false);
+        return $this->database->connection()->transaction(function () use ($draft): PostedEntry {
+            // A posting that names its own moment does not get moved: it is
+            // refused if that month is final (HUMAN-QUEUE #70).
+            $this->refuseAClosedMonth($draft);
+
+            return $this->write($draft, createdBy: 'system', approvedBy: null, manual: false);
+        });
     }
 
     /**
@@ -66,8 +74,6 @@ final class LedgerPoster implements Ledger
         string $sourceEventId,
         array $fxRateIds = [],
         ?string $fxQuoteDate = null,
-        /** The tenant's calendar; with it, a closed month is never written into (HUMAN-QUEUE #70 a). */
-        ?string $timezone = null,
     ): ?PostedEntry {
         if (count($fxRateIds) > 1) {
             // The book currency is the forint, and every quotation is against
@@ -85,8 +91,8 @@ final class LedgerPoster implements Ledger
         }
 
         try {
-            return $this->database->connection()->transaction(function () use ($draft, $sourceEventId, $fxRateIds, $fxQuoteDate, $timezone): PostedEntry {
-                [$draft, $bookedLateFrom] = $timezone === null ? [$draft, null] : $this->intoAnOpenMonth($draft, $timezone);
+            return $this->database->connection()->transaction(function () use ($draft, $sourceEventId, $fxRateIds, $fxQuoteDate): PostedEntry {
+                [$draft, $bookedLateFrom] = $this->intoAnOpenMonth($draft);
 
                 return $this->write(
                     $draft,
@@ -115,54 +121,108 @@ final class LedgerPoster implements Ledger
     }
 
     /**
-     * The entry, moved into the first open month if its own is closed.
+     * The entry, moved past the latest standing close if it falls at or before
+     * it (HUMAN-QUEUE #70 a).
      *
      * The owner's decision of 2026-09-28: a late event is booked into the
-     * FIRST OPEN month and says when it happened (`booked_late_from`); the
-     * conversion stays the original moment's, which the caller already
-     * fixed. Under the period lock, shared: a month close takes it
-     * exclusively, so an entry and a close of its month cannot pass each
-     * other — the close waits for the entry, or the entry sees the close.
+     * first open month and says when it happened (`booked_late_from`); its
+     * conversion stays the original moment's, which the caller fixed. "First
+     * open" means after the LATEST close, not merely the entry's own month
+     * being open: April's close says March was final too, and an entry booked
+     * into a never-closed March would move the ground April closed on (the
+     * rule `DatabaseReconciliation` holds reopenings to).
+     *
+     * Under the period lock, shared: a close takes it exclusively, so an entry
+     * and a close cannot pass each other — the close waits for the entry, or
+     * the entry sees the close.
      *
      * @return array{0: JournalEntryDraft, 1: ?DateTimeImmutable}
      */
-    private function intoAnOpenMonth(JournalEntryDraft $draft, string $timezone): array
+    private function intoAnOpenMonth(JournalEntryDraft $draft): array
+    {
+        $original = $draft->occurredAt ?? Date::now()->toDateTimeImmutable();
+        $local = $this->local($original);
+        $latest = $this->latestCloseFrom($local);
+
+        if ($latest === null) {
+            return [$draft, null];
+        }
+
+        $opens = CarbonImmutable::create($latest[0], $latest[1], 1, 0, 0, 0, $local->getTimezone())
+            ->addMonthNoOverflow()
+            ->startOfMonth();
+
+        return [
+            new JournalEntryDraft($draft->description, $draft->currency, $draft->lines, $opens->utc()->toDateTimeImmutable()),
+            $original,
+        ];
+    }
+
+    /**
+     * For an entry whose date a person or a caller chose: refused, not moved.
+     */
+    private function refuseAClosedMonth(JournalEntryDraft $draft): void
+    {
+        $local = $this->local($draft->occurredAt ?? Date::now()->toDateTimeImmutable());
+        $latest = $this->latestCloseFrom($local);
+
+        if ($latest !== null) {
+            throw new RuntimeException(sprintf(
+                'The books are closed through %04d-%02d; an entry dated %s cannot be written there. Reopen the month (ventpay:reopen-period) or date it later.',
+                $latest[0],
+                $latest[1],
+                $local->format('Y-m-d'),
+            ));
+        }
+    }
+
+    /**
+     * The moment in the tenant's calendar, with the period lock taken.
+     */
+    private function local(DateTimeImmutable $moment): CarbonImmutable
     {
         $this->database->connection()->statement(
             'select pg_advisory_xact_lock_shared(hashtext(?), hashtext(?))',
             [DatabaseReconciliation::PERIOD_LOCK_NAMESPACE, $this->tenants->id()],
         );
 
-        $original = $draft->occurredAt ?? Date::now()->toDateTimeImmutable();
-        $local = CarbonImmutable::instance($original)->setTimezone($timezone);
-
-        if (! $this->isClosed((int) $local->format('Y'), (int) $local->format('n'))) {
-            return [$draft, null];
-        }
-
-        $month = $local->startOfMonth();
-
-        for ($step = 0; $step < 36; $step++) {
-            $month = $month->addMonthNoOverflow()->startOfMonth();
-
-            if (! $this->isClosed((int) $month->format('Y'), (int) $month->format('n'))) {
-                return [
-                    new JournalEntryDraft($draft->description, $draft->currency, $draft->lines, $month->utc()->toDateTimeImmutable()),
-                    $original,
-                ];
-            }
-        }
-
-        throw new RuntimeException('Every month for three years after '.$local->format('Y-m').' is closed; there is no open month to book into.');
+        return CarbonImmutable::instance($moment)->setTimezone($this->tenantRecords->timezone());
     }
 
-    private function isClosed(int $year, int $month): bool
+    /**
+     * The latest standing close at or after this month, as [year, month].
+     *
+     * @return array{0: int, 1: int}|null
+     */
+    private function latestCloseFrom(CarbonImmutable $local): ?array
     {
-        return $this->database->connection()->table('accounting_periods')
-            ->where('year', $year)
-            ->where('month', $month)
+        $index = (int) $local->format('Y') * 12 + (int) $local->format('n');
+
+        $row = $this->database->connection()->table('accounting_periods')
             ->whereNull('reopened_at')
-            ->exists();
+            ->whereRaw('year * 12 + month >= ?', [$index])
+            ->orderByDesc('year')
+            ->orderByDesc('month')
+            ->first(['year', 'month']);
+
+        return $row === null ? null : [(int) $row->year, (int) $row->month];
+    }
+
+    /**
+     * The quotation the first of these events' entries cited, if one was
+     * booked (HUMAN-QUEUE #70): a correction books only against a booked
+     * document, and converts at that entry's quote.
+     *
+     * @param  list<string>  $sourceEventIds
+     * @return array{fx_quote_date: ?string}|null
+     */
+    public function bookedEntryFor(array $sourceEventIds): ?array
+    {
+        $entry = $this->entries()->whereIn('source_event_id', $sourceEventIds)->first(['fx_quote_date']);
+
+        return $entry === null ? null : [
+            'fx_quote_date' => $entry->fx_quote_date === null ? null : (string) $entry->fx_quote_date,
+        ];
     }
 
     /**
@@ -195,7 +255,13 @@ final class LedgerPoster implements Ledger
             throw new InvalidArgumentException('A manual journal entry needs both an author and an approver.');
         }
 
-        return $this->write($draft, $createdBy, $approvedBy, manual: true);
+        return $this->database->connection()->transaction(function () use ($draft, $createdBy, $approvedBy): PostedEntry {
+            // A person's correction is refused in a closed month, never moved:
+            // they chose the date, and a close says that month is final.
+            $this->refuseAClosedMonth($draft);
+
+            return $this->write($draft, $createdBy, $approvedBy, manual: true);
+        });
     }
 
     public function reverse(string $entryId, string $description): PostedEntry
@@ -227,6 +293,16 @@ final class LedgerPoster implements Ledger
             lines: $lines,
         );
 
+        return $this->database->connection()->transaction(function () use ($draft, $entryId, $entry): PostedEntry {
+            // Dated now — which, at a month end, can be a month being closed.
+            [$draft, $bookedLateFrom] = $this->intoAnOpenMonth($draft);
+
+            return $this->reversal($draft, $entryId, $entry, $bookedLateFrom);
+        });
+    }
+
+    private function reversal(JournalEntryDraft $draft, string $entryId, object $entry, ?DateTimeImmutable $bookedLateFrom): PostedEntry
+    {
         return $this->write(
             $draft,
             createdBy: 'system',
@@ -239,6 +315,7 @@ final class LedgerPoster implements Ledger
             // the forint figures it is undoing.
             fxRateId: $entry->fx_rate_id === null ? null : (string) $entry->fx_rate_id,
             fxQuoteDate: $entry->fx_quote_date === null ? null : (string) $entry->fx_quote_date,
+            bookedLateFrom: $bookedLateFrom,
         );
     }
 

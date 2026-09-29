@@ -16,7 +16,6 @@ use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
 use App\Modules\Platform\Domain\Contracts\Mailer;
 use App\Modules\Platform\Domain\Contracts\MaintenanceLog;
 use App\Modules\Platform\Domain\Contracts\Outbox;
-use App\Modules\Platform\Domain\Contracts\OutboxBacklog;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Contracts\Tenants;
@@ -31,7 +30,6 @@ use App\Modules\Platform\Infrastructure\Idempotency\DatabaseIdempotencyStore;
 use App\Modules\Platform\Infrastructure\Mail\MailerFactory;
 use App\Modules\Platform\Infrastructure\Money\DatabaseCurrencies;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutbox;
-use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutboxBacklog;
 use App\Modules\Platform\Infrastructure\Storage\FileStoreFactory;
 use App\Modules\Platform\Infrastructure\Tenancy\DatabaseTenants;
 use App\Modules\Platform\Infrastructure\Tenancy\PostgresTenantContext;
@@ -69,7 +67,6 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             AuditTrail::class => DatabaseAuditTrail::class,
             MaintenanceLog::class => DatabaseMaintenanceLog::class,
             Outbox::class => DatabaseOutbox::class,
-            OutboxBacklog::class => DatabaseOutboxBacklog::class,
             Trace::class => ContextTrace::class,
             CurrentActor::class => RequestActor::class,
             Authorization::class => RoleAuthorization::class,

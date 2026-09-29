@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
+use App\Modules\Billing\Domain\Documents\FinalizedEvent;
 use App\Modules\Billing\Domain\Documents\VoidEvent;
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Customers\Domain\Contracts\Customers;
@@ -15,6 +16,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Webhooks\Domain\PublishedPayload;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -248,12 +250,13 @@ it('a webhook NEM viszi ki a ledger belső mezőit', function () {
     );
 });
 
-it('a visszajátszás LEZÁRT hónapba nem könyvel — jelenti és továbbmegy', function () {
+it('a visszajátszás LEZÁRT hónapba nem könyvel — az első nyitottba teszi, az eredeti dátummal (HUMAN-QUEUE #70)', function () {
     // Az első alak leírása ezt ígérte, és nem tette: a naplón nincs
     // időszakzár, a poster nem nézi az `accounting_periods`-t. A review
     // lezárt augusztus mellett „0 refused"-ot és egy augusztusi tételt mért.
     $this->travelTo('2026-08-10 09:00:00');
     $id = ($this->finalized)();
+    ($this->relay)('billing_document.finalized', $id);
     $this->travelTo('2026-08-14 10:00:00');
     app(BillingDocuments::class)->void($id, 'teszt');
     $this->travelTo('2026-09-24 12:00:00');
@@ -263,9 +266,14 @@ it('a visszajátszás LEZÁRT hónapba nem könyvel — jelenti és továbbmegy'
         'closed_at' => now(), 'closed_by' => 'sso-anna', 'created_at' => now(), 'updated_at' => now(),
     ]);
 
-    $this->artisan('ventpay:ledger-backfill-voids')->assertFailed();
+    $this->artisan('ventpay:ledger-backfill-voids')->assertSuccessful();
 
-    expect(DB::table('journal_entries')->where('source_event_id', VoidEvent::idFor($id))->exists())->toBeFalse();
+    $entry = DB::table('journal_entries')->where('source_event_id', VoidEvent::idFor($id))->first();
+
+    // Szeptember eleje Budapesten, és a nyomban augusztus 14.
+    expect($entry)->not->toBeNull()
+        ->and(Carbon::parse((string) $entry->occurred_at)->equalTo(Carbon::parse('2026-08-31T22:00:00Z')))->toBeTrue()
+        ->and($entry->booked_late_from)->not->toBeNull();
 });
 
 it('a visszajátszás nem könyvel, ha a véglegesítés dead-letterben van', function () {
@@ -299,9 +307,20 @@ it('a visszajátszás akkor sem könyvel, ha a véglegesítés még ÚJRAPRÓBÁ
 });
 
 it('a ledger_fx_as_of üres vagy relatív értéke HIBA, nem csendben a mai nap', function (string $asOf) {
+    // A bizonylat véglegesítése le van könyvelve (HUF, tehát nincs jegyzése,
+    // amit a javítás átvenne) — így az érvénytelenítés eljut az
+    // átváltási pillanat ellenőrzéséig, ahelyett hogy a véglegesítésre várna.
+    $documentId = (string) Str::uuid();
+    app(PostLedgerEntries::class)->handle(new OutboxEvent(
+        'billing_document.finalized',
+        ['billing_document_id' => $documentId, 'total_minor' => 12_700, 'tax_minor' => 2_700, 'currency' => 'HUF'],
+        FinalizedEvent::idFor($documentId),
+        $this->tenant->id,
+    ));
+
     expect(fn () => app(PostLedgerEntries::class)->handle(new OutboxEvent(
         'billing_document.voided',
-        ['billing_document_id' => (string) Str::uuid(), 'total_minor' => 12_700, 'currency' => 'HUF',
+        ['billing_document_id' => $documentId, 'total_minor' => 12_700, 'currency' => 'HUF',
             'ledger_outstanding_minor' => 12_700, 'ledger_outstanding_tax_minor' => 2_700, 'ledger_fx_as_of' => $asOf],
         (string) Str::uuid(),
         $this->tenant->id,
