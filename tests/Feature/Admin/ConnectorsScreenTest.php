@@ -83,6 +83,9 @@ it('a gateway-fiókokat mutatja, a szolgáltató azonosítói és titok nélkül
         'credentialSource' => 'env',
         'webhookConfigured' => true,
         'verifiedAt' => null,
+        // HUMAN-QUEUE #71 (b): the owner's switch for new charges.
+        'newChargesStoppedAt' => null,
+        'newChargesStoppedReason' => null,
     ]]);
 
     // The provider's own identifiers stay in the database: the payments
@@ -202,13 +205,25 @@ it('csak az owner látja', function () {
     $this->withSession($this->session)->get('/admin/connectors')->assertOk();
 });
 
-it('a connectorok alatt nincs író útvonal', function () {
+it('a connectorok alatt PONTOSAN a tulajdonos három írása van — élő kapcsolót egyik sem billent', function () {
+    // A képernyő a HUMAN-QUEUE #71 döntéséig csak olvasott. Azóta a gateway új
+    // terhelései leállíthatók/visszaengedhetők, és a számlázófiók váltható
+    // (tulajdonosi döntés, 2026-09-28) — más írás nincs, és élő kapcsoló
+    // (`*_LIVE`) sosem billen innen.
     $writes = collect(app('router')->getRoutes()->getRoutes())
         ->filter(fn ($route) => str_starts_with($route->uri(), 'admin/connectors'))
         ->filter(fn ($route) => array_intersect(['POST', 'PUT', 'PATCH', 'DELETE'], $route->methods()) !== [])
+        ->map(fn ($route): string => $route->uri())
+        ->values()
         ->all();
 
-    expect($writes)->toBe([]);
+    sort($writes);
+
+    expect($writes)->toBe([
+        'admin/connectors/gateways/{account}/resume',
+        'admin/connectors/gateways/{account}/stop',
+        'admin/connectors/invoicers/{account}/activate',
+    ]);
 });
 
 it('bérlő nélkül a kapcsolók látszanak, a fiókok nem', function () {

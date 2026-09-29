@@ -8,6 +8,7 @@ use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Dunning\Application\RunDunning;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\GatewayTakesNoNewCharges;
 use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
@@ -118,6 +119,7 @@ function fake_payments(callable $onCharge): void
     $payments->shouldReceive('chargeOffSession')->andReturnUsing($onCharge);
     $payments->shouldReceive('detachPaymentMethod')->andReturnNull();
     $payments->shouldReceive('latestOffSessionFor')->andReturnNull()->byDefault();
+    $payments->shouldReceive('takesNewCharges')->andReturnTrue()->byDefault();
     // A fizethető mód kérdése mostantól a Payments dolga — a dunning nem
     // olvassa a tábláját. A teszt ugyanazt adja, amit a valódi: a nem
     // leválasztott, legutóbb hozzáadott kártyát.
@@ -792,6 +794,7 @@ it('a menet közben LOPOTTNAK jelzett kártya megállítja az ütemtervet', func
     $payments = Mockery::mock(Payments::class);
     $payments->shouldReceive('chargeOffSession')->andReturn(charged('failed_stolen'));
     $payments->shouldReceive('usablePaymentMethodFor')->andReturn($this->methodId);
+    $payments->shouldReceive('takesNewCharges')->andReturnTrue();
     $payments->shouldReceive('find')->andReturn(new PaymentRef(
         id: (string) Str::uuid(),
         billingDocumentId: $this->documentId,
@@ -1595,4 +1598,45 @@ it('ha a visszamondás közben a vevő fizetett, nem voidol', function () {
 
     expect(DB::table('outbox_events')->where('name', 'token_package.voided')->count())->toBe(0)
         ->and(DB::table('billing_documents')->where('id', $documentId)->value('status'))->not->toBe('void');
+});
+
+it('a LEÁLLÍTOTT gateway-fiók a behajtást SZÜNETELTETI — nem éget fokot, nem fogy ki, nem ír az ügyfélnek (HUMAN-QUEUE #71 b)', function () {
+    fake_payments(fn (): PaymentRef => throw GatewayTakesNoNewCharges::for('stripe'));
+    dunning_start($this->documentId, $this->customerId);
+
+    // Tizenhárom menet — a halasztási plafon (12) fölött — hat óránként.
+    $moment = Carbon::parse('2026-05-05T11:00:00+02:00');
+
+    foreach (range(1, 13) as $pass) {
+        Carbon::setTestNow($moment);
+        $this->artisan('ventpay:run-dunning')->assertSuccessful();
+        $moment = Carbon::parse((string) DB::table('dunning_processes')->value('next_attempt_at'))->addMinute();
+    }
+
+    $process = DB::table('dunning_processes')->first();
+
+    expect($process->state)->toBe('active')
+        ->and((int) $process->attempts)->toBe(0)
+        ->and(DB::table('dunning_attempts')->where('outcome', 'paused')->count())->toBeGreaterThanOrEqual(13)
+        ->and(DB::table('dunning_attempts')->where('outcome', 'deferred')->count())->toBe(0)
+        ->and(DB::table('outbox_events')->where('name', 'dunning.customer_action_required')->count())->toBe(0);
+});
+
+it('a LEÁLLÍTOTT gateway-fiók a jogosultsági LÉPCSŐT is megállítja — nincs felfüggesztés, megszüntetés, leírás (HUMAN-QUEUE #71 b)', function () {
+    config()->set('ventpay.dunning.readonly_after_days', 14);
+    config()->set('ventpay.dunning.cancel_after_days', 30);
+
+    fake_payments(fn (): PaymentRef => throw GatewayTakesNoNewCharges::for('stripe'));
+    app(Payments::class)->shouldReceive('takesNewCharges')->andReturnFalse();
+
+    Carbon::setTestNow(Carbon::parse('2026-05-04T11:00:00+02:00'));
+    dunning_start($this->documentId, $this->customerId);
+
+    // Negyven nap leállítás: a lépcső a 14. és a 30. napon lépne.
+    Carbon::setTestNow(Carbon::parse('2026-06-13T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))->not->toBeIn(['unpaid', 'canceled'])
+        ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('open')
+        ->and(DB::table('outbox_events')->where('name', 'like', '%written_off%')->count())->toBe(0);
 });

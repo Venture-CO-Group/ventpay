@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Providers;
 
 use App\Modules\Payments\Domain\Contracts\GatewayAccountBrowse;
+use App\Modules\Payments\Domain\Contracts\GatewayAccountSwitch;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
@@ -13,6 +14,7 @@ use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Contracts\Payouts as PayoutsContract;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayAccountBrowse;
+use App\Modules\Payments\Infrastructure\DatabaseGatewayAccountSwitch;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayObjectOwners;
 use App\Modules\Payments\Infrastructure\DatabasePaymentBrowse;
 use App\Modules\Payments\Infrastructure\DatabasePaymentMethodDirectory;
@@ -52,6 +54,7 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         $this->app->scoped(PaymentMethodDirectory::class, DatabasePaymentMethodDirectory::class);
         $this->app->scoped(PaymentBrowse::class, DatabasePaymentBrowse::class);
         $this->app->scoped(GatewayAccountBrowse::class, DatabaseGatewayAccountBrowse::class);
+        $this->app->scoped(GatewayAccountSwitch::class, DatabaseGatewayAccountSwitch::class);
 
         // Webhooks asks by name; the factory answers, live switch and all.
         $this->app->scoped(WebhookGateways::class, FactoryWebhookGateways::class);

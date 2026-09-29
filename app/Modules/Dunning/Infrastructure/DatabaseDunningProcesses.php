@@ -515,6 +515,21 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             return true;
         }
 
+        if ($outcome === 'paused') {
+            // The gateway account takes no new charges (HUMAN-QUEUE #71 b).
+            // No rung, no cap — the switch is the owner's, and a chase must
+            // not die of a maintenance window — and no word to the customer,
+            // who has nothing to do. It looks again on its own clock.
+            $this->update($processId, [
+                'next_attempt_at' => $this->schedule->onBusinessDay(
+                    $now->copy()->addSeconds((int) Config::get('ventpay.dunning.paused_retry_seconds', 21_600)),
+                    $this->tenantRecords->timezone(),
+                )->copy()->utc(),
+            ]);
+
+            return true;
+        }
+
         if ($outcome === 'conflicted') {
             // A credit note landed while a payment was in flight. Nobody's
             // card was asked, so no rung is burned — the same as `skipped` —

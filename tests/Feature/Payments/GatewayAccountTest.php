@@ -56,7 +56,8 @@ it('a tábla EGYETLEN oszlopa sem tarthat titkot', function () {
 
     expect($columns)->toBe([
         'created_at', 'credential_source', 'display_name', 'external_account_id',
-        'id', 'livemode', 'provider', 'tenant_id', 'updated_at', 'verified_at',
+        'id', 'livemode', 'new_charges_stopped_at', 'new_charges_stopped_reason',
+        'provider', 'tenant_id', 'updated_at', 'verified_at',
         'webhook_endpoint_id',
     ]);
 });

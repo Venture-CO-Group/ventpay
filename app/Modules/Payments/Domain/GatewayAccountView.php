@@ -22,5 +22,8 @@ final readonly class GatewayAccountView
         public string $credentialSource,
         public bool $webhookConfigured,
         public ?Carbon $verifiedAt,
+        /** Switched off for new charges by the owner, and since when (HUMAN-QUEUE #71 b). */
+        public ?Carbon $newChargesStoppedAt = null,
+        public ?string $newChargesStoppedReason = null,
     ) {}
 }

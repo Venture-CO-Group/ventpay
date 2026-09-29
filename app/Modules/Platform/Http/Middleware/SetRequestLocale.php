@@ -29,29 +29,28 @@ final class SetRequestLocale
     {
         /** @var list<string> $supported */
         $supported = Config::get('ventpay.locales.supported', ['en']);
+        /** @var list<string> $translated */
+        $translated = Config::get('ventpay.locales.translated', []);
+
+        // Chosen among the languages the text can actually BE in — the
+        // default and the translated ones. A recognised locale without its
+        // files is not a candidate: a browser asking for German first and
+        // Hungarian second gets Hungarian, not English labelled German.
+        // Everything that names a language — Content-Language, the admin's
+        // <html lang>, the screen's own bundle — then says the truth. A new
+        // translation is its files plus one line in `translated`.
+        $candidates = array_values(array_unique([$supported[0], ...array_intersect($translated, $supported)]));
 
         $locale = $request->hasHeader('Accept-Language')
-            ? ($request->getPreferredLanguage($supported) ?? $supported[0])
-            : $supported[0];
+            ? ($request->getPreferredLanguage($candidates) ?? $candidates[0])
+            : $candidates[0];
 
         // `getPreferredLanguage` answers with a region (`hu_HU`) when the
         // caller asked for one; the product's locales are languages.
         $locale = strtolower(substr($locale, 0, 2));
 
-        if (! in_array($locale, $supported, true)) {
-            $locale = $supported[0];
-        }
-
-        // The language the text will actually BE in: a recognised locale
-        // without its files is answered in English, and everything that names
-        // a language — Content-Language, the admin's <html lang>, the screen's
-        // own bundle — says English rather than claim German over English
-        // text. A translation is its files plus one line in `translated`.
-        /** @var list<string> $translated */
-        $translated = Config::get('ventpay.locales.translated', []);
-
-        if ($locale !== $supported[0] && ! in_array($locale, $translated, true)) {
-            $locale = $supported[0];
+        if (! in_array($locale, $candidates, true)) {
+            $locale = $candidates[0];
         }
 
         App::setLocale($locale);

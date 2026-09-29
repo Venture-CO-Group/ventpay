@@ -18,4 +18,6 @@ enum DunningAttemptOutcome: string
     case Deferred = 'deferred';
     /** A credit note stood beside an in-flight payment. */
     case Conflicted = 'conflicted';
+    /** The gateway account takes no new charges (HUMAN-QUEUE #71 b): held, no rung spent. */
+    case Paused = 'paused';
 }

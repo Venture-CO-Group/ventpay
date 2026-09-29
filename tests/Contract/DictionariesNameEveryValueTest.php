@@ -100,7 +100,7 @@ it('a dunning enumok pontosan a séma CHECK kényszereinek értékeit sorolják'
     expect($allowed)->not->toBeEmpty()->and($cases)->toBe($allowed);
 })->with([
     ['2026_09_22_100000_create_dunning_tables.php', 'dunning_processes_state_allowed', DunningState::class],
-    ['2026_10_03_100000_a_dunning_attempt_can_be_conflicted.php', 'dunning_attempts_outcome_allowed', DunningAttemptOutcome::class],
+    ['2026_10_28_100000_a_dunning_attempt_can_be_paused.php', 'dunning_attempts_outcome_allowed', DunningAttemptOutcome::class],
     ['2026_09_10_130000_create_ledger_accounts_table.php', 'ledger_accounts_type_known', LedgerAccountType::class],
     ['2026_10_18_100000_token_movements_can_be_compacted.php', 'token_transactions_kind_allowed', TokenTransactionKind::class],
 ]);

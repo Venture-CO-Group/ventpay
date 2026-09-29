@@ -11,6 +11,7 @@ use App\Modules\Dunning\Domain\DunningClaim;
 use App\Modules\Dunning\Domain\DunningProcess;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\GatewayTakesNoNewCharges;
 use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
@@ -254,6 +255,16 @@ final readonly class RunDunning
             $this->processes->recordAttempt($process->id, 'conflicted', scheduledFor: $process->nextAttemptAt);
 
             return false;
+        } catch (GatewayTakesNoNewCharges) {
+            // The owner switched the account off for new charges (HUMAN-QUEUE
+            // #71 b). Not our side breaking — read as a deferral, a half-day
+            // stop exhausted every chase with an alarm telling somebody to fix
+            // a deployment that was working — and not the customer's card.
+            // PAUSED: no rung burned, no cap, no email; it waits for the
+            // switch to come back on.
+            $this->processes->recordAttempt($process->id, 'paused', scheduledFor: $process->nextAttemptAt);
+
+            return false;
         } catch (Throwable $e) {
             // Our side broke, not the customer's card. A timeout, a database
             // hiccup, a revoked mandate: none of them is the issuer saying no,
@@ -321,6 +332,13 @@ final readonly class RunDunning
         $cancelAfter = (int) Config::get('ventpay.dunning.cancel_after_days', 30);
         $moved = 0;
 
+        // A switched-off gateway account (HUMAN-QUEUE #71 b) holds the ladder
+        // as well as the chase: nobody was asked to pay, so nobody loses
+        // access, and nothing is written off as uncollectible, for a card
+        // the owner's switch kept us from charging. Settled documents still
+        // close below — that is not a step against the customer.
+        $held = ! $this->payments->takesNewCharges();
+
         $open = $this->database->connection()
             ->table('dunning_processes')
             ->whereIn('state', ['active', 'awaiting_customer', 'exhausted', 'stopped'])
@@ -374,6 +392,10 @@ final readonly class RunDunning
                         $this->processes->recordNoLongerOwed($documentId, $this->whySettled($documentId));
                     }
 
+                    continue;
+                }
+
+                if ($held) {
                     continue;
                 }
 

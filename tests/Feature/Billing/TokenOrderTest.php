@@ -209,6 +209,7 @@ it('éles fizetésnél a rendelés a mandátumos kártyát terheli off-session, 
     config()->set('ventpay.live.payments', true);
 
     $payments = Mockery::mock(Payments::class);
+    $payments->shouldReceive('takesNewCharges')->andReturn(true)->byDefault();
     $payments->shouldReceive('usablePaymentMethodFor')->andReturn('pm-1');
     $payments->shouldReceive('mandateCountryFor')->andReturn(null);
     $payments->shouldReceive('chargeOffSession')->once()->andReturnUsing(fn (string $documentId, string $method): PaymentRef => new PaymentRef(
@@ -227,6 +228,7 @@ it('éles fizetésnél mandátumos kártya nélkül nincs rendelés', function (
     config()->set('ventpay.live.payments', true);
 
     $payments = Mockery::mock(Payments::class);
+    $payments->shouldReceive('takesNewCharges')->andReturn(true)->byDefault();
     $payments->shouldReceive('usablePaymentMethodFor')->andReturn(null);
     $payments->shouldNotReceive('chargeOffSession');
     app()->instance(Payments::class, $payments);
@@ -251,6 +253,7 @@ function live_payments_mock(?string $method, ?Closure $onCharge = null, array $p
     config()->set('ventpay.live.payments', true);
 
     $mock = Mockery::mock(Payments::class);
+    $mock->shouldReceive('takesNewCharges')->andReturn(true)->byDefault();
     $mock->shouldReceive('usablePaymentMethodFor')->andReturn($method)->byDefault();
     $mock->shouldReceive('mandateCountryFor')->andReturn(null)->byDefault();
 
@@ -524,4 +527,19 @@ it('ha a fizetés eseménye nem írta jóvá a tokeneket, a ciklus pótolja — 
     expect($first['token_orders_credited'])->toBe(1)
         ->and($second['token_orders_credited'])->toBe(0)
         ->and($tokens->balance($tokens->walletFor($this->customerId, 'ventsign')->id))->toBe(100);
+});
+
+it('leállított gateway-fióknál a rendelés NEM állít ki számlát — elutasítja, mielőtt bármi keletkezne (HUMAN-QUEUE #71 b)', function () {
+    config()->set('ventpay.live.payments', true);
+    $payments = Mockery::mock(Payments::class);
+    $payments->shouldReceive('usablePaymentMethodFor')->andReturn('pm-1');
+    $payments->shouldReceive('takesNewCharges')->andReturn(false);
+    app()->instance(Payments::class, $payments);
+
+    place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id, (string) Str::uuid())
+        ->assertStatus(409)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/gateway-takes-no-new-charges');
+
+    expect(DB::table('billing_documents')->where('status', 'open')->count())->toBe(0)
+        ->and(DB::table('billing_documents')->count())->toBe(0);
 });
