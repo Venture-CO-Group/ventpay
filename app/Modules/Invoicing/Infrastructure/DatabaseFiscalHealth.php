@@ -27,17 +27,29 @@ final readonly class DatabaseFiscalHealth implements FiscalHealth
                 // The age is the row's OWN, but "own" is not always
                 // `created_at`: a document a person REOPENED starts a fresh
                 // attempt, and `reopen()` stamps that moment onto
-                // `outcome_established_at`. Without `greatest()` a row created
-                // a year ago and reopened one minute ago would alarm again
-                // immediately — the exact opposite of what reopening it was
-                // for. An ordinary retry does NOT move this column (only
-                // `reopen()` and a `claim()` — which clears it — do), so a
+                // `reopened_at`. Without `greatest()` a row created a year ago
+                // and reopened one minute ago would alarm again immediately —
+                // the exact opposite of what reopening it was for.
+                //
+                // NOT `outcome_established_at` — the first round of this
+                // column used it, and it was the wrong one: `claim()` nulls
+                // `outcome_established_at` on EVERY attempt, deliberately (it
+                // authorises exactly one send), so the very first failed
+                // retry after a reopening would already read null there,
+                // dropping the row straight back to `created_at` before the
+                // next scheduled run even had a chance to see it as fresh.
+                // `reopened_at` is written ONLY by `reopen()` and touched by
+                // nothing else — `claim()` and `release()` leave it alone —
+                // so it keeps saying "reopened just now" for as long as that
+                // stays true, independent of how many attempts follow.
+                //
+                // An ordinary retry does NOT move `reopened_at` at all, so a
                 // document merely failing repeatedly still ages from its true
                 // `created_at`, which is the distinction the comment this one
                 // replaces was protecting.
                 ->orWhere(fn (Builder $pending) => $pending
                     ->where('state', 'pending')
-                    ->whereRaw('greatest(created_at, coalesce(outcome_established_at, created_at)) < ?', [$cutoff])))
+                    ->whereRaw('greatest(created_at, coalesce(reopened_at, created_at)) < ?', [$cutoff])))
             ->select(['id', 'billing_document_id', 'billing_document_credit_id', 'kind', 'state', 'attempts', 'last_error_code'])
             ->orderBy('created_at')
             ->orderBy('id')
@@ -81,7 +93,7 @@ final readonly class DatabaseFiscalHealth implements FiscalHealth
                 billingDocumentId: (string) $row->billing_document_id,
                 billingDocumentCreditId: $row->billing_document_credit_id === null ? null : (string) $row->billing_document_credit_id,
                 kind: FiscalDocumentKind::from((string) $row->kind),
-                expectedGrossMinor: (int) $row->expected_gross_minor,
+                expectedGrossMinor: $row->expected_gross_minor === null ? null : (int) $row->expected_gross_minor,
                 reportedGrossMinor: $row->reported_gross_minor === null ? null : (int) $row->reported_gross_minor,
                 expectedNetMinor: $row->expected_net_minor === null ? null : (int) $row->expected_net_minor,
                 reportedNetMinor: $row->reported_net_minor === null ? null : (int) $row->reported_net_minor,

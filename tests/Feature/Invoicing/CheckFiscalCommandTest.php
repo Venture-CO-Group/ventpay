@@ -3,6 +3,10 @@
 declare(strict_types=1);
 
 use App\Modules\Invoicing\Domain\Contracts\FiscalHealth;
+use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
+use App\Modules\Invoicing\Domain\Contracts\Invoicer;
+use App\Modules\Invoicing\Domain\InvoicerUnavailable;
+use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Invoicing\Infrastructure\DatabaseFiscalHealth;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -12,6 +16,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RefreshesSchema;
+use Tests\Doubles\ScriptedInvoicer;
 
 uses(RefreshesSchema::class, CreatesBillingDocuments::class);
 
@@ -177,12 +182,17 @@ it('egy FRISS pending sor nem riaszt, egy RÉGI viszont igen', function () {
     Log::shouldHaveReceived('error')->withArgs(fn (string $message): bool => str_contains($message, 'stuck'))->once();
 });
 
-it('S6: egy RÉGI created_at-tal, de FRISSEN visszanyitott pending sor nem riaszt azonnal', function () {
-    // A reopen() a sikertelen kísérlet UTÁN, egy embertől ered — friss
-    // próbálkozást jelent, nem egy hónapokkal korábbi lezárt sort. Enélkül a
-    // `greatest()` nélkül egy tavaly nyitott, egy perce visszanyitott sor
-    // AZONNAL újra riasztana, ami pont az ellenkezője annak, amire a
-    // visszanyitás való.
+it('S6 (séma-szinten): egy RÉGI created_at-tal, de FRISS reopened_at-tal rendelkező pending sor nem riaszt azonnal', function () {
+    // Gyors, elszigetelt mérés a `stuck()` kor-számításának SQL-jére —
+    // közvetlenül a `reopened_at` oszlopot állítva, a `reopen()` metódus
+    // meghívása nélkül. A VALÓDI útvonalat (`reopen()` → sikertelen kísérlet
+    // → parancs) a következő teszt méri; ez itt azt bizonyítja, hogy maga a
+    // `greatest(created_at, coalesce(reopened_at, created_at))` kifejezés
+    // helyesen olvassa a friss `reopened_at`-et, akármi is írta oda.
+    //
+    // NEM `outcome_established_at` — az a mező semmit nem befolyásol itt
+    // (lásd a `stuck()` saját kommentjét), és ha ezt a tesztet azzal írnánk,
+    // zölden menne át anélkül, hogy bármit mérne.
     $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
 
     $this->context->runFor($tenant->id, function () use ($tenant) {
@@ -193,8 +203,7 @@ it('S6: egy RÉGI created_at-tal, de FRISSEN visszanyitott pending sor nem riasz
             'state' => 'pending',
             'created_at' => now()->subDays(400),
             'updated_at' => now(),
-            // A `reopen()` állítja be éppen most — a friss kísérlet jele.
-            'outcome_established_at' => now(),
+            'reopened_at' => now(),
         ]);
     });
 
@@ -203,6 +212,80 @@ it('S6: egy RÉGI created_at-tal, de FRISSEN visszanyitott pending sor nem riasz
     $this->artisan('ventpay:check-fiscal')->assertSuccessful();
 
     Log::shouldNotHaveReceived('error');
+});
+
+it('S6 (VALÓS útvonal): reopen() UTÁN egy kimaradó kísérlet nem viszi vissza a sort azonnal stuck-ba', function () {
+    // A `DatabaseFiscalIssuance::claim()` MINDEN kísérleten nullázza az
+    // `outcome_established_at`-et — ez a régi (első kör) hibája: a
+    // visszanyitás utáni ELSŐ sikertelen kísérlet már null-t hagyott volna
+    // ott, és a következő 05:10-es futás azonnal újra stuck-nak látta volna a
+    // sort. A `reopened_at` egy KÜLÖN oszlop, amit `claim()` és `release()`
+    // sosem nyúl hozzá — csak a `reopen()` írja.
+    $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
+
+    $fiscalId = null;
+
+    $this->context->runFor($tenant->id, function () use ($tenant, &$fiscalId) {
+        $account = fiscal_account_for($tenant->id);
+        $documentId = $this->createFinalizableDocument($tenant->id, 12_700, 2_700, 'HUF');
+
+        // Régóta ABANDONED — de ALACSONY kísérletszámmal: a visszanyitás nem
+        // nullázza a számlálót (a dokumentum saját szava szerint), tehát egy
+        // magas kísérletszámú sor az ELSŐ visszanyitott próbálkozáson rögtön
+        // újra kimerülne — az attól különböző, most mérendő eseményt fedné el.
+        $fiscalId = fiscal_row($tenant->id, $documentId, $account, [
+            'state' => 'abandoned',
+            'attempts' => 1,
+            'last_error_code' => 'request_not_buildable',
+            'created_at' => now()->subDays(400),
+            'updated_at' => now()->subDays(400),
+        ]);
+
+        // A visszanyitás utáni kísérlet a szolgáltatóhoz megy — és most
+        // KIMARADÁST kap.
+        app()->instance(Invoicer::class, new ScriptedInvoicer(
+            onIssue: fn (): never => throw InvoicerUnavailable::because('a szolgáltató nem válaszolt'),
+            onFetchPdf: fn (): PdfResult => new PdfResult('%PDF-1.4'),
+        ));
+        app()->forgetInstance(FiscalIssuance::class);
+
+        try {
+            // Ez maga a mérendő esemény: a visszanyitás a queue-t SZINKRON
+            // futtatja (nincs `Queue::fake()`), tehát az első kísérlet itt,
+            // ebben a hívásban hasal el, és a kivétel idáig felbuborékol.
+            app(FiscalIssuance::class)->reopen($fiscalId, 'ellenőrizve, nincs sztornó a szolgáltatónál', 'Kovács Anna');
+        } catch (InvoicerUnavailable) {
+            // Várt: a sor `pending` marad, a `reopened_at` a visszanyitás
+            // pillanatát mutatja.
+        }
+    });
+
+    // A LEKÉRDEZÉS is bérlőhöz kötve fut — az RLS a bérlő kötése nélkül
+    // semmit nem ad vissza, a `runFor()` pedig visszaállítja a korábbi
+    // (kötetlen) állapotot, amint a blokkja véget ért.
+    $row = $this->context->runFor(
+        $tenant->id,
+        fn () => DB::table('fiscal_documents')->where('id', $fiscalId)->first(),
+    );
+
+    expect($row->state)->toBe('pending')
+        ->and((int) $row->attempts)->toBe(2)
+        ->and($row->reopened_at)->not->toBeNull();
+
+    // AZONNAL futtatva a parancs NEM riaszt — a visszanyitás friss.
+    Log::spy();
+
+    $this->artisan('ventpay:check-fiscal')->assertSuccessful();
+
+    Log::shouldNotHaveReceived('error');
+
+    // `stuck_after_hours` múlva viszont igen — a visszanyitás sem örök mentesség.
+    Carbon::setTestNow(Carbon::now()->addHours(25));
+    Log::spy();
+
+    $this->artisan('ventpay:check-fiscal')->assertFailed();
+
+    Log::shouldHaveReceived('error')->withArgs(fn (string $message): bool => str_contains($message, 'stuck'))->once();
 });
 
 it('egy TISZTA bérlő nulla kóddal zár, nyom nélkül', function () {
@@ -288,6 +371,78 @@ it('egy bérlő HIBÁJA nem állítja meg a többit', function () {
 
     Log::shouldHaveReceived('error')
         ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'stuck and need a person'))
+        ->once();
+});
+
+it('a bérlő-KÖTÉS hibája sem állítja meg a többit — más eset, mint egy ellenőrzés hibája', function () {
+    // A `$context->runFor()` HÍVÁSA maga is dobhat — ez a NÉGY belső
+    // `try`/`catch`-en (stuck/mismatched/unreported/no_expected_amounts) KÍVÜL
+    // esik, mert egyik sem futott le: a bérlő kötése sosem sikerült. Enélkül
+    // egy egyetlen bérlő kötési hibája megállítaná a TELJES ciklust, és minden
+    // utána következő bérlő ellenőrizetlen maradna az éjszakára — pontosan az
+    // a hiba, amit a négy belső blokk egy szinttel lejjebb megelőz.
+    $alpha = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
+    $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'Europe/Budapest']);
+
+    $this->context->runFor($beta->id, function () use ($beta) {
+        $account = fiscal_account_for($beta->id);
+        $documentId = $this->createFinalizableDocument($beta->id, 12_700, 2_700, 'HUF');
+
+        fiscal_row($beta->id, $documentId, $account, ['state' => 'abandoned', 'attempts' => 8]);
+    });
+
+    $real = app(TenantContext::class);
+
+    app()->instance(TenantContext::class, new class($real, $alpha->id) implements TenantContext
+    {
+        public function __construct(private readonly TenantContext $real, private readonly string $failFor) {}
+
+        public function has(): bool
+        {
+            return $this->real->has();
+        }
+
+        public function id(): string
+        {
+            return $this->real->id();
+        }
+
+        public function bind(string $tenantId): void
+        {
+            $this->real->bind($tenantId);
+        }
+
+        public function forget(): void
+        {
+            $this->real->forget();
+        }
+
+        public function runFor(string $tenantId, Closure $callback): mixed
+        {
+            if ($tenantId === $this->failFor) {
+                throw new RuntimeException('a bérlő kötése elhasalt');
+            }
+
+            return $this->real->runFor($tenantId, $callback);
+        }
+    });
+
+    Log::spy();
+
+    $this->artisan('ventpay:check-fiscal')->assertFailed();
+
+    // A `check` neve `bind` — nem `stuck`, `mismatched` és társai, mert egyik
+    // sem futott le ezen a bérlőn.
+    Log::shouldHaveReceived('error')
+        ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'tenant.')
+            && $context['tenant_id'] === $alpha->id
+            && $context['check'] === 'bind')
+        ->once();
+
+    // Beta VALÓBAN stuck, és ez a napló eléri — a kötési hiba Alfánál nem
+    // állította meg a ciklust.
+    Log::shouldHaveReceived('error')
+        ->withArgs(fn (string $message): bool => str_contains($message, 'stuck and need a person'))
         ->once();
 });
 

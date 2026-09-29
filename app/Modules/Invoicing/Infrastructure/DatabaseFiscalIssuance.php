@@ -606,6 +606,16 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                     // makes a reopened storno any different from the attempt
                     // before it: they went and looked.
                     'outcome_established_at' => Date::now(),
+                    // A SEPARATE moment from the one above, on purpose:
+                    // `outcome_established_at` is spent by the very next
+                    // `claim()` — it authorises exactly one send — so the
+                    // first failed retry after this reopening would already
+                    // read null there, and `stuck()`'s age calculation would
+                    // have nothing to tell it this row is fresh. This column
+                    // is never cleared by `claim()` or `release()`, so it
+                    // keeps saying "reopened just now" for as long as that is
+                    // still true.
+                    'reopened_at' => Date::now(),
                     'updated_at' => Date::now(),
                 ]);
         }

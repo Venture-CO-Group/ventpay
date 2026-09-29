@@ -75,6 +75,18 @@ return new class extends Migration
             // fact from absent, and only the first of the two is a reason to
             // alarm even when no number could be quoted for it.
             $table->boolean('reported_unreadable')->default(false);
+            // WHEN A PERSON LAST REOPENED THIS ROW (review round of
+            // 2026-09-29, part two). `outcome_established_at` looked like the
+            // right column for this and was not: `claim()` nulls it on EVERY
+            // attempt, deliberately — it authorises exactly one send — so the
+            // very next failed retry after a `reopen()` would drop the row's
+            // age straight back to `created_at`, and a document reopened
+            // minutes ago would alarm as stuck again at the next run. This
+            // column is written ONLY by `reopen()` and read ONLY by
+            // `stuck()`'s age calculation; `claim()` and `release()` never
+            // touch it, which is the whole point of it being a separate
+            // column rather than a second meaning for an existing one.
+            $table->timestampTz('reopened_at')->nullable();
         });
 
         DB::statement(
@@ -138,6 +150,7 @@ return new class extends Migration
                 'reported_gross_minor',
                 'amount_currency',
                 'reported_unreadable',
+                'reopened_at',
             ]);
         });
     }

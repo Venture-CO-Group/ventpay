@@ -18,11 +18,14 @@ namespace App\Modules\Invoicing\Domain\Invoicing;
  * minor unit while the gross happens to still add up — two different splits
  * of the same total, which a gross-only comparison cannot see at all.
  *
- * The reported figures are nullable where the expected ones are not: a total
- * the answer carried but this adapter could not read leaves the parsed figure
- * null even though something real disagreed — see `$reportedUnreadable` below
- * — and net and gross fail independently of each other
- * (`SzamlazzHuInvoicer::parseReportedTotal()` parses one element at a time).
+ * BOTH reported AND expected gross are nullable: a total the answer carried
+ * but this adapter could not read leaves the parsed figure null even though
+ * something real disagreed — see `$reportedUnreadable` below — and a row
+ * reaching this class through the `reported_unreadable` branch alone (rather
+ * than through a numeric disagreement) is not guaranteed to carry an expected
+ * gross either. Net and gross, and expected and reported, all fail
+ * independently of each other (`SzamlazzHuInvoicer::parseReportedTotal()`
+ * parses one element at a time).
  *
  * Minor units and a currency code, not `Money`: both figures come from the
  * SAME row's single `amount_currency`, so they never disagree on currency by
@@ -37,7 +40,7 @@ final readonly class MismatchedFiscalDocument
         public string $billingDocumentId,
         public ?string $billingDocumentCreditId,
         public FiscalDocumentKind $kind,
-        public int $expectedGrossMinor,
+        public ?int $expectedGrossMinor,
         public ?int $reportedGrossMinor,
         public ?int $expectedNetMinor,
         public ?int $reportedNetMinor,

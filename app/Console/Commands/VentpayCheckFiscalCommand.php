@@ -72,7 +72,22 @@ final class VentpayCheckFiscalCommand extends Command
                 continue;
             }
 
-            $result = $context->runFor($tenant->id, fn (): array => $this->checkOneTenant($tenant->id, $stuckAfterHours));
+            try {
+                $result = $context->runFor($tenant->id, fn (): array => $this->checkOneTenant($tenant->id, $stuckAfterHours));
+            } catch (Throwable $e) {
+                // The BINDING itself failing is a different event from any of
+                // the four reads inside `checkOneTenant()` failing — it means
+                // this tenant was never even reached, so none of the four
+                // `try`/`catch` blocks in there ran at all. Caught HERE rather
+                // than left to escape: an uncaught exception would stop the
+                // loop outright, and every tenant after this one would go
+                // unchecked for the night — precisely the failure the four
+                // inner `try`/`catch` blocks exist to prevent one level down.
+                $failed++;
+                $this->logCheckFailure($tenant->id, 'bind', $e);
+
+                continue;
+            }
 
             if ($result['failed']) {
                 $failed++;
@@ -250,12 +265,12 @@ final class VentpayCheckFiscalCommand extends Command
     private function mismatchLine(MismatchedFiscalDocument $document): string
     {
         return sprintf(
-            'fiscal_document=%s billing_document=%s credit=%s kind=%s expected_gross=%d reported_gross=%s expected_net=%s reported_net=%s currency=%s%s',
+            'fiscal_document=%s billing_document=%s credit=%s kind=%s expected_gross=%s reported_gross=%s expected_net=%s reported_net=%s currency=%s%s',
             $document->id,
             $document->billingDocumentId,
             $document->billingDocumentCreditId ?? '-',
             $document->kind->value,
-            $document->expectedGrossMinor,
+            $document->expectedGrossMinor === null ? '-' : (string) $document->expectedGrossMinor,
             $document->reportedGrossMinor === null ? '-' : (string) $document->reportedGrossMinor,
             $document->expectedNetMinor === null ? '-' : (string) $document->expectedNetMinor,
             $document->reportedNetMinor === null ? '-' : (string) $document->reportedNetMinor,
