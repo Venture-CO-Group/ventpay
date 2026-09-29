@@ -87,6 +87,27 @@ it('a szomszédos jegycsoporthoz tapadt PAN-t is megtalálja ablakolással (PR #
         ->and($output)->toContain($pan);
 });
 
+it('a mohó, hosszú klaszter szélén álló PAN-t is megtalálja (PR #91 review NIT c)', function () {
+    $this->sandbox = secret_scan_sandbox();
+
+    // Egy 5 jegyű, ártatlan szám, egy szóköz, majd a 16 jegyű PAN — 22
+    // karakter egyben (elválasztóval); a régi `[0-9][0-9 -]{11,18}[0-9]`
+    // jelölt-kivágás legfeljebb 20 karaktert engedett egy jelöltnek, tehát a
+    // klaszter végén álló valódi PAN sosem került teljes egészében a
+    // Luhn-ablakoló elé. (Nem szerepel itt szó szerint kiírva, összefűzve
+    // sem — a titok-szkenner ÉPP EZT a fájlt is nézi, és a most javított
+    // alak már egy kommentben álló, szóközzel elválasztott számsort is
+    // elkapna.)
+    $pan = '6011'.'0009'.'9013'.'9424';
+
+    file_put_contents($this->sandbox.'/notes.json', '{"note":"12345 '.$pan.'"}'."\n");
+
+    $output = run_secret_scan($this->sandbox);
+
+    expect($output)->toContain('FAIL — PAN-like number (extended networks, Luhn-checked):')
+        ->and($output)->toContain($pan);
+});
+
 it('a Mastercard 2-series 0-ra végződő prefixét (2230…) is felismeri', function () {
     $this->sandbox = secret_scan_sandbox();
 

@@ -34,8 +34,22 @@ final class LuhnCardNumber
      * review S1). Neither `CLUSTER_SHAPE` below nor `isValid()`'s own strip
      * cares which of these joins two digits — this class is not the shape
      * check, Luhn is what decides.
+     *
+     * The non-breaking space is spelled as its own two RAW BYTES (`\xC2\xA0`,
+     * its UTF-8 encoding), not `\x{00A0}` (PR #91 review S1, second round,
+     * both reviewers): that Unicode escape needs the `/u` modifier to mean
+     * anything, and `/u` is exactly what made `CLUSTER_SHAPE` — and through
+     * it every caller, `SafeReason` included — go blind on a single invalid
+     * UTF-8 byte anywhere in the WHOLE string: `preg_match_all()` with `/u`
+     * returns `false`, not zero matches, on malformed input, and the old
+     * code read `false` as "nothing here", leaving a real PAN sitting next
+     * to a truncated database message or a mis-decoded header completely
+     * unmasked. Byte-oriented (no `/u`) never validates UTF-8 at all, so it
+     * cannot fail this way — the cost is that either raw byte alone (not
+     * just the pair together) now reads as a separator, which only widens
+     * what counts as "glued together", never what counts as a valid PAN.
      */
-    private const CLUSTER_SEPARATORS = " \-.\x{00A0}";
+    private const CLUSTER_SEPARATORS = " \-.\xC2\xA0";
 
     /**
      * A MAXIMAL run of digits and the separators above — deliberately wider
@@ -45,19 +59,31 @@ final class LuhnCardNumber
      * fails. One flat character class with a single trailing anchor digit —
      * no nested quantifier, so this stays linear in the input length: not
      * `ReDoS`-prone the way `(a+)+` is.
+     *
+     * No `/u` (PR #91 review S1, second round) — see `CLUSTER_SEPARATORS`.
      */
-    private const CLUSTER_SHAPE = '/[0-9](?:[0-9'.self::CLUSTER_SEPARATORS.']*[0-9])?/u';
+    private const CLUSTER_SHAPE = '/[0-9](?:[0-9'.self::CLUSTER_SEPARATORS.']*[0-9])?/';
 
     public static function isValid(string $candidate): bool
     {
         $digits = preg_replace('/[^0-9]/', '', $candidate);
-        $length = strlen((string) $digits);
+
+        if ($digits === null) {
+            // Fail closed (PR #91 review S1, second round): a regex engine
+            // error must never read as "this is not a card number" — the
+            // one caller that would make that mistake matter is `maskValid()`
+            // below, and it never reaches this method without already having
+            // decided the surrounding text is worth masking regardless.
+            return true;
+        }
+
+        $length = strlen($digits);
 
         if ($length < 13 || $length > 19) {
             return false;
         }
 
-        return self::passesLuhn((string) $digits);
+        return self::passesLuhn($digits);
     }
 
     /**
@@ -76,7 +102,18 @@ final class LuhnCardNumber
      */
     public static function maskValid(string $value, string $mask = self::MASK): string
     {
-        if (preg_match_all(self::CLUSTER_SHAPE, $value, $clusters, PREG_OFFSET_CAPTURE) === 0) {
+        $matched = preg_match_all(self::CLUSTER_SHAPE, $value, $clusters, PREG_OFFSET_CAPTURE);
+
+        if ($matched === false) {
+            // Fail closed (PR #91 review S1, second round): the engine
+            // itself could not be trusted to answer, on THIS string, so
+            // neither the separator-and-cluster logic below nor a Luhn check
+            // gets to run on it either — every run of 13 or more digits,
+            // unconditionally, is what stays safe when nothing else can be.
+            return self::maskEveryLongDigitRun($value, $mask);
+        }
+
+        if ($matched === 0) {
             return $value;
         }
 
@@ -89,7 +126,13 @@ final class LuhnCardNumber
                 continue;
             }
 
-            array_push($spans, ...self::validWindows($cluster, $clusterOffset));
+            $windows = self::validWindows($cluster, $clusterOffset);
+
+            if ($windows === null) {
+                return self::maskEveryLongDigitRun($value, $mask);
+            }
+
+            array_push($spans, ...$windows);
         }
 
         if ($spans === []) {
@@ -108,6 +151,23 @@ final class LuhnCardNumber
     }
 
     /**
+     * The fail-closed fallback (PR #91 review S1, second round): no
+     * separator awareness, no Luhn check — either of those trusting a regex
+     * engine that just failed on this exact string would be the same mistake
+     * again. Every run of 13 or more digits, masked unconditionally.
+     */
+    private static function maskEveryLongDigitRun(string $value, string $mask): string
+    {
+        $masked = preg_replace('/[0-9]{13,}/', $mask, $value);
+
+        // preg_replace failing on a pattern this simple — no alternation, no
+        // backreference, nothing `/u` — would mean the engine itself is
+        // unusable for this string; the only answer left that cannot leak a
+        // PAN is not to return the string at all.
+        return $masked ?? $mask;
+    }
+
+    /**
      * Every non-overlapping, Luhn-valid, 13-19-digit window made of
      * CONSECUTIVE separator-delimited tokens inside one cluster — the digit
      * groups a card number was glued to are still separate tokens, so a
@@ -120,12 +180,19 @@ final class LuhnCardNumber
      * still falls back to shorter windows at the same start when the
      * longest one is not Luhn-valid.
      *
-     * @return list<array{int, int}> absolute [start, end) offsets in the
-     *                               original string `maskValid()` was given
+     * @return ?list<array{int, int}> absolute [start, end) offsets in the
+     *                                original string `maskValid()` was
+     *                                given, or null on a regex engine
+     *                                failure (PR #91 review S1, second
+     *                                round) — `maskValid()` reads that as a
+     *                                signal to fail the WHOLE call closed,
+     *                                not just this one cluster.
      */
-    private static function validWindows(string $cluster, int $clusterOffset): array
+    private static function validWindows(string $cluster, int $clusterOffset): ?array
     {
-        preg_match_all('/[0-9]+/', $cluster, $tokens, PREG_OFFSET_CAPTURE);
+        if (preg_match_all('/[0-9]+/', $cluster, $tokens, PREG_OFFSET_CAPTURE) === false) {
+            return null;
+        }
 
         /** @var list<array{string, int<0, max>}> $found */
         $found = $tokens[0];

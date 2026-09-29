@@ -173,6 +173,14 @@ scan_pan_extended() {
     # review S2): an earlier, unrelated long number — an id, a timestamp —
     # that happens to fail Luhn must not hide a real PAN that comes after it
     # on the same line.
+    #
+    # The MAXIMAL cluster, unbounded — not `{11,18}` (PR #91 review NIT c):
+    # a candidate capped at 20 characters total cuts off a PAN sitting at
+    # the far end of a longer glued run ("12345 6011000990139424" is 22
+    # characters), the exact glued-group problem `luhn_window_valid` exists
+    # to solve — capping the candidate BEFORE that function sees it defeats
+    # its own windowing. No length limit needed here any more: the window
+    # search inside `luhn_window_valid` is itself bounded to 13-19 digits.
     while IFS= read -r candidate; do
       [[ -z "$candidate" ]] && continue
 
@@ -180,7 +188,7 @@ scan_pan_extended() {
         found=1
         break
       fi
-    done < <(printf '%s\n' "$content" | grep -oE '[0-9][0-9 -]{11,18}[0-9]')
+    done < <(printf '%s\n' "$content" | grep -oE '[0-9][0-9 -]*[0-9]')
 
     (( found == 1 )) && hits+="${line}"$'\n'
   done < <(printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 grep -nE "$pattern" 2>/dev/null)

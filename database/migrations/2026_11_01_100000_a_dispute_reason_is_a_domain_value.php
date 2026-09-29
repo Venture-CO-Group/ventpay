@@ -43,12 +43,7 @@ return new class extends Migration
 
     public function up(): void
     {
-        // Not bound parameters: Postgres cannot infer a type for a
-        // placeholder sitting inside a CHECK constraint's own definition
-        // (SQLSTATE 42P18, measured). Every value here is a literal this
-        // class hardcodes — never user input — so building the list
-        // textually carries no injection risk.
-        $list = implode(', ', array_map(fn (string $reason): string => "'{$reason}'", self::KNOWN_REASONS));
+        $list = $this->knownReasonsList();
 
         $this->backfill($list);
 
@@ -58,6 +53,24 @@ return new class extends Migration
         );
 
         DB::statement('alter table disputes validate constraint disputes_reason_known');
+    }
+
+    /**
+     * Its own method, not inlined into `up()` (PR #91 review NIT b): a test
+     * that wants to run the REAL `backfill()` — rather than re-implementing
+     * its RLS-toggle mechanism — needs the exact same `$list` `up()` itself
+     * builds, and reflection can reach a private method but not a local
+     * variable inside one.
+     *
+     * Not bound parameters: Postgres cannot infer a type for a placeholder
+     * sitting inside a CHECK constraint's own definition (SQLSTATE 42P18,
+     * measured). Every value here is a literal this class hardcodes — never
+     * user input — so building the list textually carries no injection
+     * risk.
+     */
+    private function knownReasonsList(): string
+    {
+        return implode(', ', array_map(fn (string $reason): string => "'{$reason}'", self::KNOWN_REASONS));
     }
 
     /**

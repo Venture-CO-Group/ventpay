@@ -417,8 +417,20 @@ final class StripeGateway implements PaymentGateway
         }
 
         if (strcasecmp($feeCurrency, $disputeCurrency) !== 0) {
-            Log::warning('A dispute fee arrived in a different currency than the dispute itself; the fee was not booked.', [
+            // Log::error, not ::warning (HUMAN-QUEUE #97, PR #91 review NIT
+            // a): a skipped fee is exactly the silent gap #97 is about, and
+            // the loudness matches every other "this cannot be ignored"
+            // alarm in this repo (`ProcessGatewayEvent::alarmIfDispute()`'s
+            // own dead-letter alarm is `Log::error`, ids only, same shape).
+            // Chosen over a new outbox event on purpose — the LIGHTER of
+            // the two options this review offered: an outbox event carries
+            // dedupe and downstream-delivery semantics a fee gap does not
+            // need, and would be a second, competing way to say the same
+            // thing an alarm-grade log line already says once. `reason` is
+            // machine-filterable, the same field name in both branches.
+            Log::error('A dispute fee arrived in a different currency than the dispute itself; the fee was not booked.', [
                 'dispute' => is_string($body['id'] ?? null) ? $body['id'] : null,
+                'reason' => 'currency_mismatch',
             ]);
 
             return null;
@@ -435,9 +447,11 @@ final class StripeGateway implements PaymentGateway
             // the one-rounding rule leaves nothing this adapter may invent
             // on its own, so this stays an owner decision (HUMAN-QUEUE).
             // Ids only in the log — the raw fee figure is the provider's
-            // own, not ours to echo into a log line by habit.
-            Log::warning('A dispute fee could not be converted; the dispute was recorded without a booked fee.', [
+            // own, not ours to echo into a log line by habit. Log::error,
+            // same reasoning as the currency-mismatch branch above.
+            Log::error('A dispute fee could not be converted; the dispute was recorded without a booked fee.', [
                 'dispute' => is_string($body['id'] ?? null) ? $body['id'] : null,
+                'reason' => 'unbookable_fee',
             ]);
 
             return null;
@@ -560,9 +574,14 @@ final class StripeGateway implements PaymentGateway
         // PR #91 review (S6 b): a fee in a different currency than the
         // payment itself is not this adapter's to convert or to guess a
         // relationship for — treated the same as one it could not parse.
+        //
+        // Log::error, not ::warning, with a machine-filterable `reason`
+        // (HUMAN-QUEUE #97, PR #91 review NIT a) — see `disputeFee()`'s
+        // twin branch for the full choice-of-alarm reasoning.
         if (strcasecmp($balanceTransaction['currency'], $expectedCurrency) !== 0) {
-            Log::warning('A payment fee arrived in a different currency than the payment itself; the fee was not booked.', [
+            Log::error('A payment fee arrived in a different currency than the payment itself; the fee was not booked.', [
                 'payment_intent' => is_string($body['id'] ?? null) ? $body['id'] : null,
+                'reason' => 'currency_mismatch',
             ]);
 
             return null;
@@ -574,9 +593,11 @@ final class StripeGateway implements PaymentGateway
             // HUMAN-QUEUE #96 (c), PR #91 review (B2): isolated from
             // findPaymentIntent()'s own outer catch — a fee this adapter
             // cannot convert must not null the WHOLE settlement. See
-            // disputeFee()'s twin for the full reasoning.
-            Log::warning('A payment fee could not be converted; the payment settled without a booked fee.', [
+            // disputeFee()'s twin for the full reasoning, including why
+            // this is Log::error rather than ::warning.
+            Log::error('A payment fee could not be converted; the payment settled without a booked fee.', [
                 'payment_intent' => is_string($body['id'] ?? null) ? $body['id'] : null,
+                'reason' => 'unbookable_fee',
             ]);
 
             return null;

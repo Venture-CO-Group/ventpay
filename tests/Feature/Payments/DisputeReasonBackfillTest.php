@@ -27,14 +27,12 @@ uses(CommitsToDatabase::class, CreatesBillingDocuments::class);
  * fixtures are written through — to see rows the application role wrote,
  * which only a real commit makes possible.
  *
- * This does not re-run the migration file (its own backfill was close to a
- * no-op against a fresh schema, and the coverage that matters there is the
- * CHECK it leaves behind, tested here directly). What the last two tests
- * prove is the general mechanism the migration's `backfill()` method relies
- * on: an owner UPDATE against `disputes` with no tenant bound sees zero
- * rows while FORCE ROW LEVEL SECURITY holds, and the row once it is lifted
- * — exactly what would have made the backfill a silent no-op had it
- * skipped the toggle the sibling migrations already use.
+ * The last test runs the migration's OWN `backfill()` method — required
+ * from its file, invoked through reflection (PR #91 review NIT b) — rather
+ * than re-implementing its RLS-toggle mechanism inline. A hand-rolled copy
+ * in the test would keep passing the day the real method's toggle-and-
+ * restore sequence drifted from it; calling the actual private method
+ * cannot drift, by construction.
  */
 beforeEach(function () {
     $this->useCommittedSchema();
@@ -93,19 +91,48 @@ it('a disputes ismert okot elfogad', function () {
 // fájl mér, az a MECHANIZMUS helyessége — a kapcsoló megléte és a helyes
 // visszaállítása —, nem a hiányzó kapcsoló hatása, ami csak egy nem-superuser
 // owneren (éles adatbázison) figyelhető meg.
-it('a FORCE lekapcsolása után ugyanaz az UPDATE eltalálja a sort — ez a backfill() mechanizmusa', function () {
+it('a migráció VALÓDI backfill()-je eltalálja az ismeretlen okú sort, és a CHECK-et sértetlenül hagyja maga után', function () {
     $owner = DB::connection('pgsql_owner');
 
-    $owner->statement('alter table disputes no force row level security');
+    // A séma már a migrált állapotában áll — a `disputes_reason_known` CHECK
+    // rajta van —, tehát egy ISMERETLEN `reason` sort csak úgy lehet a
+    // táblára tenni, ahogy a migráció saját története is állt: a kényszer
+    // ideiglenes eltávolításával, később ugyanazzal a kényszerrel visszatéve.
+    $migration = require database_path('migrations/2026_11_01_100000_a_dispute_reason_is_a_domain_value.php');
+
+    $listMethod = new ReflectionMethod($migration, 'knownReasonsList');
+    $list = $listMethod->invoke($migration);
+
+    $owner->statement('alter table disputes drop constraint disputes_reason_known');
+
+    // A `backfill()` a `DB` facade-on át ír, ami a JELENLEGI ALAPÉRTELMEZETT
+    // kapcsolatot kérdezi le — élesben ez a `migrate --database=pgsql_owner`
+    // saját `usingConnection()` cseréje a Migrator belsejében, ami itt, egy
+    // direkt `require` + reflection hívás mögött, nem fut le magától. Ugyanazt
+    // a cserét végzi itt a teszt is — ez az, ami a hívást a VALÓDI, tulajdonosi
+    // futtatással egyenértékűvé teszi, nem csak alakilag azonossá.
+    $previousConnection = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_owner');
 
     try {
-        $affected = $owner->update("update disputes set reason = 'general' where id = ?", [$this->disputeId]);
+        // Az owner kapcsolaton — nem az alkalmazás-szerepen, ami e pillanatban
+        // nincs bérlőhöz kötve, tehát az RLS alatt nulla sort érne el.
+        $owner->statement("update disputes set reason = 'a-name-stripe-never-sent' where id = ?", [$this->disputeId]);
 
-        expect($affected)->toBe(1);
+        // A VALÓDI metódus, reflectionön át — nem egy másolat a FORCE
+        // ki-be kapcsolásáról.
+        $backfillMethod = new ReflectionMethod($migration, 'backfill');
+        $backfillMethod->invoke($migration, $list);
+
+        DB::setDefaultConnection($previousConnection);
+
+        $this->context->bind($this->tenant->id);
+        expect(DB::table('disputes')->where('id', $this->disputeId)->value('reason'))->toBe('other');
+        $this->context->forget();
     } finally {
-        $owner->statement('alter table disputes force row level security');
+        DB::setDefaultConnection($previousConnection);
+        $owner->statement(
+            "alter table disputes add constraint disputes_reason_known check (reason is null or reason in ({$list}))"
+        );
     }
-
-    $this->context->bind($this->tenant->id);
-    expect(DB::table('disputes')->where('id', $this->disputeId)->value('reason'))->toBe('general');
 });

@@ -1246,9 +1246,15 @@ it('eltérő díj-deviza esetén nem jelent fizetési díjat — a fizetés kér
     expect($result)->not->toBeNull()
         ->and($result?->fee)->toBeNull();
 
-    Log::shouldHaveReceived('warning')
+    // Log::error, nem ::warning (PR #91 review NIT a): ugyanaz a hangosság,
+    // amit a repó más "csendben eltűnő" rése is kap (`ProcessGatewayEvent::
+    // alarmIfDispute()`), és a `reason` kulcs a #97 gap keresésének fogódzója
+    // — a könnyebb lehetőség egy külön outbox-esemény helyett, mert ez pusztán
+    // üzemeltetési láthatóság, nem tartós domain-tény.
+    Log::shouldHaveReceived('error')
         ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'currency')
-            && ($context['payment_intent'] ?? null) === 'pi_kerdes')
+            && ($context['payment_intent'] ?? null) === 'pi_kerdes'
+            && ($context['reason'] ?? null) === 'currency_mismatch')
         ->once();
 });
 
@@ -1292,9 +1298,10 @@ it('a nem osztható HUF-díj nem bukik a TELJES visszakérdezéssel — a fizet�
         ->and($result?->amount->amountMinor)->toBe(31_000)
         ->and($result?->fee)->toBeNull();
 
-    Log::shouldHaveReceived('warning')
+    Log::shouldHaveReceived('error')
         ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'fee')
-            && ($context['payment_intent'] ?? null) === 'pi_kerdes')
+            && ($context['payment_intent'] ?? null) === 'pi_kerdes'
+            && ($context['reason'] ?? null) === 'unbookable_fee')
         ->once();
 });
 
@@ -1314,7 +1321,7 @@ it('az ismeretlen díz-deviza sem bukik a teljes visszakérdezéssel', function 
         ->and($result?->status)->toBe(PaymentIntentStatus::Succeeded)
         ->and($result?->fee)->toBeNull();
 
-    Log::shouldHaveReceived('warning')->once();
+    Log::shouldHaveReceived('error')->once();
 });
 
 it('a LÉTREHOZÓ kérés nem kap új paramétert — az idempotencia-kulcsok miatt', function () {
@@ -1422,9 +1429,10 @@ it('eltérő díj-deviza esetén nem jelent díjat — a vita/fizetés összegé
     expect($found)->not->toBeNull()
         ->and($found?->fee)->toBeNull();
 
-    Log::shouldHaveReceived('warning')
+    Log::shouldHaveReceived('error')
         ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'currency')
-            && ($context['dispute'] ?? null) === 'dp_1Oq1aB2eZvKYlo2Cdisputed')
+            && ($context['dispute'] ?? null) === 'dp_1Oq1aB2eZvKYlo2Cdisputed'
+            && ($context['reason'] ?? null) === 'currency_mismatch')
         ->once();
 });
 
@@ -1454,9 +1462,10 @@ it('a nem osztható vita-díj nem bukik a TELJES visszakérdezéssel — a vita 
         ->and($found?->amount->amountMinor)->toBe(31_000)
         ->and($found?->fee)->toBeNull();
 
-    Log::shouldHaveReceived('warning')
+    Log::shouldHaveReceived('error')
         ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'fee')
-            && ($context['dispute'] ?? null) === 'dp_1Oq1aB2eZvKYlo2Cdisputed')
+            && ($context['dispute'] ?? null) === 'dp_1Oq1aB2eZvKYlo2Cdisputed'
+            && ($context['reason'] ?? null) === 'unbookable_fee')
         ->once();
 });
 
@@ -1475,5 +1484,5 @@ it('a vita ismeretlen díj-devizája sem bukik a teljes visszakérdezéssel', fu
     expect($found)->not->toBeNull()
         ->and($found?->fee)->toBeNull();
 
-    Log::shouldHaveReceived('warning')->once();
+    Log::shouldHaveReceived('error')->once();
 });

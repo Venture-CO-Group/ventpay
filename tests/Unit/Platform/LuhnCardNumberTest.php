@@ -82,3 +82,24 @@ it('a szomszédos számjegycsoportokhoz tapadt PAN-t is megtalálja Luhn-ablakol
         ],
     ];
 });
+
+/**
+ * PR #91 review S1 (második kör, mindkét reviewer): a `/u` módosító a
+ * korábbi `CLUSTER_SHAPE`-en azt jelentette, hogy egy ÉRVÉNYTELEN UTF-8
+ * bájtsorozat a szövegben a TELJES `preg_match_all`-t hibára futtatja —
+ * nem 0 találatra, hanem `false`-ra —, és a régi `=== 0` ellenőrzés ezt
+ * "nincs jelölt" jelentésként olvasta, a PAN-t érintetlenül hagyva. Egy
+ * hibás UTF-8 bájt a szövegben (egy csonka DB-üzenet, egy rosszul dekódolt
+ * fejléc) korábban ELTÜNTETTE a kártyaszám-keresést.
+ */
+it('egy ÉRVÉNYTELEN UTF-8 bájt mellett is megtalálja és kitakarja a PAN-t', function () {
+    $pan = str_repeat('4242', 4);
+
+    // \xC3\x28: \xC3 kétbájtos UTF-8 vezető bájt, a "(" utána NEM folytató
+    // bájt — érvénytelen UTF-8 sorozat.
+    $text = "bad utf8 \xC3\x28 card {$pan}";
+
+    expect(LuhnCardNumber::maskValid($text))
+        ->not->toContain($pan)
+        ->toContain('[redacted]');
+});

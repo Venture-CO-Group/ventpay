@@ -203,6 +203,31 @@ it('a SafeReason egy Luhn-érvénytelen, PAN-alakú számsort meghagy — alacso
 });
 
 /**
+ * PR #91 review S1 (második kör, mindkét reviewer): a `LuhnCardNumber`
+ * korábbi `/u`-s mintája egy érvénytelen UTF-8 bájt mellett `false`-ra
+ * futtatta a `preg_match_all`-t, amit a régi kód "nincs jelölt"-ként
+ * olvasott — a `SafeReason::of()` és `::fullText()` is EZEN a
+ * `maskValid()`-on át takarja a PAN-t, tehát mindkettő öröklte a hibát.
+ */
+it('a SafeReason::of egy érvénytelen UTF-8 bájt mellett is kitakarja a PAN-t', function () {
+    $pan = str_repeat('4242', 4);
+    $exception = new RuntimeException("bad utf8 \xC3\x28 card {$pan}");
+
+    expect(SafeReason::of($exception))
+        ->not->toContain($pan)
+        ->toContain('[redacted]');
+});
+
+it('a SafeReason::fullText egy érvénytelen UTF-8 bájt mellett is kitakarja a PAN-t', function () {
+    $pan = str_repeat('4242', 4);
+    $exception = new RuntimeException("bad utf8 \xC3\x28 card {$pan}");
+
+    expect(SafeReason::fullText($exception))
+        ->not->toContain($pan)
+        ->toContain('[redacted]');
+});
+
+/**
  * PR #91 review S3: a NEM adatbázis-kivétel konzolos útja
  * (`SafeExceptionHandler::renderForConsole()`) eddig a `parent::
  * renderForConsole()`-t hívta — Symfony saját renderelője, a `SafeReason`

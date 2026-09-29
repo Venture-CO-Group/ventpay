@@ -55,11 +55,25 @@ final class SafeFailedJobProvider implements CountableFailedJobProvider, FailedJ
         return $this->inner->find($id);
     }
 
+    /**
+     * Runs on the DEFAULT (app-role) connection, which has no DELETE on
+     * `failed_jobs` (PR #91 review S2) — so this throws, every time, on
+     * this database. `queue:forget` and `queue:retry` (which calls this
+     * after a successful push) must not be run here; use
+     * `ventpay:forget-failed-job` / `ventpay:retry-failed-jobs`, which run
+     * the delete on the owner connection instead.
+     */
     public function forget($id)
     {
         return $this->inner->forget($id);
     }
 
+    /**
+     * Same DELETE-less connection as `forget()` above (PR #91 review S2) —
+     * `queue:flush` must not be run here either; `ventpay:prune-failed-jobs`
+     * is the sanctioned bulk delete, on a retention window rather than an
+     * hour count.
+     */
     public function flush($hours = null)
     {
         $this->inner->flush($hours);

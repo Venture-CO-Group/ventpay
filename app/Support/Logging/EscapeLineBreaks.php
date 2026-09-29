@@ -30,6 +30,8 @@ final class EscapeLineBreaks implements ProcessorInterface
         "\u{2029}" => '\\u2029',
     ];
 
+    private const MASK_ON_FAILURE = '[unescapable]';
+
     public function __invoke(LogRecord $record): LogRecord
     {
         return $record->with(
@@ -45,11 +47,33 @@ final class EscapeLineBreaks implements ProcessorInterface
 
         // The rest of the C1 range (U+009B is a terminal's CSI) and the
         // bidirectional overrides that make a line read as something else.
-        return (string) preg_replace_callback(
-            '/[\x{80}-\x{9F}\x{202A}-\x{202E}]/u',
+        //
+        // Byte-oriented, not `/u` (PR #91 review S1, second round — the same
+        // failure `LuhnCardNumber::CLUSTER_SHAPE` had): `preg_replace_
+        // callback()` with `/u` returns `null` on a single invalid UTF-8
+        // byte ANYWHERE in `$value`, and the old `(string) null` cast turned
+        // that into an empty string — silently discarding the entire
+        // message, not just failing to escape it. `SafeReason::of()` and
+        // `::fullText()` both call this after `LuhnCardNumber::maskValid()`,
+        // so a PAN that the earlier fix DID mask correctly was still
+        // reaching neither the log nor the console: it was reaching
+        // nothing, an equally silent failure for a differently urgent
+        // reason. Each byte range below is one exact, hand-verified UTF-8
+        // encoding (`\xC2\x80`-`\xC2\x9F` for U+0080-U+009F, `\xE2\x80\xAA`-
+        // `\xE2\x80\xAE` for U+202A-U+202E) — matched as bytes, so a
+        // malformed sequence ELSEWHERE in the string cannot make the whole
+        // pattern fail, and `mb_ord()` still decodes the (well-formed, by
+        // construction) matched bytes correctly.
+        $escaped = preg_replace_callback(
+            '/\xC2[\x80-\x9F]|\xE2\x80[\xAA-\xAE]/',
             fn (array $m): string => sprintf('\\u%04x', mb_ord($m[0])),
             $value,
         );
+
+        // Fail closed if even THIS fails (PR #91 review S1, second round):
+        // a value this function could not vouch for as free of a forged line
+        // break or a bidi override must not be handed back verbatim either.
+        return $escaped ?? self::MASK_ON_FAILURE;
     }
 
     /**
