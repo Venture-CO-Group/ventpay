@@ -11,6 +11,7 @@ use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Support\Drivers\LiveDriverDisabled;
 use Illuminate\Support\Facades\Storage;
 use Tests\Concerns\RefreshesSchema;
+use Tests\Doubles\ScriptedDocumentArchive;
 
 uses(RefreshesSchema::class);
 
@@ -70,6 +71,35 @@ it('store() és discard() ugyanarra a hivatkozásra egy kört zár le a saját b
     $archive->discard($reference);
 
     expect(fn () => $archive->retrieve($reference))->toThrow(RuntimeException::class);
+});
+
+it('store() idempotens: ugyanaz az id ugyanazt a hivatkozást adja, második objektumot nem hoz létre', function () {
+    // A `PendingVaultArchive`-nál ez a determinisztikus útvonalból
+    // következik: a második hívás ugyanazt a fájlt írja felül, nem egy
+    // másodikat hoz létre.
+    $this->context->bind($this->tenantA->id);
+    $archive = app(DocumentArchive::class);
+
+    $first = $archive->store('fd-idem', new PdfResult('%PDF-1.4 első'));
+    $second = $archive->store('fd-idem', new PdfResult('%PDF-1.4 második'));
+
+    expect($first)->toBe($second)
+        ->and(Storage::disk('local')->allFiles('ventvault-pending/'.$this->tenantA->id))->toHaveCount(1);
+});
+
+it('S1: a `DocumentArchive::store()` idempotenciáját a dublő is betartja', function () {
+    // A `ventpay:archive-pending-to-vault` tesztjei egy `ScriptedDocumentArchive`
+    // ellen futnak, mert a valódi `'ventvault'` driver mindig elutasít — ez a
+    // teszt azt bizonyítja, hogy a dublő maga is a kontraktust tartja be, nem
+    // egy attól eltérő, engedékenyebb viselkedést.
+    $archive = new ScriptedDocumentArchive;
+
+    $first = $archive->store('fd-dupla', new PdfResult('%PDF-1.4'));
+    $second = $archive->store('fd-dupla', new PdfResult('%PDF-1.4'));
+
+    expect($first)->toBe($second)
+        ->and($archive->stored)->toHaveCount(1)
+        ->and($archive->storeCalls)->toBe(2);
 });
 
 it('a factory alapból a pending archívumot adja', function () {

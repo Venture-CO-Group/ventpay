@@ -2,8 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
+use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Support\Fiscal\FiscalArchiveLock;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -265,4 +268,65 @@ it('egy régen félbehagyott számla nem tartja meg örökre a vevőadatot', fun
     $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertSuccessful();
 
     expect(DB::table('fiscal_buyers')->where('customer_id', $customerId)->exists())->toBeFalse();
+});
+
+it('S2: a ventpay:prune-fiscal ugyanazt a bérlőnkénti zárat veszi, mint az archívum-áthelyezés', function () {
+    [$old] = fiscal_issued_on('2016-12-31T10:00:00Z');
+
+    // A discard()-ot lecseréljük egy próbára: amíg a prune a törlés
+    // KÖZEPÉN van, egy MÁSIK kapcsolatról (a `pgsql_owner`-től különböző,
+    // alapértelmezett) megpróbáljuk ugyanazt a zárat venni. Ha a prune
+    // valóban tartja, a próbálkozás nem sikerül.
+    $probe = new class($this->tenant->id) implements DocumentArchive
+    {
+        public ?bool $heldDuringDiscard = null;
+
+        public function __construct(private readonly string $tenantId) {}
+
+        public function store(string $fiscalDocumentId, PdfResult $pdf): string
+        {
+            throw new RuntimeException('not used in this test');
+        }
+
+        public function retrieve(string $reference): PdfResult
+        {
+            throw new RuntimeException('not used in this test');
+        }
+
+        public function discard(string $reference): void
+        {
+            $attempt = DB::connection()->selectOne(
+                'select pg_try_advisory_lock(hashtext(?), hashtext(?)) as taken',
+                [FiscalArchiveLock::NAMESPACE, $this->tenantId],
+            );
+
+            $this->heldDuringDiscard = ! $attempt->taken;
+
+            if ($attempt->taken) {
+                // Ne maradjon zár, ha véletlenül mégis sikerült — nem ezt
+                // méri a teszt, csak a mellékhatását takarítja el.
+                DB::connection()->select('select pg_advisory_unlock(hashtext(?), hashtext(?))', [
+                    FiscalArchiveLock::NAMESPACE, $this->tenantId,
+                ]);
+            }
+        }
+    };
+
+    app()->instance(DocumentArchive::class, $probe);
+
+    $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertSuccessful();
+
+    expect($probe->heldDuringDiscard)->toBeTrue();
+
+    // Utána szabad — a prune elengedte, ahogy végzett.
+    $after = DB::connection()->selectOne(
+        'select pg_try_advisory_lock(hashtext(?), hashtext(?)) as taken',
+        [FiscalArchiveLock::NAMESPACE, $this->tenant->id],
+    );
+
+    expect($after->taken)->toBeTrue();
+
+    DB::connection()->select('select pg_advisory_unlock(hashtext(?), hashtext(?))', [
+        FiscalArchiveLock::NAMESPACE, $this->tenant->id,
+    ]);
 });

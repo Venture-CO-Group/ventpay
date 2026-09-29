@@ -8,6 +8,7 @@ use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Contracts\Filesystem\Factory as Filesystem;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
@@ -42,6 +43,13 @@ final readonly class PendingVaultArchive implements DocumentArchive
         private TenantContext $tenants,
     ) {}
 
+    /**
+     * Idempotent per (tenant, $fiscalDocumentId) BY CONSTRUCTION: the
+     * reference is the path itself, derived only from the tenant and the id,
+     * so a second call for the same pair writes the same file at the same
+     * path rather than creating a second object — `put()` overwrites, it does
+     * not append a sibling.
+     */
     public function store(string $fiscalDocumentId, PdfResult $pdf): string
     {
         // Before anything is written: without a tenant there is no path that
@@ -76,6 +84,7 @@ final readonly class PendingVaultArchive implements DocumentArchive
     public function retrieve(string $reference): PdfResult
     {
         $this->assertOwnReference($reference);
+        $this->assertSafePath($reference);
 
         $disk = $this->filesystem->disk('local');
 
@@ -96,12 +105,20 @@ final readonly class PendingVaultArchive implements DocumentArchive
             throw new RuntimeException('Could not read the archived document.');
         }
 
-        return new PdfResult($bytes);
+        $pdf = new PdfResult($bytes);
+
+        // What comes off the disk is checked exactly like what goes onto it:
+        // a corrupted or truncated write, or a `.pdf` that reads something
+        // else back, must not hand a caller a "document" that is not one.
+        $this->assertIsPdf($pdf);
+
+        return $pdf;
     }
 
     public function discard(string $reference): void
     {
         $this->assertOwnReference($reference);
+        $this->assertSafePath($reference);
 
         $disk = $this->filesystem->disk('local');
 
@@ -126,6 +143,49 @@ final readonly class PendingVaultArchive implements DocumentArchive
 
         if (! str_starts_with($reference, $prefix) || str_contains($reference, '..') || ! str_ends_with($reference, '.pdf')) {
             throw new InvalidArgumentException('Not a reference this archive handed out for this tenant.');
+        }
+    }
+
+    /**
+     * `assertOwnReference()` reasons about the STRING; this reasons about
+     * the FILE it names. A reference that is a perfectly ordinary-looking
+     * path under this tenant's prefix can still be a symlink — planted by
+     * whatever wrote to this disk, not necessarily this class — pointing
+     * anywhere the process can read or delete. `retrieve()` and `discard()`
+     * would otherwise read or remove whatever is at the OTHER end of it, not
+     * the archived document the string claims to name.
+     */
+    private function assertSafePath(string $reference): void
+    {
+        $disk = $this->filesystem->disk('local');
+
+        if (! $disk instanceof FilesystemAdapter) {
+            // Only the local adapter resolves to a filesystem path at all;
+            // every other backend has nothing here for a symlink to escape
+            // onto, and there is a real backend to inspect only under the
+            // driver this class always asks for.
+            return;
+        }
+
+        $fullPath = $disk->path($reference);
+
+        if (is_link($fullPath)) {
+            throw new InvalidArgumentException('Refusing a symlink where an archived document should be.');
+        }
+
+        if (! file_exists($fullPath)) {
+            // Nothing further to resolve — a missing target is retrieve()'s
+            // or discard()'s own concern, not a traversal question.
+            return;
+        }
+
+        $tenantRoot = realpath($disk->path(self::PREFIX.'/'.$this->tenants->id()));
+        $real = realpath($fullPath);
+
+        if ($tenantRoot === false || $real === false || ! str_starts_with($real, $tenantRoot.DIRECTORY_SEPARATOR)) {
+            // A parent directory component turned out to be a symlink, or
+            // resolved somewhere the string alone could not show.
+            throw new InvalidArgumentException('Refusing a path that resolves outside this archive.');
         }
     }
 

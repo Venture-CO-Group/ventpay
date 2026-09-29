@@ -16,6 +16,15 @@ use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 interface DocumentArchive
 {
     /**
+     * MUST be idempotent per (tenant, $fiscalDocumentId): calling this again
+     * for the same tenant and the same id — whether an earlier call
+     * succeeded, timed out, or the caller simply could not tell — answers
+     * with the SAME reference and does not create a second object at the
+     * archive. `ventpay:archive-pending-to-vault` (M6.6e) retries a store()
+     * whose readback verification failed on exactly this guarantee; an
+     * adapter that instead created a new object every time would leave a
+     * retry piling up copies of the same document (HUMAN-QUEUE #100).
+     *
      * @return string a reference the fiscal document can store — not a path a
      *                caller should open, because where the bytes live is this
      *                interface's business and will change when ventVault lands
