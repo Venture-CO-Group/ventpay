@@ -93,19 +93,22 @@ final class VentpayRetryFailedJobsCommand extends Command
                     $job->queue,
                 );
 
-                // The push and the forget-delete, one transaction, on the
-                // OWNER connection — not the two separately-failing steps
-                // `queue:retry` takes. A push that throws never reaches
-                // here; a push that succeeds but whose delete then rolled
-                // back would otherwise retry the same job twice.
+                // The delete and its maintenance record in one transaction,
+                // on the OWNER connection. The push above is NOT part of it
+                // — a queue is not a database — so the order is Laravel's
+                // own: push, then delete. A delete that fails after a
+                // successful push leaves the row, and a later retry pushes
+                // the job again. Tolerable because every queued job takes
+                // ids and is idempotent or unique (QueuedJobConstructors-
+                // AreScalarTest); it fails loudly rather than silently.
                 $connection->transaction(function () use ($connection, $connectionName, $job, $id): void {
-                    $connection->table('failed_jobs')->where('uuid', $id)->delete();
+                    $deleted = $connection->table('failed_jobs')->where('uuid', $id)->delete();
 
                     $this->maintenance->record(
                         connection: $connectionName,
                         command: 'ventpay:retry-failed-jobs',
                         target: 'failed_jobs',
-                        affected: 1,
+                        affected: $deleted,
                         actor: $this->actors->actor(),
                         options: ['uuid' => (string) $id, 'queue' => $job->queue],
                     );

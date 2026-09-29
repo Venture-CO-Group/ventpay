@@ -18,6 +18,7 @@ döntés hiányzik, azt **Döntés** jelöli.
 | A ventSSO OIDC kliens regisztrálása. Enélkül az admin felületre senki nem lép be. | tulajdonos | #68 |
 | Az éles DB role-topológia: ki futtatja a migrációt, és melyik szerep nem superuser | tulajdonos + üzemeltetés | #11 |
 | Az éles Caddy/TLS konfiguráció és a mentések (retenció, WAL/PITR, Wasabi). A repóban csak a helyi stack van meg. | üzemeltetés | `docs/pci-saq-a-eljaras.md` 2. szakasz 4. lépés és 5. |
+| Hibás jobok kezelése: `ventpay:retry-failed-jobs`, `ventpay:forget-failed-job`, `ventpay:prune-failed-jobs` — a gyári `queue:retry`/`queue:forget`/`queue:flush` nem használható | üzemeltetés | #81 ✅ |
 | A törlési út az első valós adat előtt | fejlesztés + tulajdonos | #10 |
 | **Döntés:** maradhat-e személyes adat egy szabad szöveges, nyolc évig törölhetetlen indoklásban | tulajdonos | #72, #95 (c) |
 
