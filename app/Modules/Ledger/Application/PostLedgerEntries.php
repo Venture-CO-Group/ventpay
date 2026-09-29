@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Application;
 
+use App\Modules\Billing\Domain\Documents\FinalizedEvent;
+use App\Modules\Billing\Domain\Documents\TokenPackageEvents;
 use App\Modules\Fx\Domain\Contracts\Fx;
+use App\Modules\Ledger\Domain\AwaitingEarlierEvent;
 use App\Modules\Ledger\Domain\HufNormalisation;
 use App\Modules\Ledger\Domain\LedgerMapper;
 use App\Modules\Ledger\Domain\PostedEntry;
 use App\Modules\Ledger\Domain\UnmappedLedgerEvent;
 use App\Modules\Ledger\Infrastructure\LedgerPoster;
+use App\Modules\Platform\Domain\Contracts\OutboxLookup;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
@@ -41,7 +45,23 @@ final readonly class PostLedgerEntries
         private Fx $fx,
         private TenantContext $tenants,
         private Tenants $tenantRecords,
+        private OutboxLookup $outboxLookup,
     ) {}
+
+    /**
+     * Events that correct a booked document (HUMAN-QUEUE #70). Each waits for
+     * the entry that booked the document, and converts at ITS quotation.
+     *
+     * @var list<string>
+     */
+    private const CORRECTIONS = [
+        'billing_document.credited',
+        'billing_document.voided',
+        'billing_document.uncollectible',
+        'billing_document.vat_reversed',
+        'token_package.credited',
+        'token_package.voided',
+    ];
 
     public function handle(OutboxEvent $event): ?PostedEntry
     {
@@ -78,6 +98,37 @@ final readonly class PostLedgerEntries
                 return null;
             }
 
+            // A correction books only against a document the ledger has
+            // booked — asked of the JOURNAL, not the outbox, whose delivery
+            // mark is set when a relay claims an event and before any listener
+            // runs — and converts at the quotation that entry used.
+            $bookedQuote = null;
+            $bookedRate = null;
+
+            if (in_array($event->name, self::CORRECTIONS, true)) {
+                $documentId = $event->payload['billing_document_id'] ?? null;
+
+                if (! is_string($documentId) || $documentId === '') {
+                    throw UnmappedLedgerEvent::missingField($event->name, 'billing_document_id');
+                }
+
+                $booked = $this->poster->bookedEntryFor([
+                    FinalizedEvent::idFor($documentId),
+                    TokenPackageEvents::idFor('token_package.purchased', $documentId),
+                    // A finalisation recorded before its id was deterministic
+                    // (HUMAN-QUEUE #70), found through the outbox row that
+                    // still names it — while the row is kept.
+                    ...$this->outboxLookup->idsFor(FinalizedEvent::NAME, 'billing_document_id', $documentId),
+                ]);
+
+                if ($booked === null) {
+                    throw AwaitingEarlierEvent::for($event->name, 'finalisation', $documentId);
+                }
+
+                $bookedQuote = $booked['fx_quote_date'];
+                $bookedRate = $booked['fx_rate_id'];
+            }
+
             // The day the entry is for, which decides the quotation. Two
             // corrections in one line:
             //
@@ -94,11 +145,28 @@ final readonly class PostLedgerEntries
             // the finalisation's quotation, so its forint lines cancel the
             // ones that were booked (`VoidEvent::payload`).
             $moment = Carbon::instance($draft->occurredAt ?? Date::now()->toDateTimeImmutable());
-            $onDate = $this->conversionMoment($event, $moment)
+            // The booked document's own quotation date when there is one: the
+            // quote that date names is the one that entry cited, whatever may
+            // have been loaded for the same day since.
+            $onDate = $bookedQuote ?? $this->conversionMoment($event, $moment)
                 ->setTimezone($this->tenantRecords->timezone())
                 ->format('Y-m-d');
 
             $normalised = HufNormalisation::apply($draft, $this->fx, $onDate);
+
+            if ($bookedRate !== null && ($normalised->rateIds[0] ?? null) !== $bookedRate) {
+                // The same day, a different reading — a manual backfill or a
+                // correction loaded after the finalisation converted. Booked
+                // anyway, the correction would leave the forint residue the
+                // rule exists to prevent; refused, it retries and reaches the
+                // dead letter where a person sees it (PR #85 review).
+                throw new RuntimeException(sprintf(
+                    '%s for billing document %s would convert at another quotation than the finalisation it corrects (%s).',
+                    $event->name,
+                    (string) ($event->payload['billing_document_id'] ?? '?'),
+                    $bookedQuote ?? '?',
+                ));
+            }
 
             return $this->poster->postForEvent(
                 $normalised->entry,

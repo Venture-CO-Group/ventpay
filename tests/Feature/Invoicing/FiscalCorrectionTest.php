@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Documents\FinalizedEvent;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Invoicing\Application\CorrectFiscalDocument;
 use App\Modules\Invoicing\Application\IssueFiscalDocument;
@@ -16,6 +17,7 @@ use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Invoicing\Domain\RequestNotBuildable;
+use App\Modules\Ledger\Application\PostLedgerEntries;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
@@ -292,6 +294,7 @@ it('a HELYESBÍTŐ ESEMÉNYE FÜGGETLEN munkát indít, nem a hívó szálán do
     // a hallgató azt hallja. A teszt ezért magát az eseményt küldi, ahogy az
     // `IssueFiscalDocumentJobTest` is.
     Queue::fake();
+    fiscal_correction_book_finalisation('doc-1');
 
     Event::dispatch(new OutboxEvent(
         'billing_document.credited',
@@ -323,6 +326,7 @@ it('a HELYESBÍTŐ azonosítója NÉLKÜL a hallgató nem talál ki egyet', func
     // és egy kitalált azonosítóval indított munka egy nem létező okiratot
     // kérne a szolgáltatótól.
     Queue::fake();
+    fiscal_correction_book_finalisation('doc-1');
 
     Event::dispatch(new OutboxEvent(
         'billing_document.credited',
@@ -1488,3 +1492,19 @@ it('a BELSŐ ENUM-CÍMKE soha nem kerül a bizonylatra', function () {
         expect((string) $invoicer->lastInvoice?->taxReference)->not->toContain($label);
     }
 });
+
+/**
+ * The ledger books a correction only against a booked document (HUMAN-QUEUE
+ * #70): the relay publishes to every listener, and without this the ledger's
+ * listener — rightly — sends a credit note for an unbooked document back to
+ * be retried.
+ */
+function fiscal_correction_book_finalisation(string $documentId): void
+{
+    app(PostLedgerEntries::class)->handle(new OutboxEvent(
+        'billing_document.finalized',
+        ['billing_document_id' => $documentId, 'total_minor' => 12_700, 'tax_minor' => 2_700, 'currency' => 'HUF'],
+        FinalizedEvent::idFor($documentId),
+        test()->tenant->id,
+    ));
+}

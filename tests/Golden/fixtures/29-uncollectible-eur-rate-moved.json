@@ -1,0 +1,23 @@
+{
+  "name": "Devizás bizonylat leírása, miközben az árfolyam elmozdult",
+  "source": "PR #85 review. A leírás (és az ÁFA-visszafordítás) a #70 óta a véglegesítés JEGYZÉSÉN vált át, nem a saját napján: a 127,00 EUR-s bizonylat augusztus 10-én 400-on véglegesedik, 14-én 410 mellett leírják. A ráfordítás (5300) és a követelés kivezetése (1200) a könyv szerinti forintértéken, 40 000-en áll — a saját napján 41 000 lenne, és a követelésen −1 000 maradvány ülne. Az árfolyamkülönbözet sorsa leírásnál könyvelői kérdés (HUMAN-QUEUE #94 h). ÚJ fixture.",
+  "fx": [
+    {"currency": "EUR", "rate": "400", "quote_date": "2026-08-10", "unit": 1},
+    {"currency": "EUR", "rate": "410", "quote_date": "2026-08-14", "unit": 1}
+  ],
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-29", "total_minor": 12700, "tax_minor": 2700, "currency": "EUR", "occurred_at": "2026-08-10T10:00:00+00:00"}},
+    {"name": "billing_document.uncollectible", "payload": {"billing_document_id": "bd-29", "total_minor": 12700, "tax_minor": 2700, "currency": "EUR", "occurred_at": "2026-08-14T10:00:00+00:00"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "EUR", "lines": [
+      ["1200", "D", 12700, 50800],
+      ["4100", "C", 10000, 40000],
+      ["2100", "C", 2700, 10800]
+    ]},
+    {"description": "Billing document written off as uncollectible", "currency": "EUR", "lines": [
+      ["5300", "D", 10000, 40000],
+      ["1200", "C", 10000, 40000]
+    ]}
+  ]
+}

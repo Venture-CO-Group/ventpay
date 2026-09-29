@@ -8,7 +8,6 @@ use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Documents\VoidEvent;
 use App\Modules\Ledger\Application\PostLedgerEntries;
-use App\Modules\Ledger\Domain\Contracts\Reconciliation;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
@@ -35,11 +34,12 @@ use Throwable;
  * CONVERSION does not: it uses the finalisation's quotation
  * (`ledger_fx_as_of`), or a foreign-currency reversal leaves a forint residue.
  *
- * A CLOSED MONTH IS REFUSED here, reported, and skipped. The first version
- * said the poster would refuse it; nothing does — the journal has no period
- * lock (HUMAN-QUEUE #70). Reopening the month is a person's decision
- * (`ventpay:reopen-period`), not this command's. A document whose
- * finalisation is dead-lettered is refused too: its booking never happened.
+ * A CLOSED MONTH is the poster's to handle, as for the relay: the reversal
+ * goes into the first open month after the latest close, citing when it
+ * happened (HUMAN-QUEUE #70, owner decision of 2026-09-28). A document whose
+ * finalisation was never booked is refused: the ledger itself refuses to book
+ * a correction before the entry it corrects, and this command reports it
+ * rather than letting that surface as an error.
  */
 final class VentpayLedgerBackfillVoidsCommand extends Command
 {
@@ -52,7 +52,6 @@ final class VentpayLedgerBackfillVoidsCommand extends Command
         TenantContext $context,
         BillingDocumentBrowse $documents,
         PostLedgerEntries $ledger,
-        Reconciliation $periods,
     ): int {
         $only = $this->option('tenant');
         $failed = 0;
@@ -62,7 +61,7 @@ final class VentpayLedgerBackfillVoidsCommand extends Command
                 continue;
             }
 
-            [$booked, $already, $nothing, $refused] = $context->runFor($tenant->id, function () use ($documents, $ledger, $periods, $tenant): array {
+            [$booked, $already, $nothing, $refused] = $context->runFor($tenant->id, function () use ($documents, $ledger, $tenant): array {
                 $counts = [0, 0, 0, 0];
                 $cursor = null;
 
@@ -96,21 +95,11 @@ final class VentpayLedgerBackfillVoidsCommand extends Command
                             $voidedAt = $document->voidedAt
                                 ?? throw new \RuntimeException('void document without voided_at');
 
-                            // A CLOSED MONTH IS REFUSED, not written into. The
-                            // first version's docblock promised the poster
-                            // would refuse it — nothing does: the journal has
-                            // no period lock, and the poster never reads
-                            // `accounting_periods`. So the check is here, in
-                            // the tenant's own calendar, where months close.
-                            $local = $voidedAt->copy()->setTimezone($tenant->timezone);
-
-                            if ($periods->isClosed((int) $local->format('Y'), (int) $local->format('n'))) {
-                                $counts[3]++;
-                                $this->error($tenant->slug.': '.$document->id.' was voided in '.$local->format('Y-m')
-                                    .', which is closed. Reopen it first (ventpay:reopen-period) if the reversal belongs there.');
-
-                                continue;
-                            }
+                            // A CLOSED MONTH is no longer this command's to
+                            // refuse: the poster books a reversal whose month
+                            // is final into the first open month, citing when
+                            // it happened (HUMAN-QUEUE #70, owner decision of
+                            // 2026-09-28) — the same rule the relay follows.
 
                             // A finalisation not yet PUBLISHED was never
                             // booked — dead-lettered, or still retrying.

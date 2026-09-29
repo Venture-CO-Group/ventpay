@@ -1,0 +1,25 @@
+{
+  "name": "Devizás helyesbítő, miközben az árfolyam elmozdult",
+  "source": "HUMAN-QUEUE #70 (b), tulajdonosi döntés 2026-09-28, KÖNYVELŐI MEGERŐSÍTÉSRE VÁR. A 127,00 EUR-s bizonylat augusztus 10-én véglegesedik (400), és 14-én teljesen helyesbítik (410). A saját napján átváltva a helyesbítő forintban 1200 = −1270, 4100 = +1000, 2100 = +270 maradványt hagyna egy teljesen kivezetett ügylet után. Ezért az ALAPSZÁMLA jegyzésén vált (`ledger_fx_as_of` = a véglegesítés pillanata) — a 18-as aranyminta elve, az érvénytelenítésről a helyesbítőre kiterjesztve. Az IDŐSZAK a helyesbítőé (augusztus 14.). ÚJ fixture.",
+  "net_zero": true,
+  "fx": [
+    {"currency": "EUR", "rate": "400", "quote_date": "2026-08-10", "unit": 1},
+    {"currency": "EUR", "rate": "410", "quote_date": "2026-08-14", "unit": 1}
+  ],
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-28", "total_minor": 12700, "tax_minor": 2700, "currency": "EUR", "occurred_at": "2026-08-10T10:00:00+00:00"}},
+    {"name": "billing_document.credited", "payload": {"billing_document_id": "bd-28", "total_minor": 12700, "tax_minor": 2700, "receivable_relief_minor": 12700, "refund_due_minor": 0, "currency": "EUR", "occurred_at": "2026-08-14T10:00:00+00:00", "ledger_fx_as_of": "2026-08-10T10:00:00+00:00"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "EUR", "lines": [
+      ["1200", "D", 12700, 50800],
+      ["4100", "C", 10000, 40000],
+      ["2100", "C", 2700, 10800]
+    ]},
+    {"description": "Credit note issued", "currency": "EUR", "lines": [
+      ["4100", "D", 10000, 40000],
+      ["2100", "D", 2700, 10800],
+      ["1200", "C", 12700, 50800]
+    ]}
+  ]
+}

@@ -786,3 +786,43 @@ it('a visszajött visszatérítésről érkező ELLENTMONDÓ „sikerült" semmi
         ->and($after->reversed_at)->toBe($reversed->reversed_at)
         ->and(DB::table('outbox_events')->where('name', 'payment.refund_reversed')->count())->toBe(1);
 });
+
+it('két worker ugyanarra a visszajövetelre: a vesztes nem ír, és auditsort sem hagy', function () {
+    $refundReference = 're_3Oq1aB2eZvKYlo2C0qrstuvw';
+    $status = 'pending';
+
+    Http::fake(function (Request $request) use ($refundReference, &$status) {
+        if (str_contains($request->url(), '/payment_intents')) {
+            return Http::response(webhook_intent_response('payment_intent_succeeded'));
+        }
+
+        $refund = [
+            'id' => $refundReference, 'object' => 'refund', 'amount' => 1_000_000, 'currency' => 'huf',
+            'status' => $status, 'metadata' => ['ventpay_refund_id' => webhook_refund_key()],
+            'balance_transaction' => ['id' => 'txn_ki', 'created' => 1776000000],
+        ] + ($status === 'failed' ? ['failure_balance_transaction' => ['id' => 'txn_vissza', 'created' => 1776600000]] : []);
+
+        return $request->method() === 'POST' ? Http::response($refund) : Http::response(['object' => 'list', 'data' => [$refund]]);
+    });
+
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $refund = $this->payments->refund($payment->id, Money::of(10_000, new Currency('HUF', 0)), 'requested_by_customer', 'ticket-1');
+
+    // A másik worker a mi ellenőrzésünk UTÁN, az írásunk ELŐTT rögzíti a
+    // visszajövetelt (és a saját auditsorát, amit itt nem utánzunk).
+    $armed = true;
+    DB::listen(function ($query) use (&$armed, $refund): void {
+        if ($armed && str_contains($query->sql, 'from "refunds"') && str_contains($query->sql, '"reversed_at" is not null')) {
+            $armed = false;
+            DB::table('refunds')->where('id', $refund->id)->update([
+                'state' => 'failed', 'refunded_at' => now(), 'reversed_at' => now(),
+            ]);
+        }
+    });
+
+    $status = 'failed';
+    $this->processor->process(webhook_stored_event('refund.failed', $refundReference));
+
+    expect($armed)->toBeFalse()
+        ->and(DB::table('audit_logs')->where('action', 'payment.refund_moved_and_failed')->count())->toBe(0);
+});

@@ -11,6 +11,7 @@ use App\Modules\Billing\Domain\Documents\DocumentNoLongerPayable;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\DocumentSource;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Billing\Domain\Documents\FinalizedEvent;
 use App\Modules\Billing\Domain\Documents\LineKind;
 use App\Modules\Billing\Domain\Documents\TokenPackageEvents;
 use App\Modules\Billing\Domain\Documents\VoidEvent;
@@ -29,6 +30,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use RuntimeException;
 
 /**
  * What can be done to a billing document after the run has written it.
@@ -197,7 +199,10 @@ final class DatabaseBillingDocuments implements BillingDocuments
                 // The moment the entry belongs to. A relay catching up after
                 // an outage must not book Friday's revenue at Monday's rate.
                 'occurred_at' => $now->toIso8601String(),
-            ] + $this->ledgerScope($frozen)));
+            ] + $this->ledgerScope($frozen),
+                // Deterministic: the ledger finds this entry by it (HUMAN-QUEUE #70).
+                FinalizedEvent::idFor($documentId),
+            ));
 
             if ((string) $frozen->source === DocumentSource::TokenPackage->value) {
                 // Beside the document's own event, in the same transaction:
@@ -735,6 +740,7 @@ final class DatabaseBillingDocuments implements BillingDocuments
                     'refund_due_minor' => $credit['refund_due'],
                     'currency' => $currency->code,
                     'occurred_at' => $credit['at'],
+                    'ledger_fx_as_of' => $this->finalisedMoment($row),
                 ],
                 TokenPackageEvents::idFor('token_package.credited', $credit['id']),
             ));
@@ -956,6 +962,12 @@ final class DatabaseBillingDocuments implements BillingDocuments
             'receivable_relief_minor' => $relief->amountMinor,
             'refund_due_minor' => $refundDue->amountMinor,
             'occurred_at' => $now->toIso8601String(),
+            // The ORIGINAL invoice's quotation (HUMAN-QUEUE #70 b, owner
+            // decision of 2026-09-28, for the accountant to confirm): a credit
+            // note converted at its own day's rate leaves a forint residue on
+            // 4100, 2100 and 1200 against a supply that is undone — the rule
+            // golden 18 set for voids.
+            'ledger_fx_as_of' => $this->finalisedMoment($row),
         ] + $this->ledgerScope($row)));
 
         return [
@@ -964,6 +976,21 @@ final class DatabaseBillingDocuments implements BillingDocuments
             'refund_due' => $refundDue->amountMinor,
             'at' => $now->toIso8601String(),
         ];
+    }
+
+    /**
+     * When the document was finalised, as the quotation its corrections
+     * convert at.
+     */
+    private function finalisedMoment(object $row): string
+    {
+        if ($row->finalized_at === null) {
+            // A credit note is refused on a draft; a finalised document
+            // without the moment is corrupt, not "use today".
+            throw new RuntimeException("Billing document {$row->id} has no finalisation moment to convert its credit at.");
+        }
+
+        return Carbon::parse((string) $row->finalized_at)->toIso8601String();
     }
 
     public function reverseVat(string $documentId, string $reason, string $operator): DocumentRef
