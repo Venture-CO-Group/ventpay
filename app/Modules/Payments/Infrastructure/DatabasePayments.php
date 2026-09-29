@@ -202,6 +202,10 @@ final class DatabasePayments implements Payments
 
     public function retryWith(string $paymentId, string $paymentMethodId): PaymentRef
     {
+        // A retry opens a new intent: new money, refused on a switched-off
+        // account before anything is claimed or cancelled (PR #87 review).
+        $this->assertTakesNewCharges();
+
         $payment = $this->find($paymentId);
 
         if ($payment->state->isFinal()) {
@@ -2265,6 +2269,11 @@ final class DatabasePayments implements Payments
                 // rung. It is cancelled (at the provider too, so the abandoned
                 // page cannot confirm it later) and a real off-session payment
                 // is opened in its place, below.
+                //
+                // Refused BEFORE the customer's own payment is cancelled at the
+                // provider: on a switched-off account nothing would replace it.
+                $this->assertTakesNewCharges();
+
                 $superseded = $this->cancel($payment->id, 'superseded by a merchant-initiated charge');
 
                 if ($superseded->state->isSettled()) {
@@ -2857,14 +2866,17 @@ final class DatabasePayments implements Payments
      */
     private function assertTakesNewCharges(): void
     {
-        $stopped = $this->table('gateway_accounts')
+        if (! $this->takesNewCharges()) {
+            throw GatewayTakesNoNewCharges::for($this->providerName());
+        }
+    }
+
+    public function takesNewCharges(): bool
+    {
+        return ! $this->table('gateway_accounts')
             ->where('provider', $this->providerName())
             ->whereNotNull('new_charges_stopped_at')
             ->exists();
-
-        if ($stopped) {
-            throw GatewayTakesNoNewCharges::for($this->providerName());
-        }
     }
 
     private function providerName(): string

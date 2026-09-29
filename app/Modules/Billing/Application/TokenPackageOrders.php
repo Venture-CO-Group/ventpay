@@ -14,6 +14,7 @@ use App\Modules\Billing\Domain\Orders\TokenOrderStatus;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\GatewayTakesNoNewCharges;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Carbon;
@@ -80,6 +81,12 @@ final readonly class TokenPackageOrders
             throw NoPaymentMethod::forCustomer();
         }
 
+        if ($this->documents->sale($id) === null && $this->live() && ! $this->payments->takesNewCharges()) {
+            // The same, for an account the owner switched off (HUMAN-QUEUE #71
+            // b): nothing is raised that could not be charged.
+            throw GatewayTakesNoNewCharges::for('payments');
+        }
+
         $this->documents->open($id, $customerId, $packageId);
         $this->complete($id);
 
@@ -123,6 +130,14 @@ final readonly class TokenPackageOrders
                 $this->billing->abandonDraft($id, 'no_payment_method');
 
                 return 'abandoned';
+            }
+
+            if ($this->live() && ! $this->payments->takesNewCharges()) {
+                // Not issued while the account takes no new money, and NOT
+                // abandoned either: the switch is the owner's and temporary,
+                // and the next pass completes the sale once it is back on —
+                // or abandons it when its day of supply has passed.
+                return 'unchanged';
             }
 
             $this->billing->finalize($id);

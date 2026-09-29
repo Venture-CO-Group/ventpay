@@ -133,9 +133,11 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             // a gateway's switch for new charges, and which invoicer account
             // new documents start on. Reason, audit, Idempotency-Key.
             Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
-                Route::post('/connectors/gateways/{account}/stop', [ConnectorWritesController::class, 'stopGateway'])->name('connectors.gateway.stop');
-                Route::post('/connectors/gateways/{account}/resume', [ConnectorWritesController::class, 'resumeGateway'])->name('connectors.gateway.resume');
-                Route::post('/connectors/invoicers/{account}/activate', [ConnectorWritesController::class, 'activateInvoicer'])->name('connectors.invoicer.activate');
+                // A uuid, or no route: anything else reached Postgres as an
+                // invalid uuid and came back a 500.
+                Route::post('/connectors/gateways/{account}/stop', [ConnectorWritesController::class, 'stopGateway'])->whereUuid('account')->name('connectors.gateway.stop');
+                Route::post('/connectors/gateways/{account}/resume', [ConnectorWritesController::class, 'resumeGateway'])->whereUuid('account')->name('connectors.gateway.resume');
+                Route::post('/connectors/invoicers/{account}/activate', [ConnectorWritesController::class, 'activateInvoicer'])->whereUuid('account')->name('connectors.invoicer.activate');
             });
         });
     });

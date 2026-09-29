@@ -11,6 +11,7 @@ use App\Modules\Dunning\Domain\DunningClaim;
 use App\Modules\Dunning\Domain\DunningProcess;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\GatewayTakesNoNewCharges;
 use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
@@ -252,6 +253,16 @@ final readonly class RunDunning
             ]);
 
             $this->processes->recordAttempt($process->id, 'conflicted', scheduledFor: $process->nextAttemptAt);
+
+            return false;
+        } catch (GatewayTakesNoNewCharges) {
+            // The owner switched the account off for new charges (HUMAN-QUEUE
+            // #71 b). Not our side breaking — read as a deferral, a half-day
+            // stop exhausted every chase with an alarm telling somebody to fix
+            // a deployment that was working — and not the customer's card.
+            // PAUSED: no rung burned, no cap, no email; it waits for the
+            // switch to come back on.
+            $this->processes->recordAttempt($process->id, 'paused', scheduledFor: $process->nextAttemptAt);
 
             return false;
         } catch (Throwable $e) {

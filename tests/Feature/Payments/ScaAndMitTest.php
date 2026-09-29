@@ -1350,3 +1350,43 @@ it('a leállított fiókon a MÁR FUTÓ ügy folytatódik: a rendezett fizetés 
 
     expect($refund->state->value)->toBe('succeeded');
 });
+
+it('a leállított fiókon az ÚJRAPRÓBÁLÁS is új terhelés — elutasítva, a régi intentet sem mondja le (PR #87 review)', function () {
+    Http::fake(['api.stripe.com/*' => Http::sequence()->push(stripe_body('payment_intent_card_declined'), 402)]);
+    $first = $this->payments->payDocument($this->documentId, $this->method->id);
+    $other = $this->payments->storePaymentMethod($this->customer, 'pm_masik', 'mastercard', '5555');
+
+    expect($first->state)->toBe(PaymentState::RequiresPaymentMethod);
+
+    DB::table('gateway_accounts')->where('provider', 'stripe')->update([
+        'new_charges_stopped_at' => now(), 'new_charges_stopped_reason' => 'Karbantartás',
+    ]);
+    Http::fake();
+
+    expect(fn () => $this->payments->retryWith($first->id, $other->id))
+        ->toThrow(GatewayTakesNoNewCharges::class);
+
+    Http::assertNothingSent();
+    expect(DB::table('payment_attempts')->where('payment_id', $first->id)->count())->toBe(1);
+});
+
+it('a leállított fiókon a FÉLBESZAKADT rendezés befejeződik — az nem új terhelés (HUMAN-QUEUE #71 b)', function () {
+    // A pénz nálunk rendezve, a bizonylat még nyitott: egy megszakadt írás.
+    DB::table('payments')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'billing_document_id' => $this->documentId,
+        'customer_id' => $this->customer, 'payment_method_id' => $this->method->id, 'state' => 'succeeded',
+        'amount_minor' => 31_000, 'currency' => 'HUF', 'gateway_reference' => 'pi_kesz',
+        'settled_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    DB::table('gateway_accounts')->where('provider', 'stripe')->update([
+        'new_charges_stopped_at' => now(), 'new_charges_stopped_reason' => 'Karbantartás',
+    ]);
+    Http::fake();
+
+    $healed = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    expect($healed->state)->toBe(PaymentState::Succeeded)
+        ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('paid');
+
+    Http::assertNothingSent();
+});

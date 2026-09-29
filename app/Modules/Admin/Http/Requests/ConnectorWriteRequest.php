@@ -13,6 +13,22 @@ use Illuminate\Foundation\Http\FormRequest;
 final class ConnectorWriteRequest extends FormRequest
 {
     /**
+     * Its own error bag per account: an error on one form must not light up
+     * every other account's.
+     */
+    protected function prepareForValidation(): void
+    {
+        $this->errorBag = self::bagFor($this);
+    }
+
+    public static function bagFor(self $request): string
+    {
+        $kind = str_contains((string) $request->route()?->getName(), 'invoicer') ? 'invoicer' : 'gateway';
+
+        return $kind.'-'.(string) $request->route('account');
+    }
+
+    /**
      * @return array<string, list<string>>
      */
     public function rules(): array

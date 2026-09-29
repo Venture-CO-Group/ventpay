@@ -159,6 +159,13 @@ interface Payments
     public function retainsMoneyFor(string $billingDocumentId): bool;
 
     /**
+     * Whether the tenant's gateway account takes NEW money (HUMAN-QUEUE #71
+     * b). Asked BEFORE a sale is raised — an invoice issued, its VAT owed, and
+     * then a charge refused, is the outcome worse than no sale.
+     */
+    public function takesNewCharges(): bool;
+
+    /**
      * Detaches every stored method of a customer who is being forgotten, and
      * clears what identifies the card — the brand and the last four digits
      * (M6.6). The rows stay, because payments point at them.

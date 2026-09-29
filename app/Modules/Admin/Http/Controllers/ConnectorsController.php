@@ -10,6 +10,7 @@ use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountBrowse;
 use App\Modules\Invoicing\Domain\InvoicerAccountView;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountBrowse;
 use App\Modules\Payments\Domain\GatewayAccountView;
+use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -30,6 +31,7 @@ final class ConnectorsController
         LiveSwitches $switches,
         GatewayAccountBrowse $gateways,
         InvoicerAccountBrowse $invoicers,
+        Request $request,
     ): Response {
         $tenantId = $scope->sessionTenant();
 
@@ -39,6 +41,8 @@ final class ConnectorsController
 
         return Inertia::render('Connectors', [
             'tenant' => $tenantId,
+            // The last owner write, for the screen to confirm (HUMAN-QUEUE #71).
+            'written' => $request->session()->get('connectorWritten'),
             'gateways' => array_map(fn (GatewayAccountView $g): array => [
                 'id' => $g->id,
                 'provider' => $g->provider,

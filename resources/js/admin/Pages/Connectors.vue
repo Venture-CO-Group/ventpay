@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, router, usePage } from '@inertiajs/vue3'
-import { VtButton, VtField, VtGlassPanel, VtTextarea } from '@venture-co-group/ui'
+import { VtButton, VtField, VtGlassPanel, VtModal, VtTextarea } from '@venture-co-group/ui'
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
@@ -29,6 +29,8 @@ defineProps<{
   switches: Switch[]
   hasActiveInvoicer: boolean
   drivers: { payments: string; invoicing: string }
+  // The last owner write, confirmed on the screen (HUMAN-QUEUE #71).
+  written: 'gateway_stopped' | 'gateway_resumed' | 'invoicer_activated' | null
 }>()
 
 const { t } = useI18n()
@@ -39,30 +41,42 @@ const { t } = useI18n()
 const page = usePage()
 type Bag = Partial<Record<'reason' | 'connector', string>>
 const bags = computed(() => (page.props.errors ?? {}) as Record<string, Bag>)
-const errorFor = (bag: 'gateway' | 'invoicer'): Bag => bags.value[bag] ?? {}
+// One bag per account: an error on one form does not light up the others.
+const errorFor = (kind: 'gateway' | 'invoicer', accountId: string): Bag => bags.value[`${kind}-${accountId}`] ?? {}
 const newKey = (): string => crypto.randomUUID()
 const reasons = reactive<Record<string, string>>({})
 const keys = reactive<Record<string, string>>({})
 const busy = ref<string | null>(null)
 
-const write = (bag: 'gateway' | 'invoicer', accountId: string, path: string): void => {
+// Stopping a whole account's new charges is asked twice, as stopping a chase is.
+const confirmingStop = ref<string | null>(null)
+
+const write = (kind: 'gateway' | 'invoicer', accountId: string, path: string): void => {
   keys[accountId] ??= newKey()
   busy.value = accountId
   router.post(path, { reason: reasons[accountId] ?? '' }, {
     headers: { 'Idempotency-Key': keys[accountId] },
-    errorBag: bag,
+    errorBag: `${kind}-${accountId}`,
     preserveScroll: true,
+    // A refusal or a validation error wrote nothing and the server gave the
+    // key back (onError keeps it); only a write that went through renews it.
     onSuccess: () => {
-      if (Object.keys(bags.value[bag] ?? {}).length > 0) {
-        return
-      }
       keys[accountId] = newKey()
       reasons[accountId] = ''
     },
     onFinish: () => {
       busy.value = null
+      confirmingStop.value = null
     },
   })
+}
+
+const submitGateway = (g: Gateway): void => {
+  if (g.newChargesStoppedAt) {
+    write('gateway', g.id, `/admin/connectors/gateways/${g.id}/resume`)
+  } else {
+    confirmingStop.value = g.id
+  }
 }
 </script>
 
@@ -71,6 +85,8 @@ const write = (bag: 'gateway' | 'invoicer', accountId: string, path: string): vo
     <Head :title="t('nav.connectors')" />
 
     <h1 class="con__title">{{ t('nav.connectors') }}</h1>
+
+    <p v-if="written" class="con__done" role="status">{{ t(`connectors.done.${written}`) }}</p>
 
     <VtGlassPanel as="section" class="con__panel" :aria-label="t('connectors.switches')">
       <h2 class="con__heading">{{ t('connectors.switches') }}</h2>
@@ -116,14 +132,11 @@ const write = (bag: 'gateway' | 'invoicer', accountId: string, path: string): vo
               </span>
               <span v-if="g.newChargesStoppedReason" class="con__meta">{{ g.newChargesStoppedReason }}</span>
             </div>
-            <form
-              class="con__form"
-              @submit.prevent="write('gateway', g.id, `/admin/connectors/gateways/${g.id}/${g.newChargesStoppedAt ? 'resume' : 'stop'}`)"
-            >
-              <VtField :label="t('connectors.reason')" :error="errorFor('gateway').reason">
-                <VtTextarea v-model="reasons[g.id]" :rows="2" :invalid="!!errorFor('gateway').reason" />
+            <form class="con__form" @submit.prevent="submitGateway(g)">
+              <VtField :label="t('connectors.reason')" :hint="t('connectors.reasonHint')" :error="errorFor('gateway', g.id).reason" required>
+                <VtTextarea v-model="reasons[g.id]" :rows="2" :invalid="!!errorFor('gateway', g.id).reason" />
               </VtField>
-              <p v-if="errorFor('gateway').connector" class="con__warn">{{ t('connectors.refused') }}</p>
+              <p v-if="errorFor('gateway', g.id).connector" class="con__warn">{{ t('connectors.refused') }}</p>
               <VtButton type="submit" variant="subtle" :loading="busy === g.id" :disabled="busy !== null">
                 {{ g.newChargesStoppedAt ? t('connectors.resumeNewCharges') : t('connectors.stopNewCharges') }}
               </VtButton>
@@ -145,10 +158,10 @@ const write = (bag: 'gateway' | 'invoicer', accountId: string, path: string): vo
             <!-- The normal state, so no warning colour: the word says it. -->
             <span class="con__state">{{ i.active ? t('connectors.active') : t('connectors.inactive') }}</span>
             <form v-if="!i.active" class="con__form" @submit.prevent="write('invoicer', i.id, `/admin/connectors/invoicers/${i.id}/activate`)">
-              <VtField :label="t('connectors.reason')" :error="errorFor('invoicer').reason">
-                <VtTextarea v-model="reasons[i.id]" :rows="2" :invalid="!!errorFor('invoicer').reason" />
+              <VtField :label="t('connectors.reason')" :hint="t('connectors.reasonHint')" :error="errorFor('invoicer', i.id).reason" required>
+                <VtTextarea v-model="reasons[i.id]" :rows="2" :invalid="!!errorFor('invoicer', i.id).reason" />
               </VtField>
-              <p v-if="errorFor('invoicer').connector" class="con__warn">{{ t('connectors.refused') }}</p>
+              <p v-if="errorFor('invoicer', i.id).connector" class="con__warn">{{ t('connectors.refused') }}</p>
               <VtButton type="submit" variant="subtle" :loading="busy === i.id" :disabled="busy !== null">
                 {{ t('connectors.activateInvoicer') }}
               </VtButton>
@@ -157,10 +170,36 @@ const write = (bag: 'gateway' | 'invoicer', accountId: string, path: string): vo
         </ul>
       </VtGlassPanel>
     </template>
+
+    <VtModal :open="confirmingStop !== null" :title="t('connectors.confirmStopTitle')" @close="confirmingStop = null">
+      <p class="con__meta">{{ t('connectors.confirmStopBody') }}</p>
+      <div class="con__choices">
+        <VtButton variant="ghost" @click="confirmingStop = null">{{ t('connectors.cancel') }}</VtButton>
+        <VtButton
+          variant="subtle"
+          :loading="busy !== null"
+          :disabled="busy !== null"
+          @click="confirmingStop && write('gateway', confirmingStop, `/admin/connectors/gateways/${confirmingStop}/stop`)"
+        >
+          {{ t('connectors.stopNewCharges') }}
+        </VtButton>
+      </div>
+    </VtModal>
   </AdminLayout>
 </template>
 
 <style scoped>
+.con__done {
+  margin: 0 0 var(--vt-space-4);
+  color: var(--vt-color-success);
+}
+
+.con__choices {
+  display: flex;
+  gap: var(--vt-space-2);
+  justify-content: flex-end;
+}
+
 .con__form {
   display: flex;
   flex-direction: column;

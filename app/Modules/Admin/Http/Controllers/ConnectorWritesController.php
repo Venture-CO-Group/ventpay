@@ -23,29 +23,30 @@ final class ConnectorWritesController
 {
     public function stopGateway(string $account, ConnectorWriteRequest $request, GatewayAccountSwitch $gateways): RedirectResponse
     {
-        return $this->attempt('gateway', fn () => $gateways->stopNewCharges($account, $request->reason()));
+        return $this->attempt($request, 'gateway_stopped', fn () => $gateways->stopNewCharges($account, $request->reason()));
     }
 
     public function resumeGateway(string $account, ConnectorWriteRequest $request, GatewayAccountSwitch $gateways): RedirectResponse
     {
-        return $this->attempt('gateway', fn () => $gateways->resumeNewCharges($account, $request->reason()));
+        return $this->attempt($request, 'gateway_resumed', fn () => $gateways->resumeNewCharges($account, $request->reason()));
     }
 
     public function activateInvoicer(string $account, ConnectorWriteRequest $request, InvoicerAccountSwitch $invoicers): RedirectResponse
     {
-        return $this->attempt('invoicer', fn () => $invoicers->activate($account, $request->reason()));
+        return $this->attempt($request, 'invoicer_activated', fn () => $invoicers->activate($account, $request->reason()));
     }
 
-    private function attempt(string $bag, callable $write): RedirectResponse
+    private function attempt(ConnectorWriteRequest $request, string $done, callable $write): RedirectResponse
     {
         $back = redirect('/admin/connectors');
 
         try {
             $write();
         } catch (InvalidArgumentException) {
-            return $back->withErrors(['connector' => 'refused'], $bag);
+            return $back->withErrors(['connector' => 'refused'], ConnectorWriteRequest::bagFor($request));
         }
 
-        return $back->with('connectorWritten', $bag);
+        // What the screen says was done — the words are the screen's.
+        return $back->with('connectorWritten', $done);
     }
 }

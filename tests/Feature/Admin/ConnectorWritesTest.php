@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Domain\SsoIdentity;
+use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
@@ -76,7 +77,7 @@ it('a tulajdonos leállítja a gateway új terheléseit — indokkal, auditálva
 
 it('indok nélkül nem kapcsol, és az ismétlés nem auditál kétszer', function () {
     ($this->post)("/admin/connectors/gateways/{$this->gatewayId}/stop", 'owner', ['reason' => ''])
-        ->assertSessionHasErrorsIn('default', 'reason');
+        ->assertSessionHasErrorsIn('gateway-'.$this->gatewayId, 'reason');
 
     expect(DB::table('gateway_accounts')->where('id', $this->gatewayId)->value('new_charges_stopped_at'))->toBeNull();
 
@@ -114,8 +115,13 @@ it('a számlázófiók váltható: az új aktív, a régi nem, a függő bizonyl
     ($this->post)("/admin/connectors/invoicers/{$new}/activate", 'owner', ['reason' => 'Új sorszámtartomány januártól.'])
         ->assertRedirect('/admin/connectors');
 
-    // Ami már létrejött, a régi fiókon fejeződik be.
-    expect(DB::table('fiscal_documents')->where('id', $pending)->value('invoicer_account_id'))->toBe($old);
+    // Ami már létrejött, a régi fiókon fejeződik be — és a KÖVETKEZŐ az újon
+    // indul: a kiállítás a valódi úton, nem egy kézzel írt sor.
+    $next = app(FiscalIssuance::class)
+        ->issueFor($this->createBillingDocument($this->tenant->id, withTaxDetermination: true));
+
+    expect(DB::table('fiscal_documents')->where('id', $pending)->value('invoicer_account_id'))->toBe($old)
+        ->and(DB::table('fiscal_documents')->where('id', $next)->value('invoicer_account_id'))->toBe($new);
 
     expect(DB::table('invoicer_accounts')->where('id', $new)->value('active'))->toBeTrue()
         ->and(DB::table('invoicer_accounts')->where('id', $old)->value('active'))->toBeFalse()
@@ -132,7 +138,7 @@ it('másik szolgáltató fiókjára nem vált — ahhoz konfiguráció és fiók
     $other = ($this->invoicer)(false, 'szamlazz');
 
     ($this->post)("/admin/connectors/invoicers/{$other}/activate", 'owner')
-        ->assertSessionHasErrorsIn('invoicer', 'connector');
+        ->assertSessionHasErrorsIn('invoicer-'.$other, 'connector');
 
     expect(DB::table('invoicer_accounts')->where('id', $old)->value('active'))->toBeTrue()
         ->and(DB::table('invoicer_accounts')->where('id', $other)->value('active'))->toBeFalse();
@@ -146,4 +152,10 @@ it('a képernyő mutatja a leállítást és az okát', function () {
 
     expect($gateway['newChargesStoppedAt'])->not->toBeNull()
         ->and($gateway['newChargesStoppedReason'])->toBe('A kártyás szolgáltató karbantartás miatt szünetel.');
+});
+
+it('nem UUID azonosítóra 404, nem 500 — és a sikeres írást a képernyő visszaigazolja', function () {
+    ($this->post)('/admin/connectors/gateways/nem-uuid/stop', 'owner')->assertNotFound();
+
+    ($this->post)("/admin/connectors/gateways/{$this->gatewayId}/stop", 'owner')->assertSessionHas('connectorWritten', 'gateway_stopped');
 });

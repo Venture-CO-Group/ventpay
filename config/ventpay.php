@@ -708,6 +708,9 @@ return [
     ],
 
     'dunning' => [
+        // A chase held back by the owner's switch looks again after this long
+        // (HUMAN-QUEUE #71 b) — no rung, no cap.
+        'paused_retry_seconds' => 21_600,
         'schedule_days' => [1, 3, 5, 7],
         'readonly_after_days' => 14,
         'cancel_after_days' => 30,
