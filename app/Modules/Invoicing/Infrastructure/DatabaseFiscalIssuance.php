@@ -1291,16 +1291,21 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      * What ventPay itself asked for (HUMAN-QUEUE #62 (c)) — the source of
      * truth a reconciliation compares the invoicer's own account against.
      *
-     * Plain `update()`, not gated on the row's state: it runs BEFORE the
-     * claim, while the document may be `pending` under a first attempt or a
-     * retry alike, and the values recomputed from a frozen billing document
-     * or a frozen credit note are the same every time — so writing them again
-     * costs nothing and heals a row whose earlier attempt failed before
-     * reaching this point.
+     * Gated on `state = 'pending'`: it runs BEFORE the claim, while the
+     * document may be under a first attempt or a retry alike, and the values
+     * recomputed from a frozen billing document or a frozen credit note are
+     * the same every time — so writing them again costs nothing and heals a
+     * row whose earlier attempt failed before reaching this point. The gate
+     * itself is a second line behind the schema's own one: the database
+     * trigger refuses a DIFFERENT figure once one exists, but a row that has
+     * already moved to `issued`/`failed`/`abandoned` between the build and
+     * this write is not this attempt's to touch at all — the state check
+     * turns that race into a silent no-op instead of a query that reaches the
+     * trigger only to be refused.
      */
     private function recordExpectedAmounts(string $id, FiscalAmounts $amounts): void
     {
-        $this->documents()->where('id', $id)->update([
+        $this->documents()->where('id', $id)->where('state', 'pending')->update([
             'expected_net_minor' => $amounts->net->amountMinor,
             'expected_vat_minor' => $amounts->vat->amountMinor,
             'expected_gross_minor' => $amounts->gross->amountMinor,
@@ -1342,6 +1347,11 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                     // reported to compare", never as a mismatch.
                     'reported_net_minor' => $result->reportedNet?->amountMinor,
                     'reported_gross_minor' => $result->reportedGross?->amountMinor,
+                    // A total the answer carried but this adapter could not
+                    // read — a different fact from both figures above being
+                    // null, and the health check alarms on it precisely
+                    // because "we cannot say" is not "nothing to compare".
+                    'reported_unreadable' => $result->reportedUnreadable,
                     'updated_at' => $now,
                 ]);
 

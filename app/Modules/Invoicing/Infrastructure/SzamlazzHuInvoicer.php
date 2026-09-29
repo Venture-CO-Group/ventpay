@@ -439,6 +439,15 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
                 throw InvoicerUnavailable::because('the answer carried an invoice with no serial number');
             }
 
+            // `osszegek/totalossz/netto` and `…/brutto` — read ALONGSIDE the
+            // success answer's own total below, on the same UNVERIFIED
+            // footing (see the class docblock; HUMAN-QUEUE #51 carries the
+            // confirmation for both). Absent on a query-back the schema
+            // itself does not document as required, which is exactly why a
+            // missing total is read as "nothing to compare" rather than as a
+            // parse failure.
+            $totals = $this->reportedTotals($parsed->osszegek->totalossz->netto ?? null, $parsed->osszegek->totalossz->brutto ?? null, $currency);
+
             return new FiscalDocumentResult(
                 externalId: $found,
                 number: $found,
@@ -458,15 +467,9 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
                 // knows which question it asked, and this adapter would have
                 // to guess at a mapping it has not confirmed.
                 providerType: trim((string) ($parsed->alap->tipus ?? '')) ?: null,
-                // `osszegek/totalossz/netto` and `…/brutto` — read ALONGSIDE
-                // the success answer's own total below, on the same UNVERIFIED
-                // footing (see the class docblock; HUMAN-QUEUE #51 carries the
-                // confirmation for both). Absent on a query-back the schema
-                // itself does not document as required, which is exactly why
-                // a missing total is read as "nothing to compare" rather than
-                // as a parse failure.
-                reportedNet: $this->reportedTotal($parsed->osszegek->totalossz->netto ?? null, $currency),
-                reportedGross: $this->reportedTotal($parsed->osszegek->totalossz->brutto ?? null, $currency),
+                reportedNet: $totals['reportedNet'],
+                reportedGross: $totals['reportedGross'],
+                reportedUnreadable: $totals['reportedUnreadable'],
             );
         }
 
@@ -490,6 +493,14 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             throw InvoicerUnavailable::because('the answer reported success without a serial number');
         }
 
+        // `szamlanetto`/`szamlabrutto` — NOT verified against the live
+        // provider (see the class docblock; HUMAN-QUEUE #51 carries the
+        // confirmation). Absent answers null, never an exception: a total
+        // this adapter never received is not a reason to fail an
+        // otherwise-successful issuance — but one it DID receive and could
+        // not read is `reportedUnreadable`, which is not the same fact.
+        $totals = $this->reportedTotals($parsed->szamlanetto ?? null, $parsed->szamlabrutto ?? null, $currency);
+
         return new FiscalDocumentResult(
             externalId: $number,
             number: $number,
@@ -499,13 +510,9 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             isFiscal: true,
             pdf: $this->pdf($parsed),
             navStatus: trim((string) ($parsed->navStatus ?? 'not_reported')) ?: 'not_reported',
-            // `szamlanetto`/`szamlabrutto` — NOT verified against the live
-            // provider (see the class docblock; HUMAN-QUEUE #51 carries the
-            // confirmation). Absent or unreadable answers null, never an
-            // exception: a total this adapter cannot read is not a reason to
-            // fail an otherwise-successful issuance.
-            reportedNet: $this->reportedTotal($parsed->szamlanetto ?? null, $currency),
-            reportedGross: $this->reportedTotal($parsed->szamlabrutto ?? null, $currency),
+            reportedNet: $totals['reportedNet'],
+            reportedGross: $totals['reportedGross'],
+            reportedUnreadable: $totals['reportedUnreadable'],
         );
     }
 
@@ -970,56 +977,130 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
     }
 
     /**
-     * A reported total, read off a SimpleXML node that may not exist.
+     * Both reported totals off one answer, and whether either was present but
+     * unreadable — the shape `read()`'s two roots hand straight to
+     * `FiscalDocumentResult` by named-argument spread, so the two call sites
+     * cannot drift into reading one root's totals differently from the
+     * other's.
+     *
+     * @param  ?SimpleXMLElement  $netNode  the net element itself, or null
+     *                                      when the answer did not carry one
+     * @param  ?SimpleXMLElement  $grossNode  the gross element itself, or null
+     * @return array{reportedNet: ?Money, reportedGross: ?Money, reportedUnreadable: bool}
+     */
+    private function reportedTotals(?SimpleXMLElement $netNode, ?SimpleXMLElement $grossNode, ?Currency $currency): array
+    {
+        [$net, $netUnreadable] = $this->reportedTotal($netNode, $currency);
+        [$gross, $grossUnreadable] = $this->reportedTotal($grossNode, $currency);
+
+        return [
+            'reportedNet' => $net,
+            'reportedGross' => $gross,
+            // EITHER is enough: a caller reading this result has no way to
+            // ask "which one", and a total we could not read is exactly as
+            // much a reason to alarm as one we read and it disagreed.
+            'reportedUnreadable' => $netUnreadable || $grossUnreadable,
+        ];
+    }
+
+    /**
+     * One reported total, read off a SimpleXML node that may not exist.
      *
      * @param  ?SimpleXMLElement  $node  the element itself, or null when the
      *                                   answer did not carry one — an absent
      *                                   optional element, from SimpleXML's own
      *                                   `??`
+     * @return array{0: ?Money, 1: bool} the parsed total, and whether an
+     *                                   element that WAS present could not be
+     *                                   read — two different facts, and never
+     *                                   collapsed into one
      */
-    private function reportedTotal(?SimpleXMLElement $node, ?Currency $currency): ?Money
+    private function reportedTotal(?SimpleXMLElement $node, ?Currency $currency): array
     {
         $raw = trim((string) $node);
 
-        return $raw === '' ? null : $this->parseReportedTotal($raw, $currency);
+        if ($raw === '') {
+            // Absent. Nothing was reported, which is not the same claim as
+            // "something was reported and disagreed" — the health check
+            // reads this as "nothing to compare".
+            return [null, false];
+        }
+
+        if ($currency === null) {
+            // Not knowable HERE (a bare lookup carries no request of its own
+            // to read a currency off) — a limitation of this call, not a
+            // fault in the element itself, so this is not "unreadable".
+            return [null, false];
+        }
+
+        $money = $this->parseReportedTotal($raw, $currency);
+
+        return [$money, $money === null];
     }
 
     /**
      * The inverse of `amount()`: a decimal string the provider reported, back
-     * into minor units.
+     * into minor units — and never a rounding, in either direction.
      *
      * String arithmetic only, mirroring `amount()` the other way — turning
      * this into a float to split it would be the first prohibition arriving
-     * through the same back door a second time. Malformed input answers null,
-     * never an exception: a total this adapter cannot read is not a reason to
-     * fail an otherwise-successful answer, and `ventpay:check-fiscal` reads a
-     * null as "nothing reported to compare", never as a mismatch.
-     *
-     * `$currency` absent answers null too, for the same reason: without an
-     * exponent there is nothing to divide the digits by, and guessing one
-     * would be the fourth prohibition through a different door.
+     * through the same back door a second time. Null answers "unreadable":
+     * a comma decimal point, a thousands separator, a leading `+`, exponent
+     * notation, digits the currency's minor unit cannot hold, or an amount
+     * outside PHP's own integer range. Every one of those is a total the
+     * provider DID send, in a shape this adapter cannot trust itself to
+     * divide correctly — which `reportedTotal()` above turns into
+     * `reportedUnreadable`, never a silent null standing for "nothing was
+     * reported".
      */
-    private function parseReportedTotal(string $raw, ?Currency $currency): ?Money
+    private function parseReportedTotal(string $raw, Currency $currency): ?Money
     {
-        if ($currency === null || preg_match('/^-?\d+(?:\.\d+)?$/', $raw) !== 1) {
+        // No `+`, no thousands separator, no exponent, no comma decimal
+        // point: exactly one optional leading `-`, digits, and an optional
+        // `.` with more digits. Anything else is a shape this adapter was
+        // never taught, and guessing at it is how a hundred-times error gets
+        // in — the same class of mistake `amount()` exists to keep out
+        // going the other way.
+        if (preg_match('/^-?\d+(?:\.\d+)?$/', $raw) !== 1) {
             return null;
         }
 
         $negative = str_starts_with($raw, '-');
         [$whole, $fraction] = array_pad(explode('.', ltrim($raw, '-'), 2), 2, '');
 
+        // TRAILING ZEROS beyond the exponent are EXACT, not a rounding:
+        // "127.500" EUR is 127.50 with a redundant zero, and "12700.00" HUF is
+        // 12700 — some clients pad every amount to two decimals whether or
+        // not the currency has any. `rtrim` only ever removes zeros, so this
+        // can never change the value; it only accepts a shape `amount()`
+        // itself never emits but a genuine total legitimately can carry.
+        $fraction = rtrim($fraction, '0');
+
         if (strlen($fraction) > $currency->exponent) {
-            // More fractional digits than the currency's own minor unit can
-            // hold — a HUF total of "127.005", say. Rounding here would be a
-            // SECOND rounding on a figure that already had its one; refusing
-            // to guess is the safer failure.
+            // What is left AFTER trimming trailing zeros is real precision
+            // the currency's minor unit cannot hold — a HUF total of
+            // "127.005", say, or a non-zero digit past EUR's two. Rounding
+            // here would be a SECOND rounding on a figure that already had
+            // its one; refusing to guess is the safer failure.
             return null;
         }
 
         $fraction = str_pad($fraction, $currency->exponent, '0', STR_PAD_RIGHT);
-        $minor = bcadd(bcmul($whole, (string) $currency->minorUnits(), 0), $fraction === '' ? '0' : $fraction, 0);
+        $unsignedMinor = bcadd(bcmul($whole, (string) $currency->minorUnits(), 0), $fraction === '' ? '0' : $fraction, 0);
+        $signedMinor = $negative ? bcmul($unsignedMinor, '-1', 0) : $unsignedMinor;
 
-        return Money::of((int) ($negative ? '-'.$minor : $minor), $currency);
+        // BOUNDS BEFORE THE CAST. `(int)` on a numeric string outside PHP's
+        // integer range does not throw and does not become a float — it
+        // silently SATURATES to PHP_INT_MAX or PHP_INT_MIN, which is a real,
+        // wrong number sitting on the row looking exactly like a genuine
+        // total. An amount this large is exactly as unreadable as a
+        // malformed one, and a saturated number is a worse failure than
+        // either: it looks like an answer.
+        if (bccomp($signedMinor, (string) PHP_INT_MAX) === 1 || bccomp($signedMinor, (string) PHP_INT_MIN) === -1) {
+            return null;
+        }
+
+        return Money::of((int) $signedMinor, $currency);
     }
 
     /**

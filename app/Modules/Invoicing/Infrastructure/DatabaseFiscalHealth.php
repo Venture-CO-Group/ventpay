@@ -24,13 +24,20 @@ final readonly class DatabaseFiscalHealth implements FiscalHealth
         return $this->documents()
             ->where(fn (Builder $query) => $query
                 ->whereIn('state', ['failed', 'abandoned'])
-                // The age is the row's OWN: a pending document that has been
-                // retried for a day is exactly as stuck as one that has sat
-                // untouched, and `created_at` says how long it has existed
-                // rather than how recently something last happened to it.
+                // The age is the row's OWN, but "own" is not always
+                // `created_at`: a document a person REOPENED starts a fresh
+                // attempt, and `reopen()` stamps that moment onto
+                // `outcome_established_at`. Without `greatest()` a row created
+                // a year ago and reopened one minute ago would alarm again
+                // immediately — the exact opposite of what reopening it was
+                // for. An ordinary retry does NOT move this column (only
+                // `reopen()` and a `claim()` — which clears it — do), so a
+                // document merely failing repeatedly still ages from its true
+                // `created_at`, which is the distinction the comment this one
+                // replaces was protecting.
                 ->orWhere(fn (Builder $pending) => $pending
                     ->where('state', 'pending')
-                    ->where('created_at', '<', $cutoff)))
+                    ->whereRaw('greatest(created_at, coalesce(outcome_established_at, created_at)) < ?', [$cutoff])))
             ->select(['id', 'billing_document_id', 'billing_document_credit_id', 'kind', 'state', 'attempts', 'last_error_code'])
             ->orderBy('created_at')
             ->orderBy('id')
@@ -53,31 +60,18 @@ final readonly class DatabaseFiscalHealth implements FiscalHealth
         return $this->documents()
             ->where('state', 'issued')
             ->where(fn (Builder $query) => $query
-                // GROSS disagreeing is the obvious case. But the gross adding
-                // up is not the same statement as the split being right: the
-                // actual worry #62 (c) exists for is the apportioned VAT
-                // drifting by a minor unit while the gross still happens to
-                // sum correctly — invisible to a gross-only comparison, so
-                // NET is checked independently and either is enough to alarm.
-                //
-                // ABSOLUTE values throughout: the sign a correction's negative
-                // line carries at the provider is unverified (HUMAN-QUEUE
-                // #51) — this compares magnitudes, which is what "the same
-                // document" means regardless of which convention
-                // `szamlanetto`/`szamlabrutto` turn out to follow.
-                ->where(fn (Builder $gross) => $gross
-                    ->whereNotNull('expected_gross_minor')
-                    ->whereNotNull('reported_gross_minor')
-                    ->whereRaw('abs(reported_gross_minor) <> abs(expected_gross_minor)'))
-                ->orWhere(fn (Builder $net) => $net
-                    ->whereNotNull('expected_net_minor')
-                    ->whereNotNull('reported_net_minor')
-                    ->whereRaw('abs(reported_net_minor) <> abs(expected_net_minor)')))
+                ->where(fn (Builder $gross) => $this->amountDisagrees($gross, 'expected_gross_minor', 'reported_gross_minor'))
+                ->orWhere(fn (Builder $net) => $this->amountDisagrees($net, 'expected_net_minor', 'reported_net_minor'))
+                // A total the answer carried but the adapter could not read
+                // is exactly as much a reason to alarm as one it read and
+                // found disagreeing — "we cannot say" is not "nothing to
+                // compare".
+                ->orWhere('reported_unreadable', true))
             ->select([
                 'id', 'billing_document_id', 'billing_document_credit_id', 'kind',
                 'expected_gross_minor', 'reported_gross_minor',
                 'expected_net_minor', 'reported_net_minor',
-                'amount_currency',
+                'reported_unreadable', 'amount_currency',
             ])
             ->orderBy('created_at')
             ->orderBy('id')
@@ -88,10 +82,11 @@ final readonly class DatabaseFiscalHealth implements FiscalHealth
                 billingDocumentCreditId: $row->billing_document_credit_id === null ? null : (string) $row->billing_document_credit_id,
                 kind: FiscalDocumentKind::from((string) $row->kind),
                 expectedGrossMinor: (int) $row->expected_gross_minor,
-                reportedGrossMinor: (int) $row->reported_gross_minor,
+                reportedGrossMinor: $row->reported_gross_minor === null ? null : (int) $row->reported_gross_minor,
                 expectedNetMinor: $row->expected_net_minor === null ? null : (int) $row->expected_net_minor,
                 reportedNetMinor: $row->reported_net_minor === null ? null : (int) $row->reported_net_minor,
                 currency: (string) $row->amount_currency,
+                reportedUnreadable: (bool) $row->reported_unreadable,
             ))
             ->values()
             ->all();
@@ -103,7 +98,40 @@ final readonly class DatabaseFiscalHealth implements FiscalHealth
             ->where('state', 'issued')
             ->whereNotNull('expected_gross_minor')
             ->whereNull('reported_gross_minor')
+            ->where('reported_unreadable', false)
             ->count();
+    }
+
+    public function noExpectedAmountsCount(): int
+    {
+        return $this->documents()
+            ->where('state', 'issued')
+            ->whereNull('expected_gross_minor')
+            ->count();
+    }
+
+    /**
+     * One amount pair disagreeing, kind-aware.
+     *
+     * ABSOLUTE only for a CORRECTION: the sign a correction's negative line
+     * carries at the provider is unverified (HUMAN-QUEUE #51), so a
+     * correction is compared on magnitude. Nothing else has that excuse — an
+     * invoice or any other kind reporting a negative total where a positive
+     * one was expected is not a sign-convention question, it is a real
+     * disagreement, and comparing it on magnitude would hide exactly that.
+     */
+    private function amountDisagrees(Builder $query, string $expectedColumn, string $reportedColumn): Builder
+    {
+        return $query
+            ->whereNotNull($expectedColumn)
+            ->whereNotNull($reportedColumn)
+            ->where(fn (Builder $cmp) => $cmp
+                ->where(fn (Builder $correction) => $correction
+                    ->where('kind', FiscalDocumentKind::Correction->value)
+                    ->whereRaw("abs({$reportedColumn}) <> abs({$expectedColumn})"))
+                ->orWhere(fn (Builder $other) => $other
+                    ->where('kind', '<>', FiscalDocumentKind::Correction->value)
+                    ->whereColumn($reportedColumn, '<>', $expectedColumn)));
     }
 
     private function documents(): Builder

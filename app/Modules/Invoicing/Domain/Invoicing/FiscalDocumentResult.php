@@ -49,5 +49,17 @@ final readonly class FiscalDocumentResult
          */
         public ?Money $reportedNet = null,
         public ?Money $reportedGross = null,
+        /**
+         * The answer carried a total this adapter could not read — a comma
+         * decimal point, a thousands separator, an exponent, a sign it does
+         * not expect, or digits past what the currency's minor unit can
+         * hold — as against carrying none at all.
+         *
+         * A DIFFERENT fact from `reportedNet`/`reportedGross` being null, and
+         * the two must not be conflated: absence is "nothing to compare",
+         * this is "something disagreed and we cannot even say by how much" —
+         * and the second one alarms.
+         */
+        public bool $reportedUnreadable = false,
     ) {}
 }

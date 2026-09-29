@@ -18,9 +18,10 @@ namespace App\Modules\Invoicing\Domain\Invoicing;
  * minor unit while the gross happens to still add up — two different splits
  * of the same total, which a gross-only comparison cannot see at all.
  *
- * The net figures are nullable where the gross ones are not: a total this
- * adapter could not read leaves `reported_net_minor` null even when
- * `reported_gross_minor` came through, and the two failures are independent
+ * The reported figures are nullable where the expected ones are not: a total
+ * the answer carried but this adapter could not read leaves the parsed figure
+ * null even though something real disagreed — see `$reportedUnreadable` below
+ * — and net and gross fail independently of each other
  * (`SzamlazzHuInvoicer::parseReportedTotal()` parses one element at a time).
  *
  * Minor units and a currency code, not `Money`: both figures come from the
@@ -37,9 +38,18 @@ final readonly class MismatchedFiscalDocument
         public ?string $billingDocumentCreditId,
         public FiscalDocumentKind $kind,
         public int $expectedGrossMinor,
-        public int $reportedGrossMinor,
+        public ?int $reportedGrossMinor,
         public ?int $expectedNetMinor,
         public ?int $reportedNetMinor,
         public string $currency,
+        /**
+         * The invoicer's answer carried a total in a shape this adapter could
+         * not read at all — never verified against a live provider (HUMAN-
+         * QUEUE #51), and alarmed on regardless: "we cannot say whether it
+         * agrees" is not the same fact as "nothing to compare", and reading
+         * it as the latter would let a provider answer with garbage and have
+         * the health check stay silent about it.
+         */
+        public bool $reportedUnreadable = false,
     ) {}
 }

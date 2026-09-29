@@ -221,3 +221,69 @@ it('az idempotencia-kulcs kötelező és egyedi a bérlőn belül', function () 
     expect(fn () => fiscal_document($second, ['idempotency_key' => 'ugyanaz']))
         ->toThrow(QueryException::class, 'fiscal_documents_idempotency');
 });
+
+it('az ELVÁRT bruttó a nettó és az áfa összege, ha egyáltalán van', function () {
+    // HUMAN-QUEUE #62 (c) felülvizsgálati kör: a séma maga is megköveteli,
+    // amit `recordExpectedAmounts()` amúgy is garantál — egy `FiscalAmounts`
+    // sosem épül fel úgy, hogy a három szám ne adjon ki egymást.
+    $this->accountId = invoicer_account();
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
+
+    expect(fn () => fiscal_document($documentId, [
+        'expected_net_minor' => 10_000,
+        'expected_vat_minor' => 2_700,
+        'expected_gross_minor' => 12_701,
+        'amount_currency' => 'HUF',
+    ]))->toThrow(QueryException::class, 'fiscal_documents_expected_amounts_add_up');
+});
+
+it('a devizakód HÁROM NAGYBETŰ, ha egyáltalán van', function () {
+    $this->accountId = invoicer_account();
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
+
+    expect(fn () => fiscal_document($documentId, [
+        'expected_net_minor' => 10_000,
+        'expected_vat_minor' => 2_700,
+        'expected_gross_minor' => 12_700,
+        'amount_currency' => 'huf',
+    ]))->toThrow(QueryException::class, 'fiscal_documents_amount_currency_shape');
+});
+
+it('az ELVÁRT összeg FAGYOTT, amint egyszer megvan — de UGYANAZZAL a számmal újraírható', function () {
+    // A `DatabaseFiscalIssuance::recordExpectedAmounts()` idempotens
+    // ismétlése ezt kell hogy tehesse — ugyanaz a szám, a claim előtt, minden
+    // kísérleten. Ez a teszt a SÉMA saját garanciáját méri, nem az
+    // alkalmazáskódét.
+    $this->accountId = invoicer_account();
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
+    $fiscalId = fiscal_document($documentId, [
+        'expected_net_minor' => 10_000,
+        'expected_vat_minor' => 2_700,
+        'expected_gross_minor' => 12_700,
+        'amount_currency' => 'HUF',
+    ]);
+
+    // UGYANAZ a szám — az azonos újraírás megengedett.
+    expect(fn () => DB::table('fiscal_documents')->where('id', $fiscalId)->update([
+        'expected_net_minor' => 10_000,
+        'expected_vat_minor' => 2_700,
+        'expected_gross_minor' => 12_700,
+        'amount_currency' => 'HUF',
+    ]))->not->toThrow(QueryException::class);
+
+    // MÁS szám — visszautasítva. Belsőleg is összeadó, hogy egyértelműen a
+    // FAGYASZTÁS kényszere fogja meg, ne az összeadási CHECK. Mentőpontban:
+    // Postgresben egy elbukott utasítás megmérgezi a tranzakciót, tehát a
+    // MÁSODIK próba enélkül 25P02-vel hasalna el — és akkor nem a saját
+    // kényszerét mérné, hanem az elsőét.
+    expect(fn () => DB::transaction(fn () => DB::table('fiscal_documents')->where('id', $fiscalId)->update([
+        'expected_net_minor' => 9_000,
+        'expected_vat_minor' => 2_700,
+        'expected_gross_minor' => 11_700,
+    ])))->toThrow(QueryException::class, 'already has an expected amount');
+
+    // A DEVIZA egyedül is fagyott.
+    expect(fn () => DB::transaction(fn () => DB::table('fiscal_documents')->where('id', $fiscalId)->update([
+        'amount_currency' => 'EUR',
+    ])))->toThrow(QueryException::class, 'already has an expected amount');
+});

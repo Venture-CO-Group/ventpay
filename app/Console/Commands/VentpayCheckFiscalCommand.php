@@ -30,12 +30,18 @@ use Throwable;
  * the ledger, and there is no fiscal document behind it.
  *
  * (c) MISMATCH — `issued` documents whose invoicer-reported total disagrees
- * with what ventPay itself asked for. ventPay's own figure is the source of
- * truth; this is what catches the day the two stop agreeing.
+ * with what ventPay itself asked for, OR whose answer carried a total this
+ * adapter could not even read. ventPay's own figure is the source of truth;
+ * this is what catches the day the two stop agreeing, or the day the answer
+ * stops being something this adapter can parse at all.
  *
  * One tenant's failure does not stop the others, exactly like
  * `ventpay:reconcile` beside it — a broken query for one tenant must not
- * leave every other tenant's fiscal health unchecked for the night.
+ * leave every other tenant's fiscal health unchecked for the night. And
+ * within one tenant, one of the three checks throwing does not hide the
+ * other two's findings: each runs and is logged independently, because a
+ * `mismatched()` bug must not bury every tenant's `stuck()` ids for as long
+ * as it takes to fix.
  */
 final class VentpayCheckFiscalCommand extends Command
 {
@@ -66,34 +72,13 @@ final class VentpayCheckFiscalCommand extends Command
                 continue;
             }
 
-            try {
-                /**
-                 * @var list<StuckFiscalDocument> $stuck
-                 * @var list<MismatchedFiscalDocument> $mismatched
-                 */
-                [$stuck, $mismatched, $unreported] = $context->runFor(
-                    $tenant->id,
-                    function () use ($stuckAfterHours): array {
-                        $health = app(FiscalHealth::class);
+            $result = $context->runFor($tenant->id, fn (): array => $this->checkOneTenant($tenant->id, $stuckAfterHours));
 
-                        return [$health->stuck($stuckAfterHours), $health->mismatched(), $health->unreportedCount()];
-                    },
-                );
-            } catch (Throwable $e) {
-                // Carried on, exactly like `ventpay:reconcile`: one tenant's
-                // broken query must not leave every other tenant's fiscal
-                // health unchecked for the night.
+            if ($result['failed']) {
                 $failed++;
-
-                Log::error('A fiscal health check failed for one tenant.', [
-                    'tenant_id' => $tenant->id,
-                    'reason' => SafeReason::of($e),
-                ]);
-
-                continue;
             }
 
-            foreach ($stuck as $document) {
+            foreach ($result['stuck'] as $document) {
                 $stuckIds[$document->id] = true;
 
                 if ($document->isCreditDriven()) {
@@ -101,43 +86,38 @@ final class VentpayCheckFiscalCommand extends Command
                 }
             }
 
-            foreach ($mismatched as $document) {
-                // No buyer data and no provider message here — the two
-                // figures and the ids that let a person find the row, and
-                // nothing this table does not already keep for eight years.
-                //
-                // NET ALONGSIDE GROSS: a gross that still adds up says nothing
-                // about the split behind it, and the apportioned VAT drifting
-                // by a minor unit while the gross holds is exactly the shape
-                // #62 (c) exists to catch — invisible if the alarm only ever
-                // named the gross.
-                $mismatchLines[] = sprintf(
-                    'fiscal_document=%s billing_document=%s credit=%s kind=%s expected_gross=%d reported_gross=%d expected_net=%s reported_net=%s %s',
-                    $document->id,
-                    $document->billingDocumentId,
-                    $document->billingDocumentCreditId ?? '-',
-                    $document->kind->value,
-                    $document->expectedGrossMinor,
-                    $document->reportedGrossMinor,
-                    $document->expectedNetMinor === null ? '-' : (string) $document->expectedNetMinor,
-                    $document->reportedNetMinor === null ? '-' : (string) $document->reportedNetMinor,
-                    $document->currency,
-                );
+            foreach ($result['mismatched'] as $document) {
+                $mismatchLines[] = $this->mismatchLine($document);
             }
 
-            if ($stuck !== [] || $mismatched !== []) {
+            if ($result['stuck'] !== [] || $result['mismatched'] !== []) {
                 $this->warn(sprintf(
                     '%s: %d stuck, %d mismatched.',
                     $tenant->slug,
-                    count($stuck),
-                    count($mismatched),
+                    count($result['stuck']),
+                    count($result['mismatched']),
                 ));
             }
 
-            if ($unreported > 0) {
-                // Informational, not a failure: nothing was heard to compare
-                // against, which is a different statement from disagreeing.
-                $this->info(sprintf('%s: %d unreported (informational).', $tenant->slug, $unreported));
+            if ($result['unreported'] > 0 || $result['noExpectedAmounts'] > 0) {
+                // Informational, not a failure — but a SCHEDULED run has to
+                // leave a trace of what it saw whether or not it alarmed, or
+                // an operator reading only the alarms has no way to tell a
+                // quiet night from a run that quietly stopped noticing
+                // anything at all. `$this->info()` alone does not survive
+                // past the console's own output.
+                Log::warning('Fiscal documents with nothing to compare (informational).', [
+                    'tenant_id' => $tenant->id,
+                    'unreported' => $result['unreported'],
+                    'no_expected_amounts' => $result['noExpectedAmounts'],
+                ]);
+
+                $this->info(sprintf(
+                    '%s: %d unreported, %d with no expected amount (informational).',
+                    $tenant->slug,
+                    $result['unreported'],
+                    $result['noExpectedAmounts'],
+                ));
             }
         }
 
@@ -180,5 +160,111 @@ final class VentpayCheckFiscalCommand extends Command
         $this->info('No stuck or mismatched fiscal documents.');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The three reads for one tenant, EACH IN ITS OWN `try`/`catch` — a bug in
+     * `mismatched()` must not swallow `stuck()`'s ids for the same tenant, and
+     * the reverse. One failing check still marks the tenant failed, and the
+     * command still exits non-zero; it just does not cost the other two
+     * checks their findings to say so.
+     *
+     * @return array{
+     *     stuck: list<StuckFiscalDocument>,
+     *     mismatched: list<MismatchedFiscalDocument>,
+     *     unreported: int,
+     *     noExpectedAmounts: int,
+     *     failed: bool,
+     * }
+     */
+    private function checkOneTenant(string $tenantId, int $stuckAfterHours): array
+    {
+        $health = app(FiscalHealth::class);
+
+        $stuck = [];
+        $mismatched = [];
+        $unreported = 0;
+        $noExpectedAmounts = 0;
+        $failed = false;
+
+        try {
+            $stuck = $health->stuck($stuckAfterHours);
+        } catch (Throwable $e) {
+            $failed = true;
+            $this->logCheckFailure($tenantId, 'stuck', $e);
+        }
+
+        try {
+            $mismatched = $health->mismatched();
+        } catch (Throwable $e) {
+            $failed = true;
+            $this->logCheckFailure($tenantId, 'mismatched', $e);
+        }
+
+        try {
+            $unreported = $health->unreportedCount();
+        } catch (Throwable $e) {
+            $failed = true;
+            $this->logCheckFailure($tenantId, 'unreported', $e);
+        }
+
+        try {
+            $noExpectedAmounts = $health->noExpectedAmountsCount();
+        } catch (Throwable $e) {
+            $failed = true;
+            $this->logCheckFailure($tenantId, 'no_expected_amounts', $e);
+        }
+
+        return [
+            'stuck' => $stuck,
+            'mismatched' => $mismatched,
+            'unreported' => $unreported,
+            'noExpectedAmounts' => $noExpectedAmounts,
+            'failed' => $failed,
+        ];
+    }
+
+    private function logCheckFailure(string $tenantId, string $check, Throwable $e): void
+    {
+        // Carried on, exactly like `ventpay:reconcile`: one tenant's broken
+        // query must not leave every other tenant's fiscal health unchecked
+        // for the night — and now, one CHECK'S broken query must not hide the
+        // other checks' findings for the same tenant either.
+        Log::error('A fiscal health check failed for one tenant.', [
+            'tenant_id' => $tenantId,
+            'check' => $check,
+            'reason' => SafeReason::of($e),
+        ]);
+    }
+
+    /**
+     * No buyer data and no provider message here — the two figures and the
+     * ids that let a person find the row, and nothing this table does not
+     * already keep for eight years.
+     *
+     * NET ALONGSIDE GROSS: a gross that still adds up says nothing about the
+     * split behind it, and the apportioned VAT drifting by a minor unit while
+     * the gross holds is exactly the shape #62 (c) exists to catch — invisible
+     * if the alarm only ever named the gross.
+     */
+    private function mismatchLine(MismatchedFiscalDocument $document): string
+    {
+        return sprintf(
+            'fiscal_document=%s billing_document=%s credit=%s kind=%s expected_gross=%d reported_gross=%s expected_net=%s reported_net=%s currency=%s%s',
+            $document->id,
+            $document->billingDocumentId,
+            $document->billingDocumentCreditId ?? '-',
+            $document->kind->value,
+            $document->expectedGrossMinor,
+            $document->reportedGrossMinor === null ? '-' : (string) $document->reportedGrossMinor,
+            $document->expectedNetMinor === null ? '-' : (string) $document->expectedNetMinor,
+            $document->reportedNetMinor === null ? '-' : (string) $document->reportedNetMinor,
+            $document->currency,
+            // Named explicitly rather than left to be inferred from a missing
+            // figure: a null `reported_gross` could otherwise read as "the
+            // invoicer reported nothing", which is a different, non-alarming
+            // fact from "it reported something this adapter could not read".
+            $document->reportedUnreadable ? ' reported_unreadable=true' : '',
+        );
     }
 }

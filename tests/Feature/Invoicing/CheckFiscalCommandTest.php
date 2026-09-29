@@ -3,8 +3,6 @@
 declare(strict_types=1);
 
 use App\Modules\Invoicing\Domain\Contracts\FiscalHealth;
-use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
-use App\Modules\Invoicing\Domain\Invoicing\MismatchedFiscalDocument;
 use App\Modules\Invoicing\Infrastructure\DatabaseFiscalHealth;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -28,6 +26,8 @@ uses(RefreshesSchema::class, CreatesBillingDocuments::class);
 beforeEach(function () {
     $this->context = app(TenantContext::class);
 });
+
+afterEach(fn () => Carbon::setTestNow());
 
 function fiscal_account_for(string $tenantId): string
 {
@@ -117,8 +117,6 @@ it('egy ELUTASÍTOTT (failed) helyesbítő riaszt és nem nulla kóddal áll meg
         ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'stuck')
             && $context['credit_driven_ids'] !== [])
         ->twice();
-
-    Carbon::setTestNow();
 });
 
 it('egy ABANDONED számla is riaszt', function () {
@@ -177,6 +175,34 @@ it('egy FRISS pending sor nem riaszt, egy RÉGI viszont igen', function () {
     $this->artisan('ventpay:check-fiscal')->assertFailed();
 
     Log::shouldHaveReceived('error')->withArgs(fn (string $message): bool => str_contains($message, 'stuck'))->once();
+});
+
+it('S6: egy RÉGI created_at-tal, de FRISSEN visszanyitott pending sor nem riaszt azonnal', function () {
+    // A reopen() a sikertelen kísérlet UTÁN, egy embertől ered — friss
+    // próbálkozást jelent, nem egy hónapokkal korábbi lezárt sort. Enélkül a
+    // `greatest()` nélkül egy tavaly nyitott, egy perce visszanyitott sor
+    // AZONNAL újra riasztana, ami pont az ellenkezője annak, amire a
+    // visszanyitás való.
+    $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
+
+    $this->context->runFor($tenant->id, function () use ($tenant) {
+        $account = fiscal_account_for($tenant->id);
+        $documentId = $this->createFinalizableDocument($tenant->id, 12_700, 2_700, 'HUF');
+
+        fiscal_row($tenant->id, $documentId, $account, [
+            'state' => 'pending',
+            'created_at' => now()->subDays(400),
+            'updated_at' => now(),
+            // A `reopen()` állítja be éppen most — a friss kísérlet jele.
+            'outcome_established_at' => now(),
+        ]);
+    });
+
+    Log::spy();
+
+    $this->artisan('ventpay:check-fiscal')->assertSuccessful();
+
+    Log::shouldNotHaveReceived('error');
 });
 
 it('egy TISZTA bérlő nulla kóddal zár, nyom nélkül', function () {
@@ -243,6 +269,11 @@ it('egy bérlő HIBÁJA nem állítja meg a többit', function () {
         {
             return app(DatabaseFiscalHealth::class)->unreportedCount();
         }
+
+        public function noExpectedAmountsCount(): int
+        {
+            return app(DatabaseFiscalHealth::class)->noExpectedAmountsCount();
+        }
     });
 
     Log::spy();
@@ -250,25 +281,112 @@ it('egy bérlő HIBÁJA nem állítja meg a többit', function () {
     $this->artisan('ventpay:check-fiscal')->assertFailed();
 
     Log::shouldHaveReceived('error')
-        ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'tenant check')
-            || str_contains($message, 'tenant.'))
-        ->atLeast()->once();
+        ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'tenant.')
+            && $context['tenant_id'] === $alpha->id
+            && $context['check'] === 'stuck')
+        ->once();
 
-    Log::shouldHaveReceived('error')->withArgs(fn (string $message): bool => str_contains($message, 'stuck'))->once();
+    Log::shouldHaveReceived('error')
+        ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'stuck and need a person'))
+        ->once();
 });
 
-it('a bérlő-elszigetelés áll: B stuck sora NEM jelenik meg A alatt', function () {
+it('S3: EGY ellenőrzés hibája ugyanazon a bérlőn nem rejti el a MÁSIK találatait', function () {
+    // A `stuck()` dobjon EBBEN a tenantban — de a `mismatched()` ugyanarra a
+    // tenantra ettől még lefusson, és a talált eltérés bekerüljön a napló
+    // aggregált sorába. Egy közös `try` a háromra ezt a sort örökre elrejtette
+    // volna, amíg valaki ki nem javítja a `stuck()`-ot.
+    $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
+
+    $this->context->runFor($tenant->id, function () use ($tenant) {
+        $account = fiscal_account_for($tenant->id);
+        $documentId = $this->createFinalizableDocument($tenant->id, 12_700, 2_700, 'HUF');
+
+        fiscal_row($tenant->id, $documentId, $account, [
+            'state' => 'issued',
+            'external_id' => 'X-1',
+            'number' => '2026-A-1',
+            'is_fiscal' => true,
+            'issued_at' => now(),
+            'expected_gross_minor' => 12_700,
+            'reported_gross_minor' => 12_000,
+            'amount_currency' => 'HUF',
+        ]);
+    });
+
+    app()->instance(FiscalHealth::class, new class implements FiscalHealth
+    {
+        public function stuck(int $pendingAfterHours): array
+        {
+            throw new RuntimeException('a lekérdezés elhasalt');
+        }
+
+        public function mismatched(): array
+        {
+            return app(DatabaseFiscalHealth::class)->mismatched();
+        }
+
+        public function unreportedCount(): int
+        {
+            return app(DatabaseFiscalHealth::class)->unreportedCount();
+        }
+
+        public function noExpectedAmountsCount(): int
+        {
+            return app(DatabaseFiscalHealth::class)->noExpectedAmountsCount();
+        }
+    });
+
+    Log::spy();
+
+    $this->artisan('ventpay:check-fiscal')->assertFailed();
+
+    Log::shouldHaveReceived('error')
+        ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'tenant.')
+            && $context['check'] === 'stuck')
+        ->once();
+
+    // A MISMATCH aggregátum ELÉRTE a naplót, a `stuck()` hasalása ellenére.
+    Log::shouldHaveReceived('error')
+        ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'disagree')
+            && count($context['documents']) === 1
+            && str_contains($context['documents'][0], 'expected_gross=12700'))
+        ->once();
+});
+
+it('a bérlő-elszigetelés áll: B stuck és B mismatch sora sem jelenik meg A alatt — RLS, nem a --tenant szűrő', function () {
+    // A `--tenant` opció csak azt méri, hogy a HÍVÓ ciklus kihagyja a másik
+    // bérlőt — azt sosem kérdezi meg, hogy egy A-ra kötött kapcsolat egyáltalán
+    // LÁTHATNÁ-e B sorait. Ez a teszt a valódi kontraktust hívja, A-ra kötve,
+    // `--tenant` nélkül, és B mindkét fajta sorát elhelyezi.
     $alpha = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
     $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'Europe/Budapest']);
 
     $this->context->runFor($beta->id, function () use ($beta) {
         $account = fiscal_account_for($beta->id);
-        $documentId = $this->createFinalizableDocument($beta->id, 12_700, 2_700, 'HUF');
 
-        fiscal_row($beta->id, $documentId, $account, ['state' => 'abandoned', 'attempts' => 8]);
+        $stuckDocumentId = $this->createFinalizableDocument($beta->id, 12_700, 2_700, 'HUF');
+        fiscal_row($beta->id, $stuckDocumentId, $account, ['state' => 'abandoned', 'attempts' => 8]);
+
+        $mismatchDocumentId = $this->createFinalizableDocument($beta->id, 12_700, 2_700, 'HUF');
+        fiscal_row($beta->id, $mismatchDocumentId, $account, [
+            'state' => 'issued',
+            'external_id' => 'X-B',
+            'number' => '2026-B-1',
+            'is_fiscal' => true,
+            'issued_at' => now(),
+            'expected_gross_minor' => 12_700,
+            'reported_gross_minor' => 12_000,
+            'amount_currency' => 'HUF',
+        ]);
     });
 
-    $this->artisan('ventpay:check-fiscal', ['--tenant' => $alpha->id])->assertSuccessful();
+    $this->context->runFor($alpha->id, function () {
+        $health = app(FiscalHealth::class);
+
+        expect($health->stuck(24))->toBe([])
+            ->and($health->mismatched())->toBe([]);
+    });
 });
 
 it('MISMATCH: eltérő jelentett bruttó riaszt, nem nulla kóddal', function () {
@@ -302,6 +420,72 @@ it('MISMATCH: eltérő jelentett bruttó riaszt, nem nulla kóddal', function ()
             && count($context['documents']) === 1
             && str_contains($context['documents'][0], 'expected_gross=12700')
             && str_contains($context['documents'][0], 'reported_gross=12000'))
+        ->once();
+});
+
+it('B2: egy SZÁMLA negatív jelentett bruttóval riaszt — nem abszolút értékben mérve', function () {
+    // Csak a HELYESBÍTŐ előjele bizonytalan a szolgáltatónál (HUMAN-QUEUE
+    // #51). Egy számla nem korrekció — negatív jelentett bruttó nem
+    // előjel-konvenció kérdése, hanem valódi eltérés, és abszolút értékben
+    // mérve ez a teszt zölden bukna meg: |−12700| = |12700|.
+    $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
+
+    $this->context->runFor($tenant->id, function () use ($tenant) {
+        $account = fiscal_account_for($tenant->id);
+        $documentId = $this->createFinalizableDocument($tenant->id, 12_700, 2_700, 'HUF');
+
+        fiscal_row($tenant->id, $documentId, $account, [
+            'kind' => 'invoice',
+            'state' => 'issued',
+            'external_id' => 'X-1',
+            'number' => '2026-A-1',
+            'is_fiscal' => true,
+            'issued_at' => now(),
+            'expected_gross_minor' => 12_700,
+            'reported_gross_minor' => -12_700,
+            'amount_currency' => 'HUF',
+        ]);
+    });
+
+    Log::spy();
+
+    $this->artisan('ventpay:check-fiscal')->assertFailed();
+
+    Log::shouldHaveReceived('error')
+        ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'disagree')
+            && count($context['documents']) === 1)
+        ->once();
+});
+
+it('B1: egy OLVASHATATLAN jelentett összeg is riaszt — nem "nincs mit összevetni"', function () {
+    $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
+
+    $this->context->runFor($tenant->id, function () use ($tenant) {
+        $account = fiscal_account_for($tenant->id);
+        $documentId = $this->createFinalizableDocument($tenant->id, 12_700, 2_700, 'HUF');
+
+        fiscal_row($tenant->id, $documentId, $account, [
+            'state' => 'issued',
+            'external_id' => 'X-1',
+            'number' => '2026-A-1',
+            'is_fiscal' => true,
+            'issued_at' => now(),
+            'expected_gross_minor' => 12_700,
+            'amount_currency' => 'HUF',
+            // Sem `reported_gross_minor`, sem `reported_net_minor` — csak a
+            // jelző, ahogy egy olvashatatlan válasz után a sor állna.
+            'reported_unreadable' => true,
+        ]);
+    });
+
+    Log::spy();
+
+    $this->artisan('ventpay:check-fiscal')->assertFailed();
+
+    Log::shouldHaveReceived('error')
+        ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'disagree')
+            && count($context['documents']) === 1
+            && str_contains($context['documents'][0], 'reported_unreadable=true'))
         ->once();
 });
 
@@ -406,7 +590,8 @@ it('MISMATCH: a jelentett összeg ABSZOLÚT értékben mérve egyezik a helyesb�
     // Egy helyesbítő a szolgáltatónál esetleg NEGATÍV előjellel jelenik meg —
     // ez az előjel-konvenció nincs ellenőrizve az élő szolgáltató ellen (lásd
     // a `SzamlazzHuInvoicer` docblockját), tehát az összevetés az ABSZOLÚT
-    // értéket nézi.
+    // értéket nézi — de KIZÁRÓLAG a helyesbítőn: lásd a fenti B2 tesztet a
+    // számlára.
     $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
 
     $this->context->runFor($tenant->id, function () use ($tenant) {
@@ -442,7 +627,7 @@ it('MISMATCH: a jelentett összeg ABSZOLÚT értékben mérve egyezik a helyesb�
     Log::shouldNotHaveReceived('error');
 });
 
-it('UNREPORTED: elvárt összeg jelentett nélkül tájékoztató, nem hiba — nulla kóddal zár', function () {
+it('UNREPORTED: elvárt összeg jelentett nélkül tájékoztató, nem hiba — nulla kóddal zár, de naplóz', function () {
     $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
 
     $this->context->runFor($tenant->id, function () use ($tenant) {
@@ -466,22 +651,47 @@ it('UNREPORTED: elvárt összeg jelentett nélkül tájékoztató, nem hiba — 
     $this->artisan('ventpay:check-fiscal')->assertSuccessful();
 
     Log::shouldNotHaveReceived('error');
+
+    // S5: az információ NAPLÓBA is megy — nem csak a konzol kimenetébe, ami
+    // egy ütemezett futásból nyomtalanul eltűnik.
+    Log::shouldHaveReceived('warning')
+        ->withArgs(fn (string $message, array $context): bool => $context['tenant_id'] === $tenant->id
+            && $context['unreported'] === 1
+            && $context['no_expected_amounts'] === 0)
+        ->once();
 });
 
-it('a mismatch dokumentum-objektum megnevezi a bizonylatot, a jóváírást és a fajtát', function () {
-    $document = new MismatchedFiscalDocument(
-        id: 'fd-1',
-        billingDocumentId: 'bd-1',
-        billingDocumentCreditId: 'credit-1',
-        kind: FiscalDocumentKind::Correction,
-        expectedGrossMinor: 5_000,
-        reportedGrossMinor: 4_000,
-        expectedNetMinor: 3_937,
-        reportedNetMinor: 3_150,
-        currency: 'HUF',
-    );
+it('S4/S5: az ELVÁRT ÖSSZEG NÉLKÜLI (a migráció előtti) kiállított sor külön, tájékoztató számban jelenik meg', function () {
+    // A migráció előtt kiállított sorokon nincs elvárt összeg, és nem is lesz
+    // — visszamenőleges kitöltés nélkül. Ezek a sorok a `mismatched()` és az
+    // `unreportedCount()` számára is LÁTHATATLANOK; ha nincs saját számuk,
+    // egy ilyen bérlő azt hinné, minden kiállított dokumentuma ellenőrizve
+    // van, holott egyik sem az.
+    $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
 
-    expect($document->id)->toBe('fd-1')
-        ->and($document->billingDocumentCreditId)->toBe('credit-1')
-        ->and($document->kind)->toBe(FiscalDocumentKind::Correction);
+    $this->context->runFor($tenant->id, function () use ($tenant) {
+        $account = fiscal_account_for($tenant->id);
+        $documentId = $this->createFinalizableDocument($tenant->id, 12_700, 2_700, 'HUF');
+
+        fiscal_row($tenant->id, $documentId, $account, [
+            'state' => 'issued',
+            'external_id' => 'X-1',
+            'number' => '2026-A-1',
+            'is_fiscal' => true,
+            'issued_at' => now(),
+            // Nincs `expected_gross_minor` — a migráció előtti sor.
+        ]);
+    });
+
+    Log::spy();
+
+    $this->artisan('ventpay:check-fiscal')->assertSuccessful();
+
+    Log::shouldNotHaveReceived('error');
+
+    Log::shouldHaveReceived('warning')
+        ->withArgs(fn (string $message, array $context): bool => $context['tenant_id'] === $tenant->id
+            && $context['unreported'] === 0
+            && $context['no_expected_amounts'] === 1)
+        ->once();
 });

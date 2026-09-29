@@ -46,4 +46,19 @@ interface FiscalHealth
      * nothing was heard to compare against, not that the two disagree.
      */
     public function unreportedCount(): int;
+
+    /**
+     * `issued` documents with no expected total at all (HUMAN-QUEUE #62 (c)).
+     *
+     * Every document issued before the migration that added `expected_*`
+     * falls here, permanently — there is no backfill, because the figures
+     * would have to be recomputed from a billing document or a credit note
+     * that may since have moved on, and a reconstructed "expectation" is not
+     * the same fact as one recorded at the moment the request was actually
+     * built. Informational, exactly like `unreportedCount()`: these rows are
+     * invisible to `mismatched()`, and a person reading only that method's
+     * count would believe every issued document had been checked when this
+     * count says otherwise.
+     */
+    public function noExpectedAmountsCount(): int;
 }
