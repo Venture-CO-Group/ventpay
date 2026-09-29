@@ -1,6 +1,6 @@
 # PHASE.md — ventPay élő fázistracker
 
-**Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
+**Aktuális fázis:** M0–M5 **kész** (`m5` tag) → az M6 maradéka
 **Aktuális packet:** **a tervezett packet-lista lezárva (2026-09-29).** #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
@@ -15,8 +15,32 @@
 | M2 — Stripe (Track B) | ✅ kész | `m2` |
 | M3 — Adó + FX + Számlázz.hu (Track C) | ✅ kész | `m3` |
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
-| M5 — Admin UI, reporting, SDK | 🟡 részben kész (**a #56 lezárva 2026-09-21: az M5.1 és az SDK felszabadult**) | — |
+| M5 — Admin UI, reporting, SDK | ✅ kész (2026-09-29) | `m5` |
 | M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész; #83 ✅) | — |
+
+## M5 lezárva (2026-09-29)
+
+A DoD (`docs/ventpay-fejlesztesi-terv.md`, M5) három pontja:
+
+- **A 11 képernyő Playwright-tal igazolt.** `make e2e`: 22 teszt zöld (2026-09-29, a PR #91 ágán).
+  A 11 képernyő mellett a kupon- és a platform-nézet, a részletnézetek, a money rail, a
+  `readonly` szerepkör 403-a és egy valódi dunning-átütemezés is mérve van. A CI-ban nem
+  fut, mert privát csomag (`NPM_TOKEN`) és böngésző kell hozzá (#56).
+- **A mockup screenshot-hurokkal ellenőrzött.**
+  - `docs/mockup/ventpay-admin.html`: a 11 képernyő a TÉNYLEGESEN megépített Vue-oldalak
+    mezőivel és feliratával, a `@venture-co-group/design` valódi tokenjeivel.
+  - A money rail mind a 8 előfizetés- és 8 fizetési állapotban szerepel, a dunning-lépésenként
+    gyorsuló pulzussal és a `prefers-reduced-motion` statikus változattal.
+  - Hat hurok-iteráció 1440 és 390 px szélességen. Javítva a mobil topbar, a rács-túlcsordulás
+    (`minmax(0,1fr)`) és a `dt`/`dd` szövegtörés. Hiányzó token vagy komponens nem volt.
+- **Az SDK szinkronban az OpenAPI-val.** `SdkTypesInSyncTest` (M5.2b); a `/v1` változásai
+  után `make sdk-types`.
+
+**Amit a lezárás észrevett:**
+- A backend a pénzt ezres tagolás és lokalizáció nélkül formázza (`3218400 HUF`). Termékdöntés:
+  HUMAN-QUEUE #98.
+- A `/admin/platform` (owner, minden bérlő) megépült, de sem a spec 20.1, sem a navigáció nem
+  sorolja fel. A mockup ezért kihagyja.
 
 ## M5.3 packet állapota — Kimenő webhook-kézbesítés (2026-09-17)
 
