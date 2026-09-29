@@ -12,6 +12,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Tenancy\TenantSummary;
 use App\Support\Fiscal\FiscalArchiveLock;
+use App\Support\Fiscal\FiscalRetentionEligibility;
 use App\Support\Fiscal\FiscalRetentionLine;
 use App\Support\Logging\SafeReason;
 use Illuminate\Console\Command;
@@ -21,6 +22,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
@@ -46,6 +48,14 @@ use Throwable;
  * Any earlier step failing leaves the row and the local file exactly as they
  * were, so the next run finds the same document again rather than losing it
  * between two archives.
+ *
+ * NEVER a row `ventpay:prune-fiscal` would remove: `FiscalRetentionEligibility`
+ * is the SAME predicate that command uses to decide what is past its horizon,
+ * including the exception for an invoice a newer, still-in-retention
+ * correction refers to. Skipping only on the invoice's OWN `issued_at` would
+ * silently drop exactly that invoice out of the vault forever — prune reads
+ * it together with its correction until the correction's own horizon, and
+ * the vault has to keep the same promise.
  *
  * There is no live archive to point this at yet: `DocumentArchiveFactory`
  * refuses the only other driver name it knows, `'ventvault'`, unconditionally
@@ -112,6 +122,7 @@ final class VentpayArchivePendingToVaultCommand extends Command
         $failed = 0;
         $recovered = 0;
         $recoveryFailed = 0;
+        $reported = 0;
 
         foreach ($tenants->all() as $tenant) {
             try {
@@ -121,7 +132,7 @@ final class VentpayArchivePendingToVaultCommand extends Command
                 );
             } catch (Throwable $e) {
                 $failed++;
-                Log::error('ventPay could not bind a tenant while archiving pending invoice PDFs.', [
+                Log::error('ventPay could not process a tenant while archiving pending invoice PDFs.', [
                     'tenant_id' => $tenant->id,
                     'reason' => SafeReason::of($e),
                 ]);
@@ -129,21 +140,21 @@ final class VentpayArchivePendingToVaultCommand extends Command
                 continue;
             }
 
-            [$tenantMoved, $tenantFailed, $tenantRecovered, $tenantRecoveryFailed] = $result;
+            $moved += $result['moved'];
+            $failed += $result['failed'];
+            $recovered += $result['recovered'];
+            $recoveryFailed += $result['recoveryFailed'];
+            $reported += $result['reported'];
 
-            $moved += $tenantMoved;
-            $failed += $tenantFailed;
-            $recovered += $tenantRecovered;
-            $recoveryFailed += $tenantRecoveryFailed;
-
-            if ($tenantMoved > 0 || $tenantFailed > 0 || $tenantRecovered > 0 || $tenantRecoveryFailed > 0) {
+            if ($result['moved'] > 0 || $result['failed'] > 0 || $result['recovered'] > 0 || $result['recoveryFailed'] > 0 || $result['reported'] > 0) {
                 $this->line(sprintf(
-                    '%s: %d moved, %d failed, %d orphan(s) recovered, %d recovery failure(s).',
+                    '%s: %d moved, %d failed, %d orphan(s) recovered, %d recovery failure(s), %d reported (not removed).',
                     $tenant->slug,
-                    $tenantMoved,
-                    $tenantFailed,
-                    $tenantRecovered,
-                    $tenantRecoveryFailed,
+                    $result['moved'],
+                    $result['failed'],
+                    $result['recovered'],
+                    $result['recoveryFailed'],
+                    $result['reported'],
                 ));
             }
         }
@@ -154,6 +165,13 @@ final class VentpayArchivePendingToVaultCommand extends Command
         if ($recovered > 0 || $recoveryFailed > 0) {
             $recoverVerb = $force ? 'recovered' : 'would be recovered';
             $this->info("{$recovered} orphaned local copy(ies) {$recoverVerb}.");
+        }
+
+        if ($reported > 0) {
+            // Informational, not a failure: a local file with no archive
+            // reference yet is not necessarily an orphan — issuance may
+            // simply not have written the reference back yet.
+            $this->info("{$reported} local copy(ies) with no archive reference yet — reported, not removed.");
         }
 
         $totalFailed = $failed + $recoveryFailed;
@@ -173,7 +191,7 @@ final class VentpayArchivePendingToVaultCommand extends Command
      * file or repoints a `pdf_reference` for this tenant, so the two cannot
      * interleave on the same row.
      *
-     * @return array{int, int, int, int} moved, failed, recovered, recovery failed
+     * @return array{moved: int, failed: int, recovered: int, recoveryFailed: int, reported: int}
      */
     private function processTenant(
         TenantSummary $tenant,
@@ -189,21 +207,36 @@ final class VentpayArchivePendingToVaultCommand extends Command
                 'tenant_id' => $tenant->id,
             ]);
 
-            return [0, 1, 0, 0];
+            return ['moved' => 0, 'failed' => 1, 'recovered' => 0, 'recoveryFailed' => 0, 'reported' => 0];
         }
 
         $connection = DB::connection();
 
-        FiscalArchiveLock::acquire($connection, $tenant->id);
+        try {
+            FiscalArchiveLock::acquire($connection, $tenant->id);
+        } catch (Throwable $e) {
+            Log::warning('ventPay could not acquire the fiscal archive lock for a tenant; it was skipped this run.', [
+                'tenant_id' => $tenant->id,
+                'reason' => SafeReason::of($e),
+            ]);
+
+            return ['moved' => 0, 'failed' => 1, 'recovered' => 0, 'recoveryFailed' => 0, 'reported' => 0];
+        }
 
         try {
-            [$moved, $failed] = $this->moveRows($tenant->id, $archive, $pending, $driver, $line, $force);
-            [$recovered, $recoveryFailed] = $this->recoverOrphans($tenant->id, $pending, $force);
+            $move = $this->moveRows($tenant->id, $archive, $pending, $driver, $line, $force);
+            $recovery = $this->recoverOrphans($tenant->id, $pending, $force);
         } finally {
             FiscalArchiveLock::release($connection, $tenant->id);
         }
 
-        return [$moved, $failed, $recovered, $recoveryFailed];
+        return [
+            'moved' => $move['moved'],
+            'failed' => $move['failed'],
+            'recovered' => $recovery['recovered'],
+            'recoveryFailed' => $recovery['failed'],
+            'reported' => $recovery['reported'],
+        ];
     }
 
     /**
@@ -211,7 +244,7 @@ final class VentpayArchivePendingToVaultCommand extends Command
      * document's rejected upload must not stop the rest of this tenant's
      * book, exactly like `ventpay:check-fiscal` beside it.
      *
-     * @return array{int, int} moved, failed
+     * @return array{moved: int, failed: int}
      */
     private function moveRows(
         string $tenantId,
@@ -224,14 +257,22 @@ final class VentpayArchivePendingToVaultCommand extends Command
         $rows = DB::table('fiscal_documents')
             ->where('tenant_id', $tenantId)
             ->where('pdf_reference', 'like', 'ventvault-pending/%')
-            // S3: never a fresh copy of a document already past its own
-            // retention horizon — `ventpay:prune-fiscal` is about to remove
-            // it, using the same line.
-            ->where('issued_at', '>=', $line)
+            // Never a row `ventpay:prune-fiscal` would remove — the SAME
+            // predicate, negated: a self-referencing NOT EXISTS is how a
+            // compound AND-predicate gets its logical negation without a
+            // second, hand-written copy of the `whereNotExists` exception
+            // for a newer correction.
+            ->whereNotExists(function ($prunable) use ($tenantId, $line): void {
+                $prunable->select(DB::raw(1))
+                    ->from('fiscal_documents as p')
+                    ->whereColumn('p.id', 'fiscal_documents.id');
+
+                FiscalRetentionEligibility::applyPrunable($prunable, 'p', $tenantId, $line);
+            })
             ->get(['id', 'pdf_reference']);
 
         if (! $force) {
-            return [$rows->count(), 0];
+            return ['moved' => $rows->count(), 'failed' => 0];
         }
 
         $moved = 0;
@@ -358,34 +399,88 @@ final class VentpayArchivePendingToVaultCommand extends Command
             }
         }
 
-        return [$moved, $failed];
+        return ['moved' => $moved, 'failed' => $failed];
     }
 
     /**
-     * Rows whose `pdf_reference` no longer names a pending file — moved by
-     * an earlier run of this command, or by `ventpay:prune-fiscal` — but
-     * whose DETERMINISTIC local path (`ventvault-pending/{tenant}/{id}.pdf`,
-     * `PendingVaultArchive`'s own naming) still holds a file regardless: a
-     * discard that failed on an earlier run, or one raced out of a CAS
-     * mismatch above. Idempotent — a re-run finds nothing once the file is
-     * actually gone.
+     * Local files under `ventvault-pending/{tenant}/` whose OWN fiscal
+     * document no longer needs them there — driven off the DIRECTORY, not off
+     * every fiscal document row: a tenant's book can hold years of documents
+     * that never had a local file at all, and calling exists() once per row
+     * would mean one filesystem round trip per row for a question the
+     * directory listing answers in one call.
      *
-     * @return array{int, int} recovered, failed
+     * A row whose `pdf_reference` is NULL is NOT an orphan and is never
+     * discarded here, only reported: issuance writes the local file and the
+     * database reference in two separate steps, and a worker still running
+     * the PRE-switch code can be mid-store right now — for either reason, the
+     * local file may be the only copy of that document that exists anywhere.
+     * `[retention]` rows DO qualify: `ventpay:prune-fiscal` already discarded
+     * whatever it found under the OLD reference, so a file still on disk
+     * under that id is unambiguously left over, not in progress.
+     *
+     * Idempotent — a re-run finds nothing once the file is actually gone.
+     *
+     * @return array{recovered: int, failed: int, reported: int}
      */
     private function recoverOrphans(string $tenantId, DocumentArchive $pending, bool $force): array
     {
-        $rows = DB::table('fiscal_documents')
-            ->where('tenant_id', $tenantId)
-            ->where(fn ($query) => $query->whereNull('pdf_reference')->orWhere('pdf_reference', 'not like', 'ventvault-pending/%'))
-            ->get(['id']);
+        $directory = 'ventvault-pending/'.$tenantId;
+        $disk = Storage::disk('local');
+
+        $ids = [];
+
+        foreach ($disk->files($directory) as $file) {
+            if (str_ends_with($file, '.pdf')) {
+                $ids[] = basename($file, '.pdf');
+            }
+        }
 
         $recovered = 0;
         $failed = 0;
+        $reported = 0;
 
-        foreach ($rows as $row) {
-            $candidate = 'ventvault-pending/'.$tenantId.'/'.$row->id.'.pdf';
+        if ($ids === []) {
+            return ['recovered' => $recovered, 'failed' => $failed, 'reported' => $reported];
+        }
 
-            if (! Storage::disk('local')->exists($candidate)) {
+        // `fiscal_documents.id` is a uuid column — a filename that is not
+        // one (planted by hand, or a leftover from something else entirely)
+        // would fail the query below at the DATABASE level, not just find no
+        // match, and take every other file in the same directory down with
+        // it. Filtered out here, it falls through to the same "no row for
+        // this id" branch a genuinely deleted row would.
+        $uuids = array_values(array_filter($ids, fn (string $id): bool => Str::isUuid($id)));
+
+        /** @var array<string, string|null> $referenceById */
+        $referenceById = $uuids === [] ? [] : DB::table('fiscal_documents')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('id', $uuids)
+            ->pluck('pdf_reference', 'id')
+            ->all();
+
+        foreach ($ids as $id) {
+            // A row this id does not even belong to (the file outlived its
+            // row somehow, or the filename was never a valid id) is treated
+            // exactly like a NULL reference: reported, never guessed at.
+            $reference = $referenceById[$id] ?? null;
+
+            if ($reference !== null && str_starts_with($reference, 'ventvault-pending/')) {
+                // Still legitimately pending — this is not an orphan, it is
+                // simply a document `ventpay:archive-pending-to-vault` has
+                // not reached yet this run (moveRows() above already tried,
+                // and either moved it or logged why not).
+                continue;
+            }
+
+            $candidate = $directory.'/'.$id.'.pdf';
+
+            if ($reference === null) {
+                $reported++;
+                Log::warning('ventPay found a local invoice PDF copy for a fiscal document with no archive reference yet — not removing it.', [
+                    'fiscal_document_id' => $id,
+                ]);
+
                 continue;
             }
 
@@ -399,18 +494,26 @@ final class VentpayArchivePendingToVaultCommand extends Command
                 $pending->discard($candidate);
                 $recovered++;
 
+                $this->audit->record(
+                    action: 'fiscal_document.local_copy_discarded',
+                    resourceType: 'fiscal_document',
+                    resourceId: $id,
+                    actor: $this->actors->actor(),
+                    changes: ['reason' => 'orphan_after_move'],
+                );
+
                 Log::info('ventPay removed an orphaned local invoice PDF copy left behind by an earlier archive move.', [
-                    'fiscal_document_id' => (string) $row->id,
+                    'fiscal_document_id' => $id,
                 ]);
             } catch (Throwable $e) {
                 $failed++;
                 Log::warning('ventPay found an orphaned local invoice PDF copy but could not remove it.', [
-                    'fiscal_document_id' => (string) $row->id,
+                    'fiscal_document_id' => $id,
                     'reason' => SafeReason::of($e),
                 ]);
             }
         }
 
-        return [$recovered, $failed];
+        return ['recovered' => $recovered, 'failed' => $failed, 'reported' => $reported];
     }
 }

@@ -271,7 +271,20 @@ it('egy régen félbehagyott számla nem tartja meg örökre a vevőadatot', fun
 });
 
 it('S2: a ventpay:prune-fiscal ugyanazt a bérlőnkénti zárat veszi, mint az archívum-áthelyezés', function () {
-    [$old] = fiscal_issued_on('2016-12-31T10:00:00Z');
+    // NEM `ventvault-pending/` alakú hivatkozás — az ilyen a KONFIGURÁLT
+    // archívumon (itt a próbán) megy át, nem a mindig elérhető pending
+    // olvasón (SHOULD #3). A zár viszont a hivatkozás alakjától függetlenül,
+    // a SELECT előtt már áll.
+    $documentId = $this->createBillingDocument($this->tenant->id, 'HUF');
+    $old = (string) Str::uuid();
+    DB::table('fiscal_documents')->insert([
+        'id' => $old, 'tenant_id' => $this->tenant->id, 'billing_document_id' => $documentId,
+        'invoicer_account_id' => $this->account, 'kind' => 'invoice', 'state' => 'issued',
+        'number' => 'T-'.substr($old, 0, 8), 'external_id' => 'X-'.substr($old, 0, 8),
+        'idempotency_key' => 'k-'.$old, 'issued_at' => Carbon::parse('2016-12-31T10:00:00Z'),
+        'pdf_reference' => 'ventvault/mar-athelyezve.pdf',
+        'created_at' => Carbon::parse('2016-12-31T10:00:00Z'), 'updated_at' => Carbon::parse('2016-12-31T10:00:00Z'),
+    ]);
 
     // A discard()-ot lecseréljük egy próbára: amíg a prune a törlés
     // KÖZEPÉN van, egy MÁSIK kapcsolatról (a `pgsql_owner`-től különböző,
@@ -329,4 +342,65 @@ it('S2: a ventpay:prune-fiscal ugyanazt a bérlőnkénti zárat veszi, mint az a
     DB::connection()->select('select pg_advisory_unlock(hashtext(?), hashtext(?))', [
         FiscalArchiveLock::NAMESPACE, $this->tenant->id,
     ]);
+});
+
+it('SHOULD #3: egy lejárt, MÉG pending hivatkozású sor a driver-váltás UTÁN is törölhető', function () {
+    // A konfigurált driver 'ventvault' — mintha valaki már átbillentette
+    // volna a kapcsolót —, DE ez a sor még sosem ment át: a hivatkozása
+    // `ventvault-pending/…`. A törlésnek EZT a KÖZTUDOTT pending olvasón
+    // keresztül kell mennie, nem a (ma mindig elutasító) konfigurált
+    // archívumon — különben egy switch utáni, még át nem helyezett sor
+    // soha többé nem lenne törölhető.
+    config()->set('ventpay.invoicing.archive.driver', 'ventvault');
+
+    [$old, $oldPath] = fiscal_issued_on('2016-12-31T10:00:00Z');
+
+    $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertSuccessful();
+
+    Storage::disk('local')->assertMissing($oldPath);
+    expect(DB::table('fiscal_documents')->where('id', $old)->value('pdf_reference'))->toBe('[retention]');
+});
+
+it('SHOULD #3: egy már ÁTHELYEZETT (nem pending) sor a KONFIGURÁLT archívumon át törlődik', function () {
+    config()->set('ventpay.invoicing.archive.driver', 'ventvault');
+
+    $documentId = $this->createBillingDocument($this->tenant->id, 'HUF');
+    $old = (string) Str::uuid();
+    DB::table('fiscal_documents')->insert([
+        'id' => $old, 'tenant_id' => $this->tenant->id, 'billing_document_id' => $documentId,
+        'invoicer_account_id' => $this->account, 'kind' => 'invoice', 'state' => 'issued',
+        'number' => 'T-'.substr($old, 0, 8), 'external_id' => 'X-'.substr($old, 0, 8),
+        'idempotency_key' => 'k-'.$old, 'issued_at' => Carbon::parse('2016-12-31T10:00:00Z'),
+        'pdf_reference' => 'ventvault/mar-athelyezve.pdf',
+        'created_at' => Carbon::parse('2016-12-31T10:00:00Z'), 'updated_at' => Carbon::parse('2016-12-31T10:00:00Z'),
+    ]);
+
+    $discardedWith = null;
+
+    $fake = new class($discardedWith) implements DocumentArchive
+    {
+        public ?string $discardedWith = null;
+
+        public function store(string $fiscalDocumentId, PdfResult $pdf): string
+        {
+            throw new RuntimeException('not used in this test');
+        }
+
+        public function retrieve(string $reference): PdfResult
+        {
+            throw new RuntimeException('not used in this test');
+        }
+
+        public function discard(string $reference): void
+        {
+            $this->discardedWith = $reference;
+        }
+    };
+
+    app()->instance(DocumentArchive::class, $fake);
+
+    $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertSuccessful();
+
+    expect($fake->discardedWith)->toBe('ventvault/mar-athelyezve.pdf')
+        ->and(DB::table('fiscal_documents')->where('id', $old)->value('pdf_reference'))->toBe('[retention]');
 });
