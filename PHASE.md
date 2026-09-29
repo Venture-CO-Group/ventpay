@@ -18,6 +18,16 @@
 | M5 — Admin UI, reporting, SDK | ✅ kész (2026-09-29) | `m5` |
 | M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész; #83 ✅) | — |
 
+## M6.8 — ventVault archiválás, a ventPay oldala (2026-09-29)
+
+- A `DocumentArchive` driver-választón át kötött (`ventpay.invoicing.archive.driver`, alapértelmezés
+  `pending`). Új `retrieve()` bérlőre szűkítve és path traversal ellen védve.
+- `ventpay:archive-pending-to-vault`: alapból próbafutás, `--force`-szal bérlőnként átviszi a helyben
+  várakozó PDF-eket (visszaolvasás, tárolás, a hivatkozás frissítése, helyi törlés, ebben a sorrendben),
+  idempotensen és auditálva. A `pending` driverrel nem fut.
+- A `ventvault` driver ma szándékosan megtagad: a ventVault `/v1` API-jának nincs egyetlen útvonala sem
+  (F4b, a ventSSO `client_credentials`-re vár). Saját tárolót nem építettünk (8. tiltás). HUMAN-QUEUE #100.
+
 ## M6.7 — ventMail élesítés, a ventPay oldala (2026-09-29)
 
 - A `VentMailMailer` a ventMail valódi szerződése szerint küld (`docs/openapi/ventmail-v1.yaml` a ventmail

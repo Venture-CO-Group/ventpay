@@ -23,6 +23,15 @@ interface DocumentArchive
     public function store(string $fiscalDocumentId, PdfResult $pdf): string;
 
     /**
+     * Reads back a document this archive itself handed a reference out for,
+     * to the tenant bound now (M6.7 — moving a file to a later archive has to
+     * read it from the earlier one first). Same refusal as discard(): a
+     * reference this archive did not hand out, or one for another tenant, is
+     * refused, never guessed at.
+     */
+    public function retrieve(string $reference): PdfResult;
+
+    /**
      * Removes an archived document whose retention has run out (M6.6b;
      * HUMAN-QUEUE #12, #50). Only ever a reference this archive handed out,
      * for the tenant bound now — anything else is refused, never guessed at.

@@ -138,6 +138,42 @@ it('mást nem töröl: idegen bérlő, kilépő útvonal, nem PDF, abszolút út
     'abszolút út' => ['/etc/passwd.pdf'],
 ]);
 
+it('visszaolvassa, amit eltárolt — bitre ugyanazt', function () {
+    $reference = $this->archive->store('fd-olvas', new PdfResult('%PDF-1.4 tartalom'));
+
+    $pdf = $this->archive->retrieve($reference);
+
+    expect($pdf->bytes)->toBe('%PDF-1.4 tartalom')
+        ->and($pdf->contentType)->toBe('application/pdf');
+});
+
+it('mást nem olvas: idegen bérlő, kilépő útvonal, nem PDF, abszolút út', function (string $reference) {
+    Storage::disk('local')->put('ventvault-pending/masik-berlo/fd.pdf', 'x');
+    Storage::disk('local')->put('titok.txt', 'x');
+
+    expect(fn () => $this->archive->retrieve(str_replace('{tenant}', $this->tenant->id, $reference)))
+        ->toThrow(InvalidArgumentException::class);
+})->with([
+    'idegen bérlő' => ['ventvault-pending/masik-berlo/fd.pdf'],
+    'kilépő útvonal' => ['ventvault-pending/{tenant}/../../titok.txt.pdf'],
+    'nem PDF' => ['ventvault-pending/{tenant}/fd.txt'],
+    'abszolút út' => ['/etc/passwd.pdf'],
+]);
+
+it('saját alakú, de nem létező hivatkozásra hibázik — nem üres dokumentumot ad', function () {
+    $reference = 'ventvault-pending/'.$this->tenant->id.'/nincs-ilyen.pdf';
+
+    expect(fn () => $this->archive->retrieve($reference))->toThrow(RuntimeException::class);
+});
+
+it('a törölt hivatkozást a retrieve() után sem olvassa vissza', function () {
+    $reference = $this->archive->store('fd-torolve', new PdfResult('%PDF-1.4'));
+
+    $this->archive->discard($reference);
+
+    expect(fn () => $this->archive->retrieve($reference))->toThrow(RuntimeException::class);
+});
+
 it('ha a fájl a törlés után is ott van, hibát dob — nem jelenti töröltnek', function () {
     $reference = 'ventvault-pending/'.$this->tenant->id.'/fd-ragad.pdf';
 

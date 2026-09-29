@@ -418,6 +418,14 @@ return [
         // person.
         'stuck_after_hours' => (int) env('INVOICING_STUCK_AFTER_HOURS', 24),
 
+        'archive' => [
+            // ventVault's, when its `/v1` API exists — zero routes today
+            // (docs/roadmap.md F4b, blocked on ventSSO client_credentials).
+            // Until then 'pending': PendingVaultArchive, on a local disk,
+            // unencrypted, and saying so.
+            'driver' => env('INVOICING_ARCHIVE_DRIVER') ?: 'pending',
+        ],
+
         'szamlazz' => [
             /*
              * Three things a fiscal document must say that this system does

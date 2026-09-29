@@ -73,16 +73,35 @@ final readonly class PendingVaultArchive implements DocumentArchive
         return $reference;
     }
 
+    public function retrieve(string $reference): PdfResult
+    {
+        $this->assertOwnReference($reference);
+
+        $disk = $this->filesystem->disk('local');
+
+        if (! $disk->exists($reference)) {
+            // Not an empty document: an empty PdfResult would read as an
+            // archived invoice with nothing in it, rather than as "there is
+            // no file here".
+            throw new RuntimeException('No archived document at that reference.');
+        }
+
+        $bytes = $disk->get($reference);
+
+        if ($bytes === null) {
+            // exists() only rules out "not there". A permission change, a
+            // file removed between the two calls or an I/O error also
+            // returns null here, and `(string) null` would hand back an
+            // empty document as though it were the invoice.
+            throw new RuntimeException('Could not read the archived document.');
+        }
+
+        return new PdfResult($bytes);
+    }
+
     public function discard(string $reference): void
     {
-        $prefix = self::PREFIX.'/'.$this->tenants->id().'/';
-
-        // This archive's own shape, for this tenant, and nothing that could
-        // climb out of it: a reference from the database is data, and a
-        // delete driven by data is exactly where a `..` does damage.
-        if (! str_starts_with($reference, $prefix) || str_contains($reference, '..') || ! str_ends_with($reference, '.pdf')) {
-            throw new InvalidArgumentException('Not a reference this archive handed out for this tenant.');
-        }
+        $this->assertOwnReference($reference);
 
         $disk = $this->filesystem->disk('local');
 
@@ -92,6 +111,21 @@ final readonly class PendingVaultArchive implements DocumentArchive
         // with nothing pointing at it and nothing to try again.
         if (! $disk->delete($reference) && $disk->exists($reference)) {
             throw new RuntimeException('The archived document could not be removed.');
+        }
+    }
+
+    /**
+     * The one check retrieve() and discard() share: this archive's own
+     * shape, for this tenant, and nothing that could climb out of it. A
+     * reference from the database is data, and a read or a delete driven by
+     * data is exactly where a `..` does damage.
+     */
+    private function assertOwnReference(string $reference): void
+    {
+        $prefix = self::PREFIX.'/'.$this->tenants->id().'/';
+
+        if (! str_starts_with($reference, $prefix) || str_contains($reference, '..') || ! str_ends_with($reference, '.pdf')) {
+            throw new InvalidArgumentException('Not a reference this archive handed out for this tenant.');
         }
     }
 
