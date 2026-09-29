@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Contracts\MailTransport;
+use App\Modules\Platform\Domain\Mail\MailMisconfigured;
 use App\Modules\Platform\Infrastructure\Mail\VentMailClient;
 use Illuminate\Support\Facades\Http;
 
@@ -70,3 +71,18 @@ it('https base URL-t mindig enged, a kapcsolótól és a környezettől függetl
 
     Http::assertSent(fn ($request): bool => $request->url() === 'https://ventmail.test/v1/messages');
 });
+
+it('NIT: az átirányítást (3xx) — a withoutRedirecting() miatt sosem követett választ — konfigurációs hibaként kezeli, nem véglegesen elutasítottként', function (int $status) {
+    config()->set('ventpay.mail.ventmail.url', 'https://ventmail.test/v1');
+
+    Http::fake(['ventmail.test/*' => Http::response(
+        ['error' => ['code' => 'REDIRECT']],
+        $status,
+        ['Location' => 'https://elsewhere.test/messages']
+    )]);
+
+    // toThrow() az OSZTÁLYRA is illeszt — ha véglegesen elutasítottként
+    // (MailRefused) osztályozná, ez az elvárás bukna.
+    expect(fn () => app(MailTransport::class)->send(['to' => 'a@example.test'], 'k'))
+        ->toThrow(MailMisconfigured::class);
+})->with([301, 302, 307, 308]);

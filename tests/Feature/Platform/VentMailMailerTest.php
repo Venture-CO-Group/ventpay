@@ -271,7 +271,7 @@ it('BLOCKER: a job kötetlen tenant-kontextusban (valódi worker esete) is végi
     Http::assertSent(fn (Request $request): bool => $request->url() === 'https://ventmail.test/v1/messages');
 });
 
-it('BLOCKER: a failed() is kötetlen tenant-kontextusban is elmarasztaltra tudja állítani a sort', function () {
+it('BLOCKER: a failed() is kötetlen tenant-kontextusban is elmarasztaltra tudja állítani a sort — MailRefused-nál', function () {
     Queue::fake();
     app(Mailer::class)->send($this->message);
 
@@ -281,7 +281,7 @@ it('BLOCKER: a failed() is kötetlen tenant-kontextusban is elmarasztaltra tudja
     app(TenantContext::class)->forget();
 
     $job = new SendVentMailMessage($row->id, $row->tenant_id);
-    $job->failed(new RuntimeException('the queue gave up'));
+    $job->failed(MailRefused::withCode('VALIDATION_ERROR'));
 
     app(TenantContext::class)->bind($this->tenant->id);
 
@@ -289,6 +289,74 @@ it('BLOCKER: a failed() is kötetlen tenant-kontextusban is elmarasztaltra tudja
 
     expect($reread->status)->toBe('failed')
         ->and($reread->last_error)->not->toBeNull();
+});
+
+it('SHOULD (replayability): MailMisconfigured-nél a tries kimerülése UTÁN is pending marad a sor, csak a last_error íródik', function () {
+    Queue::fake();
+    app(Mailer::class)->send($this->message);
+
+    /** @var object{id: string, tenant_id: string} $row */
+    $row = DB::table('mail_dispatches')->first();
+
+    $job = new SendVentMailMessage($row->id, $row->tenant_id);
+    // A queue ezt hívja, miután minden retry elfogyott.
+    $job->failed(MailMisconfigured::withCode('UNAUTHENTICATED'));
+
+    $reread = DB::table('mail_dispatches')->where('id', $row->id)->first();
+
+    expect($reread->status)->toBe('pending')
+        ->and($reread->last_error)->toContain('UNAUTHENTICATED');
+});
+
+it('SHOULD (replayability): MailTemporarilyUnavailable-nél a tries kimerülése UTÁN is pending marad a sor', function () {
+    Queue::fake();
+    app(Mailer::class)->send($this->message);
+
+    /** @var object{id: string, tenant_id: string} $row */
+    $row = DB::table('mail_dispatches')->first();
+
+    $job = new SendVentMailMessage($row->id, $row->tenant_id);
+    $job->failed(MailTemporarilyUnavailable::because('connection timed out'));
+
+    $reread = DB::table('mail_dispatches')->where('id', $row->id)->first();
+
+    expect($reread->status)->toBe('pending')
+        ->and($reread->last_error)->not->toBeNull();
+});
+
+it('SHOULD (replayability): 401 → tries kimerül → a kulcs javítása után az újrafuttatott job elküldi, a sor sent lesz', function () {
+    // Egy sorozat: az első hívás a rossz kulccsal bukik (ezt ismételné a
+    // queue backoff-fal, amíg a tries el nem fogy), a második — a kulcs
+    // javítása utáni újrafuttatás — sikerrel jár.
+    Http::fake(['ventmail.test/*' => Http::sequence()
+        ->push(['error' => ['code' => 'UNAUTHENTICATED']], 401)
+        ->push(['id' => 'msg-1', 'status' => 'accepted'], 202)]);
+
+    Queue::fake();
+    app(Mailer::class)->send($this->message);
+
+    /** @var object{id: string, tenant_id: string} $row */
+    $row = DB::table('mail_dispatches')->first();
+
+    $job = new SendVentMailMessage($row->id, $row->tenant_id);
+
+    // Egy valódi próbálkozás a rossz kulccsal.
+    expect(fn () => app()->call([$job, 'handle']))->toThrow(MailMisconfigured::class);
+
+    // A tries kimerül — a queue ekkor hívja meg a failed()-et.
+    $job->failed(MailMisconfigured::withCode('UNAUTHENTICATED'));
+
+    expect(DB::table('mail_dispatches')->where('id', $row->id)->value('status'))->toBe('pending');
+
+    // A kulcs javítva — ventMail most már elfogadja. Ugyanez a job (vagy
+    // egy kézi queue:retry/horizon:retry) újrafuttatva talál mit tenni,
+    // mert a sor pending maradt.
+    app()->call([$job, 'handle']);
+
+    $reread = DB::table('mail_dispatches')->where('id', $row->id)->first();
+
+    expect($reread->status)->toBe('sent')
+        ->and($reread->sent_at)->not->toBeNull();
 });
 
 it('a naplóban EGYETLEN híváson sem jelenik meg sem a címzett, sem a sablon-adat', function () {

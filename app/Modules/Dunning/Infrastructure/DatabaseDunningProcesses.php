@@ -151,7 +151,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             // The count of attempts already on the process, unchanged by
             // this call — stable across a replay of the same failure event,
             // which is the point: see askCustomer()'s own note.
-            $this->askCustomer($id, $billingDocumentId, $customerId, $failureCode, (int) $process->attempts);
+            $this->askCustomer($id, $billingDocumentId, $customerId, $failureCode, 'failed', (int) $process->attempts);
 
             return $this->read($id);
         }
@@ -599,6 +599,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 (string) $process->billing_document_id,
                 (string) $process->customer_id,
                 'no_payment_method',
+                'skipped',
                 // The row's own attempt number — already settled by the
                 // unique index above, so a replay of this same skipped
                 // attempt reads the identical value.
@@ -742,7 +743,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         );
     }
 
-    private function askCustomer(string $id, string $billingDocumentId, string $customerId, ?string $failureCode, int $attempt): void
+    private function askCustomer(string $id, string $billingDocumentId, string $customerId, ?string $failureCode, string $trigger, int $attempt): void
     {
         $this->announce('dunning.customer_action_required', $id, $billingDocumentId, $customerId, [
             'failure_code' => $failureCode,
@@ -795,7 +796,15 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             // changes it: the failure path reads it before any attempt is
             // recorded, and the skipped-attempt path reads it from the row
             // its own unique index already settled.
-            idempotencyKey: "dunning:{$id}:{$attempt}",
+            //
+            // `$trigger` namespaces the two paths' counters, which are NOT
+            // the same number: `askCustomer()`'s failure-path caller passes
+            // the process's own `attempts` column, the skipped-attempt path
+            // passes the attempt row's own sequence number — two different
+            // counts that land on the same value often enough to matter. Two
+            // asks sharing one un-namespaced key collapsed into one row, and
+            // the second customer notice was silently never sent.
+            idempotencyKey: "dunning:{$id}:{$trigger}:{$attempt}",
             // Opaque to Platform — only "this is about customer X", so an
             // erasure request can find the row without knowing what address
             // it went to at the time.

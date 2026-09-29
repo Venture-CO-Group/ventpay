@@ -72,8 +72,10 @@ it('az ügyfélre váró dunning-folyamat a commit UTÁN sorba állítja a ventM
         // S1: opaque, so an erasure request can find the row after the
         // address on file has moved on.
         ->and($row->subject_ref)->toBe('customer:'.$this->customerId)
-        // S4(b): one ask, one row.
-        ->and($row->idempotency_key)->toBe('dunning:'.$process->id.':0');
+        // S4(b): one ask, one row. Namespaced per path ('failed' here) —
+        // NIT (PR #93): a 'skipped' ask and a 'failed' ask can land on the
+        // same numeric attempt, and un-namespaced they collided.
+        ->and($row->idempotency_key)->toBe('dunning:'.$process->id.':failed:0');
 });
 
 it('ugyanannak a payment.failed eseménynek a megismétlése nem ír második mail_dispatches sort', function () {

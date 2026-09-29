@@ -42,7 +42,10 @@ final class VentMailClient implements MailTransport
      * @return array{id: ?string, status: ?string}
      *
      * @throws MailRefused a 4xx that is ventMail declining the request
-     * @throws MailMisconfigured 401/403 — a credential problem, not a request one
+     * @throws MailMisconfigured 401/403 (a credential problem) or a 3xx (a
+     *                           deployment/URL problem — `withoutRedirecting()`
+     *                           means this is the redirect itself), neither
+     *                           a problem with the request
      * @throws MailTemporarilyUnavailable no answer, a timeout, or throttling
      */
     public function send(array $fields, string $idempotencyKey): array
@@ -96,6 +99,17 @@ final class VentMailClient implements MailTransport
         if ($response->status() === 401 || $response->status() === 403) {
             // The credential, not the request — see MailMisconfigured.
             throw MailMisconfigured::withCode($code);
+        }
+
+        if ($response->redirect()) {
+            // `withoutRedirecting()` means this is the 3xx itself, never
+            // followed — ventMail does not answer a correct `VENTMAIL_URL`
+            // this way. A wrong URL, a load balancer sending https traffic
+            // back to http, a `www.` a person forgot: a human has to fix the
+            // deployment, the same as a wrong API key, and treating it as a
+            // final refusal (`MailRefused`) would say the REQUEST was wrong
+            // and stop retrying a mail that a corrected URL could still send.
+            throw MailMisconfigured::withCode($code ?? ('http_'.$response->status()));
         }
 
         if ($response->serverError() || in_array($response->status(), self::TRANSIENT_STATUSES, true)) {

@@ -144,16 +144,34 @@ final class SendVentMailMessage implements ShouldQueue
     }
 
     /**
-     * The end of the line for the queue — the row is still `pending` until
-     * this runs, and still carries the same id, so a stuck ventMail outage
-     * can be replayed by hand once it is over.
+     * The end of the line for the QUEUE — not necessarily for the row.
+     *
+     * Only a `MailRefused` — the request itself was wrong — marks the row
+     * `failed` here: sending the identical fields again would be refused
+     * the same way, so there is nothing a retry could fix.
+     *
+     * A `MailMisconfigured` or a `MailTemporarilyUnavailable` exhausting
+     * every try means the OUTAGE outlived the backoff, not that the row is
+     * done: the credential gets fixed, or ventMail comes back, and a human
+     * `queue:retry`/`horizon:retry` firing `handle()` again has to find
+     * something to do. Marking `failed` here — which is what the `status
+     * !== 'pending'` guard in `handle()` reads — would make that retry a
+     * silent no-op, and the notice it was carrying is gone for good. The
+     * row is left `pending`, with only the reason recorded, and
+     * `ventpay:prune-mail-dispatches`'s 2× retention ceiling is what
+     * eventually ends one that never resolves.
      */
     public function failed(Throwable $e): void
     {
-        app(TenantContext::class)->runFor(
-            $this->tenantId,
-            fn () => $this->markFailed(app(DatabaseManager::class), $e)
-        );
+        app(TenantContext::class)->runFor($this->tenantId, function () use ($e): void {
+            $database = app(DatabaseManager::class);
+
+            if ($e instanceof MailRefused) {
+                $this->markFailed($database, $e);
+            } else {
+                $this->recordLastError($database, $e);
+            }
+        });
 
         Log::error('A mail dispatch could not be sent and the queue gave up.', [
             'mail_dispatch_id' => $this->mailDispatchId,
@@ -167,6 +185,21 @@ final class SendVentMailMessage implements ShouldQueue
             ->where('id', $this->mailDispatchId)
             ->update([
                 'status' => 'failed',
+                'last_error' => SafeReason::of($e),
+                'updated_at' => Date::now(),
+            ]);
+    }
+
+    /**
+     * The reason, without the verdict — the row's `status` is left exactly
+     * as it was (`pending`, almost always) so a later retry still finds
+     * something to do.
+     */
+    private function recordLastError(DatabaseManager $database, Throwable $e): void
+    {
+        $database->connection()->table('mail_dispatches')
+            ->where('id', $this->mailDispatchId)
+            ->update([
                 'last_error' => SafeReason::of($e),
                 'updated_at' => Date::now(),
             ]);

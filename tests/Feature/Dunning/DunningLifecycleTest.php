@@ -457,6 +457,42 @@ it('a saját tranzakciója után a skipped ág TÉNYLEG elküldi a levelet', fun
     expect($sent)->toBe(['dunning.customer_action_required']);
 });
 
+it('NIT: a "skipped" és a "failed" ág idempotencia-kulcsa MÁS névtérben van, még ha a számuk egyezik is', function () {
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+    $processId = (string) DB::table('dunning_processes')->value('id');
+
+    $sent = [];
+    $mailer = Mockery::mock(Mailer::class);
+    $mailer->shouldReceive('send')->andReturnUsing(function (MailMessage $message) use (&$sent): void {
+        $sent[] = $message;
+    });
+    app()->instance(Mailer::class, $mailer);
+    app()->forgetInstance(DunningProcesses::class);
+    $dunning = app(DunningProcesses::class);
+
+    // A "skipped" ág a kísérlet-sor SAJÁT sorszámát írja a kulcsba — ez az
+    // első kísérlet-sor, tehát 1.
+    $dunning->recordAttempt($processId, 'skipped');
+
+    // Az ügyfél helyrehozza a kártyát: egy újrapróbálható hiba visszaviszi
+    // a folyamatot active-ba, kérdezés nélkül.
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+
+    // Egy fel NEM oldható kódú kísérlet: a folyamat SAJÁT attempts száma —
+    // ami a "failed" ág kulcsába kerül — épp EZEN a hívláson lép 0-ról
+    // 1-re, mielőtt a recordFailure() elágazás az AskCustomer döntést
+    // meghozná. Névtér nélkül ugyanaz a szám ("1") ugyanaz a kulcs lenne,
+    // mint a fenti "skipped" kísérleté — a második levél csendben elnyelődne.
+    $dunning->recordAttempt($processId, 'failed', 'authentication_required', (string) Str::uuid());
+
+    expect($sent)->toHaveCount(2);
+
+    $keys = array_map(fn (MailMessage $message): ?string => $message->idempotencyKey, $sent);
+    sort($keys);
+
+    expect($keys)->toBe(["dunning:{$processId}:failed:1", "dunning:{$processId}:skipped:1"]);
+});
+
 it('ha a relay a payment.failed-et a kísérlet rögzítése ELŐTT hozza, a kísérlet akkor is rögzül — egyszer', function () {
     Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
     $processId = (string) DB::table('dunning_processes')->value('id');
