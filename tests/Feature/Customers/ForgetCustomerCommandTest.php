@@ -89,6 +89,91 @@ it('a naplókból is kitakarítja a személyt, és ami adóbizonyíték, azt meg
         ->and(DB::table('maintenance_runs')->where('command', 'ventpay:forget-customer')->count())->toBe(1);
 });
 
+it('a subject_ref-fel jelölt sort törli AKKOR IS, ha a címzett azóta megváltozott', function () {
+    $now = now();
+    $matching = (string) Str::uuid();
+    $other = (string) Str::uuid();
+
+    DB::table('mail_dispatches')->insert([
+        [
+            'id' => $matching, 'tenant_id' => $this->tenant->id, 'to' => 'anna@example.test',
+            'subject' => 'Action needed on your payment', 'template' => 'dunning.customer_action_required',
+            'data' => '{}', 'subject_ref' => 'customer:'.$this->customer,
+            'status' => 'sent', 'attempts' => 1, 'created_at' => $now, 'updated_at' => $now,
+        ],
+        [
+            'id' => $other, 'tenant_id' => $this->tenant->id, 'to' => 'masvalaki@example.test',
+            'subject' => 'Action needed on your payment', 'template' => 'dunning.customer_action_required',
+            'data' => '{}', 'subject_ref' => 'customer:'.$this->colleague,
+            'status' => 'sent', 'attempts' => 1, 'created_at' => $now, 'updated_at' => $now,
+        ],
+    ]);
+
+    // A cím azóta más — a sor mégis megtalálható, mert az elsődleges
+    // egyeztetés a subject_ref-en megy, nem az akkori címen.
+    DB::table('customers')->where('id', $this->customer)->update(['email' => 'uj-cim@example.test']);
+
+    $this->artisan('ventpay:forget-customer', ['customer' => $this->customer, '--tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful();
+
+    expect(DB::table('mail_dispatches')->where('id', $matching)->exists())->toBeFalse()
+        ->and(DB::table('mail_dispatches')->where('id', $other)->exists())->toBeTrue();
+});
+
+it('subject_ref nélküli sort a CÍM alapján találja meg — az invoice_email-t is, az email-t is', function () {
+    $addressId = app(Customers::class)->setBillingAddress($this->customer, 'HU', '1011', 'Budapest', 'Fő utca 1.');
+    app(Customers::class)->setBillingProfile($this->customer, 'HUF', $addressId, invoiceEmail: 'szamla@example.test');
+
+    $now = now();
+    $viaEmail = (string) Str::uuid();
+    $viaInvoiceEmail = (string) Str::uuid();
+    $other = (string) Str::uuid();
+
+    DB::table('mail_dispatches')->insert([
+        [
+            // Vegyes írásmód — a lower() nélkül nem esne egybe.
+            'id' => $viaEmail, 'tenant_id' => $this->tenant->id, 'to' => 'ANNA@example.test',
+            'subject' => 's', 'template' => 't', 'data' => '{}', 'subject_ref' => null,
+            'status' => 'sent', 'attempts' => 1, 'created_at' => $now, 'updated_at' => $now,
+        ],
+        [
+            'id' => $viaInvoiceEmail, 'tenant_id' => $this->tenant->id, 'to' => 'szamla@example.test',
+            'subject' => 's', 'template' => 't', 'data' => '{}', 'subject_ref' => null,
+            'status' => 'sent', 'attempts' => 1, 'created_at' => $now, 'updated_at' => $now,
+        ],
+        [
+            'id' => $other, 'tenant_id' => $this->tenant->id, 'to' => 'masvalaki@example.test',
+            'subject' => 's', 'template' => 't', 'data' => '{}', 'subject_ref' => null,
+            'status' => 'sent', 'attempts' => 1, 'created_at' => $now, 'updated_at' => $now,
+        ],
+    ]);
+
+    $this->artisan('ventpay:forget-customer', ['customer' => $this->customer, '--tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful();
+
+    expect(DB::table('mail_dispatches')->where('id', $viaEmail)->exists())->toBeFalse()
+        ->and(DB::table('mail_dispatches')->where('id', $viaInvoiceEmail)->exists())->toBeFalse()
+        ->and(DB::table('mail_dispatches')->where('id', $other)->exists())->toBeTrue();
+});
+
+it('e-mail nélküli ügyfélre nem nyúl a mail_dispatches táblához', function () {
+    $other = app(Customers::class)->create('Nincs email Kft.')->id;
+
+    $now = now();
+    $unrelated = (string) Str::uuid();
+
+    DB::table('mail_dispatches')->insert([
+        'id' => $unrelated, 'tenant_id' => $this->tenant->id, 'to' => 'masvalaki@example.test',
+        'subject' => 's', 'template' => 't', 'data' => '{}', 'status' => 'sent', 'attempts' => 1,
+        'created_at' => $now, 'updated_at' => $now,
+    ]);
+
+    $this->artisan('ventpay:forget-customer', ['customer' => $other, '--tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful();
+
+    expect(DB::table('mail_dispatches')->where('id', $unrelated)->exists())->toBeTrue();
+});
+
 it('a döntésre nem hivatkozó VIES-ellenőrzést törli, ha az adószámot más vevő nem használja', function () {
     // A kolléga (ugyanaz a szám, más írásmóddal) előbb elmegy — onnantól a
     // szám csak Annáé, és az ő kérésére a gyorsítótár is mehet.

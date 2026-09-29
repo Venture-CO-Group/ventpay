@@ -13,6 +13,7 @@ use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Payments\Infrastructure\NullGateway;
 use App\Modules\Platform\Domain\Contracts\FileStore;
 use App\Modules\Platform\Domain\Contracts\Mailer;
+use App\Modules\Platform\Infrastructure\Mail\MailerFactory;
 use App\Modules\Platform\Infrastructure\Mail\NullMailer;
 use App\Modules\Platform\Infrastructure\Storage\NullFileStore;
 use App\Modules\Platform\Providers\PlatformServiceProvider;
@@ -38,6 +39,7 @@ it('az éles driver feloldása kapcsoló nélkül kivétel', function (string $f
     [GatewayFactory::class, 'stripe'],
     [InvoicerFactory::class, 'szamlazz'],
     [FxProviderFactory::class, 'mnb'],
+    [MailerFactory::class, 'ventmail'],
 ]);
 
 it('a kapcsoló felkapcsolva sem talál ki élő drivert', function () {

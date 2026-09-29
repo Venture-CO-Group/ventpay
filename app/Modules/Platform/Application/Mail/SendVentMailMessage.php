@@ -1,0 +1,207 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Platform\Application\Mail;
+
+use App\Modules\Platform\Domain\Contracts\MailTransport;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Mail\MailMisconfigured;
+use App\Modules\Platform\Domain\Mail\MailRefused;
+use App\Support\Logging\SafeReason;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+/**
+ * One row from `mail_dispatches`, sent through ventMail away from whatever
+ * wrote the row.
+ *
+ * Carries the row's id AND its tenant — `tests/Contract/
+ * QueuedJobConstructorsAreScalarTest.php` is why nothing more: the row is the
+ * only copy of whatever a caller's `MailMessage->data` held, and a job that
+ * also carried it would be a second one, sitting in Redis rather than in the
+ * table this row's own retention governs. The tenant id travels because a
+ * worker has none bound by default (`DeliverWebhook`'s own reason): row level
+ * security on an unbound connection does not fail loudly, it shows nothing —
+ * reading the row BEFORE binding the tenant used to return null and the job
+ * would return in silence, leaving the row `pending` for ever with a
+ * customer's address still on it. Every statement here, `failed()` included,
+ * runs inside `TenantContext::runFor()`.
+ *
+ * The row's own id is also what is sent to ventMail as the `Idempotency-Key`:
+ * a queue retry re-reads the same row and sends the same key, so a delivery
+ * that ventMail already accepted is not asked for twice.
+ */
+final class SendVentMailMessage implements ShouldQueue
+{
+    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    public const QUEUE = 'mail';
+
+    public int $tries;
+
+    public function __construct(
+        public readonly string $mailDispatchId,
+        public readonly string $tenantId,
+    ) {
+        $this->onQueue(self::QUEUE);
+        $this->tries = (int) Config::get('ventpay.mail.ventmail.max_attempts', 5);
+    }
+
+    public function handle(DatabaseManager $database, TenantContext $tenants, MailTransport $client): void
+    {
+        $tenants->runFor($this->tenantId, function () use ($database, $client): void {
+            /** @var object{status: string, to: string, subject: string, template: string, data: string}|null $row */
+            $row = $database->connection()->table('mail_dispatches')->where('id', $this->mailDispatchId)->first();
+
+            if ($row === null) {
+                // Nothing to send and nothing to retry — replayed after the
+                // row was pruned, or a ventPay-internal id that never was one.
+                return;
+            }
+
+            if ($row->status !== 'pending') {
+                // Already sent, already given up on, or a concurrent attempt
+                // got there first — a redelivered queue message or a re-run
+                // sweep must not ask ventMail twice for a row that is
+                // already settled one way or the other.
+                return;
+            }
+
+            $database->connection()->table('mail_dispatches')
+                ->where('id', $this->mailDispatchId)
+                ->increment('attempts');
+
+            /** @var array<string, mixed> $data */
+            $data = json_decode($row->data, true) ?? [];
+
+            $fields = [
+                'from' => (string) Config::get('ventpay.mail.ventmail.from'),
+                'to' => $row->to,
+                'subject' => $row->subject,
+                'template' => $row->template,
+            ];
+
+            foreach ($data as $key => $value) {
+                if ($value === null || ! is_scalar($value)) {
+                    continue;
+                }
+
+                $fields['v:'.$key] = is_bool($value) ? ($value ? 'true' : 'false') : (string) $value;
+            }
+
+            try {
+                $client->send($fields, $this->mailDispatchId);
+            } catch (MailRefused $e) {
+                // ventMail read the request and said no — sending the same
+                // fields again asks the same question. The row records why;
+                // the queue is told nothing went wrong, because as far as the
+                // queue is concerned nothing did.
+                $this->markFailed($database, $e);
+
+                Log::warning('ventMail refused a mail dispatch.', [
+                    'mail_dispatch_id' => $this->mailDispatchId,
+                    'template' => $row->template,
+                    'reason' => SafeReason::of($e),
+                ]);
+
+                return;
+            } catch (MailMisconfigured $e) {
+                // Not the row's fault — the credential is. Left `pending`,
+                // and rethrown so the queue's own retry/backoff tries again:
+                // a human fixing VENTMAIL_API_KEY is what makes the NEXT
+                // attempt succeed, and marking this `failed` would hide that
+                // there is nothing wrong with the request itself. The loud
+                // line is what says why the retries keep not landing.
+                Log::error('ventMail rejected the request as unauthenticated or forbidden.', [
+                    'mail_dispatch_id' => $this->mailDispatchId,
+                    'reason' => SafeReason::of($e),
+                ]);
+
+                throw $e;
+            }
+
+            $database->connection()->table('mail_dispatches')
+                ->where('id', $this->mailDispatchId)
+                ->update(['status' => 'sent', 'sent_at' => Date::now(), 'updated_at' => Date::now()]);
+        });
+    }
+
+    /**
+     * @return list<int>
+     */
+    public function backoff(): array
+    {
+        return [10, 60, 300, 900];
+    }
+
+    /**
+     * The end of the line for the QUEUE — not necessarily for the row.
+     *
+     * Only a `MailRefused` — the request itself was wrong — marks the row
+     * `failed` here: sending the identical fields again would be refused
+     * the same way, so there is nothing a retry could fix.
+     *
+     * A `MailMisconfigured` or a `MailTemporarilyUnavailable` exhausting
+     * every try means the OUTAGE outlived the backoff, not that the row is
+     * done: the credential gets fixed, or ventMail comes back, and a human
+     * `queue:retry`/`horizon:retry` firing `handle()` again has to find
+     * something to do. Marking `failed` here — which is what the `status
+     * !== 'pending'` guard in `handle()` reads — would make that retry a
+     * silent no-op, and the notice it was carrying is gone for good. The
+     * row is left `pending`, with only the reason recorded, and
+     * `ventpay:prune-mail-dispatches`'s 2× retention ceiling is what
+     * eventually ends one that never resolves.
+     */
+    public function failed(Throwable $e): void
+    {
+        app(TenantContext::class)->runFor($this->tenantId, function () use ($e): void {
+            $database = app(DatabaseManager::class);
+
+            if ($e instanceof MailRefused) {
+                $this->markFailed($database, $e);
+            } else {
+                $this->recordLastError($database, $e);
+            }
+        });
+
+        Log::error('A mail dispatch could not be sent and the queue gave up.', [
+            'mail_dispatch_id' => $this->mailDispatchId,
+            'exception' => $e::class,
+        ]);
+    }
+
+    private function markFailed(DatabaseManager $database, Throwable $e): void
+    {
+        $database->connection()->table('mail_dispatches')
+            ->where('id', $this->mailDispatchId)
+            ->update([
+                'status' => 'failed',
+                'last_error' => SafeReason::of($e),
+                'updated_at' => Date::now(),
+            ]);
+    }
+
+    /**
+     * The reason, without the verdict — the row's `status` is left exactly
+     * as it was (`pending`, almost always) so a later retry still finds
+     * something to do.
+     */
+    private function recordLastError(DatabaseManager $database, Throwable $e): void
+    {
+        $database->connection()->table('mail_dispatches')
+            ->where('id', $this->mailDispatchId)
+            ->update([
+                'last_error' => SafeReason::of($e),
+                'updated_at' => Date::now(),
+            ]);
+    }
+}

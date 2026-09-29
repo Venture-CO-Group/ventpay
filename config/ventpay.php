@@ -59,6 +59,7 @@ return [
             'idempotency_keys',
             'audit_logs',
             'outbox_events',
+            'mail_dispatches',
             'token_wallets',
             'token_transactions',
             'token_allocations',
@@ -570,6 +571,22 @@ return [
     'mail' => [
         // ventMail's, when it is wired up. Until then the Null mailer logs.
         'driver' => env('VENTPAY_MAIL_DRIVER') ?: 'null',
+
+        'ventmail' => [
+            'url' => env('VENTMAIL_URL'),
+            // A credential and lives only here, read from the environment.
+            // It never reaches a column, a log or an exception.
+            'api_key' => env('VENTMAIL_API_KEY', ''),
+            // Not a secret, but still only from here: a hardcoded sender
+            // address survives neither a rebrand nor a sending-domain
+            // rotation nobody remembered to grep for.
+            'from' => env('VENTMAIL_FROM_ADDRESS', 'ventPay <noreply@ventureco.group>'),
+            'timeout' => (int) env('VENTMAIL_TIMEOUT', 5),
+            'connect_timeout' => (int) env('VENTMAIL_CONNECT_TIMEOUT', 3),
+            // SendVentMailMessage's own ceiling — the same relationship
+            // invoicing.max_attempts has to IssueFiscalDocument.
+            'max_attempts' => (int) env('VENTMAIL_MAX_ATTEMPTS', 5),
+        ],
     ],
 
     'files' => [
@@ -872,6 +889,15 @@ return [
         // (`AppServiceProvider`) are what keep the `exception` column itself
         // safe in the meantime; this is only how long a safe row is kept.
         'failed_jobs_days' => (int) env('VENTPAY_FAILED_JOBS_RETENTION_DAYS', 30),
+
+        // `mail_dispatches` (M6 ventMail activation): the row carries the
+        // recipient address and the template's own variables — unlike its
+        // siblings above, personal data by construction, not by accident.
+        // Read by `ventpay:prune-mail-dispatches`, which only ever removes a
+        // finished row (`sent`/`failed`): a `pending` one is a question
+        // nobody has answered yet, and deleting it would destroy the one
+        // lead a stuck send has.
+        'mail_dispatches_days' => (int) env('VENTPAY_MAIL_DISPATCHES_RETENTION_DAYS', 30),
     ],
 
     /*

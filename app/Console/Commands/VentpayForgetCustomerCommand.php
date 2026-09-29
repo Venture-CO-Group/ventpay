@@ -33,6 +33,16 @@ use InvalidArgumentException;
  * - VIES checks of the customer's VAT numbers that no tax determination
  *   rests on (for a sole trader the number identifies a person; a check a
  *   determination cites is tax evidence and stays);
+ * - `mail_dispatches` rows about the customer (M6 ventMail activation
+ *   review, second-reviewer pass): the row carries the recipient address and
+ *   the template's own variables in full, and there is no `customer_id`
+ *   column to join on. Matched primarily by `subject_ref` — an opaque
+ *   'customer:<id>' a caller such as Dunning writes and Platform never reads
+ *   — which does not move when the address on file changes after the mail
+ *   was sent. A caller that names none, and every row from before
+ *   `subject_ref` existed, still matches by address: `lower(to)` against
+ *   both the billing profile's `invoice_email` and the signup `email`,
+ *   captured BEFORE the application half clears them.
  * - billed usage references, reduced to the `[retention]` marker the usage
  *   trigger allows.
  *
@@ -109,6 +119,22 @@ final class VentpayForgetCustomerCommand extends Command
                 ->values()
                 ->all();
 
+            // Also before the application half clears them: the fallback for
+            // a mail_dispatches row with no subject_ref is its address, and
+            // both fields that can supply one — raw, the same way the VAT
+            // numbers above are read, because this is a second correlation
+            // key on the SAME two columns `Customers::billingEmail()` already
+            // picks a winner from, not a place to call it twice.
+            $emails = collect([
+                $owner->table('customers')->where('tenant_id', $tenantId)->where('id', $customerId)->value('email'),
+                $owner->table('customer_billing_profiles')->where('tenant_id', $tenantId)->where('customer_id', $customerId)->value('invoice_email'),
+            ])
+                ->filter(fn (mixed $value): bool => is_string($value) && $value !== '')
+                ->map(fn (string $value): string => mb_strtolower($value))
+                ->unique()
+                ->values()
+                ->all();
+
             try {
                 $unreached = $context->runFor($tenantId, fn (): int => $forget->handle($customerId));
             } catch (CustomerNotForgettable|InvalidArgumentException $e) {
@@ -117,7 +143,7 @@ final class VentpayForgetCustomerCommand extends Command
                 return self::FAILURE;
             }
 
-            $counts = $owner->transaction(fn (): array => $this->scrub($owner, $connectionName, $tenantId, $customerId, $vatNumbers));
+            $counts = $owner->transaction(fn (): array => $this->scrub($owner, $connectionName, $tenantId, $customerId, $vatNumbers, $emails));
         } finally {
             // Reset whatever happened: a reused owner connection must not run
             // its next job inside this tenant.
@@ -125,8 +151,8 @@ final class VentpayForgetCustomerCommand extends Command
         }
 
         $this->info(sprintf(
-            'Customer %s forgotten. Cleared: %d change reason(s)/note(s), %d audit row(s), %d entitlement snapshot(s), %d VIES check(s), %d usage reference(s).',
-            $customerId, $counts['events'], $counts['audit'], $counts['snapshots'], $counts['checks'], $counts['usage'],
+            'Customer %s forgotten. Cleared: %d change reason(s)/note(s), %d audit row(s), %d entitlement snapshot(s), %d VIES check(s), %d usage reference(s), %d mail dispatch row(s).',
+            $customerId, $counts['events'], $counts['audit'], $counts['snapshots'], $counts['checks'], $counts['usage'], $counts['mail'],
         ));
 
         if ($unreached > 0) {
@@ -147,9 +173,11 @@ final class VentpayForgetCustomerCommand extends Command
      * repository says production is not) would otherwise reach every tenant.
      *
      * @param  list<string>  $vatNumbers
-     * @return array{events: int, audit: int, snapshots: int, checks: int, usage: int}
+     * @param  list<string>  $emails  lowercased, the fallback match for a row
+     *                                with no `subject_ref`
+     * @return array{events: int, audit: int, snapshots: int, checks: int, usage: int, mail: int}
      */
-    private function scrub(ConnectionInterface $owner, string $connectionName, string $tenantId, string $customerId, array $vatNumbers): array
+    private function scrub(ConnectionInterface $owner, string $connectionName, string $tenantId, string $customerId, array $vatNumbers, array $emails): array
     {
         $subscriptions = $owner->table('subscriptions')->where('tenant_id', $tenantId)->where('customer_id', $customerId)->pluck('id')->all();
         $methods = $owner->table('payment_methods')->where('tenant_id', $tenantId)->where('customer_id', $customerId)->pluck('id')->all();
@@ -201,7 +229,25 @@ final class VentpayForgetCustomerCommand extends Command
             ->where('reference', 'not like', self::RETENTION.'%')
             ->update(['reference' => $owner->raw("'".self::RETENTION."-' || id")]);
 
-        $counts = compact('events', 'audit', 'snapshots', 'checks', 'usage');
+        // subject_ref first — stable across an address change — with the
+        // address fallback for a row from before it existed or a caller
+        // that never set one. `lower(...)`: an address is not case-sensitive
+        // in practice, and the two sources it is compared against were never
+        // normalised against each other before being stored.
+        $subjectRef = "customer:{$customerId}";
+
+        $mail = $owner->table('mail_dispatches')
+            ->where('tenant_id', $tenantId)
+            ->where(function ($query) use ($subjectRef, $emails, $owner): void {
+                $query->where('subject_ref', $subjectRef);
+
+                if ($emails !== []) {
+                    $query->orWhereIn($owner->raw('lower("to")'), $emails);
+                }
+            })
+            ->delete();
+
+        $counts = compact('events', 'audit', 'snapshots', 'checks', 'usage', 'mail');
 
         // In the same transaction: thinning append-only tables is exactly
         // the operation that has to leave a record of itself. Counts and ids,

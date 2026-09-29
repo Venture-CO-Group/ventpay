@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Dunning\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Dunning\Domain\DunningAttemptInFlight;
 use App\Modules\Dunning\Domain\DunningClaim;
@@ -57,6 +58,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         private Tenants $tenantRecords,
         private Payments $payments,
         private BillingDocuments $documents,
+        private Customers $customers,
         private Outbox $outbox,
         private Mailer $mailer,
         private AuditLog $audit,
@@ -146,7 +148,10 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 'attempt_claim_origin_for' => null,
             ]);
 
-            $this->askCustomer($id, $billingDocumentId, $customerId, $failureCode);
+            // The count of attempts already on the process, unchanged by
+            // this call — stable across a replay of the same failure event,
+            // which is the point: see askCustomer()'s own note.
+            $this->askCustomer($id, $billingDocumentId, $customerId, $failureCode, 'failed', (int) $process->attempts);
 
             return $this->read($id);
         }
@@ -594,6 +599,11 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 (string) $process->billing_document_id,
                 (string) $process->customer_id,
                 'no_payment_method',
+                'skipped',
+                // The row's own attempt number — already settled by the
+                // unique index above, so a replay of this same skipped
+                // attempt reads the identical value.
+                $attempt,
             );
 
             return true;
@@ -733,11 +743,31 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         );
     }
 
-    private function askCustomer(string $id, string $billingDocumentId, string $customerId, ?string $failureCode): void
+    private function askCustomer(string $id, string $billingDocumentId, string $customerId, ?string $failureCode, string $trigger, int $attempt): void
     {
         $this->announce('dunning.customer_action_required', $id, $billingDocumentId, $customerId, [
             'failure_code' => $failureCode,
         ]);
+
+        // The real address, through the Customers module's Domain contract —
+        // not a table read: which field wins (the billing profile's own
+        // invoice e-mail, or the one given at signup) is Customers' decision
+        // to make once, not Dunning's to re-derive.
+        $email = $this->customers->billingEmail($customerId);
+
+        if ($email === null) {
+            // Nobody to write to — a customer with no e-mail on file, or one
+            // who was forgotten mid-chase. Recording nothing here would look
+            // the same as ventMail being asked and staying silent; this says
+            // which one happened, in the log a stuck notice would otherwise
+            // send somebody looking at the wrong system for.
+            Log::warning('The dunning customer notice was not sent: no billing e-mail on file.', [
+                'dunning_process_id' => $id,
+                'customer_id' => $customerId,
+            ]);
+
+            return;
+        }
 
         // ventMail owns e-mail. Until it is wired up the message is logged by
         // the null mailer with its own TODO, and what matters here is that the
@@ -749,7 +779,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         // on a state that never existed. With no transaction open it runs at
         // once.
         $message = new MailMessage(
-            to: 'customer:'.$customerId,
+            to: $email,
             subject: 'Action needed on your payment',
             template: 'dunning.customer_action_required',
             data: [
@@ -759,6 +789,26 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 // written here would be a second place to keep it right.
                 'failure_code' => $failureCode,
             ],
+            // One ask, one row — a replayed `payment.failed` event or a
+            // re-run sweep reaching this same process at the same attempt
+            // count must not write (and send) a second notice. `$attempt` is
+            // stable across a replay because nothing between the two calls
+            // changes it: the failure path reads it before any attempt is
+            // recorded, and the skipped-attempt path reads it from the row
+            // its own unique index already settled.
+            //
+            // `$trigger` namespaces the two paths' counters, which are NOT
+            // the same number: `askCustomer()`'s failure-path caller passes
+            // the process's own `attempts` column, the skipped-attempt path
+            // passes the attempt row's own sequence number — two different
+            // counts that land on the same value often enough to matter. Two
+            // asks sharing one un-namespaced key collapsed into one row, and
+            // the second customer notice was silently never sent.
+            idempotencyKey: "dunning:{$id}:{$trigger}:{$attempt}",
+            // Opaque to Platform — only "this is about customer X", so an
+            // erasure request can find the row without knowing what address
+            // it went to at the time.
+            subjectRef: "customer:{$customerId}",
         );
 
         $this->database->connection()->afterCommit(function () use ($message, $id): void {

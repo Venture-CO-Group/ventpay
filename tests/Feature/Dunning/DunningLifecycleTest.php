@@ -44,6 +44,13 @@ beforeEach(function () {
     $this->context->bind($this->tenant->id);
 
     $this->documentId = $this->createBillingDocument($this->tenant->id, 'HUF');
+    $this->customerId = (string) DB::table('billing_documents')->where('id', $this->documentId)->value('customer_id');
+    // A valódi címzett a Customers modulból jön (M6 ventMail-élesítés): a
+    // legtöbb itteni teszt a levélküldés TÉNYÉT méri, nem a felbontást — a
+    // fixtúra ügyfelének ezért van e-mailje, mint minden valódi ügyfélnek.
+    // Az egy teszt, ami a hiányzó cím ágát méri, saját maga törli.
+    DB::table('customers')->where('id', $this->customerId)->update(['email' => 'anna@example.test']);
+
     $this->dunning = app(DunningProcesses::class);
 });
 
@@ -124,15 +131,16 @@ it('az ERŐS HITELESÍTÉS az ügyfélre vár — nem próbál újra némán', f
         ->and($process->next_attempt_at)->toBeNull();
 });
 
-it('az ügyfélre váró folyamatról ÉRTESÍTÉS megy — a ventMail gazdáján keresztül', function () {
+it('az ügyfélre váró folyamatról ÉRTESÍTÉS megy — a ventMail gazdáján keresztül, a VALÓDI címre', function () {
     // Nem saját levélküldés: a döntést rögzítjük, a küldést a ventMail végzi.
     // Amíg nem él, a null mailer logol — de az ITT mérendő tény az, hogy a
-    // dunning egyáltalán értesítést kér.
+    // dunning egyáltalán értesítést kér, a Customers modulból feloldott
+    // valódi e-mail címre — nem a korábbi 'customer:<id>' helyőrzőre.
     $sent = [];
 
     $mailer = Mockery::mock(Mailer::class);
     $mailer->shouldReceive('send')->andReturnUsing(function (MailMessage $message) use (&$sent): void {
-        $sent[] = $message->template;
+        $sent[] = $message;
     });
     app()->instance(Mailer::class, $mailer);
     // A folyamat a konstruktorában kapja a mailert, és a beforeEach már
@@ -141,7 +149,35 @@ it('az ügyfélre váró folyamatról ÉRTESÍTÉS megy — a ventMail gazdájá
 
     Event::dispatch(dunning_failure($this->documentId, 'authentication_required'));
 
-    expect($sent)->toBe(['dunning.customer_action_required']);
+    expect($sent)->toHaveCount(1)
+        ->and($sent[0]->template)->toBe('dunning.customer_action_required')
+        ->and($sent[0]->to)->toBe('anna@example.test');
+});
+
+it('e-mail nélküli ügyfélnek nem megy levélsor — csak Log::warning, id-kkal, a mailer meg sem szólal', function () {
+    DB::table('customers')->where('id', $this->customerId)->update(['email' => null]);
+
+    $mailer = Mockery::mock(Mailer::class);
+    $mailer->shouldNotReceive('send');
+    app()->instance(Mailer::class, $mailer);
+    app()->forgetInstance(DunningProcesses::class);
+
+    Log::spy();
+
+    Event::dispatch(dunning_failure($this->documentId, 'authentication_required'));
+
+    Log::shouldHaveReceived('warning')
+        ->withArgs(function (string $message, array $context = []): bool {
+            return array_key_exists('dunning_process_id', $context)
+                && array_key_exists('customer_id', $context)
+                // Sem a kontextus, sem az üzenet nem hordozhat e-mail címet
+                // — épp azért van log, mert nincs hova küldeni.
+                && ! str_contains($message.json_encode($context, JSON_THROW_ON_ERROR), '@');
+        });
+
+    // A döntés — hogy a folyamat ügyfélre vár — a hiányzó cím ellenére is áll:
+    // a levél hiánya nem írja át a dunning állapotát.
+    expect(DB::table('dunning_processes')->value('state'))->toBe('awaiting_customer');
 });
 
 it('UGYANARRA a bizonylatra nem nyit második folyamatot', function () {
@@ -419,6 +455,42 @@ it('a saját tranzakciója után a skipped ág TÉNYLEG elküldi a levelet', fun
     app(DunningProcesses::class)->recordAttempt($processId, 'skipped');
 
     expect($sent)->toBe(['dunning.customer_action_required']);
+});
+
+it('NIT: a "skipped" és a "failed" ág idempotencia-kulcsa MÁS névtérben van, még ha a számuk egyezik is', function () {
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+    $processId = (string) DB::table('dunning_processes')->value('id');
+
+    $sent = [];
+    $mailer = Mockery::mock(Mailer::class);
+    $mailer->shouldReceive('send')->andReturnUsing(function (MailMessage $message) use (&$sent): void {
+        $sent[] = $message;
+    });
+    app()->instance(Mailer::class, $mailer);
+    app()->forgetInstance(DunningProcesses::class);
+    $dunning = app(DunningProcesses::class);
+
+    // A "skipped" ág a kísérlet-sor SAJÁT sorszámát írja a kulcsba — ez az
+    // első kísérlet-sor, tehát 1.
+    $dunning->recordAttempt($processId, 'skipped');
+
+    // Az ügyfél helyrehozza a kártyát: egy újrapróbálható hiba visszaviszi
+    // a folyamatot active-ba, kérdezés nélkül.
+    Event::dispatch(dunning_failure($this->documentId, 'insufficient_funds'));
+
+    // Egy fel NEM oldható kódú kísérlet: a folyamat SAJÁT attempts száma —
+    // ami a "failed" ág kulcsába kerül — épp EZEN a hívláson lép 0-ról
+    // 1-re, mielőtt a recordFailure() elágazás az AskCustomer döntést
+    // meghozná. Névtér nélkül ugyanaz a szám ("1") ugyanaz a kulcs lenne,
+    // mint a fenti "skipped" kísérleté — a második levél csendben elnyelődne.
+    $dunning->recordAttempt($processId, 'failed', 'authentication_required', (string) Str::uuid());
+
+    expect($sent)->toHaveCount(2);
+
+    $keys = array_map(fn (MailMessage $message): ?string => $message->idempotencyKey, $sent);
+    sort($keys);
+
+    expect($keys)->toBe(["dunning:{$processId}:failed:1", "dunning:{$processId}:skipped:1"]);
 });
 
 it('ha a relay a payment.failed-et a kísérlet rögzítése ELŐTT hozza, a kísérlet akkor is rögzül — egyszer', function () {
