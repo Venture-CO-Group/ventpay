@@ -300,6 +300,7 @@ return [
             'payment.succeeded' => ['payment_id', 'billing_document_id', 'customer_id', 'amount_minor', 'currency'],
             'payment.failed' => ['payment_id', 'billing_document_id', 'customer_id', 'payment_state', 'failure_code', 'retryable', 'needs_customer'],
             'payment.refunded' => ['payment_id', 'refund_id', 'amount_minor', 'currency', 'reason_code', 'state'],
+            'payment.refund_reversed' => ['payment_id', 'refund_id', 'amount_minor', 'currency'],
             'payment.requires_action' => ['payment_id', 'billing_document_id', 'customer_id', 'off_session', 'action_url'],
             'dispute.opened' => ['dispute_id', 'payment_id', 'customer_id', 'state', 'amount_minor', 'currency', 'respond_by', 'exceeds_payment'],
             'dispute.lost' => ['dispute_id', 'payment_id', 'customer_id', 'billing_document_id', 'amount_minor', 'currency', 'entitlement_decision'],
@@ -335,6 +336,9 @@ return [
             'payment.succeeded',
             'payment.failed',
             'payment.refunded',
+            // A refund that came back (HUMAN-QUEUE #37): a consumer that heard
+            // `payment.refunded` has to hear that it did not stick.
+            'payment.refund_reversed',
             // Chargebacks, which a consumer app may need to act on.
             'dispute.opened',
             'dispute.lost',
@@ -990,6 +994,16 @@ return [
                     'lines' => [
                         ['account' => '2400', 'side' => 'debit', 'amount' => 'amount'],
                         ['account' => '1100', 'side' => 'credit', 'amount' => 'amount'],
+                    ],
+                ],
+                // The same refund, back (HUMAN-QUEUE #37): it failed after it
+                // went out, the money returned to our balance, and the
+                // customer is owed it again — the refund liability reopens.
+                'refund_reversed' => [
+                    'description' => 'Refund came back',
+                    'lines' => [
+                        ['account' => '1100', 'side' => 'debit', 'amount' => 'amount'],
+                        ['account' => '2400', 'side' => 'credit', 'amount' => 'amount'],
                     ],
                 ],
             ],

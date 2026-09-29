@@ -85,8 +85,13 @@ final readonly class DatabaseSettledMovements implements SettledMovements
      */
     private function refunds(Carbon $from, Carbon $until, Currency $currency): array
     {
-        return $this->table('refunds')
-            ->where('state', PaymentState::Succeeded->value)
+        $movements = $this->table('refunds')
+            // Succeeded, OR went out and came back (HUMAN-QUEUE #37): the
+            // money left on `refunded_at` either way, and the provider's
+            // ledger keeps that movement after the refund fails.
+            ->where(fn (Builder $query) => $query
+                ->where('state', PaymentState::Succeeded->value)
+                ->orWhereNotNull('reversed_at'))
             ->where('currency', $currency->code)
             ->whereNotNull('gateway_reference')
             ->where('refunded_at', '>=', $from)
@@ -101,6 +106,28 @@ final readonly class DatabaseSettledMovements implements SettledMovements
                 occurredAt: Carbon::parse((string) $row->refunded_at),
             ))
             ->all();
+
+        // And back: a separate movement on its own day, as the provider books
+        // its `refund_failure` — netted, a refund in one month reversed in the
+        // next would vanish from both.
+        foreach (
+            $this->table('refunds')
+                ->where('currency', $currency->code)
+                ->whereNotNull('gateway_reference')
+                ->whereNotNull('reversed_at')
+                ->where('reversed_at', '>=', $from)
+                ->where('reversed_at', '<', $until)
+                ->get() as $row
+        ) {
+            $movements[] = new SettledMovement(
+                gatewayReference: (string) $row->gateway_reference,
+                type: BalanceTransactionType::RefundReversal,
+                amount: Money::of((int) $row->amount_minor, $currency),
+                occurredAt: Carbon::parse((string) $row->reversed_at),
+            );
+        }
+
+        return $movements;
     }
 
     /**

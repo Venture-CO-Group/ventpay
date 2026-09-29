@@ -76,6 +76,18 @@ A `dunning.recovered` / `.exhausted` `reason` mezője `[not published]` — a
 nyelvi szabály (szabad szöveg nem megy ki) szerint, akkor is, ha egy kód áll
 benne. Ha egy fogyasztónak kell az ok, azt külön, kódlistaként vesszük fel.
 
+### 3.0.0.1 `payment.refund_reversed` és `dispute.won.funds_withdrawn` (2026-09-29)
+
+**Új esemény: `payment.refund_reversed`** (HUMAN-QUEUE #37). Egy visszatérítés
+kimehet (`payment.refunded`), és utólag elbukhat — például megszűnt kártyán. A
+pénz ilyenkor visszajön, és a vevőnek újra jár. Aki a `payment.refunded`-re
+épít (pl. „visszautaltuk” üzenet), annak ezt is hallania kell. Mezők:
+`payment_id`, `refund_id`, `amount_minor`, `currency`.
+
+**Új mező: `dispute.won.funds_withdrawn`** (HUMAN-QUEUE #28). Egy lezárt
+inquiry is `won`-ként zárul, pedig pénz sosem ment el. `false` esetén nem egy
+visszanyert chargebackről van szó.
+
 ### 3.0 A `billing_document.*` események forrása (M6.4b)
 
 A `billing_document.finalized`, `.paid` és `.voided` mostantól `source` mezőt

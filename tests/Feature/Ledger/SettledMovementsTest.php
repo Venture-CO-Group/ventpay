@@ -460,3 +460,31 @@ it('a visszatérítés a SZOLGÁLTATÓ óráján van datálva, nem a miénken', 
     expect($refunds)->toHaveCount(1)
         ->and($refunds[0]->amount->amountMinor)->toBe(-10_000);
 });
+
+it('a visszajött visszatérítés KÉT mozgás, két napon — a kimenő nem tűnik el (HUMAN-QUEUE #37)', function () {
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $refund = $this->payments->refund($payment->id, Money::of(10_000, $this->huf), 'requested_by_customer', 'ticket-1');
+
+    // Egy kiment visszatérítés, ami később elbukott: a sor úgy, ahogy a
+    // Payments a szolgáltató válasza után rögzíti.
+    DB::table('refunds')->where('id', $refund->id)->update([
+        'state' => 'failed',
+        'gateway_reference' => DB::raw("coalesce(gateway_reference, 're_teszt')"),
+        'refunded_at' => Carbon::parse('2026-04-02T10:00:00Z'),
+        'reversed_at' => Carbon::parse('2026-04-20T10:00:00Z'),
+    ]);
+
+    $movements = $this->movements->between($this->from, $this->until, $this->huf);
+    $types = array_map(fn ($m): string => $m->type->value, $movements);
+    $total = array_sum(array_map(fn ($m): int => $m->amount->amountMinor, $movements));
+
+    expect($types)->toEqualCanonicalizing(['charge', 'refund', 'refund_reversal'])
+        // 31 000 be, 10 000 ki, 10 000 vissza.
+        ->and($total)->toBe(31_000);
+
+    // Az ablakok külön: a visszatérítés áprilisban kiment, a visszajövetel
+    // egy olyan ablakban is önállóan látszik, ami a kimenőt már nem fedi.
+    $late = $this->movements->between(Carbon::parse('2026-04-15T00:00:00Z'), $this->until, $this->huf);
+
+    expect(array_map(fn ($m): string => $m->type->value, $late))->toBe(['refund_reversal']);
+});

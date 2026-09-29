@@ -243,6 +243,7 @@ it('van aranyminta, és minden kötelező forgatókönyv megvan', function () {
     // elmozdult árfolyammal: a visszafordítás az EREDETI jegyzésen vált át,
     // különben a forint-oszlop — a főkönyv — maradványt tart. A 19–24. a
     // token-lánc ÁFÁ-ja (M6.4b): egycélú utalvány, az ÁFA a vásárláskor. A
-    // 25. a részfogyasztás utáni jóváírás (M6.4b PR 6).
-    expect(ledger_scenarios())->toHaveCount(25);
+    // 25. a részfogyasztás utáni jóváírás (M6.4b PR 6). A 26. a visszatérítés,
+    // ami visszajött (HUMAN-QUEUE #37): a kötelezettség újra megnyílik.
+    expect(ledger_scenarios())->toHaveCount(26);
 });

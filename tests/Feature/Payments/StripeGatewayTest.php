@@ -1078,6 +1078,22 @@ it('a MEGNYERT vita nem ugyanaz, mint az elvesztett', function () {
         ->toBe(BalanceTransactionType::DisputeReversal);
 });
 
+it('a BUKOTT visszatérítés ellentétele a visszatérítésre mutat, visszajövetelként (HUMAN-QUEUE #37)', function () {
+    // A `refund_failure` eddig a fel nem sorolt ágra ment (`Other`), és a
+    // rekonciliáció kihagyta — a visszatérítés közben nálunk is eltűnt.
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response(balance_page(
+        ['id' => 're_1', 'object' => 'refund', 'payment_intent' => 'pi_1'],
+        type: 'refund_failure',
+        amount: 1_000_000,
+    ))]);
+
+    $page = $this->gateway->balanceTransactions(now()->subDay(), now(), 'HUF');
+
+    expect($page->transactions[0]->sourceReference)->toBe('re_1')
+        ->and($page->transactions[0]->type)->toBe(BalanceTransactionType::RefundReversal)
+        ->and($page->transactions[0]->gross->amountMinor)->toBe(10_000);
+});
+
 it('a devizás terhelésnél a megjelenítési összeg is megvan', function () {
     Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response(balance_page(
         ['id' => 'ch_1', 'object' => 'charge', 'payment_intent' => 'pi_1', 'currency' => 'huf', 'amount' => 3_100_000]

@@ -812,6 +812,9 @@ final class StripeGateway implements PaymentGateway
         return match ($row['type'] ?? null) {
             'charge', 'payment' => BalanceTransactionType::Charge,
             'refund', 'payment_refund' => BalanceTransactionType::Refund,
+            // A refund that failed after it went out: the money comes back,
+            // keyed on the refund's own `re_…` like the refund itself.
+            'refund_failure' => BalanceTransactionType::RefundReversal,
             // A dispute and its reversal are both `adjustment`; the sign is
             // what tells them apart, because money leaving on a lost dispute
             // comes back when it is won. Read as one type, a won dispute

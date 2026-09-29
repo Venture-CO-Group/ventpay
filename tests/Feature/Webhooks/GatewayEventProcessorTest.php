@@ -590,3 +590,63 @@ function webhook_refund_key(): string
 {
     return (string) DB::table('refunds')->value('idempotency_key');
 }
+
+it('a KIMENT, majd elbukott visszatérítés visszajött pénz — mindkét dátum megmarad, és a főkönyv visszakönyvel (HUMAN-QUEUE #37)', function () {
+    $refundReference = 're_3Oq1aB2eZvKYlo2C0qrstuvw';
+    $status = 'succeeded';
+
+    Http::fake(function (Request $request) use ($refundReference, &$status) {
+        $url = $request->url();
+
+        if (str_contains($url, '/payment_intents')) {
+            return Http::response(webhook_intent_response('payment_intent_succeeded'));
+        }
+
+        $refund = [
+            'id' => $refundReference,
+            'object' => 'refund',
+            'amount' => 1_000_000,
+            'currency' => 'huf',
+            'status' => $status,
+            'metadata' => ['ventpay_refund_id' => webhook_refund_key()],
+        ];
+
+        return $request->method() === 'POST'
+            ? Http::response($refund)
+            : Http::response(['object' => 'list', 'data' => [$refund]]);
+    });
+
+    $huf = new Currency('HUF', 0);
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+    $refund = $this->payments->refund($payment->id, Money::of(10_000, $huf), 'requested_by_customer', 'ticket-1');
+    $refundedAt = DB::table('refunds')->where('id', $refund->id)->value('refunded_at');
+
+    expect(DB::table('refunds')->where('id', $refund->id)->value('state'))->toBe('succeeded')
+        ->and($refundedAt)->not->toBeNull();
+
+    // A kártya megszűnt; a szolgáltató `refund_failure`-t könyvel.
+    $status = 'failed';
+    Carbon::setTestNow(Carbon::now()->addDays(3));
+    $this->processor->process(webhook_stored_event('refund.failed', $refundReference));
+
+    $row = DB::table('refunds')->where('id', $refund->id)->first();
+
+    expect($row->state)->toBe('failed')
+        // Az első mozgás napja NEM tűnik el — a szolgáltató könyvében áll.
+        ->and($row->refunded_at)->toBe($refundedAt)
+        ->and($row->reversed_at)->not->toBeNull()
+        ->and(DB::table('outbox_events')->where('name', 'payment.refund_reversed')->count())->toBe(1)
+        // Nem „soha ki nem ment" visszatérítés.
+        ->and(DB::table('outbox_events')->where('name', 'payment.refund_failed')->count())->toBe(0)
+        ->and(DB::table('audit_logs')->where('action', 'payment.refund_reversed')->count())->toBe(1);
+
+    // Egy visszajátszott értesítés semmit nem töröl és nem ismétel.
+    Carbon::setTestNow(Carbon::now()->addDay());
+    $this->processor->process(webhook_stored_event('refund.failed', $refundReference, Carbon::now()->getTimestamp()));
+
+    $again = DB::table('refunds')->where('id', $refund->id)->first();
+
+    expect($again->refunded_at)->toBe($refundedAt)
+        ->and($again->reversed_at)->toBe($row->reversed_at)
+        ->and(DB::table('outbox_events')->where('name', 'payment.refund_reversed')->count())->toBe(1);
+});

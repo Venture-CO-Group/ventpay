@@ -896,11 +896,28 @@ final class DatabasePayments implements Payments
             ]);
         }
 
-        $this->database->connection()->transaction(function () use ($refund, $found, $state, $now): void {
+        // HUMAN-QUEUE #37: a refund that had gone out and now failed is money
+        // that CAME BACK, not a refund that never happened. Its first date
+        // stays — the provider's ledger keeps that movement — and the return
+        // is a movement of its own, which the ledger books back.
+        $reversed = $refund->state === PaymentState::Succeeded && $state->isFinal() && ! $state->isSettled();
+
+        if (! $state->isSettled() && $this->table('refunds')->where('id', $refund->id)->whereNotNull('reversed_at')->exists()) {
+            // Already came back, and the provider says so again — a replayed
+            // notification. Clearing either date here would erase both
+            // movements the provider's ledger still holds.
+            return $this->refundFrom($this->table('refunds')->where('id', $refund->id)->first());
+        }
+
+        $this->database->connection()->transaction(function () use ($refund, $found, $state, $now, $reversed): void {
             $this->table('refunds')->where('id', $refund->id)->update([
                 'state' => $state->value,
                 'gateway_reference' => $found->reference === '' ? null : $found->reference,
-                'refunded_at' => $state->isSettled() ? ($found->settledAt ?? $now) : null,
+                'refunded_at' => $state->isSettled() ? ($found->settledAt ?? $now) : ($reversed ? $refund->refundedAt : null),
+                // The provider says a refund failed, not when; our clock is
+                // the best there is (the reconciliation may place it a day
+                // off — HUMAN-QUEUE #34's sandbox run is where to check).
+                'reversed_at' => $reversed ? $now : null,
                 // Cleared when it settled, kept otherwise: a settled refund
                 // carrying the reason its first attempt went unanswered is the
                 // kind of stale field a reconciliation reads and believes.
@@ -925,6 +942,35 @@ final class DatabasePayments implements Payments
                     ]),
                     'payment.refunded:'.$refund->id,
                 );
+
+                return;
+            }
+
+            if ($reversed) {
+                $first = $this->outbox->recordOnce(
+                    new OutboxEvent('payment.refund_reversed', [
+                        'payment_id' => $refund->paymentId,
+                        'refund_id' => $refund->id,
+                        'amount_minor' => $refund->amount->amountMinor,
+                        'currency' => $refund->amount->currency->code,
+                    ]),
+                    'payment.refund_reversed:'.$refund->id,
+                );
+
+                if ($first) {
+                    $this->audit->record(
+                        action: 'payment.refund_reversed',
+                        resourceType: 'refund',
+                        resourceId: $refund->id,
+                        actor: $this->actors->actor(),
+                        changes: [
+                            'payment_id' => $refund->paymentId,
+                            'amount_minor' => $refund->amount->amountMinor,
+                            'currency' => $refund->amount->currency->code,
+                            'failure_code' => $this->refundFailureCode($refund->id),
+                        ],
+                    );
+                }
 
                 return;
             }
@@ -1747,6 +1793,14 @@ final class DatabasePayments implements Payments
 
         if ($from !== $found->state && ! $from->isResolved()) {
             if (self::disputeRank($found->state) <= self::disputeRank($from)) {
+                // Silent would make the day the provider really steps back
+                // invisible; a line is enough to notice it.
+                Log::info('A dispute answer was behind the recorded state; nothing written.', [
+                    'gateway_reference' => $gatewayReference,
+                    'recorded' => $from->value,
+                    'answered' => $found->state->value,
+                ]);
+
                 return;
             }
 
