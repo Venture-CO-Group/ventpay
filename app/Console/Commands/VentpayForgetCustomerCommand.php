@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Modules\Customers\Application\ForgetCustomer;
+use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\CustomerNotForgettable;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\MaintenanceLog;
@@ -34,7 +35,14 @@ use InvalidArgumentException;
  *   rests on (for a sole trader the number identifies a person; a check a
  *   determination cites is tax evidence and stays);
  * - billed usage references, reduced to the `[retention]` marker the usage
- *   trigger allows.
+ *   trigger allows;
+ * - `mail_dispatches` rows addressed to the customer's billing e-mail (M6
+ *   ventMail activation review): the row carries the recipient address and
+ *   the template's own variables in full, matched by the address itself —
+ *   captured BEFORE the application half runs, because `Customers::forget()`
+ *   clears it, and there is no `customer_id` column on the table to join on.
+ *   A customer with no address on file has nothing to match, and nothing is
+ *   touched.
  *
  * Documents, payments, tax determinations, the ledger and fiscal documents
  * are not touched: they are the accounting record (eight years).
@@ -65,7 +73,7 @@ final class VentpayForgetCustomerCommand extends Command
         parent::__construct();
     }
 
-    public function handle(TenantContext $context, ForgetCustomer $forget, DatabaseManager $database): int
+    public function handle(TenantContext $context, ForgetCustomer $forget, Customers $customers, DatabaseManager $database): int
     {
         $customerId = (string) $this->argument('customer');
         $tenantId = (string) $this->option('tenant');
@@ -109,6 +117,12 @@ final class VentpayForgetCustomerCommand extends Command
                 ->values()
                 ->all();
 
+            // Also before the application half clears it: mail_dispatches
+            // rows are matched by the address they were actually sent to,
+            // through the same Domain contract Dunning itself reads — not a
+            // second, re-derived reading of the same two columns.
+            $email = $context->runFor($tenantId, fn (): ?string => $customers->billingEmail($customerId));
+
             try {
                 $unreached = $context->runFor($tenantId, fn (): int => $forget->handle($customerId));
             } catch (CustomerNotForgettable|InvalidArgumentException $e) {
@@ -117,7 +131,7 @@ final class VentpayForgetCustomerCommand extends Command
                 return self::FAILURE;
             }
 
-            $counts = $owner->transaction(fn (): array => $this->scrub($owner, $connectionName, $tenantId, $customerId, $vatNumbers));
+            $counts = $owner->transaction(fn (): array => $this->scrub($owner, $connectionName, $tenantId, $customerId, $vatNumbers, $email));
         } finally {
             // Reset whatever happened: a reused owner connection must not run
             // its next job inside this tenant.
@@ -125,8 +139,8 @@ final class VentpayForgetCustomerCommand extends Command
         }
 
         $this->info(sprintf(
-            'Customer %s forgotten. Cleared: %d change reason(s)/note(s), %d audit row(s), %d entitlement snapshot(s), %d VIES check(s), %d usage reference(s).',
-            $customerId, $counts['events'], $counts['audit'], $counts['snapshots'], $counts['checks'], $counts['usage'],
+            'Customer %s forgotten. Cleared: %d change reason(s)/note(s), %d audit row(s), %d entitlement snapshot(s), %d VIES check(s), %d usage reference(s), %d mail dispatch row(s).',
+            $customerId, $counts['events'], $counts['audit'], $counts['snapshots'], $counts['checks'], $counts['usage'], $counts['mail'],
         ));
 
         if ($unreached > 0) {
@@ -147,9 +161,9 @@ final class VentpayForgetCustomerCommand extends Command
      * repository says production is not) would otherwise reach every tenant.
      *
      * @param  list<string>  $vatNumbers
-     * @return array{events: int, audit: int, snapshots: int, checks: int, usage: int}
+     * @return array{events: int, audit: int, snapshots: int, checks: int, usage: int, mail: int}
      */
-    private function scrub(ConnectionInterface $owner, string $connectionName, string $tenantId, string $customerId, array $vatNumbers): array
+    private function scrub(ConnectionInterface $owner, string $connectionName, string $tenantId, string $customerId, array $vatNumbers, ?string $email): array
     {
         $subscriptions = $owner->table('subscriptions')->where('tenant_id', $tenantId)->where('customer_id', $customerId)->pluck('id')->all();
         $methods = $owner->table('payment_methods')->where('tenant_id', $tenantId)->where('customer_id', $customerId)->pluck('id')->all();
@@ -201,7 +215,16 @@ final class VentpayForgetCustomerCommand extends Command
             ->where('reference', 'not like', self::RETENTION.'%')
             ->update(['reference' => $owner->raw("'".self::RETENTION."-' || id")]);
 
-        $counts = compact('events', 'audit', 'snapshots', 'checks', 'usage');
+        // The row carries the address and the template's own variables in
+        // full (no `customer_id` column to join on — see the class docblock)
+        // so a caller with none on file has nothing to match, and nothing is
+        // touched: `WHERE ... = null` matches no row, which reads right here.
+        $mail = $email === null ? 0 : $owner->table('mail_dispatches')
+            ->where('tenant_id', $tenantId)
+            ->where('to', $email)
+            ->delete();
+
+        $counts = compact('events', 'audit', 'snapshots', 'checks', 'usage', 'mail');
 
         // In the same transaction: thinning append-only tables is exactly
         // the operation that has to leave a record of itself. Counts and ids,

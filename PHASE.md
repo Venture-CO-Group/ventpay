@@ -18,6 +18,21 @@
 | M5 — Admin UI, reporting, SDK | ✅ kész (2026-09-29) | `m5` |
 | M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész; #83 ✅) | — |
 
+## M6.7 — ventMail élesítés, a ventPay oldala (2026-09-29)
+
+- A `VentMailMailer` a ventMail valódi szerződése szerint küld (`docs/openapi/ventmail-v1.yaml` a ventmail
+  repóban): Bearer API-kulcs, `Idempotency-Key`, tárolt sablon, `v:*` változók. A `VENTMAIL_ENABLED`
+  kapcsoló mögött van, alapértelmezés a null driver.
+- A küldés soha nem szinkron: egy `mail_dispatches` sor (RLS) és egy id-t kapó job, saját `mail` sorral.
+  A 4xx végleges, nincs újrapróbálás; az 5xx és a timeout a sor backoffjával próbál újra. A napló nem
+  tartalmaz címzettet és adatot.
+- A behajtási levél címzettje a Customers Domain `billingEmail()`-jéből jön. Cím nélkül nincs levél,
+  csak figyelmeztetés.
+- A személyes adat vége: 30 napos megőrzés (`ventpay:prune-mail-dispatches`), és a `forget-customer`
+  a sorokat is törli.
+- Útközben javítva: szinkron sorban a job már nem oldja fel a hívó bérlő-kötését.
+- Az emberi lépések: HUMAN-QUEUE #99.
+
 ## M5 lezárva (2026-09-29)
 
 A DoD (`docs/ventpay-fejlesztesi-terv.md`, M5) négy pontja — a negyedik az `m5` tag, amely a lezáró PR merge-commitjára kerül:

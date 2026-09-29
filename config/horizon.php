@@ -284,6 +284,30 @@ return [
             'nice' => 0,
         ],
 
+        /*
+         * ventMail sends, on their own workers.
+         *
+         * Separate for the same reason invoicing is: a slow or unreachable
+         * ventMail must not sit in front of a payment notification or a
+         * fiscal document, and a monthly report must not sit in front of a
+         * mail either — a dunning notice is the reason this queue exists.
+         */
+        'ventpay-mail' => [
+            'connection' => 'redis',
+            'queue' => ['mail'],
+            'balance' => 'auto',
+            'autoScalingStrategy' => 'time',
+            'maxProcesses' => 2,
+            'maxTime' => 0,
+            'maxJobs' => 0,
+            'memory' => 128,
+            // The job's own tries win; this is the floor for anything that
+            // reaches the queue without asking.
+            'tries' => 5,
+            'timeout' => 30,
+            'nice' => 0,
+        ],
+
         'ventpay-default' => [
             'connection' => 'redis',
             'queue' => ['default'],

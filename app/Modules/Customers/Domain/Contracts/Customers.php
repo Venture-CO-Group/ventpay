@@ -88,6 +88,21 @@ interface Customers
     public function billingTaxIdentity(string $customerId): ?TaxIdentityRef;
 
     /**
+     * The address a payment or dunning notice should reach.
+     *
+     * The billing profile's own `invoice_email` when one has been recorded —
+     * a customer may want statements at a different address than the one
+     * they signed up with — the address given at `create()` otherwise. Null
+     * when neither exists, which a caller reading this to decide whether to
+     * send anything at all must be able to tell apart from an empty string.
+     *
+     * Also null once `forget()` has run: it clears both fields, on purpose,
+     * and a notice that still reached a forgotten customer would undo the
+     * erasure a mail at a time.
+     */
+    public function billingEmail(string $customerId): ?string;
+
+    /**
      * Empties the customer's personal data in place (M6.6; the model of
      * HUMAN-QUEUE #10): the name becomes a placeholder, the e-mail and the
      * consuming app's reference go, every address and tax identity is

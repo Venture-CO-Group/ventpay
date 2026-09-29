@@ -85,6 +85,11 @@ final class CustomersWithHook implements Customers
         return $this->inner->billingTaxIdentity($customerId);
     }
 
+    public function billingEmail(string $customerId): ?string
+    {
+        return $this->inner->billingEmail($customerId);
+    }
+
     public function forget(string $customerId): void
     {
         $this->inner->forget($customerId);

@@ -145,6 +145,14 @@ Schedule::command('ventpay:prune-failed-jobs')
     ->dailyAt('03:30')
     ->name('ventpay:prune-failed-jobs');
 
+// M6 ventMail activation review: `mail_dispatches` has a retention period
+// too, and it is personal data by construction — the recipient address and
+// the template's own variables — unlike this command's siblings above. On
+// the owner connection for the same reason: no DELETE grant, deliberately.
+Schedule::command('ventpay:prune-mail-dispatches')
+    ->dailyAt('03:35')
+    ->name('ventpay:prune-mail-dispatches');
+
 // M6.6d: token movements that net to zero, folded into an opening row
 // (HUMAN-QUEUE #54). Every balance stays; the check runs inside the fold.
 Schedule::command('ventpay:compact-tokens')

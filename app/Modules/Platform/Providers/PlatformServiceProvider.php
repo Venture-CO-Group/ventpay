@@ -264,6 +264,22 @@ final class PlatformServiceProvider extends ModuleServiceProvider
      * a tenant leaves it bound — in this process and in the database session —
      * and the next job, if it forgets to bind, reads and writes as the
      * previous tenant with no error anywhere.
+     *
+     * `JobProcessed`/`JobFailed` fire for the sync connection too — and there
+     * the job runs INSIDE the call that dispatched it, not in a worker's next
+     * iteration. `VentMailMailer::send()` dispatching `SendVentMailMessage`
+     * synchronously (QUEUE_CONNECTION=sync, in tests and any environment that
+     * runs one by choice) found this the hard way: forgetting here cleared
+     * the CALLER's own tenant out from under it, not a worker's — a
+     * `Dunning\Infrastructure\DatabaseDunningProcesses::askCustomer()` caller
+     * reading its own state right after came back with nothing, because the
+     * mail sent from inside its `afterCommit()` had just run a job "between
+     * jobs" that was, from every other point of view, still this one call.
+     *
+     * So only a connection whose driver is not `sync` counts as a worker
+     * having moved on — `Queue::looping()`, unaffected, is the sync-safe half
+     * of this: it fires between a real worker's own iterations regardless of
+     * driver, which is exactly where the release belongs.
      */
     private function releaseTenantBetweenJobs(): void
     {
@@ -276,8 +292,17 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         };
 
         Queue::looping($forget);
-        Event::listen(JobProcessed::class, $forget);
-        Event::listen(JobFailed::class, $forget);
+
+        $forgetIfWorker = function (JobProcessed|JobFailed $event) use ($forget): void {
+            if (Config::get("queue.connections.{$event->connectionName}.driver") === 'sync') {
+                return;
+            }
+
+            $forget();
+        };
+
+        Event::listen(JobProcessed::class, $forgetIfWorker);
+        Event::listen(JobFailed::class, $forgetIfWorker);
     }
 
     /**

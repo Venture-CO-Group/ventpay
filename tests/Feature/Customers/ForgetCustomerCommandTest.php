@@ -89,6 +89,49 @@ it('a naplókból is kitakarítja a személyt, és ami adóbizonyíték, azt meg
         ->and(DB::table('maintenance_runs')->where('command', 'ventpay:forget-customer')->count())->toBe(1);
 });
 
+it('a mail_dispatches sorokat is törli, amik az ügyfél e-mail címére mentek', function () {
+    $now = now();
+    $matching = (string) Str::uuid();
+    $other = (string) Str::uuid();
+
+    DB::table('mail_dispatches')->insert([
+        [
+            'id' => $matching, 'tenant_id' => $this->tenant->id, 'to' => 'anna@example.test',
+            'subject' => 'Action needed on your payment', 'template' => 'dunning.customer_action_required',
+            'data' => '{}', 'status' => 'sent', 'attempts' => 1, 'created_at' => $now, 'updated_at' => $now,
+        ],
+        [
+            'id' => $other, 'tenant_id' => $this->tenant->id, 'to' => 'masvalaki@example.test',
+            'subject' => 'Action needed on your payment', 'template' => 'dunning.customer_action_required',
+            'data' => '{}', 'status' => 'sent', 'attempts' => 1, 'created_at' => $now, 'updated_at' => $now,
+        ],
+    ]);
+
+    $this->artisan('ventpay:forget-customer', ['customer' => $this->customer, '--tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful();
+
+    expect(DB::table('mail_dispatches')->where('id', $matching)->exists())->toBeFalse()
+        ->and(DB::table('mail_dispatches')->where('id', $other)->exists())->toBeTrue();
+});
+
+it('e-mail nélküli ügyfélre nem nyúl a mail_dispatches táblához', function () {
+    $other = app(Customers::class)->create('Nincs email Kft.')->id;
+
+    $now = now();
+    $unrelated = (string) Str::uuid();
+
+    DB::table('mail_dispatches')->insert([
+        'id' => $unrelated, 'tenant_id' => $this->tenant->id, 'to' => 'masvalaki@example.test',
+        'subject' => 's', 'template' => 't', 'data' => '{}', 'status' => 'sent', 'attempts' => 1,
+        'created_at' => $now, 'updated_at' => $now,
+    ]);
+
+    $this->artisan('ventpay:forget-customer', ['customer' => $other, '--tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful();
+
+    expect(DB::table('mail_dispatches')->where('id', $unrelated)->exists())->toBeTrue();
+});
+
 it('a döntésre nem hivatkozó VIES-ellenőrzést törli, ha az adószámot más vevő nem használja', function () {
     // A kolléga (ugyanaz a szám, más írásmóddal) előbb elmegy — onnantól a
     // szám csak Annáé, és az ő kérésére a gyorsítótár is mehet.

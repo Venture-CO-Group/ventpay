@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Dunning\Infrastructure;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Dunning\Domain\DunningAttemptInFlight;
 use App\Modules\Dunning\Domain\DunningClaim;
@@ -57,6 +58,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         private Tenants $tenantRecords,
         private Payments $payments,
         private BillingDocuments $documents,
+        private Customers $customers,
         private Outbox $outbox,
         private Mailer $mailer,
         private AuditLog $audit,
@@ -739,6 +741,26 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
             'failure_code' => $failureCode,
         ]);
 
+        // The real address, through the Customers module's Domain contract —
+        // not a table read: which field wins (the billing profile's own
+        // invoice e-mail, or the one given at signup) is Customers' decision
+        // to make once, not Dunning's to re-derive.
+        $email = $this->customers->billingEmail($customerId);
+
+        if ($email === null) {
+            // Nobody to write to — a customer with no e-mail on file, or one
+            // who was forgotten mid-chase. Recording nothing here would look
+            // the same as ventMail being asked and staying silent; this says
+            // which one happened, in the log a stuck notice would otherwise
+            // send somebody looking at the wrong system for.
+            Log::warning('The dunning customer notice was not sent: no billing e-mail on file.', [
+                'dunning_process_id' => $id,
+                'customer_id' => $customerId,
+            ]);
+
+            return;
+        }
+
         // ventMail owns e-mail. Until it is wired up the message is logged by
         // the null mailer with its own TODO, and what matters here is that the
         // decision to notify is recorded and testable rather than implied.
@@ -749,7 +771,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         // on a state that never existed. With no transaction open it runs at
         // once.
         $message = new MailMessage(
-            to: 'customer:'.$customerId,
+            to: $email,
             subject: 'Action needed on your payment',
             template: 'dunning.customer_action_required',
             data: [

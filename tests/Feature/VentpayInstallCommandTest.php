@@ -73,7 +73,7 @@ it('nem tölt ki egyetlen szolgáltatói hitelesítő adatot sem', function () {
     $pairs = env_pairs((string) $this->envFile);
 
     foreach ([
-        'STRIPE_SECRET', 'STRIPE_WEBHOOK_SECRET', 'SZAMLAZZ_AGENT_KEY',
+        'STRIPE_SECRET', 'STRIPE_WEBHOOK_SECRET', 'SZAMLAZZ_AGENT_KEY', 'VENTMAIL_API_KEY',
         'VENTSSO_ISSUER', 'VENTSSO_CLIENT_ID', 'VENTSSO_CLIENT_SECRET',
     ] as $key) {
         expect($pairs[$key])->toBe('', "{$key} nem maradt üres");

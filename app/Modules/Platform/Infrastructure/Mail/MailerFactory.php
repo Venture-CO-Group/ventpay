@@ -29,6 +29,7 @@ final class MailerFactory
 
         return match ($driver) {
             'null' => $this->container->make(NullMailer::class),
+            'ventmail' => $this->container->make(VentMailMailer::class),
             default => throw new RuntimeException("No mailer named '{$driver}' exists yet — ventMail is not wired up."),
         };
     }

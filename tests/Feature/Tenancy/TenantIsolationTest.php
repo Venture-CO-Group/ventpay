@@ -6,8 +6,11 @@ use App\Modules\Identity\Infrastructure\Eloquent\WorkspaceMember;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Tenancy\TenantContextMissing;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
+use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Jobs\Job;
 use Illuminate\Support\Facades\DB;
@@ -194,6 +197,23 @@ it('a jobok között elengedi a tenantot', function () {
     expect($this->context->has())->toBeFalse();
 });
 
+it('szinkron sorban lefutott jobon NEM oldja fel a hívó tenant-kötését', function () {
+    // QUEUE_CONNECTION=sync (phpunit.xml): a dispatch() itt AZONNAL lefut,
+    // ugyanabban a hívásban, ami elindította — nem egy worker következő
+    // körében. A JobProcessed esemény ettől függetlenül kilövődik (a sync
+    // driver is felemeli), tehát az számít, hogy melyik KAPCSOLAT dolgozta
+    // fel a jobot, nem az, hogy az esemény megvolt-e. A fenti teszt a
+    // 'redis' ágat méri; ez a sync ágat — a `VentMailMailer::send()`
+    // szinkron dispatch-a pont ezt az esetet futtatta bele a hívó
+    // tenant-kötésének elvesztésébe, mielőtt ezt javítottuk.
+    $this->context->bind($this->alpha->id);
+
+    TenantIsolationTest_TrivialSyncJob::dispatch();
+
+    expect($this->context->has())->toBeTrue()
+        ->and($this->context->id())->toBe($this->alpha->id);
+});
+
 it('a bérlő-azonosítót KANONIZÁLJA, mert egy UUID-nak több helyesírása van', function () {
     // A `Str::isUuid` kis- és nagybetűset egyaránt elfogad, és a Postgres az
     // `uuid` OSZLOPOKNÁL kanonizál — tehát a policy-knek a két helyesírás
@@ -215,3 +235,14 @@ it('a bérlő-azonosítót KANONIZÁLJA, mert egy UUID-nak több helyesírása v
     expect((string) DB::scalar('select current_setting(?, true)', [(string) config('ventpay.tenancy.session_variable')]))
         ->toBe(strtolower($tenant->id));
 });
+
+/**
+ * A job, aminek nincs dolga — csak a sync kapcsolat JobProcessed eseményét
+ * kell kiváltania, valós munka nélkül.
+ */
+final class TenantIsolationTest_TrivialSyncJob implements ShouldQueue
+{
+    use Dispatchable, Queueable;
+
+    public function handle(): void {}
+}

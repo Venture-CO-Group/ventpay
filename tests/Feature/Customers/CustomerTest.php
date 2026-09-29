@@ -43,6 +43,32 @@ it('a számlázási profil a címhez köti az országot', function () {
     expect($this->customers->billingCountry($this->customerId))->toBe('HU');
 });
 
+it('a számlaposta a feliratkozáskori e-mailre esik vissza, ha nincs profil-cím beállítva', function () {
+    // A Dunning egyetlen forrásból olvassa a címzettet (Platform Domainen
+    // át nem lép), tehát ennek a metódusnak KELL válaszolnia, amikor csak a
+    // create()-kori e-mail létezik.
+    expect($this->customers->billingEmail($this->customerId))->toBe('szamla@kovacsbt.test');
+});
+
+it('a számlázási profil invoice_email-je előnyt élvez a feliratkozáskori címmel szemben', function () {
+    $addressId = $this->customers->setBillingAddress($this->customerId, 'HU', '1052', 'Budapest', 'Váci utca 1.');
+    $this->customers->setBillingProfile($this->customerId, 'HUF', billingAddressId: $addressId, invoiceEmail: 'szamlazas@kovacsbt.test');
+
+    expect($this->customers->billingEmail($this->customerId))->toBe('szamlazas@kovacsbt.test');
+});
+
+it('e-mail nélküli ügyfélre null-t ad, nem üres sztringet', function () {
+    $id = $this->customers->create('Nincs e-mail Kft.')->id;
+
+    expect($this->customers->billingEmail($id))->toBeNull();
+});
+
+it('elfelejtett ügyfélre null-t ad — a forget() mindkét mezőt kiüríti', function () {
+    $this->customers->forget($this->customerId);
+
+    expect($this->customers->billingEmail($this->customerId))->toBeNull();
+});
+
 it('nem ISO országkódot nem fogad el', function () {
     expect(fn () => $this->customers->setBillingAddress($this->customerId, 'Magyarország'))
         ->toThrow(InvalidArgumentException::class);

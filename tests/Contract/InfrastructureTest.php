@@ -138,7 +138,7 @@ it('a példa env fájlban egyetlen szolgáltatói titok sincs kitöltve', functi
 
     foreach ($lines as $line) {
         foreach ([
-            'STRIPE_SECRET', 'STRIPE_WEBHOOK_SECRET', 'SZAMLAZZ_AGENT_KEY',
+            'STRIPE_SECRET', 'STRIPE_WEBHOOK_SECRET', 'SZAMLAZZ_AGENT_KEY', 'VENTMAIL_API_KEY',
             'VENTSSO_ISSUER', 'VENTSSO_CLIENT_ID', 'VENTSSO_CLIENT_SECRET',
             'APP_KEY', 'MEILISEARCH_KEY', 'REVERB_APP_KEY', 'REVERB_APP_SECRET',
             'DB_PASSWORD', 'DEV_BASIC_AUTH_USER', 'DEV_BASIC_AUTH_HASH',

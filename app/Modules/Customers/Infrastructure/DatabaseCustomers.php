@@ -341,6 +341,21 @@ final class DatabaseCustomers implements Customers
         );
     }
 
+    public function billingEmail(string $customerId): ?string
+    {
+        $invoiceEmail = $this->table('customer_billing_profiles')
+            ->where('customer_id', $customerId)
+            ->value('invoice_email');
+
+        if (is_string($invoiceEmail) && $invoiceEmail !== '') {
+            return $invoiceEmail;
+        }
+
+        $email = $this->table('customers')->where('id', $customerId)->value('email');
+
+        return is_string($email) && $email !== '' ? $email : null;
+    }
+
     public function forget(string $customerId): void
     {
         $this->database->connection()->transaction(function () use ($customerId): void {

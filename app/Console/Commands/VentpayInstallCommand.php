@@ -45,6 +45,7 @@ final class VentpayInstallCommand extends Command
         'VENTSSO_ISSUER',
         'VENTSSO_CLIENT_ID',
         'VENTSSO_CLIENT_SECRET',
+        'VENTMAIL_API_KEY',
     ];
 
     /**
