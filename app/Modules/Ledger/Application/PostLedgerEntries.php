@@ -115,11 +115,15 @@ final readonly class PostLedgerEntries
                 $booked = $this->poster->bookedEntryFor([
                     FinalizedEvent::idFor($documentId),
                     TokenPackageEvents::idFor('token_package.purchased', $documentId),
+                ])
                     // A finalisation recorded before its id was deterministic
                     // (HUMAN-QUEUE #70), found through the outbox row that
-                    // still names it — while the row is kept.
-                    ...$this->outboxLookup->idsFor(FinalizedEvent::NAME, 'billing_document_id', $documentId),
-                ]);
+                    // still names it — while the row is kept. Only when the
+                    // deterministic ids found nothing: the lookup scans the
+                    // outbox by a payload field.
+                    ?? $this->poster->bookedEntryFor(
+                        $this->outboxLookup->idsFor(FinalizedEvent::NAME, 'billing_document_id', $documentId),
+                    );
 
                 if ($booked === null) {
                     throw AwaitingEarlierEvent::for($event->name, 'finalisation', $documentId);
