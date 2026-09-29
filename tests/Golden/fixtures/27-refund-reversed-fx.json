@@ -1,0 +1,23 @@
+{
+  "name": "Devizás visszatérítés, ami elmozdult árfolyam mellett jön vissza",
+  "source": "HUMAN-QUEUE #37, PR #84 biztonsági review. A 100,00 EUR-s visszatérítés augusztus 10-én megy ki (400), és 14-én jön vissza (410). Ha a visszajövetel a saját napján váltana át, forintban 1100 = +1000, 2400 = −1000 maradvány maradna egy olyan mozgás után, ami pénzben nulla. Ezért mindkét esemény a VISSZATÉRÍTÉS rendezési napjának jegyzésén vált (`ledger_fx_as_of`) — a 18-as aranyminta elve, a visszatérítésre alkalmazva. Az IDŐSZAK a visszajövetelé (augusztus 14.). ÚJ fixture.",
+  "net_zero": true,
+  "fx": [
+    {"currency": "EUR", "rate": "400", "quote_date": "2026-08-10", "unit": 1},
+    {"currency": "EUR", "rate": "410", "quote_date": "2026-08-14", "unit": 1}
+  ],
+  "events": [
+    {"name": "payment.refunded", "payload": {"refund_id": "r-27", "amount_minor": 10000, "currency": "EUR", "state": "succeeded", "ledger_fx_as_of": "2026-08-10T10:00:00+00:00", "occurred_at": "2026-08-10T10:00:00+00:00"}},
+    {"name": "payment.refund_reversed", "payload": {"refund_id": "r-27", "amount_minor": 10000, "currency": "EUR", "ledger_fx_as_of": "2026-08-10T10:00:00+00:00", "occurred_at": "2026-08-14T10:00:00+00:00"}}
+  ],
+  "expected_entries": [
+    {"description": "Refund paid out", "currency": "EUR", "lines": [
+      ["2400", "D", 10000, 40000],
+      ["1100", "C", 10000, 40000]
+    ]},
+    {"description": "Refund came back", "currency": "EUR", "lines": [
+      ["1100", "D", 10000, 40000],
+      ["2400", "C", 10000, 40000]
+    ]}
+  ]
+}

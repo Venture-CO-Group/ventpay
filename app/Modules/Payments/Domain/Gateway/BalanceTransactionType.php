@@ -17,6 +17,8 @@ enum BalanceTransactionType: string
     case Refund = 'refund';
     case Dispute = 'dispute';
     case DisputeReversal = 'dispute_reversal';
+    /** A refund that went out and came back (HUMAN-QUEUE #37). */
+    case RefundReversal = 'refund_reversal';
     case Payout = 'payout';
     /** Anything the adapter knows about but the reconciliation does not act on. */
     case Other = 'other';
@@ -32,7 +34,7 @@ enum BalanceTransactionType: string
     public function expectsOurRecord(): bool
     {
         return match ($this) {
-            self::Charge, self::Refund, self::Dispute, self::DisputeReversal => true,
+            self::Charge, self::Refund, self::Dispute, self::DisputeReversal, self::RefundReversal => true,
             self::Payout, self::Other => false,
         };
     }

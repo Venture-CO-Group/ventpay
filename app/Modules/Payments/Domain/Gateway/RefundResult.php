@@ -37,5 +37,11 @@ final readonly class RefundResult
          * does, and there our clock is within one round trip of the truth.
          */
         public ?Carbon $settledAt = null,
+        /**
+         * When the provider booked the money BACK after it had gone out
+         * (HUMAN-QUEUE #37) — the refund failed after its own movement. Null
+         * when it did not, or when the provider did not say.
+         */
+        public ?Carbon $reversedAt = null,
     ) {}
 }

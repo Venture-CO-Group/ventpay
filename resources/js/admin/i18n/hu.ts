@@ -227,6 +227,7 @@ export default {
         disputeNotWithheld: 'Nincs visszatartás',
         opened: 'Indítva',
         settled: 'Elszámolva',
+        cameBack: 'Visszajött (újra jár)',
         failure: 'Hibakód',
         attempts: 'Kísérletek',
         noAttempts: 'Nincs rögzített kísérlet.',

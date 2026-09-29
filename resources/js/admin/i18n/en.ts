@@ -233,6 +233,7 @@ export default {
         disputeNotWithheld: 'Nothing held',
         opened: 'Opened',
         settled: 'Settled',
+        cameBack: 'Came back (owed again)',
         failure: 'Failure code',
         attempts: 'Attempts',
         noAttempts: 'No attempts recorded.',

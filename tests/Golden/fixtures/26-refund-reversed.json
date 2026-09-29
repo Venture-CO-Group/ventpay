@@ -1,0 +1,36 @@
+{
+  "name": "Visszatérítés, ami visszajött",
+  "net_zero": false,
+  "source": "HUMAN-QUEUE #37. A 12 700-as kifizetett számlát teljes egészében helyesbítik, a visszatérítés kimegy — majd a szolgáltató `refund_failure`-t könyvel (megszűnt kártya), és a pénz visszajön az egyenlegünkre. Ami ilyenkor igaz: a vevőnek a pénz továbbra is jár, tehát a visszatérítési kötelezettség (2400) újra megnyílik, a pénz (1100) pedig nálunk van. Az ellentétel NEM a bevételt és nem a követelést mozgatja: a helyesbítő áll, csak a kifizetése nem sikerült. A végállapot: 1100 = 12 700, 2400 = 12 700 követel — amíg egy második visszatérítés ki nem egyenlíti.",
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-26", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-26", "amount_minor": 12700, "currency": "HUF"}},
+    {"name": "billing_document.credited", "payload": {"billing_document_id": "bd-26", "total_minor": 12700, "tax_minor": 2700, "receivable_relief_minor": 0, "refund_due_minor": 12700, "currency": "HUF"}},
+    {"name": "payment.refunded", "payload": {"refund_id": "r-26", "amount_minor": 12700, "currency": "HUF", "state": "succeeded"}},
+    {"name": "payment.refund_reversed", "payload": {"refund_id": "r-26", "amount_minor": 12700, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "HUF", "lines": [
+      ["1200", "D", 12700, 12700],
+      ["4100", "C", 10000, 10000],
+      ["2100", "C", 2700, 2700]
+    ]},
+    {"description": "Payment succeeded", "currency": "HUF", "lines": [
+      ["1100", "D", 12700, 12700],
+      ["1200", "C", 12700, 12700]
+    ]},
+    {"description": "Credit note issued", "currency": "HUF", "lines": [
+      ["4100", "D", 10000, 10000],
+      ["2100", "D", 2700, 2700],
+      ["2400", "C", 12700, 12700]
+    ]},
+    {"description": "Refund paid out", "currency": "HUF", "lines": [
+      ["2400", "D", 12700, 12700],
+      ["1100", "C", 12700, 12700]
+    ]},
+    {"description": "Refund came back", "currency": "HUF", "lines": [
+      ["1100", "D", 12700, 12700],
+      ["2400", "C", 12700, 12700]
+    ]}
+  ]
+}

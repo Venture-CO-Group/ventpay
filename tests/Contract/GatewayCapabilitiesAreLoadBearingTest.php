@@ -168,11 +168,6 @@ it('amit az adapter a vitáról TAGAD, azt a visszakérdezése is elutasítja �
     // újrapróbálna (PR #83 review).
     $gateway = gateway_for($driver);
 
-    if ($gateway->capabilities()->supports('disputes')) {
-        expect(true)->toBeTrue();
-
-        return;
-    }
-
-    expect(fn () => $gateway->findDispute('dp_teszt'))->toThrow(UnsupportedCapability::class);
+    expect($gateway->capabilities()->supports('disputes'))->toBeFalse()
+        ->and(fn () => $gateway->findDispute('dp_teszt'))->toThrow(UnsupportedCapability::class);
 })->with(['null', 'simplepay']);
