@@ -491,16 +491,23 @@ final class VentpayArchivePendingToVaultCommand extends Command
             }
 
             try {
-                $pending->discard($candidate);
-                $recovered++;
+                // The audit first, in the same transaction as the discard: a
+                // discard that fails rolls its audit back, and an audit that
+                // fails leaves the file for the next run — never a copy gone
+                // without its record, which nothing could put back later.
+                DB::transaction(function () use ($pending, $candidate, $id): void {
+                    $this->audit->record(
+                        action: 'fiscal_document.local_copy_discarded',
+                        resourceType: 'fiscal_document',
+                        resourceId: $id,
+                        actor: $this->actors->actor(),
+                        changes: ['reason' => 'orphan_after_move'],
+                    );
 
-                $this->audit->record(
-                    action: 'fiscal_document.local_copy_discarded',
-                    resourceType: 'fiscal_document',
-                    resourceId: $id,
-                    actor: $this->actors->actor(),
-                    changes: ['reason' => 'orphan_after_move'],
-                );
+                    $pending->discard($candidate);
+                });
+
+                $recovered++;
 
                 Log::info('ventPay removed an orphaned local invoice PDF copy left behind by an earlier archive move.', [
                     'fiscal_document_id' => $id,
