@@ -1,6 +1,6 @@
 # ventPay — élesítési lépések
 
-*Állapot: 2026-09-29. A tervezett fejlesztési lista lezárult (PHASE.md). Élesítés előtt még
+*Állapot: 2026-09-29. A tervezett packet-lista lezárult (PHASE.md). Élesítés előtt még
 két fajta munka van hátra: kódtételek (7. szakasz) és emberi döntések vagy műveletek. Ez a
 dokumentum mindkettőt kapcsolónként sorolja fel. Minden éles kapcsoló alapértéke `false`
 (CLAUDE.md 6. pont), és kódból nem billenthető át (9. tiltás).*
@@ -40,6 +40,9 @@ döntés hiányzik, azt **Döntés** jelöli.
 - Void vagy leírt bizonylatra beérkező pénz: #85, #91.
 - `requires_confirmation`-ben ragadt fizetés: #86.
 - A visszajött visszatérítés belső jelzése: #93.
+- Kártyaszám-szűrés a `SafeReason`-ben, a `PayloadRedaction`-ben és a secret-scanben: #96 (e).
+- A kártyaadat-incidens terve (PCI 12.10.1) jóváhagyva és kipróbálva: #96 (f),
+  `docs/pci-saq-a-eljaras.md` 5.
 - **Döntés:** fusson-e tovább a behajtás egy kivezetett bérlőnél: #80.
 
 **Vita és díjak**
@@ -87,7 +90,8 @@ döntés hiányzik, azt **Döntés** jelöli.
 - Az adatkezelési tájékoztató a spec 21.4 alapján: #6.
 - A PCI SAQ-A önértékelés: #9. Az eljárás a `docs/pci-saq-a-eljaras.md`. Az SAQ-A verzióját
   és a TPSP-kérdést a tulajdonos vagy egy QSA erősíti meg. A kártyamezőt hordozó
-  checkout-oldal ebben a repóban nincs megépítve: #96 (d), (f).
+  checkout-oldal ebben a repóban nincs megépítve. A script-követelmények az első kártyamezőt
+  hordozó fogyasztó app élesítésekor esedékesek: #96 (d).
 
 ## 6. Később, eseményhez kötve
 
