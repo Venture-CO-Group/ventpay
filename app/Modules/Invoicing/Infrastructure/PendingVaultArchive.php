@@ -8,6 +8,7 @@ use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
 use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Contracts\Filesystem\Factory as Filesystem;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
@@ -42,6 +43,13 @@ final readonly class PendingVaultArchive implements DocumentArchive
         private TenantContext $tenants,
     ) {}
 
+    /**
+     * Idempotent per (tenant, $fiscalDocumentId) BY CONSTRUCTION: the
+     * reference is the path itself, derived only from the tenant and the id,
+     * so a second call for the same pair writes the same file at the same
+     * path rather than creating a second object — `put()` overwrites, it does
+     * not append a sibling.
+     */
     public function store(string $fiscalDocumentId, PdfResult $pdf): string
     {
         // Before anything is written: without a tenant there is no path that
@@ -73,16 +81,44 @@ final readonly class PendingVaultArchive implements DocumentArchive
         return $reference;
     }
 
+    public function retrieve(string $reference): PdfResult
+    {
+        $this->assertOwnReference($reference);
+        $this->assertSafePath($reference);
+
+        $disk = $this->filesystem->disk('local');
+
+        if (! $disk->exists($reference)) {
+            // Not an empty document: an empty PdfResult would read as an
+            // archived invoice with nothing in it, rather than as "there is
+            // no file here".
+            throw new RuntimeException('No archived document at that reference.');
+        }
+
+        $bytes = $disk->get($reference);
+
+        if ($bytes === null) {
+            // exists() only rules out "not there". A permission change, a
+            // file removed between the two calls or an I/O error also
+            // returns null here, and `(string) null` would hand back an
+            // empty document as though it were the invoice.
+            throw new RuntimeException('Could not read the archived document.');
+        }
+
+        $pdf = new PdfResult($bytes);
+
+        // What comes off the disk is checked exactly like what goes onto it:
+        // a corrupted or truncated write, or a `.pdf` that reads something
+        // else back, must not hand a caller a "document" that is not one.
+        $this->assertIsPdf($pdf);
+
+        return $pdf;
+    }
+
     public function discard(string $reference): void
     {
-        $prefix = self::PREFIX.'/'.$this->tenants->id().'/';
-
-        // This archive's own shape, for this tenant, and nothing that could
-        // climb out of it: a reference from the database is data, and a
-        // delete driven by data is exactly where a `..` does damage.
-        if (! str_starts_with($reference, $prefix) || str_contains($reference, '..') || ! str_ends_with($reference, '.pdf')) {
-            throw new InvalidArgumentException('Not a reference this archive handed out for this tenant.');
-        }
+        $this->assertOwnReference($reference);
+        $this->assertSafePath($reference);
 
         $disk = $this->filesystem->disk('local');
 
@@ -92,6 +128,64 @@ final readonly class PendingVaultArchive implements DocumentArchive
         // with nothing pointing at it and nothing to try again.
         if (! $disk->delete($reference) && $disk->exists($reference)) {
             throw new RuntimeException('The archived document could not be removed.');
+        }
+    }
+
+    /**
+     * The one check retrieve() and discard() share: this archive's own
+     * shape, for this tenant, and nothing that could climb out of it. A
+     * reference from the database is data, and a read or a delete driven by
+     * data is exactly where a `..` does damage.
+     */
+    private function assertOwnReference(string $reference): void
+    {
+        $prefix = self::PREFIX.'/'.$this->tenants->id().'/';
+
+        if (! str_starts_with($reference, $prefix) || str_contains($reference, '..') || ! str_ends_with($reference, '.pdf')) {
+            throw new InvalidArgumentException('Not a reference this archive handed out for this tenant.');
+        }
+    }
+
+    /**
+     * `assertOwnReference()` reasons about the STRING; this reasons about
+     * the FILE it names. A reference that is a perfectly ordinary-looking
+     * path under this tenant's prefix can still be a symlink — planted by
+     * whatever wrote to this disk, not necessarily this class — pointing
+     * anywhere the process can read or delete. `retrieve()` and `discard()`
+     * would otherwise read or remove whatever is at the OTHER end of it, not
+     * the archived document the string claims to name.
+     */
+    private function assertSafePath(string $reference): void
+    {
+        $disk = $this->filesystem->disk('local');
+
+        if (! $disk instanceof FilesystemAdapter) {
+            // Only the local adapter resolves to a filesystem path at all;
+            // every other backend has nothing here for a symlink to escape
+            // onto, and there is a real backend to inspect only under the
+            // driver this class always asks for.
+            return;
+        }
+
+        $fullPath = $disk->path($reference);
+
+        if (is_link($fullPath)) {
+            throw new InvalidArgumentException('Refusing a symlink where an archived document should be.');
+        }
+
+        if (! file_exists($fullPath)) {
+            // Nothing further to resolve — a missing target is retrieve()'s
+            // or discard()'s own concern, not a traversal question.
+            return;
+        }
+
+        $tenantRoot = realpath($disk->path(self::PREFIX.'/'.$this->tenants->id()));
+        $real = realpath($fullPath);
+
+        if ($tenantRoot === false || $real === false || ! str_starts_with($real, $tenantRoot.DIRECTORY_SEPARATOR)) {
+            // A parent directory component turned out to be a symlink, or
+            // resolved somewhere the string alone could not show.
+            throw new InvalidArgumentException('Refusing a path that resolves outside this archive.');
         }
     }
 

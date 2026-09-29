@@ -138,6 +138,80 @@ it('mást nem töröl: idegen bérlő, kilépő útvonal, nem PDF, abszolút út
     'abszolút út' => ['/etc/passwd.pdf'],
 ]);
 
+it('visszaolvassa, amit eltárolt — bitre ugyanazt', function () {
+    $reference = $this->archive->store('fd-olvas', new PdfResult('%PDF-1.4 tartalom'));
+
+    $pdf = $this->archive->retrieve($reference);
+
+    expect($pdf->bytes)->toBe('%PDF-1.4 tartalom')
+        ->and($pdf->contentType)->toBe('application/pdf');
+});
+
+it('mást nem olvas: idegen bérlő, kilépő útvonal, nem PDF, abszolút út', function (string $reference) {
+    Storage::disk('local')->put('ventvault-pending/masik-berlo/fd.pdf', 'x');
+    Storage::disk('local')->put('titok.txt', 'x');
+
+    expect(fn () => $this->archive->retrieve(str_replace('{tenant}', $this->tenant->id, $reference)))
+        ->toThrow(InvalidArgumentException::class);
+})->with([
+    'idegen bérlő' => ['ventvault-pending/masik-berlo/fd.pdf'],
+    'kilépő útvonal' => ['ventvault-pending/{tenant}/../../titok.txt.pdf'],
+    'nem PDF' => ['ventvault-pending/{tenant}/fd.txt'],
+    'abszolút út' => ['/etc/passwd.pdf'],
+]);
+
+it('saját alakú, de nem létező hivatkozásra hibázik — nem üres dokumentumot ad', function () {
+    $reference = 'ventvault-pending/'.$this->tenant->id.'/nincs-ilyen.pdf';
+
+    expect(fn () => $this->archive->retrieve($reference))->toThrow(RuntimeException::class);
+});
+
+it('a törölt hivatkozást a retrieve() után sem olvassa vissza', function () {
+    $reference = $this->archive->store('fd-torolve', new PdfResult('%PDF-1.4'));
+
+    $this->archive->discard($reference);
+
+    expect(fn () => $this->archive->retrieve($reference))->toThrow(RuntimeException::class);
+});
+
+it('szimbolikus linket nem olvas vissza — a cél bárhová mutathatna', function () {
+    // A saját prefixe alatt egy szimbolikus link ugyanúgy megfelelne az
+    // `assertOwnReference()` sztring-alakú ellenőrzésének, mint egy valódi
+    // fájl — a cél viszont bárhol lehet, amit a folyamat olvashat.
+    Storage::disk('local')->put('ventvault-pending/'.$this->tenant->id.'/dummy.pdf', 'x');
+
+    $secret = sys_get_temp_dir().'/ventpay-titok-'.uniqid('', true).'.pdf';
+    file_put_contents($secret, '%PDF-1.4 titok');
+
+    $reference = 'ventvault-pending/'.$this->tenant->id.'/link.pdf';
+    symlink($secret, Storage::disk('local')->path($reference));
+
+    try {
+        expect(fn () => $this->archive->retrieve($reference))->toThrow(InvalidArgumentException::class);
+    } finally {
+        unlink($secret);
+    }
+});
+
+it('szimbolikus linket nem töröl — a cél bárhová mutathatna', function () {
+    Storage::disk('local')->put('ventvault-pending/'.$this->tenant->id.'/dummy2.pdf', 'x');
+
+    $secret = sys_get_temp_dir().'/ventpay-titok-'.uniqid('', true).'.pdf';
+    file_put_contents($secret, 'x');
+
+    $reference = 'ventvault-pending/'.$this->tenant->id.'/link2.pdf';
+    symlink($secret, Storage::disk('local')->path($reference));
+
+    try {
+        expect(fn () => $this->archive->discard($reference))->toThrow(InvalidArgumentException::class);
+        // A cél érintetlen maradt — sem a link nem törölte, sem azon
+        // keresztül a mögötte lévő fájlt.
+        expect(file_exists($secret))->toBeTrue();
+    } finally {
+        unlink($secret);
+    }
+});
+
 it('ha a fájl a törlés után is ott van, hibát dob — nem jelenti töröltnek', function () {
     $reference = 'ventvault-pending/'.$this->tenant->id.'/fd-ragad.pdf';
 

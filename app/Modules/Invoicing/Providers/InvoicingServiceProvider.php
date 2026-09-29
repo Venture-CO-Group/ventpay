@@ -18,8 +18,8 @@ use App\Modules\Invoicing\Infrastructure\DatabaseFiscalIssuance;
 use App\Modules\Invoicing\Infrastructure\DatabaseFiscalRecords;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerAccountBrowse;
 use App\Modules\Invoicing\Infrastructure\DatabaseInvoicerAccountSwitch;
+use App\Modules\Invoicing\Infrastructure\DocumentArchiveFactory;
 use App\Modules\Invoicing\Infrastructure\InvoicerFactory;
-use App\Modules\Invoicing\Infrastructure\PendingVaultArchive;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Support\Facades\Event;
@@ -40,7 +40,6 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
             FiscalHealth::class => DatabaseFiscalHealth::class,
             InvoicerAccountBrowse::class => DatabaseInvoicerAccountBrowse::class,
             InvoicerAccountSwitch::class => DatabaseInvoicerAccountSwitch::class,
-            DocumentArchive::class => PendingVaultArchive::class,
         ];
     }
 
@@ -51,6 +50,11 @@ final class InvoicingServiceProvider extends ModuleServiceProvider
         $this->app->scoped(
             Invoicer::class,
             fn ($app): Invoicer => $app->make(InvoicerFactory::class)->make()
+        );
+
+        $this->app->scoped(
+            DocumentArchive::class,
+            fn ($app): DocumentArchive => $app->make(DocumentArchiveFactory::class)->make()
         );
     }
 

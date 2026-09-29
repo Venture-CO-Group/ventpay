@@ -5,10 +5,14 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
+use App\Modules\Invoicing\Infrastructure\DocumentArchiveFactory;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\MaintenanceLog;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Support\Fiscal\FiscalArchiveLock;
+use App\Support\Fiscal\FiscalRetentionEligibility;
+use App\Support\Fiscal\FiscalRetentionLine;
 use Illuminate\Console\Command;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\DatabaseManager;
@@ -40,8 +44,6 @@ final class VentpayPruneFiscalCommand extends Command
 {
     private const MINIMUM_YEARS = 8;
 
-    private const RETENTION = '[retention]';
-
     /** @var string */
     protected $signature = 'ventpay:prune-fiscal
         {--force : Do not ask for confirmation}
@@ -59,7 +61,7 @@ final class VentpayPruneFiscalCommand extends Command
         parent::__construct();
     }
 
-    public function handle(DatabaseManager $database, TenantContext $context, DocumentArchive $archive): int
+    public function handle(DatabaseManager $database, TenantContext $context): int
     {
         $years = (int) Config::get('ventpay.retention.fiscal_years');
         $margin = max(0, (int) Config::get('ventpay.retention.fiscal_margin_years', 1));
@@ -102,8 +104,7 @@ final class VentpayPruneFiscalCommand extends Command
                     // the calendar year — is a legal reading not yet made,
                     // and keeping a year longer is lawful where deleting a
                     // year early is not.
-                    $line = Date::now()->setTimezone((string) ($tenant->timezone ?: 'UTC'))
-                        ->startOfYear()->subYears($years + $margin)->utc();
+                    $line = FiscalRetentionLine::for((string) ($tenant->timezone ?: 'UTC'));
                 } catch (Throwable $e) {
                     $failed++;
                     Log::warning('ventPay skipped a tenant in the fiscal prune: unreadable time zone.', ['tenant_id' => $tenantId]);
@@ -113,7 +114,7 @@ final class VentpayPruneFiscalCommand extends Command
 
                 $owner->statement('select set_config(?, ?, false)', [$variable, $tenantId]);
 
-                [$removedAudit, $removedPdfs, $failedPdfs] = $this->pruneTenant($owner, $connectionName, $context, $archive, $tenantId, $line, $dryRun);
+                [$removedAudit, $removedPdfs, $failedPdfs] = $this->pruneTenant($owner, $connectionName, $context, $tenantId, $line, $dryRun);
 
                 $audit += $removedAudit;
                 $pdfs += $removedPdfs;
@@ -149,65 +150,113 @@ final class VentpayPruneFiscalCommand extends Command
         ConnectionInterface $owner,
         string $connectionName,
         TenantContext $context,
-        DocumentArchive $archive,
         string $tenantId,
         Carbon $line,
         bool $dryRun,
     ): array {
         $oldAudit = $owner->table('audit_logs')->where('tenant_id', $tenantId)->where('created_at', '<', $line);
 
-        // Issued before the line — and not a document a NEWER, still-kept
-        // correction refers to: a 2017 invoice corrected in 2020 is read
-        // together with that correction until the correction's own horizon.
-        $oldPdfs = $owner->table('fiscal_documents')
-            ->where('tenant_id', $tenantId)
-            ->where('issued_at', '<', $line)
-            ->where(fn ($query) => $query->whereNull('pdf_reference')->orWhere('pdf_reference', '!=', self::RETENTION))
-            ->whereNotExists(fn ($query) => $query
-                ->from('fiscal_documents as newer')
-                ->where('newer.tenant_id', $tenantId)
-                ->whereColumn('newer.billing_document_id', 'fiscal_documents.billing_document_id')
-                ->where('newer.issued_at', '>=', $line))
-            ->get(['id', 'pdf_reference']);
-
         if ($dryRun) {
-            return [$oldAudit->count(), $oldPdfs->count(), 0];
+            $oldPdfsCount = FiscalRetentionEligibility::applyPrunable(
+                $owner->table('fiscal_documents')->where('tenant_id', $tenantId),
+                'fiscal_documents',
+                $tenantId,
+                $line,
+            )->count();
+
+            return [$oldAudit->count(), $oldPdfsCount, 0];
         }
 
         $pdfs = 0;
         $failed = 0;
+        $lockAcquired = false;
 
-        foreach ($oldPdfs as $document) {
+        // Held for the whole tenant, BEFORE the SELECT: `ventpay:archive-
+        // pending-to-vault` takes the same lock for the same reason, and a
+        // row it is mid-move on must not be read here — let alone discarded
+        // — between the transfer's own read and its write. A row the
+        // transfer had already claimed but this SELECT still saw as prunable
+        // would be exactly the interleaving the lock exists to prevent.
+        try {
+            FiscalArchiveLock::acquire($owner, $tenantId);
+            $lockAcquired = true;
+        } catch (Throwable $e) {
+            $failed++;
+            Log::warning('ventPay could not acquire the fiscal archive lock for a tenant; its PDFs were skipped this run.', [
+                'tenant_id' => $tenantId,
+                'exception' => $e::class,
+            ]);
+        }
+
+        if ($lockAcquired) {
             try {
-                if ($document->pdf_reference !== null) {
-                    // The file through the archive, under the tenant: the path
-                    // check lives there. It throws when the file stays.
-                    $context->runFor($tenantId, fn () => $archive->discard((string) $document->pdf_reference));
+                // Issued before the line — and not a document a NEWER,
+                // still-kept correction refers to: a 2017 invoice corrected
+                // in 2020 is read together with that correction until the
+                // correction's own horizon. Shared with `ventpay:archive-
+                // pending-to-vault` (`FiscalRetentionEligibility`) so the two
+                // commands never disagree about which row that is.
+                $oldPdfs = FiscalRetentionEligibility::applyPrunable(
+                    $owner->table('fiscal_documents')->where('tenant_id', $tenantId),
+                    'fiscal_documents',
+                    $tenantId,
+                    $line,
+                )->get(['id', 'pdf_reference']);
+
+                foreach ($oldPdfs as $document) {
+                    try {
+                        if ($document->pdf_reference !== null) {
+                            $reference = (string) $document->pdf_reference;
+
+                            // Which archive OWNS this reference: a row still
+                            // shaped like `PendingVaultArchive` wrote it —
+                            // possibly issued before the driver switch, or by
+                            // a worker still running the old config — reads
+                            // through the KNOWN pending reader regardless of
+                            // what is configured now. Anything else reads
+                            // through whatever IS configured. Without this
+                            // split, a `ventvault-pending/…` row left behind
+                            // after the switch could never be pruned again:
+                            // the configured archive would not recognise its
+                            // shape, and PAYMENTS_LIVE-style factories throw
+                            // rather than guess.
+                            $archive = str_starts_with($reference, 'ventvault-pending/')
+                                ? app(DocumentArchiveFactory::class)->make('pending')
+                                : app(DocumentArchive::class);
+
+                            // The file through the archive, under the
+                            // tenant: the path check lives there. It throws
+                            // when the file stays.
+                            $context->runFor($tenantId, fn () => $archive->discard($reference));
+                        }
+
+                        // Marked even without a file: an issued document with no PDF
+                        // past its horizon must not have one fetched and archived now.
+                        $owner->table('fiscal_documents')->where('tenant_id', $tenantId)->where('id', $document->id)->update([
+                            'pdf_reference' => FiscalRetentionEligibility::RETENTION_MARKER,
+                            'updated_at' => Date::now(),
+                        ]);
+
+                        $context->runFor($tenantId, fn () => $this->audit->record(
+                            action: 'fiscal_document.pdf_discarded',
+                            resourceType: 'fiscal_document',
+                            resourceId: (string) $document->id,
+                            actor: $this->actors->actor(),
+                            changes: ['reason' => 'retention', 'cutoff' => $line->toIso8601String(), 'file' => $document->pdf_reference !== null],
+                        ));
+
+                        $pdfs++;
+                    } catch (Throwable $e) {
+                        $failed++;
+
+                        Log::warning('ventPay could not remove an archived invoice past its retention.', [
+                            'fiscal_document_id' => (string) $document->id,
+                            'exception' => $e::class,
+                        ]);
+                    }
                 }
-
-                // Marked even without a file: an issued document with no PDF
-                // past its horizon must not have one fetched and archived now.
-                $owner->table('fiscal_documents')->where('tenant_id', $tenantId)->where('id', $document->id)->update([
-                    'pdf_reference' => self::RETENTION,
-                    'updated_at' => Date::now(),
-                ]);
-
-                $context->runFor($tenantId, fn () => $this->audit->record(
-                    action: 'fiscal_document.pdf_discarded',
-                    resourceType: 'fiscal_document',
-                    resourceId: (string) $document->id,
-                    actor: $this->actors->actor(),
-                    changes: ['reason' => 'retention', 'cutoff' => $line->toIso8601String(), 'file' => $document->pdf_reference !== null],
-                ));
-
-                $pdfs++;
-            } catch (Throwable $e) {
-                $failed++;
-
-                Log::warning('ventPay could not remove an archived invoice past its retention.', [
-                    'fiscal_document_id' => (string) $document->id,
-                    'exception' => $e::class,
-                ]);
+            } finally {
+                FiscalArchiveLock::release($owner, $tenantId);
             }
         }
 

@@ -2,8 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Modules\Invoicing\Domain\Contracts\DocumentArchive;
+use App\Modules\Invoicing\Domain\Invoicing\PdfResult;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Support\Fiscal\FiscalArchiveLock;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -265,4 +268,139 @@ it('egy régen félbehagyott számla nem tartja meg örökre a vevőadatot', fun
     $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertSuccessful();
 
     expect(DB::table('fiscal_buyers')->where('customer_id', $customerId)->exists())->toBeFalse();
+});
+
+it('S2: a ventpay:prune-fiscal ugyanazt a bérlőnkénti zárat veszi, mint az archívum-áthelyezés', function () {
+    // NEM `ventvault-pending/` alakú hivatkozás — az ilyen a KONFIGURÁLT
+    // archívumon (itt a próbán) megy át, nem a mindig elérhető pending
+    // olvasón (SHOULD #3). A zár viszont a hivatkozás alakjától függetlenül,
+    // a SELECT előtt már áll.
+    $documentId = $this->createBillingDocument($this->tenant->id, 'HUF');
+    $old = (string) Str::uuid();
+    DB::table('fiscal_documents')->insert([
+        'id' => $old, 'tenant_id' => $this->tenant->id, 'billing_document_id' => $documentId,
+        'invoicer_account_id' => $this->account, 'kind' => 'invoice', 'state' => 'issued',
+        'number' => 'T-'.substr($old, 0, 8), 'external_id' => 'X-'.substr($old, 0, 8),
+        'idempotency_key' => 'k-'.$old, 'issued_at' => Carbon::parse('2016-12-31T10:00:00Z'),
+        'pdf_reference' => 'ventvault/mar-athelyezve.pdf',
+        'created_at' => Carbon::parse('2016-12-31T10:00:00Z'), 'updated_at' => Carbon::parse('2016-12-31T10:00:00Z'),
+    ]);
+
+    // A discard()-ot lecseréljük egy próbára: amíg a prune a törlés
+    // KÖZEPÉN van, egy MÁSIK kapcsolatról (a `pgsql_owner`-től különböző,
+    // alapértelmezett) megpróbáljuk ugyanazt a zárat venni. Ha a prune
+    // valóban tartja, a próbálkozás nem sikerül.
+    $probe = new class($this->tenant->id) implements DocumentArchive
+    {
+        public ?bool $heldDuringDiscard = null;
+
+        public function __construct(private readonly string $tenantId) {}
+
+        public function store(string $fiscalDocumentId, PdfResult $pdf): string
+        {
+            throw new RuntimeException('not used in this test');
+        }
+
+        public function retrieve(string $reference): PdfResult
+        {
+            throw new RuntimeException('not used in this test');
+        }
+
+        public function discard(string $reference): void
+        {
+            $attempt = DB::connection()->selectOne(
+                'select pg_try_advisory_lock(hashtext(?), hashtext(?)) as taken',
+                [FiscalArchiveLock::NAMESPACE, $this->tenantId],
+            );
+
+            $this->heldDuringDiscard = ! $attempt->taken;
+
+            if ($attempt->taken) {
+                // Ne maradjon zár, ha véletlenül mégis sikerült — nem ezt
+                // méri a teszt, csak a mellékhatását takarítja el.
+                DB::connection()->select('select pg_advisory_unlock(hashtext(?), hashtext(?))', [
+                    FiscalArchiveLock::NAMESPACE, $this->tenantId,
+                ]);
+            }
+        }
+    };
+
+    app()->instance(DocumentArchive::class, $probe);
+
+    $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertSuccessful();
+
+    expect($probe->heldDuringDiscard)->toBeTrue();
+
+    // Utána szabad — a prune elengedte, ahogy végzett.
+    $after = DB::connection()->selectOne(
+        'select pg_try_advisory_lock(hashtext(?), hashtext(?)) as taken',
+        [FiscalArchiveLock::NAMESPACE, $this->tenant->id],
+    );
+
+    expect($after->taken)->toBeTrue();
+
+    DB::connection()->select('select pg_advisory_unlock(hashtext(?), hashtext(?))', [
+        FiscalArchiveLock::NAMESPACE, $this->tenant->id,
+    ]);
+});
+
+it('SHOULD #3: egy lejárt, MÉG pending hivatkozású sor a driver-váltás UTÁN is törölhető', function () {
+    // A konfigurált driver 'ventvault' — mintha valaki már átbillentette
+    // volna a kapcsolót —, DE ez a sor még sosem ment át: a hivatkozása
+    // `ventvault-pending/…`. A törlésnek EZT a KÖZTUDOTT pending olvasón
+    // keresztül kell mennie, nem a (ma mindig elutasító) konfigurált
+    // archívumon — különben egy switch utáni, még át nem helyezett sor
+    // soha többé nem lenne törölhető.
+    config()->set('ventpay.invoicing.archive.driver', 'ventvault');
+
+    [$old, $oldPath] = fiscal_issued_on('2016-12-31T10:00:00Z');
+
+    $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertSuccessful();
+
+    Storage::disk('local')->assertMissing($oldPath);
+    expect(DB::table('fiscal_documents')->where('id', $old)->value('pdf_reference'))->toBe('[retention]');
+});
+
+it('SHOULD #3: egy már ÁTHELYEZETT (nem pending) sor a KONFIGURÁLT archívumon át törlődik', function () {
+    config()->set('ventpay.invoicing.archive.driver', 'ventvault');
+
+    $documentId = $this->createBillingDocument($this->tenant->id, 'HUF');
+    $old = (string) Str::uuid();
+    DB::table('fiscal_documents')->insert([
+        'id' => $old, 'tenant_id' => $this->tenant->id, 'billing_document_id' => $documentId,
+        'invoicer_account_id' => $this->account, 'kind' => 'invoice', 'state' => 'issued',
+        'number' => 'T-'.substr($old, 0, 8), 'external_id' => 'X-'.substr($old, 0, 8),
+        'idempotency_key' => 'k-'.$old, 'issued_at' => Carbon::parse('2016-12-31T10:00:00Z'),
+        'pdf_reference' => 'ventvault/mar-athelyezve.pdf',
+        'created_at' => Carbon::parse('2016-12-31T10:00:00Z'), 'updated_at' => Carbon::parse('2016-12-31T10:00:00Z'),
+    ]);
+
+    $discardedWith = null;
+
+    $fake = new class($discardedWith) implements DocumentArchive
+    {
+        public ?string $discardedWith = null;
+
+        public function store(string $fiscalDocumentId, PdfResult $pdf): string
+        {
+            throw new RuntimeException('not used in this test');
+        }
+
+        public function retrieve(string $reference): PdfResult
+        {
+            throw new RuntimeException('not used in this test');
+        }
+
+        public function discard(string $reference): void
+        {
+            $this->discardedWith = $reference;
+        }
+    };
+
+    app()->instance(DocumentArchive::class, $fake);
+
+    $this->artisan('ventpay:prune-fiscal', ['--force' => true])->assertSuccessful();
+
+    expect($fake->discardedWith)->toBe('ventvault/mar-athelyezve.pdf')
+        ->and(DB::table('fiscal_documents')->where('id', $old)->value('pdf_reference'))->toBe('[retention]');
 });
