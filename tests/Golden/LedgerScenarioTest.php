@@ -246,5 +246,6 @@ it('van aranyminta, és minden kötelező forgatókönyv megvan', function () {
     // 25. a részfogyasztás utáni jóváírás (M6.4b PR 6). A 26. a visszatérítés,
     // ami visszajött (HUMAN-QUEUE #37): a kötelezettség újra megnyílik. A 27.
     // ugyanez devizában, elmozdult árfolyammal: a visszatérítés jegyzésén vált.
-    expect(ledger_scenarios())->toHaveCount(27);
+    // A 28. a devizás helyesbítő (HUMAN-QUEUE #70 b): az alapszámla jegyzésén.
+    expect(ledger_scenarios())->toHaveCount(28);
 });

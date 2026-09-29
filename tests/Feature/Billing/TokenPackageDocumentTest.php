@@ -356,13 +356,16 @@ it('a VALÓDI kibocsátott eseményeket a ledger a 08-as és 22-es aranyminta sz
 
     $posting = app(PostLedgerEntries::class);
 
-    foreach (DB::table('outbox_events')->orderBy('created_at')->get() as $row) {
+    // As the relay does it: in recorded order, and each booked event marked
+    // published — a correction waits for an unpublished finalisation.
+    foreach (DB::table('outbox_events')->orderBy('sequence')->get() as $row) {
         $posting->handle(new OutboxEvent(
             name: (string) $row->name,
             payload: json_decode((string) $row->payload, true, flags: JSON_THROW_ON_ERROR),
             id: (string) $row->id,
             tenantId: $this->tenant->id,
         ));
+        DB::table('outbox_events')->where('id', $row->id)->update(['published_at' => now()]);
     }
 
     $entries = DB::table('journal_entries')->orderBy('sequence')->get();

@@ -16,6 +16,8 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use Carbon\CarbonImmutable;
+use DateTimeImmutable;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -64,6 +66,8 @@ final class LedgerPoster implements Ledger
         string $sourceEventId,
         array $fxRateIds = [],
         ?string $fxQuoteDate = null,
+        /** The tenant's calendar; with it, a closed month is never written into (HUMAN-QUEUE #70 a). */
+        ?string $timezone = null,
     ): ?PostedEntry {
         if (count($fxRateIds) > 1) {
             // The book currency is the forint, and every quotation is against
@@ -81,15 +85,20 @@ final class LedgerPoster implements Ledger
         }
 
         try {
-            return $this->write(
-                $draft,
-                createdBy: 'system',
-                approvedBy: null,
-                manual: false,
-                sourceEventId: $sourceEventId,
-                fxRateId: $fxRateIds[0] ?? null,
-                fxQuoteDate: $fxQuoteDate,
-            );
+            return $this->database->connection()->transaction(function () use ($draft, $sourceEventId, $fxRateIds, $fxQuoteDate, $timezone): PostedEntry {
+                [$draft, $bookedLateFrom] = $timezone === null ? [$draft, null] : $this->intoAnOpenMonth($draft, $timezone);
+
+                return $this->write(
+                    $draft,
+                    createdBy: 'system',
+                    approvedBy: null,
+                    manual: false,
+                    sourceEventId: $sourceEventId,
+                    fxRateId: $fxRateIds[0] ?? null,
+                    fxQuoteDate: $fxQuoteDate,
+                    bookedLateFrom: $bookedLateFrom,
+                );
+            });
         } catch (UniqueConstraintViolationException $e) {
             // Two relays reached the same event at once — IF the index that
             // fired was the one on the source event. Any other unique
@@ -103,6 +112,57 @@ final class LedgerPoster implements Ledger
 
             return null;
         }
+    }
+
+    /**
+     * The entry, moved into the first open month if its own is closed.
+     *
+     * The owner's decision of 2026-09-28: a late event is booked into the
+     * FIRST OPEN month and says when it happened (`booked_late_from`); the
+     * conversion stays the original moment's, which the caller already
+     * fixed. Under the period lock, shared: a month close takes it
+     * exclusively, so an entry and a close of its month cannot pass each
+     * other — the close waits for the entry, or the entry sees the close.
+     *
+     * @return array{0: JournalEntryDraft, 1: ?DateTimeImmutable}
+     */
+    private function intoAnOpenMonth(JournalEntryDraft $draft, string $timezone): array
+    {
+        $this->database->connection()->statement(
+            'select pg_advisory_xact_lock_shared(hashtext(?), hashtext(?))',
+            [DatabaseReconciliation::PERIOD_LOCK_NAMESPACE, $this->tenants->id()],
+        );
+
+        $original = $draft->occurredAt ?? Date::now()->toDateTimeImmutable();
+        $local = CarbonImmutable::instance($original)->setTimezone($timezone);
+
+        if (! $this->isClosed((int) $local->format('Y'), (int) $local->format('n'))) {
+            return [$draft, null];
+        }
+
+        $month = $local->startOfMonth();
+
+        for ($step = 0; $step < 36; $step++) {
+            $month = $month->addMonthNoOverflow()->startOfMonth();
+
+            if (! $this->isClosed((int) $month->format('Y'), (int) $month->format('n'))) {
+                return [
+                    new JournalEntryDraft($draft->description, $draft->currency, $draft->lines, $month->utc()->toDateTimeImmutable()),
+                    $original,
+                ];
+            }
+        }
+
+        throw new RuntimeException('Every month for three years after '.$local->format('Y-m').' is closed; there is no open month to book into.');
+    }
+
+    private function isClosed(int $year, int $month): bool
+    {
+        return $this->database->connection()->table('accounting_periods')
+            ->where('year', $year)
+            ->where('month', $month)
+            ->whereNull('reopened_at')
+            ->exists();
     }
 
     /**
@@ -240,6 +300,7 @@ final class LedgerPoster implements Ledger
         ?string $sourceEventId = null,
         ?string $fxRateId = null,
         ?string $fxQuoteDate = null,
+        ?DateTimeImmutable $bookedLateFrom = null,
     ): PostedEntry {
         if (! $draft->isBalanced()) {
             throw UnbalancedEntry::between($draft->debitTotal(), $draft->creditTotal());
@@ -251,7 +312,7 @@ final class LedgerPoster implements Ledger
 
         $sequence = $this->database->connection()->transaction(function () use (
             $draft, $entryId, $tenantId, $createdBy, $approvedBy, $manual, $reverses, $now,
-            $sourceEventId, $fxRateId, $fxQuoteDate
+            $sourceEventId, $fxRateId, $fxQuoteDate, $bookedLateFrom
         ): int {
             $this->entries()->insert([
                 'id' => $entryId,
@@ -267,6 +328,7 @@ final class LedgerPoster implements Ledger
                 'source_event_id' => $sourceEventId,
                 'fx_rate_id' => $fxRateId,
                 'fx_quote_date' => $fxQuoteDate,
+                'booked_late_from' => $bookedLateFrom,
                 'manual' => $manual,
                 'created_by' => $createdBy,
                 'approved_by' => $approvedBy,

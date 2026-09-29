@@ -104,7 +104,7 @@ it('az érvénytelenítés eseménye a FENNÁLLÓT viszi, és a publikált vég�
 
 it('a lekönyvelt érvénytelenítés után a bizonylat számlái NULLÁN állnak', function () {
     $id = ($this->finalized)();
-    app(PostLedgerEntries::class)->handle(($this->eventFor)('billing_document.finalized', $id));
+    ($this->relay)('billing_document.finalized', $id);
 
     app(BillingDocuments::class)->void($id, 'teszt');
     app(PostLedgerEntries::class)->handle(($this->eventFor)('billing_document.voided', $id));
@@ -116,7 +116,7 @@ it('a lekönyvelt érvénytelenítés után a bizonylat számlái NULLÁN állna
 
 it('helyesbítő után érvénytelenítve sem vezet ki semmit kétszer', function () {
     $id = ($this->finalized)();
-    app(PostLedgerEntries::class)->handle(($this->eventFor)('billing_document.finalized', $id));
+    ($this->relay)('billing_document.finalized', $id);
     app(BillingDocuments::class)->credit($id, Money::of(5_000, $this->huf), 'teszt', 'c-'.Str::random(8));
     app(PostLedgerEntries::class)->handle(($this->eventFor)('billing_document.credited', $id));
 
@@ -183,6 +183,7 @@ it('a teljesen jóváírt bizonylatnál nincs mit visszafordítani — az érvé
  */
 it('a RÉGI, nyitva maradt teljesen jóváírt bizonylat érvénytelenítésénél nincs mit visszafordítani', function () {
     $id = ($this->finalized)();
+    ($this->relay)('billing_document.finalized', $id);
     DB::table('billing_documents')->where('id', $id)->update([
         'credited_total_minor' => DB::raw('total_minor'),
         'credited_tax_minor' => DB::raw('tax_minor'),

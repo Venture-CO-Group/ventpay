@@ -640,3 +640,15 @@ it('a VALÓDI véglegesítési esemény publikált mezői pontosan a rögzített
 
     expect(array_keys($published))->toEqualCanonicalizing($contract['billing_document.finalized']);
 });
+
+it('a helyesbítő az ALAPSZÁMLA jegyzésén vált át, nem a saját napján (HUMAN-QUEUE #70 b)', function () {
+    $documentId = finalized_document();
+    $finalizedAt = (string) DB::table('billing_documents')->where('id', $documentId)->value('finalized_at');
+
+    Carbon::setTestNow(Carbon::parse('2026-04-20T09:00:00Z'));
+    test()->documents->credit($documentId, Money::of(1_000, test()->huf), 'Később', 'k-fx');
+
+    expect(Carbon::parse(last_credit_event($documentId)['ledger_fx_as_of'])->equalTo(Carbon::parse($finalizedAt)))->toBeTrue()
+        // A kimenő webhookra nem megy ki — könyvelési belsőség.
+        ->and(PublishedPayload::isInternal('ledger_fx_as_of'))->toBeTrue();
+});

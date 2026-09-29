@@ -949,7 +949,7 @@ final class DatabasePayments implements Payments
         }
 
         $this->database->connection()->transaction(function () use ($refund, $found, $state, $now, $reversed, $wasBooked, $refundedFor): void {
-            $this->table('refunds')->where('id', $refund->id)
+            $written = $this->table('refunds')->where('id', $refund->id)
                 // Two workers on one reversal: the date is written once.
                 ->when($reversed, fn (Builder $query) => $query->whereNull('reversed_at'))
                 ->update([
@@ -1024,9 +1024,9 @@ final class DatabasePayments implements Payments
                 return;
             }
 
-            if ($reversed) {
+            if ($reversed && $written > 0) {
                 // Not booked, but two money movements were written down — the
-                // trail says so.
+                // trail says so, once: the losing worker wrote nothing.
                 $this->audit->record(
                     action: 'payment.refund_moved_and_failed',
                     resourceType: 'refund',

@@ -1,0 +1,121 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Ledger\Application\PostLedgerEntries;
+use App\Modules\Ledger\Domain\AwaitingEarlierEvent;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Concerns\RefreshesSchema;
+
+uses(RefreshesSchema::class);
+
+/**
+ * Késve érkező és sorrendjükből kiesett könyvelési események (HUMAN-QUEUE #70
+ * a, tulajdonosi döntés 2026-09-28).
+ *
+ * - Egy lezárt hónap eseménye az ELSŐ NYITOTT hónapba kerül, az eredeti
+ *   dátumra hivatkozva (`booked_late_from`) — a zárás azt mondja, a hónap
+ *   számai véglegesek, és egy csendben beírt tétel meghazudtolná.
+ * - Egy bizonylat helyesbítője vagy érvénytelenítése nem könyvelődik, amíg a
+ *   véglegesítése nincs lekönyvelve: a relay újrapróbálja.
+ */
+beforeEach(function () {
+    $this->tenant = Tenant::create(['slug' => 'late-alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
+    app(TenantContext::class)->bind($this->tenant->id);
+    $this->posting = app(PostLedgerEntries::class);
+
+    $this->close = function (int $year, int $month): void {
+        DB::table('accounting_periods')->insert([
+            'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'year' => $year, 'month' => $month,
+            'closed_at' => now(), 'closed_by' => 'sso-anna', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    };
+
+    $this->finalized = fn (string $documentId, string $at): OutboxEvent => new OutboxEvent(
+        'billing_document.finalized',
+        ['billing_document_id' => $documentId, 'total_minor' => 12_700, 'tax_minor' => 2_700, 'currency' => 'HUF', 'occurred_at' => $at],
+        (string) Str::uuid(),
+        $this->tenant->id,
+    );
+});
+
+it('a LEZÁRT hónap eseménye az első nyitott hónapba kerül, az eredeti dátummal megjelölve', function () {
+    ($this->close)(2026, 7);
+
+    $this->posting->handle(($this->finalized)((string) Str::uuid(), '2026-07-20T10:00:00+00:00'));
+
+    $entry = DB::table('journal_entries')->first();
+
+    // Augusztus eleje a bérlő naptárában (Budapest, nyári idő: UTC+2).
+    expect(Carbon::parse((string) $entry->occurred_at)->equalTo(Carbon::parse('2026-07-31T22:00:00Z')))->toBeTrue()
+        ->and(Carbon::parse((string) $entry->booked_late_from)->equalTo(Carbon::parse('2026-07-20T10:00:00Z')))->toBeTrue();
+});
+
+it('egymás utáni lezárt hónapokon át az ELSŐ nyitottig lép', function () {
+    ($this->close)(2026, 7);
+    ($this->close)(2026, 8);
+
+    $this->posting->handle(($this->finalized)((string) Str::uuid(), '2026-07-20T10:00:00+00:00'));
+
+    expect(Carbon::parse((string) DB::table('journal_entries')->value('occurred_at'))->equalTo(Carbon::parse('2026-08-31T22:00:00Z')))->toBeTrue();
+});
+
+it('az újranyitott hónapba viszont a saját napjára könyvel', function () {
+    // Egy zárás, ami már nem áll: újranyitva. (Az alkalmazás-szerep nem
+    // frissítheti a sort — az újranyitás a tulajdonos útja —, ezért eleve így
+    // kerül be.)
+    DB::table('accounting_periods')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'year' => 2026, 'month' => 7,
+        'closed_at' => now()->subDay(), 'closed_by' => 'sso-anna',
+        'reopened_at' => now(), 'reopened_by' => 'sso-anna', 'reopen_reason' => 'hiba',
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $this->posting->handle(($this->finalized)((string) Str::uuid(), '2026-07-20T10:00:00+00:00'));
+
+    $entry = DB::table('journal_entries')->first();
+
+    expect(Carbon::parse((string) $entry->occurred_at)->equalTo(Carbon::parse('2026-07-20T10:00:00Z')))->toBeTrue()
+        ->and($entry->booked_late_from)->toBeNull();
+});
+
+it('a nyitott hónap eseménye nincs megjelölve', function () {
+    $this->posting->handle(($this->finalized)((string) Str::uuid(), '2026-07-20T10:00:00+00:00'));
+
+    expect(DB::table('journal_entries')->value('booked_late_from'))->toBeNull();
+});
+
+it('a helyesbítő VÁR, amíg a véglegesítése nincs lekönyvelve — és utána könyvel', function () {
+    $documentId = (string) Str::uuid();
+    $now = now();
+
+    // A véglegesítés az outboxban áll, még kézbesítetlenül (újrapróbálás
+    // vagy dead letter).
+    $finalizedId = (string) Str::uuid();
+    DB::table('outbox_events')->insert([
+        'id' => $finalizedId, 'tenant_id' => $this->tenant->id, 'name' => 'billing_document.finalized',
+        'payload' => json_encode(['billing_document_id' => $documentId, 'total_minor' => 12_700, 'tax_minor' => 2_700, 'currency' => 'HUF']),
+        'attempts' => 0, 'created_at' => $now, 'updated_at' => $now,
+    ]);
+
+    $credited = new OutboxEvent('billing_document.credited', [
+        'billing_document_id' => $documentId, 'total_minor' => 12_700, 'tax_minor' => 2_700,
+        'receivable_relief_minor' => 12_700, 'refund_due_minor' => 0, 'currency' => 'HUF',
+    ], (string) Str::uuid(), $this->tenant->id);
+
+    expect(fn () => $this->posting->handle($credited))->toThrow(AwaitingEarlierEvent::class);
+    expect(DB::table('journal_entries')->count())->toBe(0);
+
+    // A véglegesítés befut.
+    $this->posting->handle(new OutboxEvent('billing_document.finalized', json_decode((string) DB::table('outbox_events')->where('id', $finalizedId)->value('payload'), true), $finalizedId, $this->tenant->id));
+    DB::table('outbox_events')->where('id', $finalizedId)->update(['published_at' => now()]);
+
+    $this->posting->handle($credited);
+
+    expect(DB::table('journal_entries')->pluck('description')->all())->toBe(['Billing document finalised', 'Credit note issued']);
+});

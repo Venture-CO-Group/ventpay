@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Ledger\Application;
 
 use App\Modules\Fx\Domain\Contracts\Fx;
+use App\Modules\Ledger\Domain\AwaitingEarlierEvent;
 use App\Modules\Ledger\Domain\HufNormalisation;
 use App\Modules\Ledger\Domain\LedgerMapper;
 use App\Modules\Ledger\Domain\PostedEntry;
 use App\Modules\Ledger\Domain\UnmappedLedgerEvent;
 use App\Modules\Ledger\Infrastructure\LedgerPoster;
+use App\Modules\Platform\Domain\Contracts\OutboxBacklog;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
@@ -41,7 +43,23 @@ final readonly class PostLedgerEntries
         private Fx $fx,
         private TenantContext $tenants,
         private Tenants $tenantRecords,
+        private OutboxBacklog $backlog,
     ) {}
+
+    /**
+     * Events that correct a document, and the event that must be booked
+     * before them (HUMAN-QUEUE #70).
+     *
+     * @var array<string, string>
+     */
+    private const DEPENDS_ON = [
+        'billing_document.credited' => 'billing_document.finalized',
+        'billing_document.voided' => 'billing_document.finalized',
+        'billing_document.uncollectible' => 'billing_document.finalized',
+        'billing_document.vat_reversed' => 'billing_document.finalized',
+        'token_package.credited' => 'token_package.purchased',
+        'token_package.voided' => 'token_package.purchased',
+    ];
 
     public function handle(OutboxEvent $event): ?PostedEntry
     {
@@ -71,6 +89,13 @@ final readonly class PostLedgerEntries
         }
 
         return $this->tenants->runFor($event->tenantId, function () use ($event): ?PostedEntry {
+            $earlier = self::DEPENDS_ON[$event->name] ?? null;
+            $documentId = $event->payload['billing_document_id'] ?? null;
+
+            if ($earlier !== null && is_string($documentId) && $this->backlog->holds($earlier, 'billing_document_id', $documentId)) {
+                throw AwaitingEarlierEvent::for($event->name, $earlier, $documentId);
+            }
+
             $draft = $this->mapper->map($event);
 
             if ($draft === null) {
@@ -105,6 +130,7 @@ final readonly class PostLedgerEntries
                 $event->id,
                 $normalised->rateIds,
                 $normalised->quoteDate,
+                $this->tenantRecords->timezone(),
             );
         });
     }
