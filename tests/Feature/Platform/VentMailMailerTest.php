@@ -6,13 +6,16 @@ use App\Modules\Platform\Application\Mail\SendVentMailMessage;
 use App\Modules\Platform\Domain\Contracts\Mailer;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Mail\MailMessage;
+use App\Modules\Platform\Domain\Mail\MailMisconfigured;
 use App\Modules\Platform\Domain\Mail\MailRefused;
 use App\Modules\Platform\Domain\Mail\MailTemporarilyUnavailable;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Platform\Infrastructure\Mail\VentMailMailer;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
@@ -51,14 +54,14 @@ it('a Mailer kontraktus mögött a VentMailMailer áll, ha a driver ventmail', f
     expect(app(Mailer::class))->toBeInstanceOf(VentMailMailer::class);
 });
 
-it('nem hív ventMailt azonnal — sort ír, és a jobot a saját sorára teszi', function () {
+it('nem hív ventMailt azonnal — sort ír, és a jobot a saját sorára teszi, a tenanttal együtt', function () {
     Queue::fake();
 
     app(Mailer::class)->send($this->message);
 
     Queue::assertPushedOn(SendVentMailMessage::QUEUE, SendVentMailMessage::class);
 
-    /** @var object{id: string} $row */
+    /** @var object{id: string, tenant_id: string} $row */
     $row = DB::table('mail_dispatches')->first();
 
     expect($row)->not->toBeNull()
@@ -66,7 +69,7 @@ it('nem hív ventMailt azonnal — sort ír, és a jobot a saját sorára teszi'
 
     Queue::assertPushed(
         SendVentMailMessage::class,
-        fn (SendVentMailMessage $job): bool => $job->mailDispatchId === $row->id
+        fn (SendVentMailMessage $job): bool => $job->mailDispatchId === $row->id && $job->tenantId === $row->tenant_id
     );
 });
 
@@ -93,6 +96,26 @@ it('pontosan a ventMail szerződésének megfelelő kérést küld — hitelesí
 
         return true;
     });
+});
+
+it('S5: egy visszagurult hívói tranzakcióból SOSEM megy ki HTTP-hívás', function () {
+    // A sor insertje a saját, beágyazott tranzakciójában van — az önmagában
+    // is visszagurulna a hívóéval együtt. A dispatch()->afterCommit() a
+    // második biztosíték: bármelyik szinten dől el, hogy a döntés sosem
+    // történt meg, a vezetéken kimenő hívásnak sem szabad megtörténnie.
+    Http::fake();
+
+    try {
+        DB::transaction(function (): void {
+            app(Mailer::class)->send($this->message);
+
+            throw new RuntimeException('a hívó visszagurul');
+        });
+    } catch (RuntimeException) {
+    }
+
+    Http::assertNothingSent();
+    expect(DB::table('mail_dispatches')->count())->toBe(0);
 });
 
 it('sikeres válaszra elküldöttre állítja a sort', function () {
@@ -128,7 +151,7 @@ it('5xx válaszra ÚJRAPRÓBÁLHATÓ kivétel terjed tovább, a sor nem áll elm
     /** @var object{id: string, tenant_id: string} $row */
     $row = DB::table('mail_dispatches')->first();
 
-    $job = new SendVentMailMessage($row->id);
+    $job = new SendVentMailMessage($row->id, $row->tenant_id);
 
     expect(fn () => app()->call([$job, 'handle']))->toThrow(MailTemporarilyUnavailable::class);
 
@@ -146,10 +169,10 @@ it('időtúllépésre (kapcsolati hiba) is ÚJRAPRÓBÁLHATÓ kivétel terjed to
     Queue::fake();
     app(Mailer::class)->send($this->message);
 
-    /** @var object{id: string} $row */
+    /** @var object{id: string, tenant_id: string} $row */
     $row = DB::table('mail_dispatches')->first();
 
-    $job = new SendVentMailMessage($row->id);
+    $job = new SendVentMailMessage($row->id, $row->tenant_id);
 
     expect(fn () => app()->call([$job, 'handle']))->toThrow(MailTemporarilyUnavailable::class);
 });
@@ -160,10 +183,10 @@ it('a 4xx-et a job saját maga MailRefused kivétellel osztályozza, elkapva, ne
     Queue::fake();
     app(Mailer::class)->send($this->message);
 
-    /** @var object{id: string} $row */
+    /** @var object{id: string, tenant_id: string} $row */
     $row = DB::table('mail_dispatches')->first();
 
-    $job = new SendVentMailMessage($row->id);
+    $job = new SendVentMailMessage($row->id, $row->tenant_id);
 
     // MailRefused-t belül kapja el — a handle() maga nem dob, a queue tehát
     // nem próbálja újra.
@@ -173,20 +196,121 @@ it('a 4xx-et a job saját maga MailRefused kivétellel osztályozza, elkapva, ne
     expect($reread->status)->toBe('failed');
 });
 
-it('a naplóban sem a címzett, sem a sablon-adat nem jelenik meg', function () {
-    Http::fake(['ventmail.test/*' => Http::response(['error' => ['code' => 'MISSING_RECIPIENT']], 400)]);
+it('401/403-ra konfigurációs hibaként terjed tovább a kivétel — a sor pending marad, Log::error szól', function (int $status) {
+    Http::fake(['ventmail.test/*' => Http::response(['error' => ['code' => 'UNAUTHENTICATED']], $status)]);
+
+    Queue::fake();
+    app(Mailer::class)->send($this->message);
+
+    /** @var object{id: string, tenant_id: string} $row */
+    $row = DB::table('mail_dispatches')->first();
 
     Log::spy();
 
+    $job = new SendVentMailMessage($row->id, $row->tenant_id);
+
+    expect(fn () => app()->call([$job, 'handle']))->toThrow(MailMisconfigured::class);
+
+    $reread = DB::table('mail_dispatches')->where('id', $row->id)->first();
+
+    // Nem a kérés volt hibás — a hitelesítő adat. A sor pending marad, hogy
+    // a queue saját retry/backoff-ja próbálja újra, amint a kulcs javítva
+    // van, és nem íródik `failed`-nek, ami épp ezt tagadná le.
+    expect($reread->status)->toBe('pending')
+        ->and((int) $reread->attempts)->toBe(1);
+
+    Log::shouldHaveReceived('error')
+        ->once()
+        ->withArgs(fn (string $message, array $context = []): bool => array_key_exists('mail_dispatch_id', $context)
+            && array_key_exists('reason', $context));
+})->with([401, 403]);
+
+it('a job kilép, ha a sor státusza már nem pending — nem kérdezi meg ventMailt kétszer', function () {
+    Queue::fake();
     app(Mailer::class)->send($this->message);
 
-    Log::shouldHaveReceived('warning')
-        ->withArgs(function (string $message, array $context = []): bool {
-            $flat = $message.json_encode($context, JSON_THROW_ON_ERROR);
+    /** @var object{id: string, tenant_id: string} $row */
+    $row = DB::table('mail_dispatches')->first();
 
-            return ! str_contains($flat, 'anna@example.test')
-                && ! str_contains($flat, 'doc-secret-0001');
-        });
+    DB::table('mail_dispatches')->where('id', $row->id)->update(['status' => 'sent']);
+
+    Http::fake();
+
+    $job = new SendVentMailMessage($row->id, $row->tenant_id);
+    app()->call([$job, 'handle']);
+
+    Http::assertNothingSent();
+});
+
+it('BLOCKER: a job kötetlen tenant-kontextusban (valódi worker esete) is végigfut és sikeresre állítja a sort', function () {
+    Http::fake(['ventmail.test/*' => Http::response(['id' => 'msg-1', 'status' => 'accepted'], 202)]);
+
+    Queue::fake();
+    app(Mailer::class)->send($this->message);
+
+    /** @var object{id: string, tenant_id: string} $row */
+    $row = DB::table('mail_dispatches')->first();
+
+    // A valódi worker esete: a jobot feldolgozó process-ben SEMMI nincs
+    // kötve, amíg a job maga nem köti — ez az, ami a review előtt hiányzott,
+    // és ami miatt a sor örökre pending maradt volna, PII-vel.
+    app(TenantContext::class)->forget();
+
+    $job = new SendVentMailMessage($row->id, $row->tenant_id);
+    app()->call([$job, 'handle']);
+
+    // Az assertekhez vissza kell kötni — a job a saját futása végén a
+    // korábbi (üres) kötést állítja vissza, ahogy `runFor()`-nak kell.
+    app(TenantContext::class)->bind($this->tenant->id);
+
+    $reread = DB::table('mail_dispatches')->where('id', $row->id)->first();
+
+    expect($reread->status)->toBe('sent')
+        ->and($reread->sent_at)->not->toBeNull();
+
+    Http::assertSent(fn (Request $request): bool => $request->url() === 'https://ventmail.test/v1/messages');
+});
+
+it('BLOCKER: a failed() is kötetlen tenant-kontextusban is elmarasztaltra tudja állítani a sort', function () {
+    Queue::fake();
+    app(Mailer::class)->send($this->message);
+
+    /** @var object{id: string, tenant_id: string} $row */
+    $row = DB::table('mail_dispatches')->first();
+
+    app(TenantContext::class)->forget();
+
+    $job = new SendVentMailMessage($row->id, $row->tenant_id);
+    $job->failed(new RuntimeException('the queue gave up'));
+
+    app(TenantContext::class)->bind($this->tenant->id);
+
+    $reread = DB::table('mail_dispatches')->where('id', $row->id)->first();
+
+    expect($reread->status)->toBe('failed')
+        ->and($reread->last_error)->not->toBeNull();
+});
+
+it('a naplóban EGYETLEN híváson sem jelenik meg sem a címzett, sem a sablon-adat', function () {
+    Http::fake(['ventmail.test/*' => Http::response(['error' => ['code' => 'MISSING_RECIPIENT']], 400)]);
+
+    /** @var list<MessageLogged> $logged */
+    $logged = [];
+
+    Event::listen(MessageLogged::class, function (MessageLogged $event) use (&$logged): void {
+        $logged[] = $event;
+    });
+
+    app(Mailer::class)->send($this->message);
+
+    expect($logged)->not->toBeEmpty();
+
+    foreach ($logged as $entry) {
+        $flat = $entry->message.json_encode($entry->context, JSON_THROW_ON_ERROR);
+
+        expect($flat)->not->toContain('anna@example.test')
+            ->and($flat)->not->toContain('doc-secret-0001');
+    }
 });
 
 it('nem küld — és nem is ír a mail_dispatches táblába — ha a driver null marad', function () {

@@ -13,6 +13,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Jobs\Job;
+use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Support\Facades\DB;
 use Tests\Concerns\RefreshesSchema;
 
@@ -201,14 +202,30 @@ it('szinkron sorban lefutott jobon NEM oldja fel a hívó tenant-kötését', fu
     // QUEUE_CONNECTION=sync (phpunit.xml): a dispatch() itt AZONNAL lefut,
     // ugyanabban a hívásban, ami elindította — nem egy worker következő
     // körében. A JobProcessed esemény ettől függetlenül kilövődik (a sync
-    // driver is felemeli), tehát az számít, hogy melyik KAPCSOLAT dolgozta
-    // fel a jobot, nem az, hogy az esemény megvolt-e. A fenti teszt a
-    // 'redis' ágat méri; ez a sync ágat — a `VentMailMailer::send()`
-    // szinkron dispatch-a pont ezt az esetet futtatta bele a hívó
-    // tenant-kötésének elvesztésébe, mielőtt ezt javítottuk.
+    // driver is felemeli), tehát az számít, hogy a JOB PÉLDÁNYA SyncJob-e,
+    // nem az, hogy az esemény megvolt-e vagy hogy melyik néven fut a
+    // kapcsolat. A fenti teszt a 'redis' ágat méri; ez a sync ágat — a
+    // `VentMailMailer::send()` szinkron dispatch-a pont ezt az esetet
+    // futtatta bele a hívó tenant-kötésének elvesztésébe, mielőtt ezt
+    // javítottuk.
     $this->context->bind($this->alpha->id);
 
     TenantIsolationTest_TrivialSyncJob::dispatch();
+
+    expect($this->context->has())->toBeTrue()
+        ->and($this->context->id())->toBe($this->alpha->id);
+});
+
+it('bármilyen névre eső, de SyncJob példányú feldolgozás sem oldja fel a kötést — a "deferred" driver esete', function () {
+    // A `deferred` driver a SyncQueue-t örökli, változtatás nélküli
+    // resolveJob()-bal — ugyanaz a SyncJob példány, más kapcsolat-név.
+    // Egy névlistára néző ellenőrzés ezt csak akkor fogná meg, ha valaki
+    // kézzel felveszi rá — a példány-ellenőrzés nem szorul erre.
+    $this->context->bind($this->alpha->id);
+
+    $job = new SyncJob(app(), '{}', 'deferred', 'default');
+
+    event(new JobProcessed('deferred', $job));
 
     expect($this->context->has())->toBeTrue()
         ->and($this->context->id())->toBe($this->alpha->id);

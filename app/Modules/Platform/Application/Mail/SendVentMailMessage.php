@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Application\Mail;
 
+use App\Modules\Platform\Domain\Contracts\MailTransport;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Mail\MailMisconfigured;
 use App\Modules\Platform\Domain\Mail\MailRefused;
-use App\Modules\Platform\Infrastructure\Mail\VentMailClient;
 use App\Support\Logging\SafeReason;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -23,11 +24,17 @@ use Throwable;
  * One row from `mail_dispatches`, sent through ventMail away from whatever
  * wrote the row.
  *
- * Carries the row's id and nothing else — `tests/Contract/
- * QueuedJobConstructorsAreScalarTest.php` is why: the row is the only copy of
- * whatever a caller's `MailMessage->data` held, and a job that also carried
- * it would be a second one, sitting in Redis rather than in the table this
- * row's own retention governs.
+ * Carries the row's id AND its tenant — `tests/Contract/
+ * QueuedJobConstructorsAreScalarTest.php` is why nothing more: the row is the
+ * only copy of whatever a caller's `MailMessage->data` held, and a job that
+ * also carried it would be a second one, sitting in Redis rather than in the
+ * table this row's own retention governs. The tenant id travels because a
+ * worker has none bound by default (`DeliverWebhook`'s own reason): row level
+ * security on an unbound connection does not fail loudly, it shows nothing —
+ * reading the row BEFORE binding the tenant used to return null and the job
+ * would return in silence, leaving the row `pending` for ever with a
+ * customer's address still on it. Every statement here, `failed()` included,
+ * runs inside `TenantContext::runFor()`.
  *
  * The row's own id is also what is sent to ventMail as the `Idempotency-Key`:
  * a queue retry re-reads the same row and sends the same key, so a delivery
@@ -41,32 +48,38 @@ final class SendVentMailMessage implements ShouldQueue
 
     public int $tries;
 
-    public function __construct(public readonly string $mailDispatchId)
-    {
+    public function __construct(
+        public readonly string $mailDispatchId,
+        public readonly string $tenantId,
+    ) {
         $this->onQueue(self::QUEUE);
         $this->tries = (int) Config::get('ventpay.mail.ventmail.max_attempts', 5);
     }
 
-    public function handle(DatabaseManager $database, TenantContext $tenants, VentMailClient $client): void
+    public function handle(DatabaseManager $database, TenantContext $tenants, MailTransport $client): void
     {
-        /** @var object{tenant_id: string, to: string, subject: string, template: string, data: string}|null $row */
-        $row = $database->connection()->table('mail_dispatches')->where('id', $this->mailDispatchId)->first();
+        $tenants->runFor($this->tenantId, function () use ($database, $client): void {
+            /** @var object{status: string, to: string, subject: string, template: string, data: string}|null $row */
+            $row = $database->connection()->table('mail_dispatches')->where('id', $this->mailDispatchId)->first();
 
-        if ($row === null) {
-            // Nothing to send and nothing to retry — replayed after the row
-            // was pruned, or a ventPay-internal id that never was one.
-            return;
-        }
+            if ($row === null) {
+                // Nothing to send and nothing to retry — replayed after the
+                // row was pruned, or a ventPay-internal id that never was one.
+                return;
+            }
 
-        $database->connection()->table('mail_dispatches')
-            ->where('id', $this->mailDispatchId)
-            ->increment('attempts');
+            if ($row->status !== 'pending') {
+                // Already sent, already given up on, or a concurrent attempt
+                // got there first — a redelivered queue message or a re-run
+                // sweep must not ask ventMail twice for a row that is
+                // already settled one way or the other.
+                return;
+            }
 
-        // A worker is not a request: nothing bound the tenant before this,
-        // and row level security means an unbound job sees nothing at all.
-        // runFor restores whatever was bound before, including when the
-        // callback throws.
-        $tenants->runFor($row->tenant_id, function () use ($database, $client, $row): void {
+            $database->connection()->table('mail_dispatches')
+                ->where('id', $this->mailDispatchId)
+                ->increment('attempts');
+
             /** @var array<string, mixed> $data */
             $data = json_decode($row->data, true) ?? [];
 
@@ -101,6 +114,19 @@ final class SendVentMailMessage implements ShouldQueue
                 ]);
 
                 return;
+            } catch (MailMisconfigured $e) {
+                // Not the row's fault — the credential is. Left `pending`,
+                // and rethrown so the queue's own retry/backoff tries again:
+                // a human fixing VENTMAIL_API_KEY is what makes the NEXT
+                // attempt succeed, and marking this `failed` would hide that
+                // there is nothing wrong with the request itself. The loud
+                // line is what says why the retries keep not landing.
+                Log::error('ventMail rejected the request as unauthenticated or forbidden.', [
+                    'mail_dispatch_id' => $this->mailDispatchId,
+                    'reason' => SafeReason::of($e),
+                ]);
+
+                throw $e;
             }
 
             $database->connection()->table('mail_dispatches')
@@ -124,7 +150,10 @@ final class SendVentMailMessage implements ShouldQueue
      */
     public function failed(Throwable $e): void
     {
-        $this->markFailed(app(DatabaseManager::class), $e);
+        app(TenantContext::class)->runFor(
+            $this->tenantId,
+            fn () => $this->markFailed(app(DatabaseManager::class), $e)
+        );
 
         Log::error('A mail dispatch could not be sent and the queue gave up.', [
             'mail_dispatch_id' => $this->mailDispatchId,

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Platform\Infrastructure\Mail;
 
+use App\Modules\Platform\Domain\Contracts\MailTransport;
+use App\Modules\Platform\Domain\Mail\MailMisconfigured;
 use App\Modules\Platform\Domain\Mail\MailRefused;
 use App\Modules\Platform\Domain\Mail\MailTemporarilyUnavailable;
 use Illuminate\Http\Client\ConnectionException;
@@ -20,7 +22,7 @@ use RuntimeException;
  * is: what we need is one JSON POST, and a generated client's types would
  * spread past this one file the moment somebody returned one.
  */
-final class VentMailClient
+final class VentMailClient implements MailTransport
 {
     /**
      * Client errors that are ventMail throttling or timing out, not refusing.
@@ -40,6 +42,7 @@ final class VentMailClient
      * @return array{id: ?string, status: ?string}
      *
      * @throws MailRefused a 4xx that is ventMail declining the request
+     * @throws MailMisconfigured 401/403 — a credential problem, not a request one
      * @throws MailTemporarilyUnavailable no answer, a timeout, or throttling
      */
     public function send(array $fields, string $idempotencyKey): array
@@ -54,6 +57,8 @@ final class VentMailClient
             );
         }
 
+        $this->assertUsableUrl($baseUrl);
+
         try {
             $response = $this->http
                 ->baseUrl($baseUrl)
@@ -61,6 +66,10 @@ final class VentMailClient
                 ->withHeaders(['Idempotency-Key' => $idempotencyKey])
                 ->timeout((int) Config::get('ventpay.mail.ventmail.timeout', 5))
                 ->connectTimeout((int) Config::get('ventpay.mail.ventmail.connect_timeout', 3))
+                // The first hop's https and the request's own bearer token
+                // are not a guarantee about the second: a redirect can point
+                // anywhere, carrying the same Authorization header with it.
+                ->withoutRedirecting()
                 ->asJson()
                 ->acceptJson()
                 ->post('/messages', $fields);
@@ -84,11 +93,37 @@ final class VentMailClient
 
         $code = $this->errorCode($response->json());
 
+        if ($response->status() === 401 || $response->status() === 403) {
+            // The credential, not the request — see MailMisconfigured.
+            throw MailMisconfigured::withCode($code);
+        }
+
         if ($response->serverError() || in_array($response->status(), self::TRANSIENT_STATUSES, true)) {
             throw MailTemporarilyUnavailable::because($code ?? ('http_'.$response->status()));
         }
 
         throw MailRefused::withCode($code);
+    }
+
+    /**
+     * `VENTMAIL_URL` over plain http is a local-dev-only convenience (the
+     * default points at a loopback ventMail instance) — never once the
+     * decision to go live has been made. Checked here rather than in config,
+     * because "once VENTMAIL_ENABLED is true" is a fact about a moment, not
+     * about the file, and a deploy can flip the switch without editing a
+     * PHP file to notice it.
+     */
+    private function assertUsableUrl(string $baseUrl): void
+    {
+        if (parse_url($baseUrl, PHP_URL_SCHEME) === 'https') {
+            return;
+        }
+
+        if (app()->environment('production') || (bool) Config::get('ventpay.family.ventmail_enabled')) {
+            throw new RuntimeException(
+                "VENTMAIL_URL must be https in production, and once VENTMAIL_ENABLED is true (got '{$baseUrl}')."
+            );
+        }
     }
 
     private function errorCode(mixed $body): ?string

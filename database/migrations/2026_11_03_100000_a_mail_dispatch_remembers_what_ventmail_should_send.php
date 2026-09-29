@@ -34,6 +34,14 @@ return new class extends Migration
             $table->string('subject');
             $table->string('template');
             $table->jsonb('data');
+            // An opaque correlation key the CALLER writes and Platform never
+            // reads — 'customer:<id>' for Dunning today. `to` moves (a
+            // customer changes their billing e-mail) and this does not, so
+            // an erasure request can find every row that was ever about a
+            // subject without re-deriving what address it went to at the
+            // time. Nullable: a caller with no subject to name one by has
+            // nothing to lose — the address-matching fallback still applies.
+            $table->string('subject_ref')->nullable();
             // The caller's own notion of "the same notification again", when
             // it has one — today's one caller passes none. Nullable, and left
             // out of the unique index's unhappy path on purpose: Postgres
@@ -49,6 +57,7 @@ return new class extends Migration
             $table->timestampsTz();
 
             $table->unique(['tenant_id', 'idempotency_key']);
+            $table->index(['tenant_id', 'subject_ref']);
         });
 
         TenantPolicy::apply('mail_dispatches', ['select', 'insert', 'update']);

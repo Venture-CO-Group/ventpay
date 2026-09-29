@@ -26,6 +26,13 @@ final readonly class MailMessage
      *                                       queued the send from), so a
      *                                       caller with no opinion is not a
      *                                       caller with no protection.
+     * @param  string|null  $subjectRef  An opaque reference to who or what
+     *                                   this mail is about — 'customer:<id>'
+     *                                   for Dunning. Platform never reads it;
+     *                                   it exists so an erasure request can
+     *                                   find every row about a subject by a
+     *                                   key that does not move when the
+     *                                   address on file does.
      */
     public function __construct(
         public string $to,
@@ -33,5 +40,6 @@ final readonly class MailMessage
         public string $template,
         public array $data = [],
         public ?string $idempotencyKey = null,
+        public ?string $subjectRef = null,
     ) {}
 }

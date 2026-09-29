@@ -148,7 +148,10 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 'attempt_claim_origin_for' => null,
             ]);
 
-            $this->askCustomer($id, $billingDocumentId, $customerId, $failureCode);
+            // The count of attempts already on the process, unchanged by
+            // this call — stable across a replay of the same failure event,
+            // which is the point: see askCustomer()'s own note.
+            $this->askCustomer($id, $billingDocumentId, $customerId, $failureCode, (int) $process->attempts);
 
             return $this->read($id);
         }
@@ -596,6 +599,10 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 (string) $process->billing_document_id,
                 (string) $process->customer_id,
                 'no_payment_method',
+                // The row's own attempt number — already settled by the
+                // unique index above, so a replay of this same skipped
+                // attempt reads the identical value.
+                $attempt,
             );
 
             return true;
@@ -735,7 +742,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         );
     }
 
-    private function askCustomer(string $id, string $billingDocumentId, string $customerId, ?string $failureCode): void
+    private function askCustomer(string $id, string $billingDocumentId, string $customerId, ?string $failureCode, int $attempt): void
     {
         $this->announce('dunning.customer_action_required', $id, $billingDocumentId, $customerId, [
             'failure_code' => $failureCode,
@@ -781,6 +788,18 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 // written here would be a second place to keep it right.
                 'failure_code' => $failureCode,
             ],
+            // One ask, one row — a replayed `payment.failed` event or a
+            // re-run sweep reaching this same process at the same attempt
+            // count must not write (and send) a second notice. `$attempt` is
+            // stable across a replay because nothing between the two calls
+            // changes it: the failure path reads it before any attempt is
+            // recorded, and the skipped-attempt path reads it from the row
+            // its own unique index already settled.
+            idempotencyKey: "dunning:{$id}:{$attempt}",
+            // Opaque to Platform — only "this is about customer X", so an
+            // erasure request can find the row without knowing what address
+            // it went to at the time.
+            subjectRef: "customer:{$customerId}",
         );
 
         $this->database->connection()->afterCommit(function () use ($message, $id): void {

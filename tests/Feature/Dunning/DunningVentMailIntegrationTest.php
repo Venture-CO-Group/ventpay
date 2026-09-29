@@ -60,12 +60,43 @@ it('az ügyfélre váró dunning-folyamat a commit UTÁN sorba állítja a ventM
     // és a jobnak is léteznie kell.
     Queue::assertPushedOn(SendVentMailMessage::QUEUE, SendVentMailMessage::class);
 
-    /** @var object{template: string, to: string} $row */
+    /** @var object{template: string, to: string, subject_ref: ?string, idempotency_key: ?string} $row */
     $row = DB::table('mail_dispatches')->first();
+
+    /** @var object{id: string} $process */
+    $process = DB::table('dunning_processes')->first();
 
     expect($row)->not->toBeNull()
         ->and($row->template)->toBe('dunning.customer_action_required')
-        ->and($row->to)->toBe('anna@example.test');
+        ->and($row->to)->toBe('anna@example.test')
+        // S1: opaque, so an erasure request can find the row after the
+        // address on file has moved on.
+        ->and($row->subject_ref)->toBe('customer:'.$this->customerId)
+        // S4(b): one ask, one row.
+        ->and($row->idempotency_key)->toBe('dunning:'.$process->id.':0');
+});
+
+it('ugyanannak a payment.failed eseménynek a megismétlése nem ír második mail_dispatches sort', function () {
+    Queue::fake();
+
+    /** @var object{customer_id: string} $document */
+    $document = DB::table('billing_documents')->where('id', $this->documentId)->first();
+
+    $event = new OutboxEvent('payment.failed', [
+        'payment_id' => (string) Str::uuid(),
+        'billing_document_id' => $this->documentId,
+        'customer_id' => (string) $document->customer_id,
+        'payment_state' => 'failed',
+        'failure_code' => 'authentication_required',
+    ], (string) Str::uuid(), $this->tenant->id);
+
+    // A re-run sweep or a redelivered relay event reaching the SAME already
+    // awaiting_customer process — the exact case the idempotency key exists
+    // for.
+    Event::dispatch($event);
+    Event::dispatch($event);
+
+    expect(DB::table('mail_dispatches')->count())->toBe(1);
 });
 
 it('a sor a valódi ventMail-hívás után elküldöttre áll — végponttól végpontig', function () {

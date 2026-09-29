@@ -14,6 +14,7 @@ use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\FileStore;
 use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
 use App\Modules\Platform\Domain\Contracts\Mailer;
+use App\Modules\Platform\Domain\Contracts\MailTransport;
 use App\Modules\Platform\Domain\Contracts\MaintenanceLog;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\OutboxLookup;
@@ -29,6 +30,7 @@ use App\Modules\Platform\Infrastructure\Audit\RoleAuthorization;
 use App\Modules\Platform\Infrastructure\DatabaseMaintenanceLog;
 use App\Modules\Platform\Infrastructure\Idempotency\DatabaseIdempotencyStore;
 use App\Modules\Platform\Infrastructure\Mail\MailerFactory;
+use App\Modules\Platform\Infrastructure\Mail\VentMailClient;
 use App\Modules\Platform\Infrastructure\Money\DatabaseCurrencies;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutbox;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutboxLookup;
@@ -41,6 +43,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
+use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
@@ -75,6 +78,11 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             Authorization::class => RoleAuthorization::class,
             Tenants::class => DatabaseTenants::class,
             TenantDirectory::class => DatabaseTenants::class,
+            // Application depends on this, not on the Infrastructure client
+            // directly (SendVentMailMessage) — Http → Application → Domain
+            // ← Infrastructure, and a job importing an adapter class is that
+            // boundary crossed from the inside.
+            MailTransport::class => VentMailClient::class,
         ];
     }
 
@@ -276,10 +284,15 @@ final class PlatformServiceProvider extends ModuleServiceProvider
      * mail sent from inside its `afterCommit()` had just run a job "between
      * jobs" that was, from every other point of view, still this one call.
      *
-     * So only a connection whose driver is not `sync` counts as a worker
-     * having moved on — `Queue::looping()`, unaffected, is the sync-safe half
-     * of this: it fires between a real worker's own iterations regardless of
-     * driver, which is exactly where the release belongs.
+     * So only a job that actually ran on a worker counts as one having moved
+     * on. Checked on the job instance (`SyncJob`) rather than the connection
+     * name: `DeferredQueue extends SyncQueue` and reuses its `resolveJob()`
+     * unchanged, so the in-process `deferred` driver hands back the very same
+     * class — a name-based check would have to enumerate every in-process
+     * driver by hand and silently miss the next one. `Queue::looping()`,
+     * unaffected, is the sync-safe half of this: it fires between a real
+     * worker's own iterations regardless of driver, which is exactly where
+     * the release belongs.
      */
     private function releaseTenantBetweenJobs(): void
     {
@@ -294,7 +307,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         Queue::looping($forget);
 
         $forgetIfWorker = function (JobProcessed|JobFailed $event) use ($forget): void {
-            if (Config::get("queue.connections.{$event->connectionName}.driver") === 'sync') {
+            if ($event->job instanceof SyncJob) {
                 return;
             }
 

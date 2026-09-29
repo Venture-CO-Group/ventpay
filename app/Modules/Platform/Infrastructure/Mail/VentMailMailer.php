@@ -60,6 +60,7 @@ final readonly class VentMailMailer implements Mailer
                     // send is announcing.
                     'data' => (string) json_encode($message->data, JSON_INVALID_UTF8_SUBSTITUTE),
                     'idempotency_key' => $message->idempotencyKey,
+                    'subject_ref' => $message->subjectRef,
                     'status' => 'pending',
                     'attempts' => 0,
                     'created_at' => $now,
@@ -73,6 +74,11 @@ final readonly class VentMailMailer implements Mailer
             return;
         }
 
-        SendVentMailMessage::dispatch($id);
+        // afterCommit(): belt and suspenders around `DatabaseDunningProcesses
+        // ::askCustomer()` already calling this from inside its own
+        // `afterCommit()` — a caller that does not wrap `send()` in one gets
+        // the same guarantee for free, and a caller that does gets it twice,
+        // which costs nothing.
+        SendVentMailMessage::dispatch($id, $tenantId)->afterCommit();
     }
 }
