@@ -287,3 +287,30 @@ it('az ELVÁRT összeg FAGYOTT, amint egyszer megvan — de UGYANAZZAL a számma
         'amount_currency' => 'EUR',
     ])))->toThrow(QueryException::class, 'already has an expected amount');
 });
+
+it('a ÚJRANYITÁS dátuma nem előzheti meg a dokumentum LÉTREJÖTTÉT', function () {
+    // HUMAN-QUEUE #96 (g), a #88 review NIT-je: olcsó CHECK, mert a
+    // `reopened_at`-et kizárólag a `reopen()` írja, és soha nem íródhat a
+    // sor saját `created_at`-jánál korábbra — egy elgépelt vagy visszaadott
+    // időbélyeg így az adatbázison akad el, nem csak az alkalmazáskódon.
+    $this->accountId = invoicer_account();
+    $documentId = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
+    $createdAt = now();
+
+    expect(fn () => fiscal_document($documentId, [
+        'created_at' => $createdAt,
+        'reopened_at' => $createdAt->clone()->subMinute(),
+    ]))->toThrow(QueryException::class, 'fiscal_documents_reopened_after_created');
+
+    // Ugyanabban a pillanatban, illetve utána: mindkettő megengedett.
+    expect(fiscal_document($documentId, [
+        'created_at' => $createdAt,
+        'reopened_at' => $createdAt,
+    ]))->not->toBeEmpty();
+
+    expect(fiscal_document($documentId, [
+        'created_at' => $createdAt,
+        'reopened_at' => $createdAt->clone()->addMinute(),
+        'kind' => 'storno',
+    ]))->not->toBeEmpty();
+});

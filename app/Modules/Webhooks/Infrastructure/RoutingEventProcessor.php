@@ -87,6 +87,22 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         private TenantContext $tenants,
     ) {}
 
+    /**
+     * Which kind of object a type names, from the same closed list
+     * `process()` routes by — the one place this repo maps a provider's
+     * event type to a `GatewayObjectKind` (PR #91 review NIT). Part of the
+     * `GatewayEventProcessor` contract, so a caller that needs to know "is
+     * this a dispute event" (the dead-letter alarm in `ProcessGatewayEvent::
+     * failed()`) asks through the Domain interface rather than reaching into
+     * this Infrastructure class directly, or pattern-matching the type
+     * string — which would silently drift from this list the day a type is
+     * added or renamed here and not there.
+     */
+    public function kindFor(string $type): ?GatewayObjectKind
+    {
+        return self::HANDLED[$type] ?? null;
+    }
+
     public function process(string $gatewayEventId): void
     {
         $event = $this->events->find($gatewayEventId);
@@ -102,7 +118,7 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
             return;
         }
 
-        $kind = self::HANDLED[$event->type] ?? null;
+        $kind = $this->kindFor($event->type);
 
         // On the PROVIDER, not on the type's prefix: the type is built from the
         // provider's own status word, and a future adapter that spells one

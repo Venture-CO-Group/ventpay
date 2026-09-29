@@ -302,6 +302,45 @@ it('a kimerült újrapróbálkozás holtlevélbe kerül, a nyers törzzsel együ
         ->and(DB::table('gateway_events')->where('id', $eventId)->value('payload'))->not->toBeEmpty();
 });
 
+it('egy VITA-esemény holtlevélbe kerülése külön riaszt — azonosítókkal, payload nélkül (HUMAN-QUEUE #92 b)', function () {
+    // A #60 riasztási útjával együtt kezelendő: a szolgáltató nem tud
+    // tartósan válaszolni, és a vita `respond_by` határideje eközben fut —
+    // ez nem lehet ugyanaz a néma sor, amit egy sikertelen fogyasztás-mérés
+    // vagy egy szinkronizálási hiba kap.
+    Http::fake();
+    Log::spy();
+
+    $eventId = webhook_stored_event('charge.dispute.created', 'dp_probe_reference');
+
+    (new ProcessGatewayEvent($eventId))->failed(new RuntimeException('a szolgáltató nem válaszolt'));
+
+    Log::shouldHaveReceived('error')
+        ->withArgs(function (string $message, array $context) use ($eventId) {
+            return str_contains($message, 'dispute')
+                && str_contains($message, 'respond_by')
+                && ($context['gateway_event_id'] ?? null) === $eventId
+                && ($context['type'] ?? null) === 'charge.dispute.created'
+                && ($context['object_reference'] ?? null) === 'dp_probe_reference'
+                // Azonosítók, nem a nyers törzs — a payload sem kulcsként, sem
+                // értékként nem szabad hogy megjelenjen ebben a bejegyzésben.
+                && ! array_key_exists('payload', $context);
+        })
+        ->once();
+});
+
+it('egy NEM vita-eseményre nem fut a vita-specifikus riasztás', function () {
+    Http::fake();
+    Log::spy();
+
+    $eventId = webhook_stored_event('payment_intent.succeeded', 'pi_soha_nem_lattuk');
+
+    (new ProcessGatewayEvent($eventId))->failed(new RuntimeException('a szolgáltató nem válaszolt'));
+
+    Log::shouldNotHaveReceived('error', function (string $message): bool {
+        return str_contains($message, 'respond_by');
+    });
+});
+
 it('a bérlő a hivatkozásból derül ki, és a feldolgozás nem hagy kötést maga után', function () {
     webhook_payment_awaiting_action();
 
@@ -825,4 +864,72 @@ it('két worker ugyanarra a visszajövetelre: a vesztes nem ír, és auditsort s
 
     expect($armed)->toBeFalse()
         ->and(DB::table('audit_logs')->where('action', 'payment.refund_moved_and_failed')->count())->toBe(0);
+});
+
+/**
+ * HUMAN-QUEUE #96 (c): the ledger has mappings and golden fixtures for
+ * `psp_fee.observed` and `dispute.fee_charged`, but nothing produced either
+ * — the fee sat unbooked. Both re-query the provider (the fourth
+ * prohibition): the webhook only says WHICH intent or dispute to ask about,
+ * never a figure to trust.
+ */
+it('a rendezett fizetés díja megkérdezve, egyszer jelentve — psp_fee.observed', function () {
+    webhook_payment_awaiting_action();
+
+    Http::fake(['api.stripe.com/v1/payment_intents/'.INTENT.'*' => Http::response(
+        ['id' => INTENT] + webhook_stripe_body('payment_intent_succeeded') + ['latest_charge' => [
+            'id' => 'ch_probe', 'object' => 'charge', 'created' => 1_772_409_600,
+            // Század: 32 000 = 320 Ft.
+            'balance_transaction' => ['id' => 'txn_probe', 'created' => 1_772_409_650, 'fee' => 32_000, 'currency' => 'huf'],
+        ]]
+    )]);
+
+    $this->processor->process(webhook_stored_event('payment_intent.succeeded', INTENT));
+
+    $paymentId = (string) DB::table('payments')->value('id');
+    $events = DB::table('outbox_events')->where('name', 'psp_fee.observed')->get();
+
+    expect($events)->toHaveCount(1);
+
+    /** @var array<string, mixed> $payload */
+    $payload = json_decode((string) $events[0]->payload, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($payload)->toMatchArray([
+        'payment_id' => $paymentId,
+        'fee_minor' => 320,
+        'currency' => 'HUF',
+    ])->and($payload)->toHaveKey('occurred_at');
+});
+
+it('a duplikáltan feldolgozott rendezés egyetlen psp_fee.observed eseményt hagy', function () {
+    webhook_payment_awaiting_action();
+
+    Http::fake(['api.stripe.com/v1/payment_intents/'.INTENT.'*' => Http::response(
+        ['id' => INTENT] + webhook_stripe_body('payment_intent_succeeded') + ['latest_charge' => [
+            'id' => 'ch_probe', 'object' => 'charge', 'created' => 1_772_409_600,
+            'balance_transaction' => ['id' => 'txn_probe', 'created' => 1_772_409_650, 'fee' => 32_000, 'currency' => 'huf'],
+        ]]
+    )]);
+
+    // Két KÜLÖN esemény ugyanarról az intentről — a provider ismétel, vagy
+    // egy holtlevél újra megy. A dedupe-kulcs a fizetésé, nem az eseményé.
+    $this->processor->process(webhook_stored_event('payment_intent.succeeded', INTENT, created: 1));
+    $this->processor->process(webhook_stored_event('payment_intent.succeeded', INTENT, created: 2));
+
+    expect(DB::table('outbox_events')->where('name', 'psp_fee.observed')->count())->toBe(1);
+});
+
+it('kibontott terhelés nélkül nincs psp_fee.observed — a képesség hiánya nem tippel', function () {
+    webhook_payment_awaiting_action();
+
+    // A meglévő rögzítés (`payment_intent_succeeded.json`) nem visz
+    // `latest_charge`-ot — pontosan az az alak, amit egy szinkron úton kapott
+    // válasz vagy egy kevesebbet kibontó jövőbeli hívás adna.
+    Http::fake([
+        'api.stripe.com/v1/payment_intents/'.INTENT.'*' => Http::response(webhook_intent_response('payment_intent_succeeded')),
+    ]);
+
+    $this->processor->process(webhook_stored_event('payment_intent.succeeded', INTENT));
+
+    expect(DB::table('outbox_events')->where('name', 'psp_fee.observed')->count())->toBe(0);
 });

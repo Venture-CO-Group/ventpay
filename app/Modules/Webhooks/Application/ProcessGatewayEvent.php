@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Webhooks\Application;
 
+use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
 use App\Support\Logging\SafeReason;
@@ -72,11 +73,46 @@ final class ProcessGatewayEvent implements ShouldQueue
      */
     public function failed(Throwable $e): void
     {
-        app(GatewayEvents::class)->markFailed($this->gatewayEventId, SafeReason::of($e));
+        $reason = SafeReason::of($e);
+        $events = app(GatewayEvents::class);
+
+        $events->markFailed($this->gatewayEventId, $reason);
 
         Log::error('A gateway event could not be processed.', [
             'gateway_event_id' => $this->gatewayEventId,
-            'reason' => SafeReason::of($e),
+            'reason' => $reason,
+        ]);
+
+        $this->alarmIfDispute($events, $reason);
+    }
+
+    /**
+     * HUMAN-QUEUE #92 (b): a dispute's own `respond_by` deadline keeps
+     * running while it sits here, dead — the same generic line above would
+     * say nothing about that, and reads no differently from a stuck
+     * subscription sweep. A second, LOUDER entry, ids only: `Log::error`,
+     * never the raw payload — the same rule every other alarm in this repo
+     * follows, and the fourth prohibition's reason for existing at all: the
+     * payload is a trigger, not a source of truth to echo back.
+     */
+    private function alarmIfDispute(GatewayEvents $events, string $reason): void
+    {
+        $event = $events->find($this->gatewayEventId);
+
+        // Through the Domain contract, not a pattern match on the type
+        // string (PR #91 review NIT): `GatewayEventProcessor::kindFor()` is
+        // the same routing table `process()` itself uses, so this cannot
+        // silently drift from it the day a type is added or renamed.
+        if ($event === null || app(GatewayEventProcessor::class)->kindFor($event->type) !== GatewayObjectKind::Dispute) {
+            return;
+        }
+
+        Log::error('A dispute event reached the dead letter; its respond_by deadline is still running.', [
+            'gateway_event_id' => $event->id,
+            'provider' => $event->provider,
+            'type' => $event->type,
+            'object_reference' => $event->objectReference,
+            'reason' => $reason,
         ]);
     }
 }

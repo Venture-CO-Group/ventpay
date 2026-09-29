@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Webhooks\Domain;
 
 use App\Modules\Platform\Domain\ReadsPayloadDepth;
+use App\Support\Security\LuhnCardNumber;
 
 /**
  * What we are not allowed to keep, removed before the body is stored.
@@ -196,6 +197,27 @@ final class PayloadRedaction
 
     private static function scrub(mixed $item): mixed
     {
+        // HUMAN-QUEUE #96 (e): a PAN sent as a bare JSON number rather than a
+        // string is the same prohibited value in a different encoding — a
+        // provider's own choice, not something this class controls.
+        if (is_int($item)) {
+            return LuhnCardNumber::isValid((string) $item) ? self::MARK : $item;
+        }
+
+        if (is_float($item)) {
+            // A float this large cannot be Luhn-checked reliably (PR #91
+            // review NIT): PHP's default string cast switches to scientific
+            // notation well inside PAN magnitude — a 16-digit test PAN cast
+            // this way reads as `"4.1111111111111E+15"`, which contains no
+            // 16-digit run to check at all, so a real PAN sent this way
+            // walked straight past the check below. `1e12` is comfortably
+            // under the twelve-digit floor `PAN_SHAPE` itself uses — small
+            // enough that nothing this shape-unsafe is worth trying to read
+            // digit-exactly, so it is redacted unconditionally rather than
+            // Luhn-checked.
+            return abs($item) >= 1e12 ? self::MARK : (LuhnCardNumber::isValid((string) $item) ? self::MARK : $item);
+        }
+
         if (! is_string($item)) {
             return $item;
         }
@@ -207,6 +229,13 @@ final class PayloadRedaction
                 return self::MARK;
             }
         }
+
+        // A PAN sitting INSIDE a longer string, not the whole value — the
+        // case `PAN_SHAPE` above cannot catch, because it is anchored to the
+        // whole string. Luhn-checked here rather than shape-only, because
+        // unanchored a shape check alone would eat any 13-19 digit run —
+        // an order id, a phone number — that happens to sit in free text.
+        $item = LuhnCardNumber::maskValid($item);
 
         // What is left is a value we keep, with the forbidden parts of it
         // taken out — a redirect URL still says where the customer was sent,

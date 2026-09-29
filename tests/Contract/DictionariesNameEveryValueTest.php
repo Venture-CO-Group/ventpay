@@ -13,6 +13,7 @@ use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentState;
 use App\Modules\Ledger\Domain\LedgerAccountType;
 use App\Modules\Metering\Domain\TokenTransactionKind;
+use App\Modules\Payments\Domain\Gateway\DisputeReason;
 use App\Modules\Payments\Domain\Payment\DisputeState;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Tax\Domain\TaxTreatment;
@@ -50,6 +51,7 @@ it('a szótár blokkja pontosan az enum eseteit sorolja', function (string $bloc
     ['fiscalState', FiscalDocumentState::class],
     ['paymentState', PaymentState::class],
     ['disputeState', DisputeState::class],
+    ['disputeReason', DisputeReason::class],
     ['dunningState', DunningState::class],
     ['dunningOutcome', DunningAttemptOutcome::class],
     ['scheduleStatus', ScheduleStepStatus::class],

@@ -132,6 +132,19 @@ Schedule::command('ventpay:prune-gateway-events')
 // and it should not get one just to enable a prune.
 Schedule::command('ventpay:prune-kernel')->dailyAt('03:20')->name('ventpay:prune-kernel');
 
+// HUMAN-QUEUE #81 (a): `failed_jobs` has a retention period too, and nothing
+// scheduled a pruning command for it — an unscheduled prune is a table that
+// grows forever. Laravel's own `queue:prune-failed` was scheduled here first
+// (PR #91 review S4) and cannot run on this database: it resolves the
+// connection from `config('queue.failed.database')`, the application role,
+// which has no DELETE on `failed_jobs` — the same reason `ventpay:prune-
+// kernel` runs on the owner connection rather than granting one.
+// `ventpay:prune-failed-jobs` is that command's own equivalent for this one
+// table.
+Schedule::command('ventpay:prune-failed-jobs')
+    ->dailyAt('03:30')
+    ->name('ventpay:prune-failed-jobs');
+
 // M6.6d: token movements that net to zero, folded into an opening row
 // (HUMAN-QUEUE #54). Every balance stays; the check runs inside the fold.
 Schedule::command('ventpay:compact-tokens')

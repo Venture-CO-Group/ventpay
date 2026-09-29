@@ -12,6 +12,7 @@ type Dispute = {
   state: string
   amount: string
   withheld: boolean
+  reason: string | null
   openedAt: string
   respondBy: string | null
   resolvedAt: string | null
@@ -146,6 +147,7 @@ const refundColumns = computed<VtColumn<Refund>[]>(() => [
           <span class="pay__meta" :class="{ pay__attention: dispute.withheld }">
             {{ dispute.withheld ? t('payment.disputeWithheld') : t('payment.disputeNotWithheld') }}
           </span>
+          <span v-if="dispute.reason" class="pay__meta">{{ t(`disputeReason.${dispute.reason}`) }}</span>
           <span class="pay__meta">{{ t('payment.opened') }}: {{ dispute.openedAt }}</span>
           <span v-if="dispute.respondBy && !dispute.resolvedAt" class="pay__meta pay__attention">
             {{ t('payment.respondBy') }}: {{ dispute.respondBy }}

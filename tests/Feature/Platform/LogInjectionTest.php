@@ -2,11 +2,18 @@
 
 declare(strict_types=1);
 
+use App\Support\Logging\SafeExceptionHandler;
+use App\Support\Logging\SafeFailedJobProvider;
+use App\Support\Logging\SafeHorizonJobRepository;
+use App\Support\Logging\SafeLogManager;
 use App\Support\Logging\SafeLogTap;
 use App\Support\Logging\SafeReason;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Database\DeadlockException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Log;
+use Laravel\Horizon\Contracts\JobRepository;
+use Symfony\Component\Console\Output\BufferedOutput;
 
 /**
  * HUMAN-QUEUE #69: a napló nem enged idegen logsort, és nem visz kötött
@@ -73,12 +80,71 @@ it('a kivétel-bejegyzés a kötött értékeket és az illesztőprogram üzenet
 
 it('minden kimenő csatorna a biztonságos tapet használja', function () {
     // Nem felsorolás: egy új csatorna, ami tap nélkül kerül be, itt bukik el.
+    // A `slack` HUMAN-QUEUE #81 (c) előtt itt volt kihagyva — egy kimenő
+    // csatorna tap nélkül, ugyanaz a rés, amit ez a teszt egyébként fogna.
+    // Az `emergency` külön ok: nem a 'tap' konfigot olvassa, a SafeLogManager
+    // köti be közvetlenül (lásd alább).
     foreach (config('logging.channels') as $name => $channel) {
-        if (in_array($channel['driver'] ?? null, ['stack', null], true) || in_array($name, ['null', 'emergency', 'probe', 'slack'], true)) {
+        if (in_array($channel['driver'] ?? null, ['stack', null], true) || in_array($name, ['null', 'emergency', 'probe'], true)) {
             continue;
         }
 
         expect(in_array(SafeLogTap::class, $channel['tap'] ?? [], true))->toBeTrue("channel {$name}");
+    }
+});
+
+it('a hibakezelő ténylegesen a biztonságos leszármazott — a bootstrap ezt köti be (HUMAN-QUEUE #81 b)', function () {
+    expect(app(ExceptionHandler::class))->toBeInstanceOf(SafeExceptionHandler::class);
+});
+
+it('a konzolra renderelt kivétel az adatbázis-kivételt SafeReason szerint redukálja, a lánc mélyén is', function () {
+    $handler = app(ExceptionHandler::class);
+    $output = new BufferedOutput;
+
+    $previous = new PDOException('SQLSTATE[23505]: Key (email)=(anna@example.test) already exists.');
+    $exception = new QueryException('pgsql', 'insert into customers (email) values (?)', ['anna@example.test'], $previous);
+
+    $handler->renderForConsole($output, $exception);
+
+    $printed = $output->fetch();
+
+    expect($printed)->not->toContain('anna@example.test')
+        ->and($printed)->toContain('SQLSTATE');
+});
+
+it('a `log` szolgáltatás ténylegesen a SafeLogManager — a vészhelyzeti naplózó a bootstrap kötése', function () {
+    expect(app('log'))->toBeInstanceOf(SafeLogManager::class);
+});
+
+it('a vészhelyzeti naplózó is a SafeLogTap-en megy át — nem hagy sortörést a bejegyzésben (HUMAN-QUEUE #81 b)', function () {
+    // A beállított alapértelmezett csatorna nem létezik: a LogManager erre a
+    // vészhelyzeti naplózóra esik vissza — pontosan az az ág, amit
+    // `SafeLogManager::createEmergencyLogger()` fog. Két sor a várt: a
+    // LogManager saját "Unable to create configured logger" bejegyzése,
+    // aztán a tényleges hívás — mindkettő ezen a naplózón megy át, tehát
+    // mindkettőnek biztonságosnak kell lennie.
+    $emergencyPath = storage_path('logs/emergency-probe-'.uniqid().'.log');
+    config()->set('logging.default', 'nincs-ilyen-csatorna');
+    config()->set('logging.channels.emergency.path', $emergencyPath);
+
+    try {
+        Log::error("first line\nsecond line, forged");
+
+        $lines = probe_lines($emergencyPath);
+
+        // Pontosan két fizikai sor — nem három: az ágyazott sortörés nem
+        // hasított egy harmadikat a naplófájlba.
+        expect($lines)->toHaveCount(2);
+
+        foreach ($lines as $line) {
+            expect($line)->not->toContain("\nsecond line");
+            json_decode($line, flags: JSON_THROW_ON_ERROR);
+        }
+
+        $record = json_decode($lines[1], true, flags: JSON_THROW_ON_ERROR);
+        expect($record['message'])->toBe('first line\\nsecond line, forged');
+    } finally {
+        @unlink($emergencyPath);
     }
 });
 
@@ -118,4 +184,98 @@ it('a SafeReason az adatbázis-kivételt osztályra és SQLSTATE-re redukálja, 
         ->and(SafeReason::of(new RuntimeException('cURL error for https://hooks.example.test/in?token=abc123 timed out')))
         ->toBe('cURL error for https://hooks.example.test/in?[query removed] timed out')
         ->and(SafeReason::of(new RuntimeException("sor\nhamis")))->toBe('sor\\nhamis');
+});
+
+it('a SafeReason a szövegbe ágyazott, Luhn-érvényes kártyaszámot is kitakarja (HUMAN-QUEUE #96 e)', function () {
+    // Összefűzve, nem literálként: a titok-szkenner nem tud különbséget tenni
+    // a tesztben álló kártyaszám-alak és egy igazi PAN között.
+    $pan = str_repeat('4242', 4);
+
+    expect(SafeReason::of(new RuntimeException("Charge failed for card {$pan}, retrying")))
+        ->not->toContain($pan)
+        ->toContain('[redacted]');
+});
+
+it('a SafeReason egy Luhn-érvénytelen, PAN-alakú számsort meghagy — alacsony a téves találat', function () {
+    $notPan = str_repeat('1', 16);
+
+    expect(SafeReason::of(new RuntimeException("Order reference {$notPan}")))->toContain($notPan);
+});
+
+/**
+ * PR #91 review S1 (második kör, mindkét reviewer): a `LuhnCardNumber`
+ * korábbi `/u`-s mintája egy érvénytelen UTF-8 bájt mellett `false`-ra
+ * futtatta a `preg_match_all`-t, amit a régi kód "nincs jelölt"-ként
+ * olvasott — a `SafeReason::of()` és `::fullText()` is EZEN a
+ * `maskValid()`-on át takarja a PAN-t, tehát mindkettő öröklte a hibát.
+ */
+it('a SafeReason::of egy érvénytelen UTF-8 bájt mellett is kitakarja a PAN-t', function () {
+    $pan = str_repeat('4242', 4);
+    $exception = new RuntimeException("bad utf8 \xC3\x28 card {$pan}");
+
+    expect(SafeReason::of($exception))
+        ->not->toContain($pan)
+        ->toContain('[redacted]');
+});
+
+it('a SafeReason::fullText egy érvénytelen UTF-8 bájt mellett is kitakarja a PAN-t', function () {
+    $pan = str_repeat('4242', 4);
+    $exception = new RuntimeException("bad utf8 \xC3\x28 card {$pan}");
+
+    expect(SafeReason::fullText($exception))
+        ->not->toContain($pan)
+        ->toContain('[redacted]');
+});
+
+/**
+ * PR #91 review S3: a NEM adatbázis-kivétel konzolos útja
+ * (`SafeExceptionHandler::renderForConsole()`) eddig a `parent::
+ * renderForConsole()`-t hívta — Symfony saját renderelője, a `SafeReason`
+ * által ismert URL-hitelesítő/query-levágás és Luhn-maszkolás NÉLKÜL —,
+ * ugyanúgy, ahogy a `SafeFailedJobProvider`/`SafeHorizonJobRepository` NEM
+ * adatbázis ága is a teljes, szűretlen `(string) $exception`-t tárolta.
+ * `SafeReason::fullText()` a megosztott függvény mindhárom helyen.
+ */
+it('a konzolra renderelt, NEM adatbázis-kivétel is URL-hitelesítőt és Luhn-érvényes PAN-t takar, file:line keretekkel', function () {
+    $handler = app(ExceptionHandler::class);
+    $output = new BufferedOutput;
+
+    $pan = str_repeat('4242', 4);
+    $exception = new RuntimeException(
+        "cURL error for https://hooks.example.test/in?token=abc123 timed out, card {$pan} declined"
+    );
+
+    $handler->renderForConsole($output, $exception);
+
+    $printed = $output->fetch();
+
+    expect($printed)->not->toContain('token=abc123')
+        ->and($printed)->toContain('[query removed]')
+        ->and($printed)->not->toContain($pan)
+        ->and($printed)->toContain('[redacted]')
+        // Csak file:line, nem a nyers verem — a `zend.exception_ignore_args`
+        // nélküli környezet is védve marad.
+        ->and($printed)->toMatch('/\.php:\d+/');
+});
+
+it('a konzolra renderelt, NEM adatbázis-kivétel láncának MINDEN tagja átmegy a takaráson', function () {
+    $handler = app(ExceptionHandler::class);
+    $output = new BufferedOutput;
+
+    $previous = new RuntimeException('inner: https://hooks.example.test/in?token=deep-secret');
+    $exception = new RuntimeException('outer failure', 0, $previous);
+
+    $handler->renderForConsole($output, $exception);
+
+    $printed = $output->fetch();
+
+    expect($printed)->toContain('outer failure')
+        ->and($printed)->toContain('inner:')
+        ->and($printed)->not->toContain('token=deep-secret')
+        ->and($printed)->toContain('[query removed]');
+});
+
+it('a queue.failer és a Horizon JobRepository ténylegesen a biztonságos becsomagolt (HUMAN-QUEUE #81 a)', function () {
+    expect(app('queue.failer'))->toBeInstanceOf(SafeFailedJobProvider::class)
+        ->and(app(JobRepository::class))->toBeInstanceOf(SafeHorizonJobRepository::class);
 });

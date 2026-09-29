@@ -33,23 +33,29 @@ const AWAITING_PRODUCER = [
     // tulajdonos #55-ös döntése szerint, a kapcsoló mögött. A második teszt
     // lentebb azt is megköveteli, hogy ne kerüljön vissza némán.
 
-    // A PSP díja a Stripe balance transaction sorain érkezik, amit ma nem
-    // olvasunk be. A díj nélkül a 1200-as bankszámla a BRUTTÓT mutatja, a
-    // valóságban viszont a nettó érkezik meg.
-    'psp_fee.observed' => 'M5 — a Stripe balance transaction beolvasása nincs megírva',
-    'dispute.fee_charged' => 'M5 — a Stripe balance transaction beolvasása nincs megírva',
+    // `psp_fee.observed` és `dispute.fee_charged` HUMAN-QUEUE #96 (c)-vel
+    // lekerült erről a listáról: mindkettő a Stripe kibontott balance
+    // transaction sorát olvassa be, a fizetés, illetve a vita
+    // visszakérdezésén keresztül (`DatabasePayments::recordSettlement()`,
+    // `::recordDisputeFee()`), soha nem a webhook payloadból.
 ];
 
 /**
  * Az `app/` alatt kibocsátott esemény-nevek.
  *
- * Csak a szó szerinti `new OutboxEvent('név')` alakot látja: nevesített
- * argumentum vagy konstans esetén a kibocsátó láthatatlan marad. A hibairány
- * viszont biztonságos — a leképzés árvának látszik, és a teszt HANGOSAN bukik,
- * nem csendben átenged. A két dinamikus kibocsátó
- * (`DatabaseSubscriptions::eventNameFor()`, `DatabaseDunningProcesses`)
- * `subscription.*` és `dunning.*` neveket ad, amikre ma egyetlen leképzés sem
- * kulcsol — ha valaha fog, a nevét ide vagy a halasztási listára kell írni.
+ * A szó szerinti `new OutboxEvent('név')` alakot, ÉS egy egyszerű
+ * `ClassName::CONST` első argumentumot lát — ez utóbbit a hívó fájl saját
+ * `use`-importján és egy `ReflectionClass`-on át oldja fel (PR #91 review NIT:
+ * `FeeEvent::PSP_FEE_OBSERVED` innentől determinisztikus id-t visz, épp azért,
+ * mert az esemény NEVE és az id-sémája egy helyen, egy osztályban lakik —
+ * ennek a tesztnek pedig ismernie kell, különben pont az teszi láthatatlanná
+ * a kibocsátót, amit ő maga követel meg). Bármi ennél számítottabb — string
+ * összefűzés, változó — láthatatlan marad. A hibairány biztonságos marad: a
+ * leképzés árvának látszik, és a teszt HANGOSAN bukik, nem csendben átenged.
+ * A két dinamikus kibocsátó (`DatabaseSubscriptions::eventNameFor()`,
+ * `DatabaseDunningProcesses`) `subscription.*` és `dunning.*` neveket ad,
+ * amikre ma egyetlen leképzés sem kulcsol — ha valaha fog, a nevét ide vagy a
+ * halasztási listára kell írni.
  *
  * @return list<string>
  */
@@ -64,18 +70,68 @@ function produced_event_names(): array
             continue;
         }
 
+        $contents = (string) file_get_contents($file->getPathname());
+
         preg_match_all(
             "/new OutboxEvent\(\s*'([a-z0-9_.]+)'/",
-            (string) file_get_contents($file->getPathname()),
+            $contents,
             $matches,
         );
 
         foreach ($matches[1] as $name) {
             $names[] = $name;
         }
+
+        preg_match_all(
+            '/new OutboxEvent\(\s*([A-Za-z_][A-Za-z0-9_]*)::([A-Z0-9_]+)/',
+            $contents,
+            $constantMatches,
+            PREG_SET_ORDER,
+        );
+
+        foreach ($constantMatches as $match) {
+            $resolved = resolve_producer_class_constant($contents, $match[1], $match[2]);
+
+            if ($resolved !== null) {
+                $names[] = $resolved;
+            }
+        }
     }
 
     return array_values(array_unique($names));
+}
+
+/**
+ * Resolves a `ShortName::CONST` seen as `new OutboxEvent(...)`'s first
+ * argument to its string value, using only the file's own `namespace` and
+ * `use` declarations — no autoloader guesswork beyond what PHP itself would
+ * do reading that file.
+ */
+function resolve_producer_class_constant(string $contents, string $shortName, string $constant): ?string
+{
+    if (preg_match('/^namespace\s+([^;]+);/m', $contents, $namespaceMatch) !== 1) {
+        return null;
+    }
+
+    $fqcn = null;
+
+    if (preg_match('/^use\s+([^;]+\\\\'.preg_quote($shortName, '/').');/m', $contents, $useMatch) === 1) {
+        $fqcn = trim($useMatch[1]);
+    } elseif (! in_array($shortName, ['self', 'static'], true)) {
+        $fqcn = trim($namespaceMatch[1]).'\\'.$shortName;
+    }
+
+    if ($fqcn === null || ! class_exists($fqcn)) {
+        return null;
+    }
+
+    try {
+        $value = (new ReflectionClass($fqcn))->getConstant($constant);
+    } catch (Throwable) {
+        return null;
+    }
+
+    return is_string($value) ? $value : null;
 }
 
 /**
@@ -126,6 +182,12 @@ it('a halasztási lista nem rohad meg', function () {
 });
 
 it('minden halasztás megnevezi, mire vár', function () {
+    // Üres lista is helyes állapot — az utolsó halasztás #96 (c)-vel 2026-09-29-én
+    // kikerült róla. Az itteni assertion azért fut a foreach ELŐTT is, hogy egy
+    // üres AWAITING_PRODUCER esetén se maradjon a teszt nulla állítással — az
+    // Pestben „risky", nem zöld (PR #91 review NIT).
+    expect(AWAITING_PRODUCER)->toBeArray();
+
     foreach (AWAITING_PRODUCER as $event => $reason) {
         expect($reason)->toMatch('/HUMAN-QUEUE #\d+|^M\d/', "A(z) {$event} halasztása nem hivatkozik sem emberi kapura, sem fázisra.");
     }

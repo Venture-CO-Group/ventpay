@@ -24,6 +24,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
@@ -1111,6 +1112,32 @@ it('a SZÁMLA visszanyitása a KIÁLLÍTÓ jobot indítja', function () {
         IssueFiscalDocument::class,
         fn (IssueFiscalDocument $job): bool => $job->billingDocumentId === $documentId
     );
+});
+
+it('a visszanyitó folyamat óraeltolódás alatt sem bukik a CHECK kényszeren (PR #91 review NIT)', function () {
+    // `created_at` a valódi (nem mockolt) DB pillanatból ered — a sor
+    // keletkezésekor. Ha a visszanyitó `reopen()` PHP-oldali óráját ide,
+    // MÖGÉ állítjuk (egy lassabb alkalmazás-hoszt szimulálva), a régi
+    // `Date::now()`-t író `reopen()` a `fiscal_documents_reopened_after_
+    // created` CHECK-en bukott volna — a rögzített `reopened_at` a sor
+    // saját `created_at`-jánál korábbra esett volna.
+    Queue::fake();
+    correcting_invoicer();
+
+    $documentId = test()->createFinalizableDocument(test()->tenant->id, 12_700, 2_700);
+    $this->documents->finalize($documentId);
+    $fiscalId = app(FiscalIssuance::class)->issueFor($documentId);
+
+    DB::table('fiscal_documents')->where('id', $fiscalId)->update(['state' => 'abandoned']);
+
+    Carbon::setTestNow(Carbon::now()->subMinute());
+
+    app(FiscalIssuance::class)->reopen($fiscalId, 'Indok', 'Teszt Operátor');
+
+    $row = DB::table('fiscal_documents')->where('id', $fiscalId)->first();
+
+    expect($row->reopened_at)->not->toBeNull()
+        ->and(Carbon::parse((string) $row->reopened_at)->gte(Carbon::parse((string) $row->created_at)))->toBeTrue();
 });
 
 it('a MÁR PENDING sor visszanyitása is NYOMOT hagy', function () {

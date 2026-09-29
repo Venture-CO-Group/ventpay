@@ -863,6 +863,15 @@ return [
         // first said, was shorter than the thing it belongs to — and the
         // comment claimed the opposite.
         'reconciliation_explanation_days' => env('VENTPAY_RECONCILIATION_NOTE_RETENTION_DAYS', 2922),
+
+        // `failed_jobs` (HUMAN-QUEUE #81 a): Laravel's own `queue:prune-
+        // failed` default is 24 hours, which is not a decision this repo
+        // made — thirty days is long enough for an operator to notice and
+        // act on a failure without the table growing forever. The
+        // `SafeFailedJobProvider`/`SafeHorizonJobRepository` wrappers
+        // (`AppServiceProvider`) are what keep the `exception` column itself
+        // safe in the meantime; this is only how long a safe row is kept.
+        'failed_jobs_days' => (int) env('VENTPAY_FAILED_JOBS_RETENTION_DAYS', 30),
     ],
 
     /*

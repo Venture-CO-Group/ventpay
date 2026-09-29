@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Domain\Contracts;
 
+use App\Modules\Payments\Domain\Gateway\DisputeReason;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Payments\Domain\Payment\DisputeRef;
 use App\Modules\Payments\Domain\Payment\DisputeState;
@@ -186,7 +187,7 @@ interface Payments
         string $gatewayReference,
         DisputeState $state,
         Money $amount,
-        ?string $reason = null,
+        ?DisputeReason $reason = null,
         ?Carbon $respondBy = null,
         /**
          * When the provider opened it, on its clock.

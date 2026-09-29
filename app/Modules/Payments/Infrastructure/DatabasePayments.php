@@ -12,6 +12,8 @@ use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
+use App\Modules\Payments\Domain\Gateway\DisputeReason;
+use App\Modules\Payments\Domain\Gateway\FeeEvent;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
@@ -1356,7 +1358,7 @@ final class DatabasePayments implements Payments
         string $gatewayReference,
         DisputeState $state,
         Money $amount,
-        ?string $reason = null,
+        ?DisputeReason $reason = null,
         ?Carbon $respondBy = null,
         ?Carbon $openedAt = null,
         ?Carbon $resolvedAt = null,
@@ -1417,7 +1419,7 @@ final class DatabasePayments implements Payments
                     'payment_id' => $paymentId,
                     'gateway_reference' => $gatewayReference,
                     'state' => $state->value,
-                    'reason' => $reason,
+                    'reason' => $reason?->value,
                     'amount_minor' => $amount->amountMinor,
                     'currency' => $amount->currency->code,
                     // When this system recorded it, which is what a support
@@ -1466,7 +1468,7 @@ final class DatabasePayments implements Payments
                     'state' => $state->value,
                     'amount_minor' => $amount->amountMinor,
                     'currency' => $amount->currency->code,
-                    'reason' => $reason,
+                    'reason' => $reason?->value,
                 ],
             );
 
@@ -1525,6 +1527,54 @@ final class DatabasePayments implements Payments
         }
 
         return $this->disputeFrom($this->table('disputes')->where('id', $id)->first());
+    }
+
+    /**
+     * The chargeback fee, once the provider's answer carries one
+     * (HUMAN-QUEUE #96 c).
+     *
+     * `recordOnce`: `syncDispute()` re-asks the provider on every delivery of
+     * every event on this dispute, so the same fee would otherwise be
+     * reported as many times as the dispute has webhooks.
+     *
+     * NOT HANDLED (PR #91 review S6 c, deliberately, pending a HUMAN-QUEUE
+     * item the owner is adding): some networks refund the chargeback fee
+     * when the merchant WINS a dispute, and Stripe would report that as its
+     * own later balance_transaction — a positive `fee` entry, or the
+     * withdrawal's `fee` simply not appearing again. Nothing here reverses
+     * an already-booked `dispute.fee_charged`. A won dispute's fee, once
+     * booked, stays booked until that item is decided; this class does not
+     * guess at the reversing entry's shape on its own.
+     */
+    private function recordDisputeFee(string $disputeId, ?Money $fee, ?Carbon $occurredAt = null): void
+    {
+        if ($fee === null) {
+            return;
+        }
+
+        $this->outbox->recordOnce(
+            new OutboxEvent(
+                FeeEvent::DISPUTE_FEE_CHARGED,
+                array_filter([
+                    'dispute_id' => $disputeId,
+                    'fee_minor' => $fee->amountMinor,
+                    'currency' => $fee->currency->code,
+                    // PR #91 review (S6 a): the earliest withdrawal's own
+                    // moment — the same one `provider_opened_at` is dated
+                    // from — not the moment the relay happens to publish the
+                    // event. Matches `psp_fee.observed`'s own `occurred_at`.
+                    'occurred_at' => $occurredAt?->toIso8601String(),
+                ], static fn (mixed $value): bool => $value !== null),
+                // Deterministic (HUMAN-QUEUE #96 c, PR #91 B3): `recordOnce`'s
+                // own dedupe key only protects while THIS outbox row is still
+                // there. A dispute is re-synced on every one of its webhooks,
+                // long after `ventpay.retention.outbox_days` has pruned the
+                // first one — a deterministic id is what stops the LEDGER
+                // from booking the fee a second time once that happens.
+                id: FeeEvent::idFor(FeeEvent::DISPUTE_FEE_CHARGED, $this->tenants->id(), $disputeId),
+            ),
+            'dispute.fee_charged:'.$disputeId,
+        );
     }
 
     public function advanceDispute(string $disputeId, DisputeState $to, ?Carbon $resolvedAt = null): DisputeRef
@@ -1823,6 +1873,11 @@ final class DatabasePayments implements Payments
         }
 
         $dispute = $this->disputeFrom($row);
+
+        // HUMAN-QUEUE #96 (c): independent of the state walk below — the fee
+        // is a fact about money already withdrawn, not about which state the
+        // dispute is currently recorded in.
+        $this->recordDisputeFee($dispute->id, $found->fee, $found->withdrawnAt);
 
         $withdrawnAt = $found->withdrawnAt;
 
@@ -2501,7 +2556,10 @@ final class DatabasePayments implements Payments
         $payment = $this->find($paymentId);
 
         if ($state->isSettled()) {
-            $this->recordSettlement($payment);
+            // HUMAN-QUEUE #96 (c): `$result->fee` is only ever populated on
+            // the query-back path (`findPaymentIntent`'s expanded balance
+            // transaction) — never trusted from the webhook payload itself.
+            $this->recordSettlement($payment, $result->fee);
 
             return $payment;
         }
@@ -2630,7 +2688,7 @@ final class DatabasePayments implements Payments
      * made it and by a webhook — is the normal case: `markPaid` tolerates a
      * document that is already paid, and the event is only written once.
      */
-    private function recordSettlement(PaymentRef $payment): void
+    private function recordSettlement(PaymentRef $payment, ?Money $fee = null): void
     {
         // MONEY HAS ACTUALLY LANDED, which is the half of this that matters.
         // The refusal in `collect()` guards the branch where nothing happens —
@@ -2645,7 +2703,7 @@ final class DatabasePayments implements Payments
         // invoice, is a conversation with a customer. What we can do is refuse
         // to let it pass unseen — the same answer this module already gives to
         // money arriving after a payment is closed.
-        $this->database->connection()->transaction(function () use ($payment): void {
+        $this->database->connection()->transaction(function () use ($payment, $fee): void {
             // Read INSIDE the transaction, and only where the settlement
             // actually moves the document. Both halves were wrong at first:
             //
@@ -2744,6 +2802,34 @@ final class DatabasePayments implements Payments
                 ]),
                 'payment.succeeded:'.$payment->id,
             );
+
+            // HUMAN-QUEUE #96 (c): the provider's own cut, once known —
+            // `recordOnce` so a payment that settles more than once (this
+            // method's whole reason to tolerate a repeat) reports its fee
+            // once, whichever pass first has it. Nothing at all when `$fee`
+            // is null: no capability, no balance transaction expanded yet, or
+            // the provider genuinely charged none — none of those is this
+            // producer's call to guess at.
+            if ($fee !== null) {
+                $this->outbox->recordOnce(
+                    new OutboxEvent(
+                        FeeEvent::PSP_FEE_OBSERVED,
+                        array_filter([
+                            'payment_id' => $payment->id,
+                            'fee_minor' => $fee->amountMinor,
+                            'currency' => $fee->currency->code,
+                            'occurred_at' => $payment->settledAt?->toIso8601String(),
+                        ], static fn (mixed $value): bool => $value !== null),
+                        // Deterministic (HUMAN-QUEUE #96 c, PR #91 B3): see
+                        // FeeEvent's own docblock — `recordOnce`'s dedupe key
+                        // only protects while this outbox row is still there,
+                        // and a settlement healed on a much later pass would
+                        // otherwise book the fee twice once it is pruned.
+                        id: FeeEvent::idFor(FeeEvent::PSP_FEE_OBSERVED, $this->tenants->id(), $payment->id),
+                    ),
+                    'psp_fee.observed:'.$payment->id,
+                );
+            }
         });
     }
 

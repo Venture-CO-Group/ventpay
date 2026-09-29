@@ -265,6 +265,26 @@ export default {
         won: 'Megnyerve',
         lost: 'Elvesztve',
     },
+    // Minden `DisputeReason` eset egy szó — a rendszer saját szava, soha nem a
+    // szolgáltató nyers kifejezése (HUMAN-QUEUE #92 a). Szerződéses teszt köti
+    // az enumhoz.
+    disputeReason: {
+        fraudulent: 'Csalás',
+        duplicate: 'Duplikált terhelés',
+        product_not_received: 'A termék nem érkezett meg',
+        product_unacceptable: 'A termék nem megfelelő',
+        subscription_canceled: 'Az előfizetés lemondva',
+        unrecognized: 'Nem felismert terhelés',
+        credit_not_processed: 'A jóváírás elmaradt',
+        customer_initiated: 'Ügyfél kezdeményezte',
+        insufficient_funds: 'Fedezethiány',
+        incorrect_account_details: 'Hibás számlaadatok',
+        bank_cannot_process: 'A bank nem tudja feldolgozni',
+        debit_not_authorized: 'A terhelés nem volt engedélyezve',
+        check_returned: 'A csekk visszapattant',
+        general: 'Általános',
+        other: 'Egyéb',
+    },
     dunning: {
         filter: 'Szűrés állapotra',
         all: 'Mind',

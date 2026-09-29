@@ -87,6 +87,10 @@ return [
             'emoji' => env('LOG_SLACK_EMOJI', ':boom:'),
             'level' => env('LOG_LEVEL', 'critical'),
             'replace_placeholders' => true,
+            // HUMAN-QUEUE #81 (c): the one outbound channel that shipped
+            // without it — a forged line here reads to a human in a chat
+            // channel, not a SIEM, but that makes it worse, not exempt.
+            'tap' => [SafeLogTap::class],
         ],
 
         'papertrail' => [

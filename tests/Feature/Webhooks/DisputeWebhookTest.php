@@ -350,3 +350,61 @@ it('egy MÁSIK bérlő valódi fizetésére szóló válasz itt semmit nem ír',
     expect(DB::table('disputes')->count())->toBe(0)
         ->and($this->context->runFor($other->id, fn (): int => DB::table('disputes')->count()))->toBe(0);
 });
+
+/**
+ * HUMAN-QUEUE #96 (c): the chargeback fee, once the provider's own answer
+ * carries one — re-queried the same way the dispute itself is, never taken
+ * from the webhook payload.
+ */
+it('a vita díja megkérdezve, egyszer jelentve — dispute.fee_charged', function () {
+    Http::fake(['api.stripe.com/v1/disputes/'.DISPUTE.'*' => Http::response(dispute_answer('dispute_needs_response', [
+        // Század: 600 000 = 6000 Ft, az aranyminta 07-es forgatókönyvének
+        // pontosan ez a díja.
+        'balance_transactions' => [
+            ['id' => 'txn_1', 'object' => 'balance_transaction', 'amount' => -3_100_000, 'currency' => 'huf', 'created' => 1775037660, 'fee' => 600_000, 'type' => 'adjustment'],
+        ],
+    ]))]);
+
+    $eventId = dispute_event('charge.dispute.created');
+    $this->processor->process($eventId);
+
+    $disputeId = (string) DB::table('disputes')->where('gateway_reference', DISPUTE)->value('id');
+    $events = DB::table('outbox_events')->where('name', 'dispute.fee_charged')->get();
+
+    expect($events)->toHaveCount(1);
+
+    /** @var array<string, mixed> $payload */
+    $payload = json_decode((string) $events[0]->payload, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($payload)->toMatchArray([
+        'dispute_id' => $disputeId,
+        'fee_minor' => 6_000,
+        'currency' => 'HUF',
+        // PR #91 review (S6 a): the earliest withdrawal's own moment, the
+        // same one `provider_opened_at` is dated from — not the moment the
+        // relay happened to publish the event.
+        'occurred_at' => Carbon::createFromTimestampUTC(1775037660)->toIso8601String(),
+    ]);
+});
+
+it('a vita minden újabb eseménye újra megkérdezi a díjat, de csak egyszer jelenti', function () {
+    Http::fake(['api.stripe.com/v1/disputes/'.DISPUTE.'*' => Http::response(dispute_answer('dispute_needs_response', [
+        'balance_transactions' => [
+            ['id' => 'txn_1', 'object' => 'balance_transaction', 'amount' => -3_100_000, 'currency' => 'huf', 'created' => 1775037660, 'fee' => 600_000, 'type' => 'adjustment'],
+        ],
+    ]))]);
+
+    $this->processor->process(dispute_event('charge.dispute.created'));
+    $this->processor->process(dispute_event('charge.dispute.updated'));
+
+    expect(DB::table('outbox_events')->where('name', 'dispute.fee_charged')->count())->toBe(1);
+});
+
+it('elvitel-tétel nélküli vitára nincs dispute.fee_charged — a díj ismeretlen, nem nulla', function () {
+    // `dispute_warning.json`: egy figyelmeztetés, ami még nem vitt pénzt.
+    Http::fake(['api.stripe.com/v1/disputes/'.DISPUTE.'*' => Http::response(dispute_stripe_body('dispute_warning'))]);
+
+    $this->processor->process(dispute_event('charge.dispute.created'));
+
+    expect(DB::table('outbox_events')->where('name', 'dispute.fee_charged')->count())->toBe(0);
+});

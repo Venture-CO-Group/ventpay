@@ -93,12 +93,12 @@ final class PaymentController
                 // inquiry holds nothing yet, a won dispute gave it back — the
                 // same amount must not read the same in all three.
                 'withheld' => $d->state->isWithheld(),
-                // NO REASON. It is the provider's own vocabulary
-                // ('fraudulent', 'product_not_received'), free text in the
-                // column; failure codes are already mapped to a domain enum,
-                // dispute reasons are not — #28 wired the events, not the
-                // vocabulary (HUMAN-QUEUE #92). It goes out when it has a
-                // domain meaning.
+                // The DOMAIN reason, not the provider's own word (HUMAN-QUEUE
+                // #92 a): `DisputeReason` closed that gap, the same way
+                // `GatewayFailure` already closed it for a payment's decline
+                // code — this now goes out because it has a domain meaning,
+                // never the raw `disputes.reason` column value unmapped.
+                'reason' => $d->reason?->value,
                 'openedAt' => $d->openedAt->toDateString(),
                 'respondBy' => $d->respondBy?->toDateString(),
                 'resolvedAt' => $d->resolvedAt?->toDateString(),
