@@ -332,6 +332,13 @@ final readonly class RunDunning
         $cancelAfter = (int) Config::get('ventpay.dunning.cancel_after_days', 30);
         $moved = 0;
 
+        // A switched-off gateway account (HUMAN-QUEUE #71 b) holds the ladder
+        // as well as the chase: nobody was asked to pay, so nobody loses
+        // access, and nothing is written off as uncollectible, for a card
+        // the owner's switch kept us from charging. Settled documents still
+        // close below — that is not a step against the customer.
+        $held = ! $this->payments->takesNewCharges();
+
         $open = $this->database->connection()
             ->table('dunning_processes')
             ->whereIn('state', ['active', 'awaiting_customer', 'exhausted', 'stopped'])
@@ -385,6 +392,10 @@ final readonly class RunDunning
                         $this->processes->recordNoLongerOwed($documentId, $this->whySettled($documentId));
                     }
 
+                    continue;
+                }
+
+                if ($held) {
                     continue;
                 }
 

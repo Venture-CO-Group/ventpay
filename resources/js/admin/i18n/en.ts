@@ -313,6 +313,7 @@ export default {
         skipped: 'Skipped — no card on file',
         deferred: 'Deferred — our side failed',
         conflicted: 'Held — a credit note stood beside a payment in flight',
+        paused: 'Paused — the gateway takes no new charges',
     },
     scheduleStatus: {
         done: 'Done',
@@ -497,7 +498,7 @@ export default {
         refused: 'Refused — the account is not one this switch can move (for an invoicer, another provider needs a configuration change).',
         reasonHint: 'Say why, without personal data: it is kept in the audit trail.',
         confirmStopTitle: 'Stop new charges on this account?',
-        confirmStopBody: 'No new charge starts and no new card is stored until you resume. Settlements, refunds and disputes under way continue; dunning pauses and picks up again after you resume.',
+        confirmStopBody: 'No new charge starts and no new card is stored until you resume. Settlements, refunds and disputes under way continue; dunning pauses, and no subscription is suspended, cancelled or written off for non-payment until you resume.',
         cancel: 'Cancel',
         done: {
             gateway_stopped: 'New charges stopped.',

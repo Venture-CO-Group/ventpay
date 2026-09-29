@@ -303,6 +303,7 @@ export default {
         skipped: 'Kihagyva — nincs kártya',
         deferred: 'Elhalasztva — a mi oldalunk hibázott',
         conflicted: 'Visszatartva — jóváírás állt egy folyamatban lévő fizetés mellett',
+        paused: 'Szünetel — a gateway nem fogad új terhelést',
     },
     scheduleStatus: {
         done: 'Megtörtént',
@@ -483,7 +484,7 @@ export default {
         refused: 'Elutasítva — ezt a fiókot ez a kapcsoló nem mozdíthatja (számlázónál másik szolgáltatóhoz konfigurációváltás kell).',
         reasonHint: 'Az okot személyes adat nélkül írja: az audit naplóba kerül.',
         confirmStopTitle: 'Leállítja az új terheléseket ezen a fiókon?',
-        confirmStopBody: 'Visszaengedésig nem indul új terhelés és nem tárolható új kártya. A futó rendezések, visszatérítések és viták folytatódnak; a behajtás szünetel, és visszaengedés után folytatódik.',
+        confirmStopBody: 'Visszaengedésig nem indul új terhelés és nem tárolható új kártya. A futó rendezések, visszatérítések és viták folytatódnak; a behajtás szünetel, és visszaengedésig egyetlen előfizetést sem függeszt fel, szüntet meg vagy ír le nemfizetés miatt.',
         cancel: 'Mégse',
         done: {
             gateway_stopped: 'Az új terhelések leállítva.',

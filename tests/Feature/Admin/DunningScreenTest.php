@@ -316,3 +316,16 @@ it('IDEGEN bérlő folyamata 404, és a lépése nem látszik — pozitív kontr
     $this->withSession($this->session)->get("/admin/dunning/{$foreign}")->assertNotFound();
     expect($this->withSession($this->session)->get('/admin/dunning')->viewData('page')['props']['processes'])->toHaveCount(1);
 });
+
+it('egy SZÜNETELT kísérlet a részletnézetben megjelenik — nem 500 (HUMAN-QUEUE #71 b)', function () {
+    [$id] = ($this->process)('active', 0);
+    DB::table('dunning_attempts')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'dunning_process_id' => $id,
+        'attempt' => 1, 'scheduled_for' => now(), 'attempted_at' => now(), 'outcome' => 'paused',
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $props = $this->withSession($this->session)->get("/admin/dunning/{$id}")->assertOk()->viewData('page')['props'];
+
+    expect(array_column($props['attempts'], 'outcome'))->toBe(['paused']);
+});
