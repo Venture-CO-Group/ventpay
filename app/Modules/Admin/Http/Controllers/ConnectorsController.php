@@ -47,6 +47,8 @@ final class ConnectorsController
                 'credentialSource' => $g->credentialSource,
                 'webhookConfigured' => $g->webhookConfigured,
                 'verifiedAt' => $g->verifiedAt?->toDateString(),
+                'newChargesStoppedAt' => $g->newChargesStoppedAt?->toDateString(),
+                'newChargesStoppedReason' => $g->newChargesStoppedReason,
             ], $gatewayRows),
             'invoicers' => array_map(fn (InvoicerAccountView $i): array => [
                 'id' => $i->id,

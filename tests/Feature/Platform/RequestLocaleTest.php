@@ -56,3 +56,9 @@ it('a válasz nyelvenként gyorsítótárazható — egy megosztott cache nem ke
 
     expect((string) $vary)->toContain('Accept-Language');
 });
+
+it('a le nem fordított első választás után a LEFORDÍTOTT második nyer — nem az angol', function () {
+    $this->postJson('/_test/validated', [], ['Accept-Language' => 'de-DE,de;q=0.9,hu;q=0.8'])
+        ->assertHeader('Content-Language', 'hu')
+        ->assertJsonPath('errors.amount_minor.0', 'A(z) amount minor mező kötelező.');
+});

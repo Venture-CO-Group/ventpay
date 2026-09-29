@@ -7,6 +7,7 @@ use App\Modules\Admin\Http\Controllers\CatalogueController;
 use App\Modules\Admin\Http\Controllers\CataloguePlanController;
 use App\Modules\Admin\Http\Controllers\CatalogueTokenPackagesController;
 use App\Modules\Admin\Http\Controllers\ConnectorsController;
+use App\Modules\Admin\Http\Controllers\ConnectorWritesController;
 use App\Modules\Admin\Http\Controllers\CouponsController;
 use App\Modules\Admin\Http\Controllers\CustomerController;
 use App\Modules\Admin\Http\Controllers\CustomersController;
@@ -124,8 +125,17 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
         Route::middleware('admin.session:owner')->group(function (): void {
             Route::get('/platform', PlatformDashboardController::class)->name('platform');
             // Provider accounts and the live switches — the spec's super_admin.
-            // READ ONLY: no secret is stored to show (HUMAN-QUEUE #22) and a
-            // switch is never flipped from code.
+            // No secret is stored to show (HUMAN-QUEUE #22) and a LIVE switch
+            // is never flipped from here or from code.
             Route::get('/connectors', ConnectorsController::class)->name('connectors');
+
+            // HUMAN-QUEUE #71 (b), (c): the owner's writes on the accounts —
+            // a gateway's switch for new charges, and which invoicer account
+            // new documents start on. Reason, audit, Idempotency-Key.
+            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                Route::post('/connectors/gateways/{account}/stop', [ConnectorWritesController::class, 'stopGateway'])->name('connectors.gateway.stop');
+                Route::post('/connectors/gateways/{account}/resume', [ConnectorWritesController::class, 'resumeGateway'])->name('connectors.gateway.resume');
+                Route::post('/connectors/invoicers/{account}/activate', [ConnectorWritesController::class, 'activateInvoicer'])->name('connectors.invoicer.activate');
+            });
         });
     });

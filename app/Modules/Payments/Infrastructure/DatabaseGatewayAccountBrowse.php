@@ -31,7 +31,7 @@ final class DatabaseGatewayAccountBrowse implements GatewayAccountBrowse
     public function all(): array
     {
         return $this->database->connection()->table('gateway_accounts')
-            ->select(['id', 'provider', 'display_name', 'livemode', 'credential_source', 'verified_at'])
+            ->select(['id', 'provider', 'display_name', 'livemode', 'credential_source', 'verified_at', 'new_charges_stopped_at', 'new_charges_stopped_reason'])
             ->selectRaw('webhook_endpoint_id is not null as webhook_configured')
             ->orderBy('provider')
             ->get()
@@ -43,6 +43,8 @@ final class DatabaseGatewayAccountBrowse implements GatewayAccountBrowse
                 credentialSource: (string) $row->credential_source,
                 webhookConfigured: (bool) $row->webhook_configured,
                 verifiedAt: $row->verified_at === null ? null : Carbon::parse((string) $row->verified_at),
+                newChargesStoppedAt: $row->new_charges_stopped_at === null ? null : Carbon::parse((string) $row->new_charges_stopped_at),
+                newChargesStoppedReason: $row->new_charges_stopped_reason === null ? null : (string) $row->new_charges_stopped_reason,
             ))
             ->values()
             ->all();

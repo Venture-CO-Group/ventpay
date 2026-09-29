@@ -13,6 +13,7 @@ use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
+use App\Modules\Payments\Domain\GatewayTakesNoNewCharges;
 use App\Modules\Payments\Domain\Payment\ConcurrentPaymentChange;
 use App\Modules\Payments\Domain\Payment\ForbiddenPaymentTransition;
 use App\Modules\Payments\Domain\Payment\GatewayWouldNotCancel;
@@ -1318,4 +1319,34 @@ it('a rendezés és a teljes helyesbítés VERSENYE sem nyeli el a pénzt — ri
         ->and(json_decode((string) $alarms[0]->payload, true)['document_status'])->toBe('credited')
         ->and(DB::table('outbox_events')->where('name', 'payment.succeeded')->count())->toBe(0)
         ->and(DB::table('payments')->where('id', $payment->id)->value('state'))->toBe('succeeded');
+});
+
+it('a LEÁLLÍTOTT gateway-fiók új terhelést és új kártyát nem fogad — a szolgáltatóhoz sem megy hívás (HUMAN-QUEUE #71 b)', function () {
+    DB::table('gateway_accounts')->where('provider', 'stripe')->update([
+        'new_charges_stopped_at' => now(), 'new_charges_stopped_reason' => 'Karbantartás',
+    ]);
+    Http::fake();
+
+    expect(fn () => $this->payments->payDocument($this->documentId, $this->method->id))
+        ->toThrow(GatewayTakesNoNewCharges::class)
+        ->and(fn () => $this->payments->storePaymentMethod($this->customer, 'pm_uj', 'visa', '1111'))
+        ->toThrow(GatewayTakesNoNewCharges::class);
+
+    Http::assertNothingSent();
+    expect(DB::table('payments')->count())->toBe(0);
+});
+
+it('a leállított fiókon a MÁR FUTÓ ügy folytatódik: a rendezett fizetés visszatéríthető (HUMAN-QUEUE #71 b)', function () {
+    Http::fake(['api.stripe.com/v1/payment_intents' => Http::response(stripe_body('payment_intent_succeeded'))]);
+    $payment = $this->payments->payDocument($this->documentId, $this->method->id);
+
+    DB::table('gateway_accounts')->where('provider', 'stripe')->update([
+        'new_charges_stopped_at' => now(), 'new_charges_stopped_reason' => 'Karbantartás',
+    ]);
+
+    Http::fake(['api.stripe.com/v1/refunds' => Http::response(stripe_body('refund_succeeded'))]);
+
+    $refund = $this->payments->refund($payment->id, Money::of(10_000, new Currency('HUF', 0)), 'requested_by_customer', 'ticket-71');
+
+    expect($refund->state->value)->toBe('succeeded');
 });

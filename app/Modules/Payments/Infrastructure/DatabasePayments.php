@@ -22,6 +22,7 @@ use App\Modules\Payments\Domain\Gateway\PaymentIntentResult;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentStatus;
 use App\Modules\Payments\Domain\Gateway\RefundRequest;
 use App\Modules\Payments\Domain\Gateway\RefundResult;
+use App\Modules\Payments\Domain\GatewayTakesNoNewCharges;
 use App\Modules\Payments\Domain\Payment\ConcurrentPaymentChange;
 use App\Modules\Payments\Domain\Payment\DisputeRef;
 use App\Modules\Payments\Domain\Payment\DisputeState;
@@ -102,6 +103,8 @@ final class DatabasePayments implements Payments
         // the record the forget just emptied (M6.6a).
         return $this->database->connection()->transaction(function () use ($customerId, $gatewayToken, $brand, $lastFour): PaymentMethodRef {
             $this->customers->assertWritable($customerId);
+            // No new card on an account the owner switched off (HUMAN-QUEUE #71 b).
+            $this->assertTakesNewCharges();
 
             return $this->storePaymentMethodUnguarded($customerId, $gatewayToken, $brand, $lastFour);
         });
@@ -2284,6 +2287,10 @@ final class DatabasePayments implements Payments
             );
         }
 
+        // After the healing branch above, before any new intent: a switched-
+        // off account finishes what is in flight and starts nothing new.
+        $this->assertTakesNewCharges();
+
         // WHAT IS STILL OWED, not the frozen total. The freeze exists so that
         // what is collected is what was issued — but a credit note issued
         // since is also something that was issued, and it says part of that
@@ -2841,6 +2848,23 @@ final class DatabasePayments implements Payments
     private function gateway(): PaymentGateway
     {
         return $this->gateways->make();
+    }
+
+    /**
+     * Whether the tenant's account with this provider still takes new money
+     * (HUMAN-QUEUE #71 b). No account on record is not this guard's business —
+     * the gateway's own `assertUsable` refuses that.
+     */
+    private function assertTakesNewCharges(): void
+    {
+        $stopped = $this->table('gateway_accounts')
+            ->where('provider', $this->providerName())
+            ->whereNotNull('new_charges_stopped_at')
+            ->exists();
+
+        if ($stopped) {
+            throw GatewayTakesNoNewCharges::for($this->providerName());
+        }
     }
 
     private function providerName(): string

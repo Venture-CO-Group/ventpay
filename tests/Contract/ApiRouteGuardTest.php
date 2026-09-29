@@ -207,6 +207,12 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // munkamenet bérlője, mert az idempotencia-rekord bérlőnkénti),
         // `idempotency` (kötelező kulcs), `throttle:ventpay-admin`, `web`
         // (CSRF). Kötelező indoklás, audit. Egyik sem terhel közvetlenül.
+        // A connector-írások (HUMAN-QUEUE #71): `admin.session:owner`,
+        // `admin.tenant`, `idempotency`, `throttle:ventpay-admin`, `web`
+        // (CSRF). Kötelező indoklás, audit a modulban.
+        'POST admin/connectors/gateways/{account}/resume',
+        'POST admin/connectors/gateways/{account}/stop',
+        'POST admin/connectors/invoicers/{account}/activate',
         'POST admin/dunning/{process}/reschedule',
         'POST admin/dunning/{process}/stop',
         // A bérlőválasztás. ÍRÁS, de nem erőforrás-létrehozás: egy

@@ -31,6 +31,11 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         // A felülbírálás: pénzmozgató írás, tulajdonosi döntés 2026-09-24.
         'POST admin/dunning/{process}/reschedule' => 'finance',
         'POST admin/dunning/{process}/stop' => 'finance',
+        // A connector-írások (HUMAN-QUEUE #71, tulajdonosi döntés 2026-09-28):
+        // a gateway új terheléseinek kapcsolója és a számlázófiók váltása.
+        'POST admin/connectors/gateways/{account}/resume' => 'owner',
+        'POST admin/connectors/gateways/{account}/stop' => 'owner',
+        'POST admin/connectors/invoicers/{account}/activate' => 'owner',
         'GET admin/ledger' => 'finance',
         'GET admin/ledger/journal' => 'finance',
         'GET admin/tokens' => 'finance',
