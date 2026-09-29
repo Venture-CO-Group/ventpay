@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** **a tervezett packet-lista lezárva (2026-09-29).** #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek ÉS a még nyitott kódtételek (#81, #83, #92 (a), #95 (f), #96 (c)(e)(g)) — kapcsolónként: `docs/elesitesi-lepesek.md`.
+**Aktuális packet:** **a tervezett packet-lista lezárva (2026-09-29).** #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -16,7 +16,7 @@
 | M3 — Adó + FX + Számlázz.hu (Track C) | ✅ kész | `m3` |
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | 🟡 részben kész (**a #56 lezárva 2026-09-21: az M5.1 és az SDK felszabadult**) | — |
-| M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész; a lezárás előtt a #83 nyitott) | — |
+| M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész; #83 ✅) | — |
 
 ## M5.3 packet állapota — Kimenő webhook-kézbesítés (2026-09-17)
 
@@ -6100,7 +6100,7 @@ családi integrációkat.
       hely); a formázó a kész JSON-ban a NEL-t, a C1-et, az U+2028/2029-et és a
       bidi-override-ot is escape-eli; `papertrail` tap; a CI is
       `zend.exception_ignore_args=1`-gyel fut; minden csatorna tesztelve
-- [ ] `failed_jobs`/Horizon, vészhelyzeti logger — HUMAN-QUEUE #81
+- [x] `failed_jobs`/Horizon, vészhelyzeti logger — HUMAN-QUEUE #81
 
 ## A dunning maradék rései (2026-09-27)
 

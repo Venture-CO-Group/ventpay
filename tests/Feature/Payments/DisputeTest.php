@@ -8,6 +8,7 @@ use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\Gateway\DisputeReason;
 use App\Modules\Payments\Domain\Payment\DisputeState;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -60,7 +61,7 @@ it('a dispute megnyitása eseményt ad, a válaszhatáridővel együtt', functio
         gatewayReference: 'dp_probe',
         state: DisputeState::NeedsResponse,
         amount: Money::of(31_000, $this->huf),
-        reason: 'product_not_received',
+        reason: DisputeReason::ProductNotReceived,
         respondBy: $respondBy,
     );
 

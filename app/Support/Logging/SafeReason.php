@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Support\Logging;
 
+use App\Support\Security\LuhnCardNumber;
 use Illuminate\Database\QueryException;
 use PDOException;
 use Throwable;
@@ -21,8 +22,10 @@ use Throwable;
  * - anything with a database exception in its chain — a QueryException, or
  *   a PDOException such as the DeadlockException Laravel wraps one in — is
  *   reduced to its class and SQLSTATE;
- * - anything else keeps its message, with URL query strings removed, line
- *   breaks made visible and the length capped.
+ * - anything else keeps its message, with URL query strings removed, an
+ *   embedded card number masked (HUMAN-QUEUE #96 e — see LuhnCardNumber for
+ *   why Luhn, not shape alone, decides), line breaks made visible and the
+ *   length capped.
  */
 final class SafeReason
 {
@@ -39,6 +42,7 @@ final class SafeReason
         // Credentials written into a URL (user:pass@host), then its query string.
         $message = (string) preg_replace('#(https?://)[^/@\s"\']+@#i', '$1[credentials removed]@', $e->getMessage());
         $message = (string) preg_replace('#(https?://[^\s?"\']+)\?[^\s"\']*#i', '$1?[query removed]', $message);
+        $message = LuhnCardNumber::maskValid($message);
 
         return mb_substr(EscapeLineBreaks::escape($message), 0, self::LIMIT);
     }

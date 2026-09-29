@@ -40,7 +40,7 @@ döntés hiányzik, azt **Döntés** jelöli.
 - Void vagy leírt bizonylatra beérkező pénz: #85, #91.
 - `requires_confirmation`-ben ragadt fizetés: #86.
 - A visszajött visszatérítés belső jelzése: #93.
-- Kártyaszám-szűrés a `SafeReason`-ben, a `PayloadRedaction`-ben és a secret-scanben: #96 (e).
+- Kártyaszám-szűrés a `SafeReason`-ben, a `PayloadRedaction`-ben és a secret-scanben: #96 (e) ✅.
 - A kártyaadat-incidens terve (PCI 12.10.1) jóváhagyva és kipróbálva: #96 (f),
   `docs/pci-saq-a-eljaras.md` 5.
 - **Döntés:** fusson-e tovább a behajtás egy kivezetett bérlőnél: #80.
@@ -49,16 +49,17 @@ döntés hiányzik, azt **Döntés** jelöli.
 - A vita-képviselet: szerepek, határidő, emlékeztető: #7. Az eljárás a
   `docs/vita-kepviseleti-eljaras.md`. Szerepek nélkül az első chargeback határideje gazda
   nélkül telik le.
-- A domain `DisputeReason` a szolgáltató okkódja helyett, és a dead letter riasztása: #92 (a), (b).
+- A domain `DisputeReason` a szolgáltató okkódja helyett, és a dead letter riasztása: #92 ✅.
 - **Döntés:** a `dispute.lost` maradjon-e csak ajánlás a fogyasztó appnak: #96 (b).
-- A PSP- és a chargeback-díj eseményének nincs termelője, ezért ma nem kerül a főkönyvbe: #96 (c).
+- A PSP- és a chargeback-díj a Stripe díjából a főkönyvbe kerül: #96 (c) ✅. Élő fiókon
+  ellenőrizendő a #21 fixture-újrarögzítéssel együtt.
 
 **A gateway-kapcsoló körül (#95)**
 - **Döntés:** számít-e a leállított idő a jogosultsági lépcső napjaiba: (e).
 - A hosszú leállás utáni első terhelés: (b).
 - A `paused` sorok száma hosszú leállásnál: (d).
-- Az OpenAPI mondja ki, hogy a leállítás alatt újraküldött tokenrendelés csak a visszaengedés
-  után teljesül: (f).
+- Az OpenAPI kimondja, hogy a leállítás alatt újraküldött tokenrendelés csak a visszaengedés
+  után teljesül: (f) ✅.
 
 ## 2. `INVOICING_LIVE`
 
@@ -111,16 +112,8 @@ Ezek a tételek nem blokkolnak kapcsolót. Akkor esedékesek, amikor az esemény
 | a nyolc év lejárta (2036-01-01) | #79 |
 | a `FACILITATOR_LIVE` bekapcsolása | a PCI-besorolás új értékelése (`docs/pci-saq-a-eljaras.md` 4.) |
 
-## 7. Nyitott kódtételek
+## 7. Kódtételek
 
-Ezek fejlesztési munkák, nem döntések. A kapujuk a HUMAN-QUEUE-ban áll.
-
-| Tétel | Kapu |
-|---|---|
-| #81: személyes adat a hibatárakban (`failed_jobs`, queue) | élesítés előtt |
-| #83: a plan-verziók fagyasztó triggere bérlőszűrés nélkül | M6 lezárás előtt |
-| #92 (a): domain `DisputeReason` enum | `PAYMENTS_LIVE` |
-| #96 (c): a PSP- és a chargeback-díj eseményének termelője | `PAYMENTS_LIVE` |
-| #96 (e): kártyaszám-szűrés a `SafeReason`-ben, a `PayloadRedaction`-ben és a secret-scanben | `PAYMENTS_LIVE` |
-| #96 (g): `reopened_at` CHECK | NIT, bármikor |
-| #95 (f): OpenAPI-mondat a leállítás alatti tokenrendelésről | `PAYMENTS_LIVE` |
+A 2026-09-29-i állapotban nyitott kódtételek (#81, #83, #92 (a), (b), #95 (f), #96 (c), (e), (g))
+mind megépültek, egy PR-ban. Nyitott kódtétel az élesítés előtt ma nincs; ami marad, az
+döntés, élő szolgáltató elleni ellenőrzés vagy üzemeltetési lépés.

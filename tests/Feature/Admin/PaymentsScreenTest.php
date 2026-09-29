@@ -123,10 +123,14 @@ it('a részletnézet a kísérleteket, a visszatérítéseket és a vitákat mut
         ->and($props['refunds'][0])->toMatchArray([
             'amount' => Money::of(1_000, $this->huf)->formatted(), 'state' => 'succeeded', 'reasonCode' => 'requested_by_customer',
         ])
-        ->and($props['disputes'][0])->toMatchArray(['state' => 'needs_response', 'amount' => Money::of(16_510, $this->huf)->formatted(), 'withheld' => true])
-        // The provider's own dispute vocabulary ('fraudulent') does not go out
-        // until #28 maps it to a domain reason, as failure codes already are.
-        ->and($props['disputes'][0])->not->toHaveKey('reason');
+        ->and($props['disputes'][0])->toMatchArray([
+            'state' => 'needs_response', 'amount' => Money::of(16_510, $this->huf)->formatted(), 'withheld' => true,
+            // HUMAN-QUEUE #92 (a): a DOMAIN reason now, not the provider's own
+            // word — the fixture row happens to share Stripe's spelling (see
+            // `DisputeReason`'s own docblock for why), but what goes out is
+            // the mapped enum value, never `$row->reason` unmapped.
+            'reason' => 'fraudulent',
+        ]);
 
     $raw = json_encode($props, JSON_THROW_ON_ERROR);
 

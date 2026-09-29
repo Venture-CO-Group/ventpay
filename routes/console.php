@@ -132,6 +132,15 @@ Schedule::command('ventpay:prune-gateway-events')
 // and it should not get one just to enable a prune.
 Schedule::command('ventpay:prune-kernel')->dailyAt('03:20')->name('ventpay:prune-kernel');
 
+// HUMAN-QUEUE #81 (a): `failed_jobs` has a retention period too, and nothing
+// scheduled Laravel's own pruning command for it — an unscheduled prune is a
+// table that grows forever. Days, converted to the hours the stock command
+// takes; `ventpay.retention.failed_jobs_days` is the config this repo's
+// other retention windows already follow.
+Schedule::command('queue:prune-failed', ['--hours' => (int) Config::get('ventpay.retention.failed_jobs_days') * 24])
+    ->dailyAt('03:30')
+    ->name('queue:prune-failed');
+
 // M6.6d: token movements that net to zero, folded into an opening row
 // (HUMAN-QUEUE #54). Every balance stays; the check runs inside the fold.
 Schedule::command('ventpay:compact-tokens')

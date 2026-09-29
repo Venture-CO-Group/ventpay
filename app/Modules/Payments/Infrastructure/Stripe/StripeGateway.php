@@ -55,6 +55,7 @@ final class StripeGateway implements PaymentGateway
         private readonly StripeAmountMapper $amounts,
         private readonly StripeErrorMapper $errors,
         private readonly StripeWebhookVerifier $webhooks,
+        private readonly StripeDisputeReasonMapper $disputeReasons,
     ) {}
 
     public function capabilities(): GatewayCapabilities
@@ -301,10 +302,16 @@ final class StripeGateway implements PaymentGateway
                 paymentReference: $intent,
                 state: $this->disputeState($body['status'] ?? null),
                 amount: $this->amounts->fromStripe($amount, $currency),
-                reason: is_string($body['reason'] ?? null) ? $body['reason'] : null,
+                // HUMAN-QUEUE #92 (a): mapped, never Stripe's own word past
+                // this point — `Other` when Stripe sends none or one this
+                // table has no reading for yet.
+                reason: $this->disputeReasons->map(is_string($body['reason'] ?? null) ? $body['reason'] : null),
                 respondBy: is_int($evidence['due_by'] ?? null) ? Carbon::createFromTimestampUTC($evidence['due_by']) : null,
                 withdrawnAt: $withdrawnAt,
                 reinstatedAt: $reinstatedAt,
+                // HUMAN-QUEUE #96 (c): the same balance_transactions array
+                // $withdrawnAt is read from.
+                fee: $this->disputeFee($body),
             );
         } catch (InvalidArgumentException) {
             // An unmapped status or an amount the mapper refuses: could not
@@ -363,6 +370,47 @@ final class StripeGateway implements PaymentGateway
         return [$withdrawn, $reinstated];
     }
 
+    /**
+     * The chargeback fee, from the EARLIEST withdrawal movement on the
+     * dispute (HUMAN-QUEUE #96 c) — the same entry `disputeMovements()`
+     * reads `$withdrawnAt` from, so the two stay about the same fact. A
+     * dispute with no withdrawal yet (a warning, or one asked about before
+     * the network's own fee posting) answers null, not zero: the fee is
+     * unknown, not free.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    private function disputeFee(array $body): ?Money
+    {
+        $earliestAt = null;
+        $fee = null;
+        $currency = null;
+        $movements = is_array($body['balance_transactions'] ?? null) ? $body['balance_transactions'] : [];
+
+        foreach ($movements as $movement) {
+            if (! is_array($movement)
+                || ! is_int($movement['amount'] ?? null)
+                || ! is_int($movement['created'] ?? null)
+                || ! is_int($movement['fee'] ?? null)
+                || ! is_string($movement['currency'] ?? null)
+                || $movement['amount'] >= 0) {
+                continue;
+            }
+
+            if ($earliestAt === null || $movement['created'] < $earliestAt) {
+                $earliestAt = $movement['created'];
+                $fee = $movement['fee'];
+                $currency = $movement['currency'];
+            }
+        }
+
+        if ($fee === null || $fee === 0 || $currency === null) {
+            return null;
+        }
+
+        return $this->amounts->signedFromStripe($fee, $currency);
+    }
+
     public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult
     {
         // GET, not another POST. Re-posting the create endpoint looks like a
@@ -395,6 +443,9 @@ final class StripeGateway implements PaymentGateway
                 requiresActionUrl: $this->redirectUrl($body),
                 failureCode: $this->lastFailureCode($body),
                 settledAt: $this->providerMoment($body),
+                // HUMAN-QUEUE #96 (c): the same expanded balance transaction
+                // `providerMoment()` already reads the date from.
+                fee: $this->chargeFee($body),
             );
         } catch (InvalidArgumentException) {
             // An unmapped status or a body with no id. Null rather than an
@@ -442,6 +493,34 @@ final class StripeGateway implements PaymentGateway
         return is_int($charge['created'] ?? null)
             ? Carbon::createFromTimestampUTC($charge['created'])
             : null;
+    }
+
+    /**
+     * The provider's own cut on the settled charge (HUMAN-QUEUE #96 c).
+     *
+     * Read from the same expanded `latest_charge.balance_transaction`
+     * `providerMoment()` reads its date from — one expansion, two facts.
+     * Null whenever that expansion is missing (an intent that never settled,
+     * or one asked about before Stripe finished computing it) or the fee is
+     * genuinely zero, which is not the same fact as "unknown" but is nothing
+     * for a producer to announce either.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    private function chargeFee(array $body): ?Money
+    {
+        $charge = $body['latest_charge'] ?? null;
+        $balanceTransaction = is_array($charge) ? ($charge['balance_transaction'] ?? null) : null;
+
+        if (! is_array($balanceTransaction)
+            || ! is_int($balanceTransaction['fee'] ?? null)
+            || ! is_string($balanceTransaction['currency'] ?? null)) {
+            return null;
+        }
+
+        $fee = $balanceTransaction['fee'];
+
+        return $fee === 0 ? null : $this->amounts->signedFromStripe($fee, $balanceTransaction['currency']);
     }
 
     /**

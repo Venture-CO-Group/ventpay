@@ -317,6 +317,45 @@ it('a MÁSIK szolgáltató írásmódját is kitakarja', function () {
     }
 });
 
+it('a szövegbe ágyazott, Luhn-érvényes kártyaszámot is kitakarja, nem csak az önálló mezőt (HUMAN-QUEUE #96 e)', function () {
+    $pan = str_repeat('4242', 4);
+
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'x',
+        'data' => ['object' => ['id' => 'x', 'uzenet' => "A terheles kartyaszama: {$pan}, elutasitva"]],
+    ]);
+
+    expect(PayloadRedaction::apply($payload))->not->toContain($pan);
+});
+
+it('egy Luhn-érvénytelen, PAN-alakú számsort szövegben meghagy — alacsony a téves találat', function () {
+    $notPan = str_repeat('1', 16);
+
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'x',
+        'data' => ['object' => ['id' => 'x', 'uzenet' => "Azonosito: {$notPan}"]],
+    ]);
+
+    expect(PayloadRedaction::apply($payload))->toContain($notPan);
+});
+
+it('a JSON-ban EGÉSZ SZÁMKÉNT érkező, Luhn-érvényes kártyaszámot is kitakarja', function () {
+    $pan = (int) str_repeat('4242', 4);
+
+    $payload = (string) json_encode([
+        'id' => 'evt_probe',
+        'type' => 'x',
+        'data' => ['object' => ['id' => 'x', 'reference' => $pan]],
+    ]);
+
+    /** @var array<string, mixed> $decoded */
+    $decoded = json_decode(PayloadRedaction::apply($payload), true, 32, JSON_THROW_ON_ERROR);
+
+    expect($decoded['data']['object']['reference'])->toBe(PayloadRedaction::MARK);
+});
+
 it('a vita bizonyítékai (név, cím, e-mail, vásárlási IP) nem kerülnek a tárolt törzsbe (HUMAN-QUEUE #28)', function () {
     $payload = (string) json_encode([
         'id' => 'evt_1', 'type' => 'charge.dispute.updated',

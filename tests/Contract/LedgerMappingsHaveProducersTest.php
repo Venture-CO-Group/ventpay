@@ -33,11 +33,11 @@ const AWAITING_PRODUCER = [
     // tulajdonos #55-ös döntése szerint, a kapcsoló mögött. A második teszt
     // lentebb azt is megköveteli, hogy ne kerüljön vissza némán.
 
-    // A PSP díja a Stripe balance transaction sorain érkezik, amit ma nem
-    // olvasunk be. A díj nélkül a 1200-as bankszámla a BRUTTÓT mutatja, a
-    // valóságban viszont a nettó érkezik meg.
-    'psp_fee.observed' => 'M5 — a Stripe balance transaction beolvasása nincs megírva',
-    'dispute.fee_charged' => 'M5 — a Stripe balance transaction beolvasása nincs megírva',
+    // `psp_fee.observed` és `dispute.fee_charged` HUMAN-QUEUE #96 (c)-vel
+    // lekerült erről a listáról: mindkettő a Stripe kibontott balance
+    // transaction sorát olvassa be, a fizetés, illetve a vita
+    // visszakérdezésén keresztül (`DatabasePayments::recordSettlement()`,
+    // `::recordDisputeFee()`), soha nem a webhook payloadból.
 ];
 
 /**

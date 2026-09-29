@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Infrastructure;
 
+use App\Modules\Payments\Domain\Gateway\DisputeReason;
 use App\Modules\Payments\Domain\Payment\DisputeRef;
 use App\Modules\Payments\Domain\Payment\DisputeState;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
@@ -33,7 +34,10 @@ final readonly class PaymentRows
             state: DisputeState::from((string) $row->state),
             amount: Money::of((int) $row->amount_minor, $this->currencies->get((string) $row->currency)),
             openedAt: Carbon::parse((string) $row->opened_at),
-            reason: $row->reason === null ? null : (string) $row->reason,
+            // `tryFrom`, not `from`: a defensive read, not a trust in the
+            // CHECK constraint alone — a row this class cannot explain reads
+            // as `Other` rather than fatally erroring a payment screen.
+            reason: $row->reason === null ? null : (DisputeReason::tryFrom((string) $row->reason) ?? DisputeReason::Other),
             respondBy: $row->respond_by === null ? null : Carbon::parse((string) $row->respond_by),
             resolvedAt: $row->resolved_at === null ? null : Carbon::parse((string) $row->resolved_at),
         );

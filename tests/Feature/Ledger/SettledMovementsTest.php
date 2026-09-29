@@ -10,6 +10,7 @@ use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionType;
+use App\Modules\Payments\Domain\Gateway\DisputeReason;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Payments\Domain\Payment\DisputeState;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -148,7 +149,7 @@ it('a vita a MEGNYITÁSKOR mozgat pénzt, nem a lezáráskor', function () {
         'dp_1',
         DisputeState::NeedsResponse,
         Money::of(31_000, $this->huf),
-        'fraudulent',
+        DisputeReason::Fraudulent,
         openedAt: Carbon::parse('2026-04-10T10:00:00Z'),
     );
 
@@ -177,7 +178,7 @@ it('az elvesztés nem mozgat semmit — a pénz már elment', function () {
         'dp_1',
         DisputeState::NeedsResponse,
         Money::of(31_000, $this->huf),
-        'fraudulent',
+        DisputeReason::Fraudulent,
         openedAt: Carbon::parse('2026-03-10T10:00:00Z'),
     );
 
@@ -222,7 +223,7 @@ it('a MEGNYERT vita visszahozza a pénzt — saját mozgásként, a saját napj�
         'dp_1',
         DisputeState::NeedsResponse,
         Money::of(31_000, $this->huf),
-        'fraudulent',
+        DisputeReason::Fraudulent,
     );
 
     // A SZOLGÁLTATÓ feloldási pillanata, nem a miénk: a mozgás azon a napon
@@ -325,7 +326,7 @@ it('a vita a szolgáltató megnyitási idejével kerül be', function () {
         'dp_kesei',
         DisputeState::NeedsResponse,
         Money::of(31_000, $this->huf),
-        'fraudulent',
+        DisputeReason::Fraudulent,
         openedAt: Carbon::parse('2026-03-28T23:58:00Z'),
     );
 
@@ -342,7 +343,7 @@ it('a megnyert vita a SZOLGÁLTATÓ feloldási pillanata nélkül nem mozgás', 
         'dp_1',
         DisputeState::NeedsResponse,
         Money::of(31_000, $this->huf),
-        'fraudulent',
+        DisputeReason::Fraudulent,
         openedAt: Carbon::parse('2026-03-10T10:00:00Z'),
     );
 
@@ -369,7 +370,7 @@ it('a szolgáltatói megnyitási pillanat nélkül a vita sem mozgás', function
         'dp_datum_nelkul',
         DisputeState::NeedsResponse,
         Money::of(31_000, $this->huf),
-        'fraudulent',
+        DisputeReason::Fraudulent,
     );
 
     $movements = $this->movements->between(

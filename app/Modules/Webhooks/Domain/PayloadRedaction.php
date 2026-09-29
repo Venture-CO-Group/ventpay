@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Webhooks\Domain;
 
 use App\Modules\Platform\Domain\ReadsPayloadDepth;
+use App\Support\Security\LuhnCardNumber;
 
 /**
  * What we are not allowed to keep, removed before the body is stored.
@@ -196,6 +197,13 @@ final class PayloadRedaction
 
     private static function scrub(mixed $item): mixed
     {
+        // HUMAN-QUEUE #96 (e): a PAN sent as a bare JSON number rather than a
+        // string is the same prohibited value in a different encoding — a
+        // provider's own choice, not something this class controls.
+        if (is_int($item) || is_float($item)) {
+            return LuhnCardNumber::isValid((string) $item) ? self::MARK : $item;
+        }
+
         if (! is_string($item)) {
             return $item;
         }
@@ -207,6 +215,13 @@ final class PayloadRedaction
                 return self::MARK;
             }
         }
+
+        // A PAN sitting INSIDE a longer string, not the whole value — the
+        // case `PAN_SHAPE` above cannot catch, because it is anchored to the
+        // whole string. Luhn-checked here rather than shape-only, because
+        // unanchored a shape check alone would eat any 13-19 digit run —
+        // an order id, a phone number — that happens to sit in free text.
+        $item = LuhnCardNumber::maskValid($item);
 
         // What is left is a value we keep, with the forbidden parts of it
         // taken out — a redirect URL still says where the customer was sent,

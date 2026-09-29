@@ -871,6 +871,16 @@ paths:
         egyedi kulcsot kell küldeni. Az idempotencia-kulcs tere a BÉRLŐ: két
         fogyasztó app ugyanazon bérlőben ne használja ugyanazt a kulcsot (egy
         napon belül az egy kérésnek számít).
+
+
+        Amíg a fizetési gateway-fiók le van állítva (HUMAN-QUEUE #71 b), ÚJ
+        rendelés `409 gateway-takes-no-new-charges`-ot kap. Egy MÁR
+        elindított rendelés ugyanazzal a kulccsal újraküldve viszont nem ezt
+        kapja: a válasz 2xx marad, a bizonylat a függő állapotát mutatja
+        (`tax_review`, amíg le nem zárul), és csak a leállítás visszaengedése
+        után véglegesedik és terhelődik — az újraküldés önmagában nem indít
+        új terhelést, és HUMAN-QUEUE #95 (f) szerint ez a viselkedés a
+        visszaengedésig áll fenn.
       operationId: placeTokenOrder
       security:
         - serviceToken: [tokens.write]
@@ -912,7 +922,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '409':
-          description: A csomag nincs eladásra.
+          description: >
+            A csomag nincs eladásra, vagy `gateway-takes-no-new-charges` — a
+            fizetési gateway-fiók le van állítva ÉS ez egy ÚJ rendelés (nincs
+            még bizonylat ezen a kulcson). Ugyanezzel a kulccsal, ugyanarra a
+            már elindított rendelésre nem ez jön vissza, hanem a rendelés
+            függő állapota, 2xx-szel.
           content:
             application/problem+json:
               schema:

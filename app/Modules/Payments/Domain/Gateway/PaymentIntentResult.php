@@ -33,5 +33,12 @@ final readonly class PaymentIntentResult
          * its own clock, knowingly.
          */
         public ?Carbon $settledAt = null,
+        /**
+         * The provider's cut on the settled charge, once known (HUMAN-QUEUE
+         * #96 c). Null before settlement, and null for an adapter with no
+         * `payout_reporting` — SimplePay has no balance export to read one
+         * from, so it never sets this.
+         */
+        public ?Money $fee = null,
     ) {}
 }
