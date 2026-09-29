@@ -273,6 +273,25 @@ export default {
         won: 'Won',
         lost: 'Lost',
     },
+    // One per `DisputeReason` case — the domain's own word, never the raw
+    // provider term (HUMAN-QUEUE #92 a). Tied to the enum by a contract test.
+    disputeReason: {
+        fraudulent: 'Fraudulent',
+        duplicate: 'Duplicate',
+        product_not_received: 'Product not received',
+        product_unacceptable: 'Product unacceptable',
+        subscription_canceled: 'Subscription cancelled',
+        unrecognized: 'Unrecognized',
+        credit_not_processed: 'Credit not processed',
+        customer_initiated: 'Customer-initiated',
+        insufficient_funds: 'Insufficient funds',
+        incorrect_account_details: 'Incorrect account details',
+        bank_cannot_process: 'Bank cannot process',
+        debit_not_authorized: 'Debit not authorized',
+        check_returned: 'Check returned',
+        general: 'General',
+        other: 'Other',
+    },
     dunning: {
         filter: 'Filter by state',
         all: 'All',

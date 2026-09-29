@@ -35,10 +35,22 @@ final class AppServiceProvider extends ServiceProvider
         $this->app->singleton(ModuleRegistry::class);
 
         // HUMAN-QUEUE #81 (b): two rebinds, overwriting what the framework's
-        // own base providers already registered. Safe to overwrite here —
-        // this provider is the first one bootstrap/providers.php lists, and
-        // nothing resolves either binding before a provider's `register()`
-        // runs.
+        // own base providers (`LogServiceProvider`) or `bootstrap/app.php`
+        // (`ApplicationBuilder::withExceptions()`) already bound. Safe
+        // regardless of provider order or of whether the original binding was
+        // already resolved once: `Container::bind()` (which `singleton()`
+        // calls) drops any cached instance for the abstract before recording
+        // the new one — `dropStaleInstances()` — so the NEXT resolution
+        // always gets this class, not the framework's. That matters here
+        // because the ordering claim this comment used to make was false —
+        // `HandleExceptions` (a bootstrapper that runs before
+        // `bootstrap/providers.php` is even read) resolves
+        // `ExceptionHandler::class` itself on a fatal error or an uncaught
+        // exception during boot, i.e. before this provider's own
+        // `register()` has had a chance to run at all — this provider being
+        // first in that list only decides who wins if two APPLICATION
+        // providers raced for the same abstract, which is not what is
+        // happening here.
         //
         // `LogServiceProvider` bound the plain `LogManager`; this one carries
         // the emergency-logger and default-formatter fix (SafeLogManager's
@@ -50,7 +62,10 @@ final class AppServiceProvider extends ServiceProvider
         // something bootstrap/app.php itself can override — so the only seam
         // is rebinding the interface here, to a subclass. The `afterResolving`
         // hook that call registered still fires: Laravel's container matches
-        // it by `instanceof`, and `SafeExceptionHandler` is one.
+        // it by `instanceof`, and `SafeExceptionHandler` is one. Safe even if
+        // `HandleExceptions` already resolved the original `Handler` once
+        // during boot (see the rebind above) — `dropStaleInstances()` means
+        // the next resolution is ours.
         $this->app->singleton(ExceptionHandler::class, SafeExceptionHandler::class);
 
         // HUMAN-QUEUE #81 (a): `extend()`, not `singleton()` — the config-

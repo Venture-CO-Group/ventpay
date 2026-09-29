@@ -206,10 +206,8 @@ final class SafeHorizonJobRepository implements JobRepository
             return new SanitizedFailureText((string) $exception);
         }
 
-        if (SafeReason::databaseCause($exception) === null) {
-            return new SanitizedFailureText(EscapeLineBreaks::escape((string) $exception));
-        }
-
-        return new SanitizedFailureText(SafeReason::of($exception));
+        // `SafeReason::fullText()` (PR #91 review S3) — see
+        // `SafeFailedJobProvider::sanitize()`'s own comment for why.
+        return new SanitizedFailureText(SafeReason::fullText($exception));
     }
 }

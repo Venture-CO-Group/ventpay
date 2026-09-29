@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -49,7 +50,7 @@ return new class extends Migration
         // textually carries no injection risk.
         $list = implode(', ', array_map(fn (string $reason): string => "'{$reason}'", self::KNOWN_REASONS));
 
-        DB::statement("update disputes set reason = 'other' where reason is not null and reason not in ({$list})");
+        $this->backfill($list);
 
         DB::statement(
             "alter table disputes add constraint disputes_reason_known
@@ -57,6 +58,39 @@ return new class extends Migration
         );
 
         DB::statement('alter table disputes validate constraint disputes_reason_known');
+    }
+
+    /**
+     * The backfill, run where row level security cannot hide it (PR #91
+     * review S5).
+     *
+     * `disputes` is under FORCE ROW LEVEL SECURITY, which binds the owner
+     * too, and a migration binds no session tenant: a plain UPDATE would
+     * touch NO row on any deployment whose owner is not a superuser —
+     * silently, exactly the failure mode `2026_09_28_100000` (usage
+     * reference digests) and `2026_10_23_100000` (paid amounts) already
+     * name and both work around the same way. Dev and CI never show it
+     * (their owner has BYPASSRLS), so FORCE is lifted for the length of
+     * this write and restored in `finally`, whether the update succeeds or
+     * throws.
+     */
+    private function backfill(string $list): void
+    {
+        try {
+            DB::statement('alter table disputes no force row level security');
+        } catch (QueryException $exception) {
+            throw new RuntimeException(
+                'Cannot backfill disputes.reason: row level security hides part of the table from this '
+                .'role, so the update would silently touch nothing. Run this migration as the table '
+                .'owner. ('.$exception->getMessage().')'
+            );
+        }
+
+        try {
+            DB::statement("update disputes set reason = 'other' where reason is not null and reason not in ({$list})");
+        } finally {
+            DB::statement('alter table disputes force row level security');
+        }
     }
 
     public function down(): void

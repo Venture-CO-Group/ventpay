@@ -89,6 +89,49 @@ luhn_valid() {
   (( sum % 10 == 0 ))
 }
 
+# luhn_window_valid <candidate>
+#
+# The same token-window fallback `LuhnCardNumber::validWindows()` (PHP,
+# PR #91 review S1) uses, here for the shell scanner (review S2): the whole
+# candidate first — the ordinary case — and only when THAT fails Luhn, every
+# contiguous run of its separator-delimited digit tokens whose combined
+# length is still 13-19 digits. A PAN glued to a neighbouring digit group
+# (an expiry date, a trailing order number) fails the whole-candidate check
+# on the extra digits alone, and was invisible before this fallback existed.
+# Plain nested loops over an array, not a regex — no catastrophic
+# backtracking to worry about here either.
+luhn_window_valid() {
+  local candidate="$1" digits
+  digits=$(printf '%s' "$candidate" | tr -dc '0-9')
+
+  if (( ${#digits} >= 13 && ${#digits} <= 19 )) && luhn_valid "$digits"; then
+    return 0
+  fi
+
+  local -a tokens
+  read -r -a tokens <<< "$(printf '%s' "$candidate" | tr -c '0-9' ' ')"
+
+  local count=${#tokens[@]} i j k length window
+  for (( i = 0; i < count; i++ )); do
+    length=0
+    for (( j = i; j < count; j++ )); do
+      length=$(( length + ${#tokens[j]} ))
+      (( length > 19 )) && break
+
+      if (( length >= 13 )); then
+        window=""
+        for (( k = i; k <= j; k++ )); do
+          window+="${tokens[k]}"
+        done
+
+        luhn_valid "$window" && return 0
+      fi
+    done
+  done
+
+  return 1
+}
+
 # scan_pan_extended <label> <prefix-alternation> [path regex]
 #
 # Mastercard's 2-series (2221-2720), Discover, JCB, UnionPay and Maestro —
@@ -103,7 +146,7 @@ luhn_valid() {
 # list of every long number the codebase happens to contain.
 scan_pan_extended() {
   local label="$1" prefix="$2" path_filter="${3:-.}"
-  local files hits="" line rest lineno content candidate digits
+  local files hits="" line rest lineno content candidate found
 
   files=$(grep -E "$path_filter" "$tracked") || true
 
@@ -124,15 +167,22 @@ scan_pan_extended() {
     rest=${line#*:}
     lineno=${rest%%:*}
     content=${rest#*:}
+    found=0
 
-    # The digit run alone, separators and all — the surrounding match may
-    # carry one leading non-digit character from the (^|[^0-9]) branch.
-    candidate=$(printf '%s\n' "$content" | grep -oE '[0-9][0-9 -]{11,18}[0-9]' | head -n1)
-    digits=$(printf '%s' "$candidate" | tr -dc '0-9')
+    # EVERY digit-and-separator run on the line, not only the first (PR #91
+    # review S2): an earlier, unrelated long number — an id, a timestamp —
+    # that happens to fail Luhn must not hide a real PAN that comes after it
+    # on the same line.
+    while IFS= read -r candidate; do
+      [[ -z "$candidate" ]] && continue
 
-    if (( ${#digits} >= 13 && ${#digits} <= 19 )) && luhn_valid "$digits"; then
-      hits+="${line}"$'\n'
-    fi
+      if luhn_window_valid "$candidate"; then
+        found=1
+        break
+      fi
+    done < <(printf '%s\n' "$content" | grep -oE '[0-9][0-9 -]{11,18}[0-9]')
+
+    (( found == 1 )) && hits+="${line}"$'\n'
   done < <(printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 grep -nE "$pattern" 2>/dev/null)
 
   if [[ -n "$hits" ]]; then
@@ -176,8 +226,14 @@ scan "PAN-like number" \
 
 # Mastercard 2-series, Discover, JCB, UnionPay, Maestro (HUMAN-QUEUE #96 e).
 # Luhn-filtered — see scan_pan_extended's own comment for why.
+# The 2-series alternation is spelled exactly as Mastercard's own ranges
+# split (PR #91 review S2): `222[1-9]` and `22[3-9][0-9]` are two different
+# sub-ranges, not one — `222x` never has a fourth digit of `0` (2220 is
+# outside the issued range), but `2230`…`2290` all are, and folding both into
+# one `[2-9][1-9]` alternative (the previous shape) excluded every 2-series
+# prefix ending in `0` outside `222x`.
 scan_pan_extended "PAN-like number (extended networks, Luhn-checked)" \
-  '2(2[2-9][1-9]|[3-6][0-9]{2}|7[01][0-9]|720)|6011|65[0-9]{2}|64[4-9][0-9]|622(1[2-9][0-9]|[2-8][0-9]{2}|9[0-2][0-9])|35(2[89]|[3-8][0-9])|62[0-9]{2}|5[0678][0-9]{2}|6304|6390|67[0-9]{2}' \
+  '222[1-9]|22[3-9][0-9]|2[3-6][0-9]{2}|27[01][0-9]|2720|6011|65[0-9]{2}|64[4-9][0-9]|622(1[2-9][0-9]|[2-8][0-9]{2}|9[0-2][0-9])|35(2[89]|[3-8][0-9])|62[0-9]{2}|5[0678][0-9]{2}|6304|6390|67[0-9]{2}' \
   "$CODE|$FIXTURES"
 
 # A field NAMED cvv/cvc, not a name that ends in one: `incorrect_cvc` is a

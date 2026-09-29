@@ -34,6 +34,19 @@ use Monolog\Formatter\JsonFormatter;
  */
 class SafeLogManager extends LogManager
 {
+    /**
+     * Confirmed intentional (PR #91 review NIT), not a side effect of
+     * closing the emergency-logger seam above: the parent's own default is
+     * Monolog's plain-text `LineFormatter`, and this makes JSON the default
+     * for every channel in `config/logging.php` that does not name its own
+     * `formatter` — not only the emergency path. A channel that wants
+     * something else still can, by setting `formatter` explicitly (or
+     * `'default'`, to keep the handler's own); nothing here takes that
+     * choice away. The reason to prefer JSON everywhere a choice was not
+     * made: it is what `SafeJsonFormatter` exists to write safely, and a mix
+     * of JSON and line-formatted channels would mean two log shapes for
+     * whatever reads them back, one of which nobody chose on purpose.
+     */
     protected function formatter()
     {
         $formatter = new SafeJsonFormatter(JsonFormatter::BATCH_MODE_NEWLINES, appendNewline: true);

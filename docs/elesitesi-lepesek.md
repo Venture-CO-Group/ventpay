@@ -53,6 +53,7 @@ döntés hiányzik, azt **Döntés** jelöli.
 - **Döntés:** a `dispute.lost` maradjon-e csak ajánlás a fogyasztó appnak: #96 (b).
 - A PSP- és a chargeback-díj a Stripe díjából a főkönyvbe kerül: #96 (c) ✅. Élő fiókon
   ellenőrizendő a #21 fixture-újrarögzítéssel együtt.
+- **Döntés:** a nem egész forintos és az eltérő pénznemű díj, valamint a visszaadott díj: #97.
 
 **A gateway-kapcsoló körül (#95)**
 - **Döntés:** számít-e a leállított idő a jogosultsági lépcső napjaiba: (e).

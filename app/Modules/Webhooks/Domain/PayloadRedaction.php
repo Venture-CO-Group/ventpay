@@ -200,8 +200,22 @@ final class PayloadRedaction
         // HUMAN-QUEUE #96 (e): a PAN sent as a bare JSON number rather than a
         // string is the same prohibited value in a different encoding — a
         // provider's own choice, not something this class controls.
-        if (is_int($item) || is_float($item)) {
+        if (is_int($item)) {
             return LuhnCardNumber::isValid((string) $item) ? self::MARK : $item;
+        }
+
+        if (is_float($item)) {
+            // A float this large cannot be Luhn-checked reliably (PR #91
+            // review NIT): PHP's default string cast switches to scientific
+            // notation well inside PAN magnitude — a 16-digit test PAN cast
+            // this way reads as `"4.1111111111111E+15"`, which contains no
+            // 16-digit run to check at all, so a real PAN sent this way
+            // walked straight past the check below. `1e12` is comfortably
+            // under the twelve-digit floor `PAN_SHAPE` itself uses — small
+            // enough that nothing this shape-unsafe is worth trying to read
+            // digit-exactly, so it is redacted unconditionally rather than
+            // Luhn-checked.
+            return abs($item) >= 1e12 ? self::MARK : (LuhnCardNumber::isValid((string) $item) ? self::MARK : $item);
         }
 
         if (! is_string($item)) {

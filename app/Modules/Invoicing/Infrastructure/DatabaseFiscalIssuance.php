@@ -615,7 +615,19 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                     // is never cleared by `claim()` or `release()`, so it
                     // keeps saying "reopened just now" for as long as that is
                     // still true.
-                    'reopened_at' => Date::now(),
+                    //
+                    // `greatest(now(), created_at)`, computed by Postgres in
+                    // this one statement, not PHP's `Date::now()` (PR #91
+                    // review NIT): `created_at` was written by whichever app
+                    // host handled the ORIGINAL request, this update by
+                    // whichever handles THIS one, and the
+                    // `fiscal_documents_reopened_after_created` CHECK below
+                    // compares the two directly. Two PHP clocks a few hundred
+                    // milliseconds apart is enough to fail it on a document
+                    // reopened moments after it was created — `greatest()`
+                    // against the row's OWN `created_at` cannot ever produce
+                    // a value the CHECK would refuse, on any host, any drift.
+                    'reopened_at' => $this->database->connection()->raw('greatest(now(), created_at)'),
                     'updated_at' => Date::now(),
                 ]);
         }

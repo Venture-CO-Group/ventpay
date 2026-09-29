@@ -92,6 +92,25 @@ it('nem adatbázis-kivételnél a teljes szöveg — üzenet és verem — megma
         ->and($stored)->toContain('\\nsecond forged line');
 });
 
+it('nem adatbázis-kivételnél az URL-hitelesítőt és a Luhn-érvényes PAN-t is kitakarja a tárolt szövegből (PR #91 review S3)', function () {
+    $inner = new FakeFailedJobProvider;
+    $provider = new SafeFailedJobProvider($inner);
+
+    $pan = str_repeat('4242', 4);
+    $exception = new RuntimeException(
+        "cURL error for https://hooks.example.test/in?token=abc123 timed out, card {$pan} declined"
+    );
+
+    $provider->log('redis', 'default', '{"uuid":"job-3"}', $exception);
+
+    $stored = (string) $inner->logged[0]['exception'];
+
+    expect($stored)->not->toContain('token=abc123')
+        ->and($stored)->toContain('[query removed]')
+        ->and($stored)->not->toContain($pan)
+        ->and($stored)->toContain('[redacted]');
+});
+
 it('minden más metódust változatlanul a becsomagolt szolgáltatónak ad át', function () {
     $inner = new FakeFailedJobProvider;
     $provider = new SafeFailedJobProvider($inner);

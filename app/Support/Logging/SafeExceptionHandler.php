@@ -31,6 +31,16 @@ use Throwable;
  * So for a database exception this prints its OWN summary — the same shape
  * `bootstrap/app.php`'s report closure already logs — instead of asking
  * Symfony to render the real object.
+ *
+ * The NON-database path used to hand the real exception to
+ * `parent::renderForConsole()` unguarded (PR #91 review S3) — Symfony's own
+ * renderer, with none of `SafeReason`'s URL-credential/query removal or Luhn
+ * PAN masking, and a raw trace that prints a frame's own arguments whenever
+ * `zend.exception_ignore_args` is off. A business-logic exception's message
+ * is not guaranteed free of either: a webhook delivery failure's message
+ * carries the destination URL, complete with any token in its query string.
+ * `SafeReason::fullText()` is the same reduction the database branch already
+ * gets, applied here too.
  */
 final class SafeExceptionHandler extends Handler
 {
@@ -39,7 +49,7 @@ final class SafeExceptionHandler extends Handler
         $database = SafeReason::databaseCause($e);
 
         if ($database === null) {
-            parent::renderForConsole($output, $e);
+            $output->writeln('<error>'.SafeReason::fullText($e).'</error>');
 
             return;
         }

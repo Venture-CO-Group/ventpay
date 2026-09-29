@@ -40,3 +40,45 @@ it('a maskValid csak a szövegbe ágyazott, Luhn-érvényes részt takarja ki', 
     expect(LuhnCardNumber::maskValid("Card {$pan} declined"))->toBe('Card [redacted] declined')
         ->and(LuhnCardNumber::maskValid("Ref {$notPan}"))->toBe("Ref {$notPan}");
 });
+
+/**
+ * PR #91 review S1: a PAN a szomszédos számjegycsoportjaihoz TAPADVA is a
+ * PAN marad — egy mohó, az egész elválasztott számsort egyben felfaló
+ * jelölt itt Luhn-hibásan bukik (a hozzátapadt extra jegyek miatt), és a
+ * régi kód ezen a bukáson feladta, ahelyett hogy egy SZŰKEBB, 13-19 jegyű
+ * ablakot próbált volna a különálló, elválasztóval tagolt jegycsoportokból.
+ */
+it('a szomszédos számjegycsoportokhoz tapadt PAN-t is megtalálja Luhn-ablakolással', function (string $text, string $shouldRemain) {
+    expect(LuhnCardNumber::maskValid($text))->toBe($shouldRemain);
+})->with(function (): array {
+    // Darabokból, mint a fájl összes többi PAN-fixtúrája — a titok-szkenner
+    // ezt a fájlt is nézi, tehát ez sem lehet egybefüggő, szó szerinti
+    // PAN-alak a forrásban.
+    $unspaced = str_repeat('4242', 4);
+    $spaced = implode(' ', str_split(str_repeat('4242', 4), 4));
+    $dashed = implode('-', str_split(str_repeat('4242', 4), 4));
+    $dotted = implode('.', str_split(str_repeat('4242', 4), 4));
+
+    return [
+        'PAN + három tapadó jegy' => [
+            "{$spaced} 123",
+            '[redacted] 123',
+        ],
+        'PAN + törtvonalas lejárat' => [
+            "{$unspaced} 12/26",
+            '[redacted] 12/26',
+        ],
+        'kötőjeles PAN + két külön dátumrész' => [
+            "{$dashed} 12 26",
+            '[redacted] 12 26',
+        ],
+        'megelőző, nem PAN jegycsoport' => [
+            "order 12 {$unspaced}",
+            'order 12 [redacted]',
+        ],
+        'pont és nem törhető szóköz (NBSP) elválasztóval' => [
+            "{$dotted}\u{00A0}123",
+            "[redacted]\u{00A0}123",
+        ],
+    ];
+});

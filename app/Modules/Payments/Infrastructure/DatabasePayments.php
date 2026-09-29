@@ -13,6 +13,7 @@ use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
 use App\Modules\Payments\Domain\Gateway\DisputeReason;
+use App\Modules\Payments\Domain\Gateway\FeeEvent;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
 use App\Modules\Payments\Domain\Gateway\GatewayFailure;
@@ -1535,19 +1536,43 @@ final class DatabasePayments implements Payments
      * `recordOnce`: `syncDispute()` re-asks the provider on every delivery of
      * every event on this dispute, so the same fee would otherwise be
      * reported as many times as the dispute has webhooks.
+     *
+     * NOT HANDLED (PR #91 review S6 c, deliberately, pending a HUMAN-QUEUE
+     * item the owner is adding): some networks refund the chargeback fee
+     * when the merchant WINS a dispute, and Stripe would report that as its
+     * own later balance_transaction — a positive `fee` entry, or the
+     * withdrawal's `fee` simply not appearing again. Nothing here reverses
+     * an already-booked `dispute.fee_charged`. A won dispute's fee, once
+     * booked, stays booked until that item is decided; this class does not
+     * guess at the reversing entry's shape on its own.
      */
-    private function recordDisputeFee(string $disputeId, ?Money $fee): void
+    private function recordDisputeFee(string $disputeId, ?Money $fee, ?Carbon $occurredAt = null): void
     {
         if ($fee === null) {
             return;
         }
 
         $this->outbox->recordOnce(
-            new OutboxEvent('dispute.fee_charged', [
-                'dispute_id' => $disputeId,
-                'fee_minor' => $fee->amountMinor,
-                'currency' => $fee->currency->code,
-            ]),
+            new OutboxEvent(
+                FeeEvent::DISPUTE_FEE_CHARGED,
+                array_filter([
+                    'dispute_id' => $disputeId,
+                    'fee_minor' => $fee->amountMinor,
+                    'currency' => $fee->currency->code,
+                    // PR #91 review (S6 a): the earliest withdrawal's own
+                    // moment — the same one `provider_opened_at` is dated
+                    // from — not the moment the relay happens to publish the
+                    // event. Matches `psp_fee.observed`'s own `occurred_at`.
+                    'occurred_at' => $occurredAt?->toIso8601String(),
+                ], static fn (mixed $value): bool => $value !== null),
+                // Deterministic (HUMAN-QUEUE #96 c, PR #91 B3): `recordOnce`'s
+                // own dedupe key only protects while THIS outbox row is still
+                // there. A dispute is re-synced on every one of its webhooks,
+                // long after `ventpay.retention.outbox_days` has pruned the
+                // first one — a deterministic id is what stops the LEDGER
+                // from booking the fee a second time once that happens.
+                id: FeeEvent::idFor(FeeEvent::DISPUTE_FEE_CHARGED, $this->tenants->id(), $disputeId),
+            ),
             'dispute.fee_charged:'.$disputeId,
         );
     }
@@ -1852,7 +1877,7 @@ final class DatabasePayments implements Payments
         // HUMAN-QUEUE #96 (c): independent of the state walk below — the fee
         // is a fact about money already withdrawn, not about which state the
         // dispute is currently recorded in.
-        $this->recordDisputeFee($dispute->id, $found->fee);
+        $this->recordDisputeFee($dispute->id, $found->fee, $found->withdrawnAt);
 
         $withdrawnAt = $found->withdrawnAt;
 
@@ -2787,12 +2812,21 @@ final class DatabasePayments implements Payments
             // producer's call to guess at.
             if ($fee !== null) {
                 $this->outbox->recordOnce(
-                    new OutboxEvent('psp_fee.observed', array_filter([
-                        'payment_id' => $payment->id,
-                        'fee_minor' => $fee->amountMinor,
-                        'currency' => $fee->currency->code,
-                        'occurred_at' => $payment->settledAt?->toIso8601String(),
-                    ], static fn (mixed $value): bool => $value !== null)),
+                    new OutboxEvent(
+                        FeeEvent::PSP_FEE_OBSERVED,
+                        array_filter([
+                            'payment_id' => $payment->id,
+                            'fee_minor' => $fee->amountMinor,
+                            'currency' => $fee->currency->code,
+                            'occurred_at' => $payment->settledAt?->toIso8601String(),
+                        ], static fn (mixed $value): bool => $value !== null),
+                        // Deterministic (HUMAN-QUEUE #96 c, PR #91 B3): see
+                        // FeeEvent's own docblock — `recordOnce`'s dedupe key
+                        // only protects while this outbox row is still there,
+                        // and a settlement healed on a much later pass would
+                        // otherwise book the fee twice once it is pruned.
+                        id: FeeEvent::idFor(FeeEvent::PSP_FEE_OBSERVED, $this->tenants->id(), $payment->id),
+                    ),
                     'psp_fee.observed:'.$payment->id,
                 );
             }

@@ -356,6 +356,39 @@ it('a JSON-ban EGÉSZ SZÁMKÉNT érkező, Luhn-érvényes kártyaszámot is kit
     expect($decoded['data']['object']['reference'])->toBe(PayloadRedaction::MARK);
 });
 
+it('a JSON-ban LEBEGŐPONTOS SZÁMKÉNT érkező, nagy értékű mezőt is kitakarja — Luhn nem ellenőrizhető rajta megbízhatóan (PR #91 review NIT)', function () {
+    // Nem `json_encode`-dal építve: egy PHP float, aminek nincs törtrésze,
+    // egész számként kódolódik vissza — a tizedespontos JSON-alak az, amit
+    // egy szolgáltató küldhet, és amit `json_decode` PHP float-tá olvas.
+    // Ez a 16 jegyű teszt-PAN lebegőpontos alakban tudományos jelölésre vált
+    // — "4.1111111111111E+15" —, ami a Luhn-ellenőrzésen fel sem
+    // ismerhetően megy át, tehát egy ténylegesen érvényes PAN itt korábban
+    // simán átcsúszott volna.
+    //
+    // Darabokból (a repó saját PAN-fixtúráinak mintája): a titok-szkenner
+    // ezt a fájlt is nézi, tehát ez sem lehet egybefüggő, szó szerinti
+    // PAN-alak a forrásban.
+    $pan = '4111'.'1111'.'1111'.'1111';
+    $payload = '{"id":"evt_probe","type":"x","data":{"object":{"id":"x","reference":'.$pan.'.0}}}';
+
+    /** @var array<string, mixed> $decoded */
+    $decoded = json_decode(PayloadRedaction::apply($payload), true, 32, JSON_THROW_ON_ERROR);
+
+    expect($decoded['data']['object']['reference'])->toBe(PayloadRedaction::MARK);
+});
+
+it('egy 1e12 alatti lebegőpontos mezőt a Luhn-szabály dönt el, nem a mérethatár', function () {
+    // A határ alatt marad a régi, Luhn-alapú viselkedés: egy ártatlan kis
+    // lebegőpontos szám (pl. egy arány vagy egy kis összeg) nem tűnik el
+    // feleslegesen.
+    $payload = '{"id":"evt_probe","type":"x","data":{"object":{"id":"x","reference":12.5}}}';
+
+    /** @var array<string, mixed> $decoded */
+    $decoded = json_decode(PayloadRedaction::apply($payload), true, 32, JSON_THROW_ON_ERROR);
+
+    expect($decoded['data']['object']['reference'])->toBe(12.5);
+});
+
 it('a vita bizonyítékai (név, cím, e-mail, vásárlási IP) nem kerülnek a tárolt törzsbe (HUMAN-QUEUE #28)', function () {
     $payload = (string) json_encode([
         'id' => 'evt_1', 'type' => 'charge.dispute.updated',

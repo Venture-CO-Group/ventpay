@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Webhooks\Application;
 
+use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEventProcessor;
 use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
 use App\Support\Logging\SafeReason;
@@ -98,7 +99,11 @@ final class ProcessGatewayEvent implements ShouldQueue
     {
         $event = $events->find($this->gatewayEventId);
 
-        if ($event === null || ! str_contains($event->type, 'dispute')) {
+        // Through the Domain contract, not a pattern match on the type
+        // string (PR #91 review NIT): `GatewayEventProcessor::kindFor()` is
+        // the same routing table `process()` itself uses, so this cannot
+        // silently drift from it the day a type is added or renamed.
+        if ($event === null || app(GatewayEventProcessor::class)->kindFor($event->type) !== GatewayObjectKind::Dispute) {
             return;
         }
 

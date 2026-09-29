@@ -380,6 +380,10 @@ it('a vita díja megkérdezve, egyszer jelentve — dispute.fee_charged', functi
         'dispute_id' => $disputeId,
         'fee_minor' => 6_000,
         'currency' => 'HUF',
+        // PR #91 review (S6 a): the earliest withdrawal's own moment, the
+        // same one `provider_opened_at` is dated from — not the moment the
+        // relay happened to publish the event.
+        'occurred_at' => Carbon::createFromTimestampUTC(1775037660)->toIso8601String(),
     ]);
 });
 

@@ -161,6 +161,25 @@ it('nem adatbázis-kivételnél a teljes szöveg megmarad, csak a sortörés ker
         ->and($stored)->toContain('\\nsecond forged line');
 });
 
+it('nem adatbázis-kivételnél az URL-hitelesítőt és a Luhn-érvényes PAN-t is kitakarja a Redisbe küldött szövegből (PR #91 review S3)', function () {
+    $inner = new FakeJobRepository;
+    $repository = new SafeHorizonJobRepository($inner);
+
+    $pan = str_repeat('4242', 4);
+    $exception = new RuntimeException(
+        "cURL error for https://hooks.example.test/in?token=abc123 timed out, card {$pan} declined"
+    );
+
+    $repository->failed($exception, 'redis', 'default', fake_job_payload());
+
+    $stored = (string) $inner->storedException;
+
+    expect($stored)->not->toContain('token=abc123')
+        ->and($stored)->toContain('[query removed]')
+        ->and($stored)->not->toContain($pan)
+        ->and($stored)->toContain('[redacted]');
+});
+
 it('minden más hívást változatlanul a becsomagolt repository-nak ad át', function () {
     $inner = new FakeJobRepository;
     $repository = new SafeHorizonJobRepository($inner);

@@ -91,18 +91,14 @@ final class SafeFailedJobProvider implements CountableFailedJobProvider, FailedJ
             return new SanitizedFailureText((string) $exception);
         }
 
-        // No database cause anywhere in the chain: the full text — message
-        // AND trace — is what an operator debugging a business-logic
-        // failure needs, so it stays. Only the line breaks are escaped,
-        // against the same forged-row shape `SafeLogTap` closes elsewhere.
-        if (SafeReason::databaseCause($exception) === null) {
-            return new SanitizedFailureText(EscapeLineBreaks::escape((string) $exception));
-        }
-
-        // A database cause IS in the chain: the trace and the message can
-        // both carry a bound value, so the whole thing is reduced to
-        // SafeReason's own class-and-SQLSTATE answer — the same reduction
-        // every other stored failure reason in this repo gets.
-        return new SanitizedFailureText(SafeReason::of($exception));
+        // `SafeReason::fullText()` (PR #91 review S3): the full text —
+        // every message in the chain, file:line frames only — is what an
+        // operator debugging a business-logic failure needs, so it stays,
+        // but a message is not guaranteed free of a URL credential or an
+        // embedded PAN either. A database cause anywhere in the chain still
+        // reduces the whole thing to `SafeReason::of()`'s own
+        // class-and-SQLSTATE answer, same as every other stored failure
+        // reason in this repo.
+        return new SanitizedFailureText(SafeReason::fullText($exception));
     }
 }

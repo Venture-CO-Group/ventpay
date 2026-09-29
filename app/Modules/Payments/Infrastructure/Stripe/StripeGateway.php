@@ -29,6 +29,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\UnknownCurrency;
 use App\Modules\Platform\Domain\ReadsPayloadDepth;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use JsonException;
 
@@ -311,7 +312,7 @@ final class StripeGateway implements PaymentGateway
                 reinstatedAt: $reinstatedAt,
                 // HUMAN-QUEUE #96 (c): the same balance_transactions array
                 // $withdrawnAt is read from.
-                fee: $this->disputeFee($body),
+                fee: $this->disputeFee($body, $currency),
             );
         } catch (InvalidArgumentException) {
             // An unmapped status or an amount the mapper refuses: could not
@@ -378,13 +379,20 @@ final class StripeGateway implements PaymentGateway
      * the network's own fee posting) answers null, not zero: the fee is
      * unknown, not free.
      *
+     * `$disputeCurrency` is the dispute's OWN amount currency — Stripe's own
+     * shape never disagrees between a movement's fee and the dispute it
+     * belongs to, but PR #91 review (S6 b) asked for the guard anyway: a fee
+     * in a different currency is not this adapter's to convert or to guess a
+     * relationship for, so it is treated the same as one it could not parse
+     * at all — null, logged, never invented.
+     *
      * @param  array<string, mixed>  $body
      */
-    private function disputeFee(array $body): ?Money
+    private function disputeFee(array $body, string $disputeCurrency): ?Money
     {
         $earliestAt = null;
         $fee = null;
-        $currency = null;
+        $feeCurrency = null;
         $movements = is_array($body['balance_transactions'] ?? null) ? $body['balance_transactions'] : [];
 
         foreach ($movements as $movement) {
@@ -400,15 +408,40 @@ final class StripeGateway implements PaymentGateway
             if ($earliestAt === null || $movement['created'] < $earliestAt) {
                 $earliestAt = $movement['created'];
                 $fee = $movement['fee'];
-                $currency = $movement['currency'];
+                $feeCurrency = $movement['currency'];
             }
         }
 
-        if ($fee === null || $fee === 0 || $currency === null) {
+        if ($fee === null || $fee === 0 || $feeCurrency === null) {
             return null;
         }
 
-        return $this->amounts->signedFromStripe($fee, $currency);
+        if (strcasecmp($feeCurrency, $disputeCurrency) !== 0) {
+            Log::warning('A dispute fee arrived in a different currency than the dispute itself; the fee was not booked.', [
+                'dispute' => is_string($body['id'] ?? null) ? $body['id'] : null,
+            ]);
+
+            return null;
+        }
+
+        try {
+            return $this->amounts->signedFromStripe($fee, $feeCurrency);
+        } catch (InvalidArgumentException|UnknownCurrency) {
+            // HUMAN-QUEUE #96 (c), PR #91 review (B2): a fee this adapter
+            // cannot convert — not divisible by the HUF scaling factor, or a
+            // currency with no registered exponent — must not fail the
+            // WHOLE dispute. The dispute is real and still has to be
+            // recorded; only the fee is unknown. No rounding either way:
+            // the one-rounding rule leaves nothing this adapter may invent
+            // on its own, so this stays an owner decision (HUMAN-QUEUE).
+            // Ids only in the log — the raw fee figure is the provider's
+            // own, not ours to echo into a log line by habit.
+            Log::warning('A dispute fee could not be converted; the dispute was recorded without a booked fee.', [
+                'dispute' => is_string($body['id'] ?? null) ? $body['id'] : null,
+            ]);
+
+            return null;
+        }
     }
 
     public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult
@@ -445,7 +478,7 @@ final class StripeGateway implements PaymentGateway
                 settledAt: $this->providerMoment($body),
                 // HUMAN-QUEUE #96 (c): the same expanded balance transaction
                 // `providerMoment()` already reads the date from.
-                fee: $this->chargeFee($body),
+                fee: $this->chargeFee($body, $expected->currency->code),
             );
         } catch (InvalidArgumentException) {
             // An unmapped status or a body with no id. Null rather than an
@@ -507,7 +540,7 @@ final class StripeGateway implements PaymentGateway
      *
      * @param  array<string, mixed>  $body
      */
-    private function chargeFee(array $body): ?Money
+    private function chargeFee(array $body, string $expectedCurrency): ?Money
     {
         $charge = $body['latest_charge'] ?? null;
         $balanceTransaction = is_array($charge) ? ($charge['balance_transaction'] ?? null) : null;
@@ -520,7 +553,34 @@ final class StripeGateway implements PaymentGateway
 
         $fee = $balanceTransaction['fee'];
 
-        return $fee === 0 ? null : $this->amounts->signedFromStripe($fee, $balanceTransaction['currency']);
+        if ($fee === 0) {
+            return null;
+        }
+
+        // PR #91 review (S6 b): a fee in a different currency than the
+        // payment itself is not this adapter's to convert or to guess a
+        // relationship for — treated the same as one it could not parse.
+        if (strcasecmp($balanceTransaction['currency'], $expectedCurrency) !== 0) {
+            Log::warning('A payment fee arrived in a different currency than the payment itself; the fee was not booked.', [
+                'payment_intent' => is_string($body['id'] ?? null) ? $body['id'] : null,
+            ]);
+
+            return null;
+        }
+
+        try {
+            return $this->amounts->signedFromStripe($fee, $balanceTransaction['currency']);
+        } catch (InvalidArgumentException|UnknownCurrency) {
+            // HUMAN-QUEUE #96 (c), PR #91 review (B2): isolated from
+            // findPaymentIntent()'s own outer catch — a fee this adapter
+            // cannot convert must not null the WHOLE settlement. See
+            // disputeFee()'s twin for the full reasoning.
+            Log::warning('A payment fee could not be converted; the payment settled without a booked fee.', [
+                'payment_intent' => is_string($body['id'] ?? null) ? $body['id'] : null,
+            ]);
+
+            return null;
+        }
     }
 
     /**

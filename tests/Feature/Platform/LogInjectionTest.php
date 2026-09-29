@@ -202,6 +202,54 @@ it('a SafeReason egy Luhn-érvénytelen, PAN-alakú számsort meghagy — alacso
     expect(SafeReason::of(new RuntimeException("Order reference {$notPan}")))->toContain($notPan);
 });
 
+/**
+ * PR #91 review S3: a NEM adatbázis-kivétel konzolos útja
+ * (`SafeExceptionHandler::renderForConsole()`) eddig a `parent::
+ * renderForConsole()`-t hívta — Symfony saját renderelője, a `SafeReason`
+ * által ismert URL-hitelesítő/query-levágás és Luhn-maszkolás NÉLKÜL —,
+ * ugyanúgy, ahogy a `SafeFailedJobProvider`/`SafeHorizonJobRepository` NEM
+ * adatbázis ága is a teljes, szűretlen `(string) $exception`-t tárolta.
+ * `SafeReason::fullText()` a megosztott függvény mindhárom helyen.
+ */
+it('a konzolra renderelt, NEM adatbázis-kivétel is URL-hitelesítőt és Luhn-érvényes PAN-t takar, file:line keretekkel', function () {
+    $handler = app(ExceptionHandler::class);
+    $output = new BufferedOutput;
+
+    $pan = str_repeat('4242', 4);
+    $exception = new RuntimeException(
+        "cURL error for https://hooks.example.test/in?token=abc123 timed out, card {$pan} declined"
+    );
+
+    $handler->renderForConsole($output, $exception);
+
+    $printed = $output->fetch();
+
+    expect($printed)->not->toContain('token=abc123')
+        ->and($printed)->toContain('[query removed]')
+        ->and($printed)->not->toContain($pan)
+        ->and($printed)->toContain('[redacted]')
+        // Csak file:line, nem a nyers verem — a `zend.exception_ignore_args`
+        // nélküli környezet is védve marad.
+        ->and($printed)->toMatch('/\.php:\d+/');
+});
+
+it('a konzolra renderelt, NEM adatbázis-kivétel láncának MINDEN tagja átmegy a takaráson', function () {
+    $handler = app(ExceptionHandler::class);
+    $output = new BufferedOutput;
+
+    $previous = new RuntimeException('inner: https://hooks.example.test/in?token=deep-secret');
+    $exception = new RuntimeException('outer failure', 0, $previous);
+
+    $handler->renderForConsole($output, $exception);
+
+    $printed = $output->fetch();
+
+    expect($printed)->toContain('outer failure')
+        ->and($printed)->toContain('inner:')
+        ->and($printed)->not->toContain('token=deep-secret')
+        ->and($printed)->toContain('[query removed]');
+});
+
 it('a queue.failer és a Horizon JobRepository ténylegesen a biztonságos becsomagolt (HUMAN-QUEUE #81 a)', function () {
     expect(app('queue.failer'))->toBeInstanceOf(SafeFailedJobProvider::class)
         ->and(app(JobRepository::class))->toBeInstanceOf(SafeHorizonJobRepository::class);

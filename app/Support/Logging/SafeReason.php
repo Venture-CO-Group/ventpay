@@ -39,12 +39,52 @@ final class SafeReason
             return $e::class.' (SQLSTATE '.(string) $database->getCode().')';
         }
 
-        // Credentials written into a URL (user:pass@host), then its query string.
-        $message = (string) preg_replace('#(https?://)[^/@\s"\']+@#i', '$1[credentials removed]@', $e->getMessage());
-        $message = (string) preg_replace('#(https?://[^\s?"\']+)\?[^\s"\']*#i', '$1?[query removed]', $message);
-        $message = LuhnCardNumber::maskValid($message);
+        return mb_substr(EscapeLineBreaks::escape(self::scrub($e->getMessage())), 0, self::LIMIT);
+    }
 
-        return mb_substr(EscapeLineBreaks::escape($message), 0, self::LIMIT);
+    /**
+     * The full diagnostic text for a failure that is NOT a database
+     * exception (HUMAN-QUEUE #81, PR #91 review S3) — every message in the
+     * chain (`getPrevious()`, walked the same way PHP's own
+     * `Exception::__toString()` does), each one put through the same
+     * URL-credential/query removal and Luhn PAN masking `of()` applies to a
+     * single line, followed by file:line frames only from the OUTERMOST
+     * exception's own trace.
+     *
+     * Never the raw `Throwable::getTraceAsString()` or `(string) $exception`
+     * text: both print a frame's own arguments whenever
+     * `zend.exception_ignore_args` is off (a development machine, a worker
+     * started outside the shipped image) — exactly the value this class
+     * exists to keep out.
+     *
+     * NOT length-capped, unlike `of()`: this is the full diagnostic an
+     * operator debugging a business-logic failure needs — a failed job row,
+     * a Horizon entry, a queue worker's own console — read once, not a
+     * repeated per-line log reason.
+     *
+     * A database exception ANYWHERE in the chain still reduces the WHOLE
+     * thing to `of()`'s own class-and-SQLSTATE answer: the same reduction
+     * every other stored failure reason in this repo gets, because a
+     * database cause deep in the chain still means a bound value could be
+     * sitting in a message alongside it.
+     */
+    public static function fullText(Throwable $e, int $traceFrames = 20): string
+    {
+        if (self::databaseCause($e) !== null) {
+            return self::of($e);
+        }
+
+        $lines = [];
+
+        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
+            $lines[] = $current::class.': '.self::scrub($current->getMessage());
+        }
+
+        foreach (array_slice($e->getTrace(), 0, $traceFrames) as $frame) {
+            $lines[] = '  '.($frame['file'] ?? '?').':'.($frame['line'] ?? '?');
+        }
+
+        return EscapeLineBreaks::escape(implode("\n", $lines));
     }
 
     /**
@@ -59,5 +99,19 @@ final class SafeReason
         }
 
         return null;
+    }
+
+    /**
+     * Credentials written into a URL (`user:pass@host`), then its query
+     * string, then any embedded, Luhn-valid card number — the one scrub
+     * both `of()` and `fullText()` apply to a single message, extracted so
+     * neither has to repeat it (PR #91 review S3).
+     */
+    private static function scrub(string $message): string
+    {
+        $message = (string) preg_replace('#(https?://)[^/@\s"\']+@#i', '$1[credentials removed]@', $message);
+        $message = (string) preg_replace('#(https?://[^\s?"\']+)\?[^\s"\']*#i', '$1?[query removed]', $message);
+
+        return LuhnCardNumber::maskValid($message);
     }
 }
