@@ -8,6 +8,7 @@ use App\Modules\Identity\Http\Middleware\RequireScope;
 use App\Modules\Platform\Domain\Authorization\NotAllowed;
 use App\Modules\Platform\Http\Middleware\RequireIdempotencyKey;
 use App\Modules\Platform\Http\Middleware\ScopeTenant;
+use App\Modules\Platform\Http\Middleware\SetRequestLocale;
 use App\Modules\Platform\Http\Middleware\StartTrace;
 use App\Modules\Platform\Http\Middleware\ThrottleByTenant;
 use App\Modules\Platform\Http\Problem\Problem;
@@ -46,6 +47,8 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         // Every request gets its own trace id, before anything else can fail.
         $middleware->prepend(StartTrace::class);
+        // The response's language, before anything writes a message.
+        $middleware->append(SetRequestLocale::class);
 
         $middleware->alias([
             // Binds the caller's tenant, and tells PostgreSQL, for one request.

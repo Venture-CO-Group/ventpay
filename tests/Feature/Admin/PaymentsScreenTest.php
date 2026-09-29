@@ -316,3 +316,12 @@ it('egy elvesztett vita ÖNMAGÁBAN is figyelmet kelt, visszatérítés nélkül
 
     expect($row['attention'])->toBeTrue();
 });
+
+it('az admin a SZEMÉLY nyelvén szól — a böngészője szerint, és a képernyő ezt kapja (2026-09-28)', function () {
+    $response = $this->withSession($this->session)->get('/admin/payments', ['Accept-Language' => 'hu-HU,hu;q=0.9']);
+
+    expect($response->viewData('page')['props']['locale'])->toBe('hu')
+        ->and($response->getContent())->toContain('<html lang="hu"');
+
+    expect($this->withSession($this->session)->get('/admin/payments')->viewData('page')['props']['locale'])->toBe('en');
+});

@@ -1170,6 +1170,18 @@ return [
         ],
     ],
 
+    /*
+     * The product's languages (CLAUDE.md: i18n, English base, HU/DE/FR/IT/ES/RU)
+     * — owner decision of 2026-09-28. The first is the default. Chosen per
+     * request by Accept-Language; a language without its files falls back to
+     * English, and `lang/<code>/` is where its translation goes.
+     */
+    'locales' => [
+        'supported' => ['en', 'hu', 'de', 'fr', 'it', 'es', 'ru'],
+        // Held to the framework's English keys by a contract test.
+        'translated' => ['hu'],
+    ],
+
     'api' => [
         // Per tenant, per minute. Generous enough for a catalogue import,
         // small enough that a retry loop cannot become an outage.

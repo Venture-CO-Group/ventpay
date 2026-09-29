@@ -1040,6 +1040,19 @@ Kimerült dunningnál danger szín, a vonal megszakad. `prefers-reduced-motion` 
 Alap EN, fordítva HU/DE/FR/IT/ES/RU. Vue I18n, lazy-loaded csomagok. Pénz- és
 dátumformázás locale-tudatos, de **a bizonylat nyelve a vevő nyelve**, nem az admin nyelve.
 
+**Szerveroldali szövegek (tulajdonosi döntés, 2026-09-28).** A válasz nyelvét az
+`Accept-Language` választja a termék nyelvei közül (`ventpay.locales.supported`):
+az API-n a hívó appé, az adminon a személy böngészőjéé. Alap és visszaesés az angol;
+a magyar lefordítva (`lang/hu/`), a többi nyelv felismerve, és — amíg a fordítása nincs
+meg — angol választ kap, angolt bejelentve. A válasz `Content-Language` fejlécet és
+`Vary: Accept-Language`-t visz; az admin `<html lang>`-ja ugyanazt mondja. A nyelv csak a
+SZÖVEGET mozdítja (validációs üzenetek, admin-feliratok); a **szerződést soha**: a problem
+`type`, `title` és `detail`, a mezőnevek és a kódok minden nyelven azonosak (angolok), mert a
+kliens ezekre ágazik el — egy magyar hívó problem-válasza tehát vegyes nyelvű: angol cím és
+leírás, magyar `errors`. Egy lefordított nyelv minden VALIDÁCIÓS kulcsot és annak helyőrzőit
+lefedi — szerződéses teszt őrzi. Új nyelv: a `lang/<kód>/` fájlok és egy sor a
+`ventpay.locales.translated`-ben.
+
 ---
 
 ## 21. Biztonság, PCI, GDPR, megőrzés
