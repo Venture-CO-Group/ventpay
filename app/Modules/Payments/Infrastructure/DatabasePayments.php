@@ -911,9 +911,19 @@ final class DatabasePayments implements Payments
         // had already taken the money (PR #84 review). Only the first was ever
         // booked in our ledger, so only the first is booked back.
         $failed = $state->isFinal() && ! $state->isSettled();
+        // `succeeded` means booked because both paths that write it record
+        // `payment.refunded` in the same transaction; a third path that did
+        // not would break this silently.
         $wasBooked = $refund->state === PaymentState::Succeeded;
         $reversed = $failed && ($wasBooked || $found->reversedAt !== null);
         $refundedFor = $refund->refundedAt ?? $found->settledAt ?? $now;
+
+        if ($reversed && $refund->refundedAt === null && $found->settledAt === null) {
+            Log::warning('The provider did not say when a refund that came back had gone out; using our own clock.', [
+                'refund_id' => $refund->id,
+                'payment_id' => $paymentId,
+            ]);
+        }
 
         if ($reversed && $found->reversedAt === null) {
             Log::warning('The provider did not say when a refund came back; using our own clock.', [
@@ -945,6 +955,9 @@ final class DatabasePayments implements Payments
                 ->update([
                     'state' => $state->value,
                     'gateway_reference' => $found->reference === '' ? null : $found->reference,
+                    // A RECONCILIATION date, not a booking fact: a pending refund
+                    // that the provider moved and then failed has one, and the
+                    // ledger never booked it.
                     'refunded_at' => $state->isSettled() ? ($found->settledAt ?? $now) : ($reversed ? $refundedFor : null),
                     // The provider's own moment for the failure's balance
                     // transaction; our clock only where it did not give one.
@@ -1009,6 +1022,22 @@ final class DatabasePayments implements Payments
                 }
 
                 return;
+            }
+
+            if ($reversed) {
+                // Not booked, but two money movements were written down — the
+                // trail says so.
+                $this->audit->record(
+                    action: 'payment.refund_moved_and_failed',
+                    resourceType: 'refund',
+                    resourceId: $refund->id,
+                    actor: $this->actors->actor(),
+                    changes: [
+                        'payment_id' => $refund->paymentId,
+                        'refunded_at' => $refundedFor->toIso8601String(),
+                        'reversed_at' => ($found->reversedAt ?? $now)->toIso8601String(),
+                    ],
+                );
             }
 
             if ($state->isFinal()) {

@@ -642,6 +642,14 @@ it('a KIMENT, majd elbukott visszatérítés visszajött pénz — mindkét dát
         ->and(DB::table('outbox_events')->where('name', 'payment.refund_failed')->count())->toBe(0)
         ->and(DB::table('audit_logs')->where('action', 'payment.refund_reversed')->count())->toBe(1);
 
+    // Mindkét esemény a visszatérítés SAJÁT jegyzésén vált át — különben egy
+    // devizás visszajövetel forint-maradványt hagy (27-es aranyminta).
+    $refundedEvent = json_decode((string) DB::table('outbox_events')->where('name', 'payment.refunded')->value('payload'), true);
+    $reversedEvent = json_decode((string) DB::table('outbox_events')->where('name', 'payment.refund_reversed')->value('payload'), true);
+
+    expect(Carbon::parse($refundedEvent['ledger_fx_as_of'])->equalTo(Carbon::parse((string) $refundedAt)))->toBeTrue()
+        ->and($reversedEvent['ledger_fx_as_of'])->toBe($refundedEvent['ledger_fx_as_of']);
+
     // Egy visszajátszott értesítés semmit nem töröl és nem ismétel.
     Carbon::setTestNow(Carbon::now()->addDay());
     $this->processor->process(webhook_stored_event('refund.failed', $refundReference, Carbon::now()->getTimestamp()));
@@ -710,7 +718,14 @@ it('a FÜGGŐBEN elbukott visszatérítés, ha a szolgáltató közben mozgatta 
         // A főkönyv sosem könyvelte ki — nincs mit visszakönyvelni.
         ->and(DB::table('outbox_events')->where('name', 'payment.refunded')->count())->toBe(0)
         ->and(DB::table('outbox_events')->where('name', 'payment.refund_reversed')->count())->toBe(0)
-        ->and(DB::table('outbox_events')->where('name', 'payment.refund_failed')->count())->toBe(1);
+        ->and(DB::table('outbox_events')->where('name', 'payment.refund_failed')->count())->toBe(1)
+        // Nem könyvelt, de két pénzmozgás rögzült — a nyomban is.
+        ->and(DB::table('audit_logs')->where('action', 'payment.refund_moved_and_failed')->count())->toBe(1);
+
+    // És a visszajövetel napját a KIBONTOTT hibatételből olvassuk: ha a
+    // kibontás kiesik, a mező csak azonosító, és a jel csendben eltűnik.
+    Http::assertSent(fn (Request $request): bool => $request->method() === 'GET'
+        && str_contains(urldecode($request->url()), 'data.failure_balance_transaction'));
 });
 
 it('a FÜGGŐBEN elbukott visszatérítés a szolgáltató jele nélkül nem visszajövetel — nem ment ki', function () {
