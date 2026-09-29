@@ -42,12 +42,26 @@ final class SetRequestLocale
             $locale = $supported[0];
         }
 
+        // The language the text will actually BE in: a recognised locale
+        // without its files is answered in English, and everything that names
+        // a language — Content-Language, the admin's <html lang>, the screen's
+        // own bundle — says English rather than claim German over English
+        // text. A translation is its files plus one line in `translated`.
+        /** @var list<string> $translated */
+        $translated = Config::get('ventpay.locales.translated', []);
+
+        if ($locale !== $supported[0] && ! in_array($locale, $translated, true)) {
+            $locale = $supported[0];
+        }
+
         App::setLocale($locale);
 
         $response = $next($request);
 
         // Said out loud, and cacheable per language: a shared cache must not
-        // hand one caller's Hungarian to another's English.
+        // hand one caller's Hungarian to another's English. (An idempotent
+        // replay is labelled with THIS request's language; only 2xx bodies
+        // are replayed, and they carry data, not translated text.)
         $response->headers->set('Content-Language', $locale);
         $response->setVary(array_values(array_unique([...$response->getVary(), 'Accept-Language'])));
 

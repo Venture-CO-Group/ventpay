@@ -40,9 +40,9 @@ it('fejléc nélkül angol', function () {
         ->assertJsonPath('errors.amount_minor.0', 'The amount minor field is required.');
 });
 
-it('a még le nem fordított termék-nyelv felismerve, a szöveg angolra esik vissza', function () {
+it('a még le nem fordított termék-nyelv angolul kap választ — és a fejléc is angolt mond, nem hamis németet', function () {
     $this->postJson('/_test/validated', [], ['Accept-Language' => 'de-DE'])
-        ->assertHeader('Content-Language', 'de')
+        ->assertHeader('Content-Language', 'en')
         ->assertJsonPath('errors.amount_minor.0', 'The amount minor field is required.');
 });
 

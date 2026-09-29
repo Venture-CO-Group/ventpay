@@ -6,9 +6,11 @@ declare(strict_types=1);
  * Hungarian validation messages (owner decision of 2026-09-28).
  *
  * The same keys as the framework's English file, and a contract test holds
- * them to it: a key missing here falls back to English silently, which is the
- * failure a translation file exists to prevent. `:attribute` is the API's own
- * field name, untranslated — it is what the caller sent and must find.
+ * them to it, placeholders included: a key missing here falls back to English
+ * silently, which is the failure a translation file exists to prevent.
+ * `:attribute` is the field name as the framework renders it (`amount_minor`
+ * reads "amount minor"); the caller finds the field itself under its exact
+ * key in `errors`, which no language changes.
  */
 return [
     'accepted' => 'A(z) :attribute mezőt el kell fogadni.',
@@ -52,13 +54,13 @@ return [
     'email' => 'A(z) :attribute mezőnek érvényes e-mail-címnek kell lennie.',
     'encoding' => 'A(z) :attribute mezőnek :encoding kódolásúnak kell lennie.',
     'ends_with' => 'A(z) :attribute mezőnek a következők egyikével kell végződnie: :values.',
-    'enum' => 'A kiválasztott :attribute érvénytelen.',
-    'exists' => 'A kiválasztott :attribute érvénytelen.',
+    'enum' => 'A(z) :attribute mező kiválasztott értéke érvénytelen.',
+    'exists' => 'A(z) :attribute mező kiválasztott értéke érvénytelen.',
     'extensions' => 'A(z) :attribute mező kiterjesztése a következők egyike lehet: :values.',
     'file' => 'A(z) :attribute mezőnek fájlnak kell lennie.',
     'filled' => 'A(z) :attribute mezőnek értéket kell tartalmaznia.',
     'gt' => [
-        'array' => 'A(z) :attribute mezőnek több mint :value elemet kell tartalmaznia.',
+        'array' => 'A(z) :attribute mezőnek több, mint :value elemet kell tartalmaznia.',
         'file' => 'A(z) :attribute mezőnek nagyobbnak kell lennie :value kilobájtnál.',
         'numeric' => 'A(z) :attribute mezőnek nagyobbnak kell lennie, mint :value.',
         'string' => 'A(z) :attribute mezőnek hosszabbnak kell lennie :value karakternél.',
@@ -71,7 +73,7 @@ return [
     ],
     'hex_color' => 'A(z) :attribute mezőnek érvényes hexadecimális színkódnak kell lennie.',
     'image' => 'A(z) :attribute mezőnek képnek kell lennie.',
-    'in' => 'A kiválasztott :attribute érvénytelen.',
+    'in' => 'A(z) :attribute mező kiválasztott értéke érvénytelen.',
     'in_array' => 'A(z) :attribute mező értékének szerepelnie kell ebben: :other.',
     'in_array_keys' => 'A(z) :attribute mezőnek tartalmaznia kell legalább egyet a következő kulcsok közül: :values.',
     'integer' => 'A(z) :attribute mezőnek egész számnak kell lennie.',
@@ -82,7 +84,7 @@ return [
     'list' => 'A(z) :attribute mezőnek listának kell lennie.',
     'lowercase' => 'A(z) :attribute mezőnek kisbetűsnek kell lennie.',
     'lt' => [
-        'array' => 'A(z) :attribute mezőnek kevesebb mint :value elemet kell tartalmaznia.',
+        'array' => 'A(z) :attribute mezőnek kevesebb, mint :value elemet kell tartalmaznia.',
         'file' => 'A(z) :attribute mezőnek kisebbnek kell lennie :value kilobájtnál.',
         'numeric' => 'A(z) :attribute mezőnek kisebbnek kell lennie, mint :value.',
         'string' => 'A(z) :attribute mezőnek rövidebbnek kell lennie :value karakternél.',
@@ -101,8 +103,8 @@ return [
         'string' => 'A(z) :attribute mező legfeljebb :max karakter hosszú lehet.',
     ],
     'max_digits' => 'A(z) :attribute mező legfeljebb :max számjegyből állhat.',
-    'mimes' => 'A(z) :attribute mezőnek a következő típusú fájlnak kell lennie: :values.',
-    'mimetypes' => 'A(z) :attribute mezőnek a következő típusú fájlnak kell lennie: :values.',
+    'mimes' => 'A(z) :attribute mező fájltípusa a következők egyike lehet: :values.',
+    'mimetypes' => 'A(z) :attribute mező fájltípusa a következők egyike lehet: :values.',
     'min' => [
         'array' => 'A(z) :attribute mezőnek legalább :min elemet kell tartalmaznia.',
         'file' => 'A(z) :attribute mezőnek legalább :min kilobájtnak kell lennie.',
@@ -116,7 +118,7 @@ return [
     'missing_with' => 'A(z) :attribute mező nem szerepelhet, ha a(z) :values jelen van.',
     'missing_with_all' => 'A(z) :attribute mező nem szerepelhet, ha a(z) :values jelen vannak.',
     'multiple_of' => 'A(z) :attribute mezőnek :value többszörösének kell lennie.',
-    'not_in' => 'A kiválasztott :attribute érvénytelen.',
+    'not_in' => 'A(z) :attribute mező kiválasztott értéke érvénytelen.',
     'not_regex' => 'A(z) :attribute mező formátuma érvénytelen.',
     'numeric' => 'A(z) :attribute mezőnek számnak kell lennie.',
     'password' => [
@@ -152,22 +154,22 @@ return [
     'size' => [
         'array' => 'A(z) :attribute mezőnek :size elemet kell tartalmaznia.',
         'file' => 'A(z) :attribute mezőnek :size kilobájtnak kell lennie.',
-        'numeric' => 'A(z) :attribute mező értékének :size-nek kell lennie.',
+        'numeric' => 'A(z) :attribute mezőnek pontosan :size értékűnek kell lennie.',
         'string' => 'A(z) :attribute mezőnek :size karakter hosszúnak kell lennie.',
     ],
     'starts_with' => 'A(z) :attribute mezőnek a következők egyikével kell kezdődnie: :values.',
     'string' => 'A(z) :attribute mezőnek szövegnek kell lennie.',
     'timezone' => 'A(z) :attribute mezőnek érvényes időzónának kell lennie.',
-    'unique' => 'A(z) :attribute már foglalt.',
-    'uploaded' => 'A(z) :attribute feltöltése nem sikerült.',
+    'unique' => 'A(z) :attribute mező értéke már foglalt.',
+    'uploaded' => 'A(z) :attribute mező feltöltése nem sikerült.',
     'uppercase' => 'A(z) :attribute mezőnek nagybetűsnek kell lennie.',
     'url' => 'A(z) :attribute mezőnek érvényes URL-nek kell lennie.',
     'ulid' => 'A(z) :attribute mezőnek érvényes ULID-nek kell lennie.',
     'uuid' => 'A(z) :attribute mezőnek érvényes UUID-nek kell lennie.',
 
     /*
-     * Field names stay as the API spells them: a caller searches its own
-     * payload for the key, and a translated name would hide it.
+     * No field names are translated: the caller's field is its own word, and a
+     * Hungarian name for `amount_minor` would be harder to match, not easier.
      */
     'attributes' => [],
 ];

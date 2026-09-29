@@ -11,6 +11,7 @@ use App\Modules\Ledger\Domain\JournalLineDraft;
 use App\Modules\Ledger\Infrastructure\DatabaseReconciliation;
 use App\Modules\Ledger\Infrastructure\LedgerPoster;
 use App\Modules\Platform\Domain\Contracts\Currencies;
+use App\Modules\Platform\Domain\Contracts\OutboxLookup;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
@@ -308,4 +309,32 @@ it('a helyesbítő a véglegesítés TÉNYLEGES jegyzésén vált — akkor is, 
 
     expect((int) DB::table('journal_lines')->where('journal_entry_id', $credit)->where('account_code', '1200')->value('huf_amount_minor'))->toBe(50_800)
         ->and((int) DB::table('journal_lines')->sum(DB::raw("case when account_code = '1200' then huf_amount_minor * (case when debit_minor > 0 then 1 else -1 end) else 0 end")))->toBe(0);
+});
+
+it('determinisztikus találatnál a régi, outbox-alapú keresés LE SEM FUT', function () {
+    $calls = 0;
+    app()->instance(OutboxLookup::class, new class($calls) implements OutboxLookup
+    {
+        public function __construct(private int &$calls) {}
+
+        public function idsFor(string $eventName, string $payloadKey, string $value): array
+        {
+            $this->calls++;
+
+            return [];
+        }
+    });
+    app()->forgetInstance(PostLedgerEntries::class);
+    $posting = app(PostLedgerEntries::class);
+
+    $documentId = (string) Str::uuid();
+    $payload = ['billing_document_id' => $documentId, 'total_minor' => 12_700, 'tax_minor' => 2_700, 'currency' => 'HUF'];
+    $posting->handle(new OutboxEvent('billing_document.finalized', $payload, FinalizedEvent::idFor($documentId), $this->tenant->id));
+
+    $posting->handle(new OutboxEvent('billing_document.credited', $payload + [
+        'receivable_relief_minor' => 12_700, 'refund_due_minor' => 0,
+    ], (string) Str::uuid(), $this->tenant->id));
+
+    expect($calls)->toBe(0)
+        ->and(DB::table('journal_entries')->where('description', 'Credit note issued')->exists())->toBeTrue();
 });
