@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0, M1, M2, M3, M4 **kész** (`m4` tag) → M5 indul
-**Aktuális packet:** **a fejlesztési lista lezárva (2026-09-29).** #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan, emberi döntés vagy művelet: `docs/elesitesi-lepesek.md`.
+**Aktuális packet:** **a tervezett packet-lista lezárva (2026-09-29).** #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek ÉS a még nyitott kódtételek (#81, #83, #92 (a), #95 (f), #96 (c)(e)(g)) — kapcsolónként: `docs/elesitesi-lepesek.md`.
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -16,7 +16,7 @@
 | M3 — Adó + FX + Számlázz.hu (Track C) | ✅ kész | `m3` |
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | 🟡 részben kész (**a #56 lezárva 2026-09-21: az M5.1 és az SDK felszabadult**) | — |
-| M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész) | — |
+| M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész; a lezárás előtt a #83 nyitott) | — |
 
 ## M5.3 packet állapota — Kimenő webhook-kézbesítés (2026-09-17)
 
