@@ -214,14 +214,15 @@ final class LedgerPoster implements Ledger
      * document, and converts at that entry's quote.
      *
      * @param  list<string>  $sourceEventIds
-     * @return array{fx_quote_date: ?string}|null
+     * @return array{fx_quote_date: ?string, fx_rate_id: ?string}|null
      */
     public function bookedEntryFor(array $sourceEventIds): ?array
     {
-        $entry = $this->entries()->whereIn('source_event_id', $sourceEventIds)->first(['fx_quote_date']);
+        $entry = $this->entries()->whereIn('source_event_id', $sourceEventIds)->first(['fx_quote_date', 'fx_rate_id']);
 
         return $entry === null ? null : [
             'fx_quote_date' => $entry->fx_quote_date === null ? null : (string) $entry->fx_quote_date,
+            'fx_rate_id' => $entry->fx_rate_id === null ? null : (string) $entry->fx_rate_id,
         ];
     }
 

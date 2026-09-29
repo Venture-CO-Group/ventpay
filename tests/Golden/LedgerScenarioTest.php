@@ -249,7 +249,8 @@ it('van aranyminta, és minden kötelező forgatókönyv megvan', function () {
     // ami visszajött (HUMAN-QUEUE #37): a kötelezettség újra megnyílik. A 27.
     // ugyanez devizában, elmozdult árfolyammal: a visszatérítés jegyzésén vált.
     // A 28. a devizás helyesbítő (HUMAN-QUEUE #70 b): az alapszámla jegyzésén.
-    expect(ledger_scenarios())->toHaveCount(28);
+    // A 29. a devizás leírás: a véglegesítés jegyzésén (PR #85 review).
+    expect(ledger_scenarios())->toHaveCount(29);
 });
 
 /**

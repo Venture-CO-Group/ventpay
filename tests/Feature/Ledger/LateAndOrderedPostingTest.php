@@ -17,6 +17,7 @@ use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Platform\Infrastructure\Outbox\RelayOutbox;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -182,7 +183,7 @@ it('kézi tétel LEZÁRT hónapba nem kerül — elutasítva, nem áthelyezve', 
 });
 
 it('egy lezárt hónap ELŐTTI, soha le nem zárt hónap sem nyitott — a tétel a zárás UTÁN kerül', function () {
-    // Április zárása azt mondja, március is végleges.
+    // Augusztus zárása azt mondja, június és július is végleges.
     ($this->close)(2026, 8);
 
     $this->posting->handle(($this->finalized)((string) Str::uuid(), '2026-06-20T10:00:00+00:00'));
@@ -221,4 +222,90 @@ it('a RELAY a várakozó helyesbítőt újrapróbálásra teszi, és a végleges
 
     expect(DB::table('journal_entries')->orderBy('sequence')->pluck('description')->all())
         ->toBe(['Billing document finalised', 'Credit note issued']);
+});
+
+it('ha a véglegesítés napjára azóta MÁS olvasat érkezett, a helyesbítő hangosan megáll — nem csendes maradvány', function () {
+    // Devizás átváltás: a valódi árfolyamforrás, ahogy az aranyminták futtatják.
+    config()->set('ventpay.fx.provider', 'mnb');
+    config()->set('ventpay.live.fx', true);
+
+    $reading = function (string $rate, string $fetchedAt): void {
+        DB::table('fx_rates')->insert([
+            'id' => (string) Str::uuid(), 'currency' => 'EUR', 'unit' => 1, 'rate' => $rate,
+            'quote_date' => '2026-08-10', 'source' => Config::get('ventpay.fx.provider'),
+            'fetched_at' => $fetchedAt, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    };
+
+    $reading('400', '2026-08-10T09:20:00Z');
+    $documentId = (string) Str::uuid();
+
+    $this->posting->handle(new OutboxEvent('billing_document.finalized', [
+        'billing_document_id' => $documentId, 'total_minor' => 12_700, 'tax_minor' => 2_700, 'currency' => 'EUR',
+        'occurred_at' => '2026-08-10T10:00:00+00:00',
+    ], FinalizedEvent::idFor($documentId), $this->tenant->id));
+
+    // Egy javított olvasat ugyanarra a napra.
+    $reading('401', '2026-08-12T09:20:00Z');
+
+    expect(fn () => $this->posting->handle(new OutboxEvent('billing_document.credited', [
+        'billing_document_id' => $documentId, 'total_minor' => 12_700, 'tax_minor' => 2_700,
+        'receivable_relief_minor' => 12_700, 'refund_due_minor' => 0, 'currency' => 'EUR',
+        'occurred_at' => '2026-08-14T10:00:00+00:00', 'ledger_fx_as_of' => '2026-08-10T10:00:00+00:00',
+    ], (string) Str::uuid(), $this->tenant->id)))->toThrow(RuntimeException::class, 'another quotation');
+
+    expect(DB::table('journal_entries')->where('description', 'Credit note issued')->exists())->toBeFalse();
+});
+
+it('a #70 ELŐTT, véletlen azonosítóval könyvelt véglegesítést is megtalálja — az outbox-soron át', function () {
+    $documentId = (string) Str::uuid();
+    $legacyId = (string) Str::uuid();
+    $payload = ['billing_document_id' => $documentId, 'total_minor' => 12_700, 'tax_minor' => 2_700, 'currency' => 'HUF'];
+
+    DB::table('outbox_events')->insert([
+        'id' => $legacyId, 'tenant_id' => $this->tenant->id, 'name' => 'billing_document.finalized',
+        'payload' => json_encode($payload), 'attempts' => 0, 'published_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $this->posting->handle(new OutboxEvent('billing_document.finalized', $payload, $legacyId, $this->tenant->id));
+
+    $this->posting->handle(new OutboxEvent('billing_document.credited', $payload + [
+        'receivable_relief_minor' => 12_700, 'refund_due_minor' => 0,
+    ], (string) Str::uuid(), $this->tenant->id));
+
+    expect(DB::table('journal_entries')->pluck('description')->all())->toBe(['Billing document finalised', 'Credit note issued']);
+});
+
+it('a helyesbítő a véglegesítés TÉNYLEGES jegyzésén vált — akkor is, ha azóta betöltődött a napi árfolyam', function () {
+    // A véglegesítés 10:00-kor fut, az MNB aznapi jegyzése még nincs bent
+    // (11:15): az ELŐZŐ napi jegyzésen vált. A helyesbítő napokkal később
+    // ugyanarra a napra már a frisset találná — ha a dátumot keresné újra.
+    config()->set('ventpay.fx.provider', 'mnb');
+    config()->set('ventpay.live.fx', true);
+
+    $quote = fn (string $date, string $rate) => DB::table('fx_rates')->insert([
+        'id' => (string) Str::uuid(), 'currency' => 'EUR', 'unit' => 1, 'rate' => $rate, 'quote_date' => $date,
+        'source' => 'mnb', 'fetched_at' => $date.'T09:20:00Z', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $quote('2026-08-09', '400');
+    $documentId = (string) Str::uuid();
+
+    $this->posting->handle(new OutboxEvent('billing_document.finalized', [
+        'billing_document_id' => $documentId, 'total_minor' => 12_700, 'tax_minor' => 2_700, 'currency' => 'EUR',
+        'occurred_at' => '2026-08-10T08:00:00+00:00',
+    ], FinalizedEvent::idFor($documentId), $this->tenant->id));
+
+    $quote('2026-08-10', '410');
+
+    $this->posting->handle(new OutboxEvent('billing_document.credited', [
+        'billing_document_id' => $documentId, 'total_minor' => 12_700, 'tax_minor' => 2_700,
+        'receivable_relief_minor' => 12_700, 'refund_due_minor' => 0, 'currency' => 'EUR',
+        'occurred_at' => '2026-08-14T10:00:00+00:00', 'ledger_fx_as_of' => '2026-08-10T08:00:00+00:00',
+    ], (string) Str::uuid(), $this->tenant->id));
+
+    // 127,00 EUR × 400 = 50 800 Ft mindkét oldalon: nincs maradvány.
+    $credit = DB::table('journal_entries')->where('description', 'Credit note issued')->value('id');
+
+    expect((int) DB::table('journal_lines')->where('journal_entry_id', $credit)->where('account_code', '1200')->value('huf_amount_minor'))->toBe(50_800)
+        ->and((int) DB::table('journal_lines')->sum(DB::raw("case when account_code = '1200' then huf_amount_minor * (case when debit_minor > 0 then 1 else -1 end) else 0 end")))->toBe(0);
 });

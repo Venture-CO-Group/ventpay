@@ -8,7 +8,6 @@ use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Documents\VoidEvent;
 use App\Modules\Ledger\Application\PostLedgerEntries;
-use App\Modules\Ledger\Domain\Contracts\Reconciliation;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
@@ -35,11 +34,12 @@ use Throwable;
  * CONVERSION does not: it uses the finalisation's quotation
  * (`ledger_fx_as_of`), or a foreign-currency reversal leaves a forint residue.
  *
- * A CLOSED MONTH IS REFUSED here, reported, and skipped. The first version
- * said the poster would refuse it; nothing does — the journal has no period
- * lock (HUMAN-QUEUE #70). Reopening the month is a person's decision
- * (`ventpay:reopen-period`), not this command's. A document whose
- * finalisation is dead-lettered is refused too: its booking never happened.
+ * A CLOSED MONTH is the poster's to handle, as for the relay: the reversal
+ * goes into the first open month after the latest close, citing when it
+ * happened (HUMAN-QUEUE #70, owner decision of 2026-09-28). A document whose
+ * finalisation was never booked is refused: the ledger itself refuses to book
+ * a correction before the entry it corrects, and this command reports it
+ * rather than letting that surface as an error.
  */
 final class VentpayLedgerBackfillVoidsCommand extends Command
 {
@@ -52,7 +52,6 @@ final class VentpayLedgerBackfillVoidsCommand extends Command
         TenantContext $context,
         BillingDocumentBrowse $documents,
         PostLedgerEntries $ledger,
-        Reconciliation $periods,
     ): int {
         $only = $this->option('tenant');
         $failed = 0;

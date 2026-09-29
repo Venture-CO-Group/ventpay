@@ -13,6 +13,7 @@ use App\Modules\Ledger\Domain\LedgerMapper;
 use App\Modules\Ledger\Domain\PostedEntry;
 use App\Modules\Ledger\Domain\UnmappedLedgerEvent;
 use App\Modules\Ledger\Infrastructure\LedgerPoster;
+use App\Modules\Platform\Domain\Contracts\OutboxLookup;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
@@ -44,6 +45,7 @@ final readonly class PostLedgerEntries
         private Fx $fx,
         private TenantContext $tenants,
         private Tenants $tenantRecords,
+        private OutboxLookup $outboxLookup,
     ) {}
 
     /**
@@ -101,6 +103,7 @@ final readonly class PostLedgerEntries
             // mark is set when a relay claims an event and before any listener
             // runs — and converts at the quotation that entry used.
             $bookedQuote = null;
+            $bookedRate = null;
 
             if (in_array($event->name, self::CORRECTIONS, true)) {
                 $documentId = $event->payload['billing_document_id'] ?? null;
@@ -112,6 +115,10 @@ final readonly class PostLedgerEntries
                 $booked = $this->poster->bookedEntryFor([
                     FinalizedEvent::idFor($documentId),
                     TokenPackageEvents::idFor('token_package.purchased', $documentId),
+                    // A finalisation recorded before its id was deterministic
+                    // (HUMAN-QUEUE #70), found through the outbox row that
+                    // still names it — while the row is kept.
+                    ...$this->outboxLookup->idsFor(FinalizedEvent::NAME, 'billing_document_id', $documentId),
                 ]);
 
                 if ($booked === null) {
@@ -119,6 +126,7 @@ final readonly class PostLedgerEntries
                 }
 
                 $bookedQuote = $booked['fx_quote_date'];
+                $bookedRate = $booked['fx_rate_id'];
             }
 
             // The day the entry is for, which decides the quotation. Two
@@ -145,6 +153,20 @@ final readonly class PostLedgerEntries
                 ->format('Y-m-d');
 
             $normalised = HufNormalisation::apply($draft, $this->fx, $onDate);
+
+            if ($bookedRate !== null && ($normalised->rateIds[0] ?? null) !== $bookedRate) {
+                // The same day, a different reading — a manual backfill or a
+                // correction loaded after the finalisation converted. Booked
+                // anyway, the correction would leave the forint residue the
+                // rule exists to prevent; refused, it retries and reaches the
+                // dead letter where a person sees it (PR #85 review).
+                throw new RuntimeException(sprintf(
+                    '%s for billing document %s would convert at another quotation than the finalisation it corrects (%s).',
+                    $event->name,
+                    (string) ($event->payload['billing_document_id'] ?? '?'),
+                    $bookedQuote ?? '?',
+                ));
+            }
 
             return $this->poster->postForEvent(
                 $normalised->entry,

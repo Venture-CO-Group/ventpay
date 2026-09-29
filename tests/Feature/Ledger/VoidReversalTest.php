@@ -199,15 +199,14 @@ it('a RÉGI, nyitva maradt teljesen jóváírt bizonylat érvénytelenítésén�
         ->and(DB::table('journal_entries')->where('description', 'Billing document voided')->count())->toBe(0);
 });
 
-it('az outbox a megadott azonosítót használja — és a meglévő termelőknél véletlent', function () {
+it('az outbox a megadott azonosítót használja — a véglegesítés és az érvénytelenítés determinisztikusat (HUMAN-QUEUE #70)', function () {
     $id = ($this->finalized)();
     app(BillingDocuments::class)->void($id, 'teszt');
 
     $finalizedIds = DB::table('outbox_events')->where('name', 'billing_document.finalized')->pluck('id')->all();
 
     expect(DB::table('outbox_events')->where('id', VoidEvent::idFor($id))->exists())->toBeTrue()
-        ->and($finalizedIds)->toHaveCount(1)
-        ->and(Str::isUuid($finalizedIds[0]))->toBeTrue();
+        ->and($finalizedIds)->toBe([FinalizedEvent::idFor($id)]);
 });
 
 it('a visszajátszás az érvénytelenítés NAPJÁRA könyvel, nem a mai napra', function () {
