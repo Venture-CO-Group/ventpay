@@ -45,6 +45,13 @@ use InvalidArgumentException;
  *   captured BEFORE the application half clears them.
  * - billed usage references, reduced to the `[retention]` marker the usage
  *   trigger allows.
+ * - the consuming app's own reference (`customer_ref`, M6 family-integration)
+ *   wherever it sits in an event payload already written to the outbox or
+ *   already queued for — or already attempted at — a webhook endpoint. Both
+ *   `outbox_events` and `webhook_deliveries` are append-only by grant, and an
+ *   unpublished or dead-lettered row would otherwise carry the forgotten
+ *   customer's reference indefinitely — the relay retries it for weeks, and a
+ *   dead letter sits until an operator resends it.
  *
  * Documents, payments, tax determinations, the ledger and fiscal documents
  * are not touched: they are the accounting record (eight years).
@@ -151,8 +158,9 @@ final class VentpayForgetCustomerCommand extends Command
         }
 
         $this->info(sprintf(
-            'Customer %s forgotten. Cleared: %d change reason(s)/note(s), %d audit row(s), %d entitlement snapshot(s), %d VIES check(s), %d usage reference(s), %d mail dispatch row(s).',
+            'Customer %s forgotten. Cleared: %d change reason(s)/note(s), %d audit row(s), %d entitlement snapshot(s), %d VIES check(s), %d usage reference(s), %d mail dispatch row(s), %d outbox customer_ref(s), %d webhook delivery customer_ref(s).',
             $customerId, $counts['events'], $counts['audit'], $counts['snapshots'], $counts['checks'], $counts['usage'], $counts['mail'],
+            $counts['outbox_customer_ref'], $counts['delivery_customer_ref'],
         ));
 
         if ($unreached > 0) {
@@ -175,7 +183,7 @@ final class VentpayForgetCustomerCommand extends Command
      * @param  list<string>  $vatNumbers
      * @param  list<string>  $emails  lowercased, the fallback match for a row
      *                                with no `subject_ref`
-     * @return array{events: int, audit: int, snapshots: int, checks: int, usage: int, mail: int}
+     * @return array{events: int, audit: int, snapshots: int, checks: int, usage: int, mail: int, outbox_customer_ref: int, delivery_customer_ref: int}
      */
     private function scrub(ConnectionInterface $owner, string $connectionName, string $tenantId, string $customerId, array $vatNumbers, array $emails): array
     {
@@ -247,7 +255,43 @@ final class VentpayForgetCustomerCommand extends Command
             })
             ->delete();
 
-        $counts = compact('events', 'audit', 'snapshots', 'checks', 'usage', 'mail');
+        // `customer_ref` (M6 family-integration) in every event payload
+        // already written about this customer — matched by the payload's OWN
+        // `customer_id`, because `outbox_events` and `webhook_deliveries` have
+        // no `customer_id` column to join on. `jsonb_exists`, not the `?`
+        // operator: Laravel's PDO layer reads a bare `?` in raw SQL as a
+        // bind-parameter placeholder, and this query supplies none. The
+        // `!= '[forgotten]'` guard is what makes a second run report zero,
+        // the same shape `audit_logs` and `subscription_events` already use
+        // above — without it a rerun would rewrite the same rows and count
+        // them again, though never to a different value.
+        $outboxCustomerRef = $owner->table('outbox_events')
+            ->where('tenant_id', $tenantId)
+            ->whereRaw("payload->>'customer_id' = ?", [$customerId])
+            ->whereRaw("jsonb_exists(payload, 'customer_ref')")
+            ->whereRaw("payload->>'customer_ref' != ?", [self::FORGOTTEN])
+            ->update(['payload' => $owner->raw("payload || jsonb_build_object('customer_ref', '".self::FORGOTTEN."')")]);
+
+        // Every status — pending, delivered, dead-lettered — on purpose: a
+        // dead letter sits until an operator resends it, and a pending row is
+        // retried for the length of the ladder. Neither expires on its own.
+        $deliveryCustomerRef = $owner->table('webhook_deliveries')
+            ->where('tenant_id', $tenantId)
+            ->whereRaw("payload->>'customer_id' = ?", [$customerId])
+            ->whereRaw("jsonb_exists(payload, 'customer_ref')")
+            ->whereRaw("payload->>'customer_ref' != ?", [self::FORGOTTEN])
+            ->update(['payload' => $owner->raw("payload || jsonb_build_object('customer_ref', '".self::FORGOTTEN."')")]);
+
+        $counts = [
+            'events' => $events,
+            'audit' => $audit,
+            'snapshots' => $snapshots,
+            'checks' => $checks,
+            'usage' => $usage,
+            'mail' => $mail,
+            'outbox_customer_ref' => $outboxCustomerRef,
+            'delivery_customer_ref' => $deliveryCustomerRef,
+        ];
 
         // In the same transaction: thinning append-only tables is exactly
         // the operation that has to leave a record of itself. Counts and ids,

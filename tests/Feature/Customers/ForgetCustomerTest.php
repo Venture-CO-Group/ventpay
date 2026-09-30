@@ -55,7 +55,7 @@ beforeEach(function () {
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
     // Egy ügyfél, aki előfizetett, fizetett, és lemondta.
-    $this->customer = $this->customers->create('Kovács Anna', 'anna@example.test', 'app-user-42')->id;
+    $this->customer = $this->customers->create('Kovács Anna', 'anna@example.test', 'app:user-42')->id;
     $address = $this->customers->setBillingAddress($this->customer, 'HU', '1011', 'Budapest', 'Fő utca 1.');
     $identity = $this->customers->setTaxIdentity($this->customer, 'eu_vat', 'HU12345678', 'HU');
     $this->customers->setBillingProfile($this->customer, 'HUF', $address, $identity, 'szamla@example.test');

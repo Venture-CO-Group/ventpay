@@ -59,7 +59,7 @@ beforeEach(function () {
     $this->loadTaxRate('HU', 'standard', 2_700);
 
     $customers = app(Customers::class);
-    $this->customerId = $customers->create('Vevő Kft.', null, 'cust-1')->id;
+    $this->customerId = $customers->create('Vevő Kft.', null, 'app:cust-1')->id;
     $address = $customers->setBillingAddress($this->customerId, 'HU', '1051', 'Budapest', 'Fő utca 1.');
     $customers->setBillingProfile($this->customerId, 'HUF', $address);
 
@@ -95,7 +95,7 @@ function place_order(array $body, string $tenantId, ?string $key = null): TestRe
 }
 
 it('a rendelés véglegesített token-bizonylat, a Tax modul adójával — és a vásárlás eseménye kimegy', function () {
-    $response = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id);
+    $response = place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id);
 
     $response->assertCreated()
         ->assertJsonPath('data.status', 'awaiting_payment')
@@ -116,8 +116,8 @@ it('a rendelés véglegesített token-bizonylat, a Tax modul adójával — és 
 it('ugyanazzal a kulccsal ugyanaz a rendelés — egy bizonylat', function () {
     $key = (string) Str::uuid();
 
-    $first = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id, $key);
-    $second = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id, $key);
+    $first = place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id, $key);
+    $second = place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id, $key);
 
     expect($second->json('data.id'))->toBe($first->json('data.id'));
 
@@ -127,19 +127,19 @@ it('ugyanazzal a kulccsal ugyanaz a rendelés — egy bizonylat', function () {
 
 it('ismeretlen vevő, ismeretlen vagy idegen csomag 404; kivezetett csomag 409', function () {
     place_order(['customer_ref' => 'nobody', 'package_id' => $this->package->id], $this->tenant->id)->assertNotFound();
-    place_order(['customer_ref' => 'cust-1', 'package_id' => (string) Str::uuid()], $this->tenant->id)->assertNotFound();
+    place_order(['customer_ref' => 'app:cust-1', 'package_id' => (string) Str::uuid()], $this->tenant->id)->assertNotFound();
     // A másik bérlő a csomagot nem látja.
-    place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->beta->id)->assertNotFound();
+    place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->beta->id)->assertNotFound();
 
     $this->context->bind($this->tenant->id);
     app(TokenPackages::class)->deactivate($this->package->id);
     $this->context->forget();
 
-    place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id)->assertStatus(409);
+    place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id)->assertStatus(409);
 });
 
 it('a rendelés lekérdezhető; más bérlőé és a nem token-bizonylat nem', function () {
-    $id = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+    $id = place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
 
     $this->withHeaders(['Authorization' => 'Bearer '.order_token($this->tenant->id, 'tokens.read')])
         ->getJson("/v1/token-orders/{$id}")
@@ -158,10 +158,10 @@ it('a rendelés lekérdezhető; más bérlőé és a nem token-bizonylat nem', f
 it('a felülvizsgálatra parkolt rendelés 202, és a ciklus a teljesítés napján belül véglegesíti', function () {
     $customers = app(Customers::class);
     $this->context->bind($this->tenant->id);
-    $late = $customers->create('Cím Nélkül', null, 'cust-2')->id;
+    $late = $customers->create('Cím Nélkül', null, 'app:cust-2')->id;
     $this->context->forget();
 
-    $response = place_order(['customer_ref' => 'cust-2', 'package_id' => $this->package->id], $this->tenant->id);
+    $response = place_order(['customer_ref' => 'app:cust-2', 'package_id' => $this->package->id], $this->tenant->id);
     $response->assertStatus(202)->assertJsonPath('data.status', 'tax_review');
     $id = $response->json('data.id');
 
@@ -180,10 +180,10 @@ it('a felülvizsgálatra parkolt rendelés 202, és a ciklus a teljesítés napj
 it('a teljesítés napján túl parkolt rendelés lemondott: void, könyvelés és számla nélkül', function () {
     $customers = app(Customers::class);
     $this->context->bind($this->tenant->id);
-    $customers->create('Cím Nélkül', null, 'cust-2');
+    $customers->create('Cím Nélkül', null, 'app:cust-2');
     $this->context->forget();
 
-    $id = place_order(['customer_ref' => 'cust-2', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+    $id = place_order(['customer_ref' => 'app:cust-2', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
 
     // Budapesten már másnap.
     Carbon::setTestNow(Carbon::parse('2026-10-22T00:30:00Z'));
@@ -219,9 +219,9 @@ it('éles fizetésnél a rendelés a mandátumos kártyát terheli off-session, 
     app()->instance(Payments::class, $payments);
 
     $key = (string) Str::uuid();
-    place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id, $key)->assertCreated();
+    place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id, $key)->assertCreated();
     // Az ismétlés nem terhel másodszor (a mock `once()`-a méri).
-    place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id, $key)->assertCreated();
+    place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id, $key)->assertCreated();
 });
 
 it('éles fizetésnél mandátumos kártya nélkül nincs rendelés', function () {
@@ -233,7 +233,7 @@ it('éles fizetésnél mandátumos kártya nélkül nincs rendelés', function (
     $payments->shouldNotReceive('chargeOffSession');
     app()->instance(Payments::class, $payments);
 
-    place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id)
+    place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id)
         ->assertStatus(422)
         ->assertJsonPath('type', fn (string $type): bool => str_ends_with($type, 'no-payment-method'));
 
@@ -245,7 +245,7 @@ it('a rendeléshez tokens.write, a lekérdezéshez tokens.read kell', function (
     $this->withHeaders([
         'Authorization' => 'Bearer '.order_token($this->tenant->id, 'tokens.read'),
         'Idempotency-Key' => (string) Str::uuid(),
-    ])->postJson('/v1/token-orders', ['customer_ref' => 'cust-1', 'package_id' => $this->package->id])->assertForbidden();
+    ])->postJson('/v1/token-orders', ['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id])->assertForbidden();
 });
 
 function live_payments_mock(?string $method, ?Closure $onCharge = null, array $payments = []): MockInterface
@@ -277,7 +277,7 @@ function processing_payment(string $documentId, string $customerId, string $meth
 }
 
 it('a complete() ismétlése nem terhel, ha a bizonylat már látott fizetést', function () {
-    $id = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+    $id = place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
 
     $this->context->bind($this->tenant->id);
     live_payments_mock('pm-1');
@@ -294,7 +294,7 @@ it('a complete() ismétlése nem terhel, ha a bizonylat már látott fizetést',
 
 it('a kiállított, de meg nem terhelt token-bizonylatot a ciklus számolja, és ha lesz kártya, terheli', function () {
     // Nem élő fizetéssel leadva: kiállítva, terhelés nélkül.
-    $id = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+    $id = place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
 
     $this->context->bind($this->tenant->id);
     $mock = live_payments_mock(null);
@@ -321,10 +321,10 @@ it('a kiállított, de meg nem terhelt token-bizonylatot a ciklus számolja, és
 it('a ciklus által véglegesített parkolt rendelés kiküldi a vásárlást, és éles fizetésnél terhel', function () {
     $customers = app(Customers::class);
     $this->context->bind($this->tenant->id);
-    $late = $customers->create('Cím Nélkül', null, 'cust-2')->id;
+    $late = $customers->create('Cím Nélkül', null, 'app:cust-2')->id;
     $this->context->forget();
 
-    $id = place_order(['customer_ref' => 'cust-2', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+    $id = place_order(['customer_ref' => 'app:cust-2', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
 
     $this->context->bind($this->tenant->id);
     $address = $customers->setBillingAddress($late, 'HU', '1051', 'Budapest', 'Fő utca 3.');
@@ -347,10 +347,10 @@ it('a ciklus által véglegesített parkolt rendelés kiküldi a vásárlást, �
 it('éles fizetésnél a kártya nélkül maradt parkolt draft lemondott, nem kiállított', function () {
     $customers = app(Customers::class);
     $this->context->bind($this->tenant->id);
-    $late = $customers->create('Cím Nélkül', null, 'cust-2')->id;
+    $late = $customers->create('Cím Nélkül', null, 'app:cust-2')->id;
     $this->context->forget();
 
-    $id = place_order(['customer_ref' => 'cust-2', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+    $id = place_order(['customer_ref' => 'app:cust-2', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
 
     $this->context->bind($this->tenant->id);
     $address = $customers->setBillingAddress($late, 'HU', '1051', 'Budapest', 'Fő utca 3.');
@@ -390,16 +390,16 @@ it('az abandonDraft csak token-draftot fogad, és másodszor sem hibázik', func
 
 it('a kulcs örökre köti a rendelést: más vevőre vagy csomagra 422', function () {
     $key = (string) Str::uuid();
-    place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id, $key)->assertCreated();
+    place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id, $key)->assertCreated();
 
     // Ugyanaz a kulcs más törzzsel, még a kulcs élete alatt: a middleware.
-    place_order(['customer_ref' => 'cust-2', 'package_id' => $this->package->id], $this->tenant->id, $key)->assertStatus(422);
+    place_order(['customer_ref' => 'app:cust-2', 'package_id' => $this->package->id], $this->tenant->id, $key)->assertStatus(422);
 
     // És a kulcsrekord lejárta után is — a rendelés a bizonylat, az örök. A
     // middleware rekordját megkerülve, közvetlenül: ugyanaz a kliens és kulcs
     // más vevőre a rendelés SAJÁT elutasítását kapja.
     $this->context->bind($this->tenant->id);
-    $other = app(Customers::class)->create('Más', null, 'cust-2')->id;
+    $other = app(Customers::class)->create('Más', null, 'app:cust-2')->id;
 
     expect(fn () => app(TokenPackageOrders::class)->place($other, $this->package->id, 'ventsign', $key))
         ->toThrow(OrderKeyReused::class);
@@ -420,7 +420,7 @@ it('előfizetéses bizonylat azonosítójára a rendelés-lekérdezés 404', fun
 });
 
 it('a lekérdezéshez tokens.read kell, a tokens.write nem elég', function () {
-    $id = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+    $id = place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
 
     $this->withHeaders(['Authorization' => 'Bearer '.order_token($this->tenant->id, 'tokens.write')])
         ->getJson("/v1/token-orders/{$id}")
@@ -432,7 +432,7 @@ it('az első terhelési ablakon kívüli, soha meg nem terhelt rendelést nem te
     // később bekapcsol a PAYMENTS_LIVE, és a vevőnek már van kártyája: a
     // ciklus NEM terheli le egy régi rendelést (ugyanaz az ablak, mint az
     // előfizetéseknél, PR #64).
-    $id = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+    $id = place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
 
     Carbon::setTestNow(now()->addDays(30));
     $this->context->bind($this->tenant->id);
@@ -446,7 +446,7 @@ it('az első terhelési ablakon kívüli, soha meg nem terhelt rendelést nem te
 });
 
 it('amíg más tartja a terhelési zárat, a complete() nem terhel; a zár elengedése után igen', function () {
-    $id = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+    $id = place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
 
     $this->context->bind($this->tenant->id);
     $charged = 0;
@@ -473,7 +473,7 @@ it('a kifizetett rendelés tokenjei a tárcába kerülnek, a nettó értékkel �
     // Végig, a valódi eseményeken át: rendelés → fizetés → a Billing
     // listenere jóváír → fogyasztás → a ledger a kötelezettséget oldja fel.
     config()->set('ventpay.fx.provider', 'mnb');
-    $id = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+    $id = place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
 
     $this->context->bind($this->tenant->id);
     app(BillingDocuments::class)->markPaid($id, 'pay-1');
@@ -513,7 +513,7 @@ it('a kifizetett rendelés tokenjei a tárcába kerülnek, a nettó értékkel �
 });
 
 it('ha a fizetés eseménye nem írta jóvá a tokeneket, a ciklus pótolja — egyszer', function () {
-    $id = place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+    $id = place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
 
     $this->context->bind($this->tenant->id);
     // Kifizetve, de az esemény nem jutott el a listenerig (dead letter).
@@ -536,7 +536,7 @@ it('leállított gateway-fióknál a rendelés NEM állít ki számlát — elut
     $payments->shouldReceive('takesNewCharges')->andReturn(false);
     app()->instance(Payments::class, $payments);
 
-    place_order(['customer_ref' => 'cust-1', 'package_id' => $this->package->id], $this->tenant->id, (string) Str::uuid())
+    place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id, (string) Str::uuid())
         ->assertStatus(409)
         ->assertJsonPath('type', 'https://ventpay.app/problems/gateway-takes-no-new-charges');
 

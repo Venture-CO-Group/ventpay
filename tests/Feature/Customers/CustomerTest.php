@@ -18,11 +18,11 @@ beforeEach(function () {
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
     $this->context->bind($this->tenant->id);
 
-    $this->customerId = $this->customers->create('Kovács Bt.', 'szamla@kovacsbt.test', 'ventos-42')->id;
+    $this->customerId = $this->customers->create('Kovács Bt.', 'szamla@kovacsbt.test', 'ventos:42')->id;
 });
 
 it('az ügyfél a külső hivatkozásával kereshető vissza', function () {
-    expect($this->customers->find($this->customerId)->externalRef)->toBe('ventos-42');
+    expect($this->customers->find($this->customerId)->externalRef)->toBe('ventos:42');
 });
 
 it('a külső hivatkozás az ügyfél azonosítója alapján is lekérdezhető', function () {
@@ -30,7 +30,7 @@ it('a külső hivatkozás az ügyfél azonosítója alapján is lekérdezhető',
     // ők a MI azonosítónkat ismerik, és a fogyasztó app hivatkozását kell
     // mellétenniük ahhoz, hogy a fogyasztó app tudja, melyik saját bérlőjét
     // frissítse.
-    expect($this->customers->externalRefOf($this->customerId))->toBe('ventos-42');
+    expect($this->customers->externalRefOf($this->customerId))->toBe('ventos:42');
 });
 
 it('hivatkozás nélküli ügyfélre null-t ad, nem üres sztringet', function () {
@@ -40,8 +40,37 @@ it('hivatkozás nélküli ügyfélre null-t ad, nem üres sztringet', function (
 });
 
 it('a külső hivatkozás tenantonként egyedi', function () {
-    expect(fn () => $this->customers->create('Másik', null, 'ventos-42'))
+    expect(fn () => $this->customers->create('Másik', null, 'ventos:42'))
         ->toThrow(QueryException::class);
+});
+
+it('a külső hivatkozás formátuma app-előtag:opak-azonosító — szabad szöveget nem fogad el', function () {
+    // A `customer_ref` (M6 family-integration) az egyetlen kulcs, amivel egy
+    // fogyasztó app a saját eseményeit felismeri — előtag nélkül nem
+    // különböztethető meg egy másik appétól, ha egy bérlőn kettő is fut.
+    expect(fn () => $this->customers->create('Rossz Kft.', null, 'nincs-előtag'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a külső hivatkozásban NEM lehet kukac — az e-mail cím személyes adat, nem opak azonosító', function () {
+    expect(fn () => $this->customers->create('Email Kft.', null, 'ventstudio:anna@example.test'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('a külső hivatkozás üresen és kettőspont nélkül is elutasított', function () {
+    expect(fn () => $this->customers->create('Üres Kft.', null, ''))
+        ->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $this->customers->create('Kettőspont Nélkül Kft.', null, 'ventstudio'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('elfogadja a szabályos app-előtag:opak-azonosító alakot', function () {
+    expect($this->customers->create('Rendben Kft.', null, 'ventcookie:tenant_42')->externalRef)
+        ->toBe('ventcookie:tenant_42');
+});
+
+it('hivatkozás nélkül (null) továbbra sem kell format-ellenőrzés', function () {
+    expect($this->customers->create('Nincs Hivatkozás Kft.', null, null)->externalRef)->toBeNull();
 });
 
 it('cím nélkül nincs számlázási ország', function () {

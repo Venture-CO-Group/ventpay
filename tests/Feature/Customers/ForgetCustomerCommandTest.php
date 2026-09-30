@@ -12,6 +12,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Concerns\RebuildsSchemaWithoutTransaction;
@@ -34,7 +35,7 @@ beforeEach(function () {
     $catalogue->publish($version->id);
 
     $customers = app(Customers::class);
-    $this->customer = $customers->create('Kovács Anna', 'anna@example.test', 'app-user-42')->id;
+    $this->customer = $customers->create('Kovács Anna', 'anna@example.test', 'app:user-42')->id;
     $identity = $customers->setTaxIdentity($this->customer, 'eu_vat', 'HU12345678', 'HU');
     $customers->setBillingProfile($this->customer, 'HUF', $customers->setBillingAddress($this->customer, 'HU', '1011', 'Budapest', 'Fő utca 1.'), $identity);
 
@@ -84,7 +85,7 @@ it('a naplókból is kitakarítja a személyt, és ami adóbizonyíték, azt meg
         ->and(DB::table('subscription_events')->where('subscription_id', $this->subscription)->where('reason', 'like', '%Anna%')->count())->toBe(0)
         ->and(DB::table('entitlement_snapshots')->where('customer_id', $this->customer)->count())->toBe(0)
         ->and(DB::table('audit_logs')->where('resource_type', 'customer')->where('resource_id', $this->customer)
-            ->whereRaw("changes::text like '%app-user-42%'")->count())->toBe(0)
+            ->whereRaw("changes::text like '%app:user-42%'")->count())->toBe(0)
         ->and(DB::table('audit_logs')->where('resource_type', 'payment_method')->whereRaw("changes::text like '%4242%'")->count())->toBe(0)
         ->and(DB::table('maintenance_runs')->where('command', 'ventpay:forget-customer')->count())->toBe(1);
 });
@@ -212,6 +213,115 @@ it('élő előfizetésnél semmihez nem nyúl, és hibával lép ki', function (
 
     expect(DB::table('customers')->where('id', $other)->value('name'))->toBe('Nagy Béla')
         ->and(DB::table('subscription_events')->where('subscription_id', $subscription)->where('reason', 'fizetve')->exists())->toBeTrue();
+});
+
+it('kitisztítja a customer_ref-et az outbox_events és a webhook_deliveries payloadjából, mást nem bánt', function () {
+    // Az outbox_events és a webhook_deliveries append-only, gránttal védett
+    // tábla (nem alkalmazáslogikával) — az alkalmazás-szerep nem törölheti a
+    // sorokat, csak az owner tudja a payloadot módosítani. Egy publikálatlan
+    // vagy holtlevél sor enélkül a végtelenségig hordozná a hivatkozást.
+    //
+    // Saját, előfizetés nélküli ügyfél — nem `$this->customer` —, hogy a
+    // beforeEach saját (valódi, `customer_ref`-et is vivő) subscription.changed
+    // eseményei ne keveredjenek a szám alá.
+    $customer = app(Customers::class)->create('Nagy Péter', null, 'app:user-77')->id;
+
+    $now = now();
+
+    $outboxMatching = (string) Str::uuid();
+    $outboxNoRef = (string) Str::uuid();
+    $outboxOther = (string) Str::uuid();
+
+    DB::table('outbox_events')->insert([
+        [
+            'id' => $outboxMatching, 'tenant_id' => $this->tenant->id, 'name' => 'subscription.changed',
+            'payload' => json_encode(['subscription_id' => 'sub-1', 'customer_id' => $customer, 'customer_ref' => 'ventstudio:tenant_42']),
+            'created_at' => $now, 'updated_at' => $now,
+        ],
+        // Ugyanennek az ügyfélnek, de a bevezetés előtti alakban — nincs
+        // `customer_ref` kulcs. `jsonb_exists` ezt nem találja meg, és nem is
+        // szabad: nincs mit '[forgotten]'-re cserélni egy kulcson, ami nincs
+        // is ott.
+        [
+            'id' => $outboxNoRef, 'tenant_id' => $this->tenant->id, 'name' => 'subscription.created',
+            'payload' => json_encode(['subscription_id' => 'sub-1', 'customer_id' => $customer]),
+            'created_at' => $now, 'updated_at' => $now,
+        ],
+        // A kollégáé — ő marad érintetlen.
+        [
+            'id' => $outboxOther, 'tenant_id' => $this->tenant->id, 'name' => 'subscription.changed',
+            'payload' => json_encode(['subscription_id' => 'sub-other', 'customer_id' => $this->colleague, 'customer_ref' => 'ventstudio:tenant_99']),
+            'created_at' => $now, 'updated_at' => $now,
+        ],
+    ]);
+
+    $endpointId = (string) Str::uuid();
+
+    DB::table('webhook_endpoints')->insert([
+        'id' => $endpointId, 'tenant_id' => $this->tenant->id, 'url' => 'https://ventsign.test/hooks',
+        'event_names' => json_encode(['subscription.changed']), 'secret_version' => 1, 'active' => true,
+        'created_at' => $now, 'updated_at' => $now,
+    ]);
+
+    $deliveryPending = (string) Str::uuid();
+    $deliveryDeadLettered = (string) Str::uuid();
+    $deliveryOther = (string) Str::uuid();
+
+    DB::table('webhook_deliveries')->insert([
+        [
+            'id' => $deliveryPending, 'tenant_id' => $this->tenant->id, 'endpoint_id' => $endpointId,
+            'event_id' => (string) Str::uuid(), 'event_name' => 'subscription.changed',
+            'payload' => json_encode(['subscription_id' => 'sub-1', 'customer_id' => $customer, 'customer_ref' => 'ventstudio:tenant_42']),
+            'status' => 'pending', 'attempts' => 0, 'dead_lettered_at' => null,
+            'created_at' => $now, 'updated_at' => $now,
+        ],
+        // A holtlevél él a legtovább — pont ezért nem szabad kihagyni.
+        [
+            'id' => $deliveryDeadLettered, 'tenant_id' => $this->tenant->id, 'endpoint_id' => $endpointId,
+            'event_id' => (string) Str::uuid(), 'event_name' => 'subscription.changed',
+            'payload' => json_encode(['subscription_id' => 'sub-1', 'customer_id' => $customer, 'customer_ref' => 'ventstudio:tenant_42']),
+            'status' => 'dead_lettered', 'attempts' => 6, 'dead_lettered_at' => $now,
+            'created_at' => $now, 'updated_at' => $now,
+        ],
+        [
+            'id' => $deliveryOther, 'tenant_id' => $this->tenant->id, 'endpoint_id' => $endpointId,
+            'event_id' => (string) Str::uuid(), 'event_name' => 'subscription.changed',
+            'payload' => json_encode(['subscription_id' => 'sub-other', 'customer_id' => $this->colleague, 'customer_ref' => 'ventstudio:tenant_99']),
+            'status' => 'pending', 'attempts' => 0, 'dead_lettered_at' => null,
+            'created_at' => $now, 'updated_at' => $now,
+        ],
+    ]);
+
+    Artisan::call('ventpay:forget-customer', ['customer' => $customer, '--tenant' => $this->tenant->id, '--force' => true]);
+
+    expect(json_decode((string) DB::table('outbox_events')->where('id', $outboxMatching)->value('payload'), true)['customer_ref'])->toBe('[forgotten]')
+        ->and(json_decode((string) DB::table('outbox_events')->where('id', $outboxNoRef)->value('payload'), true))->not->toHaveKey('customer_ref')
+        ->and(json_decode((string) DB::table('outbox_events')->where('id', $outboxOther)->value('payload'), true)['customer_ref'])->toBe('ventstudio:tenant_99')
+        ->and(json_decode((string) DB::table('webhook_deliveries')->where('id', $deliveryPending)->value('payload'), true)['customer_ref'])->toBe('[forgotten]')
+        ->and(json_decode((string) DB::table('webhook_deliveries')->where('id', $deliveryDeadLettered)->value('payload'), true)['customer_ref'])->toBe('[forgotten]')
+        ->and(json_decode((string) DB::table('webhook_deliveries')->where('id', $deliveryOther)->value('payload'), true)['customer_ref'])->toBe('ventstudio:tenant_99');
+});
+
+it('másodszor futtatva a customer_ref-kitisztítás is nullát jelent', function () {
+    $customer = app(Customers::class)->create('Szabó Éva', null, 'app:user-88')->id;
+
+    $now = now();
+
+    DB::table('outbox_events')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'name' => 'subscription.changed',
+        'payload' => json_encode(['subscription_id' => 'sub-2', 'customer_id' => $customer, 'customer_ref' => 'ventstudio:tenant_42']),
+        'created_at' => $now, 'updated_at' => $now,
+    ]);
+
+    $this->artisan('ventpay:forget-customer', ['customer' => $customer, '--tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful()
+        ->expectsOutputToContain('1 outbox customer_ref(s)');
+
+    $this->artisan('ventpay:forget-customer', ['customer' => $customer, '--tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful()
+        // One expectation: both counts are on the same output line, and a
+        // matched line is consumed by the first expectation that finds it.
+        ->expectsOutputToContain('0 outbox customer_ref(s), 0 webhook delivery customer_ref(s)');
 });
 
 it('bérlő nélkül nem fut', function () {

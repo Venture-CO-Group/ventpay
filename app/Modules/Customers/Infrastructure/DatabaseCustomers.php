@@ -7,6 +7,7 @@ namespace App\Modules\Customers\Infrastructure;
 use App\Modules\Customers\Domain\BillingAddressRef;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\CustomerRef;
+use App\Modules\Customers\Domain\ExternalRef;
 use App\Modules\Customers\Domain\TaxIdentityRef;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -32,6 +33,10 @@ final class DatabaseCustomers implements Customers
 
     public function create(string $name, ?string $email = null, ?string $externalRef = null): CustomerRef
     {
+        // Before anything is written: a rejected reference must leave no row
+        // behind for the caller to retry over.
+        ExternalRef::assertValid($externalRef);
+
         $id = (string) Str::uuid();
         $now = Date::now();
 

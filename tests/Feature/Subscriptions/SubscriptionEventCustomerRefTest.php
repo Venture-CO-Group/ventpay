@@ -136,3 +136,49 @@ it('hivatkozás nélküli ügyfélnél a customer_ref null minden előfizetés-e
             ->and($payload['customer_ref'])->toBeNull();
     }
 });
+
+it('customerRefFor NEM olvassa ki még egyszer a customer_id-t egy már betöltött soron — nincs plusz SELECT az applyDueSchedules ciklusban', function () {
+    // `applyDueSchedules()` egy söprés: minden esedékes sorra lefut, és egy
+    // felesleges SELECT itt nem egy, hanem N-szer fut le. `applySchedule()`
+    // már betölti a teljes előfizetés-sort (`$subscription = $this->row(...)`),
+    // aminek van `customer_id` oszlopa — a `customer_id` és a `customer_ref`
+    // mezőnek EBBŐL kell jönnie, nem egy újabb lekérdezésből.
+    $context = app(TenantContext::class);
+    $catalogue = app(Catalogue::class);
+    $subscriptions = app(Subscriptions::class);
+
+    $tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
+    $context->bind($tenant->id);
+
+    $huf = new Currency('HUF', 0);
+    $plan = $catalogue->createPlan('ventstudio', 'pro', 'Pro');
+
+    $first = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice($first->id, $huf, 'month', PricingModel::Flat, Money::of(11_900, $huf));
+    $catalogue->publish($first->id);
+
+    $second = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice($second->id, $huf, 'month', PricingModel::Flat, Money::of(14_900, $huf));
+    $catalogue->publish($second->id);
+
+    $customerId = app(Customers::class)->create('Kovács Bt.', null, 'ventstudio:tenant_77')->id;
+
+    Carbon::setTestNow(Carbon::parse('2026-03-01T10:00:00Z'));
+
+    $subscription = $subscriptions->create($customerId, $first->id, 'HUF')->id;
+    $subscriptions->transition($subscription, SubscriptionState::Active, 'fizetve');
+    $subscriptions->scheduleChange($subscription, $second->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T10:00:01Z'));
+
+    $customerIdSelects = [];
+
+    DB::listen(function ($query) use (&$customerIdSelects): void {
+        if (str_contains($query->sql, 'select "customer_id" from "subscriptions"')) {
+            $customerIdSelects[] = $query->sql;
+        }
+    });
+
+    expect($subscriptions->applyDueSchedules())->toBe(1)
+        ->and($customerIdSelects)->toBe([]);
+});
