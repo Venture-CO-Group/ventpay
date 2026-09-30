@@ -689,6 +689,67 @@ it('a SZIVÁRGÁS miatti forgatás AZONNAL vág, átfedés nélkül', function (
     });
 });
 
+it('a customer_ref a VEZETÉKEN is megjelenik, aláírva', function () {
+    // M6 family-integration: a fogyasztó app a MI `customer_id`-nkat nem
+    // ismeri, csak a saját hivatkozását — ez a mező azért megy ki, hogy a
+    // `subscription.changed`-ből tudja, melyik saját bérlőjét frissítse.
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventcookie:tenant_42',
+        'from' => 'active',
+        'to' => 'past_due',
+        'reason' => 'payment failed',
+    ], outbox_event_id('customer-ref'));
+    $this->sender->deliverDue();
+
+    Http::assertSent(function ($request) use ($endpoint): bool {
+        $signature = $request->header('X-VentPay-Signature')[0] ?? '';
+        [$t, $v1] = explode(',', $signature);
+        $timestamp = substr($t, 2);
+        $expected = hash_hmac(
+            'sha256',
+            $timestamp.'.'.$request->body(),
+            app(EndpointSecret::class)->for($endpoint->id, 1),
+        );
+
+        $body = json_decode($request->body(), true);
+
+        return hash_equals($expected, substr($v1, 3))
+            && $body['customer_ref'] === 'ventcookie:tenant_42';
+    });
+});
+
+it('a customer_ref híján a RÉGI outbox-esemény is kézbesíthető marad — visszafelé kompatibilis', function () {
+    // Egy régebbi `subscription.changed` sor a bevezetés előtti alakot
+    // hordozza: nincs `customer_ref` a payloadjában. A `PublishedPayload`
+    // engedélyező listája ezt a mezőt is felveszi, de egy HIÁNYZÓ kulcsot nem
+    // talál ki — a kézbesítés attól még sikeres, csak a mező marad el.
+    Http::fake(['https://ventsign.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventsign.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-old',
+        'customer_id' => 'cust-old',
+        'from' => 'active',
+        'to' => 'past_due',
+        'reason' => 'payment failed',
+    ], outbox_event_id('pre-existing'));
+    $this->sender->deliverDue();
+
+    expect(DB::table('webhook_deliveries')->where('status', 'delivered')->count())->toBe(1);
+
+    $payload = json_decode((string) DB::table('webhook_deliveries')->value('payload'), true);
+
+    expect($payload)->not->toHaveKey('customer_ref')
+        ->and($payload['subscription_id'])->toBe('sub-old');
+});
+
 it('a BEHAJTÁSI események eljutnak a fogyasztóhoz', function () {
     // Kibocsátva az M4.2 óta, fogyasztó nélkül. Nélkülük a vevő a szolgáltatás
     // megszűnésekor értesül először arról, hogy a fizetése elakadt.

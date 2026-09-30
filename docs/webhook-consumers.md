@@ -76,18 +76,6 @@ A `dunning.recovered` / `.exhausted` `reason` mezője `[not published]` — a
 nyelvi szabály (szabad szöveg nem megy ki) szerint, akkor is, ha egy kód áll
 benne. Ha egy fogyasztónak kell az ok, azt külön, kódlistaként vesszük fel.
 
-### 3.0.2 `payment.refund_reversed` és `dispute.won.funds_withdrawn` (2026-09-29)
-
-**Új esemény: `payment.refund_reversed`** (HUMAN-QUEUE #37). Egy visszatérítés
-kimehet (`payment.refunded`), és utólag elbukhat — például megszűnt kártyán. A
-pénz ilyenkor visszajön, és a vevőnek újra jár. Aki a `payment.refunded`-re
-épít (pl. „visszautaltuk” üzenet), annak ezt is hallania kell. Mezők:
-`payment_id`, `refund_id`, `amount_minor`, `currency`.
-
-**Új mező: `dispute.won.funds_withdrawn`** (HUMAN-QUEUE #28). Egy lezárt
-inquiry is `won`-ként zárul, pedig pénz sosem ment el. `false` esetén nem egy
-visszanyert chargebackről van szó.
-
 ### 3.0 A `billing_document.*` események forrása (M6.4b)
 
 A `billing_document.finalized`, `.paid` és `.voided` mostantól `source` mezőt
@@ -103,6 +91,115 @@ Egy jóváírt token-rendelés fel nem használt tokenjeit a ventPay visszavonja
 tárcából; ez `token_wallet.debited` eseményként érkezik, `revoke:` előtagú
 `consumption_key`-jel. Ez nem a fogyasztó app fogyasztása — az előtag foglalt,
 az app maga ilyen kulcsot nem küldhet.
+
+### 3.0.2 `payment.refund_reversed` és `dispute.won.funds_withdrawn` (2026-09-29)
+
+**Új esemény: `payment.refund_reversed`** (HUMAN-QUEUE #37). Egy visszatérítés
+kimehet (`payment.refunded`), és utólag elbukhat — például megszűnt kártyán. A
+pénz ilyenkor visszajön, és a vevőnek újra jár. Aki a `payment.refunded`-re
+épít (pl. „visszautaltuk” üzenet), annak ezt is hallania kell. Mezők:
+`payment_id`, `refund_id`, `amount_minor`, `currency`.
+
+**Új mező: `dispute.won.funds_withdrawn`** (HUMAN-QUEUE #28). Egy lezárt
+inquiry is `won`-ként zárul, pedig pénz sosem ment el. `false` esetén nem egy
+visszanyert chargebackről van szó.
+
+### 3.0.3 Új mező: `customer_ref` a jogosultság- és előfizetés-eseményeken (M6 family-integration, 2026-09-29)
+
+Egy `entitlement.changed` vagy `subscription.*` webhook eddig csak a **ventPay
+saját** `customer_id`-ját vitte — azt az azonosítót, amit MI adtunk ki. Egy
+fogyasztó app viszont a SAJÁT hivatkozását ismeri, amit `create()`-kor adott át
+(`customers.external_ref`, pl. `ventcookie:tenant_42`), és amivel a
+`GET /v1/entitlements?customer_ref=…`-t hívja. `customer_id`-ból önmagában nem
+derül ki, MELYIK saját bérlőjét kell frissíteni — ez a hiba, amit egy család-app
+(elsőként a ventCookie) a bevezetéssel jelzett.
+
+A `customer_ref` mostantól minden ilyen esemény payloadjában ott van, a lista
+végén (a kulcsok sorrendje a `ventpay.webhooks.published_fields` lista
+sorrendje — 3.0.0):
+
+- `entitlement.changed`
+- `subscription.changed`
+- `subscription.canceled`
+
+**Az alakja `<app-előtag>:<opak-azonosító>`**, pl. `ventcookie:tenant_42` —
+ugyanaz az alak, amit `create()` a `external_ref`-en kikényszerít. Az előtag
+mondja meg, MELYIK család-appé a hivatkozás; enélkül két, ugyanazon a
+bérlőn futó család-app hivatkozása megkülönböztethetetlen lenne egymástól.
+Szabad szöveg és e-mail cím nem érvényes érték — a ventPay ezeket a
+`create()`-nél visszautasítja. Az azonosító rész OPAK: a fogyasztó app belső
+kulcsa, nem ember által olvasható név. Egyetlen kivétel az alak alól a
+`[forgotten]` érték, lásd lent.
+
+**Hiányzó kulcs és `null` érték két KÜLÖNBÖZŐ dolgot jelent — ne keverd őket:**
+
+- **A kulcs HIÁNYZIK** a payloadból: vagy egy régebbi (a bevezetés előtti
+  alakú) kézbesítés — akár egy még várakozó, akár egy már kézbesített sor —,
+  vagy egy `X-VentPay-Attempt` szerint korábbi kísérlet, amit egy retry a
+  bevezetés UTÁN ismételt meg. A `PublishedPayload` egy hiányzó mezőt nem
+  talál ki (3.0.0), tehát egy ilyen kézbesítés attól még sikeresen megy ki.
+  **Ez ISMERETLEN, nem `null`**: nem tudod, volt-e valaha hivatkozása az
+  ügyfélnek — kérdezd vissza a `/v1`-en.
+- **A kulcs OTT VAN, de az érték `null`**: a ventPay tudja a választ, és a
+  válasz az, hogy ennek az ügyfélnek NINCS hivatkozása nálunk — vagy mert a
+  fogyasztó app soha nem adott át egyet `create()`-kor, vagy mert az ügyfelet
+  azóta elfelejtettük (GDPR-törlés, `ventpay:forget-customer`) és a törlés a
+  hivatkozást is kiürítette. **Csak ez az eset mond bármit `create()`-ről** —
+  egy hiányzó kulcs nem.
+- **Az érték `[forgotten]`**: az ügyfelet elfelejtettük, és ez a kézbesítés a
+  törlés ELŐTT állt sorba (újrapróbált vagy holtlevélből újraküldött esemény);
+  a törlés a már tárolt payloadban is kicserélte a hivatkozást. Ne kérdezz
+  vissza vele, és ne kezeld hibának: a helyi hivatkozást a saját
+  GDPR-folyamatod szerint kezeld. Kettőspont nincs benne, tehát a saját-előtag
+  szabály (lent) amúgy is kiszűri.
+
+**Egy fogyasztó app csak a SAJÁT előtagú `customer_ref`-eket dolgozza fel, a
+többit figyelmen kívül hagyja.** Egy bérlő MINDEN feliratkozott végpontja
+megkapja a jogosultság- és előfizetés-eseményeket — a `customer_ref` NEM egy
+szűrő a kézbesítésben, hanem egy mező a payloadban. Ha ugyanazon a bérlőn két
+család-app fut, mindkettő végpontja látja a másik app hivatkozását is; ez a
+ventPay szándékos, dokumentált viselkedése (HUMAN-QUEUE #101 — végpontonkénti
+app-/előtag-szűrő tulajdonosi döntésre vár), és amíg ez nem változik, a
+szűrésnek a fogyasztó oldalon kell történnie: egy `ventsign:…` előtagú
+hivatkozású eseményt a ventCookie kódja nézze meg és lépjen tovább, ne
+próbálja értelmezni.
+
+**A `customer_ref` NEM felhatalmazási alap — csak azt mondja meg, KIT
+kérdezz vissza.** Az, hogy egy esemény a te előtagoddal érkezett, nem
+bizonyítja, hogy a benne szereplő ügyfél valóban a TE nyilvántartásodban van,
+vagy hogy a hívó jogosult rá — ezt a visszakérdezés (`GET /v1/entitlements`,
+service tokennel, `entitlements.read` scope-pal) dönti el, nem a payload.
+
+**Ez bővítés, nem törés**: egyetlen korábban kimenő mező sem szűnt meg,
+és egy `customer_ref` nélküli régi kézbesítés — lásd fent — attól még
+sikeresen megy ki.
+
+**Az ajánlott feldolgozás egy `entitlement.changed` vagy `subscription.*`
+eseményre** — ez nem újdonság, csak most van kimondva egy helyen:
+
+1. **Ellenőrizd az aláírást** (1. fejezet). Egy ellenőrizetlen payload nem
+   trigger, hanem bárki állítása.
+2. **Dedupe-olj az `X-VentPay-Event-Id`-n** (2. fejezet). Ugyanaz az esemény
+   többször is megérkezhet — újrapróbálás, holtlevél-visszatétel — és minden
+   kísérlet ugyanazt az azonosítót viszi.
+3. **Nézd meg a `customer_ref` előtagját, és ha nem a tiéd, állj meg itt.**
+   Egy másik család-app hivatkozása nem a te dolgod, még akkor sem, ha a
+   payload egyébként érvényes és alá van írva.
+4. **Az eseményt TRIGGERKÉNT kezeld, nem adatforrásként** (3. fejezet: a
+   sorrend sincs ígérve). A payload elég ahhoz, hogy eldöntsd, KIRŐL szól — a
+   `customer_ref`-ből —, de a friss állapotot mindig kérdezd vissza:
+   `GET /v1/entitlements?customer_ref=<a payload customer_ref mezője>`.
+5. **Küldd az utoljára eltárolt `ETag`-et `If-None-Match`-ként.** `304` esetén
+   a nálad lévő pillanatkép még érvényes, törzs nélkül; ezt egy generált
+   kliensnek külön kezelnie kell. `200` esetén az új pillanatkép (és `ETag`)
+   lecseréli a régit.
+6. **`404` a visszakérdezésre**: nincs ilyen hivatkozású ügyfél ebben a
+   bérlőben. Ez NEM azt jelenti, hogy az ügyfél jogosultság nélküli — az egy
+   `200`, `access: revoked` (spec 15.3) —, hanem hogy a hivatkozás ismeretlen
+   nálunk. Ilyenkor **ne adj hozzáférést**, és **ne írd felül vakon a helyi
+   állapotot**: egy 404 jele lehet egy elgépelt vagy még be nem állított
+   `customer_ref`-nek is, és egy ilyen válasz alapján törölt vagy nullázott
+   helyi rekord egy elírás miatt veszíti el a hozzáférését.
 
 ## 3.1 Kulcsforgatás — és ami szivárgáskor történik
 

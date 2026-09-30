@@ -122,6 +122,46 @@ it('a VÁLTOZÁS pillanatképet és eseményt ír', function () {
         ->and(DB::table('outbox_events')->where('name', 'entitlement.changed')->count())->toBe(2);
 });
 
+it('az entitlement.changed esemény a fogyasztó app SAJÁT hivatkozását is viszi (customer_ref)', function () {
+    // A ventPay belső azonosítóját a fogyasztó app nem ismeri — csak a saját
+    // hivatkozását, amivel a `/v1/entitlements?customer_ref=…`-t hívja. A
+    // `customer_id` önmagában nem elég ahhoz, hogy egy webhookból tudja,
+    // MELYIK saját bérlőjét frissítse.
+    $this->entitlements->forCustomer($this->customer);
+
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::PastDue, 'teszt');
+    Cache::flush();
+    $this->entitlements->forCustomer($this->customer);
+
+    $event = DB::table('outbox_events')->where('name', 'entitlement.changed')->latest('created_at')->first();
+    $payload = json_decode((string) $event->payload, true);
+
+    expect($payload)->toHaveKey('customer_ref')
+        ->and($payload['customer_ref'])->toBe('ventstudio:tenant_42');
+});
+
+it('hivatkozás nélküli ügyfélnél a customer_ref null, nem hiányzik', function () {
+    $bare = app(Customers::class)->create('Nincs hivatkozás Kft.')->id;
+    $subscription = app(Subscriptions::class)->create(
+        customerId: $bare,
+        planVersionId: $this->versionId,
+        currency: 'HUF',
+    )->id;
+
+    app(Subscriptions::class)->transition($subscription, SubscriptionState::Active, 'teszt: aktiválás');
+    $this->entitlements->forCustomer($bare);
+
+    $event = DB::table('outbox_events')
+        ->where('name', 'entitlement.changed')
+        ->whereRaw("payload->>'customer_id' = ?", [$bare])
+        ->latest('created_at')
+        ->first();
+    $payload = json_decode((string) $event->payload, true);
+
+    expect($payload)->toHaveKey('customer_ref')
+        ->and($payload['customer_ref'])->toBeNull();
+});
+
 it('a VÁLTOZATLAN jogosultság nem ír sem sort, sem eseményt', function () {
     // Ez a packet legfontosabb szabálya. Egy minden lekérdezésre kiadott
     // esemény megtanítja a fogyasztó appot arra, hogy ne figyeljen oda — és

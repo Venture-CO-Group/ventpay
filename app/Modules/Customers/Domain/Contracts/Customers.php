@@ -31,6 +31,18 @@ interface Customers
     public function findByExternalRef(string $externalRef): ?CustomerRef;
 
     /**
+     * The reference the consuming app gave this customer at `create()` — the
+     * reverse of `findByExternalRef()`.
+     *
+     * A webhook only ever carries OUR `customer_id`; a family app that only
+     * knows ITS OWN reference (the one it queries `/v1/entitlements` and
+     * `/v1/tokens/balance` with) cannot tell which of its own tenants a
+     * change is about without this. Null when none was recorded, which a
+     * producer publishes as-is rather than guessing.
+     */
+    public function externalRefOf(string $customerId): ?string;
+
+    /**
      * Records where the customer is, which is what decides the tax treatment
      * (spec 11.1) and what appears on the invoice.
      */

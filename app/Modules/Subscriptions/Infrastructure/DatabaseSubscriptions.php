@@ -687,6 +687,8 @@ final class DatabaseSubscriptions implements Subscriptions
             // retention reaches them, and never to `reason`.
             $this->recordEvent($subscriptionId, $from, $to, $reason, $actor, $code ?? ChangeReason::System, $note);
 
+            $customerId = (string) $row->customer_id;
+
             $this->outbox->record(new OutboxEvent($this->eventNameFor($to), [
                 'subscription_id' => $subscriptionId,
                 // Who it is about. A consumer that has to look the customer up
@@ -694,10 +696,11 @@ final class DatabaseSubscriptions implements Subscriptions
                 // did exactly that (entitlements) silently stopped reacting
                 // when the field was missing, because there was nothing to
                 // look up with.
-                'customer_id' => $this->customerIdFor($subscriptionId),
+                'customer_id' => $customerId,
                 'from' => $from->value,
                 'to' => $to->value,
                 'reason' => $reason,
+                'customer_ref' => $this->customerRefFor($customerId),
             ]));
 
             if ($from === SubscriptionState::Paused && $to !== SubscriptionState::Canceled) {
@@ -903,7 +906,7 @@ final class DatabaseSubscriptions implements Subscriptions
             // that stops, not the service (spec 9.4).
             $this->machine->assert($from, SubscriptionState::Canceled, $reason);
 
-            $this->database->connection()->transaction(function () use ($subscriptionId, $reason, $from): void {
+            $this->database->connection()->transaction(function () use ($subscriptionId, $reason, $from, $row): void {
                 $marked = $this->table('subscriptions')
                     ->where('id', $subscriptionId)
                     ->where('state', $from->value)
@@ -936,11 +939,14 @@ final class DatabaseSubscriptions implements Subscriptions
                 // The code, not the words. The outbox goes to consumers
                 // outside this system and keeps its payload for a month; a
                 // person's sentence about a customer has no business on it.
+                $customerId = (string) $row->customer_id;
+
                 $this->outbox->record(new OutboxEvent('subscription.changed', [
                     'subscription_id' => $subscriptionId,
-                    'customer_id' => $this->customerIdFor($subscriptionId),
+                    'customer_id' => $customerId,
                     'change' => 'cancel_at_period_end',
                     'reason' => ChangeReason::CustomerRequest->value,
+                    'customer_ref' => $this->customerRefFor($customerId),
                 ]));
             });
 
@@ -1108,11 +1114,14 @@ final class DatabaseSubscriptions implements Subscriptions
                 $reason,
             );
 
+            $customerId = (string) $held->customer_id;
+
             $this->outbox->record(new OutboxEvent('subscription.changed', [
                 'subscription_id' => $subscriptionId,
-                'customer_id' => $this->customerIdFor($subscriptionId),
+                'customer_id' => $customerId,
                 'change' => 'cancellation_revoked',
                 'reason' => ChangeReason::CustomerRequest->value,
+                'customer_ref' => $this->customerRefFor($customerId),
             ]));
         });
 
@@ -1622,12 +1631,15 @@ final class DatabaseSubscriptions implements Subscriptions
                 $note,
             );
 
+            $customerId = (string) $row->customer_id;
+
             $this->outbox->record(new OutboxEvent('subscription.changed', [
                 'subscription_id' => $subscriptionId,
-                'customer_id' => $this->customerIdFor($subscriptionId),
+                'customer_id' => $customerId,
                 'change' => 'plan_version',
                 'plan_version_id' => $planVersionId,
                 'effective' => 'immediately',
+                'customer_ref' => $this->customerRefFor($customerId),
             ]));
 
             $this->audit->record(
@@ -2187,11 +2199,14 @@ final class DatabaseSubscriptions implements Subscriptions
                 'updated_at' => $now,
             ]);
 
+            $customerId = (string) $subscription->customer_id;
+
             $this->outbox->record(new OutboxEvent('subscription.changed', [
                 'subscription_id' => $subscriptionId,
-                'customer_id' => $this->customerIdFor($subscriptionId),
+                'customer_id' => $customerId,
                 'change' => 'plan_version',
                 'plan_version_id' => (string) $schedule->plan_version_id,
+                'customer_ref' => $this->customerRefFor($customerId),
             ]));
 
             $this->audit->record(
@@ -2268,16 +2283,25 @@ final class DatabaseSubscriptions implements Subscriptions
     }
 
     /**
-     * Who a subscription belongs to.
+     * The family app's OWN reference for a customer — `customer_id` names our
+     * record, not theirs (M6 family-integration).
      *
-     * Read here rather than threaded through every closure: the alternative
-     * was five different local variables, four of which were not in scope
-     * where the event is built — and a missing customer id on an event is not
-     * a crash, it is a consumer that quietly stops reacting.
+     * Takes the id, not the subscription: every call site already holds the
+     * row a state change reads and writes against (`row()`'s result, or the
+     * lock a resume takes), and `customer_id` never changes on it. Reading it
+     * a second time — once for `customer_id` and again inside this method for
+     * `customer_ref` — was two SELECTs a `subscription.changed` payload has
+     * no reason to cost, and `applyDueSchedules()` pays it once per due
+     * schedule in the sweep, not once in the whole request.
+     *
+     * Through the Customers contract, not the table: the module boundary is
+     * crossed by a Domain query, never by reading another module's columns
+     * directly. Null when the customer carries no reference, published as-is
+     * rather than guessed at.
      */
-    private function customerIdFor(string $subscriptionId): string
+    private function customerRefFor(string $customerId): ?string
     {
-        return (string) $this->table('subscriptions')->where('id', $subscriptionId)->value('customer_id');
+        return $this->customers->externalRefOf($customerId);
     }
 
     private function row(string $subscriptionId): object

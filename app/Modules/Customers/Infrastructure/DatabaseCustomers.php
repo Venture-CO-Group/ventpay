@@ -7,6 +7,7 @@ namespace App\Modules\Customers\Infrastructure;
 use App\Modules\Customers\Domain\BillingAddressRef;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\CustomerRef;
+use App\Modules\Customers\Domain\ExternalRef;
 use App\Modules\Customers\Domain\TaxIdentityRef;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -32,6 +33,10 @@ final class DatabaseCustomers implements Customers
 
     public function create(string $name, ?string $email = null, ?string $externalRef = null): CustomerRef
     {
+        // Before anything is written: a rejected reference must leave no row
+        // behind for the caller to retry over.
+        ExternalRef::assertValid($externalRef);
+
         $id = (string) Str::uuid();
         $now = Date::now();
 
@@ -80,6 +85,13 @@ final class DatabaseCustomers implements Customers
         return $row === null
             ? null
             : new CustomerRef((string) $row->id, (string) $row->name, $row->external_ref);
+    }
+
+    public function externalRefOf(string $customerId): ?string
+    {
+        $ref = $this->table('customers')->where('id', $customerId)->value('external_ref');
+
+        return is_string($ref) && $ref !== '' ? $ref : null;
     }
 
     public function setBillingAddress(
