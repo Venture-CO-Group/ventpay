@@ -127,7 +127,9 @@ ugyanaz az alak, amit `create()` a `external_ref`-en kikényszerít. Az előtag
 mondja meg, MELYIK család-appé a hivatkozás; enélkül két, ugyanazon a
 bérlőn futó család-app hivatkozása megkülönböztethetetlen lenne egymástól.
 Szabad szöveg és e-mail cím nem érvényes érték — a ventPay ezeket a
-`create()`-nél visszautasítja, tehát egy meglévő ügyfélen sem fordulhatnak elő.
+`create()`-nél visszautasítja. Az azonosító rész OPAK: a fogyasztó app belső
+kulcsa, nem ember által olvasható név. Egyetlen kivétel az alak alól a
+`[forgotten]` érték, lásd lent.
 
 **Hiányzó kulcs és `null` érték két KÜLÖNBÖZŐ dolgot jelent — ne keverd őket:**
 
@@ -144,6 +146,12 @@ Szabad szöveg és e-mail cím nem érvényes érték — a ventPay ezeket a
   azóta elfelejtettük (GDPR-törlés, `ventpay:forget-customer`) és a törlés a
   hivatkozást is kiürítette. **Csak ez az eset mond bármit `create()`-ről** —
   egy hiányzó kulcs nem.
+- **Az érték `[forgotten]`**: az ügyfelet elfelejtettük, és ez a kézbesítés a
+  törlés ELŐTT állt sorba (újrapróbált vagy holtlevélből újraküldött esemény);
+  a törlés a már tárolt payloadban is kicserélte a hivatkozást. Ne kérdezz
+  vissza vele, és ne kezeld hibának: a helyi hivatkozást a saját
+  GDPR-folyamatod szerint kezeld. Kettőspont nincs benne, tehát a saját-előtag
+  szabály (lent) amúgy is kiszűri.
 
 **Egy fogyasztó app csak a SAJÁT előtagú `customer_ref`-eket dolgozza fel, a
 többit figyelmen kívül hagyja.** Egy bérlő MINDEN feliratkozott végpontja

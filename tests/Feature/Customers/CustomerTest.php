@@ -57,6 +57,18 @@ it('a külső hivatkozásban NEM lehet kukac — az e-mail cím személyes adat,
         ->toThrow(InvalidArgumentException::class);
 });
 
+it('az elutasított külső hivatkozás NEM kerül a hibaüzenetbe — az éppen személyes adat lehet', function () {
+    // Az üzenet naplóba, failed_jobs-ba és hibajelentésbe megy: amit a
+    // formátum-ellenőrzés elutasít, az tipikusan egy e-mail cím vagy név.
+    try {
+        $this->customers->create('Email Kft.', null, 'ventstudio:anna@example.test');
+        $this->fail('The reference should have been refused.');
+    } catch (InvalidArgumentException $e) {
+        expect($e->getMessage())->not->toContain('anna@example.test')
+            ->and($e->getMessage())->not->toContain('anna');
+    }
+});
+
 it('a külső hivatkozás üresen és kettőspont nélkül is elutasított', function () {
     expect(fn () => $this->customers->create('Üres Kft.', null, ''))
         ->toThrow(InvalidArgumentException::class)

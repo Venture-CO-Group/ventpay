@@ -38,7 +38,10 @@ final class ExternalRef
 
         if (preg_match(self::FORMAT, $value) !== 1) {
             throw new InvalidArgumentException(
-                "'{$value}' is not a valid external_ref: expected '<app-prefix>:<opaque-id>' ".
+                // The value itself is NOT quoted back: what this refuses is
+                // precisely an e-mail address or a name, and an exception
+                // message travels to the log, failed_jobs and error reports.
+                'The external_ref is not valid: expected \'<app-prefix>:<opaque-id>\' '.
                 "(e.g. 'ventcookie:tenant_42') — an opaque id, not free text or an e-mail address."
             );
         }

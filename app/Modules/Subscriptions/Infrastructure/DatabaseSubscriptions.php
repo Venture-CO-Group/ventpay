@@ -2283,14 +2283,6 @@ final class DatabaseSubscriptions implements Subscriptions
     }
 
     /**
-     * Who a subscription belongs to.
-     *
-     * Read here rather than threaded through every closure: the alternative
-     * was five different local variables, four of which were not in scope
-     * where the event is built — and a missing customer id on an event is not
-     * a crash, it is a consumer that quietly stops reacting.
-     */
-    /**
      * The family app's OWN reference for a customer — `customer_id` names our
      * record, not theirs (M6 family-integration).
      *
