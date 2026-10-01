@@ -43,8 +43,11 @@ use Throwable;
  *
  * The two legs are built so the probe cannot be gamed by a consumer that
  * special-cases the shape of a probe rather than actually verifying a
- * signature (SHOULD #1): neither leg's body names which one it is — a
- * `nonce` correlates them in a consumer's own logs instead — both carry
+ * signature (SHOULD #1): neither leg's body names which one it is, and each
+ * carries its OWN random `nonce` (owner review, PR #97) rather than a single
+ * value shared between them — a consumer deduplicating on a body hash or on
+ * the nonce itself must not be able to treat the two legs as one request,
+ * answer it once, and have that one answer counted for both. Both legs carry
  * `X-VentPay-Attempt: 1`, and the tampered leg's signature covers bytes that
  * are never actually sent (a fresh random 32 bytes, hex-encoded) under its
  * own timestamp, rather than reusing the valid leg's signature over the
@@ -114,12 +117,12 @@ final readonly class HttpWebhookProbe implements WebhookProbe
             return $this->failed($endpoint->id, 'address_refused');
         }
 
-        $document = $this->document($setupId);
         $secret = $this->secrets->for($endpoint->id, $endpoint->secretVersion);
 
+        $validDocument = $this->document($setupId);
         $validTimestamp = Date::now()->getTimestamp();
-        $validSignature = WebhookSignature::sign($validTimestamp, $document, $secret);
-        $validStatus = $this->send($endpoint, $validTimestamp, $document, $validSignature);
+        $validSignature = WebhookSignature::sign($validTimestamp, $validDocument, $secret);
+        $validStatus = $this->send($endpoint, $validTimestamp, $validDocument, $validSignature);
 
         if ($validStatus === null) {
             return $this->failed($endpoint->id, 'valid_leg_unreachable');
@@ -133,14 +136,19 @@ final readonly class HttpWebhookProbe implements WebhookProbe
             return $this->failed($endpoint->id, 'valid_leg_failed');
         }
 
-        // The SAME document as the valid leg — nothing in the body says
-        // which leg this is — signed over bytes that are never actually
-        // sent (a fresh random value), under its own timestamp, rather than
-        // reusing the valid leg's signature over the valid body.
+        // The SAME SHAPE as the valid leg — nothing in the body says which
+        // leg this is — but its OWN nonce (owner review, PR #97): a
+        // consumer that deduplicates on a body hash, or on the nonce itself,
+        // must not be able to treat the two legs as one request and fake a
+        // `passed` outcome by answering the first and reusing that answer
+        // for the second. Signed over bytes that are never actually sent (a
+        // fresh random value), under its own timestamp, rather than reusing
+        // the valid leg's signature over the valid body.
+        $tamperedDocument = $this->document($setupId);
         $tamperedTimestamp = Date::now()->getTimestamp();
         $neverSent = bin2hex(random_bytes(32));
         $tamperedSignature = WebhookSignature::sign($tamperedTimestamp, $neverSent, $secret);
-        $tamperedStatus = $this->send($endpoint, $tamperedTimestamp, $document, $tamperedSignature);
+        $tamperedStatus = $this->send($endpoint, $tamperedTimestamp, $tamperedDocument, $tamperedSignature);
 
         return match (true) {
             $tamperedStatus === null => $this->failed($endpoint->id, 'tampered_leg_unreachable'),
@@ -223,10 +231,14 @@ final readonly class HttpWebhookProbe implements WebhookProbe
         $raw = [
             'event' => 'webhook.test',
             'test' => true,
-            // Correlates the two legs of ONE probe attempt in a consumer's
-            // own logs — never which leg is which (SHOULD #1): the body is
-            // identical in shape for both, so a consumer cannot special-case
-            // the "valid" one instead of verifying the signature.
+            // Freshly generated on EVERY call — one per leg, never shared
+            // between the two (owner review, PR #97): a value common to both
+            // legs would let a consumer that deduplicates on it, or on a
+            // body hash, treat them as one request and answer only once,
+            // faking a `passed` result. Never says which leg it is either
+            // (SHOULD #1): the body is identical in shape for both, so a
+            // consumer cannot special-case the "valid" one instead of
+            // verifying the signature.
             'nonce' => (string) Str::uuid(),
             'setup_id' => $setupId,
         ];

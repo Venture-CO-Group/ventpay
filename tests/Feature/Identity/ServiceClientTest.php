@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use App\Modules\Identity\Domain\Contracts\ServiceTokenVerifier;
 use App\Modules\Identity\Domain\InvalidServiceToken;
-use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
@@ -19,7 +18,7 @@ beforeEach(function () {
     $this->alpha = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
 
     $this->context->bind($this->alpha->id);
-    $this->client = ServiceClient::create([
+    $this->client = active_service_client([
         'client_id' => 'ventos',
         'name' => 'ventOS reporting',
         'scopes' => ['reporting.read', 'entitlements.read'],

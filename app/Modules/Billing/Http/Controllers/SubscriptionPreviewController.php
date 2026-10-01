@@ -8,6 +8,7 @@ use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
 use App\Modules\Billing\Domain\Proration\PeriodNotOnBoundary;
 use App\Modules\Billing\Domain\Proration\ProrationResult;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
 use App\Modules\Identity\Domain\PlanAllowList;
 use App\Modules\Identity\Domain\PlanNotAllowed;
@@ -35,6 +36,7 @@ final class SubscriptionPreviewController
         private readonly Subscriptions $subscriptions,
         private readonly Catalogue $catalogue,
         private readonly ServiceClients $serviceClients,
+        private readonly Customers $customers,
     ) {}
 
     public function preview(Request $request, string $subscription): JsonResponse
@@ -190,6 +192,13 @@ final class SubscriptionPreviewController
      * must not learn, through a different status code, that a subscription
      * exists on a plan it may not see: 403 would confirm that, a 404 does
      * not.
+     *
+     * S-b (security review, PR #97): a prefixed client WITHOUT an
+     * allow-list still must not reach another app's customer's subscription
+     * by id — `plan_allow_list` and `customer_ref_prefix` are independent
+     * guards, and this endpoint takes a subscription id directly, never a
+     * `customer_ref`, so `findByExternalRef()`'s own filter never runs for
+     * it. `Customers::visibleToCaller()` is the id-based mirror that does.
      */
     /**
      * @param  list<string>|null  $allowList
@@ -209,6 +218,10 @@ final class SubscriptionPreviewController
         try {
             $subscription = $this->subscriptions->find($subscriptionId);
         } catch (InvalidArgumentException) {
+            abort(404);
+        }
+
+        if (! $this->customers->visibleToCaller($subscription->customerId)) {
             abort(404);
         }
 

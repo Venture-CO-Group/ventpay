@@ -7,7 +7,6 @@ use App\Modules\Catalog\Domain\Contracts\Coupons;
 use App\Modules\Catalog\Domain\Coupons\CouponDuration;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
-use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -32,7 +31,7 @@ beforeEach(function () {
 
     foreach ([$this->alpha, $this->beta] as $tenant) {
         $this->context->bind($tenant->id);
-        ServiceClient::create([
+        active_service_client([
             'client_id' => 'admin',
             'name' => 'Admin console',
             'scopes' => ['subscriptions.read', 'subscriptions.write', 'catalog.read'],

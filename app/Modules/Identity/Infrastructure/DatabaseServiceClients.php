@@ -48,7 +48,7 @@ final readonly class DatabaseServiceClients implements ServiceClients
         string $clientId,
         string $name,
         array $scopes,
-        ?string $customerRefPrefix,
+        string $customerRefPrefix,
         ?array $planAllowList,
         string $actor,
     ): ServiceClientRef {
@@ -68,7 +68,11 @@ final readonly class DatabaseServiceClients implements ServiceClients
 
         $this->assertValidClientId($clientId);
         $this->assertValidName($name);
-        $this->assertPrefixRequired($customerRefPrefix);
+        // REQUIRED is now the parameter's own type (SHOULD #4, PR #97
+        // review): `$customerRefPrefix` is `string`, not `?string` — a
+        // caller cannot pass `null` at all, so there is nothing left for a
+        // runtime "is it present" check to catch. Only the shape is checked
+        // here.
         $this->assertValidPrefix($customerRefPrefix);
         $this->assertValidPlanAllowList($planAllowList);
 
@@ -261,29 +265,6 @@ final readonly class DatabaseServiceClients implements ServiceClients
     {
         if (trim($name) === '' || strlen($name) > 255) {
             throw new InvalidArgumentException('A service client name must be 1-255 characters.');
-        }
-    }
-
-    /**
-     * REQUIRED for a new registration (SHOULD #4, wizard packet 1 review):
-     * every `register()` call from here on names the ONE app-prefix it may
-     * write into `customers.external_ref` — the prefix-protection guard
-     * (`Customers\Domain\ExternalRefPrefixMismatch`) is pointless for a
-     * client that was never told its own prefix, and the wizard always has
-     * one to offer.
-     *
-     * `null` stays valid only for a row this method never wrote — a client
-     * registered before this requirement existed, migrated or seeded
-     * directly. Nothing here can tell a legacy row apart from a new one
-     * except that this method is the gate: once past it, every row this
-     * method EVER creates carries a prefix.
-     */
-    private function assertPrefixRequired(?string $customerRefPrefix): void
-    {
-        if ($customerRefPrefix === null) {
-            throw new InvalidArgumentException(
-                'A customer_ref prefix is required when registering a service client.'
-            );
         }
     }
 

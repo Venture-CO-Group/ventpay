@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Reporting\Domain\Contracts\RevenueReport;
@@ -38,7 +37,7 @@ beforeEach(function () {
 
     $this->context->bind($this->tenant->id);
 
-    ServiceClient::create([
+    active_service_client([
         'client_id' => 'ventos',
         'name' => 'ventOS',
         'scopes' => ['reporting.read'],

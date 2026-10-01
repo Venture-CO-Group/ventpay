@@ -82,6 +82,24 @@ it('helyesen aláírt és rontott aláírású eseményt is küld, ugyanazzal a 
     });
 });
 
+it('a két láb KÜLÖN nonce-ot visz — egy törzs-hash vagy nonce szerint dedupláló fogyasztó nem hamisíthatja az eredményt (owner review, PR #97)', function () {
+    wp_as_member('admin');
+    Http::fake(['https://consumer.test/*' => Http::response('', 200)]);
+
+    $this->probe->probe($this->endpoint->id);
+
+    $nonces = [];
+    Http::assertSent(function ($request) use (&$nonces): bool {
+        $body = json_decode($request->body(), true);
+        $nonces[] = $body['nonce'];
+
+        return true;
+    });
+
+    expect($nonces)->toHaveCount(2)
+        ->and($nonces[0])->not->toBe($nonces[1]);
+});
+
 it('ha a HELYES eseményre 2xx, a RONTOTTRA pedig 4xx jön, az eredmény passed — a hamis szignó a FOGADOTT törzsre nem illeszkedik', function () {
     wp_as_member('admin');
 

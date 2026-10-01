@@ -5,7 +5,6 @@ declare(strict_types=1);
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\ExternalRefPrefixMismatch;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
-use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -40,7 +39,7 @@ beforeEach(function () {
     // (SHOULD #4) — egy LEGACY sor, ami ezt megelőzően jött létre, null
     // előtaggal maradt, és `register()` ma már nem tudna ilyet felvenni. Ez a
     // sor közvetlenül, a kontraktust megkerülve szimulálja azt a sort.
-    ServiceClient::create([
+    active_service_client([
         'client_id' => 'legacy',
         'name' => 'Legacy client',
         'scopes' => [],

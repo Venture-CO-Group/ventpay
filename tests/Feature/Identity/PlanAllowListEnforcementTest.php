@@ -5,7 +5,6 @@ declare(strict_types=1);
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
-use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -68,7 +67,7 @@ beforeEach(function () {
     $catalogue->addPrice($this->otherProVersion->id, $huf, 'month', PricingModel::Flat, Money::of(9_900, $huf));
     $catalogue->publish($this->otherProVersion->id);
 
-    ServiceClient::create([
+    active_service_client([
         'client_id' => 'restricted',
         'name' => 'Restricted app',
         'scopes' => ['catalog.read', 'subscriptions.read', 'subscriptions.write', 'entitlements.read'],
@@ -76,7 +75,7 @@ beforeEach(function () {
         'credential_status' => 'active',
     ]);
 
-    ServiceClient::create([
+    active_service_client([
         'client_id' => 'unrestricted',
         'name' => 'Unrestricted app',
         'scopes' => ['catalog.read', 'subscriptions.read', 'subscriptions.write', 'entitlements.read'],

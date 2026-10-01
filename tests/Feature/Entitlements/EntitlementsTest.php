@@ -6,6 +6,8 @@ use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Entitlements\Domain\Contracts\Entitlements;
+use App\Modules\Entitlements\Domain\EntitlementAccess;
+use App\Modules\Entitlements\Domain\EntitlementSnapshot;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -195,6 +197,44 @@ it('a MÁSODIK lekérdezés a gyorsítótárból jön', function () {
     DB::table('subscriptions')->where('id', $this->subscription)->delete();
 
     expect($this->entitlements->forCustomer($this->customer)->plan)->toBe('pro');
+});
+
+it('egy RÉGI alakú (planId nélküli), gyorsítótárazott pillanatkép nem olvasódik be — verziózott kulcs (S-a, PR #97 review)', function () {
+    // A `planId` mező (B1, wizard packet 1) bevezetése ELŐTTI pillanatkép
+    // szimulálva: Reflection-nel egy TÉNYLEGESEN inicializálatlan típusos
+    // tulajdonsággal — pontosan azt, amit egy éles deploy előtti,
+    // unserialize()-olt objektum hagyna a `planId`-n, és amihez való
+    // hozzáférés "must not be accessed before initialization" hibát adna.
+    $ref = new ReflectionClass(EntitlementSnapshot::class);
+    $legacy = $ref->newInstanceWithoutConstructor();
+
+    foreach ([
+        'customerId' => $this->customer,
+        'plan' => 'pro',
+        'status' => 'active',
+        'access' => EntitlementAccess::Full,
+        'features' => ['projects' => 50, 'ai_credits' => null],
+        'validUntil' => null,
+        'etag' => 'legacy-etag-before-plan-id',
+    ] as $property => $value) {
+        $prop = $ref->getProperty($property);
+        $prop->setAccessible(true);
+        $prop->setValue($legacy, $value);
+    }
+
+    // A `planId`-t SOSEM állítottuk be — típusos, inicializálatlan tulajdonság.
+    expect(fn () => $legacy->planId)->toThrow(Error::class);
+
+    // A RÉGI (verzió nélküli) kulcsformátum alá téve, nulladik generációval.
+    $legacyKey = 'ventpay:entitlements:'.$this->tenant->id.':'.$this->customer.':0';
+    Cache::put($legacyKey, $legacy, 300);
+
+    // A kód a VERZIÓZOTT kulcsot olvassa — ezt a régi bejegyzést nem találja
+    // meg, tehát frissen számol, és nem dob.
+    $snapshot = $this->entitlements->forCustomer($this->customer);
+
+    expect($snapshot->etag)->not->toBe('legacy-etag-before-plan-id')
+        ->and($snapshot->planId)->not->toBeNull();
 });
 
 it('az előfizetés változása ÉRVÉNYTELENÍTI a gyorsítótárat', function () {

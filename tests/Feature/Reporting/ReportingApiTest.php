@@ -5,7 +5,6 @@ declare(strict_types=1);
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
-use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Ledger\Domain\Contracts\Ledger;
 use App\Modules\Ledger\Domain\JournalEntryDraft;
 use App\Modules\Ledger\Domain\JournalLineDraft;
@@ -40,7 +39,7 @@ beforeEach(function () {
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
     $this->context->bind($this->tenant->id);
 
-    ServiceClient::create([
+    active_service_client([
         'client_id' => 'ventos',
         'name' => 'ventOS',
         'scopes' => ['reporting.read'],
@@ -180,7 +179,7 @@ it('scope NÉLKÜL nem ad riportot', function () {
 it('MÁSIK bérlő nem látja ezeket a számokat', function () {
     $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
 
-    app(TenantContext::class)->runFor($beta->id, fn () => ServiceClient::create([
+    app(TenantContext::class)->runFor($beta->id, fn () => active_service_client([
         'client_id' => 'ventos',
         'name' => 'ventOS',
         'scopes' => ['reporting.read'],

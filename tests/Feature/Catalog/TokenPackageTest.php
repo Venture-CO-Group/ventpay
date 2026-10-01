@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Catalog\Domain\TokenPackageRejected;
-use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -33,7 +32,7 @@ beforeEach(function () {
 
     foreach ([$this->alpha, $this->beta] as $tenant) {
         $this->context->bind($tenant->id);
-        ServiceClient::create([
+        active_service_client([
             'client_id' => 'admin',
             'name' => 'Admin console',
             'scopes' => ['catalog.read', 'catalog.write', 'tokens.read'],

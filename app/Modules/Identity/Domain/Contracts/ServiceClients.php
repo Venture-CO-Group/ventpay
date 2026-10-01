@@ -28,6 +28,16 @@ use InvalidArgumentException;
 interface ServiceClients
 {
     /**
+     * @param  string  $customerRefPrefix  REQUIRED, never optional (SHOULD #4,
+     *                                     PR #97 review: the parameter itself
+     *                                     is `string`, not `?string` — a
+     *                                     caller cannot even compile a call
+     *                                     that passes `null`, let alone reach
+     *                                     a runtime check). `null` survives
+     *                                     only on rows this method never
+     *                                     wrote: a client registered before
+     *                                     this requirement existed, migrated
+     *                                     or seeded directly.
      * @param  list<string>  $scopes  must all be known `ServiceScope` values
      * @param  list<string>|null  $planAllowList  plan IDS (uuid, the plan
      *                                            itself, never a version or
@@ -53,7 +63,7 @@ interface ServiceClients
         string $clientId,
         string $name,
         array $scopes,
-        ?string $customerRefPrefix,
+        string $customerRefPrefix,
         ?array $planAllowList,
         string $actor,
     ): ServiceClientRef;

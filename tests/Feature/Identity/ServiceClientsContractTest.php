@@ -102,10 +102,15 @@ it('érvénytelen előtagot elutasít', function () {
         ->toThrow(InvalidArgumentException::class);
 });
 
-it('hiányzó előtagot elutasít — a wizard packet 1 óta kötelező (SHOULD #4)', function () {
+it('üres sztring előtagot elutasít — a kontraktus a null-t a típusrendszerrel zárja ki (PR #97 review)', function () {
+    // A `customerRefPrefix` a wizard packet 1 óta kötelező (SHOULD #4); a PR
+    // #97 review óta a kontraktus is `string`, nem `?string` — egy `null`
+    // hívás a PHP saját típusellenőrzésén bukik el, nem egy domain-kivételen,
+    // tehát itt nincs mit tesztelni rajta. Ami marad: egy ÜRES sztring,
+    // amire a formátum-ellenőrzés ad InvalidArgumentException-t.
     sc_as_member('admin');
 
-    expect(fn () => $this->clients->register('x', 'X', [], null, null, 'Anna'))
+    expect(fn () => $this->clients->register('x', 'X', [], '', null, 'Anna'))
         ->toThrow(InvalidArgumentException::class);
 });
 

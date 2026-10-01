@@ -6,7 +6,6 @@ use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PriceDefinition;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
-use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Metering\Domain\Contracts\UsageRecords;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -39,7 +38,7 @@ beforeEach(function () {
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
     $this->context->bind($this->tenant->id);
 
-    ServiceClient::create([
+    active_service_client([
         'client_id' => 'ventstudio',
         'name' => 'ventStudio',
         'scopes' => ['usage.write'],
@@ -166,7 +165,7 @@ it('scope NÉLKÜL nem jelenthet', function () {
 it('MÁSIK bérlő nem jelenthet erre az ügyfélre', function () {
     $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
 
-    app(TenantContext::class)->runFor($beta->id, fn () => ServiceClient::create([
+    app(TenantContext::class)->runFor($beta->id, fn () => active_service_client([
         'client_id' => 'ventstudio',
         'name' => 'ventStudio',
         'scopes' => ['usage.write'],

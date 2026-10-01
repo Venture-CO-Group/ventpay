@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
@@ -20,7 +19,7 @@ beforeEach(function () {
 
     foreach ([$this->alpha, $this->beta] as $tenant) {
         $this->context->bind($tenant->id);
-        ServiceClient::create([
+        active_service_client([
             'client_id' => 'admin',
             'name' => 'Admin console',
             'scopes' => ['catalog.read', 'catalog.write'],
@@ -389,7 +388,7 @@ it('az ütemkorlát kliensenként külön vödörben számol', function () {
     config()->set('ventpay.api.rate_limit_per_minute', 1);
 
     $this->context->bind($this->alpha->id);
-    ServiceClient::create([
+    active_service_client([
         'client_id' => 'reporting',
         'name' => 'Reporting',
         'scopes' => ['catalog.read'],

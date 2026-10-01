@@ -54,7 +54,12 @@ tiltás).
    választott scope-okkal, előtaggal, plan-listával és
    `credential_status = pending_ventsso` állapottal. A képernyő pontos
    ventSSO-teendőlistát ad. Local/testing környezetben egy kiszámolt, sehol el
-   nem tárolt dev-tokenmintát is mutat.
+   nem tárolt dev-tokenmintát is mutat — ez a minta azonban `pending_ventsso`
+   állapotban ÖNMAGÁBAN nem hitelesít (pontosítás, 2026-10-01, PR #97
+   review): a `DevServiceTokenVerifier` elutasít minden tokent, amíg a
+   `credential_status` nem `active`, tehát a minta csak a 8. lépés owneri
+   attesztálása UTÁN működik ténylegesen — előtte a próbaküldés és minden
+   más `/v1` hívás is elutasítva marad, nem a dev-token hiányán, hanem ezen.
 5. **Webhook-végpont.** `WebhookEndpoints::register(…, customerRefPrefix)`. Az
    előtag szűrő kötelezően a setup előtagja.
 6. **Aláírókulcs, egyszer.** Az admin csak az ugyanabban a setupban létrehozott

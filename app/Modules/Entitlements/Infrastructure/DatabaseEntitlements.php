@@ -55,6 +55,19 @@ final readonly class DatabaseEntitlements implements Entitlements
      */
     private const GENERATION_TTL = 604_800;
 
+    /**
+     * Bumped whenever `EntitlementSnapshot`'s own shape changes (S-a,
+     * security review PR #97): a snapshot cached under the TTL (up to 300 s)
+     * straddles a deploy that adds a typed property — `planId` (B1, wizard
+     * packet 1) — and an object unserialized from before that property
+     * existed leaves it UNINITIALIZED rather than null, which throws on
+     * first access ("must not be accessed before initialization") instead
+     * of answering with an old-but-valid value. A version segment in the key
+     * makes that old entry a plain cache miss instead of a crash: the next
+     * read recomputes, under a key the old entry never occupied.
+     */
+    private const CACHE_KEY_VERSION = 'v2';
+
     public function __construct(
         private DatabaseManager $database,
         private TenantContext $tenants,
@@ -270,7 +283,11 @@ final readonly class DatabaseEntitlements implements Entitlements
         // The tenant is in the key, not only in the query. A cache is shared
         // process-wide, and a customer id that collided across tenants would
         // serve one tenant's entitlement to another.
-        return 'ventpay:entitlements:'.$this->tenants->id().':'.$customerId.':'.$generation;
+        //
+        // The version segment (S-a) is what makes a pre-deploy entry simply
+        // absent under this key rather than found and then exploded on first
+        // property access.
+        return 'ventpay:entitlements:'.self::CACHE_KEY_VERSION.':'.$this->tenants->id().':'.$customerId.':'.$generation;
     }
 
     private function snapshots(): Builder

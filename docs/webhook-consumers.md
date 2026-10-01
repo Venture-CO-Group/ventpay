@@ -284,10 +284,14 @@ küldött törzsre.
 **A próba nem játszható ki azzal, hogy egy fogyasztó a próba ALAKJÁT ismeri
 fel ellenőrzés helyett** (owner review, wizard packet 1):
 
-- a payload mindkét kérésben AZONOS alakú, és nem árulja el, melyik láb
+- a payload mindkét kérésben AZONOS ALAKÚ, és nem árulja el, melyik láb
   melyik — nincs `"probe": "valid"`/`"tampered"` mező;
 - mindkét láb `X-VentPay-Attempt: 1`-et visz, egyik sem jelöli magát retry-ként;
-- a két lábat egy `nonce` köti össze a te naplóidban, nem a tartalom;
+- a KÉT LÁB SAJÁT, EGYMÁSTÓL FÜGGETLEN `nonce`-ot visz (owner review, PR #97)
+  — szándékosan NEM egy közös korrelációs azonosító: egy olyan fogyasztó,
+  ami a törzs hash-e vagy a nonce alapján deduplikál, a két lábat különben
+  EGY kérésnek látná, megválaszolná az elsőt, és ugyanazt a választ adná
+  vissza a másodikra is — meghamisítva az eredményt;
 - a rontott láb aláírása egy FRISS véletlen érték HMAC-ja, a maga
   időbélyegével — nem a hiteles láb aláírásának újrafelhasználása.
 
@@ -298,8 +302,8 @@ illeszkedik):
 { "event": "webhook.test", "test": true, "nonce": "…", "setup_id": "…" }
 ```
 
-— a `nonce` egy véletlen azonosító, ami a két lábat köti össze a te
-naplóidban, a `setup_id` a bekötési folyamat saját azonosítója, és `null` a
+— a `nonce` egy véletlen azonosító, KÜLÖN mindkét lábon, a `setup_id` a
+bekötési folyamat saját azonosítója (ez AZONOS mindkét lábon), és `null` a
 varázslón kívül (pl. parancssorból futtatott próbánál).
 
 **Ez a próba NEM megy a szokásos kézbesítési úton.** Nincs retry, nincs

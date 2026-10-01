@@ -9,7 +9,6 @@ use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
 use App\Modules\Billing\Domain\Orders\OrderKeyReused;
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Customers\Domain\Contracts\Customers;
-use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
@@ -53,7 +52,7 @@ beforeEach(function () {
 
     foreach ([$this->beta, $this->tenant] as $tenant) {
         $this->context->bind($tenant->id);
-        ServiceClient::create(['client_id' => 'ventsign', 'name' => 'ventSign', 'scopes' => ['tokens.read', 'tokens.write']]);
+        active_service_client(['client_id' => 'ventsign', 'name' => 'ventSign', 'scopes' => ['tokens.read', 'tokens.write']]);
     }
 
     $this->loadTaxRate('HU', 'standard', 2_700);

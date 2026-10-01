@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use Tests\TestCase;
 
 uses(TestCase::class)->in('Feature', 'Contract', 'Golden', 'Unit');
@@ -40,4 +41,20 @@ function untaxed_customer(string $customerId): string
     $customers->setBillingProfile($customerId, 'HUF', $address);
 
     return $customerId;
+}
+
+/**
+ * A service client row built directly (bypassing `DatabaseServiceClients::register()`,
+ * the same shortcut `ServiceClient::create()` already was throughout this
+ * suite) — but EXPLICITLY `active`, now that the model carries no such
+ * default of its own (S-c, security review PR #97): the column's own DB
+ * default is `pending_ventsso`, and a fixture that wants a client able to
+ * authenticate straight away says so here rather than relying on a model
+ * attribute silently masking ADR 0003 §2's own rule.
+ *
+ * @param  array<string, mixed>  $attributes
+ */
+function active_service_client(array $attributes): ServiceClient
+{
+    return ServiceClient::create($attributes + ['credential_status' => 'active']);
 }
