@@ -12,6 +12,7 @@ use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
@@ -40,8 +41,29 @@ final class RequireIdempotencyKey
         private readonly TenantContext $tenants,
     ) {}
 
-    public function handle(Request $request, Closure $next): Response
+    /**
+     * `$mode === 'no-store'` is the one opt-out this middleware has (ADR
+     * 0003 "Titkok"): the signing-key reveal's response carries a secret
+     * that must never be written to the idempotency store, memoised and
+     * replayed to a caller who asks twice. The key is still claimed, so two
+     * concurrent requests do not both run the handler — but a SUCCESSFUL
+     * response is released rather than completed, so a second request
+     * reaches the handler again instead of receiving a stored copy of the
+     * first answer. The handler itself is what then refuses a second live
+     * reveal (`AlreadyRevealed`, 409) — this middleware stores nothing
+     * either way.
+     */
+    public function handle(Request $request, Closure $next, ?string $mode = null): Response
     {
+        // A programming error, not a request-shaped one (NIT, packet 2
+        // review): the only caller of a middleware parameter is a route
+        // definition, and a typo in `idempotency:no-stor` must fail loudly
+        // at the route, not silently fall through to the ordinary
+        // memoising behaviour on every request the route ever serves.
+        if ($mode !== null && $mode !== 'no-store') {
+            throw new InvalidArgumentException("Unknown idempotency mode '{$mode}'; the only one is 'no-store'.");
+        }
+
         if (! in_array($request->method(), self::STATE_CHANGING, true)) {
             return $next($request);
         }
@@ -114,6 +136,12 @@ final class RequireIdempotencyKey
             // charged, and remembering it would shut the retry path for a day.
             // "Same key, different request" is still 422 — the middleware
             // computes that, it is not a stored answer.
+            $this->store->release($key);
+
+            return $response;
+        }
+
+        if ($mode === 'no-store') {
             $this->store->release($key);
 
             return $response;

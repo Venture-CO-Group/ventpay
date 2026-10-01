@@ -196,7 +196,12 @@ it('subscriptions/change egy IDEGEN ügyfél előfizetésére 404, és nem tört
     ])->assertStatus(404);
 
     $this->context->bind($this->tenant->id);
-    expect(app(Subscriptions::class)->find($this->foreignSubscription)->state)->toBe(SubscriptionState::Active);
+    $subscription = app(Subscriptions::class)->find($this->foreignSubscription);
+    expect($subscription->state)->toBe(SubscriptionState::Active)
+        // NIT (wizard packet 1 review): the state alone does not prove
+        // nothing was written — a bug could still have moved the plan
+        // version while leaving the state untouched.
+        ->and($subscription->planVersionId)->toBe($this->planVersion->id);
     $this->context->forget();
 });
 

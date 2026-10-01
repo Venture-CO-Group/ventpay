@@ -104,7 +104,7 @@ it('az invoicer-fiókokat mutatja, és hogy melyik az aktív — bérlőnként l
         ->and(array_keys($invoicers[0]))->toEqualCanonicalizing(['id', 'provider', 'displayName', 'active']);
 });
 
-it('az éles kapcsolókat mutatja, a környezeti változó nevével — mind a hetet', function () {
+it('az éles kapcsolókat mutatja, a környezeti változó nevével — mind a nyolcat', function () {
     config()->set('ventpay.live.payments', true);
 
     $switches = $this->withSession($this->session)->get('/admin/connectors')->viewData('page')['props']['switches'];
@@ -117,11 +117,12 @@ it('az éles kapcsolókat mutatja, a környezeti változó nevével — mind a h
         'VENTVAULT_ENABLED' => false,
         'VENTMAIL_ENABLED' => false,
         'FACILITATOR_LIVE' => false,
+        'WIZARD_ENABLED' => false,
     ]);
 });
 
 it('minden kapcsoló a SAJÁT beállítását olvassa — egyet bekapcsolva csak az az egy „be”', function (string $env, string $key) {
-    foreach (['payments', 'invoicing', 'fx', 'ledger_authoritative', 'facilitator'] as $live) {
+    foreach (['payments', 'invoicing', 'fx', 'ledger_authoritative', 'facilitator', 'wizard'] as $live) {
         config()->set("ventpay.live.{$live}", false);
     }
     config()->set('ventpay.family.ventvault_enabled', false);
@@ -139,6 +140,7 @@ it('minden kapcsoló a SAJÁT beállítását olvassa — egyet bekapcsolva csak
     ['VENTVAULT_ENABLED', 'ventpay.family.ventvault_enabled'],
     ['VENTMAIL_ENABLED', 'ventpay.family.ventmail_enabled'],
     ['FACILITATOR_LIVE', 'ventpay.live.facilitator'],
+    ['WIZARD_ENABLED', 'ventpay.live.wizard'],
 ]);
 
 it('a kapcsoló csak akkor „be", ha pontosan true — a nem üres sztring nem az', function () {
@@ -236,7 +238,7 @@ it('bérlő nélkül a kapcsolók látszanak, a fiókok nem', function () {
 
     expect($props['tenant'])->toBeNull()
         ->and($props['gateways'])->toBe([])
-        ->and($props['switches'])->toHaveCount(7);
+        ->and($props['switches'])->toHaveCount(8);
 });
 
 it('ha a bérlőnek csak inaktív invoicere van, azt jelzi: nincs aktív', function () {

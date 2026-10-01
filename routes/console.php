@@ -153,6 +153,14 @@ Schedule::command('ventpay:prune-mail-dispatches')
     ->dailyAt('03:35')
     ->name('ventpay:prune-mail-dispatches');
 
+// ADR 0003, owner decision 2026-10-01: an abandoned wizard setup's free-text
+// reason does not live forever either. On the APPLICATION connection — see
+// the command's own docblock for why this one differs from its siblings
+// above.
+Schedule::command('ventpay:prune-integration-abandon-reasons')
+    ->dailyAt('03:37')
+    ->name('ventpay:prune-integration-abandon-reasons');
+
 // M6.6d: token movements that net to zero, folded into an opening row
 // (HUMAN-QUEUE #54). Every balance stays; the check runs inside the fold.
 Schedule::command('ventpay:compact-tokens')

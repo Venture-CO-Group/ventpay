@@ -191,6 +191,51 @@ it('ugyanazt az előtagot két kliens nem veheti fel ebben a bérlőben (SHOULD 
         ->toThrow(CustomerRefPrefixTaken::class);
 });
 
+it('egy VISSZAVONT kliens felszabadítja az előtagját (owner decision, 2026-10-01)', function () {
+    sc_as_member('admin');
+
+    $this->clients->register('first', 'First', [], 'released', null, 'Anna');
+    $this->clients->revoke('first', 'reason-ref', 'Anna');
+
+    // Ugyanaz az előtag most már szabad — a visszavont sor nem foglalja
+    // tovább.
+    $second = $this->clients->register('second', 'Second', [], 'released', null, 'Anna');
+
+    expect($second->customerRefPrefix)->toBe('released');
+});
+
+it('prefixIsLive csak az ÉLŐ (nem visszavont) klienst látja', function () {
+    sc_as_member('admin');
+
+    expect($this->clients->prefixIsLive('checked'))->toBeFalse();
+
+    $this->clients->register('live-check', 'Live', [], 'checked', null, 'Anna');
+    expect($this->clients->prefixIsLive('checked'))->toBeTrue();
+
+    $this->clients->revoke('live-check', 'reason-ref', 'Anna');
+    expect($this->clients->prefixIsLive('checked'))->toBeFalse();
+});
+
+it('a JÖVŐBELI revoked_at is visszavont — egyetlen definíció: a kliens, a prefixIsLive és a parciális index ugyanazt mondja (PR #98 biztonsági review)', function () {
+    sc_as_member('admin');
+
+    $this->clients->register('future-revoked', 'Future', [], 'future-checked', null, 'Anna');
+
+    // Két definíció mellett egy jövőre dátumozott sor a token-ellenőrzőnek
+    // még élő volt, az előtagja viszont már szabad egy második kliensnek —
+    // két élő kliens ugyanazzal az előtaggal. Egy definíció: bármilyen
+    // revoked_at visszavont, tehát a token is elutasítva.
+    DB::table('service_clients')->where('client_id', 'future-revoked')->update(['revoked_at' => now()->addDay()]);
+
+    expect($this->clients->find('future-revoked')->isRevoked())->toBeTrue();
+    expect($this->clients->prefixIsLive('future-checked'))->toBeFalse();
+
+    // Az előtag így következetesen szabad: a régi kliens nem él, egy második
+    // regisztráció ugyanarra az előtagra átmegy.
+    $second = $this->clients->register('second-future', 'Second', [], 'future-checked', null, 'Anna');
+    expect($second->customerRefPrefix)->toBe('future-checked');
+});
+
 it('minden regisztráció auditálva van', function () {
     sc_as_member('admin');
 

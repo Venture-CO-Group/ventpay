@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Contracts\IdempotencyStore;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Http\Middleware\RequireIdempotencyKey;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -241,4 +242,15 @@ it('a versenyt a DB dönti el, és nem mérgezi meg a tranzakciót', function ()
     });
 
     expect($this->runs->count)->toBe(1);
+});
+
+it('ismeretlen idempotencia-mód programozói hiba, és hangosan elszáll', function () {
+    // NIT (packet 2 review): a middleware paraméterének csak a route
+    // definíciója a hívója — egy elgépelt `idempotency:no-stor` nem
+    // olvadhat bele a szokásos, memoizáló viselkedésbe némán.
+    expect(fn () => (new RequireIdempotencyKey(
+        app(IdempotencyStore::class),
+        $this->context,
+    ))->handle(request(), fn () => response(), 'no-stor'))
+        ->toThrow(InvalidArgumentException::class);
 });

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Admin\Http\Middleware\BindSessionTenant;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Http\Middleware\RequireScope;
+use App\Modules\Integrations\Http\Middleware\RequireWizardEnabled;
 use App\Modules\Platform\Domain\Authorization\NotAllowed;
 use App\Modules\Platform\Http\Middleware\RequireIdempotencyKey;
 use App\Modules\Platform\Http\Middleware\ScopeTenant;
@@ -67,6 +68,8 @@ return Application::configure(basePath: dirname(__DIR__))
             // OIDC callback put in the session.
             'admin.session' => RequireAdminSession::class,
             'admin.tenant' => BindSessionTenant::class,
+            // ADR 0003: off, every /admin/integrations* route is a 404.
+            'wizard.enabled' => RequireWizardEnabled::class,
         ]);
 
     })

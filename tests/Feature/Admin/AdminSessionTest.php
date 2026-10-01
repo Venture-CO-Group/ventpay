@@ -247,7 +247,10 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // Minden új admin útvonalnak itt kell megjelennie — és ez szándékos
     // súrlódás: egy ütemkorlát nélkül becsúszó képernyő ugyanazt a teljes
     // táblás olvasást futtatná, limiter nélkül.
-    expect($routes)->toHaveCount(27);
+    // 27 + the wizard's own 11 (ADR 0003): GET list, GET show, and nine
+    // POSTs (store, scopes, client, endpoint, signing-key, probe, awaiting,
+    // complete, abandon).
+    expect($routes)->toHaveCount(38);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())

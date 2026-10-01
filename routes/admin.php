@@ -17,11 +17,15 @@ use App\Modules\Admin\Http\Controllers\DocumentsController;
 use App\Modules\Admin\Http\Controllers\DunningController;
 use App\Modules\Admin\Http\Controllers\DunningOverrideController;
 use App\Modules\Admin\Http\Controllers\DunningProcessController;
+use App\Modules\Admin\Http\Controllers\IntegrationSetupController;
+use App\Modules\Admin\Http\Controllers\IntegrationSetupsController;
+use App\Modules\Admin\Http\Controllers\IntegrationSetupStepsController;
 use App\Modules\Admin\Http\Controllers\LedgerController;
 use App\Modules\Admin\Http\Controllers\LedgerJournalController;
 use App\Modules\Admin\Http\Controllers\PaymentController;
 use App\Modules\Admin\Http\Controllers\PaymentsController;
 use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
+use App\Modules\Admin\Http\Controllers\RevealSigningKeyController;
 use App\Modules\Admin\Http\Controllers\SelectTenantController;
 use App\Modules\Admin\Http\Controllers\SubscriptionsController;
 use App\Modules\Admin\Http\Controllers\TokensController;
@@ -138,6 +142,43 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
                 Route::post('/connectors/gateways/{account}/stop', [ConnectorWritesController::class, 'stopGateway'])->whereUuid('account')->name('connectors.gateway.stop');
                 Route::post('/connectors/gateways/{account}/resume', [ConnectorWritesController::class, 'resumeGateway'])->whereUuid('account')->name('connectors.gateway.resume');
                 Route::post('/connectors/invoicers/{account}/activate', [ConnectorWritesController::class, 'activateInvoicer'])->whereUuid('account')->name('connectors.invoicer.activate');
+            });
+        });
+
+        // The self-service integration wizard (ADR 0003, owner decision
+        // 2026-10-01). `wizard.enabled` is OUTERMOST: off, every route here
+        // is a 404 before `admin.session` is even asked, the same 404 an
+        // administrator with no role at all would get on a live
+        // deployment — the switch being off is the ordinary state, not a
+        // refusal worth a sentence.
+        //
+        // `admin.session:admin` for the whole group: owner AND admin may
+        // run the wizard (the role hierarchy satisfies `admin` for an
+        // owner too). `complete` narrows further, but through the DOMAIN
+        // (`ServiceClients::attestCredential()` itself requires `owner`) —
+        // not a second route-level role, so this table stays one row.
+        Route::middleware('wizard.enabled')->group(function (): void {
+            Route::middleware('admin.session:admin')->group(function (): void {
+                Route::get('/integrations', [IntegrationSetupsController::class, 'index'])->name('integrations');
+                Route::get('/integrations/{setup}', IntegrationSetupController::class)->whereUuid('setup')->name('integrations.show');
+
+                Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                    Route::post('/integrations', [IntegrationSetupsController::class, 'store'])->name('integrations.store');
+                    Route::post('/integrations/{setup}/scopes', [IntegrationSetupStepsController::class, 'scopes'])->whereUuid('setup')->name('integrations.scopes');
+                    Route::post('/integrations/{setup}/client', [IntegrationSetupStepsController::class, 'client'])->whereUuid('setup')->name('integrations.client');
+                    Route::post('/integrations/{setup}/endpoint', [IntegrationSetupStepsController::class, 'endpoint'])->whereUuid('setup')->name('integrations.endpoint');
+                    Route::post('/integrations/{setup}/probe', [IntegrationSetupStepsController::class, 'probe'])->whereUuid('setup')->name('integrations.probe');
+                    Route::post('/integrations/{setup}/awaiting', [IntegrationSetupStepsController::class, 'awaiting'])->whereUuid('setup')->name('integrations.awaiting');
+                    Route::post('/integrations/{setup}/complete', [IntegrationSetupStepsController::class, 'complete'])->whereUuid('setup')->name('integrations.complete');
+                    Route::post('/integrations/{setup}/abandon', [IntegrationSetupStepsController::class, 'abandon'])->whereUuid('setup')->name('integrations.abandon');
+                });
+
+                // The signing key, once (ADR 0003 "Titkok"): its own
+                // idempotency mode — `no-store` — so the response carrying
+                // the secret is never written to the idempotency store.
+                Route::middleware(['admin.tenant', 'idempotency:no-store'])->group(function (): void {
+                    Route::post('/integrations/{setup}/signing-key', RevealSigningKeyController::class)->whereUuid('setup')->name('integrations.signing-key');
+                });
             });
         });
     });

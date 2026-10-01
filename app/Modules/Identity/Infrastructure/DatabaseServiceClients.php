@@ -219,6 +219,23 @@ final readonly class DatabaseServiceClients implements ServiceClients
         return $this->toRef($client);
     }
 
+    public function prefixIsLive(string $customerRefPrefix): bool
+    {
+        // EXACTLY `revoked_at is null` (packet 2 review round 2) — the same
+        // predicate `service_clients_tenant_customer_ref_prefix_unique`
+        // itself uses, not `ServiceClient::isRevoked()`'s own NOT-future
+        // reading. The two answering different questions about the same
+        // future-dated row would mean the database already treats the
+        // prefix as free while this still called it live (or the reverse):
+        // a caller going straight to `register()` is caught by the unique
+        // index regardless, but only if this fast-fail agrees with it on
+        // exactly which rows that index excludes.
+        return ServiceClient::query()
+            ->where('customer_ref_prefix', $customerRefPrefix)
+            ->whereNull('revoked_at')
+            ->exists();
+    }
+
     private function toRef(ServiceClient $client): ServiceClientRef
     {
         return new ServiceClientRef(

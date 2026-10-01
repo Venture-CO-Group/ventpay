@@ -174,6 +174,13 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // Csak olvasás — a felülbírálás külön csomag.
         'GET admin/dunning',
         'GET admin/dunning/{process}',
+        // A wizard (ADR 0003, tulajdonosi döntés 2026-10-01): MI VÉDI —
+        // `wizard.enabled` (a `WIZARD_ENABLED` élő kapcsoló, alapból false,
+        // 404 amíg ki van kapcsolva), `admin.session:admin` (owner ÉS admin
+        // — a szerepkör-rangsor miatt), `throttle:ventpay-admin`, `web`
+        // (CSRF). Az íróké lent, a `POST admin/dunning/…` szomszédságában.
+        'GET admin/integrations',
+        'GET admin/integrations/{setup}',
         // A főkönyv és a napló: `admin.session:finance`, `throttle:ventpay-admin`,
         // `web`. Csak olvasás; a napló a `Journal` időhatárát egyszer olvassa.
         'GET admin/ledger',
@@ -215,6 +222,24 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         'POST admin/connectors/invoicers/{account}/activate',
         'POST admin/dunning/{process}/reschedule',
         'POST admin/dunning/{process}/stop',
+        // A wizard írásai (ADR 0003): `wizard.enabled`, `admin.session:admin`,
+        // `admin.tenant`, `idempotency`, `throttle:ventpay-admin`, `web`
+        // (CSRF). Minden lépés auditált, a verzió optimista zárolással —
+        // `expected_version`. A `complete` csak owner-nek megy át, de ezt a
+        // DOMÉN kényszeríti (`ServiceClients::attestCredential()`), nem egy
+        // második route-szintű szerepkör.
+        //
+        // `signing-key` KÜLÖN: `idempotency:no-store` — a válasz a titkot
+        // viszi, és soha nem kerül az idempotencia-tárba (ADR 0003 "Titkok").
+        'POST admin/integrations',
+        'POST admin/integrations/{setup}/abandon',
+        'POST admin/integrations/{setup}/awaiting',
+        'POST admin/integrations/{setup}/client',
+        'POST admin/integrations/{setup}/complete',
+        'POST admin/integrations/{setup}/endpoint',
+        'POST admin/integrations/{setup}/probe',
+        'POST admin/integrations/{setup}/scopes',
+        'POST admin/integrations/{setup}/signing-key',
         // A bérlőválasztás. ÍRÁS, de nem erőforrás-létrehozás: egy
         // munkamenet-kulcsot állít, amit csak az a munkamenet olvas. CSRF
         // mögött, és az azonosítót a bérlő-listához méri — ellenőrizetlenül
@@ -246,4 +271,40 @@ it('a Horizon irányítópultja senkinek nincs nyitva', function () {
     // A Horizon POST és DELETE útvonalakat is publikál (job-újrapróbálás,
     // monitor-törlés). A kapu az egyetlen, ami előttük áll.
     expect(Gate::allows('viewHorizon'))->toBeFalse();
+});
+
+/**
+ * @return list<Route>
+ */
+function integration_routes(): array
+{
+    return array_values(array_filter(
+        Router::getRoutes()->getRoutes(),
+        fn (Route $route): bool => $route->getName() !== null && str_starts_with($route->getName(), 'admin.integrations'),
+    ));
+}
+
+it('van mit őriznie a wizard-kapu sorrendjének mérő tesztnek', function () {
+    expect(integration_routes())->not->toBe([]);
+});
+
+it('minden integrations.* útvonal a wizard.enabled mögött van, MÉG az admin.session előtt', function () {
+    foreach (integration_routes() as $route) {
+        $middleware = array_values($route->gatherMiddleware());
+
+        $gate = array_search('wizard.enabled', $middleware, true);
+        $session = null;
+
+        foreach ($middleware as $index => $item) {
+            if (is_string($item) && str_starts_with($item, 'admin.session')) {
+                $session = $index;
+
+                break;
+            }
+        }
+
+        expect($gate)->not->toBeFalse($route->getName().': hiányzik a wizard.enabled kapu')
+            ->and($session)->not->toBeNull($route->getName().': hiányzik az admin.session őr')
+            ->and($gate)->toBeLessThan($session, $route->getName().': a wizard.enabled nem előzi meg az admin.session-t');
+    }
 });

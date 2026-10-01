@@ -7,7 +7,7 @@ use Symfony\Component\Finder\Finder;
 $modules = [
     'Platform', 'Identity', 'Customers', 'Catalog', 'Subscriptions', 'Metering',
     'Billing', 'Tax', 'Payments', 'Invoicing', 'Ledger', 'Dunning', 'Fx',
-    'Entitlements', 'Webhooks', 'Reporting', 'Admin',
+    'Entitlements', 'Webhooks', 'Reporting', 'Admin', 'Integrations',
 ];
 
 it('nem lép át modulhatárt Application vagy Infrastructure névtéren', function () use ($modules) {

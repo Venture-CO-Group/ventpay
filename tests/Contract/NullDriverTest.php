@@ -115,7 +115,7 @@ it('minden éles kapcsoló hamis alapból, és boolean', function (string $key) 
     expect(config("ventpay.{$key}"))->toBeFalse();
 })->with([
     'live.payments', 'live.invoicing', 'live.fx', 'live.ledger_authoritative',
-    'family.ventvault_enabled', 'family.ventmail_enabled',
+    'live.wizard', 'family.ventvault_enabled', 'family.ventmail_enabled',
 ]);
 
 it('a config alapértéke is hamis, nem csak a teszt környezeté', function (string $env) {
@@ -126,7 +126,7 @@ it('a config alapértéke is hamis, nem csak a teszt környezeté', function (st
         ->toMatch("/env\\('{$env}', false\\)/");
 })->with([
     'PAYMENTS_LIVE', 'INVOICING_LIVE', 'FX_LIVE', 'LEDGER_AUTHORITATIVE',
-    'VENTVAULT_ENABLED', 'VENTMAIL_ENABLED', 'FACILITATOR_LIVE',
+    'VENTVAULT_ENABLED', 'VENTMAIL_ENABLED', 'FACILITATOR_LIVE', 'WIZARD_ENABLED',
 ]);
 
 it('a példa env fájl MINDEN kapcsolót hamisra állít', function (string $switch) {
@@ -134,7 +134,7 @@ it('a példa env fájl MINDEN kapcsolót hamisra állít', function (string $swi
     expect(file_get_contents(base_path('.env.example')))->toMatch("/^{$switch}=false$/m");
 })->with([
     'PAYMENTS_LIVE', 'INVOICING_LIVE', 'FX_LIVE', 'LEDGER_AUTHORITATIVE',
-    'VENTVAULT_ENABLED', 'VENTMAIL_ENABLED', 'FACILITATOR_LIVE',
+    'VENTVAULT_ENABLED', 'VENTMAIL_ENABLED', 'FACILITATOR_LIVE', 'WIZARD_ENABLED',
 ]);
 
 it('a tesztkészlet globálisan tiltja a kimenő hívást', function () {

@@ -26,6 +26,15 @@ return [
          * not a configuration question but a licensed, human decision.
          */
         'facilitator' => filter_var(env('FACILITATOR_LIVE', false), FILTER_VALIDATE_BOOLEAN),
+
+        /*
+         * The self-service integration wizard (ADR 0003, owner decision
+         * 2026-10-01) — false by default, like every other switch here. Off,
+         * every `/admin/integrations*` route answers 404
+         * (`RequireWizardEnabled`); the switch is never flipped from code
+         * (ninth prohibition).
+         */
+        'wizard' => filter_var(env('WIZARD_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
     ],
 
     /*
@@ -110,6 +119,8 @@ return [
             'token_compacted_keys',
             'token_packages',
             'token_package_prices',
+            'integration_setups',
+            'integration_probes',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -942,6 +953,14 @@ return [
         // nobody has answered yet, and deleting it would destroy the one
         // lead a stuck send has.
         'mail_dispatches_days' => (int) env('VENTPAY_MAIL_DISPATCHES_RETENTION_DAYS', 30),
+
+        // `integration_setups.abandon_reason` (ADR 0003, owner decision
+        // 2026-10-01): free text an admin typed about why a wizard attempt
+        // was given up on, so it ends like the other free-text columns in
+        // this list. Read by `ventpay:prune-integration-abandon-reasons`,
+        // which only ever empties the column — the row, `abandoned_at` and
+        // every other field of a finished setup stay for good.
+        'integration_abandon_reason_days' => (int) env('VENTPAY_INTEGRATION_ABANDON_REASON_RETENTION_DAYS', 730),
     ],
 
     /*

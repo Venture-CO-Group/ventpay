@@ -188,6 +188,50 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
         return $this->secrets->for($endpointId, $endpoint->secretVersion);
     }
 
+    public function revealFirstSigningKey(string $endpointId): string
+    {
+        // ADR 0003 §2 step 6's one carve-out: `admin`, not `owner` — but only
+        // for the key this check is about to confirm is still the original.
+        $this->authorization->require('admin', 'webhook_endpoint.first_key_read');
+
+        // In a transaction, not just a locked SELECT (packet 2 review): a
+        // `FOR UPDATE` row lock taken outside one releases the instant the
+        // statement completes, which is no lock at all against a concurrent
+        // `rotateSecret()` — the same shape that method's own transaction
+        // already uses.
+        return $this->database->connection()->transaction(function () use ($endpointId): string {
+            $row = $this->endpoints()->where('id', $endpointId)->lockForUpdate()->first();
+
+            if ($row === null) {
+                throw new InvalidArgumentException("No webhook endpoint {$endpointId} in this tenant.");
+            }
+
+            $endpoint = $this->hydrate($row);
+
+            if ($endpoint->secretVersion !== 1 || $endpoint->rotatedAt !== null) {
+                // Not the original key any more — an `admin` reads no
+                // further than that; only `owner`'s `revealSigningKey()`
+                // reaches a rotated one.
+                throw new InvalidArgumentException(
+                    "Webhook endpoint {$endpointId}'s signing key is no longer the original; only an owner may read it."
+                );
+            }
+
+            $this->audit->record(
+                action: 'webhook_endpoint.first_key_read',
+                resourceType: 'webhook_endpoint',
+                resourceId: $endpointId,
+                actor: $this->actors->actor(),
+                // The secret version only — never a free-text echo of who
+                // asked; the bound audit actor already records that (packet
+                // 2 review).
+                changes: ['secret_version' => $endpoint->secretVersion],
+            );
+
+            return $this->secrets->for($endpointId, $endpoint->secretVersion);
+        });
+    }
+
     public function listeningFor(string $eventName): array
     {
         $rows = $this->endpoints()

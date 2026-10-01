@@ -80,8 +80,12 @@ tiltás).
 
 A megszakítás (`abandon`) kötelező indoklással jár, és ellentételező
 lépésekkel zárul: `deactivate(endpoint)` és `ServiceClients::revoke`. Törlés
-nincs. Az indoklás törölhető helyen áll, az auditban csak hivatkozás marad rá
-(#72).
+nincs. Az indoklás a setup saját során áll, az auditban csak hivatkozás marad
+rá (#72) — és maga a sor sem örökké: tulajdonosi döntés, 2026-10-01, a
+szöveget `ventpay.retention.integration_abandon_reason_days` (730 nap) után a
+`ventpay:prune-integration-abandon-reasons` parancs kiüríti. A setup sora,
+`abandoned_at`-ja és minden más mezője megmarad — csak az indoklás szövege
+törlődik, a visszavonás ténye nem.
 
 ### Előtag-védelem
 
@@ -89,6 +93,17 @@ Az ügyfél létrehozásakor (`Customers::create`) a ventPay ellenőrzi, hogy az
 `external_ref` előtagja a hívó kliens rögzített előtagja-e. Idegen előtagot
 elutasít, így egy app nem hozhat létre ügyfelet egy másik app nevében. A
 kliens előtag nélküli régi kliensei kézi backfillt igényelnek.
+
+Tulajdonosi döntés, 2026-10-01 (packet 2 review): egy VISSZAVONT service
+client felszabadítja az előtagját —
+`service_clients_tenant_customer_ref_prefix_unique` immár `revoked_at is
+null` mellett parciális —, így egy megszakított wizard-kísérlet után a
+tenant újraindíthatja ugyanazzal az előtaggal. A `start()` ezt előre is
+leellenőrzi (`ServiceClients::prefixIsLive()`), mielőtt a setup sora
+egyáltalán létrejönne. A `client_id`-t ez NEM szabadítja fel — a visszavont
+sor saját `client_id`-je örökre foglalt marad —, ezért a
+`registerClient()` automatikusan `{client_id}-2`, `{client_id}-3`, …
+alakú friss azonosítót próbál, ha a kért érték ütközik.
 
 ## Titkok
 

@@ -59,9 +59,13 @@ final class ServiceClient extends Model
 
     public function isRevoked(): bool
     {
-        // A revocation dated in the future has not happened yet. `lte(now())`,
-        // not strictly past (SHOULD #3, wizard packet 1 review): a revocation
-        // dated exactly now has happened.
-        return $this->revoked_at !== null && ! $this->revoked_at->isFuture();
+        // ANY revoked_at counts, future-dated ones too. One definition of
+        // "revoked" across the model, the domain ref, prefixIsLive() and the
+        // prefix partial index (`revoked_at is null`): with two, a future-
+        // dated row was live for the token verifier while its prefix was
+        // already free for a second client (PR #98 security review). revoke()
+        // only ever writes now(), so nothing changes today — and a future date,
+        // if one ever appears, now fails towards refusing the token.
+        return $this->revoked_at !== null;
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Webhooks\Domain\Contracts;
 
 use App\Modules\Webhooks\Domain\WebhookEndpoint;
+use InvalidArgumentException;
 
 /**
  * The endpoints a tenant's applications listen on (specifikáció 19).
@@ -80,4 +81,30 @@ interface WebhookEndpoints
      * The delivery path signs with the key directly and never asks this.
      */
     public function revealSigningKey(string $endpointId, string $readBy): string;
+
+    /**
+     * The ONE carve-out ADR 0003 §2 step 6 makes to the rule above: an
+     * `admin` — not only `owner` — may read an endpoint's key, but ONLY the
+     * original one, never a rotated one. Enforced here rather than trusted to
+     * the caller: refuses whenever `secretVersion !== 1` or the endpoint has
+     * ever been rotated (`rotatedAt !== null`), whatever the caller believes
+     * about where the endpoint came from.
+     *
+     * The "once" and "the endpoint this wizard setup itself created" halves
+     * of that rule are NOT this method's to keep — this module has no notion
+     * of a wizard setup. They belong to whatever calls this (the wizard's own
+     * reveal step, outside this module): it only ever calls this for the
+     * endpoint ID its OWN setup row just registered, and records its own
+     * "already revealed" flag so a second call is refused before it gets
+     * here.
+     *
+     * No `$readBy` — unlike `revealSigningKey()`'s: the bound audit actor
+     * already records who called this, and a free-text echo of the same fact
+     * answers nothing a second time (packet 2 review).
+     *
+     * @throws InvalidArgumentException when no such endpoint exists in this
+     *                                  tenant, or its key is no longer the
+     *                                  original one
+     */
+    public function revealFirstSigningKey(string $endpointId): string;
 }
