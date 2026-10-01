@@ -174,5 +174,88 @@ final class E2eSeeder extends Seeder
             'id' => (string) Str::uuid(), 'tenant_id' => $tenantId, 'provider' => 'null',
             'active' => true, 'display_name' => 'Példa számlázó', 'created_at' => $now, 'updated_at' => $now,
         ]);
+
+        $this->seedWizardFixtures($tenantId, $now);
+    }
+
+    /**
+     * Two integration-wizard setups (ADR 0003 §2), RAW rows rather than
+     * through `IntegrationSetups::start()`/`chooseScopes()`/…, the same split
+     * this seeder already makes for the dunning process and the gateway
+     * account above: the browser tests are about the LATER screens — the
+     * signing-key reveal, and the owner-only completion — not about re-proving
+     * a state machine the Pest suite (`IntegrationWizardTest`) already walks
+     * end to end. Neither fixture's `webhook_endpoints.url` is ever actually
+     * dialled by a browser test: the ONE live click this seeder enables
+     * (`RevealStep`'s reveal button) derives the key from
+     * `EndpointSecret`/HMAC, entirely in-process — the probe button, the one
+     * step that is a real outbound HTTP request, is left untouched here and
+     * in every wizard e2e test, by the same `Http::preventStrayRequests`
+     * principle the Pest suite is held to.
+     */
+    private function seedWizardFixtures(string $tenantId, Carbon $now): void
+    {
+        $this->seedWizardFixture(
+            tenantId: $tenantId,
+            now: $now,
+            prefix: 'e2e-wiz-reveal',
+            appName: 'E2E Wizard — Reveal (példa)',
+            state: 'endpoint_registered',
+            version: 4,
+            signingKeyVersion: null,
+            signingKeyRevealedAt: null,
+            probeOutcome: null,
+        );
+
+        $this->seedWizardFixture(
+            tenantId: $tenantId,
+            now: $now,
+            prefix: 'e2e-wiz-complete',
+            appName: 'E2E Wizard — Completion (példa)',
+            state: 'tested',
+            version: 6,
+            signingKeyVersion: 1,
+            signingKeyRevealedAt: $now->copy()->subMinutes(5),
+            probeOutcome: 'passed',
+        );
+    }
+
+    private function seedWizardFixture(
+        string $tenantId,
+        Carbon $now,
+        string $prefix,
+        string $appName,
+        string $state,
+        int $version,
+        ?int $signingKeyVersion,
+        ?Carbon $signingKeyRevealedAt,
+        ?string $probeOutcome,
+    ): void {
+        DB::table('service_clients')->insert([
+            'id' => (string) Str::uuid(), 'tenant_id' => $tenantId, 'client_id' => $prefix,
+            'name' => $appName, 'scopes' => json_encode(['tokens.read']),
+            'customer_ref_prefix' => $prefix, 'plan_allow_list' => null,
+            'credential_status' => 'pending_ventsso', 'revoked_at' => null,
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+
+        $endpointId = (string) Str::uuid();
+        DB::table('webhook_endpoints')->insert([
+            'id' => $endpointId, 'tenant_id' => $tenantId, 'url' => "https://example.test/e2e/{$prefix}",
+            'description' => null, 'event_names' => json_encode(['subscription.changed']),
+            'secret_version' => $signingKeyVersion ?? 1, 'active' => true, 'secret_rotated_at' => null,
+            'customer_ref_prefix' => $prefix, 'created_at' => $now, 'updated_at' => $now,
+        ]);
+
+        DB::table('integration_setups')->insert([
+            'id' => (string) Str::uuid(), 'tenant_id' => $tenantId, 'state' => $state, 'version' => $version,
+            'app_name' => $appName, 'customer_ref_prefix' => $prefix,
+            'scopes' => json_encode(['tokens.read']), 'plan_allow_list' => null,
+            'service_client_id' => $prefix, 'webhook_endpoint_id' => $endpointId,
+            'event_names' => json_encode(['subscription.changed']),
+            'signing_key_version' => $signingKeyVersion, 'signing_key_revealed_at' => $signingKeyRevealedAt,
+            'probe_outcome' => $probeOutcome, 'completed_at' => null, 'abandoned_at' => null,
+            'abandon_reason' => null, 'created_by' => 'e2e-seed', 'created_at' => $now, 'updated_at' => $now,
+        ]);
     }
 }

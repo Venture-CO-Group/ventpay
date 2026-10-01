@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Http\Middleware;
 
+use App\Modules\Admin\Domain\AdminRole;
 use App\Modules\Identity\Domain\SsoIdentity;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Config;
 use Inertia\Inertia;
 use Inertia\Middleware;
 use Symfony\Component\HttpFoundation\Response;
@@ -69,14 +71,32 @@ final class ShareAdminContext extends Middleware
             // a greeting that says nothing is worse than one that says an
             // address. What never travels is the TOKEN: the screen greets a
             // person, it does not carry their credential around.
+            //
+            // `isOwner` (wizard screens packet, ADR 0003) is the one role
+            // fact added here, and only a boolean — never the raw role list.
+            // The wizard disables the two reserved scopes and the `complete`
+            // step for an admin PROACTIVELY, with the reason in words,
+            // rather than letting them submit and learn it from a 403: the
+            // route itself answers that refusal as Laravel's generic access
+            // page, not a bag a screen can read (`NotAllowed` is not among
+            // `IntegrationSetupStepsController::attempt()`'s catches, on
+            // purpose — the domain owns that rule once, not a route guard
+            // repeating it).
             'identity' => $identity === null ? null : [
                 'subject' => $identity->subject,
                 'name' => $identity->name,
                 'email' => $identity->email,
+                'isOwner' => AdminRole::named('owner')->satisfiedBy($identity),
             ],
             // The admin's own language, which is NOT the language a document
             // is issued in (specifikáció 20.3). That one follows the customer.
             'locale' => app()->getLocale(),
+            // ADR 0003 (owner decision, 2026-10-01): OFF, the wizard's own
+            // routes already 404 before `admin.session` is even asked
+            // (`RequireWizardEnabled`) — this is only so the navigation does
+            // not offer a link that leads nowhere. Reading the same switch
+            // `LiveSwitches` reads, never a second source of truth for it.
+            'wizardEnabled' => Config::get('ventpay.live.wizard') === true,
         ]);
     }
 }

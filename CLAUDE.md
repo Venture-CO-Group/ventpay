@@ -19,7 +19,11 @@ Minden további szolgáltató = új adapter, soha nem core-változás.
 ## 3. Modulok
 
 Platform · Identity · Customers · Catalog · Subscriptions · Metering · Billing · Tax ·
-Payments · Invoicing · Ledger · Dunning · Fx · Entitlements · Webhooks · Reporting · Admin
+Payments · Invoicing · Ledger · Dunning · Fx · Entitlements · Webhooks · Reporting · Admin ·
+Integrations
+
+*(Az `Integrations` modul a tulajdonos 2026-10-01-i döntése: az önkiszolgáló integrációs wizard,
+ADR 0003.)*
 
 Rétegek: `Http → Application → Domain ← Infrastructure`.
 Modulhatárt csak a másik modul **`Domain`** rétege keresztezi — szerződés, value object,
@@ -57,7 +61,7 @@ A Stripe HUF-kezelési sajátossága kizárólag a Stripe adapter felelőssége 
 ## 6. Éles kapcsolók
 
 `PAYMENTS_LIVE` · `INVOICING_LIVE` · `FX_LIVE` · `LEDGER_AUTHORITATIVE` · `VENTVAULT_ENABLED` ·
-`VENTMAIL_ENABLED` · `FACILITATOR_LIVE` — mind alapértelmezés **false**. Null driverrel a teljes rendszer felépül
+`VENTMAIL_ENABLED` · `FACILITATOR_LIVE` · `WIZARD_ENABLED` — mind alapértelmezés **false**. Null driverrel a teljes rendszer felépül
 és a teljes tesztkészlet lefut **nulla hitelesítő adattal**. Kapcsolót kódból billenteni tilos.
 
 ## 7. Külső függőségek, amiket nem építünk újra

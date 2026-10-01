@@ -1,0 +1,353 @@
+<script setup lang="ts">
+import { Head, Link, usePage } from '@inertiajs/vue3'
+import { VtButton, VtField, VtGlassPanel, VtModal, VtTextarea } from '@venture-co-group/ui'
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import AdminLayout from '../Layouts/AdminLayout.vue'
+import AwaitingStep from '../Components/Integration/AwaitingStep.vue'
+import ClientStep from '../Components/Integration/ClientStep.vue'
+import EndpointStep from '../Components/Integration/EndpointStep.vue'
+import ProbeStep from '../Components/Integration/ProbeStep.vue'
+import RevealStep from '../Components/Integration/RevealStep.vue'
+import ScopesStep from '../Components/Integration/ScopesStep.vue'
+import { useWizardStep } from '../Composables/useWizardStep'
+import {
+  SETUP_SEQUENCE,
+  activeStep,
+  isTerminal,
+  stepStatus,
+  type IntegrationSetupDetail,
+} from '../Composables/integrationSetup'
+
+const props = defineProps<{
+  tenant: string | null
+  setup: IntegrationSetupDetail
+}>()
+
+const { t } = useI18n()
+const page = usePage()
+const isOwner = computed(() => (page.props.identity as { isOwner?: boolean } | null)?.isOwner ?? false)
+
+// The six NAMED stepper entries (ADR 0003 §2) — `named` itself happened on
+// the list screen's "start" form, before this page ever existed.
+const STEPS = SETUP_SEQUENCE.filter((s) => s !== 'named')
+const active = computed(() => activeStep(props.setup))
+
+// The signing key (ADR 0003 "Titkok") — ONLY here, in this page's own
+// component state. Never an Inertia prop (the server never sends it back),
+// never the session, never `localStorage`. Cleared the moment this page is
+// left — a Vue page component is torn down on every Inertia navigation to a
+// different URL, which clears every ref it owns with it.
+const revealedKey = ref<{ key: string; keyVersion: number } | null>(null)
+const copied = ref(false)
+const copyRevealedKey = async (): Promise<void> => {
+  if (revealedKey.value === null) return
+
+  await navigator.clipboard.writeText(revealedKey.value.key)
+  copied.value = true
+  window.setTimeout(() => {
+    copied.value = false
+  }, 2000)
+}
+
+// Abandon — available from any non-terminal state, with a mandatory reason
+// (ADR 0003 §2). Its own bag, its own key, independent of whichever step
+// form is on screen.
+const abandoning = useWizardStep('abandon')
+const confirmingAbandon = ref(false)
+const abandonReason = ref('')
+const submitAbandon = (): void => {
+  abandoning.submit(
+    `/admin/integrations/${props.setup.id}/abandon`,
+    { expected_version: props.setup.version, reason: abandonReason.value },
+    () => {
+      confirmingAbandon.value = false
+      abandonReason.value = ''
+    },
+  )
+}
+</script>
+
+<template>
+  <AdminLayout>
+    <Head :title="setup.appName ?? t('nav.integrations')" />
+
+    <Link href="/admin/integrations" class="iset__back">{{ t('integrations.back') }}</Link>
+
+    <h1 class="iset__title">
+      {{ setup.appName ?? t('integrations.list.unnamed') }}
+      <span class="iset__state" :data-state="setup.state">{{ t(`integrations.state.${setup.state}`) }}</span>
+    </h1>
+
+    <p v-if="setup.state === 'completed'" class="iset__done" role="status">
+      {{ t('integrations.terminal.completedAt', { date: setup.completedAt }) }}
+    </p>
+    <p v-else-if="setup.state === 'abandoned'" class="iset__abandoned" role="status">
+      {{ t('integrations.terminal.abandonedAt', { date: setup.abandonedAt }) }}
+    </p>
+
+    <VtGlassPanel as="section" class="iset__panel" :aria-label="t('integrations.overview.title')">
+      <h2 class="iset__heading">{{ t('integrations.overview.title') }}</h2>
+      <dl class="iset__facts">
+        <div class="iset__fact">
+          <dt>{{ t('integrations.overview.prefix') }}</dt>
+          <dd class="iset__code">{{ setup.customerRefPrefix ?? t('integrations.overview.none') }}</dd>
+        </div>
+        <div class="iset__fact">
+          <dt>{{ t('integrations.overview.scopes') }}</dt>
+          <dd>{{ setup.scopes.length ? setup.scopes.join(', ') : t('integrations.overview.none') }}</dd>
+        </div>
+        <div class="iset__fact">
+          <dt>{{ t('integrations.overview.planAllowList') }}</dt>
+          <dd>{{ setup.planAllowList?.length ? setup.planAllowList.join(', ') : t('integrations.overview.planAllowListAll') }}</dd>
+        </div>
+        <div v-if="setup.webhookEndpointId" class="iset__fact">
+          <dt>{{ t('integrations.overview.events') }}</dt>
+          <dd>{{ setup.eventNames.join(', ') }}</dd>
+        </div>
+        <div v-if="setup.signingKeyVersion" class="iset__fact">
+          <dt>{{ t('integrations.overview.signingKey') }}</dt>
+          <dd>{{ t('integrations.overview.signingKeyVersion', { version: setup.signingKeyVersion, date: setup.signingKeyRevealedAt }) }}</dd>
+        </div>
+        <div v-if="setup.probeOutcome" class="iset__fact">
+          <dt>{{ t('integrations.overview.probeOutcome') }}</dt>
+          <dd>{{ t(`integrations.probe.outcome.${setup.probeOutcome}`) }}</dd>
+        </div>
+      </dl>
+    </VtGlassPanel>
+
+    <!-- The stepper: orientation only. The interactive form below is the
+         one place an action actually happens. -->
+    <ol class="iset__stepper" :aria-label="t('integrations.stepper')">
+      <li v-for="step in STEPS" :key="step" class="iset__step" :data-status="stepStatus(step, setup)">
+        <span class="iset__stepMark">{{ t(`integrations.stepStatus.${stepStatus(step, setup)}`) }}</span>
+        <span>{{ t(`integrations.steps.${step}`) }}</span>
+      </li>
+    </ol>
+
+    <!-- The signing key, shown exactly once, however far the wizard has
+         since moved on — cleared only by leaving this page. -->
+    <VtGlassPanel v-if="revealedKey" as="section" class="iset__panel iset__secret" :aria-label="t('integrations.reveal.revealedTitle')">
+      <h2 class="iset__heading">{{ t('integrations.reveal.revealedTitle') }}</h2>
+      <p class="iset__warning">{{ t('integrations.reveal.revealedWarning') }}</p>
+      <code class="iset__secretValue">{{ revealedKey.key }}</code>
+      <p class="iset__meta">{{ t('integrations.reveal.keyVersion', { version: revealedKey.keyVersion }) }}</p>
+      <VtButton type="button" variant="subtle" size="sm" @click="copyRevealedKey">
+        {{ copied ? t('integrations.reveal.copied') : t('integrations.reveal.copy') }}
+      </VtButton>
+    </VtGlassPanel>
+
+    <VtGlassPanel v-if="active" as="section" class="iset__panel">
+      <ScopesStep v-if="active === 'scoped'" :setup="setup" :is-owner="isOwner" />
+      <ClientStep v-else-if="active === 'client_registered'" :setup="setup" />
+      <EndpointStep v-else-if="active === 'endpoint_registered'" :setup="setup" />
+      <RevealStep
+        v-else-if="active === 'key_revealed'"
+        :setup="setup"
+        @revealed="(key, keyVersion) => (revealedKey = { key, keyVersion })"
+      />
+      <ProbeStep v-else-if="active === 'tested'" :setup="setup" />
+      <AwaitingStep v-else-if="active === 'awaiting_ventsso' || active === 'completed'" :setup="setup" :is-owner="isOwner" />
+    </VtGlassPanel>
+
+    <!-- Also shown once the service client exists, for as long as it
+         remains pending — not only while its own step is active. -->
+    <VtGlassPanel
+      v-if="setup.serviceClientId && active !== 'client_registered' && setup.completedAt === null"
+      as="section"
+      class="iset__panel"
+    >
+      <ClientStep :setup="setup" />
+    </VtGlassPanel>
+
+    <VtButton v-if="!isTerminal(setup.state)" type="button" variant="ghost" @click="confirmingAbandon = true">
+      {{ t('integrations.abandon.action') }}
+    </VtButton>
+
+    <VtModal :open="confirmingAbandon" :title="t('integrations.abandon.confirmTitle')" @close="confirmingAbandon = false">
+      <p class="iset__meta">{{ t('integrations.abandon.confirmBody') }}</p>
+      <VtField :label="t('integrations.abandon.reason')" :hint="t('integrations.abandon.reasonHint')" :error="abandoning.errors.value.reason" required>
+        <VtTextarea v-model="abandonReason" :rows="3" :invalid="!!abandoning.errors.value.reason" />
+      </VtField>
+      <p v-if="abandoning.versionConflict.value" class="iset__conflictInline" role="alert">
+        {{ t('integrations.versionConflict.message') }}
+        <VtButton type="button" variant="subtle" size="sm" @click="abandoning.reload">{{ t('integrations.versionConflict.reload') }}</VtButton>
+      </p>
+      <p v-else-if="abandoning.code.value" class="iset__error" role="alert">{{ t(`integrations.abandon.errors.${abandoning.code.value}`) }}</p>
+      <div class="iset__choices">
+        <VtButton variant="ghost" @click="confirmingAbandon = false">{{ t('integrations.abandon.cancel') }}</VtButton>
+        <VtButton
+          variant="subtle"
+          :loading="abandoning.busy.value"
+          :disabled="abandoning.busy.value"
+          @click="submitAbandon"
+        >
+          {{ t('integrations.abandon.submit') }}
+        </VtButton>
+      </div>
+    </VtModal>
+  </AdminLayout>
+</template>
+
+<style scoped>
+.iset__back {
+  display: inline-block;
+  margin-block-end: var(--vt-space-3);
+  color: var(--vt-text-subtle);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.iset__title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vt-space-3);
+  align-items: baseline;
+  margin: 0 0 var(--vt-space-5);
+  font-family: var(--vt-font-display);
+  font-size: var(--vt-fs-h2);
+  font-weight: var(--vt-weight-semibold);
+}
+
+.iset__state {
+  font-family: var(--vt-font-body);
+  font-size: var(--vt-fs-caption);
+  letter-spacing: var(--vt-tracking-wide);
+  text-transform: uppercase;
+  color: var(--vt-text-subtle);
+}
+
+.iset__state[data-state='completed'] { color: var(--vt-color-success); }
+.iset__state[data-state='abandoned'] { color: var(--vt-text-muted); }
+.iset__state[data-state='awaiting_ventsso'] { color: var(--vt-color-warning); }
+
+.iset__done {
+  margin: 0 0 var(--vt-space-4);
+  color: var(--vt-color-success);
+}
+
+.iset__abandoned {
+  margin: 0 0 var(--vt-space-4);
+  color: var(--vt-text-muted);
+}
+
+.iset__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+  margin-block-end: var(--vt-space-4);
+  padding: var(--vt-space-4);
+}
+
+.iset__heading {
+  margin: 0;
+  font-size: var(--vt-fs-body);
+  font-weight: var(--vt-weight-semibold);
+}
+
+.iset__facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-2);
+  margin: 0;
+}
+
+.iset__fact {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--vt-space-3);
+}
+
+.iset__fact dt {
+  color: var(--vt-text-subtle);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.iset__fact dd {
+  margin: 0;
+  font-size: var(--vt-fs-body-sm);
+  text-align: right;
+}
+
+.iset__code {
+  font-family: var(--vt-font-mono);
+}
+
+.iset__stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vt-space-4);
+  margin: 0 0 var(--vt-space-4);
+  padding: 0;
+  list-style: none;
+}
+
+.iset__step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-1);
+  color: var(--vt-text-muted);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.iset__step[data-status='done'],
+.iset__step[data-status='current'] {
+  color: var(--vt-text);
+}
+
+.iset__stepMark {
+  font-size: var(--vt-fs-caption);
+  letter-spacing: var(--vt-tracking-wide);
+  text-transform: uppercase;
+  color: var(--vt-text-subtle);
+}
+
+.iset__step[data-status='current'] .iset__stepMark {
+  color: var(--vt-color-warning);
+}
+
+.iset__secret {
+  box-shadow: var(--vt-shadow-md);
+}
+
+.iset__warning {
+  margin: 0;
+  color: var(--vt-color-warning);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.iset__secretValue {
+  display: block;
+  overflow-wrap: anywhere;
+  font-family: var(--vt-font-mono);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.iset__meta {
+  margin: 0;
+  color: var(--vt-text-subtle);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.iset__error {
+  margin: 0;
+  color: var(--vt-color-danger);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.iset__conflictInline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--vt-space-2);
+  margin: 0;
+  color: var(--vt-color-warning);
+  font-size: var(--vt-fs-body-sm);
+}
+
+.iset__choices {
+  display: flex;
+  gap: var(--vt-space-2);
+  justify-content: flex-end;
+}
+</style>
