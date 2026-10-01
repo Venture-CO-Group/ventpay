@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Identity\Domain\Contracts;
 
+use App\Modules\Identity\Domain\CustomerRefPrefixTaken;
 use App\Modules\Identity\Domain\ServiceClientAlreadyRegistered;
 use App\Modules\Identity\Domain\ServiceClientRef;
 use InvalidArgumentException;
@@ -28,17 +29,25 @@ interface ServiceClients
 {
     /**
      * @param  list<string>  $scopes  must all be known `ServiceScope` values
-     * @param  list<string>|null  $planAllowList  null means every published
-     *                                            plan (`PlanAllowList`)
+     * @param  list<string>|null  $planAllowList  plan IDS (uuid, the plan
+     *                                            itself, never a version or
+     *                                            a key — B1, wizard packet 1
+     *                                            review); null means every
+     *                                            published plan
+     *                                            (`PlanAllowList`)
      * @param  string  $actor  free text — "who asked", recorded alongside
      *                         the bound audit actor, the same reason
      *                         `WebhookEndpoints::setCustomerRefPrefix()`'s
      *                         `$actor` is one
      *
-     * @throws InvalidArgumentException when a scope, the prefix or the
-     *                                  allow-list is not well formed
+     * @throws InvalidArgumentException when a scope, the name, the prefix or
+     *                                  the allow-list is not well formed, or
+     *                                  when the allow-list names a plan this
+     *                                  tenant does not have
      * @throws ServiceClientAlreadyRegistered when `$clientId` is already
      *                                        taken in this tenant
+     * @throws CustomerRefPrefixTaken when `$customerRefPrefix` is already
+     *                                claimed by another client in this tenant
      */
     public function register(
         string $clientId,

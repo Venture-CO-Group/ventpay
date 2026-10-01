@@ -210,6 +210,22 @@ return [
         // to a slow consumer — not patience.
         'timeout_seconds' => (int) env('VENTPAY_WEBHOOK_TIMEOUT', 10),
 
+        /*
+         * `WebhookProbe` (ADR 0003 §2 step 7, SHOULD #1 review): the wizard
+         * screen is a person waiting on the other end, not a retry ladder, so
+         * both legs get a shorter ceiling than a real delivery — a slow
+         * consumer should fail the probe fast rather than hold the screen for
+         * the ordinary ten-second delivery budget.
+         */
+        'probe_timeout_seconds' => (int) env('VENTPAY_WEBHOOK_PROBE_TIMEOUT', 5),
+        'probe_connect_timeout_seconds' => (int) env('VENTPAY_WEBHOOK_PROBE_CONNECT_TIMEOUT', 3),
+
+        // How many probes a tenant may run per minute. A probe is two live
+        // HTTP requests to an address the caller names — without a ceiling it
+        // is an SSRF-guarded but otherwise unlimited request generator handed
+        // to anyone holding `admin`.
+        'probe_rate_limit_per_minute' => (int) env('VENTPAY_WEBHOOK_PROBE_RATE_LIMIT', 5),
+
         // Specifikáció 19.2: 1 m, 5 m, 30 m, 2 h, 6 h, 24 h, then dead letter.
         // Its own key rather than the outbox's: the two ladders happen to
         // carry the same numbers today, and sharing the key would mean tuning
@@ -326,7 +342,14 @@ return [
             // endpoint, and this entry exists only so its payload goes
             // through the same `PublishedPayload` allow-list the real
             // deliveries do.
-            'webhook.test' => ['test', 'probe', 'setup_id'],
+            //
+            // No `probe` field (SHOULD #1 review): the whole point of the
+            // tampered leg is that its signature does not cover the bytes
+            // actually sent, and a body that announced which leg it was would
+            // let a naive consumer special-case it instead of verifying.
+            // `nonce` correlates the two legs of ONE probe attempt in a
+            // consumer's own logs without saying which is which.
+            'webhook.test' => ['event', 'test', 'nonce', 'setup_id'],
         ],
 
         'deliverable' => [

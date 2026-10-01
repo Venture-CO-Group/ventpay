@@ -7,9 +7,9 @@ namespace App\Modules\Catalog\Http\Controllers;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
 use App\Modules\Identity\Domain\PlanAllowList;
+use App\Modules\Identity\Domain\PlanNotAllowed;
 use App\Modules\Identity\Domain\ServiceIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantResolver;
-use App\Modules\Platform\Http\Problem\Problem;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -46,13 +46,8 @@ final class PlanVersionController
 
         // ADR 0003 §2 step 3: a direct lookup, unlike the list, is refused
         // rather than filtered — there is nothing left to filter down to.
-        if ($row !== null && ! $this->planAllowed($request, (string) $row->plan_id)) {
-            return Problem::response(
-                status: 403,
-                type: 'plan-not-allowed',
-                title: 'Plan not allowed',
-                detail: 'This service client may not read that plan.',
-            );
+        if ($row !== null) {
+            $this->assertPlanAllowed($request, (string) $row->plan_id);
         }
 
         $priceRows = $this->database->connection()->table('prices')
@@ -145,19 +140,26 @@ final class PlanVersionController
     }
 
     /**
-     * Whether the caller may read the plan behind `$planId` — always true
-     * for anybody but a service client with a configured allow-list.
+     * Always passes for anybody but a service client with a configured
+     * allow-list (SHOULD #7, wizard packet 1 review): throws
+     * `Identity\Domain\PlanNotAllowed`, rendered as a 403 problem by
+     * `ProblemRenderer` through the `Forbidden` marker — no `Problem`
+     * response is built here any more.
+     *
+     * By `$planId`, never a plan KEY (B1): the allow-list holds plan ids.
      */
-    private function planAllowed(Request $request, string $planId): bool
+    private function assertPlanAllowed(Request $request, string $planId): void
     {
         $identity = $request->attributes->get(TenantResolver::IDENTITY_ATTRIBUTE);
 
         if (! $identity instanceof ServiceIdentity) {
-            return true;
+            return;
         }
 
         $allowList = $this->serviceClients->find($identity->clientId)->planAllowList;
 
-        return PlanAllowList::allows($allowList, $this->catalogue->plan($planId)->key);
+        if (! PlanAllowList::allows($allowList, $planId)) {
+            throw PlanNotAllowed::create();
+        }
     }
 }

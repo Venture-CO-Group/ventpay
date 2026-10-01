@@ -276,30 +276,47 @@ hiányzó-kulcs eset miatt nem helyettesíti az alkalmazás saját döntését.
 A bekötési varázsló — amíg ki van kapcsolva, sehol nem fut — a végpont
 felvétele után egy **szinkron** próbát küld: két `webhook.test` eseményt,
 EGYMÁS UTÁN, ugyanazzal az aláíró konstrukcióval, amivel minden más esemény
-megy. Az egyik helyesen aláírt, a másik SZÁNDÉKOSAN rontott — egy olyan
-aláírás, ami egy MÁSIK törzsre illeszkedne, nem erre, amit ténylegesen
-küldünk.
+megy (`WebhookSignature::sign()`). Az egyik helyesen aláírt, a másik
+SZÁNDÉKOSAN rontott — egy olyan aláírás, ami egy SOSEM KÜLDÖTT, véletlen
+32 bájtos tartalomra illeszkedik, a saját időbélyegével, nem a ténylegesen
+küldött törzsre.
 
-A payload mindkét kérésben:
+**A próba nem játszható ki azzal, hogy egy fogyasztó a próba ALAKJÁT ismeri
+fel ellenőrzés helyett** (owner review, wizard packet 1):
+
+- a payload mindkét kérésben AZONOS alakú, és nem árulja el, melyik láb
+  melyik — nincs `"probe": "valid"`/`"tampered"` mező;
+- mindkét láb `X-VentPay-Attempt: 1`-et visz, egyik sem jelöli magát retry-ként;
+- a két lábat egy `nonce` köti össze a te naplóidban, nem a tartalom;
+- a rontott láb aláírása egy FRISS véletlen érték HMAC-ja, a maga
+  időbélyegével — nem a hiteles láb aláírásának újrafelhasználása.
+
+A payload mindkét kérésben (a rontott láb aláírása ennek EGYIK bájtjára sem
+illeszkedik):
 
 ```json
-{ "test": true, "probe": "valid", "setup_id": "…" }
+{ "event": "webhook.test", "test": true, "nonce": "…", "setup_id": "…" }
 ```
 
-— a `probe` mezője `"valid"` vagy `"tampered"`, a `setup_id` a bekötési
-folyamat saját azonosítója a te naplóidhoz, és `null` a varázslón kívül (pl.
-parancssorból futtatott próbánál).
+— a `nonce` egy véletlen azonosító, ami a két lábat köti össze a te
+naplóidban, a `setup_id` a bekötési folyamat saját azonosítója, és `null` a
+varázslón kívül (pl. parancssorból futtatott próbánál).
 
 **Ez a próba NEM megy a szokásos kézbesítési úton.** Nincs retry, nincs
 holtlevél, és a `webhook_deliveries` táblánkban sem hagy nyomot — egy
-elutasított próba nem él tovább harminchat órát a létrán.
+elutasított próba nem él tovább harminchat órát a létrán. Rövidebb timeout-tal
+és connect-timeout-tal fut, mint egy valódi kézbesítés, és bérlőnként
+korlátozott: ez admin-jogosultságot igénylő, élő HTTP-kérés egy általad
+megadott címre, nem ingyenes.
 
 **Mit várunk tőled.** A helyesen aláírt eseményre 2xx, a rontottra **4xx** —
 vagyis hogy a te ellenőrződ ténylegesen megnézze az aláírást, és a rosszat
 visszautasítsa. Ha mindkettőre 2xx jön, az nálunk **blokkoló**: a bekötés nem
 léphet tovább, mert ez azt jelenti, hogy a végpontod bármilyen aláírást — vagy
 akár aláírás nélküli kérést is — elfogad, és a webhook-od gyakorlatilag nyitva
-áll bárkinek, aki ismeri az URL-jét.
+áll bárkinek, aki ismeri az URL-jét. Egy 3xx vagy 5xx válasz a rontott lábra —
+vagy egy időtúllépés bármelyik lábon — nálunk `failed`, nem `passed`: ezek
+semmit nem mondanak arról, hogy ellenőrzöd-e az aláírást.
 
 **Figyelmeztetés egy naiv fogyasztónak.** Ha a webhook-végpontod ma minden
 2xx-re visszaadott kérést simán feldolgoz — például egy generikus

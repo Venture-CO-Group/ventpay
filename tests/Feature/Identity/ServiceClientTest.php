@@ -92,6 +92,32 @@ it('visszavont kliens esetén elutasít', function () {
         ->toThrow(InvalidServiceToken::class);
 });
 
+it('egy FÜGGŐBEN LÉVŐ (pending_ventsso) hitelesítő nem tud hitelesíteni — SHOULD #3', function () {
+    // `register()` mindig `pending_ventsso`-val indít; ez a fixture ugyanazt
+    // közvetlenül állítja be, hogy a `DevServiceTokenVerifier` saját
+    // ellenőrzését mérje, a regisztráció mellékhatásaitól függetlenül.
+    $this->context->runFor(
+        $this->alpha->id,
+        fn () => $this->client->update(['credential_status' => 'pending_ventsso'])
+    );
+
+    expect(fn () => $this->verifier->verify(service_client_token(['tenant_id' => $this->alpha->id])))
+        ->toThrow(InvalidServiceToken::class);
+});
+
+it('visszavonás UTÁN a következő kérés 401 — végponttól végpontig', function () {
+    // Nem a kontraktust hívja közvetlenül, hanem egy valódi /v1 kérést küld:
+    // a kódnak azt kell bizonyítania, hogy a visszavonás a TELJES útvonalon
+    // érvényesül, a tenant-feloldáson át a válaszig.
+    $this->context->runFor($this->alpha->id, fn () => $this->client->update(['revoked_at' => now()]));
+
+    $token = service_client_token(['tenant_id' => $this->alpha->id]);
+
+    test()->withHeaders(['Authorization' => 'Bearer '.$token])
+        ->getJson('/v1/catalog/plans')
+        ->assertStatus(401);
+});
+
 it('tenant nélküli token esetén elutasít', function () {
     expect(fn () => $this->verifier->verify(service_client_token()))
         ->toThrow(InvalidServiceToken::class);

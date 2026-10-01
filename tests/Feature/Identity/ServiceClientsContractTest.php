@@ -2,8 +2,10 @@
 
 declare(strict_types=1);
 
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
 use App\Modules\Identity\Domain\CredentialStatus;
+use App\Modules\Identity\Domain\CustomerRefPrefixTaken;
 use App\Modules\Identity\Domain\ServiceClientAlreadyRegistered;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Authorization\NotAllowed;
@@ -11,6 +13,7 @@ use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
@@ -33,6 +36,15 @@ afterEach(fn () => app(CurrentActor::class)->forget());
 function sc_as_member(string ...$roles): void
 {
     app(CurrentActor::class)->bind(AuditActor::member('sso-person'), $roles);
+}
+
+/**
+ * A published plan, for the allow-list tests — the list holds plan ids
+ * (uuid), never keys (B1).
+ */
+function sc_plan_id(string $productKey = 'ventstudio', string $planKey = 'pro'): string
+{
+    return app(Catalogue::class)->createPlan($productKey, $planKey, ucfirst($planKey))->id;
 }
 
 it('adminnal regisztrálható egy kliens, pending_ventsso állapotban', function () {
@@ -60,26 +72,26 @@ it('adminnal regisztrálható egy kliens, pending_ventsso állapotban', function
 it('finance nem regisztrálhat klienst — admin kell', function () {
     sc_as_member('finance');
 
-    expect(fn () => $this->clients->register('x', 'X', ['tokens.read'], null, null, 'Anna'))
+    expect(fn () => $this->clients->register('x', 'X', ['tokens.read'], 'x', null, 'Anna'))
         ->toThrow(NotAllowed::class);
 });
 
 it('a catalog.write és a reporting.read scope-hoz owner kell, admin nem elég', function (string $scope) {
     sc_as_member('admin');
 
-    expect(fn () => $this->clients->register('x', 'X', [$scope], null, null, 'Anna'))
+    expect(fn () => $this->clients->register('x', 'X', [$scope], 'x', null, 'Anna'))
         ->toThrow(NotAllowed::class);
 
     sc_as_member('owner');
 
-    $client = $this->clients->register('x', 'X', [$scope], null, null, 'Anna');
+    $client = $this->clients->register('x', 'X', [$scope], 'x', null, 'Anna');
     expect($client->scopes)->toBe([$scope]);
 })->with(['catalog.write', 'reporting.read']);
 
 it('ismeretlen scope-ot elutasít', function () {
     sc_as_member('owner');
 
-    expect(fn () => $this->clients->register('x', 'X', ['payments.write'], null, null, 'Anna'))
+    expect(fn () => $this->clients->register('x', 'X', ['payments.write'], 'x', null, 'Anna'))
         ->toThrow(InvalidArgumentException::class);
 });
 
@@ -90,44 +102,115 @@ it('érvénytelen előtagot elutasít', function () {
         ->toThrow(InvalidArgumentException::class);
 });
 
-it('üres plan-engedélylistát elutasít — null vagy nem üres lista', function () {
+it('hiányzó előtagot elutasít — a wizard packet 1 óta kötelező (SHOULD #4)', function () {
     sc_as_member('admin');
 
-    expect(fn () => $this->clients->register('x', 'X', [], null, [], 'Anna'))
+    expect(fn () => $this->clients->register('x', 'X', [], null, null, 'Anna'))
         ->toThrow(InvalidArgumentException::class);
 });
 
-it('érvénytelen plan-kulcsot elutasít az engedélylistában', function () {
+it('üres nevet elutasít', function () {
     sc_as_member('admin');
 
-    expect(fn () => $this->clients->register('x', 'X', [], null, ['Pro Plan'], 'Anna'))
+    expect(fn () => $this->clients->register('x', '  ', [], 'x', null, 'Anna'))
         ->toThrow(InvalidArgumentException::class);
+});
+
+it('256 karakternél hosszabb nevet elutasít', function () {
+    sc_as_member('admin');
+
+    expect(fn () => $this->clients->register('x', str_repeat('a', 256), [], 'x', null, 'Anna'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('üres plan-engedélylistát elutasít — null vagy nem üres lista', function () {
+    sc_as_member('admin');
+
+    expect(fn () => $this->clients->register('x', 'X', [], 'x', [], 'Anna'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('plan-KULCSOT (nem id-t) elutasít az engedélylistában — a lista plan id, nem kulcs (B1)', function () {
+    sc_as_member('admin');
+
+    expect(fn () => $this->clients->register('x', 'X', [], 'x', ['pro'], 'Anna'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('ismeretlen plan-id-t elutasít az engedélylistában — a bérlőben nem létező plan (B1)', function () {
+    sc_as_member('admin');
+
+    expect(fn () => $this->clients->register('x', 'X', [], 'x', [(string) Str::uuid()], 'Anna'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('valódi, ebben a bérlőben létező plan-id-kat elfogad az engedélylistában', function () {
+    sc_as_member('admin');
+
+    $proId = sc_plan_id('ventstudio', 'pro');
+
+    $client = $this->clients->register('x', 'X', [], 'x', [$proId], 'Anna');
+
+    expect($client->planAllowList)->toBe([$proId]);
+});
+
+it('két termék saját "pro" plan-je KÜLÖNBÖZŐ id — az egyik engedélyezése nem nyitja meg a másikat (B1)', function () {
+    sc_as_member('admin');
+
+    $proOfA = sc_plan_id('product-a', 'pro');
+    $proOfB = sc_plan_id('product-b', 'pro');
+
+    expect($proOfA)->not->toBe($proOfB);
+
+    $client = $this->clients->register('x', 'X', [], 'x', [$proOfA], 'Anna');
+
+    expect($client->planAllowList)->toBe([$proOfA])
+        ->and($client->planAllowList)->not->toContain($proOfB);
 });
 
 it('ugyanazt a client_id-t kétszer nem lehet regisztrálni ebben a bérlőben', function () {
     sc_as_member('admin');
 
-    $this->clients->register('dup', 'Dup', [], null, null, 'Anna');
+    $this->clients->register('dup', 'Dup', [], 'dup-a', null, 'Anna');
 
-    expect(fn () => $this->clients->register('dup', 'Dup 2', [], null, null, 'Anna'))
+    expect(fn () => $this->clients->register('dup', 'Dup 2', [], 'dup-b', null, 'Anna'))
         ->toThrow(ServiceClientAlreadyRegistered::class);
+});
+
+it('ugyanazt az előtagot két kliens nem veheti fel ebben a bérlőben (SHOULD #4)', function () {
+    sc_as_member('admin');
+
+    $this->clients->register('first', 'First', [], 'shared', null, 'Anna');
+
+    expect(fn () => $this->clients->register('second', 'Second', [], 'shared', null, 'Anna'))
+        ->toThrow(CustomerRefPrefixTaken::class);
 });
 
 it('minden regisztráció auditálva van', function () {
     sc_as_member('admin');
 
-    $this->clients->register('audited', 'Audited', ['tokens.read'], 'audited', ['pro'], 'Anna');
+    $this->clients->register('audited', 'Audited', ['tokens.read'], 'audited', null, 'Anna');
 
     $row = DB::table('audit_logs')->where('action', 'service_client.registered')->first();
 
     expect($row)->not->toBeNull()
-        ->and((string) $row->changes)->toContain('audited')
-        ->and((string) $row->changes)->toContain('Anna');
+        ->and((string) $row->changes)->toContain('audited');
+});
+
+it('a "requested_by" szabad szöveg NEM kerül az auditba — a kötött audit-actor már rögzíti, ki tette (SHOULD #8)', function () {
+    sc_as_member('admin');
+
+    $this->clients->register('noreq', 'No Req', [], 'noreq', null, 'a very distinctive free text marker');
+
+    $row = DB::table('audit_logs')->where('action', 'service_client.registered')->first();
+
+    expect((string) $row->changes)->not->toContain('a very distinctive free text marker')
+        ->and((string) $row->changes)->not->toContain('requested_by');
 });
 
 it('visszavonáshoz admin kell, és rögzíti a revoked_at-ot', function () {
     sc_as_member('admin');
-    $this->clients->register('revme', 'Rev', [], null, null, 'Anna');
+    $this->clients->register('revme', 'Rev', [], 'revme', null, 'Anna');
 
     sc_as_member('finance');
     expect(fn () => $this->clients->revoke('revme', 'reason-ref-1', 'Anna'))->toThrow(NotAllowed::class);
@@ -141,6 +224,24 @@ it('visszavonáshoz admin kell, és rögzíti a revoked_at-ot', function () {
     expect((string) $row->changes)->toContain('reason-ref-1');
 });
 
+it('a visszavonás idempotens — másodszor nem ír új audit sort, és a revoked_at nem változik (SHOULD #3)', function () {
+    sc_as_member('admin');
+    $this->clients->register('revidem', 'Rev Idem', [], 'revidem', null, 'Anna');
+
+    $this->clients->revoke('revidem', 'reason-ref-1', 'Anna');
+    $firstRevokedAt = (string) DB::table('service_clients')->where('client_id', 'revidem')->value('revoked_at');
+
+    // Egy másodperc múlva: ha a második hívás felülírná, az időbélyeg ezt
+    // elárulná.
+    sleep(1);
+    $this->clients->revoke('revidem', 'reason-ref-2', 'Anna');
+
+    $secondRevokedAt = (string) DB::table('service_clients')->where('client_id', 'revidem')->value('revoked_at');
+
+    expect($secondRevokedAt)->toBe($firstRevokedAt)
+        ->and(DB::table('audit_logs')->where('action', 'service_client.revoked')->count())->toBe(1);
+});
+
 it('ismeretlen klienst visszavonni nem lehet', function () {
     sc_as_member('admin');
 
@@ -149,7 +250,7 @@ it('ismeretlen klienst visszavonni nem lehet', function () {
 
 it('a hitelesítő attesztálásához owner kell, admin nem elég', function () {
     sc_as_member('admin');
-    $this->clients->register('attestme', 'Attest', [], null, null, 'Anna');
+    $this->clients->register('attestme', 'Attest', [], 'attestme', null, 'Anna');
 
     expect(fn () => $this->clients->attestCredential('attestme', 'owner-anna'))->toThrow(NotAllowed::class);
 
@@ -161,7 +262,7 @@ it('a hitelesítő attesztálásához owner kell, admin nem elég', function () 
 
 it('az attesztálás idempotens — másodszor nem ír új audit sort', function () {
     sc_as_member('admin');
-    $this->clients->register('idem', 'Idem', [], null, null, 'Anna');
+    $this->clients->register('idem', 'Idem', [], 'idem', null, 'Anna');
 
     sc_as_member('owner');
     $this->clients->attestCredential('idem', 'owner-anna');
@@ -170,8 +271,18 @@ it('az attesztálás idempotens — másodszor nem ír új audit sort', function
     expect(DB::table('audit_logs')->where('action', 'service_client.credential_attested')->count())->toBe(1);
 });
 
+it('egy VISSZAVONT kliens hitelesítőjét nem lehet attesztálni (SHOULD #3)', function () {
+    sc_as_member('admin');
+    $this->clients->register('revoked-attest', 'Revoked Attest', [], 'revoked-attest', null, 'Anna');
+    $this->clients->revoke('revoked-attest', 'r', 'Anna');
+
+    sc_as_member('owner');
+    expect(fn () => $this->clients->attestCredential('revoked-attest', 'owner-anna'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
 it('a rendszer minden műveletet elvégezhet', function () {
-    $client = $this->clients->register('sys', 'Sys', ['tokens.read', 'catalog.write'], null, null, 'system');
+    $client = $this->clients->register('sys', 'Sys', ['tokens.read', 'catalog.write'], 'sys', null, 'system');
     expect($client->clientId)->toBe('sys');
 
     $this->clients->attestCredential('sys', 'system');
@@ -181,5 +292,5 @@ it('a rendszer minden műveletet elvégezhet', function () {
 it('szolgáltatás-kliens semmit nem ér el', function () {
     app(CurrentActor::class)->bind(AuditActor::serviceClient('ventsign'), ['owner']);
 
-    expect(fn () => $this->clients->register('x', 'X', [], null, null, 'Anna'))->toThrow(NotAllowed::class);
+    expect(fn () => $this->clients->register('x', 'X', [], 'x', null, 'Anna'))->toThrow(NotAllowed::class);
 });

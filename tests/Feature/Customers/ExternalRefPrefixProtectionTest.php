@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\ExternalRefPrefixMismatch;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
+use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -34,7 +35,19 @@ beforeEach(function () {
     app(CurrentActor::class)->bind(AuditActor::member('sso-admin'), ['admin']);
     $this->serviceClients->register('ventcookie', 'ventCookie', [], 'ventcookie', null, 'Anna');
     $this->serviceClients->register('ventsign', 'ventSign', [], 'ventsign', null, 'Anna');
-    $this->serviceClients->register('legacy', 'Legacy client', [], null, null, 'Anna');
+
+    // A `customer_ref_prefix` csak a wizard packet 1 ÓTA kötelező `register()`-ben
+    // (SHOULD #4) — egy LEGACY sor, ami ezt megelőzően jött létre, null
+    // előtaggal maradt, és `register()` ma már nem tudna ilyet felvenni. Ez a
+    // sor közvetlenül, a kontraktust megkerülve szimulálja azt a sort.
+    ServiceClient::create([
+        'client_id' => 'legacy',
+        'name' => 'Legacy client',
+        'scopes' => [],
+        'customer_ref_prefix' => null,
+        'plan_allow_list' => null,
+        'credential_status' => 'active',
+    ]);
 });
 
 afterEach(fn () => app(CurrentActor::class)->forget());

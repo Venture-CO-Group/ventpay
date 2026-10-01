@@ -178,16 +178,21 @@ final readonly class DatabaseEntitlements implements Entitlements
 
         foreach ($this->subscriptions->forCustomer($customerId) as $subscription) {
             $versionId = $subscription->planVersionId;
+            $planId = $this->catalogue->version($versionId)->planId;
 
             $facts[] = new SubscriptionFacts(
                 subscriptionId: $subscription->id,
                 // Through the catalogue's contract: which plan a version
                 // belongs to and what it grants are its answers, not a join
                 // this module is entitled to write.
-                planKey: $this->catalogue->plan($this->catalogue->version($versionId)->planId)->key,
+                planKey: $this->catalogue->plan($planId)->key,
                 state: $subscription->state,
                 features: $this->catalogue->featuresFor($versionId),
                 currentPeriodEnd: $subscription->currentPeriodEnd,
+                // B1 (wizard packet 1 review): `PlanAllowList` compares ids,
+                // never keys — resolved via the same `Catalog` contract call
+                // above, not a second one.
+                planId: $planId,
             );
         }
 

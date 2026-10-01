@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 7b83f3d27f8c9479116a449fcfce09719e03a1bfd4ae01b76be3978e829a863c
+// Source: 51eee119678d8f574492c6bb62f2bdb6fd7452c4c49836cd1e6fc607851a3d44
 
-export const VENTPAY_OPENAPI_SHA256 = '7b83f3d27f8c9479116a449fcfce09719e03a1bfd4ae01b76be3978e829a863c'
+export const VENTPAY_OPENAPI_SHA256 = '51eee119678d8f574492c6bb62f2bdb6fd7452c4c49836cd1e6fc607851a3d44'
 
 export interface TokenOrder {
   id: string

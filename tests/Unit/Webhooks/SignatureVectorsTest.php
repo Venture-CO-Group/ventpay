@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Webhooks\Domain\EndpointSecret;
+use App\Modules\Webhooks\Domain\WebhookSignature;
 
 /**
  * RÖGZÍTETT vektorok, a `.claude/rules/venture-platform.md` szerint: kriptónál
@@ -73,7 +74,11 @@ it('a származtatott kulcs a RÖGZÍTETT vektort adja', function () {
 });
 
 it('az aláírás a RÖGZÍTETT vektort adja', function () {
-    expect(hash_hmac('sha256', KAT_TIMESTAMP.'.'.KAT_BODY, kat_key()))->toBe(kat_signature());
+    // `WebhookSignature::sign()`-on keresztül, nem egy másik `hash_hmac`
+    // hívással (SHOULD #2, wizard packet 1 review): ez a vektor pont AZT a
+    // függvényt rögzíti, amit a kimenő küldő és a próba is hív — egy
+    // közvetlen `hash_hmac` itt csak azt bizonyítaná, hogy a PHP-é helyes.
+    expect(WebhookSignature::sign(KAT_TIMESTAMP, KAT_BODY, kat_key()))->toBe(kat_signature());
 });
 
 it('a VERZIÓ más kulcsot ad, és csak ezt a végpontot érinti', function () {

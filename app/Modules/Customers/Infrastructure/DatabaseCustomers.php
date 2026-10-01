@@ -86,9 +86,33 @@ final class DatabaseCustomers implements Customers
         // answer to a lookup, and the caller decides what it means — for the
         // entitlement endpoint it is a 404, which a consuming app reads as
         // "check your configuration" rather than "this customer lost access".
-        return $row === null
-            ? null
-            : new CustomerRef((string) $row->id, (string) $row->name, $row->external_ref);
+        if ($row === null) {
+            return null;
+        }
+
+        // A prefixed service client asking about another app's reference
+        // gets the SAME null (SHOULD #5, wizard packet 1 review): the read
+        // side of the prefix guard `assertPrefixAllowed()` already enforces
+        // on writes — `$externalRef` is the exact value just matched, so no
+        // second parse of the row's own column is needed.
+        if (! $this->externalRefVisibleToCaller($externalRef)) {
+            return null;
+        }
+
+        return new CustomerRef((string) $row->id, (string) $row->name, $row->external_ref);
+    }
+
+    public function visibleToCaller(string $customerId): bool
+    {
+        $prefix = $this->currentServiceClientPrefix();
+
+        if ($prefix === null) {
+            return true;
+        }
+
+        $externalRef = $this->externalRefOf($customerId);
+
+        return $externalRef !== null && str_starts_with($externalRef, $prefix.':');
     }
 
     public function externalRefOf(string $customerId): ?string
@@ -468,24 +492,58 @@ final class DatabaseCustomers implements Customers
             return;
         }
 
-        $actor = $this->actors->actor();
+        $prefix = $this->currentServiceClientPrefix();
 
-        if ($actor->type !== 'service_client' || $actor->id === null) {
-            return;
-        }
-
-        $client = $this->serviceClients->find($actor->id);
-
-        if ($client->customerRefPrefix === null) {
+        if ($prefix === null) {
             return;
         }
 
         // `ExternalRef::assertValid()` already guaranteed a colon is present.
-        $prefix = substr($externalRef, 0, strpos($externalRef, ':') ?: 0);
+        $given = substr($externalRef, 0, strpos($externalRef, ':') ?: 0);
 
-        if ($prefix !== $client->customerRefPrefix) {
-            throw ExternalRefPrefixMismatch::forClient($actor->id);
+        if ($given !== $prefix) {
+            /** @var string $clientId set together with the prefix below */
+            $clientId = $this->actors->actor()->id;
+
+            throw ExternalRefPrefixMismatch::forClient($clientId);
         }
+    }
+
+    /**
+     * Whether `$externalRef` — already known to exist, the exact value a
+     * `findByExternalRef()` query just matched — is one the CURRENT caller
+     * may be shown (SHOULD #5, wizard packet 1 review): the read-side mirror
+     * of `assertPrefixAllowed()`, returning a bool instead of throwing,
+     * since an unauthorised READ is hidden rather than refused.
+     */
+    private function externalRefVisibleToCaller(string $externalRef): bool
+    {
+        $prefix = $this->currentServiceClientPrefix();
+
+        if ($prefix === null) {
+            return true;
+        }
+
+        return str_starts_with($externalRef, $prefix.':');
+    }
+
+    /**
+     * The calling service client's own `customer_ref_prefix` — null for
+     * anybody but a service client with one configured, the same reading
+     * `assertPrefixAllowed()` and `visibleToCaller()` both give it: a person
+     * (`member`) acts for the whole tenant, the system is trusted the same
+     * way `Authorization::require()` trusts it, and an unconfigured client
+     * keeps seeing everything it always did.
+     */
+    private function currentServiceClientPrefix(): ?string
+    {
+        $actor = $this->actors->actor();
+
+        if ($actor->type !== 'service_client' || $actor->id === null) {
+            return null;
+        }
+
+        return $this->serviceClients->find($actor->id)->customerRefPrefix;
     }
 
     private function table(string $table): Builder

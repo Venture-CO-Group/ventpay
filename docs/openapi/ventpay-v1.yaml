@@ -561,6 +561,13 @@ paths:
       description: >
         Kurzoros lapozás, kulcs szerint. Soha nem offset: egy közben létrehozott
         csomag különben elcsúsztatná a lapot az olvasó alatt.
+
+
+        Egy `plan_allow_list`-tel regisztrált service client ügyfélnek a lista
+        SZŰRVE jön vissza — csak azok a planek, amiket a kliens eladhat vagy
+        olvashat (ADR 0003 §2 step 3); a válasz 200 marad, csak kevesebb sor.
+        Egy `plan_allow_list` nélküli (vagy nem service client) hívónak
+        minden publikált plan megjelenik, visszafelé kompatibilisen.
       operationId: listPlans
       security:
         - serviceToken: [catalog.read]

@@ -46,22 +46,24 @@ final class EntitlementController
 
         $snapshot = $this->entitlements->forExternalRef($validated['customer_ref']);
 
-        if ($snapshot === null) {
+        if ($snapshot === null || ! $this->planAllowed($request, $snapshot->planId)) {
             // No such customer, which is different from a customer with
             // nothing: the second is an entitlement of `revoked`, and a
             // consuming app must be able to tell them apart — one is a
             // configuration mistake on their side, the other is a customer who
             // stopped paying.
+            //
+            // A customer on a plan OUTSIDE the caller's allow-list gets the
+            // exact same answer (NIT, wizard packet 1 review): a 403 here
+            // would confirm that the customer exists, just on another app's
+            // plan — which is precisely what ADR 0003 §2 step 3 exists to
+            // keep one family app from learning about another.
             return Problem::response(
                 status: 404,
                 type: 'customer-not-found',
                 title: 'No customer carries that reference.',
                 detail: 'The customer_ref is unknown in this tenant.',
             );
-        }
-
-        if ($problem = $this->refusePlanNotAllowed($request, $snapshot->plan)) {
-            return $problem;
         }
 
         $etag = '"'.$snapshot->etag.'"';
@@ -111,35 +113,30 @@ final class EntitlementController
     }
 
     /**
-     * ADR 0003 §2 step 3: a service client may READ plan info only for a
-     * plan it is on the allow-list for — otherwise one app could learn,
-     * through this very endpoint, which plan another app sold the same
-     * tenant's customer. `null` plan (no subscription at all) carries
-     * nothing to refuse, so it always passes.
+     * ADR 0003 §2 step 3 / B1 (wizard packet 1 review): a service client may
+     * READ plan info only for a plan it is on the (id-based) allow-list for
+     * — otherwise one app could learn, through this very endpoint, which
+     * plan another app sold the same tenant's customer. `null` plan (no
+     * subscription at all) carries nothing to refuse, so it always passes.
+     *
+     * A `bool`, not a `Problem` (NIT): the caller answers with 404
+     * either way, through the SAME response `show()` already builds for an
+     * unknown customer, so there is nothing of a 403 problem to build here.
      */
-    private function refusePlanNotAllowed(Request $request, ?string $plan): ?JsonResponse
+    private function planAllowed(Request $request, ?string $planId): bool
     {
-        if ($plan === null) {
-            return null;
+        if ($planId === null) {
+            return true;
         }
 
         $identity = $request->attributes->get(TenantResolver::IDENTITY_ATTRIBUTE);
 
         if (! $identity instanceof ServiceIdentity) {
-            return null;
+            return true;
         }
 
         $allowList = $this->serviceClients->find($identity->clientId)->planAllowList;
 
-        if (PlanAllowList::allows($allowList, $plan)) {
-            return null;
-        }
-
-        return Problem::response(
-            status: 403,
-            type: 'plan-not-allowed',
-            title: 'Plan not allowed',
-            detail: 'This service client may not read that customer\'s plan.',
-        );
+        return PlanAllowList::allows($allowList, $planId);
     }
 }

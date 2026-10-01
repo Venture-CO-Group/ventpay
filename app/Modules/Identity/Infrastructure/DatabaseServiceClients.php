@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Identity\Infrastructure;
 
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
 use App\Modules\Identity\Domain\CredentialStatus;
+use App\Modules\Identity\Domain\CustomerRefPrefixTaken;
 use App\Modules\Identity\Domain\ServiceClientAlreadyRegistered;
 use App\Modules\Identity\Domain\ServiceClientRef;
 use App\Modules\Identity\Domain\ServiceScope;
@@ -16,6 +18,7 @@ use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 /**
@@ -30,17 +33,15 @@ final readonly class DatabaseServiceClients implements ServiceClients
      */
     private const PREFIX_FORMAT = '/^[a-z][a-z0-9-]*\z/';
 
-    /**
-     * A published plan's key (`Catalog\Domain\PlanRef::$key`), which is what
-     * `plan_allow_list` is a closed list of.
-     */
-    private const PLAN_KEY_FORMAT = '/^[a-z0-9_-]+\z/';
-
     public function __construct(
         private DatabaseManager $database,
         private AuditLog $audit,
         private CurrentActor $actors,
         private Authorization $authorization,
+        // Through the contract, never the `plans` table directly
+        // (`ModuleTableAccessTest`, wizard packet 1 review): a plan allow-list
+        // entry's existence is Catalog's own question to answer.
+        private Catalogue $catalogue,
     ) {}
 
     public function register(
@@ -66,48 +67,82 @@ final readonly class DatabaseServiceClients implements ServiceClients
         }
 
         $this->assertValidClientId($clientId);
+        $this->assertValidName($name);
+        $this->assertPrefixRequired($customerRefPrefix);
         $this->assertValidPrefix($customerRefPrefix);
         $this->assertValidPlanAllowList($planAllowList);
 
         try {
-            $client = ServiceClient::create([
-                'client_id' => $clientId,
-                'name' => $name,
-                'scopes' => $scopes,
-                'customer_ref_prefix' => $customerRefPrefix,
-                'plan_allow_list' => $planAllowList,
-                'credential_status' => CredentialStatus::PendingVentsso->value,
-            ]);
-        } catch (UniqueConstraintViolationException) {
+            // Row and audit in ONE transaction (SHOULD #4, wizard packet 1
+            // review): a client that exists with nobody able to say so in
+            // the trail is the same shape `attestCredential()` and
+            // `revoke()` already refuse to leave behind.
+            return $this->database->connection()->transaction(
+                function () use ($clientId, $name, $scopes, $customerRefPrefix, $planAllowList): ServiceClientRef {
+                    $client = ServiceClient::create([
+                        'client_id' => $clientId,
+                        'name' => $name,
+                        'scopes' => $scopes,
+                        'customer_ref_prefix' => $customerRefPrefix,
+                        'plan_allow_list' => $planAllowList,
+                        'credential_status' => CredentialStatus::PendingVentsso->value,
+                    ]);
+
+                    // The bound audit actor already records WHO did this —
+                    // `$actor` below is never written into the trail
+                    // (SHOULD #8, wizard packet 1 review): a free-text
+                    // "requested_by" alongside the actual actor is a second,
+                    // unverified claim about who asked, and nothing reads it
+                    // back.
+                    $this->audit->record(
+                        action: 'service_client.registered',
+                        resourceType: 'service_client',
+                        resourceId: $client->id,
+                        actor: $this->actors->actor(),
+                        changes: [
+                            'client_id' => $clientId,
+                            'scopes' => $scopes,
+                            'customer_ref_prefix' => $customerRefPrefix,
+                            'plan_allow_list' => $planAllowList,
+                        ],
+                    );
+
+                    return $this->toRef($client);
+                }
+            );
+        } catch (UniqueConstraintViolationException $e) {
+            // Two unique constraints on this table, two different stories: a
+            // taken `client_id` and a taken `customer_ref_prefix` are not the
+            // same refusal, and a caller fixing one must not be told about
+            // the other (SHOULD #4, wizard packet 1 review).
+            if (str_contains($e->getMessage(), 'service_clients_tenant_customer_ref_prefix_unique')) {
+                throw CustomerRefPrefixTaken::create();
+            }
+
             throw ServiceClientAlreadyRegistered::clientId($clientId);
         }
-
-        $this->audit->record(
-            action: 'service_client.registered',
-            resourceType: 'service_client',
-            resourceId: $client->id,
-            actor: $this->actors->actor(),
-            changes: [
-                'client_id' => $clientId,
-                'scopes' => $scopes,
-                'customer_ref_prefix' => $customerRefPrefix,
-                'plan_allow_list' => $planAllowList,
-                'requested_by' => $actor,
-            ],
-        );
-
-        return $this->toRef($client);
     }
 
     public function revoke(string $clientId, string $reasonRef, string $actor): void
     {
         $this->authorization->require('admin', 'service_client.revoke');
 
-        $this->database->connection()->transaction(function () use ($clientId, $reasonRef, $actor): void {
+        $this->database->connection()->transaction(function () use ($clientId, $reasonRef): void {
             $client = ServiceClient::query()->where('client_id', $clientId)->lockForUpdate()->first();
 
             if ($client === null) {
                 throw new InvalidArgumentException("No service client '{$clientId}' in this tenant.");
+            }
+
+            if ($client->isRevoked()) {
+                // Idempotent, the same reading `attestCredential()` gives a
+                // second call: an already-revoked client stays revoked at
+                // its FIRST `revoked_at`, and a second call writes nothing —
+                // overwriting it would make "when was this revoked" answer
+                // with whichever caller happened to ask last, and a second
+                // audit row would claim a second revocation that never
+                // happened (SHOULD #3, wizard packet 1 review).
+                return;
             }
 
             $client->update(['revoked_at' => now()]);
@@ -119,8 +154,9 @@ final readonly class DatabaseServiceClients implements ServiceClients
                 actor: $this->actors->actor(),
                 // The reference only — the justification itself lives
                 // somewhere deletable (HUMAN-QUEUE #72); the trail keeps a
-                // pointer to it, never the text.
-                changes: ['reason_ref' => $reasonRef, 'requested_by' => $actor],
+                // pointer to it, never the text. The bound audit actor
+                // already records who did this (SHOULD #8).
+                changes: ['reason_ref' => $reasonRef],
             );
         });
     }
@@ -129,11 +165,20 @@ final readonly class DatabaseServiceClients implements ServiceClients
     {
         $this->authorization->require('owner', 'service_client.attest_credential');
 
-        $this->database->connection()->transaction(function () use ($clientId, $actor): void {
+        $this->database->connection()->transaction(function () use ($clientId): void {
             $client = ServiceClient::query()->where('client_id', $clientId)->lockForUpdate()->first();
 
             if ($client === null) {
                 throw new InvalidArgumentException("No service client '{$clientId}' in this tenant.");
+            }
+
+            if ($client->isRevoked()) {
+                // A revoked client's credential is never re-attested back to
+                // life through this door — `revoke()` is the one kill, and
+                // letting attestation undo it silently would make the switch
+                // meaningless the moment anybody else still held the old
+                // ventSSO credential.
+                throw new InvalidArgumentException("Service client '{$clientId}' is revoked; its credential cannot be attested.");
             }
 
             if ($client->credential_status === CredentialStatus::Active->value) {
@@ -154,7 +199,6 @@ final readonly class DatabaseServiceClients implements ServiceClients
                 changes: [
                     'from' => CredentialStatus::PendingVentsso->value,
                     'to' => CredentialStatus::Active->value,
-                    'requested_by' => $actor,
                 ],
             );
         });
@@ -209,19 +253,47 @@ final readonly class DatabaseServiceClients implements ServiceClients
     }
 
     /**
-     * `null` is always valid — unconfigured, backward compatible with every
-     * client registered before the prefix guard existed (PR #96's own
-     * precedent on `webhook_endpoints.customer_ref_prefix`). The message
-     * never echoes `$customerRefPrefix` back, for the same reason
-     * `ExternalRef::assertValid()` does not: it travels to the log and to
-     * `failed_jobs`.
+     * SHOULD #4 (wizard packet 1 review): a name is shown on every admin
+     * screen that lists a tenant's family applications, and an empty one is
+     * a row nobody can tell apart from another.
      */
-    private function assertValidPrefix(?string $customerRefPrefix): void
+    private function assertValidName(string $name): void
+    {
+        if (trim($name) === '' || strlen($name) > 255) {
+            throw new InvalidArgumentException('A service client name must be 1-255 characters.');
+        }
+    }
+
+    /**
+     * REQUIRED for a new registration (SHOULD #4, wizard packet 1 review):
+     * every `register()` call from here on names the ONE app-prefix it may
+     * write into `customers.external_ref` — the prefix-protection guard
+     * (`Customers\Domain\ExternalRefPrefixMismatch`) is pointless for a
+     * client that was never told its own prefix, and the wizard always has
+     * one to offer.
+     *
+     * `null` stays valid only for a row this method never wrote — a client
+     * registered before this requirement existed, migrated or seeded
+     * directly. Nothing here can tell a legacy row apart from a new one
+     * except that this method is the gate: once past it, every row this
+     * method EVER creates carries a prefix.
+     */
+    private function assertPrefixRequired(?string $customerRefPrefix): void
     {
         if ($customerRefPrefix === null) {
-            return;
+            throw new InvalidArgumentException(
+                'A customer_ref prefix is required when registering a service client.'
+            );
         }
+    }
 
+    /**
+     * The message never echoes `$customerRefPrefix` back, for the same
+     * reason `ExternalRef::assertValid()` does not: it travels to the log
+     * and to `failed_jobs`.
+     */
+    private function assertValidPrefix(string $customerRefPrefix): void
+    {
         if (strlen($customerRefPrefix) > 50) {
             throw new InvalidArgumentException('A customer_ref prefix is at most 50 characters.');
         }
@@ -239,6 +311,16 @@ final readonly class DatabaseServiceClients implements ServiceClients
      * wrong half the time, and the caller meant one of the two and typed the
      * other.
      *
+     * The list holds plan IDS (uuid), never plan KEYS (B1, wizard packet 1
+     * review): a key is unique only per product
+     * (`unique(tenant_id, product_id, key)`), so `['pro']` would open every
+     * product's own `pro` plan rather than one. Every id is additionally
+     * checked against the Catalog module's OWN contract (`Catalogue::plan()`,
+     * never a raw query of its `plans` table — `ModuleTableAccessTest`) — row
+     * level security is what makes "in this tenant" true behind it — so a
+     * typo or a stranger's id is refused here rather than silently filtering
+     * to nothing on every read.
+     *
      * The interface types this `list<string>|null`, which is the promise a
      * caller inside this codebase keeps — but this is the one place that
      * promise is actually checked, so the element type is read as `mixed`
@@ -254,16 +336,32 @@ final readonly class DatabaseServiceClients implements ServiceClients
 
         if ($planAllowList === []) {
             throw new InvalidArgumentException(
-                'A plan allow-list is either null (every plan) or a non-empty list of plan keys.'
+                'A plan allow-list is either null (every plan) or a non-empty list of plan ids.'
             );
         }
 
-        foreach ($planAllowList as $key) {
-            if (! is_string($key) || strlen($key) > 64 || preg_match(self::PLAN_KEY_FORMAT, $key) !== 1) {
+        foreach ($planAllowList as $id) {
+            if (! is_string($id) || ! Str::isUuid($id)) {
                 throw new InvalidArgumentException(
-                    "A plan allow-list entry is a plan key — expected to match '^[a-z0-9_-]+$', at most 64 characters."
+                    'A plan allow-list entry is a plan id (uuid) — the plan itself, never its key or a version id.'
                 );
             }
+        }
+
+        $missing = [];
+
+        foreach ($planAllowList as $id) {
+            try {
+                $this->catalogue->plan($id);
+            } catch (InvalidArgumentException) {
+                $missing[] = $id;
+            }
+        }
+
+        if ($missing !== []) {
+            throw new InvalidArgumentException(
+                'A plan allow-list named '.count($missing).' plan id(s) this tenant does not have: '.implode(', ', $missing)
+            );
         }
     }
 }

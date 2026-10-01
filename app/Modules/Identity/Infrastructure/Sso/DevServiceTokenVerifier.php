@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Identity\Infrastructure\Sso;
 
 use App\Modules\Identity\Domain\Contracts\ServiceTokenVerifier;
+use App\Modules\Identity\Domain\CredentialStatus;
 use App\Modules\Identity\Domain\InvalidServiceToken;
 use App\Modules\Identity\Domain\ServiceIdentity;
 use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
@@ -65,6 +66,17 @@ final class DevServiceTokenVerifier implements ServiceTokenVerifier
 
         if ($client->isRevoked()) {
             throw InvalidServiceToken::because('client is revoked');
+        }
+
+        if ($client->credential_status !== CredentialStatus::Active->value) {
+            // A `pending_ventsso` client has a permission row and no live
+            // credential yet — `attestCredential()` is the owner's word that
+            // one now exists (SHOULD #3, wizard packet 1 review). Accepting
+            // a token for it anyway would let a half-wired integration (or a
+            // dev token forged against a client id that was only ever
+            // registered, never attested) authenticate as though it were
+            // live.
+            throw InvalidServiceToken::because('client credential is not active');
         }
 
         return new ServiceIdentity(

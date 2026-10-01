@@ -17,8 +17,11 @@ use Illuminate\Support\Facades\Schema;
  *   `DatabaseWebhookEndpoints`'s own comment on why `$` alone is not safe),
  *   and a partial unique index: two clients of the same tenant cannot claim
  *   the same prefix, but any number of clients may carry none.
- * - `plan_allow_list` — which published plan KEYS this client may sell or
- *   read (`PlanAllowList`); `null` is every plan, the existing behaviour.
+ * - `plan_allow_list` — which plan IDS (uuid, the plan itself, never a
+ *   version) this client may sell or read (`PlanAllowList`); `null` is every
+ *   plan, the existing behaviour. A plan KEY is unique only per product
+ *   (B1, wizard packet 1 review) — `['pro']` would open every product's own
+ *   `pro` plan, which an id cannot.
  * - `credential_status` — `pending_ventsso` until an owner attests it
  *   (`ServiceClients::attestCredential()`).
  *
@@ -57,6 +60,17 @@ return new class extends Migration
         DB::statement(
             'create unique index service_clients_tenant_customer_ref_prefix_unique
              on service_clients (tenant_id, customer_ref_prefix) where customer_ref_prefix is not null'
+        );
+
+        // SHOULD #4 (wizard packet 1 review): `null` is "every plan"; an
+        // explicit empty list is neither "no plans" nor "all plans" and is
+        // refused rather than guessed at — `DatabaseServiceClients` already
+        // refuses it in the application, and this is the same rule held at
+        // the row's own boundary, the way a column-level CHECK always backs
+        // an application rule in this schema.
+        DB::statement(
+            "alter table service_clients add constraint service_clients_plan_allow_list_is_null_or_nonempty
+             check (plan_allow_list is null or (jsonb_typeof(plan_allow_list) = 'array' and jsonb_array_length(plan_allow_list) > 0))"
         );
     }
 

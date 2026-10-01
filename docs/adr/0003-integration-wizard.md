@@ -40,13 +40,16 @@ tiltás).
 ### A lépések
 
 1. **Név és előtag.** Az app neve és a `customer_ref`-előtagja
-   (`^[a-z][a-z0-9-]*$`). Az előtag bérlőn belül egyedi.
+   (`^[a-z][a-z0-9-]*$`). Az előtag bérlőn belül egyedi, és a wizard packet 1
+   review (SHOULD #4) óta KÖTELEZŐ minden új regisztrációnál — `null` csak a
+   wizardot megelőző, backfillelt klienseken marad.
 2. **Scope-ok.** Zárt Domain-katalógus (`ServiceScope`). Az admin mindegyiket
    kiadhatja, kivéve a `catalog.write`-ot és a `reporting.read`-et, ezeket csak
    owner adhatja.
-3. **Plan-engedélylista.** Kliensenként felsorolja, mely planeket adhatja el
-   vagy olvashatja az app. A `/v1` kikényszeríti; lista nélkül minden publikált
-   plan elérhető.
+3. **Plan-engedélylista.** Kliensenként felsorolja, mely planeket (plan ID-k,
+   UUID — SOHA nem kulcsok, lásd B1 lent) adhatja el vagy olvashatja az app. A
+   `/v1` kikényszeríti; lista nélkül minden publikált plan elérhető. A lista
+   minden tagja ellenőrzött: csak e bérlő valódi planjeinek az id-je lehet.
 4. **Service client.** Létrejön a `service_clients` sor, `client_id`-vel, a
    választott scope-okkal, előtaggal, plan-listával és
    `credential_status = pending_ventsso` állapottal. A képernyő pontos
@@ -57,10 +60,15 @@ tiltás).
 6. **Aláírókulcs, egyszer.** Az admin csak az ugyanabban a setupban létrehozott
    végpont első (v1) kulcsát láthatja, egyszer, auditálva. A rotációt és minden
    későbbi olvasást csak owner végezheti.
-7. **Próba.** A `WebhookProbe` szinkron küld egy helyesen és egy szándékosan
-   rontottan aláírt `webhook.test` eseményt. A helyesre 2xx, a rontottra 4xx
-   kell. Ha a rontottra is 2xx jön, az **blokkoló**: a setup nem léphet
-   tovább.
+7. **Próba.** A `WebhookProbe` — `admin`-joggal védve, és minden hívás
+   auditálva a végpont id-jével és az eredménnyel — szinkron küld egy
+   helyesen és egy szándékosan rontottan aláírt `webhook.test` eseményt,
+   AZONOS alakú törzzsel (nincs `"probe"` mező, csak egy korrelációs
+   `nonce`), mindkét lábon `X-VentPay-Attempt: 1`-gyel. A helyesre 2xx, a
+   rontottra 4xx kell. Ha a rontottra is 2xx jön, az **blokkoló**: a setup
+   nem léphet tovább. 3xx/5xx vagy időtúllépés bármelyik lábon `failed`, nem
+   `passed`. Rövidebb timeout-tal és bérlőnkénti ráta-korláttal fut, mint a
+   valódi kézbesítés.
 8. **`awaiting_ventsso` → `completed`.** Az owner attesztálja, hogy a
    ventSSO-kliens létrejött. Addig a setup nem `completed`, hogy egy félkész
    bekötés ne látsszon élesnek.

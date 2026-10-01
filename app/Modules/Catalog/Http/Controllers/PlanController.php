@@ -41,10 +41,15 @@ final class PlanController
         // refused, because a list is still a legitimate answer with fewer
         // rows in it. `null` (unconfigured, and every client registered
         // before this existed) keeps today's behaviour.
+        //
+        // By `id`, never `key` (B1, wizard packet 1 review): a plan's key is
+        // unique only per product, so filtering on it would open every
+        // product's own plan of that key rather than the one the allow-list
+        // actually names.
         $allowList = $this->planAllowListForCaller($request);
 
         if ($allowList !== null) {
-            $query->whereIn('key', $allowList);
+            $query->whereIn('id', $allowList);
         }
 
         $page = CursorPage::from(

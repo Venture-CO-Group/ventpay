@@ -25,7 +25,13 @@ use InvalidArgumentException;
  */
 final class ExternalRef
 {
-    private const FORMAT = '/^[a-z][a-z0-9-]*:[A-Za-z0-9._-]{1,128}$/';
+    // `\z`, not `$` (SHOULD #5 review, the same reasoning
+    // `DatabaseWebhookEndpoints::CUSTOMER_REF_PREFIX_FORMAT` already carries
+    // for the identical prefix half): PCRE's `$` matches at the end of the
+    // subject OR right before a trailing newline, so `$` alone lets
+    // `"ventcookie:tenant_1\n"` through this check. `\z` matches only the
+    // true end, with no exception.
+    private const FORMAT = '/^[a-z][a-z0-9-]*:[A-Za-z0-9._-]{1,128}\z/';
 
     /**
      * Null is a valid answer — the reference is optional — and is left alone.

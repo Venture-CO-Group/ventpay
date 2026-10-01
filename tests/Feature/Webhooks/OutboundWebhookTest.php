@@ -14,6 +14,7 @@ use App\Modules\Webhooks\Domain\Contracts\WebhookEndpoints;
 use App\Modules\Webhooks\Domain\Contracts\WebhookSender;
 use App\Modules\Webhooks\Domain\EndpointSecret;
 use App\Modules\Webhooks\Domain\PublishedPayload;
+use App\Modules\Webhooks\Domain\WebhookSignature;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
@@ -1454,9 +1455,12 @@ it('egy SIKERTELEN audit-írás VISSZAGÖRDÍTI az előtag-módosítást — egy
  * the one `HttpWebhookSender::signature()` is written as.
  */
 it('KAT: a rögzített vektor, amit ventCookie a saját tesztjében tart', function () {
-    $signature = hash_hmac(
-        'sha256',
-        '1700000000.{"customer_ref":"ventcookie:tenant_1"}',
+    // `WebhookSignature::sign()`-on keresztül (SHOULD #2, wizard packet 1
+    // review): ez a vektor azt a függvényt rögzíti, amit a kimenő küldő ÉS a
+    // próba is hív, nem egy harmadik, külön tartott `hash_hmac` hívást.
+    $signature = WebhookSignature::sign(
+        1700000000,
+        '{"customer_ref":"ventcookie:tenant_1"}',
         str_repeat('0123456789abcdef', 4),
     );
 

@@ -26,5 +26,12 @@ final readonly class SubscriptionFacts
         public SubscriptionState $state,
         public array $features,
         public ?Carbon $currentPeriodEnd = null,
+        /**
+         * The plan's id (uuid), additive alongside `$planKey` (B1, wizard
+         * packet 1 review): `PlanAllowList` compares ids, never keys — a key
+         * is unique only per product — and the entitlement endpoint needs
+         * the id to enforce it without a second catalogue lookup of its own.
+         */
+        public ?string $planId = null,
     ) {}
 }

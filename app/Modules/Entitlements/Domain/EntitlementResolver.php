@@ -47,7 +47,7 @@ final class EntitlementResolver
             // the consuming app treat absence as a failure, and it could not
             // tell that apart from ventPay being down — which is exactly the
             // distinction the fail-open rule rests on.
-            return $this->snapshot($customerId, null, 'none', EntitlementAccess::Revoked, [], null);
+            return $this->snapshot($customerId, null, 'none', EntitlementAccess::Revoked, [], null, null);
         }
 
         return $this->snapshot(
@@ -57,6 +57,7 @@ final class EntitlementResolver
             self::accessFor($best->state),
             $best->features,
             $best->currentPeriodEnd,
+            $best->planId,
         );
     }
 
@@ -138,6 +139,7 @@ final class EntitlementResolver
         EntitlementAccess $access,
         array $features,
         ?Carbon $validUntil,
+        ?string $planId,
     ): EntitlementSnapshot {
         if ($access === EntitlementAccess::Revoked) {
             // A revoked entitlement grants nothing, so it lists nothing. The
@@ -170,6 +172,10 @@ final class EntitlementResolver
             features: $features,
             validUntil: $validUntil,
             etag: $etag,
+            // Not part of the etag: it is the id of the very plan `$plan`
+            // already names, never an independent fact that could change
+            // without the key also changing.
+            planId: $planId,
         );
     }
 }
