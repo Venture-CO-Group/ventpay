@@ -82,16 +82,7 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
             throw new InvalidArgumentException('An endpoint has to be subscribed to at least one event.');
         }
 
-        if ($customerRefPrefix !== null && preg_match(self::CUSTOMER_REF_PREFIX_FORMAT, $customerRefPrefix) !== 1) {
-            // Said as a sentence, same reason as the URL checks above: past
-            // this the insert fails on the database's own CHECK, with a
-            // constraint name the caller cannot act on. A lowercase slug
-            // only — the app-prefix half of `ExternalRef`'s format, never
-            // the `:<opaque-id>` half, which has no place on this row at all.
-            throw new InvalidArgumentException(
-                "A customer_ref prefix is a lowercase slug — expected to match '^[a-z][a-z0-9-]*$', got '{$customerRefPrefix}'."
-            );
-        }
+        $this->assertValidCustomerRefPrefix($customerRefPrefix);
 
         $id = (string) Str::uuid();
         $now = Date::now();
@@ -120,6 +111,36 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
         );
 
         return new WebhookEndpoint($id, $url, $names, 1, true, $description, customerRefPrefix: $customerRefPrefix);
+    }
+
+    public function setCustomerRefPrefix(string $endpointId, ?string $customerRefPrefix, string $actor): void
+    {
+        // Admin-gated, the same operation class as `register()`: which
+        // family app an endpoint's events go to is the same decision either
+        // way, made once at registration or revised later.
+        $this->authorization->require('admin', 'webhook_endpoint.set_customer_ref_prefix');
+
+        $this->assertValidCustomerRefPrefix($customerRefPrefix);
+
+        $endpoint = $this->find($endpointId);
+
+        $this->endpoints()->where('id', $endpointId)->update([
+            'customer_ref_prefix' => $customerRefPrefix,
+            'updated_at' => Date::now(),
+        ]);
+
+        // `record()`, not `recordChange()`: the trail needs `$actor` — a
+        // free-text "who asked", the same reason `revealSigningKey()`'s
+        // `$readBy` is one (HUMAN-QUEUE #101 review, PR #96) — alongside the
+        // old and new value, and `recordChange()` has no slot for a field
+        // that is not itself part of the before/after diff.
+        $this->audit->record(
+            action: 'webhook_endpoint.customer_ref_prefix_set',
+            resourceType: 'webhook_endpoint',
+            resourceId: $endpointId,
+            actor: $this->actors->actor(),
+            changes: ['from' => $endpoint->customerRefPrefix, 'to' => $customerRefPrefix, 'requested_by' => $actor],
+        );
     }
 
     public function revealSigningKey(string $endpointId, string $readBy): string
@@ -228,6 +249,33 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
 
             return $next;
         });
+    }
+
+    /**
+     * `null` is always valid — unconfigured — and left alone (PR #96 review).
+     * The message never echoes `$customerRefPrefix` back: it travels to the
+     * log, `failed_jobs` and error reports, the same reason
+     * `Customers\Domain\ExternalRef::assertValid()` does not quote its input
+     * either, and nothing says a caller's typo in this field is not,
+     * occasionally, something that should not have been typed there at all.
+     */
+    private function assertValidCustomerRefPrefix(?string $customerRefPrefix): void
+    {
+        if ($customerRefPrefix === null) {
+            return;
+        }
+
+        if (strlen($customerRefPrefix) > 50) {
+            // The column's width, said as a sentence — same reason as the
+            // URL length check above.
+            throw new InvalidArgumentException('A customer_ref prefix is at most 50 characters.');
+        }
+
+        if (preg_match(self::CUSTOMER_REF_PREFIX_FORMAT, $customerRefPrefix) !== 1) {
+            throw new InvalidArgumentException(
+                "A customer_ref prefix is a lowercase slug — expected to match '^[a-z][a-z0-9-]*$'."
+            );
+        }
     }
 
     private function hydrate(object $row): WebhookEndpoint

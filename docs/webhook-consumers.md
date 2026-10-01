@@ -211,11 +211,21 @@ szűrő a kézbesítésben**, nem csak a fogyasztó oldali figyelmen-kívül-hag
 — ma admin-jogosultsággal futó kontraktushívás, ugyanaz a hívó, mint aki az
 URL-t és az eseménylistát adja) megadható egy `customer_ref_prefix`: egy
 kisbetűs szlug, pl. `ventcookie` — **az `<app-előtag>:<opak-azonosító>` alak
-ELŐTAG fele, kettőspont nélkül**, alakja `^[a-z][a-z0-9-]*$`. `null` (az
-alapértelmezés) azt jelenti, hogy a végpont nincs beállítva a szűrőre, és a
-MAI viselkedést kapja: minden feliratkozott eseményt megkap, `customer_ref`-fel
-együtt, válogatás nélkül. Egy meglévő végpont ettől a migrációtól nem veszít
-forgalmat.
+ELŐTAG fele, kettőspont nélkül**, alakja `^[a-z][a-z0-9-]*$`, legfeljebb 50
+karakter. `null` (az alapértelmezés) azt jelenti, hogy a végpont nincs
+beállítva a szűrőre, és a MAI viselkedést kapja: minden feliratkozott
+eseményt megkap, `customer_ref`-fel együtt, válogatás nélkül. Egy meglévő
+végpont ettől a migrációtól nem veszít forgalmat.
+
+Egy MEGLÉVŐ végpont előtagja utólag is módosítható —
+`WebhookEndpoints::setCustomerRefPrefix($endpointId, $prefix, $actor)`,
+ugyanúgy admin-jogosultsággal, és auditálva a régi és az új értékkel —, akár
+egy második család-app bérlőre kerülésekor, akár a szűrő levételére (`null`).
+Egy ekkor MÁR SORBAN ÁLLÓ, de még ki nem küldött kézbesítés a RÉGI előtaggal
+lett felvéve; a kézbesítéskor `HttpWebhookSender::attempt()` ÚJRA megnézi az
+aktuális előtagot, és ha az már nem egyezik, a sort leállítja
+(`dead_lettered`, `customer_ref_prefix_mismatch`) — nem küldi ki, és nem is
+próbálja újra. Ugyanez a vészfék, mint amit egy kikapcsolt végpont kap.
 
 **Mit csinál a szűrő egy ELŐTAGGAL beállított végponttel** (a döntés a
 leképezés 4 esetére, kimondva — `HttpWebhookSender::fanOut()`):
@@ -223,7 +233,7 @@ leképezés 4 esetére, kimondva — `HttpWebhookSender::fanOut()`):
 | A payload `customer_ref` mezője | Kézbesítve ELŐTAGOS végpontra? | Miért |
 |---|---|---|
 | hiányzik (a kulcs nincs a payloadban) | **igen** | minden más eseménytípus, és egy `customer_ref` bevezetése ELŐTTI régi `subscription.*`/`entitlement.changed` payload idetartozik — a szűrő egy hiányzó kulcsból nem tud dönteni, tehát nem is dönt: a mai viselkedés marad, MINDEN feliratkozott végpontra, előtagosra is |
-| `null` (a kulcs ott van, az érték üres) | **nem** | a szűrő NEM tud dönteni KÉRDÉS nélkül: ennek az ügyfélnek nincs hivatkozása nálunk, tehát egyetlen appnak sincs rá igénye — csak az ELŐTAG NÉLKÜLI (nem szűrt) végpontokra megy |
+| `null` (a kulcs ott van, az érték üres) | **nem** | ennek az ügyfélnek nincs hivatkozása nálunk — egyik app sem tulajdonosa — csak előtag nélküli végpontra megy |
 | `'[forgotten]'` | **nem** | ugyanaz az ok, elfelejtett ügyfélre — csak az ELŐTAG NÉLKÜLI végpontokra megy |
 | `'<prefix>:…'`, pontosan a végpont saját előtagjával | **igen** | ez a végpont magáé |
 | bármilyen más előtag, pl. `'<prefix>2:…'` vagy egy másik appé | **nem** | nem ez a végpont magáé — és a `<prefix>2:…` NEM egyezés: az összehasonlítás `<prefix>:`-re megy, a kettősponttal együtt, úgyhogy egy hosszabb előtag nem szivárog át |
@@ -233,6 +243,13 @@ tulajdonosa egy neki soha át nem adott hivatkozásnak. Ha egy ügyfélnek nincs
 `customer_ref`-je (vagy mert sosem adtak át egyet `create()`-kor, vagy mert
 elfelejtettük), egyik előtaggal szűrt végpont sem az övé — az esemény ettől
 még eljut minden ELŐTAG NÉLKÜLI, szűretlen végpontra, pont úgy, mint ma.
+
+**A szűrő a PUBLIKÁLT payloadon dönt, nem a nyersen — mert `record()` is azt
+írja a sorba.** Egy `customer_ref`, ami a nyers eseményben ott van, de az
+adott esemény `published_fields` listáján (3.0.0) nincs rajta, SOSEM hagyja
+el a rendszert — tehát a szűrő sem tud, és nem is kell, hogy ítéljen rajta: a
+fenti táblázat „hiányzik" sora érvényesül, mert a KIKÜLDÖTT payloadban a
+kulcs tényleg hiányzik, függetlenül attól, mi volt a nyers eseményben.
 
 **Ami NEM változik.** A szűrő a `customer_ref`-et NEM a tartalma, hanem a
 JELENLÉTE alapján engedi át, amikor nincs mire szűrnie: a `customer_ref`-et
