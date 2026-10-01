@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Entitlements\Http\Controllers;
 
 use App\Modules\Entitlements\Domain\Contracts\Entitlements;
+use App\Modules\Identity\Domain\Contracts\ServiceClients;
+use App\Modules\Identity\Domain\PlanAllowList;
+use App\Modules\Identity\Domain\ServiceIdentity;
+use App\Modules\Platform\Domain\Contracts\TenantResolver;
 use App\Modules\Platform\Http\Problem\Problem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,7 +23,10 @@ use Illuminate\Http\Request;
  */
 final class EntitlementController
 {
-    public function __construct(private readonly Entitlements $entitlements) {}
+    public function __construct(
+        private readonly Entitlements $entitlements,
+        private readonly ServiceClients $serviceClients,
+    ) {}
 
     /**
      * TODO ventSSO: bind `customer_ref` to the caller for END-USER tokens.
@@ -51,6 +58,10 @@ final class EntitlementController
                 title: 'No customer carries that reference.',
                 detail: 'The customer_ref is unknown in this tenant.',
             );
+        }
+
+        if ($problem = $this->refusePlanNotAllowed($request, $snapshot->plan)) {
+            return $problem;
         }
 
         $etag = '"'.$snapshot->etag.'"';
@@ -97,5 +108,38 @@ final class EntitlementController
         }
 
         return false;
+    }
+
+    /**
+     * ADR 0003 §2 step 3: a service client may READ plan info only for a
+     * plan it is on the allow-list for — otherwise one app could learn,
+     * through this very endpoint, which plan another app sold the same
+     * tenant's customer. `null` plan (no subscription at all) carries
+     * nothing to refuse, so it always passes.
+     */
+    private function refusePlanNotAllowed(Request $request, ?string $plan): ?JsonResponse
+    {
+        if ($plan === null) {
+            return null;
+        }
+
+        $identity = $request->attributes->get(TenantResolver::IDENTITY_ATTRIBUTE);
+
+        if (! $identity instanceof ServiceIdentity) {
+            return null;
+        }
+
+        $allowList = $this->serviceClients->find($identity->clientId)->planAllowList;
+
+        if (PlanAllowList::allows($allowList, $plan)) {
+            return null;
+        }
+
+        return Problem::response(
+            status: 403,
+            type: 'plan-not-allowed',
+            title: 'Plan not allowed',
+            detail: 'This service client may not read that customer\'s plan.',
+        );
     }
 }

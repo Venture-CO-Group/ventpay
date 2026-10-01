@@ -320,6 +320,13 @@ return [
             'dunning.recovered' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'reason', 'attempts'],
             'dunning.exhausted' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'reason', 'attempts'],
             'dunning.customer_action_required' => ['dunning_process_id', 'billing_document_id', 'customer_id', 'failure_code'],
+
+            // ADR 0003 §2 step 7: never reaches the outbox or `deliverable`
+            // below — `WebhookProbe` sends it synchronously, straight to one
+            // endpoint, and this entry exists only so its payload goes
+            // through the same `PublishedPayload` allow-list the real
+            // deliveries do.
+            'webhook.test' => ['test', 'probe', 'setup_id'],
         ],
 
         'deliverable' => [

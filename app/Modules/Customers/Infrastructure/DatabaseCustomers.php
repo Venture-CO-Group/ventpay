@@ -8,7 +8,9 @@ use App\Modules\Customers\Domain\BillingAddressRef;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\CustomerRef;
 use App\Modules\Customers\Domain\ExternalRef;
+use App\Modules\Customers\Domain\ExternalRefPrefixMismatch;
 use App\Modules\Customers\Domain\TaxIdentityRef;
+use App\Modules\Identity\Domain\Contracts\ServiceClients;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -29,6 +31,7 @@ final class DatabaseCustomers implements Customers
         private readonly TenantContext $tenants,
         private readonly AuditLog $audit,
         private readonly CurrentActor $actors,
+        private readonly ServiceClients $serviceClients,
     ) {}
 
     public function create(string $name, ?string $email = null, ?string $externalRef = null): CustomerRef
@@ -36,6 +39,7 @@ final class DatabaseCustomers implements Customers
         // Before anything is written: a rejected reference must leave no row
         // behind for the caller to retry over.
         ExternalRef::assertValid($externalRef);
+        $this->assertPrefixAllowed($externalRef);
 
         $id = (string) Str::uuid();
         $now = Date::now();
@@ -442,6 +446,46 @@ final class DatabaseCustomers implements Customers
             country: (string) $identity->country,
             validatedAt: $identity->validated_at === null ? null : Carbon::parse((string) $identity->validated_at),
         );
+    }
+
+    /**
+     * ADR 0003 "Előtag-védelem": a service client may only write an
+     * `external_ref` under its OWN `customer_ref` prefix — otherwise one
+     * family app could create a customer in another's name.
+     *
+     * Only a SERVICE CLIENT is checked. A person (`member`) acts for the
+     * whole tenant, the same reason `RequireScope` never asks a member for a
+     * scope; and the system — a command, a seeder, a migration backfill — is
+     * trusted the same way `Authorization::require()` trusts it.
+     *
+     * A client with no prefix recorded is unchanged (backward compatible):
+     * every client registered before this guard existed keeps writing
+     * whatever it always did, and a manual backfill is what gives it one.
+     */
+    private function assertPrefixAllowed(?string $externalRef): void
+    {
+        if ($externalRef === null) {
+            return;
+        }
+
+        $actor = $this->actors->actor();
+
+        if ($actor->type !== 'service_client' || $actor->id === null) {
+            return;
+        }
+
+        $client = $this->serviceClients->find($actor->id);
+
+        if ($client->customerRefPrefix === null) {
+            return;
+        }
+
+        // `ExternalRef::assertValid()` already guaranteed a colon is present.
+        $prefix = substr($externalRef, 0, strpos($externalRef, ':') ?: 0);
+
+        if ($prefix !== $client->customerRefPrefix) {
+            throw ExternalRefPrefixMismatch::forClient($actor->id);
+        }
     }
 
     private function table(string $table): Builder

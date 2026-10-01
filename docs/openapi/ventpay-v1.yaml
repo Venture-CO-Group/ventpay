@@ -90,6 +90,16 @@ paths:
             ETag:
               schema:
                 type: string
+        '403':
+          description: >
+            A hívó service clientnek van plan-engedélylistája (ADR 0003 §2),
+            és az ügyfél jelenlegi plan-ja nincs rajta (`plan-not-allowed`) —
+            az app nem olvashatja, melyik planen van az ügyfél egy MÁSIK
+            család-appnál.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: >
             Nincs ilyen hivatkozású ügyfél ebben a bérlőben. Ez NEM ugyanaz, mint
@@ -327,6 +337,14 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '403':
+          description: >
+            A hívó service clientnek van plan-engedélylistája (ADR 0003 §2),
+            és a kért `plan_version_id` planje nincs rajta (`plan-not-allowed`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
           description: >
             A váltás nem a jelenlegi periódusba esik (`period-not-current`),
@@ -415,6 +433,15 @@ paths:
           description: >
             A kérés nem hajtható végre: az előfizetés már ezen a plan verzión
             van, vagy a verzió nincs publikálva.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: >
+            A hívó service clientnek van plan-engedélylistája (ADR 0003 §2),
+            és a kért `plan_version_id` planje nincs rajta (`plan-not-allowed`)
+            — a váltás NEM történik meg.
           content:
             application/problem+json:
               schema:
@@ -666,6 +693,16 @@ paths:
                             type: object
                             description: Képességkulcs → limit. A `null` KORLÁTLAN, nem nulla.
                             additionalProperties: { type: integer, nullable: true }
+        '403':
+          description: >
+            A hívó service clientnek van plan-engedélylistája (ADR 0003 §2),
+            és ennek a verziónak a planje nincs rajta (`plan-not-allowed`) —
+            egy közvetlen lekérdezésnél ELUTASÍTVA, nem szűrve, mert nincs mire
+            szűkíteni.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: Nincs ilyen verzió ebben a bérlőben.
           content:

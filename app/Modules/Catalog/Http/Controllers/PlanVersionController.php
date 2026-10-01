@@ -5,6 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Catalog\Http\Controllers;
 
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Identity\Domain\Contracts\ServiceClients;
+use App\Modules\Identity\Domain\PlanAllowList;
+use App\Modules\Identity\Domain\ServiceIdentity;
+use App\Modules\Platform\Domain\Contracts\TenantResolver;
+use App\Modules\Platform\Http\Problem\Problem;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,6 +19,7 @@ final class PlanVersionController
     public function __construct(
         private readonly Catalogue $catalogue,
         private readonly DatabaseManager $database,
+        private readonly ServiceClients $serviceClients,
     ) {}
 
     public function store(Request $request, string $plan): JsonResponse
@@ -32,11 +38,22 @@ final class PlanVersionController
         ]], 201);
     }
 
-    public function show(string $version): JsonResponse
+    public function show(Request $request, string $version): JsonResponse
     {
         $this->assertVisible('plan_versions', $version);
 
         $row = $this->database->connection()->table('plan_versions')->where('id', $version)->first();
+
+        // ADR 0003 §2 step 3: a direct lookup, unlike the list, is refused
+        // rather than filtered — there is nothing left to filter down to.
+        if ($row !== null && ! $this->planAllowed($request, (string) $row->plan_id)) {
+            return Problem::response(
+                status: 403,
+                type: 'plan-not-allowed',
+                title: 'Plan not allowed',
+                detail: 'This service client may not read that plan.',
+            );
+        }
 
         $priceRows = $this->database->connection()->table('prices')
             ->where('plan_version_id', $version)
@@ -125,5 +142,22 @@ final class PlanVersionController
         if (! $this->database->connection()->table($table)->where('id', $id)->exists()) {
             abort(404);
         }
+    }
+
+    /**
+     * Whether the caller may read the plan behind `$planId` — always true
+     * for anybody but a service client with a configured allow-list.
+     */
+    private function planAllowed(Request $request, string $planId): bool
+    {
+        $identity = $request->attributes->get(TenantResolver::IDENTITY_ATTRIBUTE);
+
+        if (! $identity instanceof ServiceIdentity) {
+            return true;
+        }
+
+        $allowList = $this->serviceClients->find($identity->clientId)->planAllowList;
+
+        return PlanAllowList::allows($allowList, $this->catalogue->plan($planId)->key);
     }
 }

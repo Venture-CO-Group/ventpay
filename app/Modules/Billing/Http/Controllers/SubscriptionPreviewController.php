@@ -7,6 +7,12 @@ namespace App\Modules\Billing\Http\Controllers;
 use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
 use App\Modules\Billing\Domain\Proration\PeriodNotOnBoundary;
 use App\Modules\Billing\Domain\Proration\ProrationResult;
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Identity\Domain\Contracts\ServiceClients;
+use App\Modules\Identity\Domain\PlanAllowList;
+use App\Modules\Identity\Domain\ServiceIdentity;
+use App\Modules\Platform\Domain\Contracts\TenantResolver;
+use App\Modules\Platform\Http\Problem\Problem;
 use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use Illuminate\Http\JsonResponse;
@@ -27,6 +33,8 @@ final class SubscriptionPreviewController
     public function __construct(
         private readonly ProrationPlanner $planner,
         private readonly Subscriptions $subscriptions,
+        private readonly Catalogue $catalogue,
+        private readonly ServiceClients $serviceClients,
     ) {}
 
     public function preview(Request $request, string $subscription): JsonResponse
@@ -37,6 +45,10 @@ final class SubscriptionPreviewController
             'plan_version_id' => ['required', 'uuid'],
             'quantity' => ['sometimes', 'integer', 'min:1', 'max:100000'],
         ]);
+
+        if ($problem = $this->refusePlanNotAllowed($request, $validated['plan_version_id'])) {
+            return $problem;
+        }
 
         return response()->json([
             'data' => $this->toArray(
@@ -69,6 +81,10 @@ final class SubscriptionPreviewController
             // message.
             'quantity' => ['sometimes', 'integer', 'min:1', 'max:100000'],
         ]);
+
+        if ($problem = $this->refusePlanNotAllowed($request, $validated['plan_version_id'])) {
+            return $problem;
+        }
 
         $updated = $this->subscriptions->changeNow(
             $subscription,
@@ -180,5 +196,42 @@ final class SubscriptionPreviewController
         } catch (InvalidArgumentException) {
             abort(404);
         }
+    }
+
+    /**
+     * ADR 0003 §2 step 3: a service client with a configured plan
+     * allow-list may not preview or apply a change onto a plan outside it —
+     * checked before either does any work, so a refusal never follows a
+     * written change. `null` only when the caller may proceed.
+     *
+     * Skipped entirely for anybody without an allow-list (every caller
+     * today): no extra lookup, no change in behaviour.
+     */
+    private function refusePlanNotAllowed(Request $request, string $planVersionId): ?JsonResponse
+    {
+        $identity = $request->attributes->get(TenantResolver::IDENTITY_ATTRIBUTE);
+
+        if (! $identity instanceof ServiceIdentity) {
+            return null;
+        }
+
+        $allowList = $this->serviceClients->find($identity->clientId)->planAllowList;
+
+        if ($allowList === null) {
+            return null;
+        }
+
+        $planId = $this->catalogue->version($planVersionId)->planId;
+
+        if (PlanAllowList::allows($allowList, $this->catalogue->plan($planId)->key)) {
+            return null;
+        }
+
+        return Problem::response(
+            status: 403,
+            type: 'plan-not-allowed',
+            title: 'Plan not allowed',
+            detail: 'This service client may not change a subscription onto that plan.',
+        );
     }
 }

@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Identity\Providers;
 
+use App\Modules\Identity\Domain\Contracts\ServiceClients;
 use App\Modules\Identity\Domain\Contracts\ServiceTokenVerifier;
 use App\Modules\Identity\Domain\Contracts\SsoTokenVerifier;
 use App\Modules\Identity\Domain\RoleMapper;
 use App\Modules\Identity\Infrastructure\Auth\GuestGuard;
+use App\Modules\Identity\Infrastructure\DatabaseServiceClients;
 use App\Modules\Identity\Infrastructure\Sso\DevServiceTokenVerifier;
 use App\Modules\Identity\Infrastructure\Sso\DevSsoTokenVerifier;
 use App\Modules\Identity\Infrastructure\Tenancy\RequestTenantResolver;
@@ -32,6 +34,7 @@ final class IdentityServiceProvider extends ModuleServiceProvider
             // signature, and both refuse to run once an issuer is configured.
             SsoTokenVerifier::class => DevSsoTokenVerifier::class,
             ServiceTokenVerifier::class => DevServiceTokenVerifier::class,
+            ServiceClients::class => DatabaseServiceClients::class,
         ];
     }
 

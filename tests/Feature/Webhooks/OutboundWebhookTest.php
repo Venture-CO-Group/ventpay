@@ -1438,3 +1438,27 @@ it('egy SIKERTELEN audit-írás VISSZAGÖRDÍTI az előtag-módosítást — egy
 
     expect(DB::table('webhook_endpoints')->where('id', $endpoint->id)->value('customer_ref_prefix'))->toBe('ventcookie');
 });
+
+/**
+ * Wizard packet 1, KAT mirror: the fixed vector ventCookie's own test suite
+ * holds for OUR signing construction — written down independently on their
+ * side, so a drift here breaks every consumer silently rather than loudly.
+ *
+ * Both sides implement the one `t=<unix>,v1=hex(hmac_sha256(timestamp + "."
+ * + body, secret))` scheme (`WebhookSignatureSymmetryTest` pins the identical
+ * formula from the other direction, against our own inbound Stripe
+ * verifier). `HttpWebhookSender::signature()` signs with the endpoint's OWN
+ * derived key (`EndpointSecret`, an HMAC over `endpoint_id:version` under the
+ * platform secret) rather than a fixed one, so this does not — and cannot —
+ * run the vector through the real delivery path; it pins the formula itself,
+ * the one `HttpWebhookSender::signature()` is written as.
+ */
+it('KAT: a rögzített vektor, amit ventCookie a saját tesztjében tart', function () {
+    $signature = hash_hmac(
+        'sha256',
+        '1700000000.{"customer_ref":"ventcookie:tenant_1"}',
+        str_repeat('0123456789abcdef', 4),
+    );
+
+    expect($signature)->toBe('4a2e378d4ea6b5a890885561779faf70f5259ab9ca1abfbacf6d096431b516d7');
+});

@@ -1,0 +1,52 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Identity\Domain;
+
+/**
+ * The closed catalogue of scopes `/v1` actually checks (`scope:` middleware
+ * in `routes/api.php`).
+ *
+ * Closed on purpose: a `ServiceClients::register()` call naming anything else
+ * would create a client holding a permission no route ever consults — a
+ * promise the API cannot keep. A new scope is a route added here and in
+ * `routes/api.php` together, never one without the other.
+ */
+enum ServiceScope: string
+{
+    case SubscriptionsRead = 'subscriptions.read';
+    case SubscriptionsWrite = 'subscriptions.write';
+    case EntitlementsRead = 'entitlements.read';
+    case TokensRead = 'tokens.read';
+    case TokensWrite = 'tokens.write';
+    case UsageWrite = 'usage.write';
+    case ReportingRead = 'reporting.read';
+    case CatalogRead = 'catalog.read';
+    case CatalogWrite = 'catalog.write';
+
+    public static function isKnown(string $scope): bool
+    {
+        return self::tryFrom($scope) !== null;
+    }
+
+    /**
+     * The two scopes the owner reserved to themselves (ADR 0003 §2): an
+     * admin may grant every other scope, but not the ability to author the
+     * catalogue or to read revenue.
+     *
+     * @return list<string>
+     */
+    public static function ownerOnly(): array
+    {
+        return [self::CatalogWrite->value, self::ReportingRead->value];
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function values(): array
+    {
+        return array_map(fn (self $case): string => $case->value, self::cases());
+    }
+}

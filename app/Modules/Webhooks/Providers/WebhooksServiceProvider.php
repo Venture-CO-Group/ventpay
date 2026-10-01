@@ -10,11 +10,13 @@ use App\Modules\Webhooks\Domain\Contracts\GatewayEvents;
 use App\Modules\Webhooks\Domain\Contracts\OutboundAddresses;
 use App\Modules\Webhooks\Domain\Contracts\WebhookDeadLetter;
 use App\Modules\Webhooks\Domain\Contracts\WebhookEndpoints;
+use App\Modules\Webhooks\Domain\Contracts\WebhookProbe;
 use App\Modules\Webhooks\Domain\Contracts\WebhookSender;
 use App\Modules\Webhooks\Infrastructure\DatabaseGatewayEvents;
 use App\Modules\Webhooks\Infrastructure\DatabaseWebhookDeadLetter;
 use App\Modules\Webhooks\Infrastructure\DatabaseWebhookEndpoints;
 use App\Modules\Webhooks\Infrastructure\DnsOutboundAddresses;
+use App\Modules\Webhooks\Infrastructure\HttpWebhookProbe;
 use App\Modules\Webhooks\Infrastructure\HttpWebhookSender;
 use App\Modules\Webhooks\Infrastructure\RoutingEventProcessor;
 use App\Providers\ModuleServiceProvider;
@@ -36,6 +38,7 @@ final class WebhooksServiceProvider extends ModuleServiceProvider
             WebhookEndpoints::class => DatabaseWebhookEndpoints::class,
             WebhookDeadLetter::class => DatabaseWebhookDeadLetter::class,
             WebhookSender::class => HttpWebhookSender::class,
+            WebhookProbe::class => HttpWebhookProbe::class,
             GatewayEvents::class => DatabaseGatewayEvents::class,
             GatewayEventProcessor::class => RoutingEventProcessor::class,
         ];

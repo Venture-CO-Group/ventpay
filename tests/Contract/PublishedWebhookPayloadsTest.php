@@ -53,7 +53,14 @@ it('a lista nem hivatkozik nem publikálható eseményre', function () {
     /** @var list<string> $deliverable */
     $deliverable = Config::get('ventpay.webhooks.deliverable', []);
 
-    $stale = array_values(array_diff(array_keys(published_fields()), $deliverable));
+    // `webhook.test` az EGYETLEN szándékos kivétel (ADR 0003 §2 step 7,
+    // wizard packet 1): a `WebhookProbe` szinkron küldi, közvetlenül egy
+    // végpontnak, és sosem megy át az outboxon vagy a `deliverable` listán —
+    // a `published_fields` bejegyzése mégis ugyanannak a szerződésnek ad
+    // alakot, amit minden más esemény mezőlistája is ad.
+    $knownExceptions = ['webhook.test'];
+
+    $stale = array_values(array_diff(array_keys(published_fields()), $deliverable, $knownExceptions));
 
     expect($stale)->toBe([], 'Rögzített mezőlista olyan eseményre, ami nem megy ki: '.implode(', ', $stale));
 });
