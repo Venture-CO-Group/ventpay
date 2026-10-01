@@ -86,7 +86,13 @@ final class TokenOrderController
     {
         $found = $this->orders->find($order);
 
-        if ($found === null) {
+        // The id-based mirror of the `customer_ref` guard every other path
+        // here enforces through `findByExternalRef()` (SHOULD #5, wizard
+        // packet 1 review): this lookup is by ORDER id, which carries no
+        // prefix of its own to check, so the order's OWN customer is checked
+        // instead — a prefixed client naming another app's order is told the
+        // same "not found" an unknown order id gets.
+        if ($found === null || ! $this->customers->visibleToCaller($found->sale->document->customerId)) {
             abort(404);
         }
 

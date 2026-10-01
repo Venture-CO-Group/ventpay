@@ -8,7 +8,9 @@ use App\Modules\Customers\Domain\BillingAddressRef;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Customers\Domain\CustomerRef;
 use App\Modules\Customers\Domain\ExternalRef;
+use App\Modules\Customers\Domain\ExternalRefPrefixMismatch;
 use App\Modules\Customers\Domain\TaxIdentityRef;
+use App\Modules\Identity\Domain\Contracts\ServiceClients;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -29,6 +31,7 @@ final class DatabaseCustomers implements Customers
         private readonly TenantContext $tenants,
         private readonly AuditLog $audit,
         private readonly CurrentActor $actors,
+        private readonly ServiceClients $serviceClients,
     ) {}
 
     public function create(string $name, ?string $email = null, ?string $externalRef = null): CustomerRef
@@ -36,6 +39,7 @@ final class DatabaseCustomers implements Customers
         // Before anything is written: a rejected reference must leave no row
         // behind for the caller to retry over.
         ExternalRef::assertValid($externalRef);
+        $this->assertPrefixAllowed($externalRef);
 
         $id = (string) Str::uuid();
         $now = Date::now();
@@ -82,9 +86,33 @@ final class DatabaseCustomers implements Customers
         // answer to a lookup, and the caller decides what it means — for the
         // entitlement endpoint it is a 404, which a consuming app reads as
         // "check your configuration" rather than "this customer lost access".
-        return $row === null
-            ? null
-            : new CustomerRef((string) $row->id, (string) $row->name, $row->external_ref);
+        if ($row === null) {
+            return null;
+        }
+
+        // A prefixed service client asking about another app's reference
+        // gets the SAME null (SHOULD #5, wizard packet 1 review): the read
+        // side of the prefix guard `assertPrefixAllowed()` already enforces
+        // on writes — `$externalRef` is the exact value just matched, so no
+        // second parse of the row's own column is needed.
+        if (! $this->externalRefVisibleToCaller($externalRef)) {
+            return null;
+        }
+
+        return new CustomerRef((string) $row->id, (string) $row->name, $row->external_ref);
+    }
+
+    public function visibleToCaller(string $customerId): bool
+    {
+        $prefix = $this->currentServiceClientPrefix();
+
+        if ($prefix === null) {
+            return true;
+        }
+
+        $externalRef = $this->externalRefOf($customerId);
+
+        return $externalRef !== null && str_starts_with($externalRef, $prefix.':');
     }
 
     public function externalRefOf(string $customerId): ?string
@@ -442,6 +470,80 @@ final class DatabaseCustomers implements Customers
             country: (string) $identity->country,
             validatedAt: $identity->validated_at === null ? null : Carbon::parse((string) $identity->validated_at),
         );
+    }
+
+    /**
+     * ADR 0003 "Előtag-védelem": a service client may only write an
+     * `external_ref` under its OWN `customer_ref` prefix — otherwise one
+     * family app could create a customer in another's name.
+     *
+     * Only a SERVICE CLIENT is checked. A person (`member`) acts for the
+     * whole tenant, the same reason `RequireScope` never asks a member for a
+     * scope; and the system — a command, a seeder, a migration backfill — is
+     * trusted the same way `Authorization::require()` trusts it.
+     *
+     * A client with no prefix recorded is unchanged (backward compatible):
+     * every client registered before this guard existed keeps writing
+     * whatever it always did, and a manual backfill is what gives it one.
+     */
+    private function assertPrefixAllowed(?string $externalRef): void
+    {
+        if ($externalRef === null) {
+            return;
+        }
+
+        $prefix = $this->currentServiceClientPrefix();
+
+        if ($prefix === null) {
+            return;
+        }
+
+        // `ExternalRef::assertValid()` already guaranteed a colon is present.
+        $given = substr($externalRef, 0, strpos($externalRef, ':') ?: 0);
+
+        if ($given !== $prefix) {
+            /** @var string $clientId set together with the prefix below */
+            $clientId = $this->actors->actor()->id;
+
+            throw ExternalRefPrefixMismatch::forClient($clientId);
+        }
+    }
+
+    /**
+     * Whether `$externalRef` — already known to exist, the exact value a
+     * `findByExternalRef()` query just matched — is one the CURRENT caller
+     * may be shown (SHOULD #5, wizard packet 1 review): the read-side mirror
+     * of `assertPrefixAllowed()`, returning a bool instead of throwing,
+     * since an unauthorised READ is hidden rather than refused.
+     */
+    private function externalRefVisibleToCaller(string $externalRef): bool
+    {
+        $prefix = $this->currentServiceClientPrefix();
+
+        if ($prefix === null) {
+            return true;
+        }
+
+        return str_starts_with($externalRef, $prefix.':');
+    }
+
+    /**
+     * The calling service client's own `customer_ref_prefix` — null for
+     * anybody but a service client with one configured, the same reading
+     * `assertPrefixAllowed()` and `visibleToCaller()` both give it: a person
+     * (`member`) acts for the whole tenant, the system is trusted the same
+     * way `Authorization::require()` trusts it, and an unconfigured client
+     * keeps seeing everything it always did.
+     */
+    private function currentServiceClientPrefix(): ?string
+    {
+        $actor = $this->actors->actor();
+
+        if ($actor->type !== 'service_client' || $actor->id === null) {
+            return null;
+        }
+
+        return $this->serviceClients->find($actor->id)->customerRefPrefix;
     }
 
     private function table(string $table): Builder

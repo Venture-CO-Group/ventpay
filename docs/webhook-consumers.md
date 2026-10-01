@@ -271,6 +271,67 @@ eddig. A 3.0.3-ban leírt fogyasztói ellenőrzés (3. pont: „nézd meg a
 KÖTELEZŐ — a szűrő a keresztbe-látást megszünteti a leggyakoribb esetben, de a
 hiányzó-kulcs eset miatt nem helyettesíti az alkalmazás saját döntését.
 
+### 3.0.5 A próbaküldés (`webhook.test`, ADR 0003 §2 step 7)
+
+A bekötési varázsló — amíg ki van kapcsolva, sehol nem fut — a végpont
+felvétele után egy **szinkron** próbát küld: két `webhook.test` eseményt,
+EGYMÁS UTÁN, ugyanazzal az aláíró konstrukcióval, amivel minden más esemény
+megy (`WebhookSignature::sign()`). Az egyik helyesen aláírt, a másik
+SZÁNDÉKOSAN rontott — egy olyan aláírás, ami egy SOSEM KÜLDÖTT, véletlen
+32 bájtos tartalomra illeszkedik, a saját időbélyegével, nem a ténylegesen
+küldött törzsre.
+
+**A próba nem játszható ki azzal, hogy egy fogyasztó a próba ALAKJÁT ismeri
+fel ellenőrzés helyett** (owner review, wizard packet 1):
+
+- a payload mindkét kérésben AZONOS ALAKÚ, és nem árulja el, melyik láb
+  melyik — nincs `"probe": "valid"`/`"tampered"` mező;
+- mindkét láb `X-VentPay-Attempt: 1`-et visz, egyik sem jelöli magát retry-ként;
+- a KÉT LÁB SAJÁT, EGYMÁSTÓL FÜGGETLEN `nonce`-ot visz (owner review, PR #97)
+  — szándékosan NEM egy közös korrelációs azonosító: egy olyan fogyasztó,
+  ami a törzs hash-e vagy a nonce alapján deduplikál, a két lábat különben
+  EGY kérésnek látná, megválaszolná az elsőt, és ugyanazt a választ adná
+  vissza a másodikra is — meghamisítva az eredményt;
+- a rontott láb aláírása egy FRISS véletlen érték HMAC-ja, a maga
+  időbélyegével — nem a hiteles láb aláírásának újrafelhasználása.
+
+A payload mindkét kérésben (a rontott láb aláírása ennek EGYIK bájtjára sem
+illeszkedik):
+
+```json
+{ "event": "webhook.test", "test": true, "nonce": "…", "setup_id": "…" }
+```
+
+— a `nonce` egy véletlen azonosító, KÜLÖN mindkét lábon, a `setup_id` a
+bekötési folyamat saját azonosítója (ez AZONOS mindkét lábon), és `null` a
+varázslón kívül (pl. parancssorból futtatott próbánál).
+
+**Ez a próba NEM megy a szokásos kézbesítési úton.** Nincs retry, nincs
+holtlevél, és a `webhook_deliveries` táblánkban sem hagy nyomot — egy
+elutasított próba nem él tovább harminchat órát a létrán. Rövidebb timeout-tal
+és connect-timeout-tal fut, mint egy valódi kézbesítés, és bérlőnként
+korlátozott: ez admin-jogosultságot igénylő, élő HTTP-kérés egy általad
+megadott címre, nem ingyenes.
+
+**Mit várunk tőled.** A helyesen aláírt eseményre 2xx, a rontottra **4xx** —
+vagyis hogy a te ellenőrződ ténylegesen megnézze az aláírást, és a rosszat
+visszautasítsa. Ha mindkettőre 2xx jön, az nálunk **blokkoló**: a bekötés nem
+léphet tovább, mert ez azt jelenti, hogy a végpontod bármilyen aláírást — vagy
+akár aláírás nélküli kérést is — elfogad, és a webhook-od gyakorlatilag nyitva
+áll bárkinek, aki ismeri az URL-jét. Egy 3xx vagy 5xx válasz a rontott lábra —
+vagy egy időtúllépés bármelyik lábon — nálunk `failed`, nem `passed`: ezek
+semmit nem mondanak arról, hogy ellenőrzöd-e az aláírást.
+
+**Figyelmeztetés egy naiv fogyasztónak.** Ha a webhook-végpontod ma minden
+2xx-re visszaadott kérést simán feldolgoz — például egy generikus
+"újra lekérdezem az állapotot" logikával, ami nem néz aláírást —, a rontott
+próba is lefuthat nálad, és egy OLYAN monitoring, ami minden bejövő
+`webhook.test`-et riaszt (mert "ismeretlen esemény"), **mindkét próbára
+riasztani fog**, nem csak a rontottra. Ez a viselkedés várható és nem jelent
+hibát a mi oldalunkon — de ha a riasztásod a "helyes" próbára is tüzel, az jó
+alkalom megnézni, hogy valóban ellenőrzöd-e az `X-VentPay-Signature`-t, mielőtt
+bármit csinálsz a payloaddal.
+
 ## 3.1 Kulcsforgatás — és ami szivárgáskor történik
 
 Tervezett cserénél a régi kulcs egy ablakon át elfogadott marad, és mindkét

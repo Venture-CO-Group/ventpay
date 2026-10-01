@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Identity\Infrastructure\Tenancy\RequestTenantResolver;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -17,7 +16,7 @@ beforeEach(function () {
     $this->alpha = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
     $this->beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta GmbH', 'timezone' => 'Europe/Vienna']);
 
-    $this->context->runFor($this->alpha->id, fn () => ServiceClient::create([
+    $this->context->runFor($this->alpha->id, fn () => active_service_client([
         'client_id' => 'ventos',
         'name' => 'ventOS reporting',
         'scopes' => ['reporting.read'],

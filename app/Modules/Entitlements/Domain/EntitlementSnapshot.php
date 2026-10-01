@@ -28,6 +28,14 @@ final readonly class EntitlementSnapshot implements JsonSerializable
         public array $features,
         public ?Carbon $validUntil,
         public string $etag,
+        /**
+         * The plan's id (uuid), additive — never serialised on the wire
+         * (B1, wizard packet 1 review): `/v1` promises a plan KEY, and this
+         * is what `EntitlementController` checks the caller's
+         * `plan_allow_list` (which holds ids) against, without a second
+         * catalogue lookup.
+         */
+        public ?string $planId = null,
     ) {}
 
     /**

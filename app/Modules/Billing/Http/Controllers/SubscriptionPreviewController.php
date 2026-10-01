@@ -7,6 +7,13 @@ namespace App\Modules\Billing\Http\Controllers;
 use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
 use App\Modules\Billing\Domain\Proration\PeriodNotOnBoundary;
 use App\Modules\Billing\Domain\Proration\ProrationResult;
+use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Identity\Domain\Contracts\ServiceClients;
+use App\Modules\Identity\Domain\PlanAllowList;
+use App\Modules\Identity\Domain\PlanNotAllowed;
+use App\Modules\Identity\Domain\ServiceIdentity;
+use App\Modules\Platform\Domain\Contracts\TenantResolver;
 use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use Illuminate\Http\JsonResponse;
@@ -27,16 +34,28 @@ final class SubscriptionPreviewController
     public function __construct(
         private readonly ProrationPlanner $planner,
         private readonly Subscriptions $subscriptions,
+        private readonly Catalogue $catalogue,
+        private readonly ServiceClients $serviceClients,
+        private readonly Customers $customers,
     ) {}
 
     public function preview(Request $request, string $subscription): JsonResponse
     {
-        $this->assertVisible($subscription);
+        // Resolved ONCE per request (SHOULD #7 / comment fix, wizard packet
+        // 1 review): `assertVisible()`'s own current-plan check and the
+        // target-plan check below both need the caller's allow-list, and a
+        // second `ServiceClients::find()` call for the same request answered
+        // the same question twice.
+        $allowList = $this->allowListForCaller($request);
+
+        $this->assertVisible($allowList, $subscription);
 
         $validated = $request->validate([
             'plan_version_id' => ['required', 'uuid'],
             'quantity' => ['sometimes', 'integer', 'min:1', 'max:100000'],
         ]);
+
+        $this->assertPlanAllowed($allowList, $validated['plan_version_id']);
 
         return response()->json([
             'data' => $this->toArray(
@@ -52,7 +71,9 @@ final class SubscriptionPreviewController
 
     public function change(Request $request, string $subscription): JsonResponse
     {
-        $this->assertVisible($subscription);
+        $allowList = $this->allowListForCaller($request);
+
+        $this->assertVisible($allowList, $subscription);
 
         $validated = $request->validate([
             'plan_version_id' => ['required', 'uuid'],
@@ -69,6 +90,8 @@ final class SubscriptionPreviewController
             // message.
             'quantity' => ['sometimes', 'integer', 'min:1', 'max:100000'],
         ]);
+
+        $this->assertPlanAllowed($allowList, $validated['plan_version_id']);
 
         $updated = $this->subscriptions->changeNow(
             $subscription,
@@ -162,8 +185,25 @@ final class SubscriptionPreviewController
      * Through the contract, not a query of another module's table: "no such
      * subscription in this tenant" is the answer the service already gives,
      * and row level security is what makes it true.
+     *
+     * B2 (wizard packet 1 review): a restricted service client whose
+     * CURRENT plan — not the one it is asking to move onto — is outside its
+     * allow-list gets the exact same 404 a foreign subscription gets. It
+     * must not learn, through a different status code, that a subscription
+     * exists on a plan it may not see: 403 would confirm that, a 404 does
+     * not.
+     *
+     * S-b (security review, PR #97): a prefixed client WITHOUT an
+     * allow-list still must not reach another app's customer's subscription
+     * by id — `plan_allow_list` and `customer_ref_prefix` are independent
+     * guards, and this endpoint takes a subscription id directly, never a
+     * `customer_ref`, so `findByExternalRef()`'s own filter never runs for
+     * it. `Customers::visibleToCaller()` is the id-based mirror that does.
      */
-    private function assertVisible(string $subscriptionId): void
+    /**
+     * @param  list<string>|null  $allowList
+     */
+    private function assertVisible(?array $allowList, string $subscriptionId): void
     {
         if (! Str::isUuid($subscriptionId)) {
             // Before the query. Postgres rejects a malformed uuid with a
@@ -176,9 +216,73 @@ final class SubscriptionPreviewController
         }
 
         try {
-            $this->subscriptions->find($subscriptionId);
+            $subscription = $this->subscriptions->find($subscriptionId);
         } catch (InvalidArgumentException) {
             abort(404);
         }
+
+        if (! $this->customers->visibleToCaller($subscription->customerId)) {
+            abort(404);
+        }
+
+        if (! $this->planAllowedById($allowList, $subscription->planVersionId)) {
+            abort(404);
+        }
+    }
+
+    /**
+     * ADR 0003 §2 step 3: a service client with a configured plan
+     * allow-list may not preview or apply a change onto a plan outside it —
+     * checked before either does any work, so a refusal never follows a
+     * written change.
+     *
+     * Throws `Identity\Domain\PlanNotAllowed` (SHOULD #7, wizard packet 1
+     * review), rendered as a 403 problem by `ProblemRenderer` — no
+     * `Problem` response is built here any more. This is the TARGET plan,
+     * unlike `assertVisible()`'s current-plan check, and a 403 here is
+     * right: the caller already knows the subscription exists (it just read
+     * it), so refusing the move confirms nothing new.
+     *
+     * @param  list<string>|null  $allowList
+     */
+    private function assertPlanAllowed(?array $allowList, string $planVersionId): void
+    {
+        if (! $this->planAllowedById($allowList, $planVersionId)) {
+            throw PlanNotAllowed::create();
+        }
+    }
+
+    /**
+     * `null` always passes — the caller holds no allow-list, which `preview()`
+     * and `change()` resolve ONCE per request and share between the
+     * current-plan and the target-plan check, rather than asking
+     * `ServiceClients` the same question twice (comment fix, wizard packet 1
+     * review).
+     *
+     * @param  list<string>|null  $allowList
+     */
+    private function planAllowedById(?array $allowList, string $planVersionId): bool
+    {
+        if ($allowList === null) {
+            return true;
+        }
+
+        $planId = $this->catalogue->version($planVersionId)->planId;
+
+        return PlanAllowList::allows($allowList, $planId);
+    }
+
+    /**
+     * @return list<string>|null
+     */
+    private function allowListForCaller(Request $request): ?array
+    {
+        $identity = $request->attributes->get(TenantResolver::IDENTITY_ATTRIBUTE);
+
+        if (! $identity instanceof ServiceIdentity) {
+            return null;
+        }
+
+        return $this->serviceClients->find($identity->clientId)->planAllowList;
     }
 }

@@ -5,7 +5,6 @@ declare(strict_types=1);
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
-use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -35,7 +34,7 @@ beforeEach(function () {
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
     $this->context->bind($this->tenant->id);
 
-    ServiceClient::create([
+    active_service_client([
         'client_id' => 'app',
         'name' => 'ventStudio',
         'scopes' => ['entitlements.read'],
@@ -122,7 +121,7 @@ it('MÁSIK bérlő tokenje nem látja ezt az ügyfelet', function () {
     $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
 
     $this->context->bind($beta->id);
-    ServiceClient::create(['client_id' => 'app', 'name' => 'Másik', 'scopes' => ['entitlements.read']]);
+    active_service_client(['client_id' => 'app', 'name' => 'Másik', 'scopes' => ['entitlements.read']]);
     $this->context->forget();
 
     $this->withHeaders(['Authorization' => 'Bearer '.entitlement_token($beta->id)])

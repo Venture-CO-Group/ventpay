@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Catalog\Http\Controllers;
 
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Identity\Domain\Contracts\ServiceClients;
+use App\Modules\Identity\Domain\ServiceIdentity;
+use App\Modules\Platform\Domain\Contracts\TenantResolver;
 use App\Support\Http\CursorPage;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Http\JsonResponse;
@@ -21,6 +24,7 @@ final class PlanController
     public function __construct(
         private readonly Catalogue $catalogue,
         private readonly DatabaseManager $database,
+        private readonly ServiceClients $serviceClients,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -30,8 +34,26 @@ final class PlanController
             'cursor' => ['sometimes', 'string'],
         ]);
 
+        $query = $this->database->connection()->table('plans')->select(['id', 'product_id', 'key', 'name', 'active']);
+
+        // ADR 0003 §2 step 3: a service client whose plan allow-list is not
+        // null sees only the plans it may sell or read — filtered here, not
+        // refused, because a list is still a legitimate answer with fewer
+        // rows in it. `null` (unconfigured, and every client registered
+        // before this existed) keeps today's behaviour.
+        //
+        // By `id`, never `key` (B1, wizard packet 1 review): a plan's key is
+        // unique only per product, so filtering on it would open every
+        // product's own plan of that key rather than the one the allow-list
+        // actually names.
+        $allowList = $this->planAllowListForCaller($request);
+
+        if ($allowList !== null) {
+            $query->whereIn('id', $allowList);
+        }
+
         $page = CursorPage::from(
-            $this->database->connection()->table('plans')->select(['id', 'product_id', 'key', 'name', 'active']),
+            $query,
             cursor: $validated['cursor'] ?? null,
             limit: (int) ($validated['limit'] ?? 50),
             column: 'key',
@@ -70,5 +92,23 @@ final class PlanController
             'key' => $plan->key,
             'name' => $plan->name,
         ]], 201);
+    }
+
+    /**
+     * `null` for anybody but a service client with a configured list — a
+     * person acts for the whole tenant, and the system is trusted the same
+     * way `Authorization::require()` trusts it.
+     *
+     * @return list<string>|null
+     */
+    private function planAllowListForCaller(Request $request): ?array
+    {
+        $identity = $request->attributes->get(TenantResolver::IDENTITY_ATTRIBUTE);
+
+        if (! $identity instanceof ServiceIdentity) {
+            return null;
+        }
+
+        return $this->serviceClients->find($identity->clientId)->planAllowList;
     }
 }

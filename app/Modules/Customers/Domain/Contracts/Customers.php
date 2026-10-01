@@ -24,11 +24,34 @@ interface Customers
     /**
      * By the reference the consuming app knows them as — `ventstudio:tenant_42`.
      *
-     * @return CustomerRef|null null when nobody in this tenant carries it,
-     *                          which the caller must be able to tell apart
-     *                          from a customer who has nothing
+     * A prefixed service client (ADR 0003 "Előtag-védelem") gets the SAME
+     * null a genuinely unknown reference gets when the match belongs to
+     * another app's prefix (SHOULD #5, wizard packet 1 review) — the write
+     * guard's mirror on the read side: `ventcookie`'s token asking about
+     * `ventsign:tenant_1` learns nothing more than it would about a
+     * reference that does not exist at all.
+     *
+     * @return CustomerRef|null null when nobody in this tenant carries it, or
+     *                          when it belongs to another app's prefix —
+     *                          deliberately the same answer, which the caller
+     *                          must be able to tell apart from a customer who
+     *                          has nothing
      */
     public function findByExternalRef(string $externalRef): ?CustomerRef;
+
+    /**
+     * Whether the caller may be shown anything about this ALREADY-RESOLVED
+     * customer id (SHOULD #5, wizard packet 1 review) — the id-based mirror
+     * of `findByExternalRef()`'s own filter, for the one caller
+     * (`TokenOrderController::show()`) that looks a customer up by an id it
+     * already holds rather than by `external_ref`.
+     *
+     * Always true for anybody but a service client with a configured
+     * `customer_ref_prefix`. For one of those, true only when the customer's
+     * own `external_ref` carries exactly that prefix — a customer with no
+     * reference, or one belonging to another app, is not visible.
+     */
+    public function visibleToCaller(string $customerId): bool;
 
     /**
      * The reference the consuming app gave this customer at `create()` — the

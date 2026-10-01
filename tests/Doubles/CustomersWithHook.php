@@ -70,6 +70,11 @@ final class CustomersWithHook implements Customers
         return $this->inner->findByExternalRef($externalRef);
     }
 
+    public function visibleToCaller(string $customerId): bool
+    {
+        return $this->inner->visibleToCaller($customerId);
+    }
+
     public function externalRefOf(string $customerId): ?string
     {
         return $this->inner->externalRefOf($customerId);

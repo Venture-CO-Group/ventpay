@@ -12,6 +12,7 @@ use App\Modules\Webhooks\Domain\Contracts\WebhookSender;
 use App\Modules\Webhooks\Domain\EndpointSecret;
 use App\Modules\Webhooks\Domain\PublishedPayload;
 use App\Modules\Webhooks\Domain\WebhookEndpoint;
+use App\Modules\Webhooks\Domain\WebhookSignature;
 use App\Support\Logging\SafeReason;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -489,7 +490,7 @@ final readonly class HttpWebhookSender implements WebhookSender
 
         foreach ($this->versionsFor($endpoint) as $version) {
             $secret = $this->secrets->for($endpoint->id, $version);
-            $signatures[] = 'v1='.hash_hmac('sha256', $timestamp.'.'.$document, $secret);
+            $signatures[] = 'v1='.WebhookSignature::sign($timestamp, $document, $secret);
         }
 
         return 't='.$timestamp.','.implode(',', $signatures);

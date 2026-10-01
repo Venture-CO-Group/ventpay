@@ -95,6 +95,12 @@ paths:
             Nincs ilyen hivatkozású ügyfél ebben a bérlőben. Ez NEM ugyanaz, mint
             egy jogosultság nélküli ügyfél (az 200, `access: revoked`): az egyik a
             fogyasztó app konfigurációs hibája, a másik egy nem fizető ügyfél.
+
+
+            Ugyanezt a választ kapja az is, akinek a hívó service clientje
+            plan-engedélylistás (ADR 0003 §2), és az ügyfél JELENLEGI plan-ja
+            nincs rajta — szándékosan NEM 403: az elárulná, hogy az ügyfél
+            létezik, csak egy MÁSIK család-app planján van.
           content:
             application/problem+json:
               schema:
@@ -327,6 +333,14 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '403':
+          description: >
+            A hívó service clientnek van plan-engedélylistája (ADR 0003 §2),
+            és a kért `plan_version_id` planje nincs rajta (`plan-not-allowed`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
           description: >
             A váltás nem a jelenlegi periódusba esik (`period-not-current`),
@@ -415,6 +429,15 @@ paths:
           description: >
             A kérés nem hajtható végre: az előfizetés már ezen a plan verzión
             van, vagy a verzió nincs publikálva.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: >
+            A hívó service clientnek van plan-engedélylistája (ADR 0003 §2),
+            és a kért `plan_version_id` planje nincs rajta (`plan-not-allowed`)
+            — a váltás NEM történik meg.
           content:
             application/problem+json:
               schema:
@@ -534,6 +557,13 @@ paths:
       description: >
         Kurzoros lapozás, kulcs szerint. Soha nem offset: egy közben létrehozott
         csomag különben elcsúsztatná a lapot az olvasó alatt.
+
+
+        Egy `plan_allow_list`-tel regisztrált service client ügyfélnek a lista
+        SZŰRVE jön vissza — csak azok a planek, amiket a kliens eladhat vagy
+        olvashat (ADR 0003 §2 step 3); a válasz 200 marad, csak kevesebb sor.
+        Egy `plan_allow_list` nélküli (vagy nem service client) hívónak
+        minden publikált plan megjelenik, visszafelé kompatibilisen.
       operationId: listPlans
       security:
         - serviceToken: [catalog.read]
@@ -666,6 +696,16 @@ paths:
                             type: object
                             description: Képességkulcs → limit. A `null` KORLÁTLAN, nem nulla.
                             additionalProperties: { type: integer, nullable: true }
+        '403':
+          description: >
+            A hívó service clientnek van plan-engedélylistája (ADR 0003 §2),
+            és ennek a verziónak a planje nincs rajta (`plan-not-allowed`) —
+            egy közvetlen lekérdezésnél ELUTASÍTVA, nem szűrve, mert nincs mire
+            szűkíteni.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: Nincs ilyen verzió ebben a bérlőben.
           content:

@@ -5,6 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Catalog\Http\Controllers;
 
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Identity\Domain\Contracts\ServiceClients;
+use App\Modules\Identity\Domain\PlanAllowList;
+use App\Modules\Identity\Domain\PlanNotAllowed;
+use App\Modules\Identity\Domain\ServiceIdentity;
+use App\Modules\Platform\Domain\Contracts\TenantResolver;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,6 +19,7 @@ final class PlanVersionController
     public function __construct(
         private readonly Catalogue $catalogue,
         private readonly DatabaseManager $database,
+        private readonly ServiceClients $serviceClients,
     ) {}
 
     public function store(Request $request, string $plan): JsonResponse
@@ -32,11 +38,17 @@ final class PlanVersionController
         ]], 201);
     }
 
-    public function show(string $version): JsonResponse
+    public function show(Request $request, string $version): JsonResponse
     {
         $this->assertVisible('plan_versions', $version);
 
         $row = $this->database->connection()->table('plan_versions')->where('id', $version)->first();
+
+        // ADR 0003 §2 step 3: a direct lookup, unlike the list, is refused
+        // rather than filtered — there is nothing left to filter down to.
+        if ($row !== null) {
+            $this->assertPlanAllowed($request, (string) $row->plan_id);
+        }
 
         $priceRows = $this->database->connection()->table('prices')
             ->where('plan_version_id', $version)
@@ -124,6 +136,30 @@ final class PlanVersionController
     {
         if (! $this->database->connection()->table($table)->where('id', $id)->exists()) {
             abort(404);
+        }
+    }
+
+    /**
+     * Always passes for anybody but a service client with a configured
+     * allow-list (SHOULD #7, wizard packet 1 review): throws
+     * `Identity\Domain\PlanNotAllowed`, rendered as a 403 problem by
+     * `ProblemRenderer` through the `Forbidden` marker — no `Problem`
+     * response is built here any more.
+     *
+     * By `$planId`, never a plan KEY (B1): the allow-list holds plan ids.
+     */
+    private function assertPlanAllowed(Request $request, string $planId): void
+    {
+        $identity = $request->attributes->get(TenantResolver::IDENTITY_ATTRIBUTE);
+
+        if (! $identity instanceof ServiceIdentity) {
+            return;
+        }
+
+        $allowList = $this->serviceClients->find($identity->clientId)->planAllowList;
+
+        if (! PlanAllowList::allows($allowList, $planId)) {
+            throw PlanNotAllowed::create();
         }
     }
 }

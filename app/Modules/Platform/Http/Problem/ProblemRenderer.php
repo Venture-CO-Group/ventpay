@@ -7,6 +7,7 @@ namespace App\Modules\Platform\Http\Problem;
 use App\Modules\Platform\Domain\Authorization\NotAllowed;
 use App\Modules\Platform\Domain\Money\CurrencyMismatch;
 use App\Modules\Platform\Domain\Problem\Conflict;
+use App\Modules\Platform\Domain\Problem\Forbidden;
 use App\Modules\Platform\Domain\Problem\Unprocessable;
 use App\Modules\Platform\Domain\Tenancy\TenantContextMissing;
 use Illuminate\Http\JsonResponse;
@@ -64,6 +65,12 @@ final class ProblemRenderer
             ),
             // Marker interfaces, so the kernel stays ignorant of the modules
             // while still answering their refusals properly.
+            $e instanceof Forbidden => Problem::response(
+                403,
+                $e->problemType(),
+                'Forbidden',
+                'This caller may not perform that operation.',
+            ),
             $e instanceof Conflict => Problem::response(
                 409,
                 $e->problemType(),

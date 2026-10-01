@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Modules\Customers\Domain\Contracts\Customers;
-use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -31,7 +30,7 @@ beforeEach(function () {
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
     $this->context->bind($this->tenant->id);
 
-    ServiceClient::create([
+    active_service_client([
         'client_id' => 'ventsign',
         'name' => 'ventSign',
         'scopes' => ['tokens.read', 'tokens.write'],
@@ -174,7 +173,7 @@ it('MÁSIK bérlő nem látja ezt a tárcát', function () {
     $beta = Tenant::create(['slug' => 'beta', 'name' => 'Beta', 'timezone' => 'UTC']);
 
     $this->context->bind($beta->id);
-    ServiceClient::create(['client_id' => 'ventsign', 'name' => 'Másik', 'scopes' => ['tokens.read']]);
+    active_service_client(['client_id' => 'ventsign', 'name' => 'Másik', 'scopes' => ['tokens.read']]);
     $this->context->forget();
 
     $this->withHeaders(['Authorization' => 'Bearer '.token_token($beta->id, 'tokens.read')])

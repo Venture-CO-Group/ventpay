@@ -81,6 +81,14 @@ it('elfogadja a szabályos app-előtag:opak-azonosító alakot', function () {
         ->toBe('ventcookie:tenant_42');
 });
 
+it('egy záró sortörést elutasít — `$` helyett `\z` (SHOULD #5 review)', function () {
+    // PCRE `$`-ja a záró sortörés ELŐTT is illeszkedik, nem csak a string
+    // valódi végén — `\z` nélkül `"ventcookie:tenant_42\n"` átment volna
+    // ezen az ellenőrzésen.
+    expect(fn () => $this->customers->create('Sortörés Kft.', null, "ventcookie:tenant_42\n"))
+        ->toThrow(InvalidArgumentException::class);
+});
+
 it('hivatkozás nélkül (null) továbbra sem kell format-ellenőrzés', function () {
     expect($this->customers->create('Nincs Hivatkozás Kft.', null, null)->externalRef)->toBeNull();
 });
