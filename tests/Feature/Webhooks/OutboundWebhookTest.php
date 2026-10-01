@@ -793,6 +793,99 @@ it('a KIKAPCSOLT végpont holtlevelét nem lehet visszaküldeni', function () {
     expect(fn () => $deadLetter->resend($id))->toThrow(InvalidArgumentException::class);
 });
 
+/**
+ * Security review, PR #96: a `customer_ref` szűrő által holtlevélre tett sor
+ * ugyanúgy nem küldhető vissza, mint a kikapcsolt végponté — egy visszaküldés
+ * azt jelentené, hogy egy olyan hivatkozás megy ki, amit a végpont már nem
+ * vállal magáénak.
+ */
+it('a customer_ref_prefix_mismatch miatt holtlevélre került sor nem küldhető újra', function () {
+    Http::fake(['https://ventcookie.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventsign:tenant_1',
+    ], outbox_event_id('resend-prefix-mismatch'));
+
+    $this->endpoints->setCustomerRefPrefix($endpoint->id, 'ventcookie', 'ops-anna');
+
+    $this->sender->deliverDue();
+
+    $id = (string) DB::table('webhook_deliveries')->value('id');
+
+    expect(DB::table('webhook_deliveries')->where('id', $id)->value('failure'))->toBe('customer_ref_prefix_mismatch');
+
+    expect(fn () => app(WebhookDeadLetter::class)->resend($id))->toThrow(InvalidArgumentException::class);
+});
+
+it('a customer_forgotten miatt holtlevélre került sor nem küldhető újra', function () {
+    Http::fake(['https://ventcookie.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventcookie:tenant_1',
+    ], outbox_event_id('resend-forgotten'));
+
+    DB::table('webhook_deliveries')->update([
+        'payload' => DB::raw('payload || \'{"customer_ref":"[forgotten]"}\'::jsonb'),
+    ]);
+
+    $this->sender->deliverDue();
+
+    $id = (string) DB::table('webhook_deliveries')->value('id');
+
+    expect(DB::table('webhook_deliveries')->where('id', $id)->value('failure'))->toBe('customer_forgotten');
+
+    expect(fn () => app(WebhookDeadLetter::class)->resend($id))->toThrow(InvalidArgumentException::class);
+});
+
+it('egy KÉZZEL pendingre állított, prefix-mismatch miatt holtlevélre került sor a kézbesítéskor is megáll — a MÁSODIK véderő', function () {
+    // A `resend()` tiltása az ELSŐ véderő — ez azt méri, mi van, ha valaki
+    // megkerüli (egy kézi SQL, vagy egy jövőbeli hívási út, ami nem ezen a
+    // metóduson megy keresztül): a sort közvetlenül állítjuk vissza
+    // `pending`-re, a `WebhookDeadLetter::resend()` érintése nélkül.
+    // `HttpWebhookSender::attempt()` saját maga is újraellenőriz, és ez a
+    // sor attól még nem megy ki.
+    Http::fake(['https://ventcookie.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventsign:tenant_1',
+    ], outbox_event_id('bypassed-resend'));
+
+    $this->endpoints->setCustomerRefPrefix($endpoint->id, 'ventcookie', 'ops-anna');
+
+    $this->sender->deliverDue();
+
+    expect(DB::table('webhook_deliveries')->value('failure'))->toBe('customer_ref_prefix_mismatch');
+
+    DB::table('webhook_deliveries')->update([
+        'status' => 'pending',
+        'attempts' => 0,
+        'next_attempt_at' => now(),
+        'dead_lettered_at' => null,
+        'failure' => null,
+    ]);
+
+    $this->sender->deliverDue();
+
+    Http::assertNothingSent();
+
+    $row = DB::table('webhook_deliveries')->first();
+
+    expect($row->status)->toBe('dead_lettered')
+        ->and($row->failure)->toBe('customer_ref_prefix_mismatch');
+});
+
 it('a KÉZBESÍTHETETLEN sor egy söprést sem állít meg', function () {
     // Egy végpont baja nem lehet mindenkié: enélkül az első törött
     // tanúsítványú fogyasztó megállítja a söprést, és minden mögötte lévő
@@ -975,6 +1068,13 @@ it('érvénytelen előtag-formátumot elutasít regisztrációkor', function (st
     'kettőspont — ez az ALAK, nem az ELŐTAG oszlopa' => ['vent:cookie'],
     'számmal kezdődik' => ['1ventcookie'],
     'üres szöveg' => [''],
+    // `$` a `^…$` alakban sort VÉGET jelent, nem SZÖVEG véget — egy záró
+    // sortörés előtt is illeszkedik. A PHP-oldali ellenőrzés enélkül átenged
+    // egy "ventcookie\n" alakú bemenetet, amit aztán a DB CHECK (ami a
+    // Postgres saját `~` operátorával, soronkénti illeszkedés nélkül fut)
+    // elutasít — de egy `QueryException` üzenetében, ami a nyers bemenetet
+    // viszi tovább, pont azt, amit ez a validáció meg akar előzni.
+    'záró sortörés' => ["ventcookie\n"],
 ]);
 
 it('a MÁSIK bérlő UGYANAZT az előtagot használhatja, egymást nem látva', function () {
@@ -1185,6 +1285,7 @@ it('setCustomerRefPrefix ugyanazt a formátumot és hosszkorlátot kényszeríti
     'nagybetű' => ['VentCookie'],
     'kettőspont' => ['vent:cookie'],
     'túl hosszú' => [str_repeat('a', 51)],
+    'záró sortörés' => ["ventcookie\n"],
 ]);
 
 it('a customer_ref_prefix módosítása auditált — a RÉGI és az ÚJ érték is a nyomban', function () {

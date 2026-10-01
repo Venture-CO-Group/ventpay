@@ -38,8 +38,15 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
      * The shape a `customer_ref_prefix` must have — a lowercase slug, the
      * app-prefix half of `Customers\Domain\ExternalRef`'s format, never the
      * `:<opaque-id>` half.
+     *
+     * `\z`, not `$` (security review, PR #96): PCRE's `$` matches at the end
+     * of the subject OR right before a trailing newline, so `$` alone lets
+     * `"ventcookie\n"` through — this check would pass it, and the database's
+     * own CHECK (`~`, no multiline behaviour to opt out of) would then be
+     * what refuses the row, with a `QueryException` whose message carries the
+     * raw input. `\z` matches only the true end, with no exception.
      */
-    private const CUSTOMER_REF_PREFIX_FORMAT = '/^[a-z][a-z0-9-]*$/';
+    private const CUSTOMER_REF_PREFIX_FORMAT = '/^[a-z][a-z0-9-]*\z/';
 
     public function register(string $url, array $eventNames, ?string $description = null, ?string $customerRefPrefix = null): WebhookEndpoint
     {

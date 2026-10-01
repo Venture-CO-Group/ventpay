@@ -230,6 +230,13 @@ sorban álló kézbesítés `customer_ref`-je időközben `'[forgotten]'`-re
 változott (`ventpay:forget-customer` írta át) — nem pedig egy másik előtagra —,
 a végpont külön hibakódot kap (`customer_forgotten`): az ELŐTAGGAL rendelkező
 tulajdonos app az elfelejtett ügyfél még sorban álló eseményeit SEM kapja meg.
+Az előtag-módosítás tehát a KÖVETKEZŐ kézbesítési kísérlettől érvényes, nem egy
+épp folyamatban lévőtől — egy már elindított HTTP-hívást nem szakít félbe,
+csak az azután induló kísérleteket ítéli meg az új előtaggal. Egy holtlevélre
+került, előtag-eltérés vagy felejtés miatt megállt sor továbbá NEM küldhető
+vissza (`WebhookDeadLetter::resend()` ugyanazzal a mondattal utasítja vissza,
+mint egy kikapcsolt végpontét) — egy visszaküldés ugyanazt a hivatkozást vinné
+ki, amit a szűrő épp megállított.
 
 **Mit csinál a szűrő egy ELŐTAGGAL beállított végponttel** (a döntés a
 leképezés 4 esetére, kimondva — `HttpWebhookSender::fanOut()`):
