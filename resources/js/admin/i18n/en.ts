@@ -622,7 +622,10 @@ export default {
             title: 'In-flight and past setups',
             empty: 'No integration has been started for this tenant yet.',
             unnamed: 'Unnamed setup',
-            created: 'Started {date}',
+            // Not "Started {date}": the date rides in its own `<time>`
+            // element beside this label, the same way Audit/LedgerJournal
+            // show a timestamp next to its own row (NIT, general reviewer).
+            created: 'Started',
         },
         overview: {
             title: 'Overview',
@@ -633,7 +636,7 @@ export default {
             planAllowListAll: 'Every published plan',
             events: 'Subscribed events',
             signingKey: 'Signing key',
-            signingKeyVersion: 'Version {version}, revealed {date}',
+            signingKeyVersion: 'Version {version}, revealed',
             probeOutcome: 'Last probe',
         },
         scopeName: {
@@ -763,8 +766,11 @@ export default {
             },
         },
         terminal: {
-            completedAt: 'Completed {date}.',
-            abandonedAt: 'Abandoned {date}.',
+            // Label only — the moment itself is a separate `<time>` element
+            // beside it (NIT, general reviewer: the same date-display
+            // pattern `Audit.vue`/`LedgerJournal.vue` already use).
+            completed: 'Completed',
+            abandoned: 'Abandoned',
         },
     },
 } as const

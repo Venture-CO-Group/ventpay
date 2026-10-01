@@ -80,7 +80,10 @@ const submit = (): void => {
                 <span class="iwiz__meta iwiz__code">{{ setup.customerRefPrefix ?? '—' }}</span>
               </div>
               <span class="iwiz__state" :data-state="setup.state">{{ t(`integrations.state.${setup.state}`) }}</span>
-              <span class="iwiz__meta">{{ t('integrations.list.created', { date: setup.createdAt }) }}</span>
+              <span class="iwiz__meta">
+                {{ t('integrations.list.created') }}
+                <time :datetime="setup.createdAt">{{ setup.createdAt }}</time>
+              </span>
             </Link>
           </li>
         </ul>

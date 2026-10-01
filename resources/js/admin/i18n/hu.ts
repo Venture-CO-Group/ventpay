@@ -609,7 +609,10 @@ export default {
             title: 'Folyamatban lévő és korábbi bekötések',
             empty: 'Ehhez a bérlőhöz még nem indult integráció.',
             unnamed: 'Névtelen bekötés',
-            created: 'Indítva: {date}',
+            // Nem "Indítva: {date}" — a dátum a saját `<time>` elemében áll
+            // a címke mellett, ugyanúgy, ahogy az Audit.vue/LedgerJournal.vue
+            // is mutatja (NIT, általános reviewer).
+            created: 'Indítva',
         },
         overview: {
             title: 'Áttekintés',
@@ -620,7 +623,7 @@ export default {
             planAllowListAll: 'Minden publikált plan',
             events: 'Feliratkozott események',
             signingKey: 'Aláírókulcs',
-            signingKeyVersion: '{version}. verzió, feltárva: {date}',
+            signingKeyVersion: '{version}. verzió, feltárva',
             probeOutcome: 'Utolsó próba',
         },
         scopeName: {
@@ -749,8 +752,10 @@ export default {
             },
         },
         terminal: {
-            completedAt: 'Befejezve: {date}.',
-            abandonedAt: 'Megszakítva: {date}.',
+            // Csak a címke — a pillanat külön `<time>` elemben áll mellette
+            // (NIT, általános reviewer).
+            completed: 'Befejezve',
+            abandoned: 'Megszakítva',
         },
     },
 } as const

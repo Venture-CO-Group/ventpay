@@ -7,6 +7,7 @@ use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Domain\ServiceScope;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Webhooks\Domain\Contracts\OutboundAddresses;
 use App\Modules\Webhooks\Domain\EndpointSecret;
@@ -311,6 +312,40 @@ it('az aláírókulcs feltárása: közvetlen JSON, no-store, soha nem auditált
     ($this->postJson)("/admin/integrations/{$id}/signing-key", ['expected_version' => 4])
         ->assertStatus(409)
         ->assertJsonPath('type', 'https://ventpay.app/problems/integration-setup-key-already-revealed');
+});
+
+it('a bérlő-zóna olvasása a reveal ELŐTT történik — egy utólagos hiba nem veszi el a kulcsot válasz nélkül', function () {
+    // Security re-review, 2026-10-02: `RevealSigningKeyController` a
+    // tenant-zónát (`Tenants::timezone()`) a `revealKey()` hívás UTÁN
+    // olvasta — egy ott bedobott kivétel 500-at adott volna, miután a
+    // domén már elvégezte az egyetlen, vissza nem fordítható műveletét.
+    [$id, $version] = ($this->startAndScope)();
+
+    ($this->post)("/admin/integrations/{$id}/client", ['expected_version' => $version, 'client_id' => 'ventcookie']);
+    ($this->post)("/admin/integrations/{$id}/endpoint", [
+        'expected_version' => 3, 'url' => 'https://consumer.test/hooks', 'event_names' => ['subscription.changed'],
+    ]);
+
+    app()->instance(Tenants::class, new class implements Tenants
+    {
+        public function timezone(): string
+        {
+            throw new RuntimeException('tenant lookup failed');
+        }
+
+        public function isOffboarded(): bool
+        {
+            return false;
+        }
+    });
+
+    ($this->postJson)("/admin/integrations/{$id}/signing-key", ['expected_version' => 4])
+        ->assertStatus(500);
+
+    // A reveal NEM történt meg — a zóna-olvasás a domén egyetlen
+    // visszafordíthatatlan írása ELŐTT bukott el, nem utána.
+    expect(DB::table('integration_setups')->where('id', $id)->value('state'))->toBe('endpoint_registered')
+        ->and(DB::table('integration_setups')->where('id', $id)->value('signing_key_revealed_at'))->toBeNull();
 });
 
 it('a próba BLOKKOL, ha a rontott lábra is 2xx jön — a setup marad key_revealed', function () {

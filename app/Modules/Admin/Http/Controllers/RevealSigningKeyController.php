@@ -45,6 +45,15 @@ final class RevealSigningKeyController
 
         abort_unless($identity instanceof SsoIdentity, 403);
 
+        // BEFORE the reveal (security re-review, 2026-10-02): once
+        // `revealKey()` returns, the domain has already done its one
+        // irreversible thing — flipped `signing_key_revealed_at` and handed
+        // back a key nothing will compute again the same way twice. Reading
+        // the timezone AFTER that call means a failure in THIS line alone
+        // (an unbound tenant context, anything) would 500 the response and
+        // lose the key in transit, having already spent the only reveal.
+        $tz = $tenants->timezone();
+
         try {
             $revealed = $setups->revealKey($setup, $request->expectedVersion(), $identity->name ?? $identity->subject);
         } catch (SetupNotFound) {
@@ -56,7 +65,7 @@ final class RevealSigningKeyController
             'keyVersion' => $revealed->setup->signingKeyVersion,
             'version' => $revealed->setup->version,
             'state' => $revealed->setup->state->value,
-            'signingKeyRevealedAt' => $revealed->setup->signingKeyRevealedAt?->copy()->setTimezone($tenants->timezone())->toIso8601String(),
+            'signingKeyRevealedAt' => $revealed->setup->signingKeyRevealedAt?->copy()->setTimezone($tz)->toIso8601String(),
         ])->withHeaders(['Cache-Control' => 'no-store']);
     }
 }

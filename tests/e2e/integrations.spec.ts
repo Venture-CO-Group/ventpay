@@ -161,10 +161,20 @@ test('the signing key is revealed once, and gone after a reload', async ({ page 
   // not by "Signing key" text, which the pre-reveal heading ALSO carries.
   await expect(page.locator('[aria-current="step"]')).toHaveText(/Try it now|Próbaküldés/)
 
+  // Security re-review, 2026-10-02, item 1: with the secret still showing,
+  // the probe button (and every other action that could `router.post` and
+  // remount this page, taking `revealedKey` with it) must NOT be reachable —
+  // only the acknowledgement is.
+  await expect(page.getByRole('button', { name: /Run probe|Próba indítása/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Abandon this setup|Ez a setup megszakítása/ })).toHaveCount(0)
+
   // The acknowledgement dismisses the secret ON THIS SAME PAGE — no reload
   // needed to lose it.
   await page.getByRole('button', { name: /I have saved it|Elmentettem/ }).click()
   await expect(secretPanel).toHaveCount(0)
+
+  // Only NOW is the next action reachable.
+  await expect(page.getByRole('button', { name: /Run probe|Próba indítása/ })).toBeVisible()
 
   // And a REAL reload confirms the server never kept a second copy either:
   // the fact of the reveal (its version) persisted, the secret did not.

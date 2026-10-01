@@ -43,12 +43,15 @@ watch(
     overrides.value = {}
   },
 )
-const setup = computed<IntegrationSetupDetail>(() => ({ ...props.setup, ...overrides.value }))
+// Named distinctly from the `setup` PROP (NIT, general reviewer): this is
+// the merged value every template expression below reads, and a name
+// identical to the prop's made the two easy to confuse mid-review.
+const currentSetup = computed<IntegrationSetupDetail>(() => ({ ...props.setup, ...overrides.value }))
 
 // The six NAMED stepper entries (ADR 0003 §2) — `named` itself happened on
 // the list screen's "start" form, before this page ever existed.
 const STEPS = SETUP_SEQUENCE.filter((s) => s !== 'named')
-const active = computed(() => activeStep(setup.value))
+const active = computed(() => activeStep(currentSetup.value))
 
 // The signing key (ADR 0003 "Titkok") — ONLY here, in this page's own
 // component state. Never an Inertia prop (the server never sends it back),
@@ -96,8 +99,8 @@ const confirmingAbandon = ref(false)
 const abandonReason = ref('')
 const submitAbandon = (): void => {
   abandoning.submit(
-    `/admin/integrations/${setup.value.id}/abandon`,
-    { expected_version: setup.value.version, reason: abandonReason.value },
+    `/admin/integrations/${currentSetup.value.id}/abandon`,
+    { expected_version: currentSetup.value.version, reason: abandonReason.value },
     () => {
       confirmingAbandon.value = false
       abandonReason.value = ''
@@ -108,20 +111,22 @@ const submitAbandon = (): void => {
 
 <template>
   <AdminLayout>
-    <Head :title="setup.appName ?? t('nav.integrations')" />
+    <Head :title="currentSetup.appName ?? t('nav.integrations')" />
 
     <Link href="/admin/integrations" class="iset__back">{{ t('integrations.back') }}</Link>
 
     <h1 class="iset__title">
-      {{ setup.appName ?? t('integrations.list.unnamed') }}
-      <span class="iset__state" :data-state="setup.state">{{ t(`integrations.state.${setup.state}`) }}</span>
+      {{ currentSetup.appName ?? t('integrations.list.unnamed') }}
+      <span class="iset__state" :data-state="currentSetup.state">{{ t(`integrations.state.${currentSetup.state}`) }}</span>
     </h1>
 
-    <p v-if="setup.state === 'completed'" class="iset__done" role="status">
-      {{ t('integrations.terminal.completedAt', { date: setup.completedAt }) }}
+    <p v-if="currentSetup.state === 'completed'" class="iset__done" role="status">
+      {{ t('integrations.terminal.completed') }}
+      <time v-if="currentSetup.completedAt" :datetime="currentSetup.completedAt">{{ currentSetup.completedAt }}</time>
     </p>
-    <p v-else-if="setup.state === 'abandoned'" class="iset__abandoned" role="status">
-      {{ t('integrations.terminal.abandonedAt', { date: setup.abandonedAt }) }}
+    <p v-else-if="currentSetup.state === 'abandoned'" class="iset__abandoned" role="status">
+      {{ t('integrations.terminal.abandoned') }}
+      <time v-if="currentSetup.abandonedAt" :datetime="currentSetup.abandonedAt">{{ currentSetup.abandonedAt }}</time>
     </p>
 
     <VtGlassPanel as="section" class="iset__panel" :aria-label="t('integrations.overview.title')">
@@ -129,27 +134,30 @@ const submitAbandon = (): void => {
       <dl class="iset__facts">
         <div class="iset__fact">
           <dt>{{ t('integrations.overview.prefix') }}</dt>
-          <dd class="iset__code">{{ setup.customerRefPrefix ?? t('integrations.overview.none') }}</dd>
+          <dd class="iset__code">{{ currentSetup.customerRefPrefix ?? t('integrations.overview.none') }}</dd>
         </div>
         <div class="iset__fact">
           <dt>{{ t('integrations.overview.scopes') }}</dt>
-          <dd>{{ setup.scopes.length ? setup.scopes.join(', ') : t('integrations.overview.none') }}</dd>
+          <dd>{{ currentSetup.scopes.length ? currentSetup.scopes.join(', ') : t('integrations.overview.none') }}</dd>
         </div>
         <div class="iset__fact">
           <dt>{{ t('integrations.overview.planAllowList') }}</dt>
-          <dd>{{ setup.planAllowList?.length ? setup.planAllowList.join(', ') : t('integrations.overview.planAllowListAll') }}</dd>
+          <dd>{{ currentSetup.planAllowList?.length ? currentSetup.planAllowList.join(', ') : t('integrations.overview.planAllowListAll') }}</dd>
         </div>
-        <div v-if="setup.webhookEndpointId" class="iset__fact">
+        <div v-if="currentSetup.webhookEndpointId" class="iset__fact">
           <dt>{{ t('integrations.overview.events') }}</dt>
-          <dd>{{ setup.eventNames.join(', ') }}</dd>
+          <dd>{{ currentSetup.eventNames.join(', ') }}</dd>
         </div>
-        <div v-if="setup.signingKeyVersion" class="iset__fact">
+        <div v-if="currentSetup.signingKeyVersion" class="iset__fact">
           <dt>{{ t('integrations.overview.signingKey') }}</dt>
-          <dd>{{ t('integrations.overview.signingKeyVersion', { version: setup.signingKeyVersion, date: setup.signingKeyRevealedAt }) }}</dd>
+          <dd>
+            {{ t('integrations.overview.signingKeyVersion', { version: currentSetup.signingKeyVersion }) }}
+            <time v-if="currentSetup.signingKeyRevealedAt" :datetime="currentSetup.signingKeyRevealedAt">{{ currentSetup.signingKeyRevealedAt }}</time>
+          </dd>
         </div>
-        <div v-if="setup.probeOutcome" class="iset__fact">
+        <div v-if="currentSetup.probeOutcome" class="iset__fact">
           <dt>{{ t('integrations.overview.probeOutcome') }}</dt>
-          <dd>{{ t(`integrations.probe.outcome.${setup.probeOutcome}`) }}</dd>
+          <dd>{{ t(`integrations.probe.outcome.${currentSetup.probeOutcome}`) }}</dd>
         </div>
       </dl>
     </VtGlassPanel>
@@ -164,10 +172,10 @@ const submitAbandon = (): void => {
         v-for="step in STEPS"
         :key="step"
         class="iset__step"
-        :data-status="stepStatus(step, setup)"
-        :aria-current="stepStatus(step, setup) === 'current' ? 'step' : undefined"
+        :data-status="stepStatus(step, currentSetup)"
+        :aria-current="stepStatus(step, currentSetup) === 'current' ? 'step' : undefined"
       >
-        <span class="iset__stepMark">{{ t(`integrations.stepStatus.${stepStatus(step, setup)}`) }}</span>
+        <span class="iset__stepMark">{{ t(`integrations.stepStatus.${stepStatus(step, currentSetup)}`) }}</span>
         <span>{{ t(`integrations.steps.${step}`) }}</span>
       </li>
     </ol>
@@ -194,37 +202,52 @@ const submitAbandon = (): void => {
       </div>
     </VtGlassPanel>
 
-    <VtGlassPanel v-if="active" as="section" class="iset__panel">
-      <ScopesStep
-        v-if="active === 'scoped'"
-        :setup="setup"
-        :is-owner="isOwner"
-        :scope-catalogue="scopeCatalogue"
-        :owner-only-scopes="ownerOnlyScopes"
-      />
-      <ClientStep v-else-if="active === 'client_registered'" :setup="setup" />
-      <EndpointStep v-else-if="active === 'endpoint_registered'" :setup="setup" />
-      <RevealStep v-else-if="active === 'key_revealed'" :setup="setup" @revealed="onRevealed" />
-      <ProbeStep v-else-if="active === 'tested'" :setup="setup" />
-      <AwaitingStep v-else-if="active === 'awaiting_ventsso' || active === 'completed'" :setup="setup" :is-owner="isOwner" />
-    </VtGlassPanel>
+    <!-- EVERYTHING below that could start another request is gated on the
+         secret being gone (security re-review, 2026-10-02, item 1):
+         `useWizardStep`'s `router.post` carries no `preserveState`, so a
+         click on "Run probe", "Abandon this setup" or anything else here
+         remounts this whole page component — and a remount resets
+         `revealedKey` to `null` along with every other local ref, losing an
+         unsaved secret for good. Showing the next step, the persistent
+         client panel and the abandon button ONLY once the admin has
+         acknowledged the key removes the chance to lose it by accident,
+         rather than asking `router.post` to behave differently (NOT a
+         `preserveState` route — item 1's own instruction: the two panels
+         showing at once is the actual problem, not the remount itself). -->
+    <template v-if="revealedKey === null">
+      <VtGlassPanel v-if="active" as="section" class="iset__panel">
+        <ScopesStep
+          v-if="active === 'scoped'"
+          :setup="currentSetup"
+          :is-owner="isOwner"
+          :scope-catalogue="scopeCatalogue"
+          :owner-only-scopes="ownerOnlyScopes"
+        />
+        <ClientStep v-else-if="active === 'client_registered'" :setup="currentSetup" />
+        <EndpointStep v-else-if="active === 'endpoint_registered'" :setup="currentSetup" />
+        <RevealStep v-else-if="active === 'key_revealed'" :setup="currentSetup" @revealed="onRevealed" />
+        <ProbeStep v-else-if="active === 'tested'" :setup="currentSetup" />
+        <AwaitingStep v-else-if="active === 'awaiting_ventsso' || active === 'completed'" :setup="currentSetup" :is-owner="isOwner" />
+      </VtGlassPanel>
 
-    <!-- Also shown once the service client exists, for as long as it
-         remains pending — not only while its own step is active. Never on a
-         TERMINAL setup (PR #99 review, item 2): an abandoned setup's client
-         was revoked, and a completed one's credential is already active —
-         "pending ventSSO" and its to-do list would misdescribe both. -->
-    <VtGlassPanel
-      v-if="setup.serviceClientId && active !== 'client_registered' && !isTerminal(setup.state)"
-      as="section"
-      class="iset__panel"
-    >
-      <ClientStep :setup="setup" />
-    </VtGlassPanel>
+      <!-- Also shown once the service client exists, for as long as it
+           remains pending — not only while its own step is active. Never on
+           a TERMINAL setup (PR #99 review, item 2): an abandoned setup's
+           client was revoked, and a completed one's credential is already
+           active — "pending ventSSO" and its to-do list would misdescribe
+           both. -->
+      <VtGlassPanel
+        v-if="currentSetup.serviceClientId && active !== 'client_registered' && !isTerminal(currentSetup.state)"
+        as="section"
+        class="iset__panel"
+      >
+        <ClientStep :setup="currentSetup" />
+      </VtGlassPanel>
 
-    <VtButton v-if="!isTerminal(setup.state)" type="button" variant="ghost" @click="confirmingAbandon = true">
-      {{ t('integrations.abandon.action') }}
-    </VtButton>
+      <VtButton v-if="!isTerminal(currentSetup.state)" type="button" variant="ghost" @click="confirmingAbandon = true">
+        {{ t('integrations.abandon.action') }}
+      </VtButton>
+    </template>
 
     <VtModal :open="confirmingAbandon" :title="t('integrations.abandon.confirmTitle')" @close="confirmingAbandon = false">
       <p class="iset__meta">{{ t('integrations.abandon.confirmBody') }}</p>
