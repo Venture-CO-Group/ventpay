@@ -20,17 +20,6 @@ const onSubmit = (): void => {
     client_id: clientId.value,
   })
 }
-
-const copied = ref(false)
-const copyDevToken = async (): Promise<void> => {
-  if (props.setup.devTokenSample === null) return
-
-  await navigator.clipboard.writeText(props.setup.devTokenSample)
-  copied.value = true
-  window.setTimeout(() => {
-    copied.value = false
-  }, 2000)
-}
 </script>
 
 <template>
@@ -61,23 +50,11 @@ const copyDevToken = async (): Promise<void> => {
         {{ setup.completedAt !== null ? t('integrations.client.active') : t('integrations.client.pendingStatus') }}
       </p>
 
-      <template v-if="setup.completedAt === null">
-        <ol class="iclient__todo">
-          <li>{{ t('integrations.client.todo1', { clientId: setup.serviceClientId }) }}</li>
-          <li>{{ t('integrations.client.todo2', { prefix: setup.customerRefPrefix ?? '' }) }}</li>
-          <li>{{ t('integrations.client.todo3') }}</li>
-        </ol>
-
-        <div v-if="setup.devTokenSample" class="iclient__devToken">
-          <p class="iclient__devTokenTitle">{{ t('integrations.client.devTokenTitle') }}</p>
-          <p class="iclient__meta">{{ t('integrations.client.devTokenHint') }}</p>
-          <code class="iclient__devTokenValue">{{ setup.devTokenSample }}</code>
-          <VtButton type="button" variant="subtle" size="sm" @click="copyDevToken">
-            {{ copied ? t('integrations.client.devTokenCopied') : t('integrations.client.devTokenCopy') }}
-          </VtButton>
-          <p class="iclient__meta">{{ t('integrations.client.devTokenNote') }}</p>
-        </div>
-      </template>
+      <ol v-if="setup.completedAt === null" class="iclient__todo">
+        <li>{{ t('integrations.client.todo1', { clientId: setup.serviceClientId }) }}</li>
+        <li>{{ t('integrations.client.todo2', { prefix: setup.customerRefPrefix ?? '' }) }}</li>
+        <li>{{ t('integrations.client.todo3') }}</li>
+      </ol>
     </template>
   </div>
 </template>
@@ -95,8 +72,7 @@ const copyDevToken = async (): Promise<void> => {
   font-weight: var(--vt-weight-semibold);
 }
 
-.iclient__hint,
-.iclient__meta {
+.iclient__hint {
   margin: 0;
   color: var(--vt-text-subtle);
   font-size: var(--vt-fs-body-sm);
@@ -127,27 +103,6 @@ const copyDevToken = async (): Promise<void> => {
   margin: 0;
   padding-inline-start: var(--vt-space-5);
   color: var(--vt-text);
-  font-size: var(--vt-fs-body-sm);
-}
-
-.iclient__devToken {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-2);
-  padding: var(--vt-space-3);
-  border-radius: var(--vt-radius-md);
-  background: var(--vt-surface);
-}
-
-.iclient__devTokenTitle {
-  margin: 0;
-  font-weight: var(--vt-weight-semibold);
-}
-
-.iclient__devTokenValue {
-  display: block;
-  overflow-wrap: anywhere;
-  font-family: var(--vt-font-mono);
   font-size: var(--vt-fs-body-sm);
 }
 

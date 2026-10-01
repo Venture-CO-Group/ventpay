@@ -12,6 +12,7 @@ use App\Modules\Integrations\Domain\Contracts\IntegrationSetups;
 use App\Modules\Integrations\Domain\IntegrationSetup;
 use App\Modules\Integrations\Domain\PrefixHeldByLiveClient;
 use App\Modules\Integrations\Domain\SetupPrefixTaken;
+use App\Modules\Platform\Domain\Contracts\Tenants;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -26,7 +27,7 @@ use InvalidArgumentException;
  */
 final class IntegrationSetupsController
 {
-    public function index(Request $request, AdminScope $scope, IntegrationSetups $setups): Response
+    public function index(Request $request, AdminScope $scope, IntegrationSetups $setups, Tenants $tenants): Response
     {
         $tenantId = $scope->sessionTenant();
 
@@ -34,11 +35,14 @@ final class IntegrationSetupsController
             return Inertia::render('Integrations', ['tenant' => null, 'setups' => []]);
         }
 
-        $rows = $scope->forTenant($tenantId, fn (): array => $setups->forTenant());
+        // The tenant's own zone, read inside the bound scope — the same
+        // pattern `DunningProcessController` already follows, so a setup
+        // "started" at 23:50 local does not read as the next calendar day.
+        [$rows, $tz] = $scope->forTenant($tenantId, fn (): array => [$setups->forTenant(), $tenants->timezone()]);
 
         return Inertia::render('Integrations', [
             'tenant' => $tenantId,
-            'setups' => array_map($this->present(...), $rows),
+            'setups' => array_map(fn (IntegrationSetup $setup): array => $this->present($setup, $tz), $rows),
         ]);
     }
 
@@ -64,14 +68,14 @@ final class IntegrationSetupsController
     /**
      * @return array<string, mixed>
      */
-    private function present(IntegrationSetup $setup): array
+    private function present(IntegrationSetup $setup, string $tz): array
     {
         return [
             'id' => $setup->id,
             'state' => $setup->state->value,
             'appName' => $setup->appName,
             'customerRefPrefix' => $setup->customerRefPrefix,
-            'createdAt' => $setup->createdAt->toIso8601String(),
+            'createdAt' => $setup->createdAt->copy()->setTimezone($tz)->toIso8601String(),
         ];
     }
 }

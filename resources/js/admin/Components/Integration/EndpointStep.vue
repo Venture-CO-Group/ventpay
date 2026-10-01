@@ -13,6 +13,9 @@ const { t } = useI18n()
 
 const url = ref('')
 const description = ref('')
+// TODO @venture-co-group/ui: tag/multi-value input — the same stand-in
+// `ScopesStep.vue`'s plan allow-list uses, for the same reason (reported,
+// not built as a silent parallel — CLAUDE.md §11).
 const events = ref<string[]>([])
 const newEvent = ref('')
 

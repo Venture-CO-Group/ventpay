@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Head, Link, usePage } from '@inertiajs/vue3'
 import { VtButton, VtField, VtGlassPanel, VtModal, VtTextarea } from '@venture-co-group/ui'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AdminLayout from '../Layouts/AdminLayout.vue'
 import AwaitingStep from '../Components/Integration/AwaitingStep.vue'
@@ -17,27 +17,47 @@ import {
   isTerminal,
   stepStatus,
   type IntegrationSetupDetail,
+  type IntegrationSetupState,
 } from '../Composables/integrationSetup'
 
 const props = defineProps<{
   tenant: string | null
   setup: IntegrationSetupDetail
+  scopeCatalogue: string[]
+  ownerOnlyScopes: string[]
 }>()
 
 const { t } = useI18n()
 const page = usePage()
 const isOwner = computed(() => (page.props.identity as { isOwner?: boolean } | null)?.isOwner ?? false)
 
+// A LOCAL patch over the Inertia prop, for the one moment a response other
+// than a full Inertia visit learns something new: the signing-key reveal
+// (PR #99 review, item 3). Cleared the instant a REAL Inertia visit lands —
+// its props are canonical again, and a patch older than that could only ever
+// be wrong.
+const overrides = ref<Partial<IntegrationSetupDetail>>({})
+watch(
+  () => props.setup,
+  () => {
+    overrides.value = {}
+  },
+)
+const setup = computed<IntegrationSetupDetail>(() => ({ ...props.setup, ...overrides.value }))
+
 // The six NAMED stepper entries (ADR 0003 §2) — `named` itself happened on
 // the list screen's "start" form, before this page ever existed.
 const STEPS = SETUP_SEQUENCE.filter((s) => s !== 'named')
-const active = computed(() => activeStep(props.setup))
+const active = computed(() => activeStep(setup.value))
 
 // The signing key (ADR 0003 "Titkok") — ONLY here, in this page's own
 // component state. Never an Inertia prop (the server never sends it back),
 // never the session, never `localStorage`. Cleared the moment this page is
-// left — a Vue page component is torn down on every Inertia navigation to a
-// different URL, which clears every ref it owns with it.
+// left (a Vue page component is torn down on every Inertia navigation to a
+// different URL, which clears every ref it owns with it) OR the moment the
+// admin confirms they have saved it (`acknowledgeRevealedKey`) — whichever
+// comes first. Showing it never waits for a round trip: `onRevealed` merges
+// the response's own facts into `overrides` directly.
 const revealedKey = ref<{ key: string; keyVersion: number } | null>(null)
 const copied = ref(false)
 const copyRevealedKey = async (): Promise<void> => {
@@ -49,6 +69,24 @@ const copyRevealedKey = async (): Promise<void> => {
     copied.value = false
   }, 2000)
 }
+const acknowledgeRevealedKey = (): void => {
+  revealedKey.value = null
+}
+const onRevealed = (payload: {
+  key: string
+  keyVersion: number
+  version: number
+  state: string
+  signingKeyRevealedAt: string | null
+}): void => {
+  revealedKey.value = { key: payload.key, keyVersion: payload.keyVersion }
+  overrides.value = {
+    version: payload.version,
+    state: payload.state as IntegrationSetupState,
+    signingKeyVersion: payload.keyVersion,
+    signingKeyRevealedAt: payload.signingKeyRevealedAt,
+  }
+}
 
 // Abandon — available from any non-terminal state, with a mandatory reason
 // (ADR 0003 §2). Its own bag, its own key, independent of whichever step
@@ -58,8 +96,8 @@ const confirmingAbandon = ref(false)
 const abandonReason = ref('')
 const submitAbandon = (): void => {
   abandoning.submit(
-    `/admin/integrations/${props.setup.id}/abandon`,
-    { expected_version: props.setup.version, reason: abandonReason.value },
+    `/admin/integrations/${setup.value.id}/abandon`,
+    { expected_version: setup.value.version, reason: abandonReason.value },
     () => {
       confirmingAbandon.value = false
       abandonReason.value = ''
@@ -116,44 +154,68 @@ const submitAbandon = (): void => {
       </dl>
     </VtGlassPanel>
 
-    <!-- The stepper: orientation only. The interactive form below is the
-         one place an action actually happens. -->
+    <!-- TODO @venture-co-group/ui: stepper/wizard-progress component — this
+         ol/li, tokens only, stands in for one the package does not have yet
+         (reported, not built as a silent parallel — CLAUDE.md §11). The
+         stepper itself is orientation only; the interactive form below is
+         the one place an action actually happens. -->
     <ol class="iset__stepper" :aria-label="t('integrations.stepper')">
-      <li v-for="step in STEPS" :key="step" class="iset__step" :data-status="stepStatus(step, setup)">
+      <li
+        v-for="step in STEPS"
+        :key="step"
+        class="iset__step"
+        :data-status="stepStatus(step, setup)"
+        :aria-current="stepStatus(step, setup) === 'current' ? 'step' : undefined"
+      >
         <span class="iset__stepMark">{{ t(`integrations.stepStatus.${stepStatus(step, setup)}`) }}</span>
         <span>{{ t(`integrations.steps.${step}`) }}</span>
       </li>
     </ol>
 
     <!-- The signing key, shown exactly once, however far the wizard has
-         since moved on — cleared only by leaving this page. -->
+         since moved on — cleared by leaving this page OR by the explicit
+         "I have saved it" acknowledgement below (PR #99 review, item 3): the
+         secret is never dismissed by itself, and nothing here waits on a
+         second request to show the fact that it was read.
+         TODO @venture-co-group/ui: a one-time secret + copy component — this
+         stands in for one the package does not have yet. -->
     <VtGlassPanel v-if="revealedKey" as="section" class="iset__panel iset__secret" :aria-label="t('integrations.reveal.revealedTitle')">
       <h2 class="iset__heading">{{ t('integrations.reveal.revealedTitle') }}</h2>
       <p class="iset__warning">{{ t('integrations.reveal.revealedWarning') }}</p>
       <code class="iset__secretValue">{{ revealedKey.key }}</code>
       <p class="iset__meta">{{ t('integrations.reveal.keyVersion', { version: revealedKey.keyVersion }) }}</p>
-      <VtButton type="button" variant="subtle" size="sm" @click="copyRevealedKey">
-        {{ copied ? t('integrations.reveal.copied') : t('integrations.reveal.copy') }}
-      </VtButton>
+      <div class="iset__choices">
+        <VtButton type="button" variant="subtle" size="sm" @click="copyRevealedKey">
+          {{ copied ? t('integrations.reveal.copied') : t('integrations.reveal.copy') }}
+        </VtButton>
+        <VtButton type="button" size="sm" @click="acknowledgeRevealedKey">
+          {{ t('integrations.reveal.acknowledge') }}
+        </VtButton>
+      </div>
     </VtGlassPanel>
 
     <VtGlassPanel v-if="active" as="section" class="iset__panel">
-      <ScopesStep v-if="active === 'scoped'" :setup="setup" :is-owner="isOwner" />
+      <ScopesStep
+        v-if="active === 'scoped'"
+        :setup="setup"
+        :is-owner="isOwner"
+        :scope-catalogue="scopeCatalogue"
+        :owner-only-scopes="ownerOnlyScopes"
+      />
       <ClientStep v-else-if="active === 'client_registered'" :setup="setup" />
       <EndpointStep v-else-if="active === 'endpoint_registered'" :setup="setup" />
-      <RevealStep
-        v-else-if="active === 'key_revealed'"
-        :setup="setup"
-        @revealed="(key, keyVersion) => (revealedKey = { key, keyVersion })"
-      />
+      <RevealStep v-else-if="active === 'key_revealed'" :setup="setup" @revealed="onRevealed" />
       <ProbeStep v-else-if="active === 'tested'" :setup="setup" />
       <AwaitingStep v-else-if="active === 'awaiting_ventsso' || active === 'completed'" :setup="setup" :is-owner="isOwner" />
     </VtGlassPanel>
 
     <!-- Also shown once the service client exists, for as long as it
-         remains pending — not only while its own step is active. -->
+         remains pending — not only while its own step is active. Never on a
+         TERMINAL setup (PR #99 review, item 2): an abandoned setup's client
+         was revoked, and a completed one's credential is already active —
+         "pending ventSSO" and its to-do list would misdescribe both. -->
     <VtGlassPanel
-      v-if="setup.serviceClientId && active !== 'client_registered' && setup.completedAt === null"
+      v-if="setup.serviceClientId && active !== 'client_registered' && !isTerminal(setup.state)"
       as="section"
       class="iset__panel"
     >

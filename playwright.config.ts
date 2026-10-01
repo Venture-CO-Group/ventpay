@@ -27,13 +27,14 @@ const env = {
   VENTPAY_ADMIN_RATE_LIMIT: '10000',
   // The integration wizard (ADR 0003, owner decision 2026-10-01) — on ONLY
   // for this e2e run's own environment, never the application default
-  // (CLAUDE.md §6). A throwaway signing secret, the same shape
-  // `IntegrationWizardTest` already commits in Pest: long enough for
-  // `EndpointSecret`'s own floor, and never an outbound credential — the
-  // wizard e2e spec reveals a key but never dials a real network address
-  // with it.
+  // (CLAUDE.md §6). A throwaway signing secret, generated fresh per run the
+  // same way `APP_KEY` below is (PR #99 review, NIT) rather than a fixed
+  // string committed to the repo: long enough for `EndpointSecret`'s own
+  // floor (32 chars; hex-encoding 32 random bytes is 64), and never an
+  // outbound credential — the wizard e2e spec reveals a key but never dials
+  // a real network address with it.
   WIZARD_ENABLED: 'true',
-  VENTPAY_WEBHOOK_SIGNING_SECRET: 'ventpay-e2e-platform-signing-secret-0001',
+  VENTPAY_WEBHOOK_SIGNING_SECRET: randomBytes(32).toString('hex'),
   APP_URL: `http://127.0.0.1:${port}`,
   // APP_ENV=testing loads .env.testing, which has no key (phpunit.xml gives
   // the Pest suite its own). A throwaway key per run: nothing encrypted with

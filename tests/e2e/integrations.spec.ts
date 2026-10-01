@@ -96,23 +96,25 @@ test.describe.serial('starting a setup through scopes, the client step and aband
     await page.getByRole('checkbox', { name: /View token wallets|Token-pénztárcák olvasása/ }).check({ force: true })
     await page.getByRole('button', { name: /Save scopes|Scope-ok mentése/ }).click()
 
-    await expect(page.getByText(/Service client/).first()).toBeVisible()
+    // Not merely "Service client" text — that heading is ALSO the form's own
+    // title before the transition. The stepper's own "current" marker only
+    // ever names the step this setup is actually AT (PR #99 review, item 4).
+    await expect(page.locator('[aria-current="step"]')).toHaveText(/Service client/)
     expect(problems).toEqual([])
   })
 
-  test('the client step shows the ventSSO to-do list, and no dev-token sample without VENTPAY_DEV_TOKENS', async ({ page }) => {
+  test('the client step shows the ventSSO to-do list', async ({ page }) => {
     await login(page, 'admin', setupUrl.replace(/^https?:\/\/[^/]+/, ''))
 
     await page.getByLabel('client_id').fill('e2e-wiz-live')
     await page.getByRole('button', { name: /Register client|Kliens regisztrálása/ }).click()
 
-    await expect(page.getByText('e2e-wiz-live').first()).toBeVisible()
+    // The NEXT step is current, not "Service client" any more — proving the
+    // registration actually transitioned the setup, not merely that the
+    // client_id the admin just typed is still sitting in view somewhere.
+    await expect(page.locator('[aria-current="step"]')).toHaveText(/Webhook endpoint/)
     await expect(page.getByText(/Pending ventSSO|ventSSO-ra vár/).first()).toBeVisible()
-    // This e2e environment does not set `VENTPAY_DEV_TOKENS` (`playwright.
-    // config.ts`'s `env`), the one further condition
-    // `IntegrationSetupController::devTokenSample()` asks for beyond the
-    // environment itself and a registered service client.
-    await expect(page.getByText(/Development token sample|Fejlesztői tokenminta/)).toHaveCount(0)
+    await expect(page.getByText(/In ventSSO, register a client|A ventSSO-ban regisztrálj egy klienst/).first()).toBeVisible()
   })
 
   test('abandon requires a reason, and the setup ends compensated', async ({ page }) => {
@@ -130,6 +132,10 @@ test.describe.serial('starting a setup through scopes, the client step and aband
 
     await expect(page.getByText(/^Abandoned /).or(page.getByText(/^Megszakítva: /))).toBeVisible()
     await expect(page.getByRole('button', { name: /Abandon this setup|Ez a setup megszakítása/ })).toHaveCount(0)
+    // The client was revoked as part of abandoning (ADR 0003 §2) — showing
+    // "pending ventSSO" for it afterwards would be a lie (PR #99 review,
+    // item 2).
+    await expect(page.getByText(/Pending ventSSO|ventSSO-ra vár/)).toHaveCount(0)
   })
 })
 
@@ -148,11 +154,23 @@ test('the signing key is revealed once, and gone after a reload', async ({ page 
   const secretText = (await secretCode.textContent()) ?? ''
   expect(secretText.length).toBeGreaterThan(10)
 
-  await page.reload()
+  // The screen moved on WITHOUT a round trip (PR #99 review, item 3: the
+  // response the reveal itself answered carries `version`/`state`, merged
+  // in locally — no `router.reload()` races the key off screen). Proven by
+  // the stepper's own "current" marker, which only a real transition moves —
+  // not by "Signing key" text, which the pre-reveal heading ALSO carries.
+  await expect(page.locator('[aria-current="step"]')).toHaveText(/Try it now|Próbaküldés/)
 
+  // The acknowledgement dismisses the secret ON THIS SAME PAGE — no reload
+  // needed to lose it.
+  await page.getByRole('button', { name: /I have saved it|Elmentettem/ }).click()
+  await expect(secretPanel).toHaveCount(0)
+
+  // And a REAL reload confirms the server never kept a second copy either:
+  // the fact of the reveal (its version) persisted, the secret did not.
+  await page.reload()
   await expect(page.getByText(/Signing key — shown once|Aláírókulcs — egyszer mutatva/)).toHaveCount(0)
-  // The FACT of the reveal stays on screen — only the secret itself is gone.
-  await expect(page.getByText(/Signing key\b|Aláírókulcs\b/).first()).toBeVisible()
+  await expect(page.getByText(/Version 1, revealed|1\. verzió, feltárva/).first()).toBeVisible()
 
   expect(problems).toEqual([])
 })
@@ -165,7 +183,14 @@ test.describe.serial('awaiting ventSSO and completion', () => {
 
     await page.getByRole('button', { name: /Mark as awaiting ventSSO|Megjelölés: ventSSO-ra vár/ }).click()
 
-    await expect(page.getByText(/Awaiting ventSSO|ventSSO-ra vár/).first()).toBeVisible()
+    // The stepper's own "current" marker, not "Awaiting ventSSO" text —
+    // `markTitle` ("Mark as awaiting ventSSO") already contains that
+    // substring BEFORE the transition too, and so does the stepper's own
+    // "ventSSO" entry (it is already the step `tested` makes current, since
+    // THIS click is what moves the setup INTO it — PR #99 review, item 4).
+    // Once the move has actually happened, "Completed" is what is left to
+    // do, and nothing before this click could have shown that.
+    await expect(page.locator('[aria-current="step"]')).toHaveText(/Completed|Befejezve/)
     await expect(page.getByText(/Only an owner can attest|Csak owner attesztálhatja/)).toBeVisible()
     await expect(page.getByRole('button', { name: /Attest & complete|Attesztálás és befejezés/ })).toHaveCount(0)
   })

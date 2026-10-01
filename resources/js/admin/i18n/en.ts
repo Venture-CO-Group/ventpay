@@ -675,11 +675,6 @@ export default {
             todo1: 'In ventSSO, register a client with id "{clientId}".',
             todo2: 'Grant it the client_credentials flow for this tenant, with the customer_ref prefix "{prefix}".',
             todo3: 'Once ventSSO shows the client active, ask an owner to attest it on the next step — the credential does not work here until they do.',
-            devTokenTitle: 'Development token sample',
-            devTokenHint: 'Computed here, stored nowhere. Only works once an owner has attested this client — before that, every request answers as though no credential exists at all.',
-            devTokenCopy: 'Copy',
-            devTokenCopied: 'Copied',
-            devTokenNote: 'Local/testing only — this never appears on a real deployment.',
             errors: {
                 client_already_registered: 'That client_id already belongs to a live service client. Choose another.',
                 prefix_taken: 'This setup\'s prefix is no longer free — check for another in-flight or live integration.',
@@ -712,15 +707,21 @@ export default {
             onceWarning: 'Shown once, now. Leaving this page clears it from the screen for good; it is never written down anywhere ventPay controls.',
             reveal: 'Reveal signing key',
             revealedTitle: 'Signing key — shown once',
-            revealedWarning: 'Copy it now. It will not be shown again on this or any other screen — only rotated, and only by an owner.',
+            revealedWarning: 'Copy it now. It will not be shown again on this or any other screen.',
             copy: 'Copy',
             copied: 'Copied',
+            acknowledge: 'I have saved it',
             keyVersion: 'Key version {version}',
             errors: {
-                already_revealed: 'This endpoint\'s key has already been revealed once. Only an owner can rotate it from here on.',
+                // Honest about what exists today (PR #99 review, item 3):
+                // rotation is an owner-only capability in the domain, but
+                // there is no screen or command that reaches it yet — this
+                // does not promise one.
+                already_revealed: 'This endpoint\'s key has already been revealed once, and only an owner could rotate it — there is no screen or command for that yet.',
                 failed: 'The key could not be revealed. Reload and try again.',
                 network: 'The request did not reach the server. Check the connection and try again.',
                 invalid_transition: 'This setup has already moved past this step.',
+                forbidden: 'Your session no longer has the role this needs. Sign in again.',
             },
         },
         probe: {

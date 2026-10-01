@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
+use App\Modules\Identity\Domain\ServiceScope;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -439,11 +440,6 @@ it('idegen bérlő setupja és egy nem-uuid azonosító: 404', function () {
 it('a setup saját képernyője renderel, a props-okkal — a screens packet 3 saját útvonala', function () {
     [$id, $version, $endpointId] = ($this->setupToKeyRevealed)();
 
-    // `phpunit.xml` tartja `VENTPAY_DEV_TOKENS=true`-n a teljes Pest-készletet
-    // (a `DevServiceTokenVerifier` saját tesztjei ettől függenek) — a minta
-    // tehát itt, alapból is megjelenik, hiszen `testing` környezetben vagyunk
-    // és már van service client (`IntegrationSetupController::devTokenSample()`,
-    // ADR 0003 §2 step 4).
     ($this->get)("/admin/integrations/{$id}")
         ->assertOk()
         ->assertInertia(fn ($page) => $page
@@ -454,18 +450,15 @@ it('a setup saját képernyője renderel, a props-okkal — a screens packet 3 s
             ->where('setup.serviceClientId', 'ventcookie')
             ->where('setup.webhookEndpointId', $endpointId)
             ->where('setup.signingKeyVersion', 1)
-            ->where('setup.devTokenSample', fn (?string $sample) => $sample !== null && str_starts_with($sample, 'dev.'))
+            // A zárt scope-katalógus és az owner-only részhalmaz a
+            // `ServiceScope`-ból jön, nem egy a frontendbe másolt listából
+            // (PR #99 review, NIT).
+            ->where('scopeCatalogue', ServiceScope::values())
+            ->where('ownerOnlyScopes', ServiceScope::ownerOnly())
             // A kulcs maga sosem utazik vissza ide — csak hogy OLVASTÁK, és mikor.
             ->missing('setup.signingKey')
-            ->missing('setup.key'));
-
-    // `VENTPAY_DEV_TOKENS=false`-ra visszaállítva — vagy helyben, vagy éles
-    // telepítésen, ahol ez az alapértelmezés — a minta eltűnik, akkor is, ha
-    // minden más feltétel (környezet, service client) ugyanaz marad.
-    config()->set('ventpay.identity.dev_tokens', false);
-
-    ($this->get)("/admin/integrations/{$id}")
-        ->assertInertia(fn ($page) => $page->where('setup.devTokenSample', null));
+            ->missing('setup.key')
+            ->missing('setup.devTokenSample'));
 });
 
 it('ütköző customer_ref-előtaggal induló második setup elutasítva, amíg az első folyamatban van', function () {

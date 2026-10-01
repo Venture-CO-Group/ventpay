@@ -662,11 +662,6 @@ export default {
             todo1: 'A ventSSO-ban regisztrálj egy klienst "{clientId}" azonosítóval.',
             todo2: 'Add ki neki a client_credentials folyamatot ehhez a bérlőhöz, "{prefix}" customer_ref előtaggal.',
             todo3: 'Amint a ventSSO aktívnak mutatja a klienst, kérd meg az ownert, hogy a következő lépésben attesztálja — a hitelesítő addig itt nem működik.',
-            devTokenTitle: 'Fejlesztői tokenminta',
-            devTokenHint: 'Itt számolva, sehol nem tárolva. Csak azután működik, hogy egy owner attesztálta ezt a klienst — addig minden kérés úgy jár, mintha nem is létezne hitelesítő.',
-            devTokenCopy: 'Másolás',
-            devTokenCopied: 'Másolva',
-            devTokenNote: 'Csak local/testing környezetben — éles telepítésen sosem jelenik meg.',
             errors: {
                 client_already_registered: 'Ez a client_id már egy élő service clienté. Válassz másikat.',
                 prefix_taken: 'Ennek a setupnak az előtagja már nem szabad — nézd meg, nincs-e másik folyamatban lévő vagy élő integráció.',
@@ -699,15 +694,20 @@ export default {
             onceWarning: 'Most, egyszer jelenik meg. Az oldal elhagyása véglegesen törli a képernyőről; sehol nem kerül feljegyzésre, amit a ventPay irányít.',
             reveal: 'Aláírókulcs feltárása',
             revealedTitle: 'Aláírókulcs — egyszer mutatva',
-            revealedWarning: 'Másold most. Innentől sem ezen, sem más képernyőn nem jelenik meg újra — csak forgatható, és azt is csak owner teheti meg.',
+            revealedWarning: 'Másold most. Innentől sem ezen, sem más képernyőn nem jelenik meg újra.',
             copy: 'Másolás',
             copied: 'Másolva',
+            acknowledge: 'Elmentettem',
             keyVersion: '{version}. verziójú kulcs',
             errors: {
-                already_revealed: 'Ennek a végpontnak a kulcsa már egyszer feltárult. Innentől csak owner forgathatja.',
+                // Őszintén arról, ami ma létezik (PR #99 review, item 3): a
+                // forgatás a doménben owner-only képesség, de ehhez ma még
+                // nincs képernyő vagy parancs — ezt nem ígérjük meg itt.
+                already_revealed: 'Ennek a végpontnak a kulcsa már egyszer feltárult, és csak owner forgathatná — de ehhez ma még nincs képernyő vagy parancs.',
                 failed: 'A kulcsot nem sikerült feltárni. Frissítsd az oldalt, és próbáld újra.',
                 network: 'A kérés nem jutott el a szerverhez. Ellenőrizd a kapcsolatot, és próbáld újra.',
                 invalid_transition: 'Ez a setup már túllépett ezen a lépésen.',
+                forbidden: 'A munkameneted már nem hordozza az ehhez szükséges szerepkört. Jelentkezz be újra.',
             },
         },
         probe: {

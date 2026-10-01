@@ -9,7 +9,9 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
-const { code, versionConflict, busy, submit, reload } = useWizardStep('probe')
+// `'wizard'`, matching `IntegrationSetupVersionRequest::$errorBag` — the
+// form request this step (and `awaiting`/`complete`) shares (PR #99 review).
+const { code, versionConflict, busy, submit, reload } = useWizardStep('wizard')
 
 const onSubmit = (): void => {
   submit(`/admin/integrations/${props.setup.id}/probe`, {

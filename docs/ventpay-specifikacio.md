@@ -95,8 +95,8 @@ EU adatrezidencia. Alapértelmezett könyvviteli deviza: **HUF** (a magyar entit
 prezentációs deviza tetszőleges.
 
 **2.8 Két integrációs út.** A család appjai **közvetlenül** integrálnak (közös ventSSO,
-client_credentials service token); külső szoftver **wizarddal**. *(Tulajdonosi döntés, 2026-10-01: a
-wizard v1-ben megépül, a `WIZARD_ENABLED` élő kapcsoló mögött — `docs/adr/0003-integration-wizard.md`.
+client_credentials service token); a bekötésük önkiszolgálóan, a **wizarddal** is történhet. *(Tulajdonosi döntés, 2026-10-01: a
+wizard egy fogyasztó (család)appot köt be egy bérlőbe — nem külső ügyfeleknek szóló merchant portál, az v2-ben marad —; v1-ben megépül, a `WIZARD_ENABLED` élő kapcsoló mögött — `docs/adr/0003-integration-wizard.md`.
 Élesítése a ventSSO `client_credentials` grantjára és a HUMAN-QUEUE #102-re vár.)*
 
 **2.9 Null driver mindenre.** Minden külső függőségnek (gateway, invoicer, FX, mail, storage) van

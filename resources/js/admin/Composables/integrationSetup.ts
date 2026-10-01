@@ -45,9 +45,6 @@ export type IntegrationSetupDetail = {
   completedAt: string | null
   abandonedAt: string | null
   createdAt: string
-  // ADR 0003 §2 step 4, local/testing only — `null` everywhere else,
-  // including every production deployment.
-  devTokenSample: string | null
 }
 
 /** The forward sequence `SetupState::sequence()` names, `draft` excluded —

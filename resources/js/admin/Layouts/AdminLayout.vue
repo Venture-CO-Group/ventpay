@@ -7,11 +7,17 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const page = usePage()
 
-const identity = computed(() => page.props.identity as { name?: string; email?: string } | null)
+const identity = computed(
+  () => page.props.identity as { name?: string; email?: string; isAdmin?: boolean } | null,
+)
 // ADR 0003 (owner decision, 2026-10-01): `WIZARD_ENABLED` off by default —
 // the nav item disappears rather than linking to a 404, the same silence
 // the route itself answers with (`RequireWizardEnabled`).
 const wizardEnabled = computed(() => page.props.wizardEnabled === true)
+// `admin.session:admin` is the wizard's own floor (owner satisfies it too,
+// the usual hierarchy) — a readonly/finance/support identity sees no link
+// that only ever answers 403 for them.
+const wizardReachable = computed(() => wizardEnabled.value && identity.value?.isAdmin === true)
 
 // The eleven screens of specifikáció 20.1, in the order the chapter lists
 // them. The order is not decorative: it goes from what a person checks daily
@@ -41,7 +47,7 @@ const screens = [
   { key: 'integrations', href: '/admin/integrations', built: true },
 ] as const
 
-const wizardVisible = (key: string): boolean => key !== 'integrations' || wizardEnabled.value
+const wizardVisible = (key: string): boolean => key !== 'integrations' || wizardReachable.value
 
 const current = computed(() => page.url.split('?')[0])
 </script>

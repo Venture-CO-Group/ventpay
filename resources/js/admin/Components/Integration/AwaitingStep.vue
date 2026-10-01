@@ -11,8 +11,12 @@ const props = defineProps<{
 
 const { t } = useI18n()
 
-const marking = useWizardStep('awaiting')
-const completing = useWizardStep('complete')
+// `'wizard'`, matching `IntegrationSetupVersionRequest::$errorBag` — the
+// form request both of these steps (and `probe`) share (PR #99 review).
+// Mutually exclusive on screen (`setup.state` picks one template branch),
+// so the two instances never actually race for the same bag.
+const marking = useWizardStep('wizard')
+const completing = useWizardStep('wizard')
 
 const markAwaiting = (): void => {
   marking.submit(`/admin/integrations/${props.setup.id}/awaiting`, {

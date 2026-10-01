@@ -15,8 +15,16 @@ const props = defineProps<{
   setup: IntegrationSetupDetail
 }>()
 
+// Every fact the parent needs to stop treating this step as current —
+// `version`, `state`, `signingKeyVersion` and `signingKeyRevealedAt` — rides
+// in the SAME response as the key (PR #99 review): no `router.reload()`
+// follows a successful reveal any more. A reload is a SECOND request, and
+// the one moment it can go wrong (a stale asset version forcing a full
+// browser reload, an expired session) is also the only moment that would
+// cost the key — a page torn down for a hard navigation takes every local
+// ref with it, secret included, before anyone had the chance to copy it.
 const emit = defineEmits<{
-  revealed: [key: string, keyVersion: number]
+  revealed: [payload: { key: string; keyVersion: number; version: number; state: string; signingKeyRevealedAt: string | null }]
 }>()
 
 const { t } = useI18n()
@@ -29,6 +37,16 @@ function xsrfToken(): string {
   const match = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/)
 
   return match ? decodeURIComponent(match[1] ?? '') : ''
+}
+
+// The server's own problem `type` (RFC 7807), reduced to the one word the
+// screen's own `integrations.reveal.errors.*` dictionary knows — an unknown
+// one still reads as something (`failed`), never a raw URL on screen.
+const PROBLEM_TYPE_TO_CODE: Record<string, string> = {
+  'integration-setup-key-already-revealed': 'already_revealed',
+  'integration-setup-version-conflict': 'version_conflict',
+  'integration-setup-invalid-transition': 'invalid_transition',
+  forbidden: 'forbidden',
 }
 
 const reveal = async (): Promise<void> => {
@@ -50,23 +68,21 @@ const reveal = async (): Promise<void> => {
     })
 
     if (response.ok) {
-      const body = (await response.json()) as { key: string; keyVersion: number }
-      emit('revealed', body.key, body.keyVersion)
-      // The canonical facts only — `state`, `version`, `signingKeyVersion`,
-      // `signingKeyRevealedAt` — never the secret, which travelled in the
-      // response above and nowhere else.
-      router.reload({ only: ['setup'] })
+      const body = (await response.json()) as {
+        key: string
+        keyVersion: number
+        version: number
+        state: string
+        signingKeyRevealedAt: string | null
+      }
+      emit('revealed', body)
 
       return
     }
 
     const problem = (await response.json().catch(() => null)) as { type?: string } | null
-    const type = problem?.type ?? ''
-    errorCode.value = type.includes('already-revealed')
-      ? 'already_revealed'
-      : type.includes('version-conflict')
-        ? 'version_conflict'
-        : 'failed'
+    const slug = (problem?.type ?? '').split('/').pop() ?? ''
+    errorCode.value = PROBLEM_TYPE_TO_CODE[slug] ?? 'failed'
   } catch {
     errorCode.value = 'network'
   } finally {

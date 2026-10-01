@@ -8,26 +8,14 @@ import type { IntegrationSetupDetail } from '../../Composables/integrationSetup'
 const props = defineProps<{
   setup: IntegrationSetupDetail
   isOwner: boolean
+  // `App\Modules\Identity\Domain\ServiceScope::values()`/`::ownerOnly()`
+  // (PR #99 review, NIT): the backend's own closed catalogue, not a copy
+  // typed here that could silently drift from the one `/v1` actually checks.
+  scopeCatalogue: string[]
+  ownerOnlyScopes: string[]
 }>()
 
 const { t } = useI18n()
-
-// `App\Modules\Identity\Domain\ServiceScope`, the closed catalogue — a new
-// one is a route added on the server first, never a value typed here.
-const SCOPES = [
-  'subscriptions.read',
-  'subscriptions.write',
-  'entitlements.read',
-  'tokens.read',
-  'tokens.write',
-  'usage.write',
-  'reporting.read',
-  'catalog.read',
-  'catalog.write',
-] as const
-
-// ADR 0003 §2 step 2 — only an owner may grant these two.
-const OWNER_ONLY = new Set(['catalog.write', 'reporting.read'])
 
 // vue-i18n reads a dotted message key as a NESTED path, so `subscriptions.read`
 // cannot be a message key by itself — the dictionary names it
@@ -35,9 +23,12 @@ const OWNER_ONLY = new Set(['catalog.write', 'reporting.read'])
 // between the two.
 const scopeKey = (scope: string): string => scope.replace(/\./g, '_')
 
-const selected = reactive<Record<string, boolean>>(Object.fromEntries(SCOPES.map((s) => [s, false])))
-const canToggle = (scope: string): boolean => props.isOwner || !OWNER_ONLY.has(scope)
+const selected = reactive<Record<string, boolean>>(Object.fromEntries(props.scopeCatalogue.map((s) => [s, false])))
+const canToggle = (scope: string): boolean => props.isOwner || !props.ownerOnlyScopes.includes(scope)
 
+// TODO @venture-co-group/ui: tag/multi-value input — this list-with-add/
+// remove stands in for a `VtTagInput`/`VtComboBox` the package does not
+// have yet (reported, not built as a silent parallel — CLAUDE.md §11).
 const planAllowList = ref<string[]>([])
 const newPlanId = ref('')
 const addPlanId = (): void => {
@@ -55,10 +46,10 @@ const removePlanId = (id: string): void => {
 
 const { errors, code, versionConflict, busy, submit, reload } = useWizardStep('scopes')
 
-const chosenCount = computed(() => SCOPES.filter((s) => selected[s]).length)
+const chosenCount = computed(() => props.scopeCatalogue.filter((s) => selected[s]).length)
 
 const onSubmit = (): void => {
-  const scopes = SCOPES.filter((s) => selected[s])
+  const scopes = props.scopeCatalogue.filter((s) => selected[s])
 
   submit(`/admin/integrations/${props.setup.id}/scopes`, {
     expected_version: props.setup.version,
@@ -75,7 +66,7 @@ const onSubmit = (): void => {
 
     <fieldset class="iscope__fieldset">
       <legend class="iscope__legend">{{ t('integrations.scopes.title') }}</legend>
-      <div v-for="scope in SCOPES" :key="scope" class="iscope__row">
+      <div v-for="scope in scopeCatalogue" :key="scope" class="iscope__row">
         <VtCheckbox :model-value="selected[scope]" :disabled="!canToggle(scope)" @update:model-value="(v) => (selected[scope] = v)">
           {{ t(`integrations.scopeName.${scopeKey(scope)}`) }}
         </VtCheckbox>

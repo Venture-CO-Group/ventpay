@@ -9,6 +9,7 @@ use App\Modules\Admin\Http\Requests\IntegrationSetupVersionRequest;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Integrations\Domain\Contracts\IntegrationSetups;
 use App\Modules\Integrations\Domain\SetupNotFound;
+use App\Modules\Platform\Domain\Contracts\Tenants;
 use Illuminate\Http\JsonResponse;
 
 /**
@@ -23,10 +24,22 @@ use Illuminate\Http\JsonResponse;
  * domain itself is what then refuses a second live reveal
  * (`AlreadyRevealed`, 409) — nothing here or in the store remembers the key
  * that answered the first call.
+ *
+ * `state` and `signingKeyRevealedAt` ride alongside the key (screens packet
+ * 3, PR #99 review): the one write this page's own component state can make
+ * WITHOUT asking the server again. The alternative — `router.reload()`
+ * straight after this answers — sends a SECOND request between "the key is
+ * on screen" and "the screen reflects that it was read", and the one moment
+ * that second request can go wrong (a stale asset version forcing a full
+ * reload, an expired session) is also the only moment that would have cost
+ * the key: a Vue page torn down for a hard navigation takes every local ref
+ * with it, secret included, before anyone had the chance to copy it.
+ * Carrying the two facts here instead means the screen never has to ask
+ * again at all for this transition.
  */
 final class RevealSigningKeyController
 {
-    public function __invoke(string $setup, IntegrationSetupVersionRequest $request, IntegrationSetups $setups): JsonResponse
+    public function __invoke(string $setup, IntegrationSetupVersionRequest $request, IntegrationSetups $setups, Tenants $tenants): JsonResponse
     {
         $identity = $request->session()->get(RequireAdminSession::SESSION_KEY);
 
@@ -42,6 +55,8 @@ final class RevealSigningKeyController
             'key' => $revealed->key,
             'keyVersion' => $revealed->setup->signingKeyVersion,
             'version' => $revealed->setup->version,
+            'state' => $revealed->setup->state->value,
+            'signingKeyRevealedAt' => $revealed->setup->signingKeyRevealedAt?->copy()->setTimezone($tenants->timezone())->toIso8601String(),
         ])->withHeaders(['Cache-Control' => 'no-store']);
     }
 }

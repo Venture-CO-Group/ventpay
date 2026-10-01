@@ -72,21 +72,26 @@ final class ShareAdminContext extends Middleware
             // address. What never travels is the TOKEN: the screen greets a
             // person, it does not carry their credential around.
             //
-            // `isOwner` (wizard screens packet, ADR 0003) is the one role
-            // fact added here, and only a boolean — never the raw role list.
-            // The wizard disables the two reserved scopes and the `complete`
-            // step for an admin PROACTIVELY, with the reason in words,
-            // rather than letting them submit and learn it from a 403: the
-            // route itself answers that refusal as Laravel's generic access
-            // page, not a bag a screen can read (`NotAllowed` is not among
-            // `IntegrationSetupStepsController::attempt()`'s catches, on
-            // purpose — the domain owns that rule once, not a route guard
-            // repeating it).
+            // `isOwner`/`isAdmin` (wizard screens packet, ADR 0003) are the
+            // two role facts added here, and only booleans — never the raw
+            // role list. The wizard disables the two reserved scopes and the
+            // `complete` step for an admin PROACTIVELY, with the reason in
+            // words, rather than letting them submit and learn it from a
+            // 403: the route itself answers that refusal as Laravel's
+            // generic access page, not a bag a screen can read (`NotAllowed`
+            // is not among `IntegrationSetupStepsController::attempt()`'s
+            // catches, on purpose — the domain owns that rule once, not a
+            // route guard repeating it). `isAdmin` is also what hides the
+            // wizard's own nav item from a role that would only ever 403 on
+            // it (`AdminLayout.vue`) — `admin.session:admin` needs exactly
+            // this rank or higher, the same hierarchy `AdminRole` already
+            // reads for every per-screen role check.
             'identity' => $identity === null ? null : [
                 'subject' => $identity->subject,
                 'name' => $identity->name,
                 'email' => $identity->email,
                 'isOwner' => AdminRole::named('owner')->satisfiedBy($identity),
+                'isAdmin' => AdminRole::named('admin')->satisfiedBy($identity),
             ],
             // The admin's own language, which is NOT the language a document
             // is issued in (specifikáció 20.3). That one follows the customer.
