@@ -27,6 +27,11 @@ beforeEach(function () {
     config()->set('ventpay.family.ventsso_issuer', 'https://sso.example');
     config()->set('ventpay.live.wizard', true);
     config()->set('ventpay.webhooks.signing_secret', 'ventpay-test-platform-signing-secret-0001');
+    // The full happy-path tests walk a setup through a dozen-plus requests,
+    // one after another, all under the same `sso-anna` subject — well past
+    // `ventpay-admin`'s default 10/minute. Generous here, since this file is
+    // not what that limiter's own test covers.
+    config()->set('ventpay.api.admin_rate_limit_per_minute', 100);
     app()->instance(OutboundAddresses::class, new AllowsAnyOutboundAddress);
 
     $this->tenant = Tenant::create(['slug' => 'iw-alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
@@ -371,6 +376,15 @@ it('megszakítás: kötelező indoklás, és ellentételezés — a végpont dea
     ($this->post)("/admin/integrations/{$id}/abandon", ['expected_version' => 4])
         ->assertSessionHasErrors('reason', null, 'abandon');
 
+    // Túl rövid indoklás ugyanúgy elutasítva — és NEM kerül vissza a
+    // munkamenetbe (NIT, packet 2 review): a szabad szöveg ügyfelet
+    // nevezhet meg, és egy flashelt másolat egy helyen több, mint a sor,
+    // aminek élnie-halnia kéne vele.
+    ($this->post)("/admin/integrations/{$id}/abandon", ['expected_version' => 4, 'reason' => 'rövid'])
+        ->assertSessionHasErrors('reason', null, 'abandon');
+
+    expect(session('_old_input.reason') ?? null)->toBeNull();
+
     ($this->post)("/admin/integrations/{$id}/abandon", [
         'expected_version' => 4,
         'reason' => 'Az ügyfél meggondolta magát, nem kell az integráció.',
@@ -407,4 +421,143 @@ it('ütköző customer_ref-előtaggal induló második setup elutasítva, amíg 
         'app_name' => 'ventCookie Másik',
         'customer_ref_prefix' => 'ventcookie',
     ])->assertSessionHasErrors(['start' => 'prefix_taken'], null, 'start');
+});
+
+it('owner decision: megszakítás a client lépés után felszabadítja az előtagot, az újraindítás pedig befejeződik — friss client_id-vel', function () {
+    // Első kísérlet: eljut a service client regisztrálásáig, aztán feladja.
+    $first = ($this->post)('/admin/integrations', [
+        'app_name' => 'ventCookie', 'customer_ref_prefix' => 'ventcookie',
+    ]);
+    $firstId = (string) DB::table('integration_setups')->where('customer_ref_prefix', 'ventcookie')->value('id');
+
+    ($this->post)("/admin/integrations/{$firstId}/scopes", [
+        'expected_version' => 1, 'scopes' => ['tokens.read'], 'plan_allow_list' => null,
+    ]);
+    ($this->post)("/admin/integrations/{$firstId}/client", [
+        'expected_version' => 2, 'client_id' => 'ventcookie',
+    ]);
+
+    ($this->post)("/admin/integrations/{$firstId}/abandon", [
+        'expected_version' => 3, 'reason' => 'Nem jutottunk tovább, újrakezdjük.',
+    ])->assertRedirect("/admin/integrations/{$firstId}");
+
+    expect(DB::table('integration_setups')->where('id', $firstId)->value('state'))->toBe('abandoned');
+    expect(DB::table('service_clients')->where('client_id', 'ventcookie')->value('revoked_at'))->not->toBeNull();
+
+    // Második kísérlet, UGYANAZZAL az előtaggal — a megszakított setup már
+    // nem foglalja (owner decision, 2026-10-01).
+    $second = ($this->post)('/admin/integrations', [
+        'app_name' => 'ventCookie Újra', 'customer_ref_prefix' => 'ventcookie',
+    ]);
+    $second->assertRedirect();
+    $secondId = (string) Str::after((string) $second->headers->get('Location'), '/admin/integrations/');
+
+    expect($secondId)->not->toBe($firstId);
+
+    ($this->post)("/admin/integrations/{$secondId}/scopes", [
+        'expected_version' => 1, 'scopes' => ['tokens.read'], 'plan_allow_list' => null,
+    ]);
+
+    // Ugyanazt a client_id-t kéri, mint az első — a régi, visszavont sor
+    // SAJÁT client_id-je nem szabadul fel, tehát ennek automatikusan egy
+    // friss azonosítót kell kapnia.
+    ($this->post)("/admin/integrations/{$secondId}/client", [
+        'expected_version' => 2, 'client_id' => 'ventcookie',
+    ])->assertRedirect("/admin/integrations/{$secondId}");
+
+    $newClientId = DB::table('integration_setups')->where('id', $secondId)->value('service_client_id');
+    expect($newClientId)->not->toBe('ventcookie')
+        ->and($newClientId)->toStartWith('ventcookie-');
+
+    expect(DB::table('service_clients')->where('client_id', $newClientId)->value('revoked_at'))->toBeNull();
+
+    ($this->post)("/admin/integrations/{$secondId}/endpoint", [
+        'expected_version' => 3,
+        'url' => 'https://consumer.test/hooks-restart',
+        'event_names' => ['subscription.changed'],
+    ]);
+    $endpointId = (string) DB::table('webhook_endpoints')->where('url', 'https://consumer.test/hooks-restart')->value('id');
+
+    ($this->postJson)("/admin/integrations/{$secondId}/signing-key", ['expected_version' => 4]);
+
+    $secret = app(EndpointSecret::class)->for($endpointId, 1);
+    Http::fake(function ($request) use ($secret) {
+        $parts = explode(',', $request->header('X-VentPay-Signature')[0]);
+        $timestamp = (int) substr($parts[0], 2);
+        $given = substr($parts[1], 3);
+        $expected = WebhookSignature::sign($timestamp, $request->body(), $secret);
+
+        return hash_equals($expected, $given) ? Http::response('', 200) : Http::response('', 400);
+    });
+
+    ($this->post)("/admin/integrations/{$secondId}/probe", ['expected_version' => 5])
+        ->assertRedirect("/admin/integrations/{$secondId}");
+
+    ($this->post)("/admin/integrations/{$secondId}/awaiting", ['expected_version' => 6])
+        ->assertRedirect("/admin/integrations/{$secondId}");
+
+    ($this->post)("/admin/integrations/{$secondId}/complete", ['expected_version' => 7], $this->ownerSession)
+        ->assertRedirect("/admin/integrations/{$secondId}");
+
+    expect(DB::table('integration_setups')->where('id', $secondId)->value('state'))->toBe('completed');
+});
+
+it('owner decision: start() gyorsan elutasít, ha egy ÉLŐ service client már a kért előtagot birtokolja', function () {
+    active_service_client([
+        'client_id' => 'ventsign',
+        'name' => 'ventSign',
+        'scopes' => ['tokens.read'],
+        'customer_ref_prefix' => 'ventsign',
+    ]);
+
+    ($this->post)('/admin/integrations', [
+        'app_name' => 'ventSign Másik', 'customer_ref_prefix' => 'ventsign',
+    ])->assertSessionHasErrors(['start' => 'prefix_taken'], null, 'start');
+
+    expect(DB::table('integration_setups')->where('customer_ref_prefix', 'ventsign')->count())->toBe(0);
+});
+
+it('owner decision: egy VISSZAVONT service client már nem akadályozza az indítást', function () {
+    $client = active_service_client([
+        'client_id' => 'ventsign',
+        'name' => 'ventSign',
+        'scopes' => ['tokens.read'],
+        'customer_ref_prefix' => 'ventsign',
+    ]);
+    DB::table('service_clients')->where('id', $client->id)->update(['revoked_at' => now()]);
+
+    ($this->post)('/admin/integrations', [
+        'app_name' => 'ventSign Újra', 'customer_ref_prefix' => 'ventsign',
+    ])->assertRedirect();
+
+    expect(DB::table('integration_setups')->where('customer_ref_prefix', 'ventsign')->count())->toBe(1);
+});
+
+it('idegen bérlő POST-ja a signing-key és az abandon útvonalra: 404, audit és állapotváltozás nélkül', function () {
+    // `setupToKeyRevealed` már valóban feltárta a kulcsot a SAJÁT bérlő
+    // munkamenetéből — az itt mért érintetlenség arról szól, hogy az idegen
+    // bérlő kísérlete ezen FELÜL semmit nem változtat.
+    [$id, $version, $endpointId] = ($this->setupToKeyRevealed)();
+
+    $before = DB::table('integration_setups')->where('id', $id)->first();
+
+    $other = Tenant::create(['slug' => 'iw-gamma', 'name' => 'Gamma Kft.', 'timezone' => 'Europe/Budapest']);
+    $otherSession = ($this->sessionAs)(['admin'], $other->id);
+
+    $auditCountBefore = DB::table('audit_logs')->count();
+
+    ($this->postJson)("/admin/integrations/{$id}/signing-key", ['expected_version' => $version], $otherSession)
+        ->assertNotFound();
+
+    ($this->post)("/admin/integrations/{$id}/abandon", [
+        'expected_version' => $version, 'reason' => 'Idegen bérlőből próbálkozunk.',
+    ], $otherSession)->assertNotFound();
+
+    $after = DB::table('integration_setups')->where('id', $id)->first();
+
+    expect(DB::table('audit_logs')->count())->toBe($auditCountBefore)
+        ->and($after->state)->toBe($before->state)
+        ->and($after->version)->toBe($before->version)
+        ->and($after->signing_key_revealed_at)->toBe($before->signing_key_revealed_at)
+        ->and($after->abandoned_at)->toBeNull();
 });

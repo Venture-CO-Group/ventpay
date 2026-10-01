@@ -12,6 +12,7 @@ use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
@@ -54,6 +55,15 @@ final class RequireIdempotencyKey
      */
     public function handle(Request $request, Closure $next, ?string $mode = null): Response
     {
+        // A programming error, not a request-shaped one (NIT, packet 2
+        // review): the only caller of a middleware parameter is a route
+        // definition, and a typo in `idempotency:no-stor` must fail loudly
+        // at the route, not silently fall through to the ordinary
+        // memoising behaviour on every request the route ever serves.
+        if ($mode !== null && $mode !== 'no-store') {
+            throw new InvalidArgumentException("Unknown idempotency mode '{$mode}'; the only one is 'no-store'.");
+        }
+
         if (! in_array($request->method(), self::STATE_CHANGING, true)) {
             return $next($request);
         }

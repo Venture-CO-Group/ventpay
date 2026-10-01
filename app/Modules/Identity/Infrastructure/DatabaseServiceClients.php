@@ -219,6 +219,19 @@ final readonly class DatabaseServiceClients implements ServiceClients
         return $this->toRef($client);
     }
 
+    public function prefixIsLive(string $customerRefPrefix): bool
+    {
+        // The same NOT-future reading `ServiceClient::isRevoked()` gives: a
+        // `revoked_at` dated in the future has not happened yet, so that row
+        // still counts as live.
+        return ServiceClient::query()
+            ->where('customer_ref_prefix', $customerRefPrefix)
+            ->where(function ($query): void {
+                $query->whereNull('revoked_at')->orWhere('revoked_at', '>', now());
+            })
+            ->exists();
+    }
+
     private function toRef(ServiceClient $client): ServiceClientRef
     {
         return new ServiceClientRef(

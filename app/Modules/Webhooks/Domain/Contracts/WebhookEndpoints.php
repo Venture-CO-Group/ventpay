@@ -92,14 +92,19 @@ interface WebhookEndpoints
      *
      * The "once" and "the endpoint this wizard setup itself created" halves
      * of that rule are NOT this method's to keep — this module has no notion
-     * of a wizard setup. They are `Integrations\Application\RevealKey`'s:
-     * the wizard only ever calls this for the endpoint ID its OWN setup row
-     * just registered, and records its own `signing_key_revealed_at` so a
-     * second call is refused before it gets here.
+     * of a wizard setup. They belong to whatever calls this (the wizard's own
+     * reveal step, outside this module): it only ever calls this for the
+     * endpoint ID its OWN setup row just registered, and records its own
+     * "already revealed" flag so a second call is refused before it gets
+     * here.
+     *
+     * No `$readBy` — unlike `revealSigningKey()`'s: the bound audit actor
+     * already records who called this, and a free-text echo of the same fact
+     * answers nothing a second time (packet 2 review).
      *
      * @throws InvalidArgumentException when no such endpoint exists in this
      *                                  tenant, or its key is no longer the
      *                                  original one
      */
-    public function revealFirstSigningKey(string $endpointId, string $readBy): string;
+    public function revealFirstSigningKey(string $endpointId): string;
 }

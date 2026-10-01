@@ -10,6 +10,7 @@ use App\Modules\Admin\Http\Requests\StartIntegrationSetupRequest;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Integrations\Domain\Contracts\IntegrationSetups;
 use App\Modules\Integrations\Domain\IntegrationSetup;
+use App\Modules\Integrations\Domain\PrefixHeldByLiveClient;
 use App\Modules\Integrations\Domain\SetupPrefixTaken;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -51,7 +52,7 @@ final class IntegrationSetupsController
 
         try {
             $setup = $setups->start($request->appName(), $request->customerRefPrefix(), $identity->name ?? $identity->subject);
-        } catch (SetupPrefixTaken) {
+        } catch (SetupPrefixTaken|PrefixHeldByLiveClient) {
             return $back->withErrors(['start' => 'prefix_taken'], 'start');
         } catch (InvalidArgumentException) {
             return $back->withErrors(['start' => 'invalid'], 'start');

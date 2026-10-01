@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace App\Modules\Integrations\Infrastructure;
 
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
+use App\Modules\Identity\Domain\ServiceClientAlreadyRegistered;
+use App\Modules\Identity\Domain\ServiceClientRef;
 use App\Modules\Identity\Domain\ServiceScope;
 use App\Modules\Integrations\Domain\AlreadyRevealed;
 use App\Modules\Integrations\Domain\Contracts\IntegrationSetups;
 use App\Modules\Integrations\Domain\IntegrationSetup;
 use App\Modules\Integrations\Domain\InvalidTransition;
+use App\Modules\Integrations\Domain\PrefixHeldByLiveClient;
 use App\Modules\Integrations\Domain\RevealedSigningKey;
 use App\Modules\Integrations\Domain\SetupNotFound;
 use App\Modules\Integrations\Domain\SetupPrefixTaken;
@@ -37,6 +40,15 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
 {
     private const PREFIX_FORMAT = '/^[a-z][a-z0-9-]*\z/';
 
+    /**
+     * How many `{clientId}-{n}` suffixes `registerClient()` tries before
+     * giving up and letting the collision surface (owner decision,
+     * 2026-10-01) — generous enough that it is never actually the limit on a
+     * legitimate restart, and finite so a genuinely exhausted namespace
+     * fails loudly instead of looping.
+     */
+    private const CLIENT_ID_SUFFIX_LIMIT = 50;
+
     public function __construct(
         private DatabaseManager $database,
         private TenantContext $tenants,
@@ -54,6 +66,13 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
 
         $this->assertValidAppName($appName);
         $this->assertValidPrefix($customerRefPrefix);
+
+        if ($this->serviceClients->prefixIsLive($customerRefPrefix)) {
+            // Fail fast (owner decision, 2026-10-01), before a single row of
+            // THIS setup is written: a prefix a live client already holds
+            // would only ever fail later, at step 4.
+            throw PrefixHeldByLiveClient::create();
+        }
 
         try {
             return $this->database->connection()->transaction(function () use ($appName, $customerRefPrefix, $actor): IntegrationSetup {
@@ -139,13 +158,13 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
             /** @var list<string>|null $planAllowList */
             $planAllowList = $row->plan_allow_list === null ? null : (array) json_decode((string) $row->plan_allow_list, true);
 
-            $ref = $this->serviceClients->register(
-                clientId: $clientId,
-                name: (string) $row->app_name,
-                scopes: $scopes,
-                customerRefPrefix: (string) $row->customer_ref_prefix,
-                planAllowList: $planAllowList,
-                actor: $actor,
+            $ref = $this->registerClientWithFreshId(
+                $clientId,
+                (string) $row->app_name,
+                $scopes,
+                (string) $row->customer_ref_prefix,
+                $planAllowList,
+                $actor,
             );
 
             return $this->write(
@@ -153,7 +172,7 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
                 SetupState::ClientRegistered,
                 ['service_client_id' => $ref->clientId],
                 'integration_setup.client_registered',
-                ['service_client_id' => $ref->clientId],
+                ['service_client_id' => $ref->clientId, 'requested_client_id' => $clientId],
             );
         });
     }
@@ -195,20 +214,23 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
 
     public function revealKey(string $setupId, int $expectedVersion, string $actor): RevealedSigningKey
     {
-        return $this->database->connection()->transaction(function () use ($setupId, $expectedVersion, $actor): RevealedSigningKey {
+        return $this->database->connection()->transaction(function () use ($setupId, $expectedVersion): RevealedSigningKey {
             $row = $this->lockRow($setupId);
-            $this->assertVersion($row, $expectedVersion);
 
             if ($row->signing_key_revealed_at !== null) {
                 // "Once" is the whole rule (ADR 0003 §2 step 6) — checked
-                // BEFORE the transition, so a replay never reaches a second
-                // live read of the key.
+                // BEFORE the version (packet 2 review): a replay of the
+                // ORIGINAL request, carrying the pre-reveal `expected_
+                // version`, must answer `already_revealed`, not a version
+                // conflict that invites a caller to simply resubmit with the
+                // new version and get a second live key.
                 throw AlreadyRevealed::forSetup($setupId);
             }
 
+            $this->assertVersion($row, $expectedVersion);
             SetupState::from((string) $row->state)->assertCanMoveTo(SetupState::KeyRevealed);
 
-            $key = $this->endpoints->revealFirstSigningKey((string) $row->webhook_endpoint_id, $actor);
+            $key = $this->endpoints->revealFirstSigningKey((string) $row->webhook_endpoint_id);
 
             $setup = $this->write(
                 $row,
@@ -228,19 +250,35 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
 
     public function runProbe(string $setupId, int $expectedVersion, string $actor): IntegrationSetup
     {
-        return $this->database->connection()->transaction(function () use ($setupId, $expectedVersion): IntegrationSetup {
-            $row = $this->lockRow($setupId);
-            $this->assertVersion($row, $expectedVersion);
+        // UNLOCKED: no row lock and no open transaction around either this
+        // check or the HTTP calls below (packet 2 review) — a probe is two
+        // live requests to an address the caller named, which may take
+        // seconds, and holding a lock for that long would stall every other
+        // write to this setup, or to the row behind it if the connection
+        // itself stalls.
+        $row = $this->setups()->where('id', $setupId)->first();
 
-            if (SetupState::from((string) $row->state) !== SetupState::KeyRevealed) {
-                throw InvalidTransition::between(
-                    SetupState::from((string) $row->state),
-                    SetupState::Tested,
-                );
-            }
+        if ($row === null) {
+            throw SetupNotFound::id($setupId);
+        }
 
-            $result = $this->probe->probe((string) $row->webhook_endpoint_id, $setupId);
+        $this->assertVersion($row, $expectedVersion);
 
+        if (SetupState::from((string) $row->state) !== SetupState::KeyRevealed) {
+            throw InvalidTransition::between(
+                SetupState::from((string) $row->state),
+                SetupState::Tested,
+            );
+        }
+
+        $result = $this->probe->probe((string) $row->webhook_endpoint_id, $setupId);
+
+        // The evidence — the probe row and its audit line — is committed on
+        // its own, before the state write is even attempted: a probe is a
+        // fact about what just happened, and it survives even if the write
+        // below hits a version conflict because something else changed the
+        // row while the HTTP calls were in flight.
+        $this->database->connection()->transaction(function () use ($setupId, $result): void {
             $this->probes()->insert([
                 'id' => (string) Str::uuid(),
                 'tenant_id' => $this->tenants->id(),
@@ -249,23 +287,40 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
                 'created_at' => Date::now(),
             ]);
 
-            // BLOCKS PROGRESSION on anything but `Passed` (owner decision,
-            // ADR 0003 §2 step 7): the setup stays `key_revealed`, so the
-            // caller may run the probe again.
+            $this->audit->record(
+                action: 'integration_setup.probed',
+                resourceType: 'integration_setup',
+                resourceId: $setupId,
+                actor: $this->actors->actor(),
+                changes: ['outcome' => $result->value],
+            );
+        });
+
+        // SHORT: lock, re-check the version — it may have moved while the
+        // probe ran — and write the outcome. BLOCKS PROGRESSION on anything
+        // but `Passed` (owner decision, ADR 0003 §2 step 7): the setup stays
+        // `key_revealed`, so the caller may run the probe again.
+        return $this->database->connection()->transaction(function () use ($setupId, $expectedVersion, $result): IntegrationSetup {
+            $row = $this->lockRow($setupId);
+            $this->assertVersion($row, $expectedVersion);
+
             $nextState = $result === ProbeResult::Passed ? SetupState::Tested : SetupState::KeyRevealed;
 
-            return $this->write(
-                $row,
-                $nextState,
-                ['probe_outcome' => $result->value],
-                'integration_setup.probed',
-                ['outcome' => $result->value],
-            );
+            $this->setups()->where('id', $setupId)->update([
+                'probe_outcome' => $result->value,
+                'state' => $nextState->value,
+                'version' => (int) $row->version + 1,
+                'updated_at' => Date::now(),
+            ]);
+
+            return $this->find($setupId);
         });
     }
 
     public function markAwaitingVentsso(string $setupId, int $expectedVersion, string $actor): IntegrationSetup
     {
+        $this->authorization->require('admin', 'integration_setup.mark_awaiting_ventsso');
+
         return $this->transition(
             $setupId,
             $expectedVersion,
@@ -300,6 +355,12 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
 
     public function abandon(string $setupId, int $expectedVersion, string $reason, string $actor): IntegrationSetup
     {
+        // First, and unconditionally — "also from early states" (packet 2
+        // review): abandoning is the same operation whatever state the
+        // setup is in, and the check must not be reachable only through
+        // whichever code path happens to run after it.
+        $this->authorization->require('admin', 'integration_setup.abandon');
+
         $reason = trim($reason);
 
         if ($reason === '') {
@@ -332,7 +393,8 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
                 ],
                 'integration_setup.abandoned',
                 // The reference only (HUMAN-QUEUE #72) — `$reason` itself
-                // lives on the row, deleted with its own retention.
+                // lives on the row, pruned on its own retention
+                // (`ventpay:prune-integration-abandon-reasons`).
                 ['reason_ref' => $setupId],
             );
         });
@@ -340,6 +402,8 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
 
     public function find(string $setupId): IntegrationSetup
     {
+        $this->authorization->require('admin', 'integration_setup.find');
+
         $row = $this->setups()->where('id', $setupId)->first();
 
         if ($row === null) {
@@ -351,6 +415,8 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
 
     public function forTenant(): array
     {
+        $this->authorization->require('admin', 'integration_setup.list');
+
         return $this->setups()
             ->orderByDesc('created_at')
             ->orderByDesc('id')
@@ -360,10 +426,57 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
     }
 
     /**
+     * `$baseClientId` is a request, not a guarantee (owner decision,
+     * 2026-10-01): on a `ServiceClientAlreadyRegistered` collision — most
+     * often a revoked client from an earlier, abandoned attempt at the same
+     * prefix, whose OWN `client_id` the prefix's own release does not free —
+     * this tries `{$baseClientId}-2`, `{$baseClientId}-3`, … until one
+     * succeeds or the attempts run out, in which case the last collision is
+     * what the caller sees.
+     *
+     * @param  list<string>  $scopes
+     * @param  list<string>|null  $planAllowList
+     */
+    private function registerClientWithFreshId(
+        string $baseClientId,
+        string $name,
+        array $scopes,
+        string $customerRefPrefix,
+        ?array $planAllowList,
+        string $actor,
+    ): ServiceClientRef {
+        $attempt = $baseClientId;
+        $suffix = 1;
+
+        while (true) {
+            try {
+                return $this->serviceClients->register(
+                    clientId: $attempt,
+                    name: $name,
+                    scopes: $scopes,
+                    customerRefPrefix: $customerRefPrefix,
+                    planAllowList: $planAllowList,
+                    actor: $actor,
+                );
+            } catch (ServiceClientAlreadyRegistered $e) {
+                $suffix++;
+
+                if ($suffix > self::CLIENT_ID_SUFFIX_LIMIT) {
+                    throw $e;
+                }
+
+                $attempt = $baseClientId.'-'.$suffix;
+            }
+        }
+    }
+
+    /**
      * A plain forward transition that touches no other module — scopes,
      * `awaiting_ventsso`. The steps that call another module's contract
-     * (`registerClient`, `registerEndpoint`, `revealKey`, `runProbe`,
-     * `complete`, `abandon`) lock and write by hand, around that call.
+     * (`registerClient`, `registerEndpoint`, `revealKey`, `complete`,
+     * `abandon`) lock and write by hand, around that call; `runProbe` is its
+     * own shape entirely, for the external call it has to make without a
+     * lock held.
      *
      * @param  array<string, mixed>  $columns
      * @param  array<string, mixed>  $auditChanges

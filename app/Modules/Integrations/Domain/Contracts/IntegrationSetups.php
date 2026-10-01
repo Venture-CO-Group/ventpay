@@ -7,6 +7,7 @@ namespace App\Modules\Integrations\Domain\Contracts;
 use App\Modules\Integrations\Domain\AlreadyRevealed;
 use App\Modules\Integrations\Domain\IntegrationSetup;
 use App\Modules\Integrations\Domain\InvalidTransition;
+use App\Modules\Integrations\Domain\PrefixHeldByLiveClient;
 use App\Modules\Integrations\Domain\RevealedSigningKey;
 use App\Modules\Integrations\Domain\SetupNotFound;
 use App\Modules\Integrations\Domain\SetupPrefixTaken;
@@ -35,10 +36,17 @@ interface IntegrationSetups
      * immediately `named` in the same call, so nothing outside this module
      * ever observes the `draft` instant.
      *
+     * Fails fast (owner decision, 2026-10-01) when a LIVE `service_clients`
+     * row already holds `$customerRefPrefix` (`ServiceClients::
+     * prefixIsLive()`) — before a single row of THIS setup is written, not
+     * only once step 4 tries to register a client on it.
+     *
      * @throws InvalidArgumentException when the name or the prefix is not
      *                                  well formed
      * @throws SetupPrefixTaken when another in-flight setup of this tenant
      *                          already claims `$customerRefPrefix`
+     * @throws PrefixHeldByLiveClient when a live (not revoked) service
+     *                                client already holds `$customerRefPrefix`
      */
     public function start(string $appName, string $customerRefPrefix, string $actor): IntegrationSetup;
 
@@ -73,6 +81,17 @@ interface IntegrationSetups
      * Step 4: the `service_clients` row, `pending_ventsso`
      * (`ServiceClients::register()`), with this setup's own prefix, scopes
      * and plan allow-list — none of them re-entered here.
+     *
+     * `$clientId` is a BASE, not a guarantee (owner decision, 2026-10-01): a
+     * tenant that abandoned a setup after this step and restarted it on the
+     * same prefix would otherwise collide here forever — the prefix itself
+     * is released by a revocation (`service_clients_tenant_customer_ref_
+     * prefix_unique` is now partial on `revoked_at is null`), but the
+     * revoked row's OWN `client_id` still occupies `(tenant_id, client_id)`,
+     * which nothing releases. On a `ServiceClientAlreadyRegistered` collision
+     * this tries `{$clientId}-2`, `{$clientId}-3`, … until one succeeds; the
+     * id actually used is the one returned on `IntegrationSetup::
+     * $serviceClientId`, which may differ from what was asked for.
      *
      * @throws SetupNotFound
      * @throws VersionConflict

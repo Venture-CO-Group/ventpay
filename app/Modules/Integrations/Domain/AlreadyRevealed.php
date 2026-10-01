@@ -13,8 +13,8 @@ use RuntimeException;
  * convenience door is a secret with two moments it could have leaked at
  * instead of one.
  *
- * `RevealKey` is the only place that can hit this: it checks
- * `signing_key_revealed_at` before calling
+ * `DatabaseIntegrationSetups::revealKey()` is the only place that can hit
+ * this: it checks `signing_key_revealed_at` before calling
  * `WebhookEndpoints::revealFirstSigningKey()`, so a replay never reaches a
  * second live read of the key.
  */

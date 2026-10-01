@@ -195,10 +195,10 @@ it('szerepkör nélküli vagy ismeretlen szerepkörű személy semmit nem ér el
 
 it('az első (v1) kulcsot admin is kiolvashatja (ADR 0003 §2 lépés 6 kivétele) — a finance nem, a rotált kulcsot ő sem', function () {
     as_member('finance');
-    expect(fn () => $this->endpoints->revealFirstSigningKey($this->endpoint->id, 'Anna'))->toThrow(NotAllowed::class);
+    expect(fn () => $this->endpoints->revealFirstSigningKey($this->endpoint->id))->toThrow(NotAllowed::class);
 
     as_member('admin');
-    $key = $this->endpoints->revealFirstSigningKey($this->endpoint->id, 'Anna');
+    $key = $this->endpoints->revealFirstSigningKey($this->endpoint->id);
     expect($key)->toBeString()->not->toBeEmpty();
 
     as_member('owner');
@@ -206,14 +206,19 @@ it('az első (v1) kulcsot admin is kiolvashatja (ADR 0003 §2 lépés 6 kivétel
 
     $read = DB::table('audit_logs')->where('action', 'webhook_endpoint.first_key_read')->latest('created_at')->first();
     expect($read)->not->toBeNull()
-        ->and((string) $read->changes)->toContain('Anna')
-        ->and((string) $read->changes)->not->toContain($key);
+        // No free-text `read_by` (NIT, packet 2 review): the bound audit
+        // actor already records who, so the trail carries only the version
+        // — redacted on the way in regardless, `secret_version` matching
+        // `AuditRedaction`'s own "secret" substring rule.
+        ->and(json_decode((string) $read->changes, true))->toBe(['secret_version' => '[redacted]'])
+        ->and((string) $read->changes)->not->toContain($key)
+        ->and((string) $read->changes)->not->toContain('Anna');
 
     as_member('owner');
     $this->endpoints->rotateSecret($this->endpoint->id);
 
     as_member('admin');
-    expect(fn () => $this->endpoints->revealFirstSigningKey($this->endpoint->id, 'Anna'))
+    expect(fn () => $this->endpoints->revealFirstSigningKey($this->endpoint->id))
         ->toThrow(InvalidArgumentException::class);
 });
 

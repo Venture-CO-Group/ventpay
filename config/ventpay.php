@@ -953,6 +953,14 @@ return [
         // nobody has answered yet, and deleting it would destroy the one
         // lead a stuck send has.
         'mail_dispatches_days' => (int) env('VENTPAY_MAIL_DISPATCHES_RETENTION_DAYS', 30),
+
+        // `integration_setups.abandon_reason` (ADR 0003, owner decision
+        // 2026-10-01): free text an admin typed about why a wizard attempt
+        // was given up on, so it ends like the other free-text columns in
+        // this list. Read by `ventpay:prune-integration-abandon-reasons`,
+        // which only ever empties the column — the row, `abandoned_at` and
+        // every other field of a finished setup stay for good.
+        'integration_abandon_reason_days' => (int) env('VENTPAY_INTEGRATION_ABANDON_REASON_RETENTION_DAYS', 730),
     ],
 
     /*

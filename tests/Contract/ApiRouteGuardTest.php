@@ -272,3 +272,39 @@ it('a Horizon irányítópultja senkinek nincs nyitva', function () {
     // monitor-törlés). A kapu az egyetlen, ami előttük áll.
     expect(Gate::allows('viewHorizon'))->toBeFalse();
 });
+
+/**
+ * @return list<Route>
+ */
+function integration_routes(): array
+{
+    return array_values(array_filter(
+        Router::getRoutes()->getRoutes(),
+        fn (Route $route): bool => $route->getName() !== null && str_starts_with($route->getName(), 'admin.integrations'),
+    ));
+}
+
+it('van mit őriznie a wizard-kapu sorrendjének mérő tesztnek', function () {
+    expect(integration_routes())->not->toBe([]);
+});
+
+it('minden integrations.* útvonal a wizard.enabled mögött van, MÉG az admin.session előtt', function () {
+    foreach (integration_routes() as $route) {
+        $middleware = array_values($route->gatherMiddleware());
+
+        $gate = array_search('wizard.enabled', $middleware, true);
+        $session = null;
+
+        foreach ($middleware as $index => $item) {
+            if (is_string($item) && str_starts_with($item, 'admin.session')) {
+                $session = $index;
+
+                break;
+            }
+        }
+
+        expect($gate)->not->toBeFalse($route->getName().': hiányzik a wizard.enabled kapu')
+            ->and($session)->not->toBeNull($route->getName().': hiányzik az admin.session őr')
+            ->and($gate)->toBeLessThan($session, $route->getName().': a wizard.enabled nem előzi meg az admin.session-t');
+    }
+});

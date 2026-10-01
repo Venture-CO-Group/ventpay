@@ -30,10 +30,9 @@ use InvalidArgumentException;
  * JSON directly rather than a redirect — ADR 0003 "Titkok").
  *
  * Depends on `IntegrationSetups` ONLY — the Integrations module's Domain
- * contract, the one seam a module boundary allows (CLAUDE.md §3). Not the
- * `Integrations\Application\*` actions: those are the OWNING module's own,
- * and an Admin controller reaching into another module's Application layer
- * is exactly what `ModuleBoundariesTest` refuses — the same shape
+ * contract, the one seam a module boundary allows (CLAUDE.md §3): an Admin
+ * controller reaching into another module's Application layer is exactly
+ * what `ModuleBoundariesTest` refuses — the same shape
  * `DunningOverrideController` already keeps with `Dunning\Domain\Contracts\
  * DunningProcesses`.
  *

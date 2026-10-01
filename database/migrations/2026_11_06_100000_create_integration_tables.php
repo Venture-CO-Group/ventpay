@@ -23,19 +23,26 @@ use Illuminate\Support\Facades\Schema;
  * either.
  *
  * `abandon_reason` is the one piece of free text this table carries
- * (HUMAN-QUEUE #72): kept here, where it is deleted with the setup's own
- * retention, rather than in the audit trail, which is append-only and never
- * deleted. `audit_logs.changes` records a REFERENCE to this row, never the
- * text itself.
+ * (HUMAN-QUEUE #72): kept on THIS row, never copied into the audit trail
+ * (which is append-only and never deleted — `audit_logs.changes` records
+ * only a REFERENCE to this row's id). Owner decision, 2026-10-01: the reason
+ * itself is not kept forever either — `ventpay.retention.
+ * integration_abandon_reason_days` (730) is how long it survives before
+ * `ventpay:prune-integration-abandon-reasons` empties the column; the row,
+ * `abandoned_at` and everything else about the setup stay. The CHECK below
+ * therefore only ties `abandoned_at` to the state, never `abandon_reason` —
+ * a pruned row is still a validly `abandoned` one.
  *
  * `integration_probes` is `WebhookProbe`'s own record of the wizard's
  * try-it-now button (ADR 0003 §2 step 7) — append-only by grant, the same
  * shape `audit_logs` and `gateway_events` are: a probe result is evidence
  * for "did the consumer verify a signature", and a table that could be tidied
- * up afterwards answers nothing. NO RESPONSE BODY: `status_code`,
- * `latency_ms` and `error_code` are everything this module keeps about what
- * the consumer's endpoint answered — the same restraint `HttpWebhookProbe`'s
- * own `logFailure()` already applies to its log line.
+ * up afterwards answers nothing. NO RESPONSE BODY, and no per-leg detail
+ * either (packet 2 review): `WebhookProbe::probe()` answers with one
+ * aggregate `ProbeResult`, never a status code, a latency or an error code
+ * for either leg — a `status_code`/`latency_ms`/`error_code` column here
+ * would always read NULL, which is worse than not having it. `outcome` is
+ * everything this module actually knows.
  */
 return new class extends Migration
 {
@@ -102,9 +109,15 @@ return new class extends Migration
             "alter table integration_setups add constraint integration_setups_completion_is_recorded
              check ((state = 'completed') = (completed_at is not null))"
         );
+        // NOT `abandon_reason is not null` (owner decision, 2026-10-01): the
+        // reason is pruned after `integration_abandon_reason_days`, and a
+        // pruned row must stay a validly `abandoned` one. The domain still
+        // requires a reason to CALL `abandon()` in the first place —
+        // `DatabaseIntegrationSetups::abandon()` refuses a blank one before
+        // this constraint is ever asked.
         DB::statement(
             "alter table integration_setups add constraint integration_setups_abandonment_is_recorded
-             check ((state = 'abandoned') = (abandoned_at is not null and abandon_reason is not null))"
+             check ((state = 'abandoned') = (abandoned_at is not null))"
         );
         // Two IN-FLIGHT setups of one tenant cannot claim the same prefix —
         // an abandoned one releases it. A completed setup still holds it:
@@ -132,9 +145,6 @@ return new class extends Migration
             $table->uuid('tenant_id');
             $table->uuid('setup_id');
             $table->string('outcome', 30);
-            $table->unsignedSmallInteger('status_code')->nullable();
-            $table->unsignedInteger('latency_ms')->nullable();
-            $table->string('error_code', 60)->nullable();
             $table->timestampTz('created_at');
 
             $table->foreign('tenant_id')->references('id')->on('tenants')->cascadeOnDelete();

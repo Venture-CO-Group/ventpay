@@ -191,6 +191,31 @@ it('ugyanazt az előtagot két kliens nem veheti fel ebben a bérlőben (SHOULD 
         ->toThrow(CustomerRefPrefixTaken::class);
 });
 
+it('egy VISSZAVONT kliens felszabadítja az előtagját (owner decision, 2026-10-01)', function () {
+    sc_as_member('admin');
+
+    $this->clients->register('first', 'First', [], 'released', null, 'Anna');
+    $this->clients->revoke('first', 'reason-ref', 'Anna');
+
+    // Ugyanaz az előtag most már szabad — a visszavont sor nem foglalja
+    // tovább.
+    $second = $this->clients->register('second', 'Second', [], 'released', null, 'Anna');
+
+    expect($second->customerRefPrefix)->toBe('released');
+});
+
+it('prefixIsLive csak az ÉLŐ (nem visszavont) klienst látja', function () {
+    sc_as_member('admin');
+
+    expect($this->clients->prefixIsLive('checked'))->toBeFalse();
+
+    $this->clients->register('live-check', 'Live', [], 'checked', null, 'Anna');
+    expect($this->clients->prefixIsLive('checked'))->toBeTrue();
+
+    $this->clients->revoke('live-check', 'reason-ref', 'Anna');
+    expect($this->clients->prefixIsLive('checked'))->toBeFalse();
+});
+
 it('minden regisztráció auditálva van', function () {
     sc_as_member('admin');
 

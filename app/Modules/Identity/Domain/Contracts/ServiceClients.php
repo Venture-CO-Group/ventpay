@@ -93,4 +93,19 @@ interface ServiceClients
      *                                  tenant
      */
     public function find(string $clientId): ServiceClientRef;
+
+    /**
+     * Whether `$customerRefPrefix` is currently held by a LIVE (not revoked)
+     * client of this tenant (owner decision, 2026-10-01): a revoked client
+     * releases its prefix — `service_clients_tenant_customer_ref_prefix_unique`
+     * is now partial on `revoked_at is null` — but a caller deciding whether
+     * a NEW registration may use a prefix should not have to wait for the
+     * unique constraint to say no. The wizard's `start()` calls this to fail
+     * fast, before a single row of the setup is even written.
+     *
+     * No method needed the opposite question — "is this prefix free" — on
+     * its own before this: `register()` already answers it by trying and
+     * catching `CustomerRefPrefixTaken`.
+     */
+    public function prefixIsLive(string $customerRefPrefix): bool;
 }
