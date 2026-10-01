@@ -300,6 +300,16 @@ it('az aláírókulcs feltárása: közvetlen JSON, no-store, soha nem auditált
     // never a second live key.
     ($this->postJson)("/admin/integrations/{$id}/signing-key", ['expected_version' => 5])
         ->assertStatus(409);
+
+    // The REAL replay (SHOULD #1, second review round): a client that sent
+    // the first request and never saw the answer — a dropped connection, a
+    // timeout — retries with the SAME `expected_version` it always had, 4,
+    // not the 5 the row moved to. That must answer `already_revealed` too,
+    // not `version_conflict` — a caller told "your version is stale" would
+    // reasonably resubmit with the new one and get a second live key.
+    ($this->postJson)("/admin/integrations/{$id}/signing-key", ['expected_version' => 4])
+        ->assertStatus(409)
+        ->assertJsonPath('type', 'https://ventpay.app/problems/integration-setup-key-already-revealed');
 });
 
 it('a próba BLOKKOL, ha a rontott lábra is 2xx jön — a setup marad key_revealed', function () {
@@ -314,11 +324,16 @@ it('a próba BLOKKOL, ha a rontott lábra is 2xx jön — a setup marad key_reve
         ->and(DB::table('integration_setups')->where('id', $id)->value('probe_outcome'))->toBe('signature_unverified')
         ->and(DB::table('integration_probes')->where('setup_id', $id)->count())->toBe(1);
 
+    // No state actually moved, so no `integration_setup.tested` audit row —
+    // only the `probed` one (SHOULD #3, packet 2 review round 2).
+    expect(DB::table('audit_logs')->where('action', 'integration_setup.tested')->count())->toBe(0);
+
     // A retry is simply the same call again, from the same state.
     ($this->post)("/admin/integrations/{$id}/probe", ['expected_version' => $version + 1])
         ->assertRedirect("/admin/integrations/{$id}");
 
     expect(DB::table('integration_probes')->where('setup_id', $id)->count())->toBe(2);
+    expect(DB::table('audit_logs')->where('action', 'integration_setup.tested')->count())->toBe(0);
 });
 
 it('egy helyesen ellenőrzött próba átenged, utána awaiting_ventsso, és a complete csak ownernek', function () {
@@ -339,6 +354,13 @@ it('egy helyesen ellenőrzött próba átenged, utána awaiting_ventsso, és a c
 
     expect(DB::table('integration_setups')->where('id', $id)->value('state'))->toBe('tested')
         ->and(DB::table('integration_setups')->where('id', $id)->value('probe_outcome'))->toBe('passed');
+
+    // The state change itself gets its OWN audit row (SHOULD #3, packet 2
+    // review round 2) — not only `integration_setup.probed`'s outcome.
+    $testedAudit = DB::table('audit_logs')->where('action', 'integration_setup.tested')->where('resource_id', $id)->first();
+    expect($testedAudit)->not->toBeNull();
+    $testedChanges = json_decode((string) $testedAudit->changes, true);
+    expect($testedChanges)->toEqualCanonicalizing(['from' => 'key_revealed', 'to' => 'tested']);
 
     $version++;
 
@@ -500,6 +522,40 @@ it('owner decision: megszakítás a client lépés után felszabadítja az előt
         ->assertRedirect("/admin/integrations/{$secondId}");
 
     expect(DB::table('integration_setups')->where('id', $secondId)->value('state'))->toBe('completed');
+});
+
+it('egy ÉLŐ client_id-ütközés nem kap friss azonosítót — client_already_registered marad (packet 2 review, 2. kör)', function () {
+    active_service_client([
+        'client_id' => 'ventcookie',
+        'name' => 'Másik app',
+        'scopes' => ['tokens.read'],
+        'customer_ref_prefix' => 'masik-app',
+    ]);
+
+    [$id, $version] = ($this->startAndScope)();
+
+    ($this->post)("/admin/integrations/{$id}/client", [
+        'expected_version' => $version, 'client_id' => 'ventcookie',
+    ])->assertSessionHasErrors(['wizard' => 'client_already_registered'], null, 'client');
+
+    // Nem próbálkozott "ventcookie-2"-vel sem — az élő ütközés nem ok a
+    // próbálkozásra.
+    expect(DB::table('service_clients')->where('client_id', 'ventcookie-2')->count())->toBe(0)
+        ->and(DB::table('integration_setups')->where('id', $id)->value('state'))->toBe('scoped');
+});
+
+it('a client_id maximális hossza 187 — hely marad az ütközés-utótagnak (packet 2 review, 2. kör)', function () {
+    [$id, $version] = ($this->startAndScope)();
+
+    ($this->post)("/admin/integrations/{$id}/client", [
+        'expected_version' => $version, 'client_id' => str_repeat('a', 188),
+    ])->assertSessionHasErrors('client_id', null, 'client');
+
+    ($this->post)("/admin/integrations/{$id}/client", [
+        'expected_version' => $version, 'client_id' => str_repeat('a', 187),
+    ])->assertRedirect("/admin/integrations/{$id}");
+
+    expect(DB::table('integration_setups')->where('id', $id)->value('service_client_id'))->toBe(str_repeat('a', 187));
 });
 
 it('owner decision: start() gyorsan elutasít, ha egy ÉLŐ service client már a kért előtagot birtokolja', function () {

@@ -216,6 +216,29 @@ it('prefixIsLive csak az ÉLŐ (nem visszavont) klienst látja', function () {
     expect($this->clients->prefixIsLive('checked'))->toBeFalse();
 });
 
+it('prefixIsLive a JÖVŐBELI revoked_at-ot is nem-élőnek olvassa — ugyanaz a predikátum, mint a parciális indexé (NIT, packet 2 review 2. kör)', function () {
+    sc_as_member('admin');
+
+    $this->clients->register('future-revoked', 'Future', [], 'future-checked', null, 'Anna');
+
+    // `ServiceClient::isRevoked()` a jövőbeli `revoked_at`-ot MÉG nem
+    // visszavontnak olvassa — de a `service_clients_tenant_customer_ref_
+    // prefix_unique` parciális index `revoked_at is null`-ra szűr, tehát ez
+    // a sor MÁR nem véd semmit az adatbázis szintjén. `prefixIsLive()`-nek
+    // ugyanezt kell mondania, különben egy másik hívó pont — ami nem a
+    // wizardon át, hanem közvetlenül a `register()`-t hívja — két "élő"
+    // klienst is bejegyezhetne ugyanarra az előtagra.
+    DB::table('service_clients')->where('client_id', 'future-revoked')->update(['revoked_at' => now()->addDay()]);
+
+    expect($this->clients->find('future-revoked')->isRevoked())->toBeFalse();
+    expect($this->clients->prefixIsLive('future-checked'))->toBeFalse();
+
+    // És az adatbázis maga is szabadnak tartja — egy második regisztráció
+    // ugyanarra az előtagra átmegy.
+    $second = $this->clients->register('second-future', 'Second', [], 'future-checked', null, 'Anna');
+    expect($second->customerRefPrefix)->toBe('future-checked');
+});
+
 it('minden regisztráció auditálva van', function () {
     sc_as_member('admin');
 

@@ -60,6 +60,18 @@ final class VentpayPruneIntegrationAbandonReasonsCommand extends Command
     public function handle(DatabaseManager $database): int
     {
         $days = (int) Config::get('ventpay.retention.integration_abandon_reason_days');
+
+        if ($days <= 0) {
+            // A non-positive window is not "prune aggressively", it is a
+            // misconfiguration (packet 2 review round 2): `subDays(0)` or a
+            // negative value puts the cutoff at or after now, which would
+            // empty the reason of a setup abandoned moments ago — the one
+            // case the retention window exists to NOT do.
+            $this->error("ventpay.retention.integration_abandon_reason_days is {$days}; refusing to prune with a non-positive retention window.");
+
+            return self::FAILURE;
+        }
+
         $cutoff = Date::now()->subDays($days);
         $connectionName = (string) Config::get('database.default');
         $connection = $database->connection($connectionName);

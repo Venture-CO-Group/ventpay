@@ -12,12 +12,22 @@ final class RegisterIntegrationClientRequest extends IntegrationSetupStepRequest
     protected $errorBag = 'client';
 
     /**
+     * `service_clients.client_id` is `VARCHAR(191)`, but this is a BASE, not
+     * the final value (packet 2 review round 2): `DatabaseIntegrationSetups::
+     * registerClientWithFreshId()` may append `-2`, `-3`, … up to
+     * `CLIENT_ID_SUFFIX_LIMIT` (50) on a collision with a revoked row, and
+     * the suffixed id still has to fit the column. 191 minus a margin for
+     * that suffix (`-50` is 3 characters; 4 is kept for headroom).
+     */
+    private const CLIENT_ID_MAX_LENGTH = 187;
+
+    /**
      * @return array<string, mixed>
      */
     protected function stepRules(): array
     {
         return [
-            'client_id' => ['required', 'string', 'min:1', 'max:191'],
+            'client_id' => ['required', 'string', 'min:1', 'max:'.self::CLIENT_ID_MAX_LENGTH],
         ];
     }
 

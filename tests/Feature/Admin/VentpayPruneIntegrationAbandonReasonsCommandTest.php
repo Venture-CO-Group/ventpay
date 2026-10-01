@@ -132,6 +132,20 @@ it('minden érintett tenant sorát eléri', function () {
     expect(DB::table('integration_setups')->where('id', $idB)->value('abandon_reason'))->toBeNull();
 });
 
+it('nulla vagy negatív megőrzési idő mellett elutasít, és nem ír (NIT, packet 2 review 2. kör)', function (int $days) {
+    config()->set('ventpay.retention.integration_abandon_reason_days', $days);
+
+    $id = (string) Str::uuid();
+    DB::table('integration_setups')->insert(
+        integration_abandon_fixture($id, $this->tenant->id, 'Most adták fel.', now())
+    );
+
+    $this->artisan('ventpay:prune-integration-abandon-reasons')->assertFailed();
+    app(TenantContext::class)->bind($this->tenant->id);
+
+    expect(DB::table('integration_setups')->where('id', $id)->value('abandon_reason'))->toBe('Most adták fel.');
+})->with([0, -1, -30]);
+
 it('a futásról maintenance_runs sort ír', function () {
     DB::table('integration_setups')->insert(
         integration_abandon_fixture((string) Str::uuid(), $this->tenant->id, 'X', now()->subDays(731))

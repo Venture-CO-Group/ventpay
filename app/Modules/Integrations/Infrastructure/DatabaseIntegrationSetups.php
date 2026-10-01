@@ -49,6 +49,16 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
      */
     private const CLIENT_ID_SUFFIX_LIMIT = 50;
 
+    /**
+     * `service_clients.client_id` is `VARCHAR(191)`. A caller inside this
+     * codebase goes through `RegisterIntegrationClientRequest`, which already
+     * caps at this same length — this is the Domain's OWN guarantee for a
+     * caller that does not (packet 2 review round 2): the suffix
+     * `registerClientWithFreshId()` may append (`-2` … `-{CLIENT_ID_SUFFIX_
+     * LIMIT}`) must still fit the column after it is added.
+     */
+    private const CLIENT_ID_BASE_MAX_LENGTH = 187;
+
     public function __construct(
         private DatabaseManager $database,
         private TenantContext $tenants,
@@ -148,6 +158,12 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
         string $clientId,
         string $actor,
     ): IntegrationSetup {
+        if (strlen($clientId) > self::CLIENT_ID_BASE_MAX_LENGTH) {
+            throw new InvalidArgumentException(
+                'A client_id base must be at most '.self::CLIENT_ID_BASE_MAX_LENGTH.' characters, to leave room for a collision suffix.'
+            );
+        }
+
         return $this->database->connection()->transaction(function () use ($setupId, $expectedVersion, $clientId, $actor): IntegrationSetup {
             $row = $this->lockRow($setupId);
             $this->assertVersion($row, $expectedVersion);
@@ -304,6 +320,7 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
             $row = $this->lockRow($setupId);
             $this->assertVersion($row, $expectedVersion);
 
+            $fromState = SetupState::from((string) $row->state);
             $nextState = $result === ProbeResult::Passed ? SetupState::Tested : SetupState::KeyRevealed;
 
             $this->setups()->where('id', $setupId)->update([
@@ -312,6 +329,22 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
                 'version' => (int) $row->version + 1,
                 'updated_at' => Date::now(),
             ]);
+
+            if ($nextState !== $fromState) {
+                // Its OWN audit row (packet 2 review round 2): `probed`,
+                // recorded above, says what the probe found; this says the
+                // setup's own state actually moved because of it — the same
+                // shape every other transition gets from `write()`, which
+                // this method does not call (the probe's evidence has to
+                // survive on its own, independent of this write).
+                $this->audit->record(
+                    action: 'integration_setup.tested',
+                    resourceType: 'integration_setup',
+                    resourceId: $setupId,
+                    actor: $this->actors->actor(),
+                    changes: ['from' => $fromState->value, 'to' => $nextState->value],
+                );
+            }
 
             return $this->find($setupId);
         });
@@ -434,6 +467,13 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
      * succeeds or the attempts run out, in which case the last collision is
      * what the caller sees.
      *
+     * ONLY when the collision is with a REVOKED row (packet 2 review round
+     * 2): a LIVE one means a DIFFERENT, still-active application already
+     * holds that exact id, and trying `{$baseClientId}-2` next would be
+     * guessing at a name that was never this setup's to begin with — the
+     * caller sees `ServiceClientAlreadyRegistered` immediately instead, the
+     * same refusal a plain, un-suffixed collision always gave.
+     *
      * @param  list<string>  $scopes
      * @param  list<string>|null  $planAllowList
      */
@@ -459,6 +499,10 @@ final readonly class DatabaseIntegrationSetups implements IntegrationSetups
                     actor: $actor,
                 );
             } catch (ServiceClientAlreadyRegistered $e) {
+                if (! $this->serviceClients->find($attempt)->isRevoked()) {
+                    throw $e;
+                }
+
                 $suffix++;
 
                 if ($suffix > self::CLIENT_ID_SUFFIX_LIMIT) {
