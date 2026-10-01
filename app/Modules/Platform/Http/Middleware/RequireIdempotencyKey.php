@@ -40,7 +40,19 @@ final class RequireIdempotencyKey
         private readonly TenantContext $tenants,
     ) {}
 
-    public function handle(Request $request, Closure $next): Response
+    /**
+     * `$mode === 'no-store'` is the one opt-out this middleware has (ADR
+     * 0003 "Titkok"): the signing-key reveal's response carries a secret
+     * that must never be written to the idempotency store, memoised and
+     * replayed to a caller who asks twice. The key is still claimed, so two
+     * concurrent requests do not both run the handler — but a SUCCESSFUL
+     * response is released rather than completed, so a second request
+     * reaches the handler again instead of receiving a stored copy of the
+     * first answer. The handler itself is what then refuses a second live
+     * reveal (`AlreadyRevealed`, 409) — this middleware stores nothing
+     * either way.
+     */
+    public function handle(Request $request, Closure $next, ?string $mode = null): Response
     {
         if (! in_array($request->method(), self::STATE_CHANGING, true)) {
             return $next($request);
@@ -114,6 +126,12 @@ final class RequireIdempotencyKey
             // charged, and remembering it would shut the retry path for a day.
             // "Same key, different request" is still 422 — the middleware
             // computes that, it is not a stored answer.
+            $this->store->release($key);
+
+            return $response;
+        }
+
+        if ($mode === 'no-store') {
             $this->store->release($key);
 
             return $response;

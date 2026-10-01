@@ -9,8 +9,10 @@ use Tests\TestCase;
 uses(TestCase::class)->in('Feature', 'Contract', 'Golden', 'Unit');
 
 /**
- * The seventeen ventPay modules. Adding an eighteenth is a specification change,
- * not an implementation detail — see docs/ventpay-specifikacio.md chapter 5.
+ * The eighteen ventPay modules. The eighteenth, Integrations, is ADR 0003's
+ * self-service wizard (owner decision, 2026-10-01) — see
+ * docs/adr/0003-integration-wizard.md and
+ * docs/ventpay-specifikacio.md chapter 5.
  *
  * @return list<string>
  */
@@ -19,7 +21,7 @@ function ventpay_modules(): array
     return [
         'Platform', 'Identity', 'Customers', 'Catalog', 'Subscriptions', 'Metering',
         'Billing', 'Tax', 'Payments', 'Invoicing', 'Ledger', 'Dunning', 'Fx',
-        'Entitlements', 'Webhooks', 'Reporting', 'Admin',
+        'Entitlements', 'Webhooks', 'Reporting', 'Admin', 'Integrations',
     ];
 }
 

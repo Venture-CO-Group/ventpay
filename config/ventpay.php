@@ -26,6 +26,15 @@ return [
          * not a configuration question but a licensed, human decision.
          */
         'facilitator' => filter_var(env('FACILITATOR_LIVE', false), FILTER_VALIDATE_BOOLEAN),
+
+        /*
+         * The self-service integration wizard (ADR 0003, owner decision
+         * 2026-10-01) — false by default, like every other switch here. Off,
+         * every `/admin/integrations*` route answers 404
+         * (`RequireWizardEnabled`); the switch is never flipped from code
+         * (ninth prohibition).
+         */
+        'wizard' => filter_var(env('WIZARD_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
     ],
 
     /*
@@ -110,6 +119,8 @@ return [
             'token_compacted_keys',
             'token_packages',
             'token_package_prices',
+            'integration_setups',
+            'integration_probes',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',

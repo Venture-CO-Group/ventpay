@@ -9,7 +9,7 @@ use Illuminate\Support\ServiceProvider;
 use LogicException;
 
 /**
- * Base provider for the seventeen ventPay modules.
+ * Base provider for the eighteen ventPay modules.
  *
  * A module publishes capabilities to the rest of the application only through
  * the interfaces it lists in contractBindings() — never through its Application

@@ -188,6 +188,34 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
         return $this->secrets->for($endpointId, $endpoint->secretVersion);
     }
 
+    public function revealFirstSigningKey(string $endpointId, string $readBy): string
+    {
+        // ADR 0003 §2 step 6's one carve-out: `admin`, not `owner` — but only
+        // for the key this check is about to confirm is still the original.
+        $this->authorization->require('admin', 'webhook_endpoint.first_key_read');
+
+        $endpoint = $this->find($endpointId);
+
+        if ($endpoint->secretVersion !== 1 || $endpoint->rotatedAt !== null) {
+            // Not the original key any more — an `admin` reads no further
+            // than that; only `owner`'s `revealSigningKey()` reaches a
+            // rotated one.
+            throw new InvalidArgumentException(
+                "Webhook endpoint {$endpointId}'s signing key is no longer the original; only an owner may read it."
+            );
+        }
+
+        $this->audit->record(
+            action: 'webhook_endpoint.first_key_read',
+            resourceType: 'webhook_endpoint',
+            resourceId: $endpointId,
+            actor: $this->actors->actor(),
+            changes: ['secret_version' => $endpoint->secretVersion, 'read_by' => $readBy],
+        );
+
+        return $this->secrets->for($endpointId, $endpoint->secretVersion);
+    }
+
     public function listeningFor(string $eventName): array
     {
         $rows = $this->endpoints()

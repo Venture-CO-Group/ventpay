@@ -13,7 +13,12 @@ use Illuminate\Contracts\Config\Repository;
  */
 final class LiveSwitches
 {
-    /** Environment name => config key. The seven the rules name, in their order. */
+    /**
+     * Environment name => config key. The seven CLAUDE.md names, in their
+     * order, plus the eighth ADR 0003 added (owner decision, 2026-10-01):
+     * the wizard. CLAUDE.md §6 itself is updated in the wizard's screens
+     * packet, alongside the spec.
+     */
     private const SWITCHES = [
         'PAYMENTS_LIVE' => 'ventpay.live.payments',
         'INVOICING_LIVE' => 'ventpay.live.invoicing',
@@ -22,6 +27,7 @@ final class LiveSwitches
         'VENTVAULT_ENABLED' => 'ventpay.family.ventvault_enabled',
         'VENTMAIL_ENABLED' => 'ventpay.family.ventmail_enabled',
         'FACILITATOR_LIVE' => 'ventpay.live.facilitator',
+        'WIZARD_ENABLED' => 'ventpay.live.wizard',
     ];
 
     public function __construct(private readonly Repository $config) {}

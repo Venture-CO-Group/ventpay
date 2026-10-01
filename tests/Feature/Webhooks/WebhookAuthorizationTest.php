@@ -193,6 +193,30 @@ it('szerepkör nélküli vagy ismeretlen szerepkörű személy semmit nem ér el
     expect(fn () => $this->endpoints->register('https://hooks.example.com/e', ['subscription.created']))->toThrow(NotAllowed::class);
 })->with([[[]], [['billing-admin']]]);
 
+it('az első (v1) kulcsot admin is kiolvashatja (ADR 0003 §2 lépés 6 kivétele) — a finance nem, a rotált kulcsot ő sem', function () {
+    as_member('finance');
+    expect(fn () => $this->endpoints->revealFirstSigningKey($this->endpoint->id, 'Anna'))->toThrow(NotAllowed::class);
+
+    as_member('admin');
+    $key = $this->endpoints->revealFirstSigningKey($this->endpoint->id, 'Anna');
+    expect($key)->toBeString()->not->toBeEmpty();
+
+    as_member('owner');
+    expect($this->endpoints->revealSigningKey($this->endpoint->id, 'Anna'))->toBe($key); // ugyanaz, amíg v1
+
+    $read = DB::table('audit_logs')->where('action', 'webhook_endpoint.first_key_read')->latest('created_at')->first();
+    expect($read)->not->toBeNull()
+        ->and((string) $read->changes)->toContain('Anna')
+        ->and((string) $read->changes)->not->toContain($key);
+
+    as_member('owner');
+    $this->endpoints->rotateSecret($this->endpoint->id);
+
+    as_member('admin');
+    expect(fn () => $this->endpoints->revealFirstSigningKey($this->endpoint->id, 'Anna'))
+        ->toThrow(InvalidArgumentException::class);
+});
+
 it('a kulcs-parancs kiírja a kulcsot, és a kiolvasás a nyomban', function () {
     $this->artisan('ventpay:webhook-key', ['tenant' => $this->tenant->id, 'endpoint' => $this->endpoint->id, '--actor' => 'ops-anna'])
         ->expectsOutputToContain('Signing key (hex, use as-is): ')

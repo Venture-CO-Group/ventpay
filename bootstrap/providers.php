@@ -10,6 +10,7 @@ use App\Modules\Dunning\Providers\DunningServiceProvider;
 use App\Modules\Entitlements\Providers\EntitlementsServiceProvider;
 use App\Modules\Fx\Providers\FxServiceProvider;
 use App\Modules\Identity\Providers\IdentityServiceProvider;
+use App\Modules\Integrations\Providers\IntegrationsServiceProvider;
 use App\Modules\Invoicing\Providers\InvoicingServiceProvider;
 use App\Modules\Ledger\Providers\LedgerServiceProvider;
 use App\Modules\Metering\Providers\MeteringServiceProvider;
@@ -24,7 +25,8 @@ use App\Providers\AppServiceProvider;
 return [
     AppServiceProvider::class,
 
-    // The seventeen ventPay modules — specifikáció 5. fejezet.
+    // The eighteen ventPay modules — specifikáció 5. fejezet, plus
+    // Integrations (ADR 0003, owner decision 2026-10-01).
     PlatformServiceProvider::class,
     IdentityServiceProvider::class,
     CustomersServiceProvider::class,
@@ -42,4 +44,5 @@ return [
     WebhooksServiceProvider::class,
     ReportingServiceProvider::class,
     AdminServiceProvider::class,
+    IntegrationsServiceProvider::class,
 ];

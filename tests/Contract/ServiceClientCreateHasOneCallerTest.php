@@ -15,9 +15,26 @@ use Symfony\Component\Finder\Finder;
  * silently take the column's own DB default — and the DB default is
  * `pending_ventsso`, which a second caller forgetting to say so would get
  * without ever deciding to.
+ *
+ * FOUR SHAPES, not one (NIT, wizard packet 1 review): `ServiceClient::create()`
+ * is the Eloquent facade's most common spelling, but `ServiceClient::query()
+ * ->create()`, `new ServiceClient` (followed by `->save()`) and a raw
+ * `table('service_clients')->insert()` all write the same row the same way,
+ * and a narrower guard would have let any of the other three through
+ * unnoticed.
  */
-it('app/ alatt csak a DatabaseServiceClients hívja a ServiceClient::create()-et', function () {
+it('app/ alatt csak a DatabaseServiceClients hoz létre service_clients sort', function () {
     $violations = [];
+
+    $patterns = [
+        'ServiceClient::create(',
+        'ServiceClient::query()->create(',
+        'new ServiceClient(',
+        'ServiceClient::forceCreate(',
+        'ServiceClient::query()->forceCreate(',
+        "table('service_clients')->insert(",
+        'table("service_clients")->insert(',
+    ];
 
     $finder = (new Finder)->files()->in(base_path('app'))->name('*.php');
 
@@ -26,8 +43,12 @@ it('app/ alatt csak a DatabaseServiceClients hívja a ServiceClient::create()-et
             continue;
         }
 
-        if (str_contains($file->getContents(), 'ServiceClient::create(')) {
-            $violations[] = $file->getRelativePathname();
+        $contents = $file->getContents();
+
+        foreach ($patterns as $pattern) {
+            if (str_contains($contents, $pattern)) {
+                $violations[] = $file->getRelativePathname().' → '.$pattern;
+            }
         }
     }
 

@@ -51,6 +51,22 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
         'GET admin/platform' => 'owner',
         // A connectorok és az éles kapcsolók: a spec super_admin-ja.
         'GET admin/connectors' => 'owner',
+        // A wizard (ADR 0003): owner ÉS admin — a szerepkör-rangsor miatt
+        // `admin` is elég mindkettőnek. A `complete` csak owner-nek megy át,
+        // de ezt a DOMÉN kényszeríti ki (`ServiceClients::attestCredential()`
+        // maga owner-jogot kér), nem egy második route-szintű szerepkör —
+        // ez a táblázat ezért marad egysoros a wizard minden útvonalára.
+        'GET admin/integrations' => 'admin',
+        'GET admin/integrations/{setup}' => 'admin',
+        'POST admin/integrations' => 'admin',
+        'POST admin/integrations/{setup}/scopes' => 'admin',
+        'POST admin/integrations/{setup}/client' => 'admin',
+        'POST admin/integrations/{setup}/endpoint' => 'admin',
+        'POST admin/integrations/{setup}/signing-key' => 'admin',
+        'POST admin/integrations/{setup}/probe' => 'admin',
+        'POST admin/integrations/{setup}/awaiting' => 'admin',
+        'POST admin/integrations/{setup}/complete' => 'admin',
+        'POST admin/integrations/{setup}/abandon' => 'admin',
     ];
 
     $actual = [];
