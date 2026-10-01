@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Platform\Domain\Audit\AuditActor;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -12,6 +14,7 @@ use App\Modules\Webhooks\Domain\Contracts\WebhookEndpoints;
 use App\Modules\Webhooks\Domain\Contracts\WebhookSender;
 use App\Modules\Webhooks\Domain\EndpointSecret;
 use App\Modules\Webhooks\Domain\PublishedPayload;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -790,6 +793,99 @@ it('a KIKAPCSOLT végpont holtlevelét nem lehet visszaküldeni', function () {
     expect(fn () => $deadLetter->resend($id))->toThrow(InvalidArgumentException::class);
 });
 
+/**
+ * Security review, PR #96: a `customer_ref` szűrő által holtlevélre tett sor
+ * ugyanúgy nem küldhető vissza, mint a kikapcsolt végponté — egy visszaküldés
+ * azt jelentené, hogy egy olyan hivatkozás megy ki, amit a végpont már nem
+ * vállal magáénak.
+ */
+it('a customer_ref_prefix_mismatch miatt holtlevélre került sor nem küldhető újra', function () {
+    Http::fake(['https://ventcookie.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventsign:tenant_1',
+    ], outbox_event_id('resend-prefix-mismatch'));
+
+    $this->endpoints->setCustomerRefPrefix($endpoint->id, 'ventcookie', 'ops-anna');
+
+    $this->sender->deliverDue();
+
+    $id = (string) DB::table('webhook_deliveries')->value('id');
+
+    expect(DB::table('webhook_deliveries')->where('id', $id)->value('failure'))->toBe('customer_ref_prefix_mismatch');
+
+    expect(fn () => app(WebhookDeadLetter::class)->resend($id))->toThrow(InvalidArgumentException::class);
+});
+
+it('a customer_forgotten miatt holtlevélre került sor nem küldhető újra', function () {
+    Http::fake(['https://ventcookie.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventcookie:tenant_1',
+    ], outbox_event_id('resend-forgotten'));
+
+    DB::table('webhook_deliveries')->update([
+        'payload' => DB::raw('payload || \'{"customer_ref":"[forgotten]"}\'::jsonb'),
+    ]);
+
+    $this->sender->deliverDue();
+
+    $id = (string) DB::table('webhook_deliveries')->value('id');
+
+    expect(DB::table('webhook_deliveries')->where('id', $id)->value('failure'))->toBe('customer_forgotten');
+
+    expect(fn () => app(WebhookDeadLetter::class)->resend($id))->toThrow(InvalidArgumentException::class);
+});
+
+it('egy KÉZZEL pendingre állított, prefix-mismatch miatt holtlevélre került sor a kézbesítéskor is megáll — a MÁSODIK véderő', function () {
+    // A `resend()` tiltása az ELSŐ véderő — ez azt méri, mi van, ha valaki
+    // megkerüli (egy kézi SQL, vagy egy jövőbeli hívási út, ami nem ezen a
+    // metóduson megy keresztül): a sort közvetlenül állítjuk vissza
+    // `pending`-re, a `WebhookDeadLetter::resend()` érintése nélkül.
+    // `HttpWebhookSender::attempt()` saját maga is újraellenőriz, és ez a
+    // sor attól még nem megy ki.
+    Http::fake(['https://ventcookie.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventsign:tenant_1',
+    ], outbox_event_id('bypassed-resend'));
+
+    $this->endpoints->setCustomerRefPrefix($endpoint->id, 'ventcookie', 'ops-anna');
+
+    $this->sender->deliverDue();
+
+    expect(DB::table('webhook_deliveries')->value('failure'))->toBe('customer_ref_prefix_mismatch');
+
+    DB::table('webhook_deliveries')->update([
+        'status' => 'pending',
+        'attempts' => 0,
+        'next_attempt_at' => now(),
+        'dead_lettered_at' => null,
+        'failure' => null,
+    ]);
+
+    $this->sender->deliverDue();
+
+    Http::assertNothingSent();
+
+    $row = DB::table('webhook_deliveries')->first();
+
+    expect($row->status)->toBe('dead_lettered')
+        ->and($row->failure)->toBe('customer_ref_prefix_mismatch');
+});
+
 it('a KÉZBESÍTHETETLEN sor egy söprést sem állít meg', function () {
     // Egy végpont baja nem lehet mindenkié: enélkül az első törött
     // tanúsítványú fogyasztó megállítja a söprést, és minden mögötte lévő
@@ -809,4 +905,536 @@ it('a KÉZBESÍTHETETLEN sor egy söprést sem állít meg', function () {
     expect($delivered)->toBe(1)
         ->and(DB::table('webhook_deliveries')->where('status', 'delivered')->count())->toBe(1)
         ->and(DB::table('webhook_deliveries')->where('failure', 'endpoint_inactive')->count())->toBe(1);
+});
+
+/**
+ * HUMAN-QUEUE #101 (tulajdonosi döntés, 2026-10-01): végpontonkénti
+ * `customer_ref`-előtag szűrő, hogy a ventCookie végpontja ne lássa a
+ * ventSign bérlő-leképezését, és fordítva (PR #95 review).
+ *
+ * `null` előtag = a mai viselkedés, változatlanul: mindent megkap. Ez a
+ * visszafelé kompatibilitás — egy meglévő végpont, amin senki nem állított
+ * be semmit, nem veszít el forgalmat a migráció lefutásától.
+ */
+it('az előtag NÉLKÜLI végpont mindent megkap, változatlanul — visszafelé kompatibilis', function () {
+    Http::fake(['https://ventstudio.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventstudio.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventcookie:tenant_42',
+    ], outbox_event_id('no-prefix-gets-all'));
+
+    expect(DB::table('webhook_deliveries')->count())->toBe(1);
+});
+
+it('a SAJÁT előtagú customer_ref eljut az előtaggal regisztrált végpontig', function () {
+    Http::fake(['https://ventcookie.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventcookie:tenant_42',
+    ], outbox_event_id('own-prefix'));
+    $this->sender->deliverDue();
+
+    expect(DB::table('webhook_deliveries')->where('status', 'delivered')->count())->toBe(1);
+    Http::assertSentCount(1);
+});
+
+it('a MÁSIK app előtagú customer_ref NEM jut el az előtaggal regisztrált végpontig', function () {
+    Http::fake(['https://ventcookie.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventsign:tenant_1',
+    ], outbox_event_id('other-prefix'));
+
+    expect(DB::table('webhook_deliveries')->count())->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('az előtag-egyezés CSAK a pontos előtagra enged — "ventcookie2:" nem szivárog át', function () {
+    // `str_starts_with($ref, "{$prefix}:")`, nem `str_starts_with($ref,
+    // $prefix)`: enélkül a `ventcookie` előtag beengedné a `ventcookie2:…`
+    // hivatkozást is, ami egy MÁSIK app sajátja.
+    Http::fake(['https://ventcookie.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventcookie2:tenant_1',
+    ], outbox_event_id('near-miss-prefix'));
+
+    expect(DB::table('webhook_deliveries')->count())->toBe(0);
+});
+
+it('a NULL customer_ref csak az ELŐTAG NÉLKÜLI végpontra megy — egy app nem lehet tulajdonosa egy neki soha át nem adott hivatkozásnak', function () {
+    Http::fake(['https://*' => Http::response('', 200)]);
+
+    $prefixed = $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+    $unprefixed = $this->endpoints->register('https://ventstudio.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => null,
+    ], outbox_event_id('null-ref'));
+
+    $rows = DB::table('webhook_deliveries')->get();
+
+    expect($rows)->toHaveCount(1)
+        ->and((string) $rows[0]->endpoint_id)->toBe($unprefixed->id)
+        ->and((string) $rows[0]->endpoint_id)->not->toBe($prefixed->id);
+});
+
+it('a "[forgotten]" customer_ref csak az ELŐTAG NÉLKÜLI végpontra megy', function () {
+    Http::fake(['https://*' => Http::response('', 200)]);
+
+    $prefixed = $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+    $unprefixed = $this->endpoints->register('https://ventstudio.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => '[forgotten]',
+    ], outbox_event_id('forgotten-ref'));
+
+    $rows = DB::table('webhook_deliveries')->get();
+
+    expect($rows)->toHaveCount(1)
+        ->and((string) $rows[0]->endpoint_id)->toBe($unprefixed->id);
+});
+
+it('a HIÁNYZÓ customer_ref kulcs minden feliratkozott végpontra megy, előtaggal is — a mai viselkedés marad', function () {
+    // Egy RÉGI (a bevezetés előtti alakú) `subscription.changed` payload, és
+    // minden más eseménytípus: nincs `customer_ref` kulcs a payloadban
+    // egyáltalán, tehát az előtag-szűrő nem tud dönteni — és nem is dönt.
+    Http::fake(['https://*' => Http::response('', 200)]);
+
+    $prefixed = $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+    $unprefixed = $this->endpoints->register('https://ventstudio.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-old',
+        'customer_id' => 'cust-old',
+        'from' => 'active',
+        'to' => 'past_due',
+    ], outbox_event_id('missing-key-both'));
+
+    $rows = DB::table('webhook_deliveries')->get();
+
+    expect($rows)->toHaveCount(2)
+        ->and($rows->pluck('endpoint_id')->map(fn ($id) => (string) $id)->sort()->values()->all())
+        ->toBe(collect([$prefixed->id, $unprefixed->id])->sort()->values()->all());
+});
+
+it('a customer_ref-et SOSEM hordozó eseménytípust az előtag-szűrő nem érinti', function () {
+    // `dunning.started` nincs a `customer_ref`-et publikáló listán (3.0.3) —
+    // egy előtaggal felvett végpont ugyanúgy megkapja, mint bármelyik másik
+    // eseményét, mert a payloadban a kulcs soha nincs jelen.
+    Http::fake(['https://ventcookie.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventcookie.test/hooks', ['dunning.started'], customerRefPrefix: 'ventcookie');
+
+    event(new OutboxEvent(
+        name: 'dunning.started',
+        payload: ['dunning_process_id' => 'd1', 'customer_id' => 'c1', 'failure_code' => 'card_declined'],
+        id: outbox_event_id('dunning-unfiltered'),
+        tenantId: $this->tenant->id,
+    ));
+
+    expect(DB::table('webhook_deliveries')->where('event_name', 'dunning.started')->count())->toBe(1);
+});
+
+it('érvénytelen előtag-formátumot elutasít regisztrációkor', function (string $invalid) {
+    expect(fn () => $this->endpoints->register(
+        'https://ventcookie.test/hooks',
+        ['subscription.changed'],
+        customerRefPrefix: $invalid,
+    ))->toThrow(InvalidArgumentException::class);
+})->with([
+    'nagybetű' => ['VentCookie'],
+    'szóköz' => ['vent cookie'],
+    'kettőspont — ez az ALAK, nem az ELŐTAG oszlopa' => ['vent:cookie'],
+    'számmal kezdődik' => ['1ventcookie'],
+    'üres szöveg' => [''],
+    // `$` a `^…$` alakban sort VÉGET jelent, nem SZÖVEG véget — egy záró
+    // sortörés előtt is illeszkedik. A PHP-oldali ellenőrzés enélkül átenged
+    // egy "ventcookie\n" alakú bemenetet, amit aztán a DB CHECK (ami a
+    // Postgres saját `~` operátorával, soronkénti illeszkedés nélkül fut)
+    // elutasít — de egy `QueryException` üzenetében, ami a nyers bemenetet
+    // viszi tovább, pont azt, amit ez a validáció meg akar előzni.
+    'záró sortörés' => ["ventcookie\n"],
+]);
+
+it('a MÁSIK bérlő UGYANAZT az előtagot használhatja, egymást nem látva', function () {
+    Http::fake(['https://*' => Http::response('', 200)]);
+
+    $alpha = $this->endpoints->register('https://alpha.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+
+    $beta = Tenant::create(['slug' => 'beta-prefix', 'name' => 'Beta', 'timezone' => 'UTC']);
+
+    $betaEndpoint = $this->context->runFor($beta->id, function (): string {
+        $endpoint = app(WebhookEndpoints::class)->register(
+            'https://beta.test/hooks',
+            ['subscription.changed'],
+            customerRefPrefix: 'ventcookie',
+        );
+
+        app(WebhookSender::class)->fanOut('subscription.changed', [
+            'subscription_id' => 'sub-1',
+            'customer_id' => 'cust-1',
+            'customer_ref' => 'ventcookie:beta-tenant',
+        ], outbox_event_id('tenant-isolation-prefix'));
+
+        return $endpoint->id;
+    });
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventcookie:alpha-tenant',
+    ], outbox_event_id('tenant-isolation-prefix'));
+
+    $this->context->runFor($beta->id, function () use ($betaEndpoint): void {
+        $rows = DB::table('webhook_deliveries')->get();
+
+        expect($rows)->toHaveCount(1)
+            ->and((string) $rows[0]->endpoint_id)->toBe($betaEndpoint);
+    });
+
+    expect(DB::table('webhook_deliveries')->count())->toBe(1)
+        ->and(DB::table('webhook_deliveries')->value('endpoint_id'))->not->toBe($betaEndpoint)
+        ->and($alpha->id)->not->toBe($betaEndpoint);
+});
+
+/**
+ * PR #96 review (HUMAN-QUEUE #101 followup): a szűrőnek a PUBLIKÁLT
+ * payloadon kell döntenie, mert `record()` is azt írja a sorba — egy
+ * `customer_ref` ami a nyers payloadban ott van, de az esemény
+ * `published_fields` listáján nincs rajta, SOSEM hagyja el a rendszert, tehát
+ * nem is szűrhet rá semmit.
+ */
+it('a szűrő a PUBLIKÁLT payloadon dönt, nem a nyersen — ami ki sem megy, azt nem tarthatja vissza', function () {
+    // `payment.succeeded` publikált mezői (config/ventpay.php) nem tartalmazzák
+    // a `customer_ref`-et — csak a `subscription.*`/`entitlement.changed` teszi.
+    Http::fake(['https://ventcookie.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventcookie.test/hooks', ['payment.succeeded'], customerRefPrefix: 'ventcookie');
+
+    $this->sender->fanOut('payment.succeeded', [
+        'payment_id' => 'pay-1',
+        'billing_document_id' => 'bd-1',
+        'customer_id' => 'cust-1',
+        'amount_minor' => 1_000,
+        'currency' => 'HUF',
+        // Nem publikált mező — a nyers payloadban ott van, de ez MÁS appé.
+        'customer_ref' => 'ventsign:not-mine',
+    ], outbox_event_id('published-not-raw'));
+
+    expect(DB::table('webhook_deliveries')->where('status', 'pending')->count())->toBe(1);
+
+    $payload = json_decode((string) DB::table('webhook_deliveries')->value('payload'), true);
+
+    expect($payload)->not->toHaveKey('customer_ref');
+});
+
+it('egy ÜRES SZÖVEG customer_ref csak az ELŐTAG NÉLKÜLI végpontra megy', function () {
+    // Nem `null`, nem `'[forgotten]'` — egyik különleges eset sem fedi, de a
+    // `str_starts_with('', 'ventcookie:')` magától is hamis, úgyhogy külön
+    // kezelés nélkül is a helyes oldalra esik.
+    Http::fake(['https://*' => Http::response('', 200)]);
+
+    $prefixed = $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+    $unprefixed = $this->endpoints->register('https://ventstudio.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => '',
+    ], outbox_event_id('empty-string-ref'));
+
+    $rows = DB::table('webhook_deliveries')->get();
+
+    expect($rows)->toHaveCount(1)
+        ->and((string) $rows[0]->endpoint_id)->toBe($unprefixed->id)
+        ->and((string) $rows[0]->endpoint_id)->not->toBe($prefixed->id);
+});
+
+it('az előtag 50 karakternél hosszabb nem lehet', function () {
+    expect(fn () => $this->endpoints->register(
+        'https://ventcookie.test/hooks',
+        ['subscription.changed'],
+        customerRefPrefix: str_repeat('a', 51),
+    ))->toThrow(InvalidArgumentException::class);
+});
+
+it('az 50 karakteres előtag még éppen elfogadott', function () {
+    $endpoint = $this->endpoints->register(
+        'https://ventcookie.test/hooks',
+        ['subscription.changed'],
+        customerRefPrefix: str_repeat('a', 50),
+    );
+
+    expect($endpoint->customerRefPrefix)->toBe(str_repeat('a', 50));
+});
+
+it('az érvénytelen előtag hibaüzenete NEM visszhangozza a bemenetet', function () {
+    $secret = 'VentCookie-Titkos-Belso-Azonosito';
+    $message = null;
+
+    try {
+        $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: $secret);
+    } catch (InvalidArgumentException $e) {
+        $message = $e->getMessage();
+    }
+
+    expect($message)->not->toBeNull()
+        ->and($message)->not->toContain($secret);
+});
+
+it('a webhook_endpoints tábla CHECK kényszere egy közvetlen INSERT-et is elutasít', function () {
+    $row = [
+        'id' => (string) Str::uuid(),
+        'tenant_id' => $this->tenant->id,
+        'url' => 'https://ventcookie.test/hooks',
+        'event_names' => json_encode(['subscription.changed']),
+        'secret_version' => 1,
+        'active' => true,
+        'customer_ref_prefix' => 'InvalidPrefix',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ];
+
+    expect(fn () => DB::transaction(fn () => DB::table('webhook_endpoints')->insert($row)))
+        ->toThrow(QueryException::class);
+});
+
+it('a webhook_endpoint.registered auditsora tartalmazza a customer_ref_prefix ÉRTÉKÉT', function () {
+    $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+
+    $row = DB::table('audit_logs')->where('action', 'webhook_endpoint.registered')->latest('created_at')->first();
+    $changes = json_decode((string) $row->changes, true);
+
+    expect($changes)->toHaveKey('customer_ref_prefix')
+        ->and($changes['customer_ref_prefix'])->toBe('ventcookie');
+});
+
+it('a webhook_endpoint.registered auditsora NULL-t rögzít, ha nincs beállítva előtag', function () {
+    $this->endpoints->register('https://ventstudio.test/hooks', ['subscription.changed']);
+
+    $row = DB::table('audit_logs')->where('action', 'webhook_endpoint.registered')->latest('created_at')->first();
+    $changes = json_decode((string) $row->changes, true);
+
+    expect($changes)->toHaveKey('customer_ref_prefix')
+        ->and($changes['customer_ref_prefix'])->toBeNull();
+});
+
+/**
+ * `setCustomerRefPrefix` — egy MEGLÉVŐ végpont előtagja módosítható a
+ * regisztráció után is (PR #96 review).
+ */
+it('setCustomerRefPrefix beállít egy előtagot egy korábban SZŰRETLEN végponton', function () {
+    Http::fake(['https://ventcookie.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed']);
+
+    $this->endpoints->setCustomerRefPrefix($endpoint->id, 'ventcookie', 'ops-anna');
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventsign:not-mine',
+    ], outbox_event_id('prefix-set-after-register'));
+
+    expect(DB::table('webhook_deliveries')->count())->toBe(0);
+});
+
+it('setCustomerRefPrefix(null) törli a szűrőt — a végpont ismét mindent megkap', function () {
+    Http::fake(['https://ventcookie.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+
+    $this->endpoints->setCustomerRefPrefix($endpoint->id, null, 'ops-anna');
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventsign:anybody',
+    ], outbox_event_id('prefix-cleared'));
+
+    expect(DB::table('webhook_deliveries')->count())->toBe(1);
+});
+
+it('setCustomerRefPrefix ugyanazt a formátumot és hosszkorlátot kényszeríti ki, mint a register', function (string $invalid) {
+    $endpoint = $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed']);
+
+    expect(fn () => $this->endpoints->setCustomerRefPrefix($endpoint->id, $invalid, 'ops-anna'))
+        ->toThrow(InvalidArgumentException::class);
+})->with([
+    'nagybetű' => ['VentCookie'],
+    'kettőspont' => ['vent:cookie'],
+    'túl hosszú' => [str_repeat('a', 51)],
+    'záró sortörés' => ["ventcookie\n"],
+]);
+
+it('a customer_ref_prefix módosítása auditált — a RÉGI és az ÚJ érték is a nyomban', function () {
+    $endpoint = $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+
+    $this->endpoints->setCustomerRefPrefix($endpoint->id, 'ventsign', 'ops-anna');
+
+    $row = DB::table('audit_logs')->where('action', 'webhook_endpoint.customer_ref_prefix_set')->latest('created_at')->first();
+    $changes = json_decode((string) $row->changes, true);
+
+    expect($changes['from'])->toBe('ventcookie')
+        ->and($changes['to'])->toBe('ventsign')
+        ->and($changes['requested_by'])->toBe('ops-anna');
+});
+
+it('a KÉZBESÍTÉS KÖZBEN MEGVÁLTOZOTT előtag megállítja a sorban álló kézbesítést, nem küldi ki', function () {
+    // A `fanOut` a feliratkozáskori előtaggal dönt; ha az előtag KÉSŐBB
+    // változik — admin állítja be, vagy épp törli —, a sorban már váró sor a
+    // RÉGI döntést viszi. Kiküldve egy olyan `customer_ref` menne egy
+    // végpontra, amit az már nem vállal magáénak — ezt `attempt()` ellenőrzi
+    // újra, ugyanúgy, ahogy a címet és az aktív állapotot is.
+    Http::fake(['https://ventcookie.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventsign:tenant_1',
+    ], outbox_event_id('prefix-changed-after-queue'));
+
+    $this->endpoints->setCustomerRefPrefix($endpoint->id, 'ventcookie', 'ops-anna');
+
+    $this->sender->deliverDue();
+
+    Http::assertNothingSent();
+
+    $row = DB::table('webhook_deliveries')->first();
+
+    expect($row->status)->toBe('dead_lettered')
+        ->and($row->failure)->toBe('customer_ref_prefix_mismatch')
+        ->and($row->dead_lettered_at)->not->toBeNull();
+});
+
+it('a kézbesítéskor MÉG mindig egyező előtagú sor rendesen kimegy', function () {
+    // Az ellenpélda az előzőhöz: az újraellenőrzés nem állít meg mindent, csak
+    // azt, ami ténylegesen nem egyezik.
+    Http::fake(['https://ventcookie.test/*' => Http::response('', 200)]);
+
+    $endpoint = $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventcookie:tenant_1',
+    ], outbox_event_id('prefix-still-matches'));
+
+    $this->sender->deliverDue();
+
+    expect(DB::table('webhook_deliveries')->value('status'))->toBe('delivered');
+    Http::assertSentCount(1);
+});
+
+/**
+ * PR #96 review, round 2 (HUMAN-QUEUE #101 followup): egy elfelejtett ügyfél
+ * — `ventpay:forget-customer` a tárolt payload `customer_ref`-jét
+ * `'[forgotten]'`-re írja (lásd `ForgetCustomerCommandTest` a valódi
+ * parancson keresztül) — a korábbi kóddal a generikus
+ * `customer_ref_prefix_mismatch`-csel állt meg, ami FÉLREVEZETŐ: a sor nem
+ * azért nem megy ki, mert egy MÁSIK appé a hivatkozás, hanem mert az ügyfelet
+ * elfelejtettük. Ez a teszt a réteget önmagában méri, a parancstól
+ * függetlenül, közvetlenül a tárolt payloadot írva át — ugyanaz a JSONB
+ * összefésülés, amit a parancs maga is végez.
+ */
+it('egy ELFELEJTETT ügyfél sorban álló kézbesítése SAJÁT hibakóddal áll meg: customer_forgotten', function () {
+    Http::fake(['https://ventcookie.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventcookie:tenant_1',
+    ], outbox_event_id('customer-forgotten-before-send'));
+
+    DB::table('webhook_deliveries')->update([
+        'payload' => DB::raw('payload || \'{"customer_ref":"[forgotten]"}\'::jsonb'),
+    ]);
+
+    $this->sender->deliverDue();
+
+    Http::assertNothingSent();
+
+    $row = DB::table('webhook_deliveries')->first();
+
+    expect($row->status)->toBe('dead_lettered')
+        ->and($row->failure)->toBe('customer_forgotten')
+        ->and($row->dead_lettered_at)->not->toBeNull();
+});
+
+it('egy ELFELEJTETT ügyfél kézbesítése az ELŐTAG NÉLKÜLI végpontra változatlanul kimegy', function () {
+    // Az előtag nélküli végpontnak sosem volt elvárható "tulajdonosi"
+    // állítása — ezt a réteg nem is kérdezi meg tőle, ahogy `null`/eltérő
+    // előtag esetén sem.
+    Http::fake(['https://ventstudio.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventstudio.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventcookie:tenant_1',
+    ], outbox_event_id('customer-forgotten-unprefixed'));
+
+    DB::table('webhook_deliveries')->update([
+        'payload' => DB::raw('payload || \'{"customer_ref":"[forgotten]"}\'::jsonb'),
+    ]);
+
+    $this->sender->deliverDue();
+
+    expect(DB::table('webhook_deliveries')->value('status'))->toBe('delivered');
+    Http::assertSentCount(1);
+});
+
+it('egy SIKERTELEN audit-írás VISSZAGÖRDÍTI az előtag-módosítást — egy tranzakcióban történik', function () {
+    // A `rotateSecret()` mintáját követve: egyetlen tranzakció, `lockForUpdate`
+    // a végpont során, az UPDATE és az audit EGYÜTT. Enélkül egy audit-hiba az
+    // UPDATE UTÁN hagyná a módosítást élve — a nyom azt mondaná, hogy sosem
+    // történt semmi, miközben a szűrő már az ÚJ előtaggal dolgozik.
+    $endpoint = $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+
+    app()->instance(AuditLog::class, new class implements AuditLog
+    {
+        public function record(string $action, string $resourceType, ?string $resourceId, AuditActor $actor, ?array $changes = null): void
+        {
+            if ($action === 'webhook_endpoint.customer_ref_prefix_set') {
+                throw new RuntimeException('simulated audit failure');
+            }
+        }
+
+        public function recordChange(string $action, string $resourceType, ?string $resourceId, AuditActor $actor, array $before, array $after): void {}
+    });
+    // `WebhookEndpoints` is `scoped`: already resolved once in `beforeEach`
+    // with the REAL `AuditLog` built in. Forgetting it is what makes the next
+    // resolution see the fake.
+    app()->forgetInstance(WebhookEndpoints::class);
+
+    expect(fn () => app(WebhookEndpoints::class)->setCustomerRefPrefix($endpoint->id, 'ventsign', 'ops-anna'))
+        ->toThrow(RuntimeException::class);
+
+    expect(DB::table('webhook_endpoints')->where('id', $endpoint->id)->value('customer_ref_prefix'))->toBe('ventcookie');
 });

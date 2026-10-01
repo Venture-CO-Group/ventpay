@@ -16,6 +16,17 @@ use InvalidArgumentException;
 
 final readonly class DatabaseWebhookDeadLetter implements WebhookDeadLetter
 {
+    /**
+     * The failure codes `HttpWebhookSender::attempt()` uses to stop a
+     * delivery the `customer_ref` filter refuses (HUMAN-QUEUE #101) —
+     * `customer_ref_prefix_mismatch` and `customer_forgotten`. Neither is an
+     * outage; resending either is handing a reference to an endpoint that
+     * does not own it.
+     *
+     * @var list<string>
+     */
+    private const CUSTOMER_REF_FAILURES = ['customer_ref_prefix_mismatch', 'customer_forgotten'];
+
     public function __construct(
         private DatabaseManager $database,
         private AuditLog $audit,
@@ -52,6 +63,22 @@ final readonly class DatabaseWebhookDeadLetter implements WebhookDeadLetter
             // Refused where the person is standing.
             throw new InvalidArgumentException(
                 "The endpoint for delivery {$deliveryId} is switched off; switch it on first."
+            );
+        }
+
+        if (in_array((string) $row->failure, self::CUSTOMER_REF_FAILURES, true)) {
+            // The same shape as the inactive-endpoint guard above, for the
+            // same reason (security review, PR #96): this row did not die of
+            // an outage, it died because the `customer_ref` filter decided
+            // this endpoint does not own it — another app's reference
+            // (`customer_ref_prefix_mismatch`), or a customer who no longer
+            // exists (`customer_forgotten`). Resending it would hand that
+            // reference to the endpoint anyway, the one thing the filter
+            // exists to prevent; `HttpWebhookSender::attempt()` re-checks and
+            // would stop it again, but refusing HERE tells the operator why,
+            // rather than letting them believe the resend worked.
+            throw new InvalidArgumentException(
+                "Webhook delivery {$deliveryId} was stopped by the customer_ref filter ({$row->failure}); it cannot be resent."
             );
         }
 

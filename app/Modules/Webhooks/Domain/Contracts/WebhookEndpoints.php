@@ -16,9 +16,17 @@ use App\Modules\Webhooks\Domain\WebhookEndpoint;
 interface WebhookEndpoints
 {
     /**
+     * `$customerRefPrefix` is the ONE family app this endpoint belongs to —
+     * e.g. `ventcookie` — and, once set, the only prefix whose
+     * `customer_ref` it is delivered (HUMAN-QUEUE #101; see
+     * `HttpWebhookSender::fanOut()` for what that means for `null`,
+     * `[forgotten]` and events that carry no `customer_ref` at all). Null,
+     * the default, keeps today's behaviour: every subscribed event, every
+     * `customer_ref`.
+     *
      * @param  list<string>  $eventNames
      */
-    public function register(string $url, array $eventNames, ?string $description = null): WebhookEndpoint;
+    public function register(string $url, array $eventNames, ?string $description = null, ?string $customerRefPrefix = null): WebhookEndpoint;
 
     /**
      * Endpoints that want this event, and are switched on.
@@ -30,6 +38,25 @@ interface WebhookEndpoints
     public function find(string $endpointId): WebhookEndpoint;
 
     public function deactivate(string $endpointId): void;
+
+    /**
+     * Change which family app's `customer_ref` an EXISTING endpoint owns, or
+     * remove the filter entirely (`null`) — `register()`'s
+     * `$customerRefPrefix` is a one-time choice otherwise, and a tenant
+     * onboarding a second family app onto an endpoint created before this
+     * filter existed would have no way to narrow it afterwards. Admin-gated,
+     * the same as `register()`, and audited with the old and the new value.
+     *
+     * `$actor` is a free-text "who asked", recorded alongside the change —
+     * the same reason `revealSigningKey()`'s `$readBy` is one: a console
+     * caller's ambient actor resolves to `system`, which on its own answers
+     * nothing.
+     *
+     * A delivery already queued under the OLD prefix is re-checked against
+     * the new one at send time, not re-filtered here — see
+     * `HttpWebhookSender::attempt()`.
+     */
+    public function setCustomerRefPrefix(string $endpointId, ?string $customerRefPrefix, string $actor): void;
 
     /**
      * Move to the next signing key.

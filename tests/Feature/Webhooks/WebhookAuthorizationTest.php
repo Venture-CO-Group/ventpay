@@ -54,6 +54,7 @@ function as_member(string ...$roles): void
 it('a rendszer minden műveletet elvégezhet — a parancsot futtató úgyis a platform titkait tartja', function () {
     $this->endpoints->rotateSecret($this->endpoint->id);
     expect($this->endpoints->revealSigningKey($this->endpoint->id, 'operátor'))->toBeString()->not->toBeEmpty();
+    $this->endpoints->setCustomerRefPrefix($this->endpoint->id, 'ventcookie', 'operátor');
     $this->endpoints->deactivate($this->endpoint->id);
 });
 
@@ -67,6 +68,22 @@ it('regisztrálni és kikapcsolni admin kell — a finance nem elég', function 
 
     expect($this->endpoints->register('https://hooks.example.com/c', ['subscription.created'])->url)->toBe('https://hooks.example.com/c');
     $this->endpoints->deactivate($this->endpoint->id);
+});
+
+it('az előtag módosítása admin kell — a finance nem elég, a szolgáltatás-kliens sem ér el semmit', function () {
+    as_member('finance');
+
+    expect(fn () => $this->endpoints->setCustomerRefPrefix($this->endpoint->id, 'ventcookie', 'Anna'))->toThrow(NotAllowed::class);
+
+    app(CurrentActor::class)->bind(AuditActor::serviceClient('ventsign'));
+
+    expect(fn () => $this->endpoints->setCustomerRefPrefix($this->endpoint->id, 'ventcookie', 'Anna'))->toThrow(NotAllowed::class);
+
+    as_member('admin');
+
+    $this->endpoints->setCustomerRefPrefix($this->endpoint->id, 'ventcookie', 'Anna');
+
+    expect($this->endpoints->find($this->endpoint->id)->customerRefPrefix)->toBe('ventcookie');
 });
 
 it('kulcsot forgatni és kiolvasni csak az owner — az admin sem', function () {

@@ -12,8 +12,10 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
+use App\Modules\Webhooks\Domain\Contracts\WebhookSender;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\Concerns\RebuildsSchemaWithoutTransaction;
 
@@ -300,6 +302,53 @@ it('kitisztítja a customer_ref-et az outbox_events és a webhook_deliveries pay
         ->and(json_decode((string) DB::table('webhook_deliveries')->where('id', $deliveryPending)->value('payload'), true)['customer_ref'])->toBe('[forgotten]')
         ->and(json_decode((string) DB::table('webhook_deliveries')->where('id', $deliveryDeadLettered)->value('payload'), true)['customer_ref'])->toBe('[forgotten]')
         ->and(json_decode((string) DB::table('webhook_deliveries')->where('id', $deliveryOther)->value('payload'), true)['customer_ref'])->toBe('ventstudio:tenant_99');
+});
+
+it('egy ELŐTAGGAL szűrt végpont sorban álló kézbesítése a FELEJTÉS után SAJÁT hibakóddal áll meg', function () {
+    // HUMAN-QUEUE #101 followup (PR #96 review, round 2): a parancs a már
+    // sorban álló kézbesítés `customer_ref`-jét `'[forgotten]'`-re írja (fent,
+    // "kitisztítja a customer_ref-et…"). Ha a végpont elő van véve egy
+    // előtagra, ez korábban egy FÉLREVEZETŐ `customer_ref_prefix_mismatch`-ként
+    // állt meg — a sor tényleg nem ment ki, de nem azért, mert a hivatkozás
+    // egy MÁSIK appé, hanem mert az ügyfelet elfelejtettük.
+    Http::fake(['https://ventstudio.test/*' => Http::response('', 200)]);
+
+    $customer = app(Customers::class)->create('Tóth Gábor', null, 'app:user-55')->id;
+
+    $now = now();
+    $endpointId = (string) Str::uuid();
+
+    DB::table('webhook_endpoints')->insert([
+        'id' => $endpointId, 'tenant_id' => $this->tenant->id, 'url' => 'https://ventstudio.test/hooks',
+        'event_names' => json_encode(['subscription.changed']), 'secret_version' => 1, 'active' => true,
+        'customer_ref_prefix' => 'ventstudio',
+        'created_at' => $now, 'updated_at' => $now,
+    ]);
+
+    $deliveryId = (string) Str::uuid();
+
+    DB::table('webhook_deliveries')->insert([
+        'id' => $deliveryId, 'tenant_id' => $this->tenant->id, 'endpoint_id' => $endpointId,
+        'event_id' => (string) Str::uuid(), 'event_name' => 'subscription.changed',
+        'payload' => json_encode(['subscription_id' => 'sub-1', 'customer_id' => $customer, 'customer_ref' => 'ventstudio:tenant_55']),
+        'status' => 'pending', 'attempts' => 0, 'dead_lettered_at' => null,
+        'created_at' => $now, 'updated_at' => $now,
+    ]);
+
+    Artisan::call('ventpay:forget-customer', ['customer' => $customer, '--tenant' => $this->tenant->id, '--force' => true]);
+
+    expect(json_decode((string) DB::table('webhook_deliveries')->where('id', $deliveryId)->value('payload'), true)['customer_ref'])
+        ->toBe('[forgotten]');
+
+    app(WebhookSender::class)->deliverDue();
+
+    Http::assertNothingSent();
+
+    $row = DB::table('webhook_deliveries')->where('id', $deliveryId)->first();
+
+    expect($row->status)->toBe('dead_lettered')
+        ->and($row->failure)->toBe('customer_forgotten')
+        ->and($row->dead_lettered_at)->not->toBeNull();
 });
 
 it('másodszor futtatva a customer_ref-kitisztítás is nullát jelent', function () {

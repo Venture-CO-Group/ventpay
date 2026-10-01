@@ -34,7 +34,21 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
         private EndpointSecret $secrets,
     ) {}
 
-    public function register(string $url, array $eventNames, ?string $description = null): WebhookEndpoint
+    /**
+     * The shape a `customer_ref_prefix` must have — a lowercase slug, the
+     * app-prefix half of `Customers\Domain\ExternalRef`'s format, never the
+     * `:<opaque-id>` half.
+     *
+     * `\z`, not `$` (security review, PR #96): PCRE's `$` matches at the end
+     * of the subject OR right before a trailing newline, so `$` alone lets
+     * `"ventcookie\n"` through — this check would pass it, and the database's
+     * own CHECK (`~`, no multiline behaviour to opt out of) would then be
+     * what refuses the row, with a `QueryException` whose message carries the
+     * raw input. `\z` matches only the true end, with no exception.
+     */
+    private const CUSTOMER_REF_PREFIX_FORMAT = '/^[a-z][a-z0-9-]*\z/';
+
+    public function register(string $url, array $eventNames, ?string $description = null, ?string $customerRefPrefix = null): WebhookEndpoint
     {
         // Behind the contract (HUMAN-QUEUE #58): where events go is where a
         // tenant's customer data goes.
@@ -75,6 +89,8 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
             throw new InvalidArgumentException('An endpoint has to be subscribed to at least one event.');
         }
 
+        $this->assertValidCustomerRefPrefix($customerRefPrefix);
+
         $id = (string) Str::uuid();
         $now = Date::now();
 
@@ -86,6 +102,7 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
             'event_names' => json_encode($names),
             'secret_version' => 1,
             'active' => true,
+            'customer_ref_prefix' => $customerRefPrefix,
             'created_at' => $now,
             'updated_at' => $now,
         ]);
@@ -97,10 +114,57 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
             actor: $this->actors->actor(),
             // The URL, never the key. The key is not stored and not derivable
             // from anything in this row.
-            changes: ['url' => $url, 'events' => $names],
+            changes: ['url' => $url, 'events' => $names, 'customer_ref_prefix' => $customerRefPrefix],
         );
 
-        return new WebhookEndpoint($id, $url, $names, 1, true, $description);
+        return new WebhookEndpoint($id, $url, $names, 1, true, $description, customerRefPrefix: $customerRefPrefix);
+    }
+
+    public function setCustomerRefPrefix(string $endpointId, ?string $customerRefPrefix, string $actor): void
+    {
+        // Admin-gated, the same operation class as `register()`: which
+        // family app an endpoint's events go to is the same decision either
+        // way, made once at registration or revised later.
+        $this->authorization->require('admin', 'webhook_endpoint.set_customer_ref_prefix');
+
+        $this->assertValidCustomerRefPrefix($customerRefPrefix);
+
+        // One transaction, `lockForUpdate`, the audit INSIDE it — the same
+        // shape as `rotateSecret()` (PR #96 review, round 2). A plain
+        // `find()` before the `UPDATE` reads the row unlocked: a concurrent
+        // change between that read and this write would make the audit's
+        // `from` a value the row never actually held at the moment of this
+        // write, and a failed audit AFTER a committed `UPDATE` would leave
+        // the prefix changed with no trail saying so. Inside one
+        // transaction, the lock makes `$from` exactly what this write
+        // overwrote, and an audit failure takes the `UPDATE` down with it.
+        $this->database->connection()->transaction(function () use ($endpointId, $customerRefPrefix, $actor): void {
+            $row = $this->endpoints()->where('id', $endpointId)->lockForUpdate()->first();
+
+            if ($row === null) {
+                throw new InvalidArgumentException("No webhook endpoint {$endpointId} in this tenant.");
+            }
+
+            $from = $row->customer_ref_prefix === null ? null : (string) $row->customer_ref_prefix;
+
+            $this->endpoints()->where('id', $endpointId)->update([
+                'customer_ref_prefix' => $customerRefPrefix,
+                'updated_at' => Date::now(),
+            ]);
+
+            // `record()`, not `recordChange()`: the trail needs `$actor` — a
+            // free-text "who asked", the same reason `revealSigningKey()`'s
+            // `$readBy` is one — alongside the old and new value, and
+            // `recordChange()` has no slot for a field that is not itself
+            // part of the before/after diff.
+            $this->audit->record(
+                action: 'webhook_endpoint.customer_ref_prefix_set',
+                resourceType: 'webhook_endpoint',
+                resourceId: $endpointId,
+                actor: $this->actors->actor(),
+                changes: ['from' => $from, 'to' => $customerRefPrefix, 'requested_by' => $actor],
+            );
+        });
     }
 
     public function revealSigningKey(string $endpointId, string $readBy): string
@@ -211,6 +275,33 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
         });
     }
 
+    /**
+     * `null` is always valid — unconfigured — and left alone (PR #96 review).
+     * The message never echoes `$customerRefPrefix` back: it travels to the
+     * log, `failed_jobs` and error reports, the same reason
+     * `Customers\Domain\ExternalRef::assertValid()` does not quote its input
+     * either, and nothing says a caller's typo in this field is not,
+     * occasionally, something that should not have been typed there at all.
+     */
+    private function assertValidCustomerRefPrefix(?string $customerRefPrefix): void
+    {
+        if ($customerRefPrefix === null) {
+            return;
+        }
+
+        if (strlen($customerRefPrefix) > 50) {
+            // The column's width, said as a sentence — same reason as the
+            // URL length check above.
+            throw new InvalidArgumentException('A customer_ref prefix is at most 50 characters.');
+        }
+
+        if (preg_match(self::CUSTOMER_REF_PREFIX_FORMAT, $customerRefPrefix) !== 1) {
+            throw new InvalidArgumentException(
+                "A customer_ref prefix is a lowercase slug — expected to match '^[a-z][a-z0-9-]*$'."
+            );
+        }
+    }
+
     private function hydrate(object $row): WebhookEndpoint
     {
         /** @var list<string> $names */
@@ -224,6 +315,7 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
             active: (bool) $row->active,
             description: $row->description === null ? null : (string) $row->description,
             rotatedAt: $row->secret_rotated_at === null ? null : Carbon::parse((string) $row->secret_rotated_at),
+            customerRefPrefix: $row->customer_ref_prefix === null ? null : (string) $row->customer_ref_prefix,
         );
     }
 
