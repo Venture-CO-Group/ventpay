@@ -31,9 +31,9 @@ final readonly class ServiceClientRef
 
     public function isRevoked(): bool
     {
-        // `lte(now())`, not strictly past (SHOULD #3, wizard packet 1
-        // review): a revocation dated exactly now has happened, and
-        // `isPast()`'s strict `<` would leave it one tick away from counting.
-        return $this->revokedAt !== null && ! $this->revokedAt->isFuture();
+        // Any revokedAt counts — the same single definition as the Eloquent
+        // model, prefixIsLive() and the prefix partial index (PR #98 security
+        // review).
+        return $this->revokedAt !== null;
     }
 }
