@@ -154,15 +154,13 @@ kulcsa, nem ember által olvasható név. Egyetlen kivétel az alak alól a
   szabály (lent) amúgy is kiszűri.
 
 **Egy fogyasztó app csak a SAJÁT előtagú `customer_ref`-eket dolgozza fel, a
-többit figyelmen kívül hagyja.** Egy bérlő MINDEN feliratkozott végpontja
-megkapja a jogosultság- és előfizetés-eseményeket — a `customer_ref` NEM egy
-szűrő a kézbesítésben, hanem egy mező a payloadban. Ha ugyanazon a bérlőn két
-család-app fut, mindkettő végpontja látja a másik app hivatkozását is; ez a
-ventPay szándékos, dokumentált viselkedése (HUMAN-QUEUE #101 — végpontonkénti
-app-/előtag-szűrő tulajdonosi döntésre vár), és amíg ez nem változik, a
-szűrésnek a fogyasztó oldalon kell történnie: egy `ventsign:…` előtagú
-hivatkozású eseményt a ventCookie kódja nézze meg és lépjen tovább, ne
-próbálja értelmezni.
+többit figyelmen kívül hagyja — ez AKKOR IS igaz marad, ha a végponton be van
+állítva az előtag-szűrő (3.0.4).** A szűrő a legtöbb keresztbe-látást
+megszünteti, de nem helyettesíti az alkalmazás saját ellenőrzését: egy
+hiányzó `customer_ref` kulcsú esemény (lásd lent) a szűrővel ELLÁTOTT
+végpontra is megérkezik, mert a szűrő egy hiányzó kulcsból nem tud dönteni.
+Egy `ventsign:…` előtagú hivatkozású eseményt a ventCookie kódja nézze meg és
+lépjen tovább, ne próbálja értelmezni.
 
 **A `customer_ref` NEM felhatalmazási alap — csak azt mondja meg, KIT
 kérdezz vissza.** Az, hogy egy esemény a te előtagoddal érkezett, nem
@@ -200,6 +198,50 @@ eseményre** — ez nem újdonság, csak most van kimondva egy helyen:
    állapotot**: egy 404 jele lehet egy elgépelt vagy még be nem állított
    `customer_ref`-nek is, és egy ilyen válasz alapján törölt vagy nullázott
    helyi rekord egy elírás miatt veszíti el a hozzáférését.
+
+### 3.0.4 Végpontonkénti `customer_ref`-előtag szűrő (HUMAN-QUEUE #101, tulajdonosi döntés, 2026-10-01)
+
+A 3.0.3-as szakasz nyitva hagyta: egy bérlő minden feliratkozott végpontja
+megkapta a jogosultság- és előfizetés-eseményeket, akkor is, ha a
+`customer_ref` egy MÁSIK család-appé volt — a ventSign végpontja látta a
+ventCookie saját bérlő-leképezését, és fordítva. A döntés: **végpontonkénti
+szűrő a kézbesítésben**, nem csak a fogyasztó oldali figyelmen-kívül-hagyás.
+
+**Hogyan állítható be.** Egy végpont regisztrálásakor (`WebhookEndpoints::register()`
+— ma admin-jogosultsággal futó kontraktushívás, ugyanaz a hívó, mint aki az
+URL-t és az eseménylistát adja) megadható egy `customer_ref_prefix`: egy
+kisbetűs szlug, pl. `ventcookie` — **az `<app-előtag>:<opak-azonosító>` alak
+ELŐTAG fele, kettőspont nélkül**, alakja `^[a-z][a-z0-9-]*$`. `null` (az
+alapértelmezés) azt jelenti, hogy a végpont nincs beállítva a szűrőre, és a
+MAI viselkedést kapja: minden feliratkozott eseményt megkap, `customer_ref`-fel
+együtt, válogatás nélkül. Egy meglévő végpont ettől a migrációtól nem veszít
+forgalmat.
+
+**Mit csinál a szűrő egy ELŐTAGGAL beállított végponttel** (a döntés a
+leképezés 4 esetére, kimondva — `HttpWebhookSender::fanOut()`):
+
+| A payload `customer_ref` mezője | Kézbesítve ELŐTAGOS végpontra? | Miért |
+|---|---|---|
+| hiányzik (a kulcs nincs a payloadban) | **igen** | minden más eseménytípus, és egy `customer_ref` bevezetése ELŐTTI régi `subscription.*`/`entitlement.changed` payload idetartozik — a szűrő egy hiányzó kulcsból nem tud dönteni, tehát nem is dönt: a mai viselkedés marad, MINDEN feliratkozott végpontra, előtagosra is |
+| `null` (a kulcs ott van, az érték üres) | **nem** | a szűrő NEM tud dönteni KÉRDÉS nélkül: ennek az ügyfélnek nincs hivatkozása nálunk, tehát egyetlen appnak sincs rá igénye — csak az ELŐTAG NÉLKÜLI (nem szűrt) végpontokra megy |
+| `'[forgotten]'` | **nem** | ugyanaz az ok, elfelejtett ügyfélre — csak az ELŐTAG NÉLKÜLI végpontokra megy |
+| `'<prefix>:…'`, pontosan a végpont saját előtagjával | **igen** | ez a végpont magáé |
+| bármilyen más előtag, pl. `'<prefix>2:…'` vagy egy másik appé | **nem** | nem ez a végpont magáé — és a `<prefix>2:…` NEM egyezés: az összehasonlítás `<prefix>:`-re megy, a kettősponttal együtt, úgyhogy egy hosszabb előtag nem szivárog át |
+
+**A `null` és `'[forgotten]'` eset indoklása, kimondva:** egy app nem lehet
+tulajdonosa egy neki soha át nem adott hivatkozásnak. Ha egy ügyfélnek nincs
+`customer_ref`-je (vagy mert sosem adtak át egyet `create()`-kor, vagy mert
+elfelejtettük), egyik előtaggal szűrt végpont sem az övé — az esemény ettől
+még eljut minden ELŐTAG NÉLKÜLI, szűretlen végpontra, pont úgy, mint ma.
+
+**Ami NEM változik.** A szűrő a `customer_ref`-et NEM a tartalma, hanem a
+JELENLÉTE alapján engedi át, amikor nincs mire szűrnie: a `customer_ref`-et
+sosem hordozó eseménytípusok (pl. `payment.succeeded`, `dunning.*`,
+`billing_document.*`) a szűrővel ellátott végpontra is ugyanúgy mennek, mint
+eddig. A 3.0.3-ban leírt fogyasztói ellenőrzés (3. pont: „nézd meg a
+`customer_ref` előtagját, és ha nem a tiéd, állj meg itt") továbbra is
+KÖTELEZŐ — a szűrő a keresztbe-látást megszünteti a leggyakoribb esetben, de a
+hiányzó-kulcs eset miatt nem helyettesíti az alkalmazás saját döntését.
 
 ## 3.1 Kulcsforgatás — és ami szivárgáskor történik
 

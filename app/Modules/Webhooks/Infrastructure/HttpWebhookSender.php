@@ -48,6 +48,15 @@ final readonly class HttpWebhookSender implements WebhookSender
 {
     private const SNIPPET = 500;
 
+    /**
+     * The placeholder `ventpay:forget-customer` leaves inside an
+     * already-stored delivery's payload (`VentpayForgetCustomerCommand`) —
+     * same literal, kept here rather than imported, because a console
+     * command is not a Domain contract and this class does not cross a
+     * module boundary to read one.
+     */
+    private const FORGOTTEN_CUSTOMER_REF = '[forgotten]';
+
     public function __construct(
         private DatabaseManager $database,
         private TenantContext $tenants,
@@ -62,6 +71,10 @@ final readonly class HttpWebhookSender implements WebhookSender
         $recorded = 0;
 
         foreach ($this->endpoints->listeningFor($eventName) as $endpoint) {
+            if (! $this->wantsCustomerRef($endpoint, $payload)) {
+                continue;
+            }
+
             if ($this->record($endpoint, $eventName, $payload, $eventId)) {
                 $recorded++;
             }
@@ -156,6 +169,52 @@ final readonly class HttpWebhookSender implements WebhookSender
                 'next_attempt_at' => Date::now()->addSeconds($lease),
                 'updated_at' => Date::now(),
             ]) === 1;
+    }
+
+    /**
+     * Whether this endpoint may see THIS event's `customer_ref`
+     * (HUMAN-QUEUE #101) — a filter on top of `listeningFor()`'s event-name
+     * subscription, not a replacement for it.
+     *
+     * An endpoint with no `customerRefPrefix` is unconfigured, and keeps the
+     * behaviour every endpoint had before this filter existed: it sees
+     * everything it is subscribed to, `customer_ref` included.
+     *
+     * An endpoint WITH a prefix narrows that, and only for events that carry
+     * a `customer_ref` key at all:
+     *
+     * - the key is ABSENT — another event type, or a `subscription.*`/
+     *   `entitlement.changed` payload from before M6 family-integration —
+     *   and the filter cannot decide, so it does not: delivered, same as to
+     *   an unconfigured endpoint (docs/webhook-consumers.md 3.0.4).
+     * - the value is `null` (the customer carries no reference) or
+     *   `'[forgotten]'` (the customer did, and was forgotten): withheld. A
+     *   prefixed endpoint claims ownership of references shaped
+     *   `<its-prefix>:…`; neither value is one, and an app cannot own a
+     *   reference it was never given.
+     * - anything else: delivered only if it reads `<prefix>:`, the exact
+     *   prefix and the separator — `ventcookie` must not match
+     *   `ventcookie2:…`, another app's own reference.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function wantsCustomerRef(WebhookEndpoint $endpoint, array $payload): bool
+    {
+        if ($endpoint->customerRefPrefix === null) {
+            return true;
+        }
+
+        if (! array_key_exists('customer_ref', $payload)) {
+            return true;
+        }
+
+        $customerRef = $payload['customer_ref'];
+
+        if ($customerRef === null || $customerRef === self::FORGOTTEN_CUSTOMER_REF) {
+            return false;
+        }
+
+        return is_string($customerRef) && str_starts_with($customerRef, $endpoint->customerRefPrefix.':');
     }
 
     /**

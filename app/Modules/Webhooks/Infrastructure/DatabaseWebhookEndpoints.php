@@ -34,7 +34,14 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
         private EndpointSecret $secrets,
     ) {}
 
-    public function register(string $url, array $eventNames, ?string $description = null): WebhookEndpoint
+    /**
+     * The shape a `customer_ref_prefix` must have — a lowercase slug, the
+     * app-prefix half of `Customers\Domain\ExternalRef`'s format, never the
+     * `:<opaque-id>` half.
+     */
+    private const CUSTOMER_REF_PREFIX_FORMAT = '/^[a-z][a-z0-9-]*$/';
+
+    public function register(string $url, array $eventNames, ?string $description = null, ?string $customerRefPrefix = null): WebhookEndpoint
     {
         // Behind the contract (HUMAN-QUEUE #58): where events go is where a
         // tenant's customer data goes.
@@ -75,6 +82,17 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
             throw new InvalidArgumentException('An endpoint has to be subscribed to at least one event.');
         }
 
+        if ($customerRefPrefix !== null && preg_match(self::CUSTOMER_REF_PREFIX_FORMAT, $customerRefPrefix) !== 1) {
+            // Said as a sentence, same reason as the URL checks above: past
+            // this the insert fails on the database's own CHECK, with a
+            // constraint name the caller cannot act on. A lowercase slug
+            // only — the app-prefix half of `ExternalRef`'s format, never
+            // the `:<opaque-id>` half, which has no place on this row at all.
+            throw new InvalidArgumentException(
+                "A customer_ref prefix is a lowercase slug — expected to match '^[a-z][a-z0-9-]*$', got '{$customerRefPrefix}'."
+            );
+        }
+
         $id = (string) Str::uuid();
         $now = Date::now();
 
@@ -86,6 +104,7 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
             'event_names' => json_encode($names),
             'secret_version' => 1,
             'active' => true,
+            'customer_ref_prefix' => $customerRefPrefix,
             'created_at' => $now,
             'updated_at' => $now,
         ]);
@@ -97,10 +116,10 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
             actor: $this->actors->actor(),
             // The URL, never the key. The key is not stored and not derivable
             // from anything in this row.
-            changes: ['url' => $url, 'events' => $names],
+            changes: ['url' => $url, 'events' => $names, 'customer_ref_prefix' => $customerRefPrefix],
         );
 
-        return new WebhookEndpoint($id, $url, $names, 1, true, $description);
+        return new WebhookEndpoint($id, $url, $names, 1, true, $description, customerRefPrefix: $customerRefPrefix);
     }
 
     public function revealSigningKey(string $endpointId, string $readBy): string
@@ -224,6 +243,7 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
             active: (bool) $row->active,
             description: $row->description === null ? null : (string) $row->description,
             rotatedAt: $row->secret_rotated_at === null ? null : Carbon::parse((string) $row->secret_rotated_at),
+            customerRefPrefix: $row->customer_ref_prefix === null ? null : (string) $row->customer_ref_prefix,
         );
     }
 

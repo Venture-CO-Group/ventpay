@@ -16,9 +16,17 @@ use App\Modules\Webhooks\Domain\WebhookEndpoint;
 interface WebhookEndpoints
 {
     /**
+     * `$customerRefPrefix` is the ONE family app this endpoint belongs to —
+     * e.g. `ventcookie` — and, once set, the only prefix whose
+     * `customer_ref` it is delivered (HUMAN-QUEUE #101; see
+     * `HttpWebhookSender::fanOut()` for what that means for `null`,
+     * `[forgotten]` and events that carry no `customer_ref` at all). Null,
+     * the default, keeps today's behaviour: every subscribed event, every
+     * `customer_ref`.
+     *
      * @param  list<string>  $eventNames
      */
-    public function register(string $url, array $eventNames, ?string $description = null): WebhookEndpoint;
+    public function register(string $url, array $eventNames, ?string $description = null, ?string $customerRefPrefix = null): WebhookEndpoint;
 
     /**
      * Endpoints that want this event, and are switched on.
