@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Platform\Domain\Audit\AuditActor;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -1244,4 +1246,94 @@ it('a kézbesítéskor MÉG mindig egyező előtagú sor rendesen kimegy', funct
 
     expect(DB::table('webhook_deliveries')->value('status'))->toBe('delivered');
     Http::assertSentCount(1);
+});
+
+/**
+ * PR #96 review, round 2 (HUMAN-QUEUE #101 followup): egy elfelejtett ügyfél
+ * — `ventpay:forget-customer` a tárolt payload `customer_ref`-jét
+ * `'[forgotten]'`-re írja (lásd `ForgetCustomerCommandTest` a valódi
+ * parancson keresztül) — a korábbi kóddal a generikus
+ * `customer_ref_prefix_mismatch`-csel állt meg, ami FÉLREVEZETŐ: a sor nem
+ * azért nem megy ki, mert egy MÁSIK appé a hivatkozás, hanem mert az ügyfelet
+ * elfelejtettük. Ez a teszt a réteget önmagában méri, a parancstól
+ * függetlenül, közvetlenül a tárolt payloadot írva át — ugyanaz a JSONB
+ * összefésülés, amit a parancs maga is végez.
+ */
+it('egy ELFELEJTETT ügyfél sorban álló kézbesítése SAJÁT hibakóddal áll meg: customer_forgotten', function () {
+    Http::fake(['https://ventcookie.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventcookie:tenant_1',
+    ], outbox_event_id('customer-forgotten-before-send'));
+
+    DB::table('webhook_deliveries')->update([
+        'payload' => DB::raw('payload || \'{"customer_ref":"[forgotten]"}\'::jsonb'),
+    ]);
+
+    $this->sender->deliverDue();
+
+    Http::assertNothingSent();
+
+    $row = DB::table('webhook_deliveries')->first();
+
+    expect($row->status)->toBe('dead_lettered')
+        ->and($row->failure)->toBe('customer_forgotten')
+        ->and($row->dead_lettered_at)->not->toBeNull();
+});
+
+it('egy ELFELEJTETT ügyfél kézbesítése az ELŐTAG NÉLKÜLI végpontra változatlanul kimegy', function () {
+    // Az előtag nélküli végpontnak sosem volt elvárható "tulajdonosi"
+    // állítása — ezt a réteg nem is kérdezi meg tőle, ahogy `null`/eltérő
+    // előtag esetén sem.
+    Http::fake(['https://ventstudio.test/*' => Http::response('', 200)]);
+
+    $this->endpoints->register('https://ventstudio.test/hooks', ['subscription.changed']);
+
+    $this->sender->fanOut('subscription.changed', [
+        'subscription_id' => 'sub-1',
+        'customer_id' => 'cust-1',
+        'customer_ref' => 'ventcookie:tenant_1',
+    ], outbox_event_id('customer-forgotten-unprefixed'));
+
+    DB::table('webhook_deliveries')->update([
+        'payload' => DB::raw('payload || \'{"customer_ref":"[forgotten]"}\'::jsonb'),
+    ]);
+
+    $this->sender->deliverDue();
+
+    expect(DB::table('webhook_deliveries')->value('status'))->toBe('delivered');
+    Http::assertSentCount(1);
+});
+
+it('egy SIKERTELEN audit-írás VISSZAGÖRDÍTI az előtag-módosítást — egy tranzakcióban történik', function () {
+    // A `rotateSecret()` mintáját követve: egyetlen tranzakció, `lockForUpdate`
+    // a végpont során, az UPDATE és az audit EGYÜTT. Enélkül egy audit-hiba az
+    // UPDATE UTÁN hagyná a módosítást élve — a nyom azt mondaná, hogy sosem
+    // történt semmi, miközben a szűrő már az ÚJ előtaggal dolgozik.
+    $endpoint = $this->endpoints->register('https://ventcookie.test/hooks', ['subscription.changed'], customerRefPrefix: 'ventcookie');
+
+    app()->instance(AuditLog::class, new class implements AuditLog
+    {
+        public function record(string $action, string $resourceType, ?string $resourceId, AuditActor $actor, ?array $changes = null): void
+        {
+            if ($action === 'webhook_endpoint.customer_ref_prefix_set') {
+                throw new RuntimeException('simulated audit failure');
+            }
+        }
+
+        public function recordChange(string $action, string $resourceType, ?string $resourceId, AuditActor $actor, array $before, array $after): void {}
+    });
+    // `WebhookEndpoints` is `scoped`: already resolved once in `beforeEach`
+    // with the REAL `AuditLog` built in. Forgetting it is what makes the next
+    // resolution see the fake.
+    app()->forgetInstance(WebhookEndpoints::class);
+
+    expect(fn () => app(WebhookEndpoints::class)->setCustomerRefPrefix($endpoint->id, 'ventsign', 'ops-anna'))
+        ->toThrow(RuntimeException::class);
+
+    expect(DB::table('webhook_endpoints')->where('id', $endpoint->id)->value('customer_ref_prefix'))->toBe('ventcookie');
 });

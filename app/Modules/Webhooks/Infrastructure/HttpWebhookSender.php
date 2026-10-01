@@ -309,8 +309,23 @@ final readonly class HttpWebhookSender implements WebhookSender
         }
 
         $document = (string) $row->payload;
+        $decoded = (array) json_decode($document, true);
 
-        if (! $this->wantsCustomerRef($endpoint, (array) json_decode($document, true))) {
+        if ($endpoint->customerRefPrefix !== null && ($decoded['customer_ref'] ?? null) === self::FORGOTTEN_CUSTOMER_REF) {
+            // Distinguished from the generic mismatch below (PR #96 review,
+            // round 2): `ventpay:forget-customer` rewrote this ALREADY-QUEUED
+            // delivery's `customer_ref` while it sat waiting, the same way it
+            // rewrites `outbox_events`. The row still must not be sent — a
+            // forgotten customer's reference is nobody's to receive — but the
+            // cause is not that another app's reference slipped in here; it
+            // is that this one no longer exists. `customer_ref_prefix_mismatch`
+            // would tell whoever reads the dead letter the wrong story.
+            $this->stop($row, $attempts, 'customer_forgotten');
+
+            return false;
+        }
+
+        if (! $this->wantsCustomerRef($endpoint, $decoded)) {
             // The prefix was set — or changed — AFTER this delivery was
             // queued (`setCustomerRefPrefix`, PR #96 review): `fanOut()`
             // decided under the OLD configuration, and the row has been

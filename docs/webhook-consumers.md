@@ -225,7 +225,11 @@ Egy ekkor MÁR SORBAN ÁLLÓ, de még ki nem küldött kézbesítés a RÉGI el�
 lett felvéve; a kézbesítéskor `HttpWebhookSender::attempt()` ÚJRA megnézi az
 aktuális előtagot, és ha az már nem egyezik, a sort leállítja
 (`dead_lettered`, `customer_ref_prefix_mismatch`) — nem küldi ki, és nem is
-próbálja újra. Ugyanez a vészfék, mint amit egy kikapcsolt végpont kap.
+próbálja újra. Ugyanez a vészfék, mint amit egy kikapcsolt végpont kap. Ha a
+sorban álló kézbesítés `customer_ref`-je időközben `'[forgotten]'`-re
+változott (`ventpay:forget-customer` írta át) — nem pedig egy másik előtagra —,
+a végpont külön hibakódot kap (`customer_forgotten`): az ELŐTAGGAL rendelkező
+tulajdonos app az elfelejtett ügyfél még sorban álló eseményeit SEM kapja meg.
 
 **Mit csinál a szűrő egy ELŐTAGGAL beállított végponttel** (a döntés a
 leképezés 4 esetére, kimondva — `HttpWebhookSender::fanOut()`):

@@ -122,25 +122,42 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
 
         $this->assertValidCustomerRefPrefix($customerRefPrefix);
 
-        $endpoint = $this->find($endpointId);
+        // One transaction, `lockForUpdate`, the audit INSIDE it — the same
+        // shape as `rotateSecret()` (PR #96 review, round 2). A plain
+        // `find()` before the `UPDATE` reads the row unlocked: a concurrent
+        // change between that read and this write would make the audit's
+        // `from` a value the row never actually held at the moment of this
+        // write, and a failed audit AFTER a committed `UPDATE` would leave
+        // the prefix changed with no trail saying so. Inside one
+        // transaction, the lock makes `$from` exactly what this write
+        // overwrote, and an audit failure takes the `UPDATE` down with it.
+        $this->database->connection()->transaction(function () use ($endpointId, $customerRefPrefix, $actor): void {
+            $row = $this->endpoints()->where('id', $endpointId)->lockForUpdate()->first();
 
-        $this->endpoints()->where('id', $endpointId)->update([
-            'customer_ref_prefix' => $customerRefPrefix,
-            'updated_at' => Date::now(),
-        ]);
+            if ($row === null) {
+                throw new InvalidArgumentException("No webhook endpoint {$endpointId} in this tenant.");
+            }
 
-        // `record()`, not `recordChange()`: the trail needs `$actor` — a
-        // free-text "who asked", the same reason `revealSigningKey()`'s
-        // `$readBy` is one (HUMAN-QUEUE #101 review, PR #96) — alongside the
-        // old and new value, and `recordChange()` has no slot for a field
-        // that is not itself part of the before/after diff.
-        $this->audit->record(
-            action: 'webhook_endpoint.customer_ref_prefix_set',
-            resourceType: 'webhook_endpoint',
-            resourceId: $endpointId,
-            actor: $this->actors->actor(),
-            changes: ['from' => $endpoint->customerRefPrefix, 'to' => $customerRefPrefix, 'requested_by' => $actor],
-        );
+            $from = $row->customer_ref_prefix === null ? null : (string) $row->customer_ref_prefix;
+
+            $this->endpoints()->where('id', $endpointId)->update([
+                'customer_ref_prefix' => $customerRefPrefix,
+                'updated_at' => Date::now(),
+            ]);
+
+            // `record()`, not `recordChange()`: the trail needs `$actor` — a
+            // free-text "who asked", the same reason `revealSigningKey()`'s
+            // `$readBy` is one — alongside the old and new value, and
+            // `recordChange()` has no slot for a field that is not itself
+            // part of the before/after diff.
+            $this->audit->record(
+                action: 'webhook_endpoint.customer_ref_prefix_set',
+                resourceType: 'webhook_endpoint',
+                resourceId: $endpointId,
+                actor: $this->actors->actor(),
+                changes: ['from' => $from, 'to' => $customerRefPrefix, 'requested_by' => $actor],
+            );
+        });
     }
 
     public function revealSigningKey(string $endpointId, string $readBy): string
