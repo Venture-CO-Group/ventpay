@@ -68,7 +68,14 @@ final class ApplyDisputeLost implements ShouldBeUnique, ShouldQueue
         public readonly string $subscriptionId,
     ) {
         $this->onQueue(self::QUEUE);
-        $this->tries = (int) Config::get('ventpay.dunning.dispute_lost_retry.max_attempts', 7);
+
+        // DERIVED from the backoff schedule (PR #102 review, round 4,
+        // security NIT), never an independent number: one wait precedes
+        // each retry, so N waits means N+1 total attempts — the first,
+        // immediate one, plus a retry after every wait. Keeping `tries` as
+        // its own config value let it drift from the array that actually
+        // describes the schedule; this way the two cannot disagree.
+        $this->tries = count($this->backoff()) + 1;
     }
 
     /**

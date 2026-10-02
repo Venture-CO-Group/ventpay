@@ -858,14 +858,22 @@ return [
          * its own backoff instead, decoupled from everyone else who is also
          * listening for this event.
          *
-         * Six steps, about 171 minutes (2 h 51 m) end to end — comfortably
-         * past the hourly trial sweep (`endExpiredTrials()`) this schedule
-         * exists for in the first place: the second step alone (5 m) already
-         * covers one tick most of the time, and the fourth (30 m) covers it
-         * even starting right after a sweep just ran.
+         * ONLY the schedule is configured here (PR #102 review, round 4,
+         * security NIT) — `ApplyDisputeLost::$tries` is DERIVED from its own
+         * length (`count($backoff) + 1`: one wait before each retry, plus the
+         * first, immediate attempt), rather than kept as an independent
+         * number that could silently drift from the array it describes. A
+         * sixth backoff entry here always means a seventh attempt, never a
+         * number to remember to update in two places.
+         *
+         * Six waits, about 171 minutes (2 h 51 m) end to end across seven
+         * attempts — comfortably past the hourly trial sweep
+         * (`endExpiredTrials()`) this schedule exists for in the first
+         * place: the second wait alone (5 m) already covers one tick most of
+         * the time, and the fourth (30 m) covers it even starting right
+         * after a sweep just ran.
          */
         'dispute_lost_retry' => [
-            'max_attempts' => (int) env('DUNNING_DISPUTE_LOST_MAX_ATTEMPTS', 7),
             'backoff_seconds' => [60, 300, 900, 1800, 3600, 3600],
         ],
     ],

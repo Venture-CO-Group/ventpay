@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Dunning\Application;
 
+use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Subscriptions\Domain\ConcurrentStateChange;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\ForbiddenTransition;
@@ -26,6 +27,17 @@ use Illuminate\Support\Facades\Log;
  * step re-reads the subscription's current state before deciding whether
  * there is anything left to do.
  *
+ * THE OFFBOARDED CHECK LIVES HERE TOO (PR #102 review, round 4, security
+ * BLOCKER): it used to live only in the listener's own, first synchronous
+ * attempt — which answers for the moment the dispute was lost, not for
+ * whenever a RETRY actually runs. `ApplyDisputeLost`'s own retry window is
+ * up to the backoff schedule's full length, and a tenant offboarded
+ * somewhere in that window — after the dispatch, before the retry fires —
+ * reached `Subscriptions::transition()` with nothing stopping it, breaking
+ * HUMAN-QUEUE #80 (a): every billing, dunning and admin money operation
+ * freezes on an offboarded tenant. Checked HERE, both call sites ask fresh,
+ * at the moment they actually attempt the step, not once at dispatch time.
+ *
  * Through the machine, never around it: `active → unpaid` is not a legal
  * single step (specifikáció 9.1), so a subscription that is still active
  * moves through `past_due` first — two transitions, two audited
@@ -37,6 +49,7 @@ final readonly class MoveSubscriptionForLostDispute
     public function __construct(
         private Subscriptions $subscriptions,
         private SubscriptionStateMachine $machine,
+        private Tenants $tenants,
     ) {}
 
     /**
@@ -50,6 +63,22 @@ final readonly class MoveSubscriptionForLostDispute
      */
     public function handle(string $subscriptionId, string $disputeId): void
     {
+        if ($this->tenants->isOffboarded()) {
+            // HUMAN-QUEUE #80 (a). The dispute's OWN booking (the ledger
+            // reversal, the fee, the `dispute.lost` event itself) already
+            // went out regardless — a card network's decision is a fact
+            // that happened whether or not the tenant has since left. This
+            // step is different: a ventPay-side decision about what the
+            // customer may still do, exactly the kind of write #80 (a)
+            // already freezes.
+            Log::info("A lost dispute's subscription consequence was skipped: the tenant has been offboarded.", [
+                'dispute_id' => $disputeId,
+                'subscription_id' => $subscriptionId,
+            ]);
+
+            return;
+        }
+
         foreach ([SubscriptionState::PastDue, SubscriptionState::Unpaid] as $step) {
             $ref = $this->subscriptions->find($subscriptionId);
             $current = $ref->state;

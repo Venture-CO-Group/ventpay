@@ -7,6 +7,7 @@ use App\Modules\Billing\Domain\Contracts\BillingRun;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Dunning\Application\ApplyDisputeLost;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Payment\DisputeState;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
@@ -18,6 +19,7 @@ use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Tests\Concerns\RebuildsSchemaWithoutTransaction;
 
 uses(RebuildsSchemaWithoutTransaction::class);
@@ -97,4 +99,51 @@ it('a kivezetett bérlőnél az elvesztett vita eseménye kimegy, de az előfize
 
     expect(DB::table('outbox_events')->where('name', 'subscription.changed')->count())->toBe($before)
         ->and(app(Subscriptions::class)->find($this->subscriptionId)->state)->toBe(SubscriptionState::Active);
+});
+
+it('ha a bérlőt a job visszapróbálási ablakában vezetik ki, a job nem mozdítja az előfizetést', function () {
+    // B1 (PR #102 review, round 4, security BLOCKER): a kivezetés korábban
+    // csak a listener ELSŐ, szinkron próbálkozásánál volt ellenőrizve — egy,
+    // a dispatch UTÁN, de a job tényleges lefutása ELŐTT érkező kivezetés
+    // ezt nem fogta volna meg, és a job mozdította volna az előfizetést egy
+    // olyan bérlőn, ami már ki van vezetve.
+    Queue::fake();
+
+    $raced = false;
+
+    DB::beforeExecuting(function (string $query) use (&$raced): void {
+        if ($raced || ! str_contains($query, 'update "subscriptions"')) {
+            return;
+        }
+
+        $raced = true;
+
+        // Verseny kikényszerítése, hogy a listener retryable kivételt
+        // kapjon, és jobot adjon ki — lásd `DisputeLostSubscriptionTest.php`
+        // (f) esetét ugyanezzel a technikával.
+        DB::table('subscriptions')->where('id', $this->subscriptionId)->update(['state' => 'past_due']);
+    });
+
+    $dispute = $this->payments->openDispute(
+        $this->payment->id, 'dp_offboard_job', DisputeState::Lost, Money::of(31_000, $this->huf)
+    );
+
+    app(RelayOutbox::class)->handle();
+
+    expect($raced)->toBeTrue();
+
+    Queue::assertPushed(ApplyDisputeLost::class, fn (ApplyDisputeLost $job): bool => $job->tenantId === $this->tenant->id
+        && $job->disputeId === $dispute->id
+        && $job->subscriptionId === $this->subscriptionId);
+
+    // A KIVEZETÉS a job DISPATCH-e UTÁN, a tényleges FUTÁSA ELŐTT történik —
+    // pontosan a visszapróbálási ablakban.
+    offboarded_dispute_offboard($this->tenant->id);
+
+    app(TenantContext::class)->forget();
+    app()->call([new ApplyDisputeLost($this->tenant->id, $dispute->id, $this->subscriptionId), 'handle']);
+    app(TenantContext::class)->bind($this->tenant->id);
+
+    expect(app(Subscriptions::class)->find($this->subscriptionId)->state)->toBe(SubscriptionState::Active)
+        ->and(DB::table('subscription_events')->where('subscription_id', $this->subscriptionId)->where('reason', 'like', 'dispute_lost:%')->count())->toBe(0);
 });

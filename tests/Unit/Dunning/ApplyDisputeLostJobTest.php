@@ -37,6 +37,19 @@ it('az ütemterv a KONFIGURÁCIÓBÓL jön, és legalább két órát fed le —
         ->toBe(count($backoff) + 1);
 });
 
+it('a tries SZÁRMAZTATOTT az ütemtervből, nem egy külön, elcsúszható szám (PR #102 review NIT)', function () {
+    // A korábbi alak két független konfigurációs értéket tartott
+    // (`max_attempts` és `backoff_seconds`), amik — bár ÉPPEN egyeztek —
+    // semmi nem kötötte össze: egy később bővített ütemterv `max_attempts`
+    // bővítése nélkül csendben alulszámolt volna. A `tries` mostantól mindig
+    // `count($backoff) + 1`, akármilyen hosszú az ütemterv.
+    config()->set('ventpay.dunning.dispute_lost_retry.backoff_seconds', [1, 2, 3]);
+    expect((new ApplyDisputeLost('t', 'd', 's'))->tries)->toBe(4);
+
+    config()->set('ventpay.dunning.dispute_lost_retry.backoff_seconds', [1, 2, 3, 4, 5]);
+    expect((new ApplyDisputeLost('t', 'd', 's'))->tries)->toBe(6);
+});
+
 it('a feladás nyomot hagy, és megnevezi a vitát és az előfizetést', function () {
     Log::spy();
 

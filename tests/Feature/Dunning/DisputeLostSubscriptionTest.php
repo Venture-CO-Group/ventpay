@@ -337,7 +337,17 @@ it('(e3) a seprés által még nem zárt, lejárt próbaidős előfizetésen a l
     // A JOB SAJÁT visszapróbálása fut le — nem a relayé. A `Queue::fake()`
     // csak elfogta az első kiadást; ez szimulálja, hogy a worker a
     // visszaütemezett pillanatban tényleg lefuttatja.
+    //
+    // A kontextus elfelejtve ELŐTTE (PR #102 review NIT): egy valódi worker
+    // sem köt bérlőt a job futása előtt — ez bizonyítja, hogy a job SAJÁT
+    // maga köti be, nem a teszt korábbi, még bekötött kontextusán „utazik".
+    app(TenantContext::class)->forget();
     app()->call([new ApplyDisputeLost($tenantId, $disputeId, $subscription->id), 'handle']);
+
+    // A job saját `runFor()`-ja a lefutása után visszaállítja, amit előtte
+    // talált — itt: ismét kötetlenre. A következő olvasásokhoz (nyers
+    // `DB::table()`, a sorszintű biztonság alá esve) a teszt köti vissza.
+    app(TenantContext::class)->bind($tenantId);
 
     expect(DB::table('subscriptions')->where('id', $subscription->id)->value('state'))->toBe('unpaid')
         ->and(
@@ -467,7 +477,17 @@ it('(f) ha a listener lépése ütközik, a dispute.lost ELSŐRE publikálódik 
 
     // A JOB SAJÁT (immár nem ütköző) próbálkozása végzi el a teljes
     // `active → past_due → unpaid` lépéssort.
+    //
+    // A kontextus elfelejtve ELŐTTE (PR #102 review NIT): egy valódi worker
+    // sem köt bérlőt a job futása előtt — ez bizonyítja, hogy a job SAJÁT
+    // maga köti be, nem a teszt korábbi, még bekötött kontextusán „utazik".
+    app(TenantContext::class)->forget();
     app()->call([new ApplyDisputeLost($tenantId, $dispute->id, $fixture['subscriptionId']), 'handle']);
+
+    // A job saját `runFor()`-ja a lefutása után visszaállítja, amit előtte
+    // talált — itt: ismét kötetlenre. A következő olvasásokhoz a teszt köti
+    // vissza.
+    app(TenantContext::class)->bind($tenantId);
 
     expect(app(Subscriptions::class)->find($fixture['subscriptionId'])->state)->toBe(SubscriptionState::Unpaid)
         ->and(

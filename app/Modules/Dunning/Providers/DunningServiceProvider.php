@@ -11,7 +11,6 @@ use App\Modules\Dunning\Domain\Contracts\DunningBrowse;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Dunning\Infrastructure\DatabaseDunningBrowse;
 use App\Modules\Dunning\Infrastructure\DatabaseDunningProcesses;
-use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Support\Facades\Event;
@@ -97,8 +96,13 @@ final class DunningServiceProvider extends ModuleServiceProvider
      * HUMAN-QUEUE #96 (b), owner decision of 2026-10-01: a lost dispute moves
      * the disputed payment's own subscription to `unpaid` — and, through it
      * (`EntitlementResolver::accessFor()`), the customer's entitlement to
-     * `read_only`. The step logic itself lives in `MoveSubscriptionForLostDispute`,
-     * shared with the retry job below — never two copies of the same loop.
+     * `read_only`. The step logic itself — INCLUDING the offboarded-tenant
+     * check (PR #102 review, round 4, security BLOCKER: a check only here
+     * would answer for the moment the dispute was lost, not for whenever
+     * `ApplyDisputeLost`'s own retry actually runs) — lives in
+     * `MoveSubscriptionForLostDispute`, shared with the retry job below;
+     * never two copies of the same loop, and never two copies of the same
+     * guard either.
      *
      * THIS LISTENER NEVER THROWS (PR #102 review, round 3 — a shared SHOULD
      * from both reviewers, correcting this packet's second attempt, which
@@ -131,21 +135,6 @@ final class DunningServiceProvider extends ModuleServiceProvider
         $documentId = $event->payload['billing_document_id'] ?? null;
 
         if (! is_string($disputeId) || ! is_string($documentId)) {
-            return;
-        }
-
-        if ($this->app->make(Tenants::class)->isOffboarded()) {
-            // HUMAN-QUEUE #80 (a): every billing, dunning and admin money
-            // operation freezes on an offboarded tenant. Moving a
-            // subscription on this module's own ladder is exactly that kind
-            // of write — the dispute's OWN booking (the ledger reversal, the
-            // fee, this very event) already went out regardless, because the
-            // card network's decision is a fact that happened whether or not
-            // the tenant has since left.
-            Log::info("A lost dispute's subscription consequence was skipped: the tenant has been offboarded.", [
-                'dispute_id' => $disputeId,
-            ]);
-
             return;
         }
 
