@@ -25,15 +25,18 @@ use Inertia\Response;
  * figure the front end formats or computes with.
  *
  * ONE EXCEPTION: `refs` (HUMAN-QUEUE #72, #95 c; coordinator SHOULD 4).
- * `changes` may carry one or more keys ending in `_ref` — `reason_ref` for a
+ * `changes` may carry one or more of `Reasons::REF_KEYS` — `reason_ref` for a
  * dunning override or a gateway stop/resume, `requested_by_ref` for a webhook
  * endpoint's prefix change, `read_by_ref` for its signing key being read —
  * and every one of those ids goes out AS RECORDED, unresolved, same as every
  * other field. `refs` is a SIBLING the screen reads beside `changes`: for
- * each `*_ref` key on the entry, the text `Reasons::findMany()` still has for
- * that id, or null once it has been pruned past
+ * each of THOSE keys present on the entry, the text `Reasons::findMany()`
+ * still has for that id, or null once it has been pruned past
  * `ventpay.retention.reason_days` — the screen shows "reason deleted" for
- * that case, never an error.
+ * that case, never an error. The list is CLOSED, not "any key ending in
+ * `_ref`": a suffix check alone also matches `customer.created`'s own
+ * `external_ref`, which never points into `reasons` (security review, PR
+ * #105 follow-up).
  *
  * ONE QUERY FOR THE WHOLE PAGE, not one per entry: every `*_ref` id on the
  * page is collected first, `Reasons::findMany()` is called once, and each
@@ -97,11 +100,17 @@ final class AuditController
     }
 
     /**
-     * This entry's `*_ref` keys, each mapped to the id it names — `['reason_ref'
+     * This entry's reference keys, each mapped to the id it names — `['reason_ref'
      * => '…']`, say. `changes` is already a flat, one-level map for every
      * caller that writes one (`AuditLog::record()`'s own signature), so a
-     * shallow scan is all this needs; nothing nests a `*_ref` key inside a
+     * shallow scan is all this needs; nothing nests a reference key inside a
      * sub-array.
+     *
+     * `Reasons::REF_KEYS`, the CLOSED list — not "any key ending in `_ref`"
+     * (security review, PR #105 follow-up). A suffix check alone also
+     * matches `customer.created`'s own `external_ref`, a `Customers`-module
+     * identifier that never points into `reasons`, and would have shown
+     * "reason deleted" under it on every customer audit entry.
      *
      * @return array<string, string>
      */
@@ -113,8 +122,10 @@ final class AuditController
 
         $refs = [];
 
-        foreach ($entry->changes as $field => $value) {
-            if (is_string($value) && str_ends_with($field, '_ref')) {
+        foreach (Reasons::REF_KEYS as $field) {
+            $value = $entry->changes[$field] ?? null;
+
+            if (is_string($value)) {
                 $refs[$field] = $value;
             }
         }

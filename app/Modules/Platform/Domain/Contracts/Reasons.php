@@ -17,6 +17,20 @@ namespace App\Modules\Platform\Domain\Contracts;
 interface Reasons
 {
     /**
+     * The CLOSED list of `changes` keys that name a `reasons` row (security
+     * review, PR #105 follow-up). A suffix check alone (`str_ends_with($key,
+     * '_ref')`) also catches a field like `customer.created`'s own
+     * `external_ref` — an entirely different module's identifier, never a
+     * lookup into this table — and would show "reason deleted" under it on
+     * every single customer audit entry. Grown here, in the one place both
+     * the backend (`AuditController`) and the frontend (`Audit.vue`'s own
+     * label map, kept in sync by `RefLabelKeysMatchReasonsTest`) read from.
+     *
+     * @var list<string>
+     */
+    public const REF_KEYS = ['reason_ref', 'requested_by_ref', 'read_by_ref'];
+
+    /**
      * @param  string  $subjectType  what kind of thing the reason is about, e.g. 'dunning_process'
      * @param  string  $subjectId  that thing's id, for a human reading the row directly — never the lookup key
      * @param  string  $action  the write this reason belongs to, matching the audit entry's own `action`

@@ -130,7 +130,7 @@ it('egy reason_ref hivatkozás szövegét feloldva adja vissza a képernyőnek, 
 });
 
 it('MINDEN *_ref kulcsot feloldja egy bejegyzésen — nem csak a reason_ref-et (koordinátori SHOULD 4)', function () {
-    $requestedByRef = app(Reasons::class)->store('webhook_endpoint', (string) Str::uuid(), 'requested_by', 'ops-anna');
+    $requestedByRef = app(Reasons::class)->store('webhook_endpoint', (string) Str::uuid(), 'webhook_endpoint.customer_ref_prefix_set', 'ops-anna');
 
     app(AuditLog::class)->record(
         'webhook_endpoint.customer_ref_prefix_set', 'webhook_endpoint', 'e-1', AuditActor::member('sso-cecil', 'HU'),
@@ -168,6 +168,22 @@ it('egy *_ref nélküli bejegyzésnél a refs üres', function () {
     $entry = $this->withSession($this->session)->get('/admin/audit')->viewData('page')['props']['entries'][0];
 
     expect($entry['refs'])->toBe([]);
+});
+
+it('a customer.created external_ref mezője NEM feloldási hivatkozás — a refs üres marad (BLOKKOLÓ, biztonsági review)', function () {
+    // `str_ends_with($field, '_ref')` önmagában `external_ref`-re is illeszkedik
+    // — a `Customers` modul saját, sosem a `reasons` táblába mutató mezője —,
+    // tehát minden ügyfél-auditsoron hamisan "Az indoklás törölve" jelent meg
+    // volna. A zárt lista (`Reasons::REF_KEYS`) ez ellen véd.
+    app(AuditLog::class)->record(
+        'customer.created', 'customer', 'c-1', AuditActor::member('sso-cecil', 'HU'),
+        ['external_ref' => 'app:user-42'],
+    );
+
+    $entry = $this->withSession($this->session)->get('/admin/audit')->viewData('page')['props']['entries'][0];
+
+    expect($entry['changes']['external_ref'])->toBe('app:user-42')
+        ->and($entry['refs'])->toBe([]);
 });
 
 it('egy oldalnyi bejegyzés feloldása EGYETLEN lekérdezéssel történik — nincs N+1 (koordinátori SHOULD 4)', function () {

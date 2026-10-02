@@ -390,29 +390,36 @@ final readonly class DatabaseUsageRecords implements UsageRecords
             );
         }
 
-        $this->records()->where('id', $recordId)->update([
-            'voided_at' => Date::now(),
-            'void_reason' => $reason,
-        ]);
+        // One transaction (coordinator SHOULD, PR #105 follow-up): three
+        // writes — the row, the reason, the audit line — none of which may
+        // survive alone. A failed audit write used to leave the row voided
+        // and the reason stored with nothing pointing at it; now all three
+        // go down together.
+        $this->database->connection()->transaction(function () use ($recordId, $reason, $row): void {
+            $this->records()->where('id', $recordId)->update([
+                'voided_at' => Date::now(),
+                'void_reason' => $reason,
+            ]);
 
-        // The reference only (HUMAN-QUEUE #72 extension, found via the
-        // coordinator's source sweep for free text reaching `AuditLog`): the
-        // text itself stays exactly where it already lived, on
-        // `usage_records.void_reason` — this changes only what goes into the
-        // append-only trail beside it, never the column.
-        $reasonRef = $this->reasons->store('usage_record', $recordId, 'usage_record.voided', $reason);
+            // The reference only (HUMAN-QUEUE #72 extension, found via the
+            // coordinator's source sweep for free text reaching `AuditLog`):
+            // the text itself stays exactly where it already lived, on
+            // `usage_records.void_reason` — this changes only what goes into
+            // the append-only trail beside it, never the column.
+            $reasonRef = $this->reasons->store('usage_record', $recordId, 'usage_record.voided', $reason);
 
-        $this->audit->record(
-            action: 'usage_record.voided',
-            resourceType: 'usage_record',
-            resourceId: $recordId,
-            actor: $this->actors->actor(),
-            changes: [
-                'meter_key' => (string) $row->meter_key,
-                'quantity' => (int) $row->quantity,
-                'reason_ref' => $reasonRef,
-            ],
-        );
+            $this->audit->record(
+                action: 'usage_record.voided',
+                resourceType: 'usage_record',
+                resourceId: $recordId,
+                actor: $this->actors->actor(),
+                changes: [
+                    'meter_key' => (string) $row->meter_key,
+                    'quantity' => (int) $row->quantity,
+                    'reason_ref' => $reasonRef,
+                ],
+            );
+        });
     }
 
     /**

@@ -30,11 +30,17 @@ use Symfony\Component\Finder\Finder;
  * not answerable by looking at the line alone — it needs reading the
  * enclosing method AND every one of its current callers, which this test
  * cannot do and should not pretend to. Each line below was read that way, by
- * hand, and the reason is on the line as a comment. A change that makes one
- * of these lines newly reachable by free text is exactly the change this
- * allowlist cannot see coming — which is what the second sentence of each
- * entry's comment is for: the next person who adds a caller has to walk past
- * it.
+ * hand, and the reason is on the line as a comment.
+ *
+ * PINNED BY TEXT AND COUNT (general review, PR #105 follow-up), not by
+ * membership alone: an earlier version allowed ANY number of occurrences of
+ * an allowlisted line, so a NEW call site whose line happens to read
+ * identically to an already-vetted one — `'reason' => $reason,` is a common
+ * enough shape — would slip in unseen, counted as "the same, already-looked-
+ * at line" when it is a different method entirely. Each entry below is the
+ * EXACT number of times that exact trimmed line exists in that file today; a
+ * new one (or a deleted one) changes the count and fails the test, which is
+ * the point — the allowlist is a census, not a set.
  *
  * FOUR SHAPES recur in the entries below:
  * - CODED: every production caller passes a fixed string literal (a system
@@ -50,63 +56,66 @@ use Symfony\Component\Finder\Finder;
  *   ventPay, so audit permanence adds no new exposure.
  * - NOT PERSISTED: an Inertia prop for one response, never written anywhere.
  *
- * @var array<string, list<string>>
+ * @var array<string, array<string, int>>
  */
 $allowlist = [
     // cancel(): the only production caller (`RunDunning`) passes a fixed
     // string, 'dunning:unpaid_token_package'. CODED. A second caller passing
     // a customer- or admin-supplied reason would need this routed through
     // `Reasons`, the same way the three fixed call sites now are.
+    // detachPaymentMethod(): its only caller (`DatabaseDunningProcesses`)
+    // passes a gateway failure code. CODED.
     'app/Modules/Payments/Infrastructure/DatabasePayments.php' => [
-        "changes: ['reason' => \$reason, 'from' => \$payment->state->value],",
-        "'reason' => \$reason,",
-        "changes: ['reason' => \$reason]),",
-        "changes: ['reason' => \$reason],",
+        "changes: ['reason' => \$reason, 'from' => \$payment->state->value]," => 1,
+        "'reason' => \$reason," => 1,
+        "changes: ['reason' => \$reason]," => 1,
     ],
     // `ventpay:reopen-period` (accounting_periods.reopen_reason): OPERATOR
     // RECORD, the precedent the config file itself documents.
     'app/Modules/Ledger/Infrastructure/DatabaseReconciliation.php' => [
-        "changes: ['reopened_by' => \$reopenedBy, 'reason' => \$reason],",
+        "changes: ['reopened_by' => \$reopenedBy, 'reason' => \$reason]," => 1,
     ],
     // One request's Inertia prop, never written to a table. NOT PERSISTED.
     'app/Modules/Admin/Http/Middleware/RequireAdminSession.php' => [
-        "return Inertia::render('Unavailable', ['reason' => \$reason])",
+        "return Inertia::render('Unavailable', ['reason' => \$reason])" => 1,
     ],
     // `transition()`'s only production callers (`MoveSubscriptionForLostDispute`,
     // `RunDunning`) pass fixed strings built from enum values and ids, never
-    // free text. CODED. Lines 702 (its own outbox event) and 773
-    // (`subscription.reanchored` audit) are the SAME `$reason`.
+    // free text. CODED. Three lines: its own outbox event, the
+    // `subscription.reanchored` audit, and the `subscription_events` table
+    // insert (the coded `reason` column, kept apart from the free-text
+    // `note` column beside it, HUMAN-QUEUE #10).
     'app/Modules/Subscriptions/Infrastructure/DatabaseSubscriptions.php' => [
-        "'reason' => \$reason,",
+        "'reason' => \$reason," => 3,
     ],
     // `end()`'s callers all pass fixed strings ('admin_override',
     // 'schedule_spent', 'document_'.$codedStatus, …) — CODED. (The admin
     // override's OWN free text is a separate, already-fixed audit line with
     // `reason_ref`, written right after this one.)
     'app/Modules/Dunning/Infrastructure/DatabaseDunningProcesses.php' => [
-        "['reason' => \$reason, 'attempts' => \$process->attempts],",
+        "['reason' => \$reason, 'attempts' => \$process->attempts]," => 1,
     ],
     // `SafeReason::of($e)` — an exception classifier, never a person's own
     // words — into `Log::error`, never `AuditLog`. CODED, and not audit at
-    // all.
+    // all. Two lines: `failed()`'s own log entry and `alarmIfDispute()`'s.
     'app/Modules/Webhooks/Application/ProcessGatewayEvent.php' => [
-        "'reason' => \$reason,",
+        "'reason' => \$reason," => 2,
     ],
     // `ventpay:reopen-fiscal-document`: OPERATOR RECORD, the same family as
     // the accounting period reopen above.
     'app/Modules/Invoicing/Infrastructure/DatabaseFiscalIssuance.php' => [
-        "'reason' => \$reason,",
+        "'reason' => \$reason," => 1,
     ],
     // `Log::warning`, not `AuditLog` — and `$reason` here is a probe outcome
     // code (`WebhookProbe`'s own `ProbeResult`), not a person's words. CODED,
     // not audit.
     'app/Modules/Webhooks/Infrastructure/HttpWebhookProbe.php' => [
-        "Log::warning('A webhook probe failed.', ['endpoint_id' => \$endpointId, 'reason' => \$reason]);",
+        "Log::warning('A webhook probe failed.', ['endpoint_id' => \$endpointId, 'reason' => \$reason]);" => 1,
     ],
     // The outbox payload builder for `void()` below — same `$reason`, same
     // verdict.
     'app/Modules/Billing/Domain/Documents/VoidEvent.php' => [
-        "'reason' => \$reason,",
+        "'reason' => \$reason," => 1,
     ],
     // `void()`, `abandonDraft()`, `writeOff()`: every production caller
     // (`RunDunning`, `RunBillingCycle`, `TokenPackageOrders`) passes a fixed
@@ -117,34 +126,43 @@ $allowlist = [
     // fiscal credit note the customer receives; already disclosed outside
     // ventPay.
     // `reverseVat()`: OPERATOR RECORD, `ventpay:reverse-vat`'s own family.
+    // Seven occurrences of the plain `'reason' => $reason,` line: void()'s
+    // audit (377, inline with 'was'), abandonDraft()'s audit (457),
+    // writeOff()'s outbox (564), credit()'s own table insert (906) and audit
+    // (933), its outbox (955) — and reverseVat()'s audit (1084) and outbox
+    // (1098) use the other two lines below instead.
     'app/Modules/Billing/Infrastructure/DatabaseBillingDocuments.php' => [
-        "changes: ['reason' => \$reason, 'was' => \$status->value],",
-        "'reason' => \$reason,",
-        "changes: ['reason' => \$reason],",
+        "'reason' => \$reason," => 7,
+        "changes: ['reason' => \$reason, 'was' => \$status->value]," => 1,
+        "changes: ['reason' => \$reason]," => 1,
     ],
 ];
 
 /**
- * @param  array<string, list<string>>  $allowlist
+ * @param  array<string, array<string, int>>  $allowlist
  * @return list<string>
  */
 function free_text_reason_violations(array $allowlist, string $relativePath, string $contents): array
 {
     $pattern = "/'(?:reason|read_by|requested_by)'\s*=>\s*\\\$[A-Za-z_][A-Za-z0-9_]*\s*(?:,|\\])/";
+    $found = [];
+
+    foreach (explode("\n", $contents) as $line) {
+        if (preg_match($pattern, $line) === 1) {
+            $found[] = trim($line);
+        }
+    }
+
+    $foundCounts = array_count_values($found);
+    $allowedCounts = $allowlist[$relativePath] ?? [];
     $violations = [];
 
-    foreach (explode("\n", $contents) as $i => $line) {
-        if (preg_match($pattern, $line) !== 1) {
-            continue;
+    foreach ($foundCounts as $line => $count) {
+        $allowed = $allowedCounts[$line] ?? 0;
+
+        if ($count > $allowed) {
+            $violations[] = sprintf('%s: found %dx, allowlisted %dx: %s', $relativePath, $count, $allowed, $line);
         }
-
-        $trimmed = trim($line);
-
-        if (in_array($trimmed, $allowlist[$relativePath] ?? [], true)) {
-            continue;
-        }
-
-        $violations[] = sprintf('%s:%d: %s', $relativePath, $i + 1, $trimmed);
     }
 
     return $violations;
@@ -171,7 +189,18 @@ it('az őr tényleg megszólal egy ÚJ, nem allowlistezett előfordulásra', fun
     // nincs az allowlistben, tehát önmagában is megbukna, ha a minta nem
     // találna semmit.
     expect(free_text_reason_violations($allowlist, 'app/Modules/Example/Infrastructure/NewThing.php', "        changes: ['reason' => \$freeText],\n"))
-        ->toBe(["app/Modules/Example/Infrastructure/NewThing.php:1: changes: ['reason' => \$freeText],"]);
+        ->toBe(["app/Modules/Example/Infrastructure/NewThing.php: found 1x, allowlisted 0x: changes: ['reason' => \$freeText],"]);
+});
+
+it('az őr egy MÁR allowlistezett fájlban is megszólal, ha a sor EGGYEL TÖBBSZÖR fordul elő, mint amennyi allowlistezve van', function () {
+    // A tartalom két TELJESEN AZONOS sort ad — a fájl maga egyszer sincs az
+    // allowlistben (szintetikus), tehát a hívás saját egyedi kulcsot kap: a
+    // lényeg, hogy a számlálás a SORSZÖVEGEN történik, nem a fájl nevén.
+    $localAllowlist = ['app/Modules/Example/Infrastructure/Existing.php' => ["'reason' => \$reason," => 1]];
+    $contents = "        'reason' => \$reason,\n        'reason' => \$reason,\n";
+
+    expect(free_text_reason_violations($localAllowlist, 'app/Modules/Example/Infrastructure/Existing.php', $contents))
+        ->toBe(["app/Modules/Example/Infrastructure/Existing.php: found 2x, allowlisted 1x: 'reason' => \$reason,"]);
 });
 
 it('a minta nem fog a kódolt — enum .value vagy property-elérésű — értékeken', function () use ($allowlist) {
