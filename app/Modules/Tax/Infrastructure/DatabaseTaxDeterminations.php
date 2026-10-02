@@ -66,10 +66,21 @@ final readonly class DatabaseTaxDeterminations implements TaxDeterminations
         // for the test that should not exist.
         return match ($decision->grounds) {
             DecisionGrounds::Evidence => $decision->evidence !== [],
-            // The customer's own word, which stands only where the evidence
-            // rule does not bind: the home country, or outside the Union. A
+            // The customer's own word, which stands only where no evidence
+            // rule binds it: the home country, or outside the Union. A
             // determination claiming it for another member state is claiming an
             // exemption that does not exist there.
+            //
+            // Outside the Union this is still a legitimate ground for a
+            // BUSINESS customer (its own rules, HUMAN-QUEUE #46). For a
+            // consumer the engine never produces a decided determination on
+            // this ground any more (2026-10-01): its one-independent-evidence
+            // gate means a decided outside-Union consumer determination always
+            // carries DecisionGrounds::Evidence instead. This check stays
+            // permissive by place of supply alone — narrowing it to "business
+            // only" would require the recorder to re-derive a business/consumer
+            // distinction the decision itself does not carry, which is exactly
+            // the inference this class exists to avoid (see the class docblock).
             DecisionGrounds::CustomerDeclaration => $decision->placeOfSupply === $this->homeCountry()
                 || ! $this->inUnion($decision->placeOfSupply),
             null => false,

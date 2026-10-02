@@ -154,8 +154,32 @@ it('betöltött kulcs nélkül a motor elutasít, és a bizonylat felülvizsgál
     expect(document_of($subscription)->tax_review_reason)->toBe('no_rate');
 });
 
-it('a harmadik országbeli vevő adója nulla, és a döntés outside_scope', function () {
-    $subscription = taxed_subscription(taxed_customer('Acme Inc.', 'US'), $this->pro);
+it('a harmadik országbeli FOGYASZTÓ önbevallása ÖNMAGÁBAN már nem elég — felülvizsgálatra megy', function () {
+    // Tulajdonosi döntés (#46, újranyitva és szűkítve 2026-10-01): a vevőtől
+    // FÜGGETLEN bizonyíték nélkül (kártya- vagy IP-ország) egy EU-n kívüli
+    // fogyasztó számlázási címe önmagában nem ad 0%-ot — a bizonylat
+    // felülvizsgálatra megy, nem áll adó nélkül csendben.
+    $subscription = taxed_subscription(taxed_customer('Jane Smith', 'US'), $this->pro);
+
+    taxed_sweep('2026-04-01T00:05:00');
+
+    $document = document_of($subscription);
+
+    expect((int) $document->tax_minor)->toBe(0)
+        ->and($document->tax_review_reason)->toBe('insufficient_evidence')
+        ->and(DB::table('tax_determinations')->where('billing_document_id', $document->id)->exists())->toBeFalse();
+});
+
+it('a harmadik országbeli fogyasztó a MEGBÍZÁS országával (független bizonyíték) mégis 0%-on áll', function () {
+    // Ugyanaz a vevő, de egy elfogadott megbízással: a megbízás országa a
+    // kérés országa, nem a számlázási cím (specifikáció 21.4) — tehát a
+    // vevőtől FÜGGETLEN jelzés. Ha egyezik az önbevallott országgal, a
+    // bizonylat outside_scope-ra fut, nem elbírálásra.
+    $customerId = taxed_customer('Jane Smith', 'US');
+    $payments = app(Payments::class);
+    $method = $payments->storePaymentMethod($customerId, 'pm_teszt', 'visa', '4242');
+    $payments->acceptMandate($method->id, 'v1', 'I agree.', 'US');
+    $subscription = taxed_subscription($customerId, $this->pro);
 
     taxed_sweep('2026-04-01T00:05:00');
 
@@ -309,8 +333,40 @@ it('a magyar adószám külföldi címmel felülvizsgálatra megy, nem OSS', fun
     expect(document_of($subscription)->tax_review_reason)->toBe('invalid_tax_identity');
 });
 
-it('az Unión kívüli cég nem közösségi azonosítóval kiáll, outside_scope', function () {
+it('az Unión kívüli cég ELLENŐRIZETLEN, nem közösségi azonosítóval MÁR NEM áll — felülvizsgálatra megy', function () {
+    // B1 (PR #104 második review, 2026-10-02): az `ein` itt rögzített, de soha
+    // senki nem erősítette meg — `setTaxIdentity()` ezt szándékosan
+    // ellenőrzés nélkül teszi (specifikáció 11.3). Egy ellenőrizetlen üzleti
+    // azonosító is csak a vevő szava, és a #46 döntése szerint egy puszta
+    // nyilatkozat EU-n kívül sem ad 0%-ot többé — se fogyasztónak, se annak,
+    // aki üzletinek vallja magát anélkül, hogy bárki ezt megerősítette volna.
     $subscription = taxed_subscription(taxed_customer('Acme Inc.', 'US', ['ein', '12-3456789']), $this->pro);
+
+    taxed_sweep('2026-04-01T00:05:00');
+
+    $document = document_of($subscription);
+
+    expect((int) $document->tax_minor)->toBe(0)
+        ->and($document->tax_review_reason)->toBe('insufficient_evidence')
+        ->and(DB::table('tax_determinations')->where('billing_document_id', $document->id)->exists())->toBeFalse();
+});
+
+it('az Unión kívüli cég ELLENŐRZÖTT azonosítóval viszont outside_scope-ra áll, bizonyíték nélkül is', function () {
+    // Ugyanaz a cég, de valaki (a jövőbeli, specifikáció 11.3 szerinti
+    // megerősítő aktus) megerősítette az azonosítót — és pont ERRE az
+    // országra, nem csak valamelyikre. A `validated_at`-et ma semmi nem
+    // állítja élesben (az az aktus még nincs megépítve); ez a teszt azt méri,
+    // amit a Tax modul a `validated_at`-ből kiolvas, a kézi beállítás a jövőbeli
+    // megerősítő lépés helyén áll.
+    $customers = app(Customers::class);
+    $customerId = $customers->create('Acme Inc.')->id;
+    $address = $customers->setBillingAddress($customerId, 'US', '10001', 'New York', '1 Main St');
+    $identityId = $customers->setTaxIdentity($customerId, 'ein', '12-3456789', 'US');
+    $customers->setBillingProfile($customerId, 'HUF', $address, $identityId);
+
+    DB::table('tax_identities')->where('id', $identityId)->update(['validated_at' => now()]);
+
+    $subscription = taxed_subscription($customerId, $this->pro);
 
     taxed_sweep('2026-04-01T00:05:00');
 

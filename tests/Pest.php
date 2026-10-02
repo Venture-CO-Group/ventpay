@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 uses(TestCase::class)->in('Feature', 'Contract', 'Golden', 'Unit');
@@ -35,12 +36,38 @@ function ventpay_modules(): array
  * document that waits for a tax review and cannot be finalised, which is
  * right in production and beside the point in those tests. Saying "outside
  * scope" out loud is the honest version of what the old zero implied.
+ *
+ * A business customer with a VERIFIED (non-community) US tax identifier —
+ * verified is the correction (PR #104 second review, finding B1, 2026-10-02).
+ * `isBusiness` alone used to be enough to skip the Tax engine's
+ * independent-evidence gate outside the Union; the owner's decision of
+ * 2026-10-01 (HUMAN-QUEUE #46, reopened) closed that, because `isBusiness`
+ * means nothing more than "a tax identity was recorded" and
+ * `setTaxIdentity()` accepts one unvalidated by design (specifikáció 11.3).
+ * An earlier version of this fixture left the identity unverified and leaned
+ * on exactly the gap B1 closed.
+ *
+ * `validated_at` is set here through a raw update rather than a contract
+ * method, because there IS no contract method: the confirmation act
+ * specifikáció 11.3 promises is not built yet (nothing in the application
+ * ever sets this column — see `TaxIdentityRef`'s own docblock). A mandate
+ * with an independent evidence country was the other option the review
+ * offered; it was NOT the smaller change, because `Payments::acceptMandate()`
+ * writes a live mandate this fixture's callers never asked for, and several
+ * of them assert on "no usable payment method" or "zero live mandates" for
+ * this very customer (`PaymentFlowTest`, `ScaAndMitTest`) — a synthetic
+ * mandate they never revoke would make every one of those false. A business
+ * identity touches none of that: it lives in `tax_identities`, which Payments
+ * never reads.
  */
 function untaxed_customer(string $customerId): string
 {
     $customers = app(Customers::class);
     $address = $customers->setBillingAddress($customerId, 'US', '10001', 'New York', '1 Main St');
-    $customers->setBillingProfile($customerId, 'HUF', $address);
+    $identityId = $customers->setTaxIdentity($customerId, 'ein', '12-3456789', 'US');
+    $customers->setBillingProfile($customerId, 'HUF', $address, $identityId);
+
+    DB::table('tax_identities')->where('id', $identityId)->update(['validated_at' => now()]);
 
     return $customerId;
 }

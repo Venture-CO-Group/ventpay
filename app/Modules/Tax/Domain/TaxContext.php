@@ -46,6 +46,24 @@ final readonly class TaxContext
          * chosen by the code, which is the prohibition this module is about.
          */
         public string $rateKind = 'standard',
+        /**
+         * Whether anyone has confirmed this business customer's tax identity
+         * for the country it is being billed to (specifikáció 11.3) — never
+         * derived from the identity's own SHAPE, and never from a live VIES
+         * check, which only ever answers for a community VAT number and
+         * cannot speak to a non-Union identifier at all.
+         *
+         * Read by the engine only outside the Union, where it decides whether
+         * an `isBusiness` customer skips the independent-evidence gate
+         * (HUMAN-QUEUE #46, reopened, B1) or is held to the same one a
+         * consumer is: a business identity nobody has confirmed is still only
+         * the customer's own word, and a bare declaration does not buy a
+         * business customer an exemption it would not also buy a consumer.
+         * Defaults false — the safe reading for every caller that has not
+         * been told otherwise, including every existing Tax test that built a
+         * context before this flag existed.
+         */
+        public bool $businessIdentityVerified = false,
     ) {
         // Against the standard, not against a shape. A two-letter check passes
         // SP, UK and XI, none of which is a member state — so each one lands on

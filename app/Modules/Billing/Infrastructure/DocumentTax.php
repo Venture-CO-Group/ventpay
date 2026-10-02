@@ -88,13 +88,47 @@ final readonly class DocumentTax
         // at home either way), or a business outside the Union (an EIN, a
         // Swiss UID), where the treatment is outside the scope whatever it is.
 
+        // Whether anyone has actually confirmed this identity BELONGS to this
+        // customer's own country (specifikáció 11.3) — never from
+        // `VatNumber::looksValid()`, which only checks the SHAPE of what the
+        // customer typed, and never from a live VIES check, which can only
+        // ever answer for a community VAT number and cannot speak to a
+        // non-Union identifier, or to whether a real EU number is actually
+        // THIS customer's, at all (PR #104 second review, finding B1:
+        // `isBusiness` alone used to be enough to skip the Tax engine's
+        // independent-evidence gate outside the Union, and `isBusiness` is
+        // nothing more than "a tax identity was recorded" — which
+        // `setTaxIdentity()` accepts unvalidated, by design). `validated_at`
+        // is the one thing on the stored identity that is NOT the customer's
+        // own word; nothing sets it yet (the confirmation act specifikáció
+        // 11.3 promises is not built), so today this is always false outside
+        // the Union — which is the safe reading, not a bug this fixes around.
+        $businessIdentityVerified = $identity !== null
+            && $identity->validatedAt !== null
+            && strtoupper($identity->country) === strtoupper($country);
+
         $evidence = [new Evidence(EvidenceKind::BillingAddress, $country)];
         $mandateCountry = $this->payments->mandateCountryFor($customerId);
 
         if ($mandateCountry !== null && $this->isCountry($mandateCountry)) {
             // Where the customer gave consent — the request's country, never
             // the address (specifikáció 21.4). The second piece of location
-            // evidence a cross-border consumer needs (11.2).
+            // evidence a cross-border consumer needs (11.2), and — since
+            // HUMAN-QUEUE #46 (reopened) — the one piece of evidence a
+            // non-Union consumer needs on its own.
+            //
+            // Recorded as `IpCountry` because `mandateCountryFor()` is
+            // SERVER-DERIVED from the request's IP at the moment of consent
+            // (`Payments::acceptMandate()`), never a field the client sends
+            // and never copied from the billing address — which is exactly
+            // what makes it independent. If that source ever changes (a
+            // provider-reported card country, say), the KIND recorded here
+            // has to change with it: the Tax engine's independent-evidence
+            // gate is an ALLOWLIST of kinds it trusts for this (`IpCountry`,
+            // `PaymentMethodCountry`), not "anything that is not the
+            // address" — so a source change that keeps the old kind would
+            // silently keep trusting a signal that is no longer what the
+            // kind says it is.
             $evidence[] = new Evidence(EvidenceKind::IpCountry, $mandateCountry);
         }
 
@@ -113,6 +147,7 @@ final readonly class DocumentTax
                 amount: $subtotal,
                 suppliedOn: $suppliedOn,
                 rateKind: $rateKind,
+                businessIdentityVerified: $businessIdentityVerified,
             ));
         } catch (UndeterminableTax $e) {
             return AssessedTax::review($e->reason, $subtotal);
