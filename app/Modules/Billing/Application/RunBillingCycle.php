@@ -179,27 +179,31 @@ final readonly class RunBillingCycle
         // EACH document's own two clocks — a single tenant-wide extension
         // (the whole gateway's stop history, applied to every document
         // alike) would charge a document the stop never actually touched,
-        // and miss one a shorter, OLDER stop should have reached. `$since`
-        // below is only ever a PREFILTER: it widens the SQL candidate set by
-        // the stop history's full, unbounded total — never less than any one
-        // document's own overlap could be (`GatewayStopOverlap::stoppedSecondsBetween()`
-        // only shrinks as the window narrows from "ever" to "since this
-        // document's own clock") — and `chargeableNow()` decides each
-        // candidate afterwards, which is also what makes `outside_window`
-        // use the exact same predicate as the charge itself.
+        // and miss one a shorter, OLDER stop should have reached.
+        // `chargeableNow()` decides every open subscription document, which
+        // is also what makes `outside_window` use the exact same predicate
+        // as the charge itself.
+        //
+        // NO SQL-SIDE PREFILTER on top of that (PR #101 review, round 2
+        // NIT): an earlier version narrowed the query by a `$since` widened
+        // with the tenant's WHOLE stop history, on the theory that no
+        // document's own window could ever need to reach further back than
+        // that. True, and useless — querying "since" that bound and
+        // "before" the SAME bound is every open document there is, so the
+        // "prefilter" filtered nothing and cost a second query for the
+        // privilege of looking like it did. `openSubscriptionDocuments()`
+        // just says so and returns the lot; every row still gets exactly
+        // one classification, below.
         //
         // Token package documents are NOT extended here: HUMAN-QUEUE #95 (b)
         // is about subscription billing documents, and `$since` for them
         // stays exactly what it already was.
         $intervals = $this->gatewayStops->intervals();
-        $prefilterSince = $since->copy()->subSeconds(
-            GatewayStopOverlap::stoppedSecondsBetween(Carbon::createFromTimestamp(0), $at, $intervals)
-        );
 
         $chargeableIds = [];
         $outsideWindowIds = [];
 
-        foreach ([...$this->cycle->openFinalizedSince($prefilterSince), ...$this->cycle->openFinalizedBefore($prefilterSince)] as $candidate) {
+        foreach ($this->cycle->openSubscriptionDocuments() as $candidate) {
             if ($this->chargeableNow($since, $at, $candidate->finalizedAt, $candidate->periodEnd, $intervals)) {
                 $chargeableIds[] = $candidate->id;
             } else {

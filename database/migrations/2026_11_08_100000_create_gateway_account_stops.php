@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Support\Database\TenantPolicy;
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
@@ -80,17 +81,32 @@ return new class extends Migration
 
         // Composite, referencing the account's own `(tenant_id, id)` unique
         // pair — the FK itself is what stops a row naming another tenant's
-        // account. RESTRICT, not cascade (PR #101 review): the account's
-        // deletion story is not this table's to decide, and an account that
-        // still has history is a reason to look, not to silently lose it. A
+        // account. NOT cascade (PR #101 review): the account's deletion
+        // story is not this table's to decide, and an account that still
+        // has history is a reason to look, not to silently lose it. A
         // tenant's own offboarding/GDPR path still works, through the
         // `tenant_id` cascade above — that one DOES cascade, on purpose.
+        //
+        // `NO ACTION`, not `RESTRICT` (PR #101 review, round 2 SHOULD 1):
+        // this row sits in a DIAMOND — a tenant delete cascades to
+        // `gateway_accounts` through ITS OWN `tenant_id`, and separately to
+        // THIS table through this table's OWN `tenant_id`, and this FK is a
+        // THIRD path between the same two tables. `RESTRICT` is checked
+        // immediately as each row is processed, before Postgres is
+        // guaranteed to have finished the `tenant_id` cascade on
+        // `gateway_accounts`, and can raise on an account that the SAME
+        // statement is already in the middle of removing. `NO ACTION`
+        // checks at the end of the statement, by which time every cascade
+        // the statement triggered has already run — so a tenant purge with
+        // a stop history on record still goes through in one piece, while a
+        // gateway account deleted ALONE, with its tenant surviving, is
+        // refused exactly as before.
         DB::statement(
             'alter table gateway_account_stops
              add constraint gateway_account_stops_account_fk
              foreign key (tenant_id, gateway_account_id)
              references gateway_accounts (tenant_id, id)
-             on delete restrict'
+             on delete no action'
         );
 
         DB::statement(
@@ -98,25 +114,7 @@ return new class extends Migration
              check (event in ('stopped', 'resumed'))"
         );
 
-        // Backfill (PR #101 review, SHOULD 2): an account already stopped
-        // BEFORE this migration ran has no event row yet — its
-        // `new_charges_stopped_at` is the only record of when that stop
-        // began. Without this, `GatewayStopOverlap` would see no stop at all
-        // for an account stopped before deploy, and both (b)'s window and
-        // (e)'s ladder would silently stop excluding time they are stopped
-        // for right now. One `stopped` row per such account, at the moment
-        // recorded on the account itself.
-        foreach (DB::table('gateway_accounts')->whereNotNull('new_charges_stopped_at')->get(['id', 'tenant_id', 'new_charges_stopped_at']) as $account) {
-            DB::table('gateway_account_stops')->insert([
-                'id' => (string) Str::uuid(),
-                'tenant_id' => $account->tenant_id,
-                'gateway_account_id' => $account->id,
-                'event' => 'stopped',
-                'occurred_at' => $account->new_charges_stopped_at,
-                'created_at' => $account->new_charges_stopped_at,
-                'updated_at' => $account->new_charges_stopped_at,
-            ]);
-        }
+        $this->backfill();
 
         TenantPolicy::apply('gateway_account_stops', ['select', 'insert']);
 
@@ -131,6 +129,74 @@ return new class extends Migration
     {
         Schema::dropIfExists('gateway_account_stops');
         DB::statement('drop sequence if exists gateway_account_stops_seq_seq');
+    }
+
+    /**
+     * The backfill, run where row level security cannot hide it (PR #101
+     * review, round 2 BLOCKING).
+     *
+     * `gateway_accounts` is under FORCE ROW LEVEL SECURITY, which binds the
+     * owner too, and a migration binds no session tenant: a plain SELECT
+     * here would silently see ZERO rows on any deployment whose owner is not
+     * a superuser — not an error, not a warning, a backfill that ran and
+     * backfilled nothing. Dev and CI never show it (their owner has
+     * BYPASSRLS), which is exactly how this shipped the first time. FORCE is
+     * lifted for the length of the read and restored in `finally`, the same
+     * way `2026_09_28_100000` (usage reference digests), `2026_10_23_100000`
+     * (paid amounts) and `2026_11_01_100000` (dispute reasons) already do it.
+     *
+     * Its own method, not inlined into `up()`: a test that wants to run the
+     * REAL toggle-and-restore sequence, rather than a copy of it, needs a
+     * name reflection can reach.
+     */
+    private function backfill(): void
+    {
+        try {
+            DB::statement('alter table gateway_accounts no force row level security');
+        } catch (QueryException $exception) {
+            throw new RuntimeException(
+                'Cannot backfill gateway_account_stops: row level security hides part of gateway_accounts from '
+                .'this role, so the read would silently see nothing. Run this migration as the table owner. ('
+                .$exception->getMessage().')'
+            );
+        }
+
+        try {
+            $accounts = DB::table('gateway_accounts')
+                ->whereNotNull('new_charges_stopped_at')
+                ->get(['id', 'tenant_id', 'new_charges_stopped_at']);
+
+            $inserted = 0;
+
+            foreach ($accounts as $account) {
+                DB::table('gateway_account_stops')->insert([
+                    'id' => (string) Str::uuid(),
+                    'tenant_id' => $account->tenant_id,
+                    'gateway_account_id' => $account->id,
+                    'event' => 'stopped',
+                    'occurred_at' => $account->new_charges_stopped_at,
+                    'created_at' => $account->new_charges_stopped_at,
+                    'updated_at' => $account->new_charges_stopped_at,
+                ]);
+                $inserted++;
+            }
+
+            // HONEST, not assumed (PR #101 review, round 2 BLOCKING): the
+            // whole point of lifting FORCE above is that a role which cannot
+            // see every stopped account must not quietly walk away having
+            // written fewer rows than there are accounts to cover. Both
+            // sides of this comparison are counted under the SAME lifted
+            // FORCE, in the SAME transaction — there is no window for the
+            // count itself to be the filtered one.
+            if ($inserted !== $accounts->count()) {
+                throw new RuntimeException(
+                    "Backfilling gateway_account_stops inserted {$inserted} row(s) for {$accounts->count()} "
+                    .'already-stopped gateway account(s); the counts must match.'
+                );
+            }
+        } finally {
+            DB::statement('alter table gateway_accounts force row level security');
+        }
     }
 
     private function appRole(): string

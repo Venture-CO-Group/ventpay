@@ -111,6 +111,38 @@ it('a megőrzés utáni purge kimondva átengedi a törlést', function () {
     expect($this->owner->table('tenants')->where('id', $this->tenant->id)->exists())->toBeFalse();
 });
 
+it('egy gateway_account_stops történettel rendelkező bérlő is törölhető megőrzési purge alatt — nincs „gyémánt" kaszkád-ütközés (PR #101 review, SHOULD 1)', function () {
+    // A `gateway_account_stops` KÉT úton is a `tenants`-hez kötődik: a saját
+    // `tenant_id`-ján (cascade) ÉS a `gateway_account_id`-n át, ami a
+    // `gateway_accounts`-ra mutat, aminek SAJÁT `tenant_id`-ja is cascade-el.
+    // Egy RESTRICT/NO ACTION itt — a bérlő törlésekor — csak akkor nem hibázik
+    // feleslegesen, ha a kényszer az UTASÍTÁS VÉGÉRE halasztva ellenőriz, nem
+    // azonnal: a `tenant_id` kaszkád mindkét táblát kiüríti, csak nem
+    // garantáltan ugyanabban a pillanatban.
+    $accountId = (string) Str::uuid();
+    $this->owner->table('gateway_accounts')->insert([
+        'id' => $accountId, 'tenant_id' => $this->tenant->id, 'provider' => 'stripe',
+        'external_account_id' => 'acct_offboard', 'livemode' => false, 'credential_source' => 'env',
+        'display_name' => 'Alpha sandbox', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $this->owner->table('gateway_account_stops')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'gateway_account_id' => $accountId,
+        'event' => 'stopped', 'occurred_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $this->owner->statement("select set_config('ventpay.retention_purge', 'on', false)");
+
+    try {
+        $this->owner->table('tenants')->where('id', $this->tenant->id)->delete();
+    } finally {
+        $this->owner->statement("select set_config('ventpay.retention_purge', '', false)");
+    }
+
+    expect($this->owner->table('tenants')->where('id', $this->tenant->id)->exists())->toBeFalse()
+        ->and($this->owner->table('gateway_accounts')->where('id', $accountId)->exists())->toBeFalse()
+        ->and($this->owner->table('gateway_account_stops')->where('gateway_account_id', $accountId)->exists())->toBeFalse();
+});
+
 it('az auditnapló és az adódöntés is megtartja a bérlőt', function (string $table) {
     $row = match ($table) {
         'audit_logs' => ['id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'actor_type' => 'system', 'action' => 'teszt', 'resource_type' => 'teszt', 'created_at' => now()],

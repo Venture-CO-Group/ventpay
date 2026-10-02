@@ -303,11 +303,18 @@ it('egy RÉGI, lezárult leállás, amit a bizonylat ablaka NEM fed át, nem ter
 
     $switch = app(GatewayAccountSwitch::class);
 
-    // Egy RÉGI, 60 napja lezárult leállás — jóval a bizonylat véglegesítése
-    // ELŐTT kezdődött és végződött is.
+    // Egy RÉGI, lezárult leállás — jóval a bizonylat véglegesítése ELŐTT
+    // kezdődött és végződött is. TIZENNÉGY NAPOS, nem rövid (PR #101 review,
+    // 2. kör SHOULD 2): a RÉGI, hibás kód — ami a teljes bérlő-történet
+    // összesített leállás-idejét vonta le a sima hét napos ablakból,
+    // DOKUMENTUMONKÉNTI átfedés nélkül — ezt a 14 napot ugyanúgy levonta
+    // volna a véglegesítéstől számított hét napos ablakból (`2026-04-13` −
+    // 14 nap = `2026-03-30`), ami a `2026-04-01`-i véglegesítést ÉPP
+    // terhelhetővé tette volna — négy nappal a régi kód alatt ez a teszt nem
+    // tudta volna megkülönböztetni a hibás és a javított viselkedést.
     Carbon::setTestNow(Carbon::parse('2026-01-01T00:00:00', 'Europe/Budapest'));
     $switch->stopNewCharges($accountId, 'nagyon régi karbantartás');
-    Carbon::setTestNow(Carbon::parse('2026-01-05T00:00:00', 'Europe/Budapest'));
+    Carbon::setTestNow(Carbon::parse('2026-01-15T00:00:00', 'Europe/Budapest'));
     $switch->resumeNewCharges($accountId, 'nagyon régi karbantartás vége');
 
     // Vissza a megszokott kiindulóponthoz (`beforeEach`) — a leállás dátumos
@@ -493,6 +500,11 @@ it('a régen lezárt időszak bizonylatát ma véglegesítve sem terheli — az 
         ->and(DB::table('payments')->where('billing_document_id', $document->id)->count())->toBe(0)
         ->and($report['outside_window'])->toBeGreaterThanOrEqual(1);
 });
+
+// A hiányzó véglegesítési dátum elleni védekező teszt a maga, két VALÓDI
+// kapcsolatot igénylő fájljában él — `OpenSubscriptionDocumentsGuardTest.php`
+// —, mert a kényszer ideiglenes levétele az OWNER kapcsolaton fut, ez a fájl
+// pedig tranzakcióban, az alkalmazás-szerepen (PR #101 review, round 2 NIT).
 
 // HUMAN-QUEUE #80 (a): a kivezetett bérlő számlázási lánc-kihagyása a maga
 // dedikált, tranzakció nélküli tesztjében él —

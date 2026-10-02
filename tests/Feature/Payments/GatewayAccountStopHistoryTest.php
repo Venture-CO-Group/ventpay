@@ -7,6 +7,7 @@ use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
 use App\Modules\Payments\Domain\StopInterval;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -142,15 +143,21 @@ it('egy NEM TERHELŐ fiók leállása nem kerül az intervallumok közé (HUMAN-
         'display_name' => 'Alpha SimplePay', 'created_at' => now(), 'updated_at' => now(),
     ]);
 
+    // KÜLÖNBÖZŐ, ellenőrizhető pillanatokban (PR #101 review, round 2 NIT):
+    // ne a beszúrás sorrendje vagy a darabszám bizonyítsa a szűrést, hanem a
+    // visszaadott intervallum SAJÁT `stoppedAt`-ja — a simplepay-é máskor
+    // állt le, mint a stripe-é, tehát ha a szűrő rosszul szűrne (vagy
+    // egyáltalán nem szűrne), ez az állítás a simplepay pillanatát látná.
+    Carbon::setTestNow(Carbon::parse('2026-05-01T00:00:00Z'));
     $this->switch->stopNewCharges($otherAccountId, 'simplepay karbantartás');
+
+    Carbon::setTestNow(Carbon::parse('2026-05-02T00:00:00Z'));
     $this->switch->stopNewCharges($this->accountId, 'stripe karbantartás');
 
     $intervals = $this->history->intervals();
 
-    expect($intervals)->toHaveCount(1);
-    // Csak a stripe fiók leállása — nincs mód a sima equals-ra, mert a
-    // StopInterval nem hordozza a fiók azonosítóját, de egyetlen sor van,
-    // és az imént a stripe fiókot állítottuk le utoljára, tehát ez az.
+    expect($intervals)->toHaveCount(1)
+        ->and($intervals[0]->stoppedAt->equalTo(Carbon::parse('2026-05-02T00:00:00Z')))->toBeTrue();
 });
 
 it('két esemény ugyanabban a pillanatban a `seq` szerint rendeződik, nem véletlen azonosító szerint (PR #101 review, SHOULD 3)', function () {
@@ -179,4 +186,16 @@ it('két esemény ugyanabban a pillanatban a `seq` szerint rendeződik, nem vél
 
     expect($intervals)->toHaveCount(1)
         ->and($intervals[0]->resumedAt)->not->toBeNull();
+});
+
+it('a gateway-fiók ÖNMAGÁBAN, a bérlő nélkül törölve továbbra is visszautasítva — a history védi (PR #101 review, round 2 SHOULD 1)', function () {
+    $this->switch->stopNewCharges($this->accountId, 'ok');
+
+    // Egyetlen állítás, nem kettő: a sértett FK a tranzakciót megbukottra
+    // állítja, és utána ugyanabban a tranzakcióban semmilyen újabb
+    // lekérdezés nem fut le (25P02) — pontosan ahogy a testvér
+    // `GatewayAccountTest`-ben is egy állítás méri az ismeretlen
+    // szolgáltatót elutasító kényszert.
+    expect(fn () => DB::table('gateway_accounts')->where('id', $this->accountId)->delete())
+        ->toThrow(QueryException::class, 'gateway_account_stops_account_fk');
 });
