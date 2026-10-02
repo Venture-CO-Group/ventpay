@@ -135,3 +135,62 @@ it('a túlcsordulást a saját hibájával utasítja el, nem TypeError-ral', fun
     expect(fn () => $this->mapper->toStripe(Money::of(PHP_INT_MAX, $this->huf)))
         ->toThrow(UnsupportedAmount::class);
 });
+
+/**
+ * feeFromStripe() — HUMAN-QUEUE #97 (a), tulajdonosi döntés 2026-10-01.
+ *
+ * Ez a KIZÁRÓLAGOS hely, ahol ez az adapter egy fillérben érkező HUF-díjat
+ * kerekít: félnél felfelé, egész forintra, mielőtt a domain Money-t kap. A
+ * domain innentől fillért soha nem lát — a visszaadott Money már a végső,
+ * egész forintos érték, amin semmi lejjebb nem kerekít még egyszer.
+ *
+ * fromStripe()/signedFromStripe() szándékosan érintetlen marad (ld. fent a
+ * „nem százzal osztható... elutasítja, nem kerekíti" teszt): az az általános
+ * összeg-konverzió, amin a kiszámlázott/terhelt összeg, a visszatérítés és a
+ * vita összege megy át, és AZOKNAK 100-zal oszthatónak KELL lenniük — csak a
+ * DÍJ az, aminek nem kell, mert egy kulcsszámított, nem a mi oldalunkon
+ * kerekített érték.
+ */
+it('a nem százzal osztható HUF-díjat félnél felfelé egész forintra kerekíti, a Stripe-határon', function () {
+    // 19 050 fillér = 190,50 Ft — pontosan a fél, ami felfelé kerekül: 191 Ft.
+    expect($this->mapper->feeFromStripe(19_050, 'huf')->amountMinor)->toBe(191)
+        ->and($this->mapper->feeFromStripe(19_050, 'huf')->currency->code)->toBe('HUF');
+});
+
+it('a százzal osztható HUF-díjat változatlanul adja, kerekítés nélkül', function () {
+    expect($this->mapper->feeFromStripe(32_000, 'huf')->amountMinor)->toBe(320);
+});
+
+it('a kéttizedesű devizájú díjat nem kerekíti — ott nincs mit', function () {
+    expect($this->mapper->feeFromStripe(100, 'eur')->amountMinor)->toBe(100)
+        ->and($this->mapper->feeFromStripe(100, 'eur')->currency->code)->toBe('EUR');
+});
+
+it('a feeFromStripe is elutasítja a rosszul konfigurált HUF kitevőt, nem kerekíti el a hibát', function () {
+    $mapper = new StripeAmountMapper(currency_registry(hufExponent: 2));
+
+    expect(fn () => $mapper->feeFromStripe(19_050, 'huf'))->toThrow(UnsupportedAmount::class);
+});
+
+it('property: minden fillérértékre a feeFromStripe a félnél-felfelé egész forintot adja, és az eredmény többé nem kerekíthető', function () {
+    mt_srand(20261001);
+
+    for ($i = 0; $i < 500; $i++) {
+        $fillerek = mt_rand(1, 50_000_000);
+
+        // Független oracle, nem a mérendő kóddal számolva: egész aritmetika,
+        // félnél felfelé.
+        $expected = intdiv($fillerek, 100) + ($fillerek % 100 >= 50 ? 1 : 0);
+
+        $fee = $this->mapper->feeFromStripe($fillerek, 'huf');
+
+        expect($fee->amountMinor)->toBe($expected)
+            ->and($fee->currency->code)->toBe('HUF')
+            // Nincs második kerekítés: a forint, Stripe-ra visszaváltva, mindig
+            // százzal osztható, és onnan visszahozva ugyanazt a forintot adja —
+            // az EGYETLEN kerekítés itt történt, és semmi lejjebb nem nyúl bele
+            // még egyszer.
+            ->and($this->mapper->toStripe($fee) % 100)->toBe(0)
+            ->and($this->mapper->fromStripe($this->mapper->toStripe($fee), 'huf')->amountMinor)->toBe($expected);
+    }
+});

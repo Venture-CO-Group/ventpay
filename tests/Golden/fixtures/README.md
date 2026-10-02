@@ -105,3 +105,24 @@ forgatókönyv a leképzést dokumentálja; az overdraft és a „felszabadítá
     jóváírása (M6.4b PR 6): csak a fel nem használt érték fordul vissza a
     kötelezettségből, a felhasznált rész bevétele és ÁFÁ-ja marad. A PR #71
     biztonsági reviewere kérte feltételként; ÚJ fixture, meglévő nem változott.
+
+## A PSP-díj két nyitott széle — HUMAN-QUEUE #97, tulajdonosi döntés 2026-10-01
+
+26–29. változatlan (visszatérítés visszajövetele, devizás helyesbítő/leírás).
+
+30. `30-psp-fee-huf-rounded.json` — egy Stripe HUF-díj, ami fillérben
+    100-zal nem oszthatóan jön (19 050 fillér = 190,50 Ft). A kerekítés maga
+    NEM a ledger dolga: az EGYETLEN kerekítés a Stripe-adapter saját
+    határán, félnél felfelé, történik (`StripeAmountMapper::feeFromStripe()`),
+    mielőtt az esemény egyáltalán megszületik — a ledger a már kész, egész
+    forintos (191 Ft) összeget kapja, és a szokásos módon könyveli. Ez a
+    forgatókönyv azt bizonyítja, hogy egy ilyen eredetű összeg a leképzésen
+    semmiben nem különbözik egy kerek díjétól; a kerekítés aritmetikáját a
+    `StripeAmountMapperTest` property-tesztje és a `StripeGatewayTest`
+    feature-tesztjei mérik.
+31. `31-psp-fee-own-currency.json` — egy EUR terhelés, aminek a díja a
+    szolgáltató HUF egyenlegén jelenik meg. A díj a SAJÁT devizájában
+    könyvel (5100 D / 1100 K), FX-konverzió nélkül — egy journal_entry csak
+    egy devizát hordozhat, tehát a díj a maga, önálló tétele lesz, elválasztva
+    a terhelés EUR tételeitől. Ami ebből KIMARADT: a korábbi `currency_mismatch`
+    elutasítás, ami eddig egyáltalán nem engedte ezt az eseményt megszületni.

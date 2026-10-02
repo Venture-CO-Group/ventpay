@@ -249,8 +249,12 @@ it('van aranyminta, és minden kötelező forgatókönyv megvan', function () {
     // ami visszajött (HUMAN-QUEUE #37): a kötelezettség újra megnyílik. A 27.
     // ugyanez devizában, elmozdult árfolyammal: a visszatérítés jegyzésén vált.
     // A 28. a devizás helyesbítő (HUMAN-QUEUE #70 b): az alapszámla jegyzésén.
-    // A 29. a devizás leírás: a véglegesítés jegyzésén (PR #85 review).
-    expect(ledger_scenarios())->toHaveCount(29);
+    // A 29. a devizás leírás: a véglegesítés jegyzésén (PR #85 review). A 30.
+    // a Stripe-határon kerekített HUF-díj (HUMAN-QUEUE #97 a): a ledger a MÁR
+    // kerekített, egész forintos összeget kapja. A 31. a díj saját devizájú
+    // könyvelése (HUMAN-QUEUE #97 b): EUR terhelés, HUF díj, két külön tétel,
+    // FX-konverzió nélkül.
+    expect(ledger_scenarios())->toHaveCount(31);
 });
 
 /**
