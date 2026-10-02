@@ -586,6 +586,13 @@ export default {
     // already hold other screens to.
     integrations: {
         back: 'Back to integrations',
+        // HUMAN-QUEUE #80 review (PR #100), SHOULD #3: shown both from the
+        // page's own `tenantOffboarded` prop (the active step's write form
+        // is replaced by this notice before any request goes out) and, as a
+        // fallback, from a `tenant_offboarded` error any step's own bag
+        // still answers with for a stale page. `abandon` stays enabled —
+        // it only ever revokes.
+        tenantOffboarded: 'This tenant has been offboarded. The current step is disabled — abandoning this setup still works.',
         state: {
             draft: 'Draft',
             named: 'Named',

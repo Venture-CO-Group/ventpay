@@ -16,6 +16,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
@@ -1643,6 +1644,33 @@ it('a LEÁLLÍTOTT gateway-fiók a jogosultsági LÉPCSŐT is megállítja — n
     expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))->not->toBeIn(['unpaid', 'canceled'])
         ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('open')
         ->and(DB::table('outbox_events')->where('name', 'like', '%written_off%')->count())->toBe(0);
+});
+
+/**
+ * HUMAN-QUEUE #80 review (PR #100) NIT: a TOCTOU, amit a `handle()` tetején
+ * álló `isOffboarded()`-komment megnevez — a bérlő a menet INDULÁSA és egy
+ * adott folyamat SORA közt lép ki. A `Payments::chargeOffSession()` ezt a
+ * saját, friss olvasásával zárja; ami itt számít, az, hogy a létra ezt NEM
+ * „a mi hibánk"-ként könyveli el: nincs `dunning_attempts` sor, a foglalás
+ * elengedve, és a folyamat érintetlen — pont azért, mert a kártyát nem
+ * kérdeztük meg, és a bérlő soha nem jön vissza, tehát egy `deferred` sor
+ * itt örökre nőne, ugyanaz az append-only gond, amit a kivezetés teljes
+ * kihagyása a menet elején már megold.
+ */
+it('ha a Payments choke point menet közben TenantOffboardedet dob (TOCTOU), nem rögzít sort, és a foglalást elengedi', function () {
+    fake_payments(fn (): PaymentRef => throw new TenantOffboarded('mid-pass'));
+
+    dunning_start($this->documentId, $this->customerId);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    $process = DB::table('dunning_processes')->first();
+
+    expect(DB::table('dunning_attempts')->count())->toBe(0)
+        ->and($process->state)->toBe('active')
+        ->and((int) $process->attempts)->toBe(0)
+        ->and($process->attempt_claimed_at)->toBeNull();
 });
 
 // HUMAN-QUEUE #80 (a): a kivezetett bérlő behajtás-kihagyása a maga dedikált,

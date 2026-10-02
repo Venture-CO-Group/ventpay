@@ -200,18 +200,24 @@ final class DatabasePayments implements Payments
 
     public function payDocument(string $billingDocumentId, string $paymentMethodId): PaymentRef
     {
+        // HUMAN-QUEUE #80 review (PR #100), SHOULD #2: EVERY charge passes
+        // through this guard, on-session or off — not only the off-session
+        // path. An on-session payment is the customer's own action, but it
+        // still moves new money for a tenant the owner decided has left;
+        // only a REFUND or a CREDIT stays untouched, because those give
+        // money back rather than take it.
+        $this->assertTenantActive();
+
         return $this->collect($billingDocumentId, $paymentMethodId, offSession: false);
     }
 
     public function chargeOffSession(string $billingDocumentId, string $paymentMethodId): PaymentRef
     {
         // HUMAN-QUEUE #80 review (PR #100), (1c): the ONE choke point every
-        // off-session charge passes through, present and future —
-        // `RunBillingCycle` and `RunDunning` already skip an offboarded
-        // tenant before reaching here, but a direct caller (the token order
-        // API, today) must not reach the provider either. Refunds and
-        // credits are untouched: this guards a NEW charge, never money
-        // coming back.
+        // charge passes through, present and future — `RunBillingCycle` and
+        // `RunDunning` already skip an offboarded tenant before reaching
+        // here, but a direct caller (the token order API, today) must not
+        // reach the provider either.
         //
         // Also the answer to a TOCTOU a reviewer could otherwise raise: the
         // billing cycle and the dunning run each check `isOffboarded()`

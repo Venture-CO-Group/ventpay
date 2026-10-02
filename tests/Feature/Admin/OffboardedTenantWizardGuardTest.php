@@ -68,6 +68,8 @@ beforeEach(function () {
             ->postJson($path, $data);
     };
 
+    $this->get = fn (string $path) => $this->withSession($this->adminSession)->get($path);
+
     $this->offboard = fn () => DB::connection('pgsql_owner')
         ->table('tenants')->where('id', $this->tenant->id)->update(['offboarded_at' => now()]);
 
@@ -220,4 +222,30 @@ it('nem kivezetett bérlőn a teljes folyamat a szokásos módon ér célba', fu
 
     expect(DB::table('integration_setups')->where('id', $id)->value('state'))->toBe('completed')
         ->and(DB::table('service_clients')->where('client_id', 'ventwiz')->value('credential_status'))->toBe('active');
+});
+
+/**
+ * HUMAN-QUEUE #80 review (PR #100), SHOULD #3: az `Integrations.vue` és az
+ * `IntegrationSetup.vue` saját `tenantOffboarded` propot kap.
+ */
+it('az /admin/integrations lista és az /admin/integrations/{setup} tenantOffboarded propot kap', function () {
+    [$id] = ($this->setupTo)('scoped');
+
+    ($this->get)('/admin/integrations')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where('tenantOffboarded', false));
+
+    ($this->get)("/admin/integrations/{$id}")
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where('tenantOffboarded', false));
+
+    ($this->offboard)();
+
+    ($this->get)('/admin/integrations')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where('tenantOffboarded', true));
+
+    ($this->get)("/admin/integrations/{$id}")
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where('tenantOffboarded', true));
 });

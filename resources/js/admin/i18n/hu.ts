@@ -566,6 +566,7 @@ export default {
     // `dunningState` szótár más képernyőkön is tart.
     integrations: {
         back: 'Vissza az integrációkhoz',
+        tenantOffboarded: 'Ez a bérlő ki van vezetve. A jelenlegi lépés letiltva — a setup megszakítása továbbra is működik.',
         state: {
             draft: 'Piszkozat',
             named: 'Elnevezve',

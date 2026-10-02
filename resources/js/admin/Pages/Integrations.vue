@@ -9,12 +9,18 @@ import type { IntegrationSetupSummary } from '../Composables/integrationSetup'
 defineProps<{
   tenant: string | null
   setups: IntegrationSetupSummary[]
+  // HUMAN-QUEUE #80 review (PR #100), SHOULD #3: disables the "start" form.
+  tenantOffboarded: boolean
 }>()
 
 const { t } = useI18n()
 const page = usePage()
 
-type Bag = Partial<Record<'app_name' | 'customer_ref_prefix' | 'start', string>>
+// `tenant_offboarded` is the ONE central guard's own field
+// (`RequireActiveTenant`), never written by this form — a fallback for a
+// stale page, since the prop above already disables the form before this
+// could ever be reached.
+type Bag = Partial<Record<'app_name' | 'customer_ref_prefix' | 'start' | 'tenant_offboarded', string>>
 const errors = computed<Bag>(() => (page.props.errors as Record<string, Bag> | undefined)?.start ?? {})
 
 const form = reactive({ appName: '', customerRefPrefix: '' })
@@ -52,9 +58,19 @@ const submit = (): void => {
         <h2 class="iwiz__heading">{{ t('integrations.start.title') }}</h2>
         <p class="iwiz__meta">{{ t('integrations.start.hint') }}</p>
 
+        <!--
+          HUMAN-QUEUE #80 review (PR #100), SHOULD #3: the prop disables
+          this form before its own `X-Inertia` request ever goes out; the
+          same text also answers a `tenant_offboarded` error in the
+          `start` bag, the fallback for a stale page.
+        -->
+        <p v-if="tenantOffboarded || errors.tenant_offboarded" class="iwiz__error" role="status">
+          {{ t('integrations.tenantOffboarded') }}
+        </p>
+
         <form class="iwiz__form" @submit.prevent="submit">
           <VtField :label="t('integrations.start.appName')" :hint="t('integrations.start.appNameHint')" :error="errors.app_name" required>
-            <VtInput v-model="form.appName" :invalid="!!errors.app_name" />
+            <VtInput v-model="form.appName" :invalid="!!errors.app_name" :disabled="tenantOffboarded" />
           </VtField>
           <VtField
             :label="t('integrations.start.prefix')"
@@ -62,10 +78,10 @@ const submit = (): void => {
             :error="errors.customer_ref_prefix"
             required
           >
-            <VtInput v-model="form.customerRefPrefix" :invalid="!!errors.customer_ref_prefix" />
+            <VtInput v-model="form.customerRefPrefix" :invalid="!!errors.customer_ref_prefix" :disabled="tenantOffboarded" />
           </VtField>
           <p v-if="errors.start" class="iwiz__error" role="alert">{{ t(`integrations.start.errors.${errors.start}`) }}</p>
-          <VtButton type="submit" :loading="busy" :disabled="busy">{{ t('integrations.start.submit') }}</VtButton>
+          <VtButton type="submit" :loading="busy" :disabled="busy || tenantOffboarded">{{ t('integrations.start.submit') }}</VtButton>
         </form>
       </VtGlassPanel>
 

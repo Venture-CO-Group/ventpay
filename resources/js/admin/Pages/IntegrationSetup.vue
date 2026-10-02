@@ -25,11 +25,25 @@ const props = defineProps<{
   setup: IntegrationSetupDetail
   scopeCatalogue: string[]
   ownerOnlyScopes: string[]
+  // HUMAN-QUEUE #80 review (PR #100), SHOULD #3: disables the active
+  // step's write form below — `abandon` stays enabled, it only revokes.
+  tenantOffboarded: boolean
 }>()
 
 const { t } = useI18n()
 const page = usePage()
 const isOwner = computed(() => (page.props.identity as { isOwner?: boolean } | null)?.isOwner ?? false)
+
+// A fallback for a stale page: `tenant_offboarded` is the ONE central
+// guard's own field (`RequireActiveTenant`), never written by any of this
+// setup's own steps — and each step answers in its OWN bag (`scopes`,
+// `client`, `endpoint`, `wizard`), so this reads across all of them rather
+// than guessing which one the active step happens to be.
+const anyTenantOffboardedError = computed(() =>
+  Object.values((page.props.errors as Record<string, Record<string, unknown>> | undefined) ?? {}).some(
+    (bag) => !!bag?.tenant_offboarded,
+  ),
+)
 
 // A LOCAL patch over the Inertia prop, for the one moment a response other
 // than a full Inertia visit learns something new: the signing-key reveal
@@ -215,7 +229,16 @@ const submitAbandon = (): void => {
          `preserveState` route — item 1's own instruction: the two panels
          showing at once is the actual problem, not the remount itself). -->
     <template v-if="revealedKey === null">
-      <VtGlassPanel v-if="active" as="section" class="iset__panel">
+      <!--
+        HUMAN-QUEUE #80 review (PR #100), SHOULD #3: the active step's write
+        form is replaced by this notice rather than rendered — "disable the
+        write controls" for every step without threading the flag through
+        six separate components. `abandon`, below, stays enabled.
+      -->
+      <VtGlassPanel v-if="active && (tenantOffboarded || anyTenantOffboardedError)" as="section" class="iset__panel">
+        <p class="iset__warning" role="status">{{ t('integrations.tenantOffboarded') }}</p>
+      </VtGlassPanel>
+      <VtGlassPanel v-else-if="active" as="section" class="iset__panel">
         <ScopesStep
           v-if="active === 'scoped'"
           :setup="currentSetup"

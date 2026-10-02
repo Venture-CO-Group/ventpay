@@ -223,7 +223,9 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // melyik útvonal hordozza. KIVÉTEL a két `stop`: azok csak
         // MEGÁLLÍTANAK, sosem indítanak új pénzmozgást vagy fiskális
         // sorszámtartományt — vészkapcsolók, nem pénzmozgató írások —,
-        // ezért `admin.tenant.active` nélkül maradtak, tulajdonosi döntés.
+        // ezért `admin.tenant.active` nélkül maradtak. Ez az implementáció
+        // OLVASATA a HUMAN-QUEUE #80-on, nem kimondott tulajdonosi döntés —
+        // a tulajdonos felülírhatja.
         'POST admin/connectors/gateways/{account}/resume',
         'POST admin/connectors/gateways/{account}/stop',
         'POST admin/connectors/invoicers/{account}/activate',

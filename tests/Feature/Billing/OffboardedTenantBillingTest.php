@@ -175,11 +175,13 @@ it('a token-jóváírás pótlása kivezetett bérlőn is lefut — ez teljesít
 });
 
 /**
- * HUMAN-QUEUE #80 review (PR #100), (1c): a `Payments::chargeOffSession()`
- * EGY ponton tagad minden jövőbeli és jelenlegi terhelési utat — itt a token-
- * rendelésen át, ami szinkron terhel a `/v1/token-orders` POST-ján.
+ * HUMAN-QUEUE #80 review (PR #100), SHOULD #1: a réges alak csak a
+ * `Payments::chargeOffSession()`-ön állt meg — AZUTÁN, hogy a `complete()`
+ * már véglegesítette (kiállította) a bizonylatot. Az eredmény egy ISSUED,
+ * SOHA NEM TERHELT számla lett volna, amit senki nem szed be. A
+ * `TokenPackageOrders::place()` most, MIELŐTT bármi keletkezne, megtagad.
  */
-it('kivezetett bérlőn egy token-rendelés nem terhel — a Payments choke point megállítja', function () {
+it('kivezetett bérlőn egy ÚJ token-rendelés a dokumentum létrehozása előtt elutasít — nincs nyitott vagy véglegesített bizonylat', function () {
     config()->set('ventpay.live.payments', true);
     $customerId = offboarded_billing_customer('Token Vevő Kft.');
 
@@ -191,14 +193,47 @@ it('kivezetett bérlőn egy token-rendelés nem terhel — a Payments choke poin
     DB::connection('pgsql_owner')->table('tenants')->where('id', $this->tenant->id)->update(['offboarded_at' => now()]);
 
     $orders = app(TokenPackageOrders::class);
+    $orderKey = (string) Str::uuid();
 
-    expect(fn () => $orders->place($customerId, $package->id, 'ventsign', (string) Str::uuid()))
+    expect(fn () => $orders->place($customerId, $package->id, 'ventsign', $orderKey))
         ->toThrow(TenantOffboarded::class);
 
-    expect(DB::table('payments')->count())->toBe(0);
+    $id = $orders->idFor('ventsign', $orderKey);
+
+    // NEM csak az, hogy nem fizetett — EGYETLEN bizonylat sem keletkezett
+    // erre a rendelésre, se nyitott, se véglegesített.
+    expect(DB::table('billing_documents')->where('id', $id)->exists())->toBeFalse()
+        ->and(DB::table('payments')->count())->toBe(0);
 });
 
-it('kivezetett bérlőn egy egyszerű terhelési kísérlet is a Payments choke pointon áll meg', function () {
+/**
+ * HUMAN-QUEUE #80 review (PR #100), SHOULD #1: a `place()` saját kapuja csak
+ * egy ÚJ rendelésre vonatkozik (`sale($id) === null`) — egy már létező
+ * piszkozatot (pl. egy korábbi, adó-felülvizsgálatra parkolt rendelés
+ * ismételt kulccsal) a `complete()` SAJÁT kapuja fogja meg, közvetlenül a
+ * véglegesítés előtt.
+ */
+it('egy már létező, adó-eldöntött piszkozatot a complete() nem véglegesít kivezetett bérlőn — a bizonylat piszkozat marad', function () {
+    config()->set('ventpay.live.payments', false);
+    $customerId = offboarded_billing_customer('Meglévő Piszkozat Kft.');
+
+    $packages = app(TokenPackages::class);
+    $package = $packages->publish(
+        $packages->create('ventsign', 'signatures-100', '100 aláírás', 100, null, 'standard', Money::of(50_000, new Currency('HUF', 0)))->id
+    );
+
+    $documentId = app(TokenPackageDocuments::class)->open((string) Str::uuid(), $customerId, $package->id)->id;
+    expect(DB::table('billing_documents')->where('id', $documentId)->value('status'))->toBe('draft');
+
+    DB::connection('pgsql_owner')->table('tenants')->where('id', $this->tenant->id)->update(['offboarded_at' => now()]);
+
+    expect(fn () => app(TokenPackageOrders::class)->complete($documentId))->toThrow(TenantOffboarded::class);
+
+    expect(DB::table('billing_documents')->where('id', $documentId)->value('status'))->toBe('draft')
+        ->and(DB::table('payments')->count())->toBe(0);
+});
+
+it('kivezetett bérlőn egy egyszerű off-session terhelési kísérlet is a Payments choke pointon áll meg', function () {
     config()->set('ventpay.live.payments', true);
     $customerId = offboarded_billing_customer('Közvetlen Terhelés Kft.');
     $subscription = offboarded_billing_subscription($customerId);
@@ -215,6 +250,31 @@ it('kivezetett bérlőn egy egyszerű terhelési kísérlet is a Payments choke 
     $methodId = DB::table('payment_methods')->where('customer_id', $customerId)->value('id');
 
     expect(fn () => app(Payments::class)->chargeOffSession($document->id, $methodId))
+        ->toThrow(TenantOffboarded::class);
+
+    expect(DB::table('payments')->count())->toBe(0);
+});
+
+/**
+ * HUMAN-QUEUE #80 review (PR #100), SHOULD #2: `payDocument()` (on-session —
+ * az ügyfél saját fizetése) ugyanazt a kaput kapja, mint `chargeOffSession()`
+ * — EVERY charge, nem csak az off-session út.
+ */
+it('kivezetett bérlőn egy on-session terhelési kísérlet (payDocument) is a Payments choke pointon áll meg', function () {
+    config()->set('ventpay.live.payments', true);
+    $customerId = offboarded_billing_customer('On-Session Kft.');
+    $subscription = offboarded_billing_subscription($customerId);
+
+    config()->set('ventpay.live.payments', false);
+    offboarded_billing_cycle_at('2026-04-01T00:05:00');
+    $document = DB::table('billing_documents')->where('subscription_id', $subscription)->first();
+
+    DB::connection('pgsql_owner')->table('tenants')->where('id', $this->tenant->id)->update(['offboarded_at' => now()]);
+    config()->set('ventpay.live.payments', true);
+
+    $methodId = DB::table('payment_methods')->where('customer_id', $customerId)->value('id');
+
+    expect(fn () => app(Payments::class)->payDocument($document->id, $methodId))
         ->toThrow(TenantOffboarded::class);
 
     expect(DB::table('payments')->count())->toBe(0);

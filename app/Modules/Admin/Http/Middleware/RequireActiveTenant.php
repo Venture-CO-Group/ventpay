@@ -58,7 +58,13 @@ final class RequireActiveTenant
         }
 
         if ($request->header('X-Inertia') === 'true') {
-            return redirect()->back()->withErrors([
+            // `/admin` as the fallback, not the bare `back()` this would
+            // otherwise be: with no `Referer` and nothing in the session,
+            // `UrlGenerator::previous()` falls back to `/` — the marketing
+            // site, not this one — and a real client always sends a
+            // `Referer`, but the fallback itself still has to land
+            // somewhere safe.
+            return redirect()->back(fallback: '/admin')->withErrors([
                 'tenant_offboarded' => __('problems.tenant_offboarded.detail'),
             ]);
         }

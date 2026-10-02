@@ -18,7 +18,9 @@ declare(strict_types=1);
  *  - `unguarded` — idempotencia-kulcs kell, de `admin.tenant.active` nem: a
  *                  művelet csak MEGÁLLÍT vagy VISSZAVON, sosem indít vagy
  *                  aktivál újat (a `stop`-ok és a wizard `abandon`-ja — a
- *                  "stop stays allowed" tulajdonosi döntés).
+ *                  "stop stays allowed" EZEN a ponton az implementáció
+ *                  OLVASATA a HUMAN-QUEUE #80-on, nem kimondott tulajdonosi
+ *                  döntés; a tulajdonos felülírhatja).
  *  - `none`      — nincs idempotencia-kulcs: nem állapotváltoztató írás a
  *                  pénz/billing értelemben (a bérlőválasztó).
  */
@@ -26,9 +28,9 @@ it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', funct
     $expected = [
         'POST admin/tenant' => 'none',
 
-        // A felülbírálás (HUMAN-QUEUE #80 review, PR #100 döntés): az
-        // átütemezés ÚJ kísérletet ütemez — guarded; a leállítás csak
-        // megállít — unguarded, vészkapcsoló.
+        // A felülbírálás (HUMAN-QUEUE #80 review, PR #100): az átütemezés
+        // ÚJ kísérletet ütemez — guarded; a leállítás csak megállít —
+        // unguarded, vészkapcsoló.
         'POST admin/dunning/{process}/reschedule' => 'guarded',
         'POST admin/dunning/{process}/stop' => 'unguarded',
 

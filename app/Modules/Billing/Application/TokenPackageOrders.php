@@ -16,6 +16,8 @@ use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\GatewayTakesNoNewCharges;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Tenants;
+use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -54,6 +56,10 @@ final readonly class TokenPackageOrders
         private TenantContext $tenants,
         private TokenWallets $wallets,
         private DatabaseManager $database,
+        // Named apart from `$tenants` above (`TenantContext`, the bound
+        // tenant's id) — this answers a different question, whether that
+        // tenant has left.
+        private Tenants $tenantStanding,
     ) {}
 
     /**
@@ -85,6 +91,19 @@ final readonly class TokenPackageOrders
             // The same, for an account the owner switched off (HUMAN-QUEUE #71
             // b): nothing is raised that could not be charged.
             throw GatewayTakesNoNewCharges::for('payments');
+        }
+
+        // HUMAN-QUEUE #80 review (PR #100), SHOULD #1: refused HERE, before
+        // ANYTHING is raised — not only after `chargeOffSession` refuses.
+        // The earlier shape left an ISSUED, UNCHARGED invoice nobody would
+        // ever collect: `complete()` finalises a draft whose tax is already
+        // decided in the very same call, well before the charge step, so
+        // the Payments choke point alone was always one step too late for a
+        // BRAND NEW order. Same condition as the two checks above — only a
+        // fresh order (no existing draft this call would retry) is refused
+        // here; an existing one is `complete()`'s own gate to refuse, next.
+        if ($this->documents->sale($id) === null && $this->tenantStanding->isOffboarded()) {
+            throw new TenantOffboarded('This tenant has been offboarded; no new token order may be placed.');
         }
 
         $this->documents->open($id, $customerId, $packageId);
@@ -138,6 +157,18 @@ final readonly class TokenPackageOrders
                 // and the next pass completes the sale once it is back on —
                 // or abandons it when its day of supply has passed.
                 return 'unchanged';
+            }
+
+            // HUMAN-QUEUE #80 review (PR #100), SHOULD #1: refused BEFORE
+            // finalising — an offboarded tenant gets no ISSUED invoice out
+            // of this, let alone a charged one. This is the gate `place()`'s
+            // own (above) cannot be: a draft already open before offboarding
+            // — or a retried `place()` on an existing draft, which skips
+            // `place()`'s check entirely — still reaches `complete()`
+            // directly, and this is where it is caught, every time, not
+            // only off a fresh order.
+            if ($this->tenantStanding->isOffboarded()) {
+                throw new TenantOffboarded('This tenant has been offboarded; the draft cannot be finalized.');
             }
 
             $this->billing->finalize($id);

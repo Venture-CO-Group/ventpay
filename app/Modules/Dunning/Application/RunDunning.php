@@ -16,6 +16,7 @@ use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Platform\Domain\Contracts\Tenants;
+use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use App\Modules\Subscriptions\Domain\SubscriptionStateMachine;
@@ -281,6 +282,24 @@ final readonly class RunDunning
             // PAUSED: no rung burned, no cap, no email; it waits for the
             // switch to come back on.
             $this->processes->recordAttempt($process->id, 'paused', scheduledFor: $process->nextAttemptAt);
+
+            return false;
+        } catch (TenantOffboarded) {
+            // HUMAN-QUEUE #80 review (PR #100) NIT: the TOCTOU race
+            // `chargeOffSession` itself closes (`handle()`'s own comment) —
+            // the tenant left between this pass's own top-of-run check and
+            // this one process's turn to ask the card. NOT our side
+            // breaking, and not the card's answer: the card was never
+            // asked, so NOTHING is recorded — a `deferred` row here would be
+            // both inaccurate (nothing failed) and, for a tenant that never
+            // comes back, exactly the append-only growth `handle()`'s
+            // comment already refuses at the top of the pass.
+            $cardAsked = false;
+            $this->processes->releaseClaim($process->id, $process->nextAttemptAt, $claim->claimedAt);
+
+            Log::info('A dunning attempt skipped: the tenant was offboarded between this pass starting and this process\'s own turn.', [
+                'dunning_process_id' => $process->id,
+            ]);
 
             return false;
         } catch (Throwable $e) {

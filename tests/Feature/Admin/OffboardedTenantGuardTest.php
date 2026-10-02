@@ -27,11 +27,13 @@ uses(RebuildsSchemaWithoutTransaction::class, CreatesBillingDocuments::class);
  *  - `/admin/connectors/gateways/{account}/resume` (owner);
  *  - `/admin/connectors/invoicers/{account}/activate` (owner).
  *
- * A KIVÉTEL — tulajdonosi döntés, PR #100 review után — a LEÁLLÍTÁS:
- * `/admin/dunning/{process}/stop` és `/admin/connectors/gateways/{account}/
- * stop` csak pénzt ÁLLÍT MEG, soha nem indít és nem mozgat — vészkapcsoló,
- * nem pénzmozgató írás. Ugyanez az ok tartja nyitva a wizard `abandon`
- * lépését (lásd `OffboardedTenantWizardGuardTest.php`): az is csak visszavon.
+ * A KIVÉTEL — a PR #100 review nyomán ez az implementáció OLVASATA a
+ * HUMAN-QUEUE #80-on, nem kimondott tulajdonosi döntés — a tulajdonos
+ * felülírhatja — a LEÁLLÍTÁS: `/admin/dunning/{process}/stop` és
+ * `/admin/connectors/gateways/{account}/stop` csak pénzt ÁLLÍT MEG, soha
+ * nem indít és nem mozgat — vészkapcsoló, nem pénzmozgató írás. Ugyanez az
+ * ok tartja nyitva a wizard `abandon` lépését (lásd
+ * `OffboardedTenantWizardGuardTest.php`): az is csak visszavon.
  *
  * Visszatérítés, kézi terhelés és helyesbítő admin-POST-ja ma nem létezik —
  * amikor megépül, ugyanide, a központi őr alá kerül, nem újra bekötve.
@@ -275,4 +277,22 @@ it('X-Inertia kéréssel az őr a forma saját hibazsákjába válaszol — nem 
 
     // Semmi nem mozdult, pontosan mint a JSON-úton.
     expect(DB::table('dunning_processes')->where('id', $this->processId)->value('state'))->toBe('active');
+});
+
+/**
+ * HUMAN-QUEUE #80 review (PR #100) NIT: `Referer` nélkül a csupasz
+ * `redirect()->back()` a `/`-re esne vissza (`UrlGenerator::previous()`),
+ * ami a markéting-oldal, nem az admin felület — egy valódi kliens mindig
+ * küld Refererert, de a fallbacknek is biztonságosnak kell lennie.
+ */
+it('X-Inertia kéréssel, Referer fejléc NÉLKÜL, az irányítópultra esik vissza, nem a gyökérre', function () {
+    ($this->offboard)();
+
+    $response = $this
+        ->withSession(($this->sessionAs)('finance'))
+        ->withHeader('Idempotency-Key', (string) Str::uuid())
+        ->withHeader('X-Inertia', 'true')
+        ->post("/admin/dunning/{$this->processId}/reschedule", ['when' => 'now', 'reason' => 'Rutin adminisztrációs indok, tíz karakternél hosszabb.']);
+
+    $response->assertRedirect('/admin');
 });
