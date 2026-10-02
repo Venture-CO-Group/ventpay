@@ -44,6 +44,10 @@ final class DunningProcessController
                 // Every moment on the page in the tenant's zone — the schedule
                 // already was; the process and attempt times were UTC beside it.
                 'tz' => $tenants->timezone(),
+                // HUMAN-QUEUE #80 review (PR #100), (4): the reschedule form
+                // disables itself on this, client-side, before the admin's
+                // own `X-Inertia` request to the guarded route ever goes out.
+                'offboarded' => $tenants->isOffboarded(),
             ];
         });
 
@@ -54,6 +58,7 @@ final class DunningProcessController
 
         return Inertia::render('DunningProcess', [
             'tenant' => $tenantId,
+            'tenantOffboarded' => $found['offboarded'],
             'process' => [
                 'id' => $ref->id,
                 'billingDocumentId' => $ref->billingDocumentId,

@@ -16,6 +16,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
@@ -702,14 +703,18 @@ it('a LEZÁRT folyamatokra a létra NEM dolgozik feleslegesen', function () {
 
     // A szám maga nem szent — a határ az, hogy egy LEZÁRT folyamat ne kerüljön
     // semmibe. Az őr nélkül ez a passz kettővel többet futtat.
-    // NYOLC a mai szám, és TÍZ az őr nélkül: pontosan a két üres lekérdezés.
+    // KILENC a mai szám (NYOLC volt a #80 (a) előtt, plusz EGY: a
+    // `Tenants::isOffboarded()` lekérdezés, amit a `handle()` elején minden
+    // passz lefuttat — ez is tiszta veszteség egy lezárt folyamatnál, de
+    // olcsóbb, mint amit mér: nélküle a bérlő kivezetése után a lánc nem
+    // tudná megelőzni a saját munkáját). TIZENEGY lenne az őr nélkül.
     // A küszöb szorosan a mai érték fölött áll, mert egy laza küszöb pont azt
     // engedné vissza, amit mérni akar — az első alakom 12-t mondott, és a
     // mutáció zölden átsétált rajta.
     //
     // Ha egy jövőbeli változás jogosan visz többet, az ezt a sort is átírja,
     // és akkor valaki elolvassa. Ez a szándék.
-    expect($queries)->toBeLessThanOrEqual(8, "Egy LEZÁRT folyamatot tartalmazó passz {$queries} lekérdezést futtatott.");
+    expect($queries)->toBeLessThanOrEqual(9, "Egy LEZÁRT folyamatot tartalmazó passz {$queries} lekérdezést futtatott.");
 });
 
 it('a VEVŐRE VÁRÓ folyamat is lezárul, ha a bizonylat már nem tartozik', function () {
@@ -1640,3 +1645,37 @@ it('a LEÁLLÍTOTT gateway-fiók a jogosultsági LÉPCSŐT is megállítja — n
         ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('open')
         ->and(DB::table('outbox_events')->where('name', 'like', '%written_off%')->count())->toBe(0);
 });
+
+/**
+ * HUMAN-QUEUE #80 review (PR #100) NIT: a TOCTOU, amit a `handle()` tetején
+ * álló `isOffboarded()`-komment megnevez — a bérlő a menet INDULÁSA és egy
+ * adott folyamat SORA közt lép ki. A `Payments::chargeOffSession()` ezt a
+ * saját, friss olvasásával zárja; ami itt számít, az, hogy a létra ezt NEM
+ * „a mi hibánk"-ként könyveli el: nincs `dunning_attempts` sor, a foglalás
+ * elengedve, és a folyamat érintetlen — pont azért, mert a kártyát nem
+ * kérdeztük meg, és a bérlő soha nem jön vissza, tehát egy `deferred` sor
+ * itt örökre nőne, ugyanaz az append-only gond, amit a kivezetés teljes
+ * kihagyása a menet elején már megold.
+ */
+it('ha a Payments choke point menet közben TenantOffboardedet dob (TOCTOU), nem rögzít sort, és a foglalást elengedi', function () {
+    fake_payments(fn (): PaymentRef => throw new TenantOffboarded('mid-pass'));
+
+    dunning_start($this->documentId, $this->customerId);
+
+    Carbon::setTestNow(Carbon::parse('2026-05-05T11:00:00+02:00'));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    $process = DB::table('dunning_processes')->first();
+
+    expect(DB::table('dunning_attempts')->count())->toBe(0)
+        ->and($process->state)->toBe('active')
+        ->and((int) $process->attempts)->toBe(0)
+        ->and($process->attempt_claimed_at)->toBeNull();
+});
+
+// HUMAN-QUEUE #80 (a): a kivezetett bérlő behajtás-kihagyása a maga dedikált,
+// tranzakció nélküli tesztjében él —
+// `tests/Feature/Dunning/OffboardedTenantDunningTest.php` —, mert a
+// kivezetés jelzőjét csak az OWNER kapcsolat írhatja, és egy másik kapcsolat
+// nem látja ennek a fájlnak a (visszagörgetett) tranzakciójában még el nem
+// köteleződött bérlő-sort.

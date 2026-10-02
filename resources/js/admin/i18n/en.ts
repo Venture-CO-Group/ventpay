@@ -28,6 +28,9 @@ export default {
         pickTenant: 'Choose a tenant — every figure below is that tenant’s.',
         currency: 'Currency',
         window: '{from} to {to}',
+        // HUMAN-QUEUE #80 (a): the selector's own label for a tenant that has
+        // left — marked, not hidden, and still selectable.
+        offboarded: 'Offboarded',
     },
     // ONE ENTRY PER `SubscriptionState` CASE, and a contract test measures
     // that. `unpaid` and `incomplete_expired` were missing from the first
@@ -489,6 +492,10 @@ export default {
     connectors: {
         switches: 'Live switches',
         switchesNote: 'Set in the environment by a person, never from this screen or from code.',
+        // HUMAN-QUEUE #80 review (PR #100), (4): shown from the page's own
+        // `tenantOffboarded` prop, and as a fallback from a
+        // `tenant_offboarded` error the server still answers with.
+        tenantOffboarded: 'This tenant has been offboarded. Resuming a gateway and activating an invoicer are disabled — stopping new charges still works.',
         on: 'On',
         off: 'Off',
         drivers: 'Payments driver: {payments} · Invoicing driver: {invoicing}. With the null driver, a payments or invoicing switch that is on moves nothing.',
@@ -529,6 +536,11 @@ export default {
     dunningOverride: {
         title: 'Override',
         note: 'Neither action charges the card. A reschedule moves the next attempt; the charge still happens in the scheduled run, with all its checks.',
+        // HUMAN-QUEUE #80 review (PR #100), (4): shown both from the page's
+        // own `tenantOffboarded` prop (the form is disabled before it is
+        // even submitted) and, as a fallback, from a `tenant_offboarded`
+        // error the server still answers with if it is submitted anyway.
+        tenantOffboarded: 'This tenant has been offboarded. Rescheduling is disabled — stopping the chase still works.',
         reschedule: 'Reschedule the next attempt',
         now: 'Now',
         at: 'At a later moment',
@@ -574,6 +586,13 @@ export default {
     // already hold other screens to.
     integrations: {
         back: 'Back to integrations',
+        // HUMAN-QUEUE #80 review (PR #100), SHOULD #3: shown both from the
+        // page's own `tenantOffboarded` prop (the active step's write form
+        // is replaced by this notice before any request goes out) and, as a
+        // fallback, from a `tenant_offboarded` error any step's own bag
+        // still answers with for a stale page. `abandon` stays enabled —
+        // it only ever revokes.
+        tenantOffboarded: 'This tenant has been offboarded. The current step is disabled — abandoning this setup still works.',
         state: {
             draft: 'Draft',
             named: 'Named',

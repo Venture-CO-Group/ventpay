@@ -217,6 +217,15 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // A connector-írások (HUMAN-QUEUE #71): `admin.session:owner`,
         // `admin.tenant`, `idempotency`, `throttle:ventpay-admin`, `web`
         // (CSRF). Kötelező indoklás, audit a modulban.
+        //
+        // `admin.tenant.active` (HUMAN-QUEUE #80 review, PR #100): a
+        // kivezetett bérlőn tagad — `AdminMoneyGuardRoutesTest` méri,
+        // melyik útvonal hordozza. KIVÉTEL a két `stop`: azok csak
+        // MEGÁLLÍTANAK, sosem indítanak új pénzmozgást vagy fiskális
+        // sorszámtartományt — vészkapcsolók, nem pénzmozgató írások —,
+        // ezért `admin.tenant.active` nélkül maradtak. Ez az implementáció
+        // OLVASATA a HUMAN-QUEUE #80-on, nem kimondott tulajdonosi döntés —
+        // a tulajdonos felülírhatja.
         'POST admin/connectors/gateways/{account}/resume',
         'POST admin/connectors/gateways/{account}/stop',
         'POST admin/connectors/invoicers/{account}/activate',
@@ -231,6 +240,11 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         //
         // `signing-key` KÜLÖN: `idempotency:no-store` — a válasz a titkot
         // viszi, és soha nem kerül az idempotencia-tárba (ADR 0003 "Titkok").
+        //
+        // `admin.tenant.active` itt is, az `abandon` kivételével (HUMAN-QUEUE
+        // #80 review, PR #100): az csak visszavon — deaktivál, revoke —,
+        // sosem hoz létre vagy aktivál semmit, ugyanaz a mintázat, mint a
+        // két `stop`-é fent.
         'POST admin/integrations',
         'POST admin/integrations/{setup}/abandon',
         'POST admin/integrations/{setup}/awaiting',

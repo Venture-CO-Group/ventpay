@@ -21,7 +21,7 @@ type Gateway = {
 type Invoicer = { id: string; provider: string; displayName: string; active: boolean }
 type Switch = { env: string; on: boolean }
 
-defineProps<{
+const props = defineProps<{
   tenant: string | null
   gateways: Gateway[]
   invoicers: Invoicer[]
@@ -31,6 +31,9 @@ defineProps<{
   drivers: { payments: string; invoicing: string }
   // The last owner write, confirmed on the screen (HUMAN-QUEUE #71).
   written: 'gateway_stopped' | 'gateway_resumed' | 'invoicer_activated' | null
+  // HUMAN-QUEUE #80 review (PR #100), (4): disables RESUME and ACTIVATE —
+  // STOP stays enabled, it is not a guarded write (it only ever stops).
+  tenantOffboarded: boolean
 }>()
 
 const { t } = useI18n()
@@ -39,7 +42,11 @@ const { t } = useI18n()
 // kind of write, ONE Idempotency-Key per intention: kept across a retry of the
 // same submission, renewed only after the write went through.
 const page = usePage()
-type Bag = Partial<Record<'reason' | 'connector', string>>
+// `tenant_offboarded` is the ONE central guard's own field
+// (`RequireActiveTenant`), never written by this form — a fallback for a
+// stale page, since the prop above already disables the form before this
+// could ever be reached.
+type Bag = Partial<Record<'reason' | 'connector' | 'tenant_offboarded', string>>
 const bags = computed(() => (page.props.errors ?? {}) as Record<string, Bag>)
 // One bag per account: an error on one form does not light up the others.
 const errorFor = (kind: 'gateway' | 'invoicer', accountId: string): Bag => bags.value[`${kind}-${accountId}`] ?? {}
@@ -78,6 +85,11 @@ const submitGateway = (g: Gateway): void => {
     confirmingStop.value = g.id
   }
 }
+
+// HUMAN-QUEUE #80 review (PR #100), (4): this ONE form serves both actions —
+// disabled only when it would RESUME (guarded); a not-yet-stopped account's
+// STOP stays enabled, the kill switch HUMAN-QUEUE #80 keeps reachable.
+const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.newChargesStoppedAt
 </script>
 
 <template>
@@ -87,6 +99,14 @@ const submitGateway = (g: Gateway): void => {
     <h1 class="con__title">{{ t('nav.connectors') }}</h1>
 
     <p v-if="written" class="con__done" role="status">{{ t(`connectors.done.${written}`) }}</p>
+
+    <!--
+      HUMAN-QUEUE #80 review (PR #100), (4): shown from the page's own
+      `tenantOffboarded` prop — before either guarded form's own
+      `X-Inertia` request ever goes out. `stop` is not guarded and stays
+      enabled below.
+    -->
+    <p v-if="tenantOffboarded" class="con__warn" role="status">{{ t('connectors.tenantOffboarded') }}</p>
 
     <VtGlassPanel as="section" class="con__panel" :aria-label="t('connectors.switches')">
       <h2 class="con__heading">{{ t('connectors.switches') }}</h2>
@@ -134,10 +154,11 @@ const submitGateway = (g: Gateway): void => {
             </div>
             <form class="con__form" @submit.prevent="submitGateway(g)">
               <VtField :label="t('connectors.reason')" :hint="t('connectors.reasonHint')" :error="errorFor('gateway', g.id).reason" required>
-                <VtTextarea v-model="reasons[g.id]" :rows="2" :invalid="!!errorFor('gateway', g.id).reason" />
+                <VtTextarea v-model="reasons[g.id]" :rows="2" :invalid="!!errorFor('gateway', g.id).reason" :disabled="resumeDisabled(g)" />
               </VtField>
               <p v-if="errorFor('gateway', g.id).connector" class="con__warn">{{ t('connectors.refused') }}</p>
-              <VtButton type="submit" variant="subtle" :loading="busy === g.id" :disabled="busy !== null">
+              <p v-if="errorFor('gateway', g.id).tenant_offboarded" class="con__warn">{{ t('connectors.tenantOffboarded') }}</p>
+              <VtButton type="submit" variant="subtle" :loading="busy === g.id" :disabled="busy !== null || resumeDisabled(g)">
                 {{ g.newChargesStoppedAt ? t('connectors.resumeNewCharges') : t('connectors.stopNewCharges') }}
               </VtButton>
             </form>
@@ -159,10 +180,11 @@ const submitGateway = (g: Gateway): void => {
             <span class="con__state">{{ i.active ? t('connectors.active') : t('connectors.inactive') }}</span>
             <form v-if="!i.active" class="con__form" @submit.prevent="write('invoicer', i.id, `/admin/connectors/invoicers/${i.id}/activate`)">
               <VtField :label="t('connectors.reason')" :hint="t('connectors.reasonHint')" :error="errorFor('invoicer', i.id).reason" required>
-                <VtTextarea v-model="reasons[i.id]" :rows="2" :invalid="!!errorFor('invoicer', i.id).reason" />
+                <VtTextarea v-model="reasons[i.id]" :rows="2" :invalid="!!errorFor('invoicer', i.id).reason" :disabled="tenantOffboarded" />
               </VtField>
               <p v-if="errorFor('invoicer', i.id).connector" class="con__warn">{{ t('connectors.refused') }}</p>
-              <VtButton type="submit" variant="subtle" :loading="busy === i.id" :disabled="busy !== null">
+              <p v-if="errorFor('invoicer', i.id).tenant_offboarded" class="con__warn">{{ t('connectors.tenantOffboarded') }}</p>
+              <VtButton type="submit" variant="subtle" :loading="busy === i.id" :disabled="busy !== null || tenantOffboarded">
                 {{ t('connectors.activateInvoicer') }}
               </VtButton>
             </form>

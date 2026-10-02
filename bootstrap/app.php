@@ -3,10 +3,12 @@
 declare(strict_types=1);
 
 use App\Modules\Admin\Http\Middleware\BindSessionTenant;
+use App\Modules\Admin\Http\Middleware\RequireActiveTenant;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Http\Middleware\RequireScope;
 use App\Modules\Integrations\Http\Middleware\RequireWizardEnabled;
 use App\Modules\Platform\Domain\Authorization\NotAllowed;
+use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
 use App\Modules\Platform\Http\Middleware\RequireIdempotencyKey;
 use App\Modules\Platform\Http\Middleware\ScopeTenant;
 use App\Modules\Platform\Http\Middleware\SetRequestLocale;
@@ -24,6 +26,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -68,6 +71,10 @@ return Application::configure(basePath: dirname(__DIR__))
             // OIDC callback put in the session.
             'admin.session' => RequireAdminSession::class,
             'admin.tenant' => BindSessionTenant::class,
+            // HUMAN-QUEUE #80 (a): every admin write that moves money or
+            // changes billing state — never a read — sits behind this, ONE
+            // central guard rather than a check copied into each controller.
+            'admin.tenant.active' => RequireActiveTenant::class,
             // ADR 0003: off, every /admin/integrations* route is a 404.
             'wizard.enabled' => RequireWizardEnabled::class,
         ]);
@@ -79,6 +86,13 @@ return Application::configure(basePath: dirname(__DIR__))
         // A refused operation is a 403 on every surface — as a Problem on the
         // API (below), and as Laravel's own 403 on a screen, not a 500.
         $exceptions->map(NotAllowed::class, fn (NotAllowed $e) => new AccessDeniedHttpException('This caller may not perform that operation.', $e));
+        // HUMAN-QUEUE #80 (a): a defensive second form of the same kind —
+        // `ProblemRenderer` already recognises the raw `TenantOffboarded`
+        // directly and unconditionally, so this mapping is not load-bearing
+        // today, but it keeps the two refusals the same shape: a 409, not a
+        // bare 500, is what anything downstream of the custom renderer ever
+        // sees for this exception.
+        $exceptions->map(TenantOffboarded::class, fn (TenantOffboarded $e) => new ConflictHttpException($e->getMessage(), $e));
         $exceptions->render(fn (Throwable $e, Request $request) => ProblemRenderer::render($e, $request));
 
         $exceptions->context(fn (): array => ['trace_id' => Problem::traceId()]);

@@ -16,6 +16,7 @@ use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
 use App\Modules\Platform\Domain\Contracts\Tenants;
+use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use App\Modules\Subscriptions\Domain\SubscriptionStateMachine;
@@ -54,6 +55,24 @@ final readonly class RunDunning
     public function handle(): array
     {
         $now = Date::now();
+
+        // HUMAN-QUEUE #80 (a): a bérlő kivezetése után a behajtás egyszerűen
+        // megáll — nincs új kísérlet, nincs lépcső-lépés, és nincs sor a
+        // `dunning_attempts`-ben sem. Szándékosan NEM a #71 (b) „paused"
+        // mintáját követi: az minden hat órás menetben egy sort ír, ami a
+        // #95 (d) szerint már az éles leállításnál is append-only naplózási
+        // gond — egy kivezetett bérlőnél, aki soha nem jön vissza, ez a sor
+        // örökre nőne. A meglévő folyamatok megmaradnak, csak nem mozdulnak.
+        //
+        // TOCTOU (HUMAN-QUEUE #80 review, PR #100): ez EGYSZER dől el, itt —
+        // a bérlő elvben kivezethető egy pillanattal később, menet közben.
+        // Azt a versenyt nem ez a sor zárja: a `Payments::chargeOffSession()`
+        // a maga, friss olvasásával megtagad, mielőtt pénzt kérdezne a
+        // szolgáltatótól, függetlenül attól, mit látott ez a sor.
+        if ($this->tenants->isOffboarded()) {
+            return ['attempted' => 0, 'recovered' => 0, 'exhausted' => 0, 'moved' => 0];
+        }
+
         $attempted = 0;
         $recovered = 0;
 
@@ -263,6 +282,24 @@ final readonly class RunDunning
             // PAUSED: no rung burned, no cap, no email; it waits for the
             // switch to come back on.
             $this->processes->recordAttempt($process->id, 'paused', scheduledFor: $process->nextAttemptAt);
+
+            return false;
+        } catch (TenantOffboarded) {
+            // HUMAN-QUEUE #80 review (PR #100) NIT: the TOCTOU race
+            // `chargeOffSession` itself closes (`handle()`'s own comment) —
+            // the tenant left between this pass's own top-of-run check and
+            // this one process's turn to ask the card. NOT our side
+            // breaking, and not the card's answer: the card was never
+            // asked, so NOTHING is recorded — a `deferred` row here would be
+            // both inaccurate (nothing failed) and, for a tenant that never
+            // comes back, exactly the append-only growth `handle()`'s
+            // comment already refuses at the top of the pass.
+            $cardAsked = false;
+            $this->processes->releaseClaim($process->id, $process->nextAttemptAt, $claim->claimedAt);
+
+            Log::info('A dunning attempt skipped: the tenant was offboarded between this pass starting and this process\'s own turn.', [
+                'dunning_process_id' => $process->id,
+            ]);
 
             return false;
         } catch (Throwable $e) {

@@ -28,6 +28,9 @@ export default {
         pickTenant: 'Válassz bérlőt — minden szám alább arra a bérlőre vonatkozik.',
         currency: 'Deviza',
         window: '{from} — {to}',
+        // HUMAN-QUEUE #80 (a): a választó saját címkéje egy kivezetett
+        // bérlőn — megjelölve, nem elrejtve, továbbra is kiválasztható.
+        offboarded: 'Kivezetve',
     },
     // Minden `SubscriptionState` esetre pontosan egy sor, és ezt szerződéses
     // teszt méri. Az első változatból az `unpaid` és az `incomplete_expired`
@@ -476,6 +479,7 @@ export default {
     connectors: {
         switches: 'Éles kapcsolók',
         switchesNote: 'Ember állítja a környezetben — soha nem erről a képernyőről, és soha nem kódból.',
+        tenantOffboarded: 'Ez a bérlő ki van vezetve. A gateway visszaengedése és a számlázófiók aktiválása letiltva — az új terhelések leállítása továbbra is működik.',
         on: 'Be',
         off: 'Ki',
         drivers: 'Fizetési driver: {payments} · Számlázó driver: {invoicing}. Null driverrel a bekapcsolt fizetési vagy számlázó kapcsoló semmit nem mozgat.',
@@ -516,6 +520,7 @@ export default {
     dunningOverride: {
         title: 'Felülbírálás',
         note: 'Egyik művelet sem terheli a kártyát. Az átütemezés a következő kísérletet mozdítja; a terhelés a szokásos futásban történik, minden ellenőrzésével.',
+        tenantOffboarded: 'Ez a bérlő ki van vezetve. Az átütemezés letiltva — a behajtás leállítása továbbra is működik.',
         reschedule: 'A következő kísérlet átütemezése',
         now: 'Most',
         at: 'Egy későbbi időpontban',
@@ -561,6 +566,7 @@ export default {
     // `dunningState` szótár más képernyőkön is tart.
     integrations: {
         back: 'Vissza az integrációkhoz',
+        tenantOffboarded: 'Ez a bérlő ki van vezetve. A jelenlegi lépés letiltva — a setup megszakítása továbbra is működik.',
         state: {
             draft: 'Piszkozat',
             named: 'Elnevezve',

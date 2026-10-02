@@ -31,9 +31,9 @@ final class IntegrationSetupController
         abort_if($tenantId === null, 404);
 
         try {
-            [$row, $tz] = $scope->forTenant(
+            [$row, $tz, $tenantOffboarded] = $scope->forTenant(
                 $tenantId,
-                fn (): array => [$setups->find($setup), $tenants->timezone()],
+                fn (): array => [$setups->find($setup), $tenants->timezone(), $tenants->isOffboarded()],
             );
         } catch (SetupNotFound) {
             abort(404);
@@ -41,6 +41,10 @@ final class IntegrationSetupController
 
         return Inertia::render('IntegrationSetup', [
             'tenant' => $tenantId,
+            // HUMAN-QUEUE #80 review (PR #100), SHOULD #3: disables the
+            // active step's write form — `abandon` stays enabled, it only
+            // ever revokes.
+            'tenantOffboarded' => $tenantOffboarded,
             // The closed scope catalogue and the owner-reserved subset of it
             // (ADR 0003 §2 step 2) — read from `ServiceScope` itself, so the
             // screen can never list a scope `/v1` does not also check, or

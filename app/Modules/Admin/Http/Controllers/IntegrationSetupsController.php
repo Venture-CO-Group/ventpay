@@ -32,17 +32,24 @@ final class IntegrationSetupsController
         $tenantId = $scope->sessionTenant();
 
         if ($tenantId === null) {
-            return Inertia::render('Integrations', ['tenant' => null, 'setups' => []]);
+            return Inertia::render('Integrations', ['tenant' => null, 'setups' => [], 'tenantOffboarded' => false]);
         }
 
         // The tenant's own zone, read inside the bound scope — the same
         // pattern `DunningProcessController` already follows, so a setup
         // "started" at 23:50 local does not read as the next calendar day.
-        [$rows, $tz] = $scope->forTenant($tenantId, fn (): array => [$setups->forTenant(), $tenants->timezone()]);
+        [$rows, $tz, $tenantOffboarded] = $scope->forTenant(
+            $tenantId,
+            fn (): array => [$setups->forTenant(), $tenants->timezone(), $tenants->isOffboarded()],
+        );
 
         return Inertia::render('Integrations', [
             'tenant' => $tenantId,
             'setups' => array_map(fn (IntegrationSetup $setup): array => $this->present($setup, $tz), $rows),
+            // HUMAN-QUEUE #80 review (PR #100), SHOULD #3: disables the
+            // "start" form, client-side, before the admin's own `X-Inertia`
+            // request to the guarded route ever goes out.
+            'tenantOffboarded' => $tenantOffboarded,
         ]);
     }
 

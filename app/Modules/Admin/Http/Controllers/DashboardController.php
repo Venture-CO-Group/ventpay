@@ -59,10 +59,14 @@ final class DashboardController
             return Inertia::render('Dashboard', [
                 'tenant' => null,
                 // A SLUG, not a display name: `TenantSummary` carries the
-                // id, the slug and the timezone, and the slug is the handle a
-                // person operating this system already knows a tenant by.
+                // id, the slug, the timezone and the offboarded flag, and the
+                // slug is the handle a person operating this system already
+                // knows a tenant by. `offboarded` marks a kivezetett bérlő
+                // (HUMAN-QUEUE #80 a) — the selector still offers it, read-only
+                // screens still work on it, only the money-moving writes
+                // refuse (`admin.tenant.active`).
                 'tenants' => array_map(
-                    fn ($tenant): array => ['id' => $tenant->id, 'slug' => $tenant->slug],
+                    fn ($tenant): array => ['id' => $tenant->id, 'slug' => $tenant->slug, 'offboarded' => $tenant->offboarded],
                     $selectable,
                 ),
             ]);

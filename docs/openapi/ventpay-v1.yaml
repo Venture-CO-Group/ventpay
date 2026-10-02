@@ -921,6 +921,11 @@ paths:
         után véglegesedik és terhelődik — az újraküldés önmagában nem indít
         új terhelést, és HUMAN-QUEUE #95 (f) szerint ez a viselkedés a
         visszaengedésig áll fenn.
+
+
+        Ha a bérlő ki van vezetve (HUMAN-QUEUE #80), ÚJ rendelés `409
+        tenant-offboarded`-ot kap — a bizonylat létre sem jön. Ez végleges,
+        nem oldja fel egy visszaengedés: a bérlő nem jön vissza.
       operationId: placeTokenOrder
       security:
         - serviceToken: [tokens.write]
@@ -963,11 +968,13 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '409':
           description: >
-            A csomag nincs eladásra, vagy `gateway-takes-no-new-charges` — a
+            A csomag nincs eladásra, `gateway-takes-no-new-charges` — a
             fizetési gateway-fiók le van állítva ÉS ez egy ÚJ rendelés (nincs
-            még bizonylat ezen a kulcson). Ugyanezzel a kulccsal, ugyanarra a
+            még bizonylat ezen a kulcson); ugyanezzel a kulccsal, ugyanarra a
             már elindított rendelésre nem ez jön vissza, hanem a rendelés
-            függő állapota, 2xx-szel.
+            függő állapota, 2xx-szel — vagy `tenant-offboarded` (HUMAN-QUEUE
+            #80), ha a bérlő ki van vezetve: ÚJ rendelésre mindig ez jön,
+            visszaengedés nélkül, mert a bérlő nem jön vissza.
           content:
             application/problem+json:
               schema:

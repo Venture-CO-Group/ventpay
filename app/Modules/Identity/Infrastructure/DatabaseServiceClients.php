@@ -15,6 +15,8 @@ use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Authorization;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\Tenants;
+use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
@@ -42,6 +44,7 @@ final readonly class DatabaseServiceClients implements ServiceClients
         // (`ModuleTableAccessTest`, wizard packet 1 review): a plan allow-list
         // entry's existence is Catalog's own question to answer.
         private Catalogue $catalogue,
+        private Tenants $tenants,
     ) {}
 
     public function register(
@@ -55,6 +58,16 @@ final readonly class DatabaseServiceClients implements ServiceClients
         // Admin, always; the two reserved scopes need an owner on top of
         // that — checked below, once the requested scopes are known.
         $this->authorization->require('admin', 'service_client.register');
+
+        // HUMAN-QUEUE #80 review (PR #100), wizard gap (1b): without this, a
+        // NEW, active service client could be registered for a tenant that
+        // has already left — and through it, a token order would charge
+        // synchronously (the Payments choke point in `chargeOffSession()`
+        // stops the money, but a client born here is still a client born
+        // here). The same pattern `ProvisionWorkspaceMember` already uses.
+        if ($this->tenants->isOffboarded()) {
+            throw new TenantOffboarded('This tenant has been offboarded; no new service client may be registered.');
+        }
 
         $scopes = array_values(array_unique($scopes));
         $this->assertKnownScopes($scopes);
@@ -168,6 +181,14 @@ final readonly class DatabaseServiceClients implements ServiceClients
     public function attestCredential(string $clientId, string $actor): void
     {
         $this->authorization->require('owner', 'service_client.attest_credential');
+
+        // HUMAN-QUEUE #80 review (PR #100), wizard gap (1b): the same rule
+        // as `register()` — a client would otherwise go PENDING → ACTIVE for
+        // a tenant that has already left, through the wizard's own
+        // `complete` step.
+        if ($this->tenants->isOffboarded()) {
+            throw new TenantOffboarded('This tenant has been offboarded; no service client credential may be attested.');
+        }
 
         $this->database->connection()->transaction(function () use ($clientId): void {
             $client = ServiceClient::query()->where('client_id', $clientId)->lockForUpdate()->first();

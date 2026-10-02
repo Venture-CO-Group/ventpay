@@ -1,0 +1,101 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Minden admin POST, aminek idempotencia-kulcs kell, vagy magán hordozza a
+ * `admin.tenant.active` őrt, vagy itt, NÉVEN, indoklással szerepel, miért
+ * nem (HUMAN-QUEUE #80 review, PR #100).
+ *
+ * Ugyanaz a mintázat, mint `AdminRouteRolesTest`: egy rögzített táblázat,
+ * amit egy ÚJ pénzmozgató útvonalnak meg kell neveznie — szándékos
+ * súrlódás, mert a kivétel (az útvonal NEM esik az őr alá) döntés, nem
+ * alapértelmezés.
+ *
+ * HÁROM KATEGÓRIA:
+ *  - `guarded`   — `idempotency`/`idempotency:no-store` ÉS `admin.tenant.active`
+ *                  együtt: pénzt mozgat vagy billing state-et változtat.
+ *  - `unguarded` — idempotencia-kulcs kell, de `admin.tenant.active` nem: a
+ *                  művelet csak MEGÁLLÍT vagy VISSZAVON, sosem indít vagy
+ *                  aktivál újat (a `stop`-ok és a wizard `abandon`-ja — a
+ *                  "stop stays allowed" EZEN a ponton az implementáció
+ *                  OLVASATA a HUMAN-QUEUE #80-on, nem kimondott tulajdonosi
+ *                  döntés; a tulajdonos felülírhatja).
+ *  - `none`      — nincs idempotencia-kulcs: nem állapotváltoztató írás a
+ *                  pénz/billing értelemben (a bérlőválasztó).
+ */
+it('minden admin POST a rögzített pénzmozgató-őr kategóriába esik', function () {
+    $expected = [
+        'POST admin/tenant' => 'none',
+
+        // A felülbírálás (HUMAN-QUEUE #80 review, PR #100): az átütemezés
+        // ÚJ kísérletet ütemez — guarded; a leállítás csak megállít —
+        // unguarded, vészkapcsoló.
+        'POST admin/dunning/{process}/reschedule' => 'guarded',
+        'POST admin/dunning/{process}/stop' => 'unguarded',
+
+        // A connector-írások (HUMAN-QUEUE #71): a leállítás csak megállít —
+        // unguarded; a visszaengedés és a számlázófiók-aktiválás mindkettő
+        // ÚJ pénzmozgást vagy ÚJ fiskális sorszámtartományt nyit — guarded.
+        'POST admin/connectors/gateways/{account}/stop' => 'unguarded',
+        'POST admin/connectors/gateways/{account}/resume' => 'guarded',
+        'POST admin/connectors/invoicers/{account}/activate' => 'guarded',
+
+        // A wizard (ADR 0003, HUMAN-QUEUE #80 review 1a): minden lépés ÚJ
+        // service clientet, webhook-végpontot vagy aláírókulcsot hoz létre
+        // vagy aktivál — guarded. Az `abandon` kivétel: csak visszavon
+        // (deaktivál, revoke), sosem hoz létre vagy aktivál semmit.
+        'POST admin/integrations' => 'guarded',
+        'POST admin/integrations/{setup}/scopes' => 'guarded',
+        'POST admin/integrations/{setup}/client' => 'guarded',
+        'POST admin/integrations/{setup}/endpoint' => 'guarded',
+        'POST admin/integrations/{setup}/signing-key' => 'guarded',
+        'POST admin/integrations/{setup}/probe' => 'guarded',
+        'POST admin/integrations/{setup}/awaiting' => 'guarded',
+        'POST admin/integrations/{setup}/complete' => 'guarded',
+        'POST admin/integrations/{setup}/abandon' => 'unguarded',
+    ];
+
+    $actual = [];
+
+    foreach (app('router')->getRoutes() as $route) {
+        if (! str_starts_with($route->uri(), 'admin') || $route->methods()[0] !== 'POST') {
+            continue;
+        }
+
+        $middleware = $route->gatherMiddleware();
+
+        $hasIdempotency = (bool) array_filter(
+            $middleware,
+            fn (string $m): bool => $m === 'idempotency' || str_starts_with($m, 'idempotency:'),
+        );
+        $hasActiveGuard = in_array('admin.tenant.active', $middleware, true);
+
+        $actual[$route->uri()] = match (true) {
+            ! $hasIdempotency => 'none',
+            $hasActiveGuard => 'guarded',
+            default => 'unguarded',
+        };
+    }
+
+    $actual = collect($actual)->mapWithKeys(fn (string $category, string $uri): array => ['POST '.$uri => $category])->all();
+
+    ksort($expected);
+    ksort($actual);
+
+    expect($actual)->toBe($expected);
+});
+
+it('van olyan admin útvonal, ami ténylegesen hordozza az admin.tenant.active őrt', function () {
+    // A fenti teszt önmagában üres igazság lenne, ha az őr soha senkit nem
+    // érintene — ugyanaz az érv, mint a `TenantDirectoryTest`-ben.
+    $guarded = [];
+
+    foreach (app('router')->getRoutes() as $route) {
+        if (in_array('admin.tenant.active', $route->gatherMiddleware(), true)) {
+            $guarded[] = $route->uri();
+        }
+    }
+
+    expect($guarded)->not->toBe([]);
+});
