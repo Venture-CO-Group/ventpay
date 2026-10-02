@@ -122,6 +122,7 @@ function tax_context(
     bool $business = false,
     ?string $vatNumber = null,
     ?array $evidence = null,
+    bool $businessVerified = false,
 ): TaxContext {
     return new TaxContext(
         customerCountry: $country,
@@ -133,6 +134,7 @@ function tax_context(
         ],
         amount: Money::of(10_000, new Currency('EUR', 2)),
         suppliedOn: '2026-04-10',
+        businessIdentityVerified: $businessVerified,
     );
 }
 
@@ -482,17 +484,56 @@ it('EU-n KÍVÜLI FOGYASZTÓNÁL a FÜGGETLEN bizonyíték ELLENTMONDÁSA is elb
         ->and($decision->reviewReason)->toBe(ReviewReason::ContradictingEvidence);
 });
 
-it('EU-n KÍVÜLI ÜZLETI vevőnél a #46 szűkítése NEM köt — bizonyíték nélkül is áll', function () {
+it('EU-n KÍVÜLI, ELLENŐRZÖTT azonosítójú ÜZLETI vevőnél a #46 szűkítése NEM köt — bizonyíték nélkül is áll', function () {
     // A tulajdonosi döntés kifejezetten a FOGYASZTÓRÓL (B2C) szól. Egy EU-n
     // kívüli üzleti vevő a magáét kapja (itt: nincs ellenőrizhető közösségi
     // adószáma, tehát ugyanúgy outside_scope-ra fut, mint egy fogyasztó) — de a
     // gazda nélkül nem küldjük elbírálásra pusztán azért, mert üzleti vevő.
+    //
+    // ELLENŐRZÖTT azonosítóval, szándékosan (B1, PR #104 második review,
+    // 2026-10-02): az ELLENŐRIZETLEN eset a KÖVETKEZŐ teszt, és a kettő együtt
+    // mondja ki, hogy itt tényleg az ellenőrzöttség dönt, nem az, hogy a vevő
+    // üzleti-e.
+    tax_rate('HU', 'standard', 2_700);
+
+    $decision = $this->engine->determine(tax_context('US', business: true, evidence: [], businessVerified: true));
+
+    expect($decision->treatment)->toBe(TaxTreatment::OutsideScope)
+        ->and($decision->grounds)->toBe(DecisionGrounds::CustomerDeclaration);
+});
+
+it('EU-n KÍVÜLI, ELLENŐRIZETLEN azonosítójú ÜZLETI vevő MÁR NEM áll bizonyíték nélkül', function () {
+    // B1 (PR #104 második review, 2026-10-02): az `isBusiness` pusztán azt
+    // jelenti, hogy VALAMILYEN azonosítót rögzítettek — a `setTaxIdentity()`
+    // ezt szándékosan ellenőrzés nélkül teszi (specifikáció 11.3). Egy
+    // ellenőrizetlen azonosító a vevő szava, semmi több: a #46 döntése szerint
+    // egy puszta nyilatkozat EU-n kívül sem ad 0%-ot — se fogyasztónak, se
+    // üzleti vevőnek, akinek a "céges mivolta" senki által meg nem erősített.
     tax_rate('HU', 'standard', 2_700);
 
     $decision = $this->engine->determine(tax_context('US', business: true, evidence: []));
 
-    expect($decision->treatment)->toBe(TaxTreatment::OutsideScope)
-        ->and($decision->grounds)->toBe(DecisionGrounds::CustomerDeclaration);
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview)
+        ->and($decision->reviewReason)->toBe(ReviewReason::InsufficientEvidence);
+});
+
+it('EGY EU-ALAKÚ adószám NEM EU-s címmel, ELLENŐRIZETLENÜL, szintén elbírálásra megy', function () {
+    // A másik fele ugyanannak a résnek: egy `DE…`-alakú szám formailag átmegy
+    // a `looksValid()`-on, a vevő mégis amerikai — és a VIES (ha egyáltalán
+    // lekérdeznénk) csak azt mondaná meg, hogy a SZÁM valódi-e, nem azt, hogy
+    // EZÉ a vevőé, és nem azt, hogy a vevő országa egyezik vele. Amíg nincs
+    // konkrétan erre az országra szóló megerősítés, ez is csak nyilatkozat.
+    tax_rate('HU', 'standard', 2_700);
+
+    $decision = $this->engine->determine(tax_context(
+        'US',
+        business: true,
+        vatNumber: 'DE123456789',
+        evidence: [new Evidence(EvidenceKind::BillingAddress, 'US')],
+    ));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview)
+        ->and($decision->reviewReason)->toBe(ReviewReason::InsufficientEvidence);
 });
 
 it('a BELFÖLDI fogyasztó is áll egy bizonyítékkal — vagy bizonyíték nélkül', function () {
@@ -809,19 +850,23 @@ it('IDEGEN országú adószám a belföldi rövidítést sem nyitja ki', functio
         ->and($decision->grounds)->toBe(DecisionGrounds::CustomerDeclaration);
 });
 
-it('a kimaradás NEM téríti el az EU-n kívüli üzleti vevőt', function () {
+it('a kimaradás NEM téríti el az EU-n kívüli, ELLENŐRZÖTT üzleti vevőt', function () {
     // A kimaradási ág megkerüli a döntési fát. A #46 szűkítése előtt a
     // darabszám-szabály minden EU-n kívüli, bizonyíték nélküli vevőt elbírálásra
     // küldött, mielőtt idáig ért volna — utána viszont egy svájci cég az OSS
     // ágra futott: EU-ÁFA egy hatályon kívüli ügyleten, vagy (svájci kulcs
     // híján) egy elutasítás, ami azt tanácsolja, töltsünk be svájci ÁFA-kulcsot.
+    //
+    // ELLENŐRZÖTT azonosítóval (B1, PR #104 második review): ez a teszt a
+    // kimaradás-ágról szól, nem a B1-ről, tehát az ellenőrzöttséget adottnak
+    // veszi — az ellenőrizetlen eset a fenti, új tesztekben áll.
     tax_rate('HU', 'standard', 2_700);
 
     config()->set('ventpay.tax.vies_unavailable_treatment', 'oss');
     vies_is_down();
 
     $decision = $this->engine->determine(
-        tax_context('CH', business: true, vatNumber: 'CH123456789', evidence: [])
+        tax_context('CH', business: true, vatNumber: 'CH123456789', evidence: [], businessVerified: true)
     );
 
     expect($decision->treatment)->toBe(TaxTreatment::OutsideScope)

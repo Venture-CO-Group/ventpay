@@ -70,7 +70,10 @@
   bizonyíték kell (ma a megbízás országa; a kártya kibocsátó országa még nincs tárolva); a
   számlázási cím nem számít függetlennek, mert az maga a vevő állítása. Független bizonyíték
   nélkül a bizonylat felülvizsgálatra megy (`insufficient_evidence`), ellentmondásnál ugyanúgy
-  (`contradicting_evidence`). Üzleti vevőt a döntés nem érint. Üzemeltetési ár: amíg nincs
+  (`contradicting_evidence`). Független csak a megbízás országa és a kártya kibocsátó országa
+  (engedélyező lista). Ellenőrzött azonosítójú üzleti vevőt a döntés nem érint; a NEM ellenőrzött
+  azonosítójú Unión kívüli „üzleti” vevő ugyanezen a kapun megy át (értelmezés, HUMAN-QUEUE #46).
+  A VPN-kockázat és a kártyaország bekötése: HUMAN-QUEUE #107. Üzemeltetési ár: amíg nincs
   megbízás, minden Unión kívüli fogyasztói bizonylat emberi döntésre vár.
   (`RuleTaxEngine::evidenceProblem()`; a döntés tulajdonosi, nem szakmai adótanácsadás.)
 - **S3 — fordított adózás név/cím egyeztetés nélkül.** A vhr. 18. cikk (1) a) a szám

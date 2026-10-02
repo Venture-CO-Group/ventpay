@@ -269,27 +269,67 @@ final readonly class RuleTaxEngine implements TaxEngine
         // the claim would mean charging nothing on a Union sale, and it goes to
         // a person regardless of how many indications there are.
         if (! $this->crossBorderUnion($context)) {
-            if ($this->inUnion($context->customerCountry) || $context->isBusiness) {
+            if ($this->inUnion($context->customerCountry)) {
                 // Domestic: the home rate applies regardless of evidence,
-                // either way. And a business customer outside the Union: its
-                // own rules — a VAT ID, or none at all — untouched by a gate
-                // the owner named for a CONSUMER (HUMAN-QUEUE #46).
+                // either way.
                 return null;
             }
 
-            // A non-Union CONSUMER. The owner's decision of 2026-10-01
-            // (HUMAN-QUEUE #46, reopened) narrows the 2026-09-15 ruling: no EU
-            // VAT is charged outside the Union either way, but the customer's
-            // own word alone no longer earns that zero rate. At least one
-            // piece of evidence INDEPENDENT of the customer's own statement —
-            // the billing address IS that statement, so it is excluded here —
-            // has to agree with the declared country. The 282/2011/EU
+            if ($context->isBusiness && $context->businessIdentityVerified) {
+                // A business customer outside the Union, whose identity
+                // someone has actually confirmed for that country: its own
+                // rules — a VAT ID, or none at all — untouched by a gate the
+                // owner named for a CONSUMER (HUMAN-QUEUE #46).
+                return null;
+            }
+
+            // A non-Union CONSUMER — or a business customer the gate does not
+            // yet recognise as one, because nobody has confirmed its tax
+            // identity. The owner's decision of 2026-10-01 (HUMAN-QUEUE #46,
+            // reopened, finding B1) widens the 2026-09-15 ruling: `isBusiness`
+            // used to be enough on its own to skip this gate, and `isBusiness`
+            // is nothing more than "a tax identity was recorded" — which
+            // `setTaxIdentity()` accepts unvalidated, by design (specifikáció
+            // 11.3). A customer could claim any EIN, or any EU-shaped VAT
+            // number for a country that is not even where they say they are
+            // billed from (a live VIES check on that number proves the number
+            // is real, never that it is THEIRS or that it is this customer's
+            // country — RuleTaxEngine::confirmedFor() already guards that
+            // mismatch for the reverse-charge branch; this is the same gap,
+            // one branch over, where nothing guarded it at all) — and walk
+            // straight through to a decided `outside_scope` with no evidence
+            // at all. An unverified business identity is also a self
+            // declaration, and the owner's decision says a bare declaration
+            // alone no longer earns the zero rate for anyone.
+            //
+            // No EU VAT is charged outside the Union either way, so the
+            // requirement here is ONE piece of evidence INDEPENDENT of the
+            // customer's own statement — the billing address IS that
+            // statement, so it does not count — agreeing with the declared
+            // country. Independent means a source the customer does not
+            // control merely by typing: the issuing country of the payment
+            // instrument, or the country recorded when they accepted a mandate
+            // (`EvidenceKind::IpCountry`/`PaymentMethodCountry`). A phone
+            // country — or any future kind — does NOT count until a decision
+            // says it does; the list is deliberately an ALLOWLIST, not
+            // "anything but the address", so a new evidence source is inert
+            // here until someone decides it belongs. The 282/2011/EU
             // implementing regulation (articles 24b-24f) asks for evidence of
             // the customer's location even for a "third country" claim; a bare
-            // declaration is not that.
+            // declaration — business or consumer — is not that.
+            //
+            // This reads `isBusiness` and `businessIdentityVerified` as the
+            // caller stated them: the gate trusts the caller to have told it
+            // the truth about which the customer is and whether its identity
+            // was actually confirmed. It cannot detect a caller that marks a
+            // consumer as a verified business, or a business whose identity a
+            // human only glanced at — those are a wiring mistake upstream of
+            // this engine, not a fact this engine can establish for itself.
+            $independentKinds = [EvidenceKind::IpCountry, EvidenceKind::PaymentMethodCountry];
+
             $independent = array_filter(
                 $context->evidence,
-                fn (Evidence $evidence): bool => $evidence->kind !== EvidenceKind::BillingAddress,
+                fn (Evidence $evidence): bool => in_array($evidence->kind, $independentKinds, true),
             );
 
             return $independent === [] ? ReviewReason::InsufficientEvidence : null;
