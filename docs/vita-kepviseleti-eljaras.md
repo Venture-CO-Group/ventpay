@@ -83,23 +83,26 @@ válaszadási határidő lejár. Ilyenkor emberi döntés kell.
 | Kimenő esemény a fogyasztó appnak (`dispute.opened`/`.lost`/`.won`) | **igen** | `config/ventpay.php:305` (`published_fields`) |
 | Ledger-ellentételezés vesztes vitánál (1200 D / 1100 K) | **igen** | `docs/szamlatukor.md` 2. — `dispute.lost` |
 | A chargeback-díj könyvelése (5200 D / 1100 K) | **NEM — a díj eseményének nincs termelője**, lásd `docs/szamlatukor.md` 3. szakasz, 5. pont | `dispute.fee_charged` mappingje és aranymintája létezik, kiváltó kódja nem |
-| Entitlement tényleges visszavonása | **NEM automatikus a ventPay-en belül** | lásd 3.1 |
+| Entitlement tényleges visszavonása | **igen, a ventPay maga lép** (2026-10-02, HUMAN-QUEUE #96 b): az előfizetés `unpaid`, a jogosultság `read_only` | lásd 3.1 |
 | **Bizonyíték benyújtása a kártyatársaságnak** | **NEM** — a Stripe dashboardon történik | lásd 3.2 |
 | Válaszadási határidő figyelése | részleges: `respond_by` rögzítve és megjelenítve, de nincs emlékeztető/riasztás-job a kódban | lásd 3.3 |
 
-### 3.1 Az entitlement-döntés — kimondott alapérték, de nem ventPay-en belüli végrehajtás
+### 3.1 Az entitlement-döntés — a ventPay maga lép
 
-A `dispute.lost` kimenő eseménye `entitlement_decision: "revoke"` mezőt hordoz
-(`DatabasePayments.php:1649`, specifikáció 12.6: „alap: azonnali visszavonás, felülbírálható”).
-**Fontos, a kódból megállapított tény:** ez a mező egy **állítás a fogyasztó app felé**, nem egy
-tényleges belső state-átmenet. A ventPay saját `Entitlements` modulja a hozzáférést kizárólag a
-`SubscriptionState`-ből vezeti le (`app/Modules/Entitlements/Domain/EntitlementResolver.php:70`,
-`accessFor()`), és ebben a leképzésben **nincs** olyan ág, ami egy vitát közvetlenül egy
-előfizetés-állapotra fordítana. Sem a `Subscriptions`, sem a `Dunning` modulban nincs a
-`dispute.lost` eseményre feliratkozó kód. A „felülbírálható” tehát ma azt jelenti: **a fogyasztó
-app dönt**, hogyan reagál az eseményre — a ventPay csak a tényt és az alapértelmezett ajánlást
-küldi ki. Ha a szándék az volt, hogy a ventPay saját előfizetés-állapotot is mozgasson, ez
-**nincs megépítve** — ezt tisztázni kell a tulajdonossal.
+*(Tulajdonosi döntés, 2026-10-01, HUMAN-QUEUE #96 (b); megépült 2026-10-02.)* Elvesztett vitánál
+a ventPay a saját előfizetését mozgatja: a vitatott fizetés bizonylatához tartozó előfizetés
+`past_due`-n át `unpaid` lesz — ugyanazon az állapotgépen és auditált úton, amit a behajtási
+lépcső használ —, a jogosultság ebből következően `read_only` (`EntitlementResolver::accessFor()`).
+Két `subscription.changed` és egy `entitlement.changed` esemény megy ki a szokásos úton.
+
+- **Egyszer, idempotensen:** a lépés a vita tényleges `lost` átmenetéhez kötött; webhook-ismétlés,
+  újraküldés vagy egy `lost` utáni `won` nem ismétli és nem fordítja vissza.
+- **Amit nem mozgat:** lemondott (`canceled`) előfizetést nem éleszt fel; ahol az állapotgép nem
+  enged lépést (próbaidő, szüneteltetés), ott megáll; előfizetés nélküli fizetésnél (token-rendelés,
+  egyszeri bizonylat) csak az esemény megy ki.
+- **Kivezetett bérlő** (#80 a): a vita könyvelése és az esemény megy, az előfizetés nem mozdul.
+- A `dispute.lost` `entitlement_decision: "revoke"` mezője megmarad: a fogyasztó app ezen felül is
+  dönthet saját hatásról, de a ventPay jogosultság-válasza (`GET /v1/entitlements`) már `read_only`.
 
 ### 3.2 Bizonyíték benyújtása — a Stripe dashboardon, nem a ventPay-ben
 
@@ -239,5 +242,5 @@ Lásd részletesen: `docs/szamlatukor.md` 2. és 2.1. Röviden:
 3. A SimplePay-fizetéseken érkező viták tényleges kezelési útja — a `disputes` képesség hiánya
    miatt ma nincs szinkron; hogy ez emberi (kézi) folyamattal pótolva van-e a SimplePay
    dashboardon, azt a repó nem mondja meg.
-4. Hogy a `dispute.lost` `entitlement_decision: "revoke"` mezőt ma ténylegesen feldolgozza-e
-   bármelyik fogyasztó app automatikusan — ez az adott app repójában dőlhet el, nem itt.
+4. Hogy a `dispute.lost` `entitlement_decision: "revoke"` mezőt bármelyik fogyasztó app a
+   ventPay saját `read_only` lépésén túl is feldolgozza-e — ez az adott app repójában dől el.

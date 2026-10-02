@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingRun;
+use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Entitlements\Domain\Contracts\Entitlements;
+use App\Modules\Entitlements\Domain\EntitlementAccess;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\DisputeReason;
 use App\Modules\Payments\Domain\Payment\DisputeState;
@@ -18,6 +22,7 @@ use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
@@ -36,8 +41,9 @@ beforeEach(function () {
 
     Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
 
-    $customer = untaxed_customer(app(Customers::class)->create('Vitatkozó Kft.')->id);
-    $subscription = app(Subscriptions::class)->create($customer, $version->id, 'HUF');
+    $this->customerId = untaxed_customer(app(Customers::class)->create('Vitatkozó Kft.')->id);
+    $subscription = app(Subscriptions::class)->create($this->customerId, $version->id, 'HUF');
+    $this->subscriptionId = $subscription->id;
     app(Subscriptions::class)->transition($subscription->id, SubscriptionState::Active, 'fizetve');
 
     Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
@@ -47,7 +53,7 @@ beforeEach(function () {
     app(BillingDocuments::class)->finalize($documentId);
 
     $this->payments = app(Payments::class);
-    $method = $this->payments->storePaymentMethod($customer, 'pm_teszt', 'visa', '4242');
+    $method = $this->payments->storePaymentMethod($this->customerId, 'pm_teszt', 'visa', '4242');
     $this->payment = $this->payments->payDocument($documentId, $method->id);
 });
 
@@ -312,3 +318,113 @@ it('a vita-verseny vesztese ÚJRAÉRTÉKEL, nem dobja el a döntést', function 
  * amit védeni akart. Amit mérni lehet — a `(tenant_id, gateway_reference)`
  * egyediség —, az a `PaymentTablesTest`-ben mérve van.
  */
+
+/*
+ * HUMAN-QUEUE #96 (b), tulajdonosi döntés (2026-10-01): elvesztett vitánál a
+ * ventPay maga lép — az előfizetés `unpaid`, a jogosultság `read_only`. A meglévő
+ * útvonalon keresztül: `Subscriptions::transition()`, ugyanúgy, ahogy a dunning
+ * lépcső is teszi (`RunDunning::moveTo()`), így az `entitlement.changed` és a
+ * `subscription.changed` a megszokott úton megy ki, nem egy párhuzamos íráson.
+ */
+
+it('az elvesztett vita az előfizetést unpaidra, a jogosultságot read_onlyra viszi', function () {
+    $dispute = $this->payments->openDispute(
+        $this->payment->id, 'dp_lost_sub', DisputeState::NeedsResponse, Money::of(31_000, $this->huf)
+    );
+
+    $this->payments->advanceDispute($dispute->id, DisputeState::Lost);
+
+    expect(app(Subscriptions::class)->find($this->subscriptionId)->state)->toBe(SubscriptionState::Unpaid)
+        ->and(app(Entitlements::class)->forCustomer($this->customerId)->access)->toBe(EntitlementAccess::ReadOnly)
+        // A machine `active → unpaid` direkt átmenetet nem enged — a lépcső
+        // `past_due`-n át ér oda, ahogy a dunning is teszi, és mindkét lépés
+        // a maga `subscription.changed` eseményét adja.
+        ->and(DB::table('outbox_events')->whereRaw("payload->>'to' = ?", ['past_due'])->count())->toBe(1)
+        ->and(DB::table('outbox_events')->whereRaw("payload->>'to' = ?", ['unpaid'])->count())->toBe(1)
+        ->and(DB::table('subscription_events')->where('subscription_id', $this->subscriptionId)->where('reason', 'like', 'dispute_lost:%')->count())->toBe(2);
+});
+
+it('a vita-vesztés következménye újraküldött webhookra sem ismétlődik', function () {
+    // Alapzaj: a `beforeEach` maga is ad egy `subscription.changed` eseményt
+    // (incomplete → active, a fixture felvetele közben) — ezt kell változatlanul
+    // hagynia egy webhook-ismétlésnek.
+    $before = DB::table('outbox_events')->where('name', 'subscription.changed')->count();
+
+    $dispute = $this->payments->openDispute(
+        $this->payment->id, 'dp_lost_replay', DisputeState::NeedsResponse, Money::of(31_000, $this->huf)
+    );
+
+    $this->payments->advanceDispute($dispute->id, DisputeState::Lost);
+    // Webhook-ismétlés: ugyanaz a lezárt állapot érkezik meg még egyszer.
+    $this->payments->advanceDispute($dispute->id, DisputeState::Lost);
+
+    expect(app(Subscriptions::class)->find($this->subscriptionId)->state)->toBe(SubscriptionState::Unpaid)
+        ->and(DB::table('outbox_events')->whereRaw("payload->>'to' = ?", ['unpaid'])->count())->toBe(1)
+        // Pontosan két ÚJ esemény (past_due, unpaid) — a második `lost` nem ad többet.
+        ->and(DB::table('outbox_events')->where('name', 'subscription.changed')->count())->toBe($before + 2);
+});
+
+it('a lezárt vita után érkező "won" nem állítja vissza az előfizetést', function () {
+    // A `DisputeState::Lost->next()` üres: a kódból megállapíthatóan egy
+    // elveszett vita után érkező `won` csendben elhal (ForbiddenDisputeTransition
+    // ága, `isResolved()` igaz oldal) — tehát ez a forgatókönyv a mai kódban
+    // nem jut el `announceResolution()`-ig, de a teszt lezárja ezt a tényt.
+    $before = DB::table('outbox_events')->where('name', 'subscription.changed')->count();
+
+    $dispute = $this->payments->openDispute(
+        $this->payment->id, 'dp_lost_then_won', DisputeState::NeedsResponse, Money::of(31_000, $this->huf)
+    );
+
+    $this->payments->advanceDispute($dispute->id, DisputeState::Lost);
+    $unchanged = $this->payments->advanceDispute($dispute->id, DisputeState::Won);
+
+    expect($unchanged->state)->toBe(DisputeState::Lost)
+        ->and(app(Subscriptions::class)->find($this->subscriptionId)->state)->toBe(SubscriptionState::Unpaid)
+        ->and(DB::table('outbox_events')->where('name', 'subscription.changed')->count())->toBe($before + 2)
+        ->and(DB::table('outbox_events')->where('name', 'dispute.won')->count())->toBe(0);
+});
+
+it('a lemondott előfizetés lemondott marad egy elvesztett vita után — nem éled fel', function () {
+    app(Subscriptions::class)->cancel($this->subscriptionId, true, 'ügyfél lemondta');
+
+    $dispute = $this->payments->openDispute(
+        $this->payment->id, 'dp_lost_canceled', DisputeState::NeedsResponse, Money::of(31_000, $this->huf)
+    );
+    $this->payments->advanceDispute($dispute->id, DisputeState::Lost);
+
+    expect(app(Subscriptions::class)->find($this->subscriptionId)->state)->toBe(SubscriptionState::Canceled)
+        ->and(DB::table('outbox_events')->whereRaw("payload->>'reason' like ?", ['dispute_lost:%'])->count())->toBe(0);
+});
+
+it('egy előfizetés nélküli (token-rendelés) vita vesztése csak az eseményt adja, mást nem mozdít', function () {
+    // Spec: ha a vitatott fizetés egyetlen előfizetéshez sem tartozik — egy
+    // token-rendelés vagy más egyszeri bizonylat —, a ventPay-nek nincs mit
+    // `unpaid`-re vinnie. Az esemény ugyanúgy kimegy, de ezen túl semmi nem
+    // mozdul.
+    $before = DB::table('outbox_events')->where('name', 'subscription.changed')->count();
+
+    $otherCustomer = untaxed_customer(app(Customers::class)->create('Token Vásárló Kft.')->id);
+
+    $packages = app(TokenPackages::class);
+    $package = $packages->publish(
+        $packages->create('ventstudio', 'extra-100', '100 extra token', 100, 365, 'standard', Money::of(10_000, $this->huf))->id
+    );
+
+    $documentId = (string) Str::uuid();
+    app(TokenPackageDocuments::class)->open($documentId, $otherCustomer, $package->id);
+    app(BillingDocuments::class)->finalize($documentId);
+
+    $method = $this->payments->storePaymentMethod($otherCustomer, 'pm_token', 'visa', '4242');
+    $payment = $this->payments->payDocument($documentId, $method->id);
+
+    $dispute = $this->payments->openDispute(
+        $payment->id, 'dp_lost_token', DisputeState::NeedsResponse, Money::of(10_000, $this->huf)
+    );
+    $this->payments->advanceDispute($dispute->id, DisputeState::Lost);
+
+    expect(DB::table('outbox_events')->where('name', 'subscription.changed')->count())->toBe($before)
+        ->and(DB::table('outbox_events')->where('name', 'dispute.lost')->count())->toBe(1)
+        // Előfizetés soha nem is volt neki — a jogosultsága továbbra is
+        // "nincs", nem a mi lépésünk vitte oda.
+        ->and(app(Entitlements::class)->forCustomer($otherCustomer)->access)->toBe(EntitlementAccess::Revoked);
+});

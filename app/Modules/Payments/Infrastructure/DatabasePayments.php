@@ -54,6 +54,9 @@ use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
+use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
+use App\Modules\Subscriptions\Domain\SubscriptionState;
+use App\Modules\Subscriptions\Domain\SubscriptionStateMachine;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -98,6 +101,11 @@ final class DatabasePayments implements Payments
         // tenant's id) — this answers a different question, whether that
         // tenant has left.
         private readonly Tenants $tenantStanding,
+        // HUMAN-QUEUE #96 (b): the one place a lost dispute's own
+        // consequence is carried out, through Subscriptions' own Domain
+        // contract and state machine — never a parallel write.
+        private readonly Subscriptions $subscriptions,
+        private readonly SubscriptionStateMachine $subscriptionMachine,
     ) {}
 
     public function storePaymentMethod(
@@ -1717,11 +1725,12 @@ final class DatabasePayments implements Payments
         Money $amount,
     ): void {
         if ($state === DisputeState::Lost) {
-            // Specifikáció 12.6. Three consequences, and none of them are this
-            // module's to carry out: the ledger reverses the revenue and books
-            // the fee, and Entitlements decides what the customer keeps. The
-            // default is immediate revocation, and the event says so rather
-            // than assuming the consumer knows.
+            // Specifikáció 12.6, owner decision HUMAN-QUEUE #96 (b),
+            // 2026-10-01: a lost dispute is no longer a recommendation to the
+            // consuming app alone — the ventPay subscription this payment
+            // belongs to moves to `unpaid` itself, below. The event still
+            // carries `entitlement_decision: revoke` for a consuming app
+            // whose own entitlement model is independent of this one.
             $this->outbox->record(new OutboxEvent('dispute.lost', [
                 'dispute_id' => $disputeId,
                 'payment_id' => $payment->id,
@@ -1731,6 +1740,8 @@ final class DatabasePayments implements Payments
                 'currency' => $amount->currency->code,
                 'entitlement_decision' => 'revoke',
             ]));
+
+            $this->moveDisputedSubscriptionToUnpaid($disputeId, $payment);
         }
 
         if ($state === DisputeState::Won) {
@@ -1745,6 +1756,83 @@ final class DatabasePayments implements Payments
                 // reads it as a chargeback won back. Additive to /v1.
                 'funds_withdrawn' => $this->table('disputes')->where('id', $disputeId)->whereNotNull('provider_opened_at')->exists(),
             ]));
+        }
+    }
+
+    /**
+     * HUMAN-QUEUE #96 (b), owner decision of 2026-10-01: ventPay itself acts
+     * on a lost dispute rather than only recommending it to a consuming app.
+     *
+     * Reuses the one domain path that already moves a subscription to
+     * `unpaid` and, through it, a customer's entitlement to `read_only` — the
+     * same `Subscriptions::transition()` the dunning ladder calls
+     * (`RunDunning::moveTo()`). Nothing here writes an entitlement directly:
+     * `EntitlementResolver::accessFor()` already maps `unpaid` to
+     * `read_only`, and `entitlement.changed` fires through its own, existing
+     * path once the subscription moves — not from this module.
+     *
+     * EXACTLY ONCE, BY CONSTRUCTION: this only runs from
+     * `announceResolution()`, which only runs for an ACTUAL transition into
+     * `lost` — a replayed webhook or a repeated state never reaches it (see
+     * `advanceDispute()`'s own `$from === $to` and `isResolved()` guards
+     * above). A `won` arriving after a `lost` is the same story:
+     * `DisputeState::Lost->next()` is empty, so `advanceDispute()` drops it
+     * before this is ever called.
+     *
+     * Through the machine, never around it: `active → unpaid` is not a legal
+     * single step (specifikáció 9.1), so a subscription that is still active
+     * moves through `past_due` first, exactly as the ladder does — two
+     * transitions, two audited `subscription_events` rows, two
+     * `subscription.changed` events, never a jump the state machine itself
+     * would refuse.
+     *
+     * Skipped, not forced, when there is no legal step toward `unpaid` at
+     * all: a cancelled subscription stays cancelled — it is terminal, and
+     * reopening it is not what a chargeback decides — and a trialing or
+     * paused one is not this module's business to force onto the ladder.
+     *
+     * Skipped entirely for an offboarded tenant (HUMAN-QUEUE #80 a, owner
+     * decision of 2026-10-01): the dispute's OWN resolution — the ledger
+     * reversal and the fee, both driven by the `dispute.lost` event above —
+     * still goes out regardless, because the card network's decision is a
+     * fact that happened whether or not the tenant has since left. This step
+     * is different: it is a ventPay-side decision about what the customer
+     * may still do, exactly the kind of write #80 (a) already freezes for
+     * billing and dunning.
+     */
+    private function moveDisputedSubscriptionToUnpaid(string $disputeId, PaymentRef $payment): void
+    {
+        if ($this->tenantStanding->isOffboarded()) {
+            Log::info("A lost dispute's subscription consequence was skipped: the tenant has been offboarded.", [
+                'dispute_id' => $disputeId,
+                'payment_id' => $payment->id,
+            ]);
+
+            return;
+        }
+
+        $subscriptionId = $this->documents->find($payment->billingDocumentId)->subscriptionId;
+
+        if ($subscriptionId === null) {
+            // The disputed payment belongs to no subscription — a token
+            // package order, or another one-off document. There is nothing
+            // for this step to move; the event already recorded is the whole
+            // consequence.
+            return;
+        }
+
+        foreach ([SubscriptionState::PastDue, SubscriptionState::Unpaid] as $step) {
+            $current = $this->subscriptions->find($subscriptionId)->state;
+
+            if ($current === $step) {
+                continue;
+            }
+
+            if (! $this->subscriptionMachine->allows($current, $step)) {
+                return;
+            }
+
+            $this->subscriptions->transition($subscriptionId, $step, 'dispute_lost:'.$step->value);
         }
     }
 

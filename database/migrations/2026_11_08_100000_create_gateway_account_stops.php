@@ -166,8 +166,6 @@ return new class extends Migration
                 ->whereNotNull('new_charges_stopped_at')
                 ->get(['id', 'tenant_id', 'new_charges_stopped_at']);
 
-            $inserted = 0;
-
             foreach ($accounts as $account) {
                 DB::table('gateway_account_stops')->insert([
                     'id' => (string) Str::uuid(),
@@ -178,20 +176,36 @@ return new class extends Migration
                     'created_at' => $account->new_charges_stopped_at,
                     'updated_at' => $account->new_charges_stopped_at,
                 ]);
-                $inserted++;
             }
 
-            // HONEST, not assumed (PR #101 review, round 2 BLOCKING): the
-            // whole point of lifting FORCE above is that a role which cannot
-            // see every stopped account must not quietly walk away having
-            // written fewer rows than there are accounts to cover. Both
-            // sides of this comparison are counted under the SAME lifted
-            // FORCE, in the SAME transaction — there is no window for the
-            // count itself to be the filtered one.
-            if ($inserted !== $accounts->count()) {
+            // HONEST, not assumed (PR #101 review, round 2 BLOCKING; fixed
+            // again in the #96 packet review, NIT): comparing `$inserted` —
+            // a count this very loop incremented — against `$accounts->count()`
+            // — the count of the very collection this loop iterated — is a
+            // tautology. Every `insert()` above would have to THROW for the
+            // two to diverge, and a thrown exception already propagates out
+            // of this method on its own; the comparison could never catch
+            // anything a plain re-raise would not.
+            //
+            // What actually answers "did the backfill cover every already-
+            // stopped account" is an independent read of the TARGET table,
+            // against the SAME source condition, under the SAME lifted
+            // FORCE, in the SAME transaction: a stopped account with no
+            // `stopped` row of its own.
+            $missing = (int) DB::selectOne(
+                'select count(*) as missing
+                 from gateway_accounts a
+                 where a.new_charges_stopped_at is not null
+                   and not exists (
+                       select 1 from gateway_account_stops s
+                       where s.gateway_account_id = a.id and s.event = \'stopped\'
+                   )'
+            )->missing;
+
+            if ($missing !== 0) {
                 throw new RuntimeException(
-                    "Backfilling gateway_account_stops inserted {$inserted} row(s) for {$accounts->count()} "
-                    .'already-stopped gateway account(s); the counts must match.'
+                    "Backfilling gateway_account_stops left {$missing} already-stopped gateway account(s) "
+                    .'with no stopped row.'
                 );
             }
         } finally {

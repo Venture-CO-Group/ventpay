@@ -338,6 +338,16 @@ return [
             'payment.refund_reversed' => ['payment_id', 'refund_id', 'amount_minor', 'currency'],
             'payment.requires_action' => ['payment_id', 'billing_document_id', 'customer_id', 'off_session', 'action_url'],
             'dispute.opened' => ['dispute_id', 'payment_id', 'customer_id', 'state', 'amount_minor', 'currency', 'respond_by', 'exceeds_payment'],
+            // `entitlement_decision` (always `revoke`): HUMAN-QUEUE #96 (b),
+            // owner decision 2026-10-01, changed what this field MEANS, not
+            // its shape — it stays additive to `/v1`. Until then it was only
+            // a recommendation to the consuming app; ventPay now also acts on
+            // its own, moving the disputed payment's own subscription to
+            // `unpaid` (and, through it, the customer's entitlement to
+            // `read_only`) through the normal `Subscriptions::transition()`
+            // path. A consuming app that already revoked on this field keeps
+            // working unchanged — the field's VALUE never changed, only who
+            // else now also acts on the fact it states.
             'dispute.lost' => ['dispute_id', 'payment_id', 'customer_id', 'billing_document_id', 'amount_minor', 'currency', 'entitlement_decision'],
             'dispute.won' => ['dispute_id', 'payment_id', 'customer_id', 'amount_minor', 'currency', 'funds_withdrawn'],
             'token.balance_low' => ['wallet_id', 'customer_id', 'balance', 'threshold'],
