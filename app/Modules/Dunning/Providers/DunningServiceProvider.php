@@ -5,21 +5,18 @@ declare(strict_types=1);
 namespace App\Modules\Dunning\Providers;
 
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Dunning\Application\ApplyDisputeLost;
+use App\Modules\Dunning\Application\MoveSubscriptionForLostDispute;
 use App\Modules\Dunning\Domain\Contracts\DunningBrowse;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Dunning\Infrastructure\DatabaseDunningBrowse;
 use App\Modules\Dunning\Infrastructure\DatabaseDunningProcesses;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
-use App\Modules\Subscriptions\Domain\ConcurrentStateChange;
-use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
-use App\Modules\Subscriptions\Domain\ForbiddenTransition;
-use App\Modules\Subscriptions\Domain\SubscriptionState;
-use App\Modules\Subscriptions\Domain\SubscriptionStateMachine;
 use App\Providers\ModuleServiceProvider;
-use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Dunning module — Retry schedules, campaigns and grace periods. Sends no mail itself (ventMail).
@@ -44,9 +41,7 @@ final class DunningServiceProvider extends ModuleServiceProvider
      * `dispute.lost` (HUMAN-QUEUE #96 b, PR #102 review, design SHOULD
      * accepted 2026-10-02) belongs here for the same reason: this module
      * already owns the `past_due → unpaid` ladder, and Payments must not know
-     * that anybody reacts to a lost dispute either — a failure on this side
-     * must never reach back into the dispute's own, already-committed
-     * transaction.
+     * that anybody reacts to a lost dispute either.
      */
     private function followPayments(): void
     {
@@ -102,59 +97,33 @@ final class DunningServiceProvider extends ModuleServiceProvider
      * HUMAN-QUEUE #96 (b), owner decision of 2026-10-01: a lost dispute moves
      * the disputed payment's own subscription to `unpaid` — and, through it
      * (`EntitlementResolver::accessFor()`), the customer's entitlement to
-     * `read_only`. Nothing here writes an entitlement directly; nothing here
-     * is a parallel truth to the ladder `RunDunning::moveTo()` already walks —
-     * both go through the same `Subscriptions::transition()`, guarded by the
-     * same `SubscriptionStateMachine`.
+     * `read_only`. The step logic itself lives in `MoveSubscriptionForLostDispute`,
+     * shared with the retry job below — never two copies of the same loop.
      *
-     * DECOUPLED FROM THE DISPUTE'S OWN TRANSACTION (PR #102 review, design
-     * SHOULD accepted 2026-10-02): this runs from the outbox relay, after
-     * `dispute.lost` is already committed — the ledger reversal, the fee and
-     * the event itself. A failure here (below) never reaches back into that:
-     * the relay's own retry schedule (`ventpay.outbox.retry_minutes`) is what
-     * retries this listener, never the dispute.
+     * THIS LISTENER NEVER THROWS (PR #102 review, round 3 — a shared SHOULD
+     * from both reviewers, correcting this packet's second attempt, which
+     * rethrew a retryable exception and let it escape). `RelayOutbox::drain()`
+     * dispatches EVERY listener registered for an event in one call
+     * (`Dispatcher::dispatch()`), and stops at the first one that throws —
+     * so a retryable case here used to hold back the SAME `dispute.lost`
+     * delivery's OTHER listeners behind this module's own problem:
      *
-     * IDEMPOTENT ON THE DISPUTE: each step's reason names the causing
-     * dispute, `dispute_lost:{disputeId}:{step}`, but what actually stops a
-     * repeat is the SUBSCRIPTION's own state, read fresh before every step —
-     * a second lost dispute on a subscription already `unpaid` finds nothing
-     * left to move, and a replayed `dispute.lost` (the relay's own "once per
-     * event" claim already makes this rare, but the listener does not lean on
-     * that alone) is exactly the same case.
+     * - the ledger was safe only by the accident of `bootstrap/providers.php`
+     *   booting `LedgerServiceProvider` before this one — nothing pinned that
+     *   down, and a reordering would have silently delayed the ledger
+     *   reversal too;
+     * - Entitlements' cache invalidation and the webhook fan-out to family
+     *   apps both boot AFTER this module, so neither ran AT ALL while this
+     *   listener kept throwing — the consuming app's webhook would have
+     *   waited up to the relay's own ~32-hour retry ceiling, and not gone
+     *   out at all once that ran out and the event was dead-lettered.
      *
-     * `Subscriptions::find()` is asked, not the raw row — there is no other
-     * way to ask through the Domain contract, and for a `paused` subscription
-     * that is the honest answer too: `paused` has no path to `past_due`, the
-     * pre-check says so, and nothing is attempted.
-     *
-     * An EXPIRED, UNSWEPT TRIAL is a sharper case, found in the PR #102
-     * review: `find()`'s own answer is the RESOLVED view
-     * (`DatabaseSubscriptions::withTrialResolved()`), which already reports
-     * `active` once `trial_end` has passed — before the hourly sweep
-     * (`endExpiredTrials()`) has written that down. The pre-check below sees
-     * `active` and allows the step; `transition()` itself then decides on the
-     * STORED row, still `trialing`, and throws `ForbiddenTransition` before
-     * anything is written.
-     *
-     * RETHROWN here too (owner feedback on the PR #102 review, correcting
-     * this packet's first attempt, which logged and swallowed it): the sweep
-     * runs hourly, and swallowing the exception loses the dispute's
-     * subscription consequence FOR GOOD in the window between the trial's
-     * own end and the next sweep — nothing else ever asks again. The relay's
-     * retry schedule (`ventpay.outbox.retry_minutes`: 1 m, 5 m, 30 m, 2 h,
-     * 6 h, 24 h) comfortably outlasts one hourly tick, so the SAME event
-     * reaches this listener again once the sweep has genuinely written
-     * `active` down — at which point the step simply succeeds. Told apart
-     * from a truly forbidden path — `paused`, a real `trialing` still inside
-     * its window, `canceled` — by the one fact only the full ref carries: a
-     * trial end that has already passed. Those other paths never reach this
-     * catch at all; the pre-check above already refuses them without
-     * attempting `transition()`.
-     *
-     * A real `ConcurrentStateChange` — another writer moving the row in the
-     * narrower window between this read and the write a moment later — is
-     * the same shape of fix for a different reason: the relay's retry asks
-     * again against whatever the row has since become.
+     * A retryable case now dispatches `ApplyDisputeLost` — its OWN queue, its
+     * OWN backoff (`ventpay.dunning.dispute_lost_retry`, ~2 h 51 m end to
+     * end, comfortably past the hourly trial sweep) — and returns normally.
+     * The `dispute.lost` event itself is published on this very pass,
+     * exactly as if nothing had gone wrong on the subscription side, because
+     * as far as every OTHER listener is concerned, nothing did.
      */
     private function onDisputeLost(OutboxEvent $event): void
     {
@@ -189,63 +158,25 @@ final class DunningServiceProvider extends ModuleServiceProvider
             return;
         }
 
-        $subscriptions = $this->app->make(Subscriptions::class);
-        $machine = $this->app->make(SubscriptionStateMachine::class);
+        try {
+            $this->app->make(MoveSubscriptionForLostDispute::class)->handle($subscriptionId, $disputeId);
+        } catch (Throwable $e) {
+            // ForbiddenTransition (an expired-but-unswept trial's stored row)
+            // and ConcurrentStateChange (a genuine race with another writer)
+            // are the known, expected shapes — queued away for the job's own
+            // retry, which is exactly what this is for either way. Anything
+            // else is a surprise, caught by the same wide net rather than
+            // left to rethrow: a bug in this listener must not be able to
+            // hold back the ledger, Entitlements or the webhook fan-out
+            // either (see this method's own docblock), and the job's
+            // `failed()` is what raises the alarm if retrying never helps.
+            Log::warning("A lost dispute's subscription step needs a retry; queued away from the outbox relay.", [
+                'dispute_id' => $disputeId,
+                'subscription_id' => $subscriptionId,
+                'exception' => $e::class,
+            ]);
 
-        foreach ([SubscriptionState::PastDue, SubscriptionState::Unpaid] as $step) {
-            $ref = $subscriptions->find($subscriptionId);
-            $current = $ref->state;
-
-            if ($current === $step) {
-                continue;
-            }
-
-            if (! $machine->allows($current, $step)) {
-                // No legal path at all from here — a cancelled subscription
-                // stays cancelled, a trialing or paused one is not this
-                // listener's business to force onto the ladder.
-                return;
-            }
-
-            try {
-                $subscriptions->transition($subscriptionId, $step, "dispute_lost:{$disputeId}:{$step->value}");
-            } catch (ForbiddenTransition $e) {
-                // Owner feedback on the PR #102 review: swallowing this one
-                // loses the consequence FOR GOOD in the window between a
-                // trial expiring and the hourly sweep running — and that
-                // window is exactly what put the pre-check's "allowed" and
-                // `transition()`'s own refusal at odds in the first place.
-                // Told apart from a genuinely forbidden path (which the
-                // pre-check above already refuses without ever reaching
-                // here) by the one fact only the full ref carries: a trial
-                // end that has already passed. RETHROWN, same as a
-                // concurrent change — the relay's retry is what gives the
-                // sweep time to run, and asks again once it has.
-                if ($ref->trialEnd !== null && ! $ref->trialEnd->greaterThan(Date::now())) {
-                    Log::warning("A lost dispute's subscription step met an expired, unswept trial; the outbox relay will retry after the next sweep.", [
-                        'dispute_id' => $disputeId,
-                        'subscription_id' => $subscriptionId,
-                    ]);
-
-                    throw $e;
-                }
-
-                Log::info('A lost dispute found no legal step toward unpaid; not retried.', [
-                    'dispute_id' => $disputeId,
-                    'subscription_id' => $subscriptionId,
-                    'exception' => $e::class,
-                ]);
-
-                return;
-            } catch (ConcurrentStateChange $e) {
-                Log::warning("A lost dispute's subscription step raced another writer; the outbox relay will retry.", [
-                    'dispute_id' => $disputeId,
-                    'subscription_id' => $subscriptionId,
-                    'exception' => $e::class,
-                ]);
-
-                throw $e;
-            }
+            ApplyDisputeLost::dispatch($event->tenantId, $disputeId, $subscriptionId);
         }
     }
 

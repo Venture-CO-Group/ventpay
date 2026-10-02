@@ -49,15 +49,27 @@ final class ScriptedGateway implements PaymentGateway
         public ?Closure $onCreate = null,
         public ?Closure $onFind = null,
         public ?Closure $onFindDispute = null,
+        /**
+         * `disputes`, ASKED FOR (PR #102 review NIT), not advertised to
+         * every test whether it scripts a dispute answer or not: the null
+         * gateway itself refuses the capability on purpose (specifikáció —
+         * no live provider, no real dispute object), and a double that
+         * silently granted it regardless would let a test exercise a path no
+         * real adapter configuration could reach without the owner's own
+         * `disputes`-capable provider switched on.
+         */
+        private bool $disputes = false,
     ) {}
 
     public function capabilities(): GatewayCapabilities
     {
-        // `disputes`, additionally to whatever the null gateway declares: a
-        // scripted `findDispute()` answer is exactly what the dispute-sync
-        // tests need, and the null gateway itself refuses the capability on
-        // purpose (specifikáció — no live provider, no real dispute object).
-        return new GatewayCapabilities([...self::capabilityNames($this->inner->capabilities()), 'disputes']);
+        $names = self::capabilityNames($this->inner->capabilities());
+
+        if ($this->disputes) {
+            $names[] = 'disputes';
+        }
+
+        return new GatewayCapabilities($names);
     }
 
     /**

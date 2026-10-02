@@ -9,6 +9,7 @@ use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Dunning\Application\ApplyDisputeLost;
 use App\Modules\Entitlements\Domain\Contracts\Entitlements;
 use App\Modules\Entitlements\Domain\EntitlementAccess;
 use App\Modules\Payments\Domain\Contracts\Payments;
@@ -26,13 +27,17 @@ use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Platform\Infrastructure\Outbox\RelayOutbox;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
-use App\Modules\Subscriptions\Domain\ForbiddenTransition;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
+use App\Modules\Webhooks\Domain\Contracts\OutboundAddresses;
+use App\Modules\Webhooks\Domain\Contracts\WebhookEndpoints;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
+use Tests\Doubles\AllowsAnyOutboundAddress;
 use Tests\Doubles\ScriptedGateway;
 
 uses(RefreshesSchema::class);
@@ -122,7 +127,7 @@ it('(a) a visszakérdezés csak a PSP saját válaszára mozdítja az előfizet�
     ['versionId' => $versionId] = dl_tenant('alpha-a');
     $fixture = dl_active_paid_subscription($versionId, dl_customer());
 
-    $gateway = new ScriptedGateway(app(NullGateway::class));
+    $gateway = new ScriptedGateway(app(NullGateway::class), disputes: true);
     app()->instance(NullGateway::class, $gateway);
 
     $disputeResultFor = fn (DisputeState $state): DisputeResult => new DisputeResult(
@@ -267,22 +272,22 @@ it('(e2) próbaidős előfizetésen a vita vesztése nem lép', function () {
         ->and(DB::table('subscription_events')->where('subscription_id', $subscription->id)->where('reason', 'like', 'dispute_lost:%')->count())->toBe(0);
 });
 
-it('(e3) a seprés által még nem zárt, lejárt próbaidős előfizetésen a listener ÚJRAPRÓBÁLJA — a seprés után a lépés sikerül', function () {
+it('(e3) a seprés által még nem zárt, lejárt próbaidős előfizetésen a listener a JOB-ot bízza meg — a seprés után a job végzi el a lépést', function () {
     // Ez pontosan a PR #102 review által leírt determinisztikus hiba: a
     // `Subscriptions::find()` FELBONTOTT NÉZETE egy lejárt, de még nem
     // söpört próbaidőt `active`-nak mutat (`DatabaseSubscriptions::toRef()`
     // → `withTrialResolved()`), miközben `transition()` a SAJÁT, nyers
     // olvasásával dönt — ami itt még `trialing`. A listener pre-ellenőrzése
-    // (`$machine->allows()`) a FELBONTOTT `active`-ot látja, enged — az
-    // átmenet mégis `ForbiddenTransition`-nel bukik a TÁROLT `trialing`
-    // miatt.
+    // a FELBONTOTT `active`-ot látja, enged — az átmenet mégis
+    // `ForbiddenTransition`-nel bukik a TÁROLT `trialing` miatt.
     //
-    // A tulajdonosi döntés (owner feedback, PR #102 kiegészítés): ezt a
-    // konkrét esetet a listener NEM nyeli el — a söprés (`endExpiredTrials()`,
-    // óránkénti) hamarosan lezárja a próbaidőt, és a relay saját
-    // visszapróbálási ütemterve (`ventpay.outbox.retry_minutes`) ÚJRA
-    // meghívja a listenert, amikorra a stored állapot már valóban `active`.
-    // Elnyelve a következmény VÉGLEG elveszne ebben az ablakban.
+    // A review harmadik köre (owner feedback, 2026-10-0x): a listener ezt
+    // TOVÁBB NEM DOBJA — az a `dispute.lost` kézbesítés TÖBBI figyelőjét
+    // (ledger, Entitlements, webhook-kiküldés) tartaná vissza ugyanabban a
+    // `RelayOutbox` hívásban. Ehelyett a saját, `ApplyDisputeLost` jobját
+    // bízza meg, és az esemény EZEN a körön publikálódik.
+    Queue::fake();
+
     ['versionId' => $versionId] = dl_tenant('alpha-e3');
     $customerId = dl_customer();
 
@@ -309,37 +314,32 @@ it('(e3) a seprés által még nem zárt, lejárt próbaidős előfizetésen a l
         'entitlement_decision' => 'revoke',
     ]));
 
-    // ELSŐ KÖR: a relay meghívja a listenert, a `ForbiddenTransition`
-    // felfelé terjed, a relay elkapja és visszaütemezi — az esemény
-    // VÁRAKOZIK, nem veszett el.
+    $tenantId = app(TenantContext::class)->id();
+
     app(RelayOutbox::class)->handle();
 
-    $row = DB::table('outbox_events')->where('name', 'dispute.lost')->first();
-
-    expect($row->published_at)->toBeNull()
-        ->and((int) $row->attempts)->toBe(1)
-        ->and($row->last_error_type)->toBe(ForbiddenTransition::class)
-        ->and(Carbon::parse((string) $row->available_at)->greaterThan(Carbon::now()))->toBeTrue()
-        // A TÁROLT oszlop egyáltalán nem mozdult.
+    // AZ ESEMÉNY MOST MÁR PUBLIKÁLÓDIK — ez a lényegi különbség a korábbi
+    // (relay-visszaütemezős) változathoz képest: a listener nem dobott.
+    expect(DB::table('outbox_events')->where('name', 'dispute.lost')->value('published_at'))->not->toBeNull()
+        // A TÁROLT oszlop egyáltalán nem mozdult — a lépést a job végzi majd.
         ->and(DB::table('subscriptions')->where('id', $subscription->id)->value('state'))->toBe('trialing')
         ->and(DB::table('subscription_events')->where('subscription_id', $subscription->id)->where('reason', 'like', 'dispute_lost:%')->count())->toBe(0);
+
+    Queue::assertPushed(ApplyDisputeLost::class, fn (ApplyDisputeLost $job): bool => $job->tenantId === $tenantId
+        && $job->disputeId === $disputeId
+        && $job->subscriptionId === $subscription->id);
 
     // A SEPRÉS lefut — a próbaidő most már VALÓDIAN lezárul.
     app(Subscriptions::class)->endExpiredTrials();
 
     expect(DB::table('subscriptions')->where('id', $subscription->id)->value('state'))->toBe('active');
 
-    // Az idő annyit telik, hogy a visszaütemezett pillanat esedékessé
-    // váljon — az ütemterv első foka 1 perc (lásd a retry-lefedettséget a
-    // jelentésben).
-    Carbon::setTestNow(Carbon::parse((string) $row->available_at)->addSecond());
-
-    // MÁSODIK KÖR: a relay újra meghívja a listenert — ezúttal a stored
-    // állapot valóban `active`, a lépés végigmegy.
-    app(RelayOutbox::class)->handle();
+    // A JOB SAJÁT visszapróbálása fut le — nem a relayé. A `Queue::fake()`
+    // csak elfogta az első kiadást; ez szimulálja, hogy a worker a
+    // visszaütemezett pillanatban tényleg lefuttatja.
+    app()->call([new ApplyDisputeLost($tenantId, $disputeId, $subscription->id), 'handle']);
 
     expect(DB::table('subscriptions')->where('id', $subscription->id)->value('state'))->toBe('unpaid')
-        ->and(DB::table('outbox_events')->where('name', 'dispute.lost')->value('published_at'))->not->toBeNull()
         ->and(
             DB::table('subscription_events')
                 ->where('subscription_id', $subscription->id)
@@ -379,9 +379,28 @@ function dl_fake_billing_document(string $subscriptionId, string $customerId): s
     return $id;
 }
 
-it('(f) ha a listener elhasal, a vita akkor is elvesztettként könyvelt marad — a relay újrapróbálja', function () {
+it('(f) ha a listener lépése ütközik, a dispute.lost ELSŐRE publikálódik — a ledger egyszer könyvel, a webhook egyszer megy ki, a job végzi a lépést', function () {
+    // A review harmadik köre: `RelayOutbox::drain()` EGY hívásban dönti el
+    // minden, erre az eseményre feliratkozott figyelőt
+    // (`Dispatcher::dispatch()`), és az ELSŐ dobó figyelőnél megáll — a
+    // többi, utána regisztrált figyelő (itt: a ledger a sorrend miatt
+    // véletlenül biztonságban volt, de Entitlements és a webhook-kiküldés,
+    // akik EZ UTÁN a modul UTÁN indulnak, egyáltalán nem futottak volna le).
+    // Ez a teszt méri, hogy a lépés ütközése ezt MÁR NEM teszi meg.
+    Queue::fake();
+    Http::preventStrayRequests();
+
     ['versionId' => $versionId] = dl_tenant('alpha-f');
     $fixture = dl_active_paid_subscription($versionId, dl_customer());
+
+    // A címőr készenlétbe helyezve — ez a teszt a lépésről, a ledgerről és a
+    // kézbesítés-sorról szól, nem egy DNS-lekérdezésről.
+    app()->instance(OutboundAddresses::class, new AllowsAnyOutboundAddress);
+
+    // Egy végpont, ami éppen erre az eseményre iratkozott fel — a fanOut csak
+    // sort ír, HTTP-t nem hív (azt a sweep teszi), ezért nincs szükség
+    // `Http::fake()`-re a kézbesítés rögzítéséhez.
+    app(WebhookEndpoints::class)->register('https://ventstudio.test/hooks', ['dispute.lost']);
 
     $raced = false;
 
@@ -394,9 +413,18 @@ it('(f) ha a listener elhasal, a vita akkor is elvesztettként könyvelt marad �
 
         // Egy másik írás közben a sort máshova viszi — a listener saját,
         // frissen olvasott `active`-ja innentől elavult, és a feltételes
-        // UPDATE nulla sort talál.
-        DB::table('subscriptions')->where('id', $fixture['subscriptionId'])->update(['state' => 'paused']);
+        // UPDATE nulla sort talál (`ConcurrentStateChange`). Ez az írás a
+        // SAJÁT (a `transition()` köré vont) tranzakción belül fut — ugyanaz
+        // a kapcsolat —, úgyhogy amikor a feltételes UPDATE emiatt 0 sort
+        // talál és a tranzakció visszagördül, EZ az írás is vele gördül
+        // vissza: a sor a végén a race ELŐTTI, eredeti `active` értéken áll.
+        // Egy valódi versenyben a másik író saját, FÜGGETLEN tranzakciója
+        // commitolna — ez a különbség itt nem számít: a lényeg a dobott
+        // `ConcurrentStateChange`, nem a race-sor sorsa.
+        DB::table('subscriptions')->where('id', $fixture['subscriptionId'])->update(['state' => 'past_due']);
     });
+
+    $tenantId = app(TenantContext::class)->id();
 
     $dispute = app(Payments::class)->openDispute(
         $fixture['payment']->id, 'dp_f', DisputeState::Lost, Money::of(31_000, $this->huf)
@@ -405,23 +433,49 @@ it('(f) ha a listener elhasal, a vita akkor is elvesztettként könyvelt marad �
     // A vita saját könyvelése MÁR MEGTÖRTÉNT, a relay előtt.
     expect(DB::table('disputes')->where('id', $dispute->id)->value('state'))->toBe('lost');
 
-    // `handle()` itself does not throw — one event failing must not stop
-    // every other tenant's delivery, let alone this one's OTHER events
-    // (subscription.created, billing_document.finalized, payment.succeeded,
-    // dispute.opened…), which publish normally alongside the one that raced.
+    $disputeLostEvent = DB::table('outbox_events')->where('name', 'dispute.lost')->first();
+
     app(RelayOutbox::class)->handle();
 
-    $disputeLostRow = DB::table('outbox_events')->where('name', 'dispute.lost')->first();
-
     expect($raced)->toBeTrue()
-        // The `dispute.lost` event itself was NOT published — the relay
-        // schedules a retry for it, same as any other listener failure.
-        ->and($disputeLostRow->published_at)->toBeNull()
-        ->and((int) $disputeLostRow->attempts)->toBeGreaterThan(0)
-        // The dispute's own booking stands regardless: closed, audited, and
-        // the event the ledger reverses from is unchanged.
+        // AZ ESEMÉNY ELSŐRE PUBLIKÁLÓDIK — a listener nem dobott, csak a
+        // retryable lépést adta át a saját jobjának.
+        ->and(DB::table('outbox_events')->where('id', $disputeLostEvent->id)->value('published_at'))->not->toBeNull()
+        // A vita könyvelése ettől még áll: lezárt, auditált.
         ->and(DB::table('disputes')->where('id', $dispute->id)->value('state'))->toBe('lost')
         ->and(DB::table('audit_logs')->where('action', 'dispute.opened')->where('resource_id', $dispute->id)->exists())->toBeTrue();
+
+    // A LEDGER pontosan egyszer könyvelt erről az eseményről (1200 D / 1100 C
+    // — lásd `tests/Golden/fixtures/07-dispute-lost.json`).
+    $entry = DB::table('journal_entries')->where('source_event_id', $disputeLostEvent->id)->first();
+
+    expect($entry)->not->toBeNull()
+        ->and(DB::table('journal_entries')->where('source_event_id', $disputeLostEvent->id)->count())->toBe(1)
+        ->and(DB::table('journal_lines')->where('journal_entry_id', $entry->id)->count())->toBe(2);
+
+    // Pontosan egy kézbesítési sor a FELIRATKOZOTT végpontnak.
+    expect(DB::table('webhook_deliveries')->count())->toBe(1);
+
+    // Az előfizetés a race-sorral EGYÜTT gördült vissza a saját tranzakciójában
+    // elszenvedett `ConcurrentStateChange` miatt — a sor a race előtti,
+    // eredeti `active` értéken áll, és a lépést a job végzi majd.
+    expect(app(Subscriptions::class)->find($fixture['subscriptionId'])->state)->toBe(SubscriptionState::Active);
+
+    Queue::assertPushed(ApplyDisputeLost::class, fn (ApplyDisputeLost $job): bool => $job->tenantId === $tenantId
+        && $job->disputeId === $dispute->id
+        && $job->subscriptionId === $fixture['subscriptionId']);
+
+    // A JOB SAJÁT (immár nem ütköző) próbálkozása végzi el a teljes
+    // `active → past_due → unpaid` lépéssort.
+    app()->call([new ApplyDisputeLost($tenantId, $dispute->id, $fixture['subscriptionId']), 'handle']);
+
+    expect(app(Subscriptions::class)->find($fixture['subscriptionId'])->state)->toBe(SubscriptionState::Unpaid)
+        ->and(
+            DB::table('subscription_events')
+                ->where('subscription_id', $fixture['subscriptionId'])
+                ->where('reason', 'like', "dispute_lost:{$dispute->id}:%")
+                ->count()
+        )->toBe(2);
 });
 
 it('(g) az egyik bérlő vitája nem mozdítja a másik bérlő előfizetését', function () {

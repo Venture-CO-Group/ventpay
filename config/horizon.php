@@ -308,6 +308,32 @@ return [
             'nice' => 0,
         ],
 
+        /*
+         * `ApplyDisputeLost`'s retry, on its own workers (HUMAN-QUEUE #96 b,
+         * PR #102 review, round 3).
+         *
+         * A lost dispute's subscription consequence must not wait behind a
+         * fiscal issuance or a ventMail send — and, pointing the other way,
+         * nothing else must wait behind a job whose whole reason to exist is
+         * waiting on the hourly trial sweep. One process is plenty: the work
+         * is a subscription read-and-transition, not a third-party call.
+         */
+        'ventpay-dunning' => [
+            'connection' => 'redis',
+            'queue' => ['dunning'],
+            'balance' => 'auto',
+            'autoScalingStrategy' => 'time',
+            'maxProcesses' => 1,
+            'maxTime' => 0,
+            'maxJobs' => 0,
+            'memory' => 128,
+            // The job's own tries win; this is the floor for anything that
+            // reaches the queue without asking.
+            'tries' => 7,
+            'timeout' => 30,
+            'nice' => 0,
+        ],
+
         'ventpay-default' => [
             'connection' => 'redis',
             'queue' => ['default'],

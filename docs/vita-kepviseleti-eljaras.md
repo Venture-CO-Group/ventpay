@@ -98,8 +98,10 @@ szokásos módon, a jogosultság következő kiszámításakor keletkezik.
 
 - **Egyszer, vitánként:** webhook-ismétlés, újraküldés vagy egy `lost` utáni `won` nem ismétli és
   nem fordítja vissza; az előfizetés eseménytörténete megnevezi a vitát.
-- **A könyvelés nem függ tőle:** ha az előfizetés-lépés elbukik, a vita lezárása és a főkönyvi
-  ellentételezés akkor is megmarad.
+- **A könyvelés és az értesítés nem függ tőle:** ha az előfizetés-lépés elbukik (párhuzamos
+  módosítás, még be nem söpört lejárt próbaidő), a vita lezárása, a főkönyvi ellentételezés és a
+  fogyasztó appnak menő `dispute.lost` webhook akkor is megy; a lépést egy saját, sorba tett feladat
+  próbálja újra.
 - **Amit nem mozgat:** lemondott (`canceled`) előfizetést nem éleszt fel; ahol az állapotgép nem
   enged lépést, ott nem lép; előfizetés nélküli fizetésnél (token-rendelés, egyszeri bizonylat)
   csak az esemény megy ki.

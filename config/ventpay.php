@@ -847,6 +847,27 @@ return [
          */
         'conflict_retry_seconds' => (int) env('DUNNING_CONFLICT_RETRY_SECONDS', 21600),
         'max_conflicts' => (int) env('DUNNING_MAX_CONFLICTS', 20),
+
+        /*
+         * `ApplyDisputeLost`'s own retry, away from the outbox relay's
+         * (PR #102 review, round 3): the listener on `dispute.lost` must
+         * never throw — doing so used to hold back the SAME dispatch's other
+         * listeners (the ledger, Entitlements' cache invalidation, and the
+         * webhook fan-out, which boots after this module and so never even
+         * ran) behind this module's own retryable cases. A queued job gets
+         * its own backoff instead, decoupled from everyone else who is also
+         * listening for this event.
+         *
+         * Six steps, about 171 minutes (2 h 51 m) end to end — comfortably
+         * past the hourly trial sweep (`endExpiredTrials()`) this schedule
+         * exists for in the first place: the second step alone (5 m) already
+         * covers one tick most of the time, and the fourth (30 m) covers it
+         * even starting right after a sweep just ran.
+         */
+        'dispute_lost_retry' => [
+            'max_attempts' => (int) env('DUNNING_DISPUTE_LOST_MAX_ATTEMPTS', 7),
+            'backoff_seconds' => [60, 300, 900, 1800, 3600, 3600],
+        ],
     ],
 
     'tokens' => [
