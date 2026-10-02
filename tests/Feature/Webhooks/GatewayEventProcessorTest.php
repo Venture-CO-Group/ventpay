@@ -167,6 +167,44 @@ function webhook_stored_event(string $type, string $reference, ?int $created = n
         ->value('id');
 }
 
+/**
+ * Ugyanaz, egy VITA alakjával: a `data.object.object` és a
+ * `data.object.payment_intent` mező, ami a routernek megmondja, kié a
+ * bérlő, MIELŐTT a vita saját referenciáját valaha is látta volna
+ * (`RoutingEventProcessor::process()`, `StripeGateway::parseEvent()`).
+ */
+function webhook_stored_dispute_event(string $type, string $disputeReference, string $paymentIntentReference): string
+{
+    $externalId = 'evt_'.substr(hash('sha256', $type.$disputeReference), 0, 16);
+
+    $payload = (string) json_encode([
+        'id' => $externalId,
+        'type' => $type,
+        'created' => Carbon::now()->getTimestamp(),
+        'data' => ['object' => [
+            'id' => $disputeReference,
+            'object' => 'dispute',
+            'payment_intent' => $paymentIntentReference,
+        ]],
+    ]);
+
+    $timestamp = Carbon::now()->getTimestamp();
+    $signature = 't='.$timestamp.',v1='.hash_hmac(
+        'sha256',
+        $timestamp.'.'.$payload,
+        'ventpay-test-webhook-signing-value'
+    );
+
+    test()->call('POST', '/webhooks/stripe', [], [], [], [
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_STRIPE_SIGNATURE' => $signature,
+    ], $payload)->assertOk();
+
+    return (string) DB::table('gateway_events')
+        ->where('external_event_id', $externalId)
+        ->value('id');
+}
+
 function webhook_work_state(string $eventId): object
 {
     /** @var object{state: string, resolved_tenant_id: ?string, last_error: ?string, attempts: int|string} $row */
@@ -901,6 +939,96 @@ it('a rendezett fizetés díja megkérdezve, egyszer jelentve — psp_fee.observ
     ])->and($payload)->toHaveKey('occurred_at');
 });
 
+/**
+ * HUMAN-QUEUE #97 (b), owner decision 2026-10-01, PR #103 review 5: the fee's
+ * OWN currency has to travel all the way to the outbox even when it differs
+ * from the charge — a EUR charge settled on a HUF balance. Built on its own
+ * EUR subscription/document, not the shared HUF one from `beforeEach()`,
+ * because the mismatch has to be real at the layer that validates it:
+ * `findPaymentIntent()` checks the settled amount's currency against what
+ * OUR OWN payment row asked for, and that only proves anything if the
+ * payment itself is genuinely EUR — StripeGatewayTest already covers the
+ * adapter in isolation; this is the same claim end to end, through the
+ * webhook processor and into the outbox.
+ */
+it('az EUR terhelésnél a HUF egyenlegen jelentkező díj is a SAJÁT devizájában jelenik meg a psp_fee.observed-ben', function () {
+    $eur = new Currency('EUR', 2);
+    $catalogue = app(Catalogue::class);
+    $plan = $catalogue->createPlan('ventstudio', 'pro-eur', 'Pro EUR');
+    $version = $catalogue->draftVersion($plan->id);
+    $catalogue->addPrice($version->id, $eur, 'month', PricingModel::Flat, Money::of(12_700, $eur));
+    $catalogue->publish($version->id);
+
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
+    $customer = untaxed_customer(app(Customers::class)->create('EUR Kft.')->id);
+    $subscription = app(Subscriptions::class)->create($customer, $version->id, 'EUR');
+    app(Subscriptions::class)->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
+    app(BillingRun::class)->execute(Carbon::now());
+
+    $documentId = (string) DB::table('billing_documents')->where('customer_id', $customer)->value('id');
+    app(BillingDocuments::class)->finalize($documentId);
+
+    $method = $this->payments->storePaymentMethod($customer, 'pm_eur_probe', 'visa', '4242');
+
+    Http::fake(['api.stripe.com/v1/payment_intents' => Http::response([
+        'id' => 'pi_eur_probe',
+        'object' => 'payment_intent',
+        'amount' => 12_700,
+        'currency' => 'eur',
+        'status' => 'requires_action',
+        'client_secret' => 'example-client-secret-placeholder',
+        'next_action' => [
+            'type' => 'redirect_to_url',
+            'redirect_to_url' => [
+                'url' => 'https://hooks.stripe.com/3d_secure_2/hosted?merchant=acct_1&payment_intent=pi_eur_probe',
+                'return_url' => 'https://dev.ventpay.app/checkout/return',
+            ],
+        ],
+        'livemode' => false,
+        'created' => 1_772_409_600,
+    ])]);
+
+    $payment = $this->payments->payDocument($documentId, $method->id);
+
+    expect($payment->state)->toBe(PaymentState::RequiresAction);
+
+    Http::fake(['api.stripe.com/v1/payment_intents/pi_eur_probe*' => Http::response([
+        'id' => 'pi_eur_probe',
+        'object' => 'payment_intent',
+        'amount' => 12_700,
+        'amount_received' => 12_700,
+        'currency' => 'eur',
+        'status' => 'succeeded',
+        'client_secret' => 'example-client-secret-placeholder',
+        'livemode' => false,
+        'created' => 1_772_409_600,
+        'latest_charge' => [
+            'id' => 'ch_eur_probe', 'object' => 'charge', 'created' => 1_772_409_600,
+            // A szolgáltató HUF egyenlegén jelentkező díj, EUR terhelésen —
+            // nincs FX-konverzió, a díj a saját devizájában megy tovább.
+            'balance_transaction' => ['id' => 'txn_eur_probe', 'created' => 1_772_409_650, 'fee' => 15_000, 'currency' => 'huf'],
+        ],
+    ])]);
+
+    $this->processor->process(webhook_stored_event('payment_intent.succeeded', 'pi_eur_probe'));
+
+    $events = DB::table('outbox_events')->where('name', 'psp_fee.observed')->get();
+
+    expect($events)->toHaveCount(1);
+
+    /** @var array<string, mixed> $payload */
+    $payload = json_decode((string) $events[0]->payload, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($payload)->toMatchArray([
+        'payment_id' => $payment->id,
+        'fee_minor' => 150,
+        'currency' => 'HUF',
+    ]);
+});
+
 it('a duplikáltan feldolgozott rendezés egyetlen psp_fee.observed eseményt hagy', function () {
     webhook_payment_awaiting_action();
 
@@ -932,4 +1060,47 @@ it('kibontott terhelés nélkül nincs psp_fee.observed — a képesség hiánya
     $this->processor->process(webhook_stored_event('payment_intent.succeeded', INTENT));
 
     expect(DB::table('outbox_events')->where('name', 'psp_fee.observed')->count())->toBe(0);
+});
+
+/**
+ * HUMAN-QUEUE #97 (b), PR #103 review 5 — a dispute oldala. A vita a
+ * `beforeEach()` HUF fizetésén nyílik (a referenciáját `syncDispute()` a
+ * `payment_intent`-en találja meg, a tulajdonos pedig a már lekötött
+ * `gateway_object_owners` sort, amit `payDocument()` maga claim-elt); a
+ * KÜLÖNBÖZŐ devizájúság itt a díjon áll: a vita HUF-ban van, a díja EUR-ban.
+ */
+it('a vita devizájától eltérő díj is a SAJÁT devizájában jelenik meg a dispute.fee_charged-ben', function () {
+    $paymentId = webhook_payment_awaiting_action();
+
+    Http::fake(['api.stripe.com/v1/disputes/*' => Http::response([
+        'id' => 'dp_eur_fee_probe',
+        'payment_intent' => INTENT,
+        'amount' => 3_100_000,
+        'currency' => 'huf',
+        'status' => 'lost',
+        'balance_transactions' => [
+            // A vita maga HUF, a díj-tétel EUR — a díj a sajátjában könyvel,
+            // FX nélkül.
+            ['amount' => -3_100_000, 'created' => 1_775_037_660, 'fee' => 1_000, 'currency' => 'eur'],
+        ],
+    ])]);
+
+    $this->processor->process(
+        webhook_stored_dispute_event('charge.dispute.funds_withdrawn', 'dp_eur_fee_probe', INTENT)
+    );
+
+    $disputeId = (string) DB::table('disputes')->where('gateway_reference', 'dp_eur_fee_probe')->value('id');
+    $events = DB::table('outbox_events')->where('name', 'dispute.fee_charged')->get();
+
+    expect($paymentId)->not->toBeNull()
+        ->and($events)->toHaveCount(1);
+
+    /** @var array<string, mixed> $payload */
+    $payload = json_decode((string) $events[0]->payload, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($payload)->toMatchArray([
+        'dispute_id' => $disputeId,
+        'fee_minor' => 1_000,
+        'currency' => 'EUR',
+    ]);
 });

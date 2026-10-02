@@ -1134,6 +1134,32 @@ it('az olvashatatlan sort NEVESÍTI, nem olvassa nullának és nem is dobja el a
         ->and($page->transactions[0]->sourceReference)->toBe('pi_1');
 });
 
+it('a nem osztható HUF-díjú sor OLVASHATÓ marad — a kerekítés itt is a Stripe-határon történik (HUMAN-QUEUE #97 a, PR #103 review 1)', function () {
+    // Korábban a `signedFromStripe()` a díjon dobott, és a kivétel a TELJES
+    // sort olvashatatlanná tette — a bruttó összeget is, amit a rekonciliáció
+    // ténylegesen összehasonlít (`DatabaseReconciliation::comparableAmount()`
+    // csak a `presented`/`gross` mezőt nézi, a díjat soha). `feeFromStripe()`
+    // itt is kerekít, nem dob.
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response([
+        'object' => 'list',
+        'has_more' => false,
+        'data' => [
+            ['id' => 'txn_1', 'object' => 'balance_transaction', 'type' => 'charge', 'amount' => 3_100_000,
+                // 19 050 fillér = 190,50 Ft, nem osztható 100-zal.
+                'fee' => 19_050, 'net' => 3_100_000 - 19_050, 'currency' => 'huf', 'created' => 1_772_409_600,
+                'source' => ['id' => 'ch_1', 'object' => 'charge', 'payment_intent' => 'pi_1']],
+        ],
+    ])]);
+
+    $page = $this->gateway->balanceTransactions(now()->subDay(), now(), 'HUF');
+
+    expect($page->unreadable)->toBe([])
+        ->and($page->transactions)->toHaveCount(1)
+        ->and($page->transactions[0]->gross->amountMinor)->toBe(31_000)
+        ->and($page->transactions[0]->fee->amountMinor)->toBe(191)
+        ->and($page->transactions[0]->net->amountMinor)->toBe(31_000 - 191);
+});
+
 it('a lapozó kurzor a NYERS sorból jön, nem a feldolgozottból', function () {
     // Egy kihagyott sor különben kétszer lapozódna át, egy egészen kihagyott
     // oldal pedig csendben véget vetne a bejárásnak, miközben a szolgáltató
@@ -1295,6 +1321,53 @@ it('a nem osztható HUF-díjat félnél felfelé egész forintra kerekíti, a St
         ->and($result?->fee?->currency->code)->toBe('HUF');
 });
 
+it('a nullára kerekülő HUF-díjat nem jelenti — 49 fillér nulla forint, az nem díj (PR #103 review 2)', function (int $fillerek) {
+    Http::fake(['api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
+        ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_succeeded') + ['latest_charge' => [
+            'id' => 'ch_1', 'object' => 'charge', 'created' => 1_772_500_000,
+            'balance_transaction' => ['id' => 'txn_1', 'created' => 1_772_500_500, 'fee' => $fillerek, 'currency' => 'huf'],
+        ]]
+    )]);
+
+    expect($this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf))?->fee)
+        ->toBeNull();
+})->with([
+    '1 fillér' => [1],
+    '49 fillér — a felső határ, ami még nullára esik' => [49],
+]);
+
+it('az 50 fillér már egy forintra kerekül — ez a legkisebb díj, amit jelent (PR #103 review 2)', function () {
+    Http::fake(['api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
+        ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_succeeded') + ['latest_charge' => [
+            'id' => 'ch_1', 'object' => 'charge', 'created' => 1_772_500_000,
+            'balance_transaction' => ['id' => 'txn_1', 'created' => 1_772_500_500, 'fee' => 50, 'currency' => 'huf'],
+        ]]
+    )]);
+
+    expect($this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf))?->fee?->amountMinor)
+        ->toBe(1);
+});
+
+it('negatív díjat nem jelent — váratlan előjel, hangosan (PR #103 review 3)', function () {
+    Log::spy();
+
+    Http::fake(['api.stripe.com/v1/payment_intents/pi_kerdes*' => Http::response(
+        ['id' => 'pi_kerdes'] + stripe_fixture('payment_intent_succeeded') + ['latest_charge' => [
+            'id' => 'ch_1', 'object' => 'charge', 'created' => 1_772_500_000,
+            'balance_transaction' => ['id' => 'txn_1', 'created' => 1_772_500_500, 'fee' => -1, 'currency' => 'huf'],
+        ]]
+    )]);
+
+    expect($this->gateway->findPaymentIntent('pi_kerdes', Money::of(31_000, $this->huf))?->fee)
+        ->toBeNull();
+
+    Log::shouldHaveReceived('error')
+        ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'fee')
+            && ($context['payment_intent'] ?? null) === 'pi_kerdes'
+            && ($context['reason'] ?? null) === 'unexpected_fee_sign')
+        ->once();
+});
+
 it('az ismeretlen díz-deviza sem bukik a teljes visszakérdezéssel', function () {
     Log::spy();
 
@@ -1443,6 +1516,47 @@ it('a nem osztható vita-díjat félnél felfelé egész forintra kerekíti, a S
         ->and($found?->amount->amountMinor)->toBe(31_000)
         ->and($found?->fee?->amountMinor)->toBe(191)
         ->and($found?->fee?->currency->code)->toBe('HUF');
+});
+
+it('a nullára kerekülő vita-díjat nem jelenti — 49 fillér nulla forint (PR #103 review 2)', function () {
+    Http::fake(['api.stripe.com/v1/disputes/*' => Http::response([
+        'id' => 'dp_1Oq1aB2eZvKYlo2Cdisputed', 'payment_intent' => 'pi_1', 'amount' => 3_100_000, 'currency' => 'huf', 'status' => 'lost',
+        'balance_transactions' => [
+            ['amount' => -3_100_000, 'created' => 1775037660, 'fee' => 49, 'currency' => 'huf'],
+        ],
+    ])]);
+
+    expect($this->gateway->findDispute('dp_1Oq1aB2eZvKYlo2Cdisputed')?->fee)->toBeNull();
+});
+
+it('az 50 fillér vita-díj már egy forintra kerekül (PR #103 review 2)', function () {
+    Http::fake(['api.stripe.com/v1/disputes/*' => Http::response([
+        'id' => 'dp_1Oq1aB2eZvKYlo2Cdisputed', 'payment_intent' => 'pi_1', 'amount' => 3_100_000, 'currency' => 'huf', 'status' => 'lost',
+        'balance_transactions' => [
+            ['amount' => -3_100_000, 'created' => 1775037660, 'fee' => 50, 'currency' => 'huf'],
+        ],
+    ])]);
+
+    expect($this->gateway->findDispute('dp_1Oq1aB2eZvKYlo2Cdisputed')?->fee?->amountMinor)->toBe(1);
+});
+
+it('negatív vita-díjat nem jelent — váratlan előjel, hangosan (PR #103 review 3)', function () {
+    Log::spy();
+
+    Http::fake(['api.stripe.com/v1/disputes/*' => Http::response([
+        'id' => 'dp_1Oq1aB2eZvKYlo2Cdisputed', 'payment_intent' => 'pi_1', 'amount' => 3_100_000, 'currency' => 'huf', 'status' => 'lost',
+        'balance_transactions' => [
+            ['amount' => -3_100_000, 'created' => 1775037660, 'fee' => -1, 'currency' => 'huf'],
+        ],
+    ])]);
+
+    expect($this->gateway->findDispute('dp_1Oq1aB2eZvKYlo2Cdisputed')?->fee)->toBeNull();
+
+    Log::shouldHaveReceived('error')
+        ->withArgs(fn (string $message, array $context): bool => str_contains($message, 'fee')
+            && ($context['dispute'] ?? null) === 'dp_1Oq1aB2eZvKYlo2Cdisputed'
+            && ($context['reason'] ?? null) === 'unexpected_fee_sign')
+        ->once();
 });
 
 it('a vita ismeretlen díj-devizája sem bukik a teljes visszakérdezéssel', function () {

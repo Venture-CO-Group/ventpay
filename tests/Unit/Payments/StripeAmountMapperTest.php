@@ -172,25 +172,75 @@ it('a feeFromStripe is elutasítja a rosszul konfigurált HUF kitevőt, nem kere
     expect(fn () => $mapper->feeFromStripe(19_050, 'huf'))->toThrow(UnsupportedAmount::class);
 });
 
-it('property: minden fillérértékre a feeFromStripe a félnél-felfelé egész forintot adja, és az eredmény többé nem kerekíthető', function () {
-    mt_srand(20261001);
+/**
+ * Kerekítési határesetek (PR #103 review 2 és 4). 49 és 150 fillér a
+ * mappernél a kerekítés ARITMETIKÁJÁT méri — a StripeGatewayTest méri azt,
+ * hogy egy nullára kerekülő díj a gateway szintjén NEM válik eseménnyé.
+ * A nagy érték a `PHP_INT_MAX`-hoz közeli skálát méri, bcmath-on át, a sima
+ * PHP-összeadás túlcsordulása nélkül.
+ */
+it('kerekítési határesetek, előjelesen is', function (int $fillerek, int $expectedWholeForints) {
+    expect($this->mapper->feeFromStripe($fillerek, 'huf')->amountMinor)->toBe($expectedWholeForints);
+})->with([
+    '49 fillér -> 0 Ft (lefelé)' => [49, 0],
+    '50 fillér -> 1 Ft (félnél felfelé)' => [50, 1],
+    '149 fillér -> 1 Ft (lefelé)' => [149, 1],
+    '150 fillér -> 2 Ft (félnél felfelé)' => [150, 2],
+    '-50 fillér -> -1 Ft (nullától távolodva)' => [-50, -1],
+    '-150 fillér -> -2 Ft' => [-150, -2],
+    '-19050 fillér -> -191 Ft' => [-19_050, -191],
+    'PHP_INT_MAX közelében, lefelé eső maradékkal' => [9_223_372_036_854_775_749, 92_233_720_368_547_757],
+    'PHP_INT_MAX közelében, pontosan félen' => [9_223_372_036_854_775_750, 92_233_720_368_547_758],
+]);
+
+/**
+ * property: minden fillérértékre — előjelesen is — a feeFromStripe a
+ * nullától távolodó félnél-felfelé egész forintot adja.
+ *
+ * A PHP `%` operátora ELŐJELES: `-19050 % 100` nem 50, hanem -50. Egy
+ * `$fillerek % 100 >= 50` alakú oracle emiatt a teljes negatív tartományon
+ * hibásan ítélne, méghozzá csendben — az eredeti verzió ezt a tartományt
+ * nem is mintázta (PR #103 review 4). Az oracle itt az ABSZOLÚT értéken
+ * kerekít, és az eredeti előjelet állítja vissza — ugyanaz az irány, amit a
+ * `Rounding::halfUp()` dokumentációja is ír le ("half away from zero").
+ *
+ * A korábbi "nincs második kerekítés" állítás a `toStripe()`-on át ment —
+ * ami egy NULLA vagy NEGATÍV Money-n `UnsupportedAmount::notPositive`-ot
+ * dobott volna, tehát a mintavételt szándékosan az 1-49 sávból és a negatív
+ * tartományból távol kellett tartani. Ehelyett az "nincs második kerekítés"
+ * állítás itt IDEMPOTENCIA: a már kerekített forintot századra visszaszorozva
+ * és ÚJRA a mérendő függvényen átengedve ugyanazt az értéket kapjuk —
+ * nullán és negatív előjelen is igaz, és nem igényli a `toStripe()` pozitív
+ * összeg szabályát.
+ */
+it('property: minden fillérértékre, előjelesen is, a feeFromStripe a nullától távolodó félnél-felfelé egész forintot adja', function () {
+    mt_srand(20261002);
 
     for ($i = 0; $i < 500; $i++) {
-        $fillerek = mt_rand(1, 50_000_000);
+        $fillerek = mt_rand(-50_000_000, 50_000_000);
 
-        // Független oracle, nem a mérendő kóddal számolva: egész aritmetika,
-        // félnél felfelé.
-        $expected = intdiv($fillerek, 100) + ($fillerek % 100 >= 50 ? 1 : 0);
+        if ($fillerek === 0) {
+            // A gateway réteg a nullát (és a nullára kerekülőt) a hívás
+            // ELŐTT/UTÁN szűri ki (StripeGatewayTest) — a mapper önmagában a
+            // nullát is korrekt Money-ként adja vissza, de ez nem tartozik
+            // ehhez a mintához: a nulla fillér a Stripe válaszában soha nem
+            // jelent díjat, csak annak hiányát.
+            continue;
+        }
+
+        $sign = $fillerek <=> 0;
+        $abs = abs($fillerek);
+        $expected = $sign * (intdiv($abs, 100) + ($abs % 100 >= 50 ? 1 : 0));
 
         $fee = $this->mapper->feeFromStripe($fillerek, 'huf');
 
         expect($fee->amountMinor)->toBe($expected)
             ->and($fee->currency->code)->toBe('HUF')
-            // Nincs második kerekítés: a forint, Stripe-ra visszaváltva, mindig
-            // százzal osztható, és onnan visszahozva ugyanazt a forintot adja —
-            // az EGYETLEN kerekítés itt történt, és semmi lejjebb nem nyúl bele
-            // még egyszer.
-            ->and($this->mapper->toStripe($fee) % 100)->toBe(0)
-            ->and($this->mapper->fromStripe($this->mapper->toStripe($fee), 'huf')->amountMinor)->toBe($expected);
+            // Idempotencia, nem oda-vissza Stripe-konverzió: a már kerekített
+            // forintot századra visszaszorozva és újra átengedve a mérendő
+            // függvényen, ugyanazt az értéket kapjuk — az EGYETLEN kerekítés
+            // itt történt, és semmi lejjebb nem nyúl bele még egyszer, nullán
+            // és negatív előjelen is.
+            ->and($this->mapper->feeFromStripe($fee->amountMinor * 100, 'huf')->amountMinor)->toBe($expected);
     }
 });

@@ -31,7 +31,18 @@ final readonly class BalanceTransaction
         public BalanceTransactionType $type,
         /** What the customer was charged, before the provider's cut. */
         public Money $gross,
-        /** The provider's cut, as a positive amount. */
+        /**
+         * The provider's cut, as a positive amount.
+         *
+         * For a HUF fee this may be up to 0.50 Ft away from the provider's
+         * own, exact fillér figure (HUMAN-QUEUE #97 a): the Stripe adapter
+         * rounds half up to the nearest whole forint at this one boundary
+         * (`StripeAmountMapper::feeFromStripe()`), because the domain has no
+         * fillér to hold the rest in. `DatabaseReconciliation::compare()`
+         * does not read this field today — only `gross`/`presented` — so the
+         * rounding needs no tolerance there. A future comparison keyed on
+         * `fee` or `net` would need one: up to 50 fillér, not a mismatch.
+         */
         public Money $fee,
         /** What reached the balance: gross minus fee. */
         public Money $net,

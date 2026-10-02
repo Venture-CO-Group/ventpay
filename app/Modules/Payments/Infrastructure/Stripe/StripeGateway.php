@@ -420,10 +420,25 @@ final class StripeGateway implements PaymentGateway
             return null;
         }
 
+        if ($fee < 0) {
+            // A chargeback fee is the provider's cut, always taken — never
+            // given — so a negative figure is not a direction this adapter
+            // has a meaning for (PR #103 review 3). Inventing a sign would be
+            // guessing; booking the magnitude would book the wrong side of a
+            // journal entry. Logged and refused, the same shape as every
+            // other "this adapter cannot read it" branch below.
+            Log::error('A dispute fee arrived with an unexpected sign; the dispute was recorded without a booked fee.', [
+                'dispute' => is_string($body['id'] ?? null) ? $body['id'] : null,
+                'reason' => 'unexpected_fee_sign',
+            ]);
+
+            return null;
+        }
+
         try {
             // feeFromStripe(), not signedFromStripe(): the ONE rounding a PSP
             // fee is allowed (HUMAN-QUEUE #97 a) lives there, and only there.
-            return $this->amounts->feeFromStripe($fee, $feeCurrency);
+            $converted = $this->amounts->feeFromStripe($fee, $feeCurrency);
         } catch (InvalidArgumentException|UnknownCurrency) {
             // HUMAN-QUEUE #96 (c), PR #91 review (B2): a fee this adapter
             // genuinely cannot read — an unregistered currency, or a HUF
@@ -444,6 +459,14 @@ final class StripeGateway implements PaymentGateway
 
             return null;
         }
+
+        // A fillér figure of 1-49 rounds DOWN to nothing (PR #103 review 2):
+        // not the same fact as the `$fee === 0` guard above, which is the
+        // provider reporting no fee at all. Here the provider reported one,
+        // and this adapter's own rounding is what erased it — so the event
+        // this would otherwise produce (`fee_minor: 0`) is not published:
+        // a zero fee is not a fact to announce, in either source.
+        return $converted->isZero() ? null : $converted;
     }
 
     public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult
@@ -566,10 +589,23 @@ final class StripeGateway implements PaymentGateway
             return null;
         }
 
+        if ($fee < 0) {
+            // A PSP fee is the provider's cut, always taken — never given —
+            // so a negative figure is not a direction this adapter has a
+            // meaning for (PR #103 review 3). See disputeFee()'s twin for the
+            // full reasoning. Logged and refused, not guessed at.
+            Log::error('A payment fee arrived with an unexpected sign; the payment settled without a booked fee.', [
+                'payment_intent' => is_string($body['id'] ?? null) ? $body['id'] : null,
+                'reason' => 'unexpected_fee_sign',
+            ]);
+
+            return null;
+        }
+
         try {
             // feeFromStripe(), not signedFromStripe(): the ONE rounding a PSP
             // fee is allowed (HUMAN-QUEUE #97 a) lives there, and only there.
-            return $this->amounts->feeFromStripe($fee, $balanceTransaction['currency']);
+            $converted = $this->amounts->feeFromStripe($fee, $balanceTransaction['currency']);
         } catch (InvalidArgumentException|UnknownCurrency) {
             // HUMAN-QUEUE #96 (c), PR #91 review (B2): isolated from
             // findPaymentIntent()'s own outer catch — a fee this adapter
@@ -583,6 +619,12 @@ final class StripeGateway implements PaymentGateway
 
             return null;
         }
+
+        // A fillér figure of 1-49 rounds DOWN to nothing (PR #103 review 2):
+        // see disputeFee()'s twin for why this is not the `$fee === 0` guard
+        // above, and why the zero that comes OUT of rounding is not published
+        // as `fee_minor: 0` either.
+        return $converted->isZero() ? null : $converted;
     }
 
     /**
@@ -861,7 +903,25 @@ final class StripeGateway implements PaymentGateway
         // Signed: on the provider's own ledger a refund, a payout and a
         // dispute are negative, and that is their meaning rather than a fault.
         $gross = $this->amounts->signedFromStripe($amount, $currency);
-        $feeAmount = $this->amounts->signedFromStripe($fee, $currency);
+
+        // feeFromStripe(), not signedFromStripe() (HUMAN-QUEUE #97 a, PR #103
+        // review 1): a HUF fee not divisible by a hundred used to throw here,
+        // and the exception was caught by `balanceTransactions()`'s own loop
+        // as an UNREADABLE ROW — not just an unreadable fee, the WHOLE
+        // transaction, including the `gross` figure above, which is the one
+        // thing `DatabaseReconciliation::compare()` actually compares
+        // (`comparableAmount()` reads `presented ?? gross`; it never reads
+        // `fee` or `net`). One odd fee was taking a correct, comparable gross
+        // amount out of the month's reconciliation with it.
+        //
+        // The rounding this introduces — at most ±0.50 Ft between the
+        // provider's exact fillér figure and the whole-forint `fee`/`net`
+        // below — needs no tolerance window in `compare()` for that same
+        // reason: nothing there reads either field today. Documented here so
+        // that changes: a FUTURE comparison keyed on `fee` or `net` must
+        // treat a difference of up to 50 fillér (rounding both sides can
+        // independently incur) as within tolerance, not a mismatch.
+        $feeAmount = $this->amounts->feeFromStripe($fee, $currency);
 
         return new BalanceTransaction(
             reference: $this->reference($row, 'balance_transaction'),

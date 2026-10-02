@@ -73,7 +73,7 @@ rögzítve és ott is ellenőrizve (`tests/Golden/LedgerScenarioTest.php`).
 | `tokens.consumed` | Token elhasználva | 2300 D `amount` · 4200 K `amount` | `08`, `20`, `24` |
 | `tokens.expired` | Token lejárt | 2300 D `amount` · 4200 K `amount` | `09-token-expiry.json` |
 
-‡ **Termelő (HUMAN-QUEUE #96 c, 2026-09-29; #97 a/b, 2026-10-02):** mindkét eseményt a Payments
+‡ **Termelő (HUMAN-QUEUE #96 c, 2026-09-29; #97 a/b: döntés 2026-10-01, megvalósítás 2026-10-02):** mindkét eseményt a Payments
 adja ki a Stripe `balance_transaction` díjából, visszakérdezéssel és determinisztikus
 (`FeeEvent::idFor`, uuid5) azonosítóval. A díj a **saját pénznemében** könyvel — ha az eltér a
 terhelésétől vagy a vitáétól (pl. EUR terhelés, HUF egyenleg), külön, saját devizájú tételként,
@@ -197,6 +197,9 @@ definíciója `LedgerPoster.php:164`.
 5. **`psp_fee.observed` és `dispute.fee_charged`:** a termelő megépült (#96 c), a nem egész
    forintos HUF-díj és az eltérő devizájú díj könyvelése is (#97 a/b) — lásd a 2. tábla ‡
    lábjegyzetét. Nyitott: a megnyert vitánál visszaadott díj (#97 c), és élő fiókon mérendő, hogy
-   a két szél egyáltalán előfordul-e (#21).
+   a két szél egyáltalán előfordul-e (#21). **Könyvelői kérdés (HUMAN-QUEUE #106):** ha a díj
+   más devizában jelenik meg, mint a terhelés, a PSP a bruttót is átváltotta — ezt az átváltást
+   semmi nem könyveli, így az 1100 devizánkénti egyenlege szerkezetileg eltér a Stripe valódi
+   egyenlegeitől; a kerekítés díjanként legfeljebb ±0,50 Ft maradványt hagy.
 6. **Spec 14.5 „napi job”-ja megvan:** `Schedule::command('ventpay:reconcile')->dailyAt('04:10')`
    (`routes/console.php:93`) — ez a pont nem eltérés, csak megerősítés.
