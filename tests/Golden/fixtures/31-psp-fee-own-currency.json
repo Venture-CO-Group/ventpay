@@ -1,0 +1,27 @@
+{
+  "name": "EUR terhelés, a PSP díja HUF egyenlegen — a díj a SAJÁT devizájában könyvel (HUMAN-QUEUE #97 b)",
+  "source": "Owner decision 2026-10-01: amikor a díj pénzneme (a szolgáltató egyenlegének devizája) eltér a terhelésétől, a díj a SAJÁT devizájában könyvel (5100 D / 1100 K), FX-konverzió NÉLKÜL — nem a terhelés devizájára átszámítva, és nem is kihagyva. Egy journal_entry csak egy devizát hordozhat (`journal_lines_currency` trigger), ezért a díj a maga, önálló tétele, pontosan úgy, ahogy a `psp_fee.observed` már ma is KÜLÖN eseményként, a fizetéstől elválasztva érkezik — a mismatch csak azt jelenti, hogy ez a saját tétel más devizájú, mint a másik kettő. A terhelés és a fizetés 127,00 EUR, ugyanazzal az árfolyammal, mint a 02-es fixture-ben (127,00 * 387,505 = 49 213 Ft); a díj 150 Ft, saját tételén, forint-konverzió nélkül (a forint-oszlop HUF tételen maga az összeg).",
+  "fx": [
+    {"currency": "EUR", "rate": "387.505", "quote_date": "2026-05-01", "unit": 1}
+  ],
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-31", "total_minor": 12700, "tax_minor": 2700, "currency": "EUR", "occurred_at": "2026-05-01T10:00:00+00:00"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-31", "amount_minor": 12700, "currency": "EUR", "occurred_at": "2026-05-01T10:00:00+00:00"}},
+    {"name": "psp_fee.observed", "payload": {"payment_id": "p-31", "fee_minor": 150, "currency": "HUF", "occurred_at": "2026-05-01T10:00:00+00:00"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "EUR", "lines": [
+      ["1200", "D", 12700, 49213],
+      ["4100", "C", 10000, 38750],
+      ["2100", "C", 2700, 10463]
+    ]},
+    {"description": "Payment succeeded", "currency": "EUR", "lines": [
+      ["1100", "D", 12700, 49213],
+      ["1200", "C", 12700, 49213]
+    ]},
+    {"description": "Provider fee", "currency": "HUF", "lines": [
+      ["5100", "D", 150, 150],
+      ["1100", "C", 150, 150]
+    ]}
+  ]
+}

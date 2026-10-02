@@ -64,20 +64,22 @@ rögzítve és ott is ellenőrizve (`tests/Golden/LedgerScenarioTest.php`).
 | `payment.succeeded` | Fizetés befolyt (bruttó, díj nélkül) | 1100 D `amount` · 1200 K `amount` | `01`, `02` |
 | `payment.refunded` | Visszatérítés kiment | 2400 D `amount` · 1100 K `amount` | `05`, `06` |
 | `payment.refund_reversed` | A visszatérítés visszajött (HUMAN-QUEUE #37) | 1100 D `amount` · 2400 K `amount` | `26`, `27-refund-reversed-fx.json` |
-| `psp_fee.observed` | PSP díja, amikor ismertté válik | 5100 D `fee` · 1100 K `fee` | `01`, `02` |
+| `psp_fee.observed`‡ | PSP díja, amikor ismertté válik | 5100 D `fee` · 1100 K `fee` | `01`, `02`, `30`, `31` |
 | `dispute.lost` | Elveszített chargeback | 1200 D `amount` · 1100 K `amount` | `07-dispute-lost.json` |
-| `dispute.fee_charged`† | Chargeback díj | 5200 D `fee` · 1100 K `fee` | `07-dispute-lost.json` |
+| `dispute.fee_charged`‡ | Chargeback díj | 5200 D `fee` · 1100 K `fee` | `07-dispute-lost.json` |
 | `token_package.purchased` | Token-csomag vásárlás (egycélú utalvány, M6.4b) | 1200 D `total` · 2300 K `net` · 2100 K `tax` | `08`, `19` |
 | `token_package.credited` | Token-csomag jóváírás | 2300 D `net` · 2100 D `tax` · 1200 K `receivable_relief` · 2400 K `refund_due` | `21`, `25` |
 | `token_package.voided` | Fizetetlen token-bizonylat érvénytelenítése | 2300 D `outstanding_net` · 2100 D `outstanding_tax` · 1200 K `outstanding` | `22-token-voided.json` |
 | `tokens.consumed` | Token elhasználva | 2300 D `amount` · 4200 K `amount` | `08`, `20`, `24` |
 | `tokens.expired` | Token lejárt | 2300 D `amount` · 4200 K `amount` | `09-token-expiry.json` |
 
-† **Ma nincs termelője.** A `dispute.lost` kiadott payloadja (`DatabasePayments.php:1642-1650`)
-nem hordoz `fee_minor` mezőt, és sehol a kódban nincs olyan hely, ami `dispute.fee_charged`
-eseményt kiadna — lásd a 3. szakasz 5. pontját. A mapping és a golden fixture
-(`07-dispute-lost.json`) tehát egy **ma nem előálló** esemény könyvelését dokumentálja, nem egy
-éles útvonalat.
+‡ **Termelő (HUMAN-QUEUE #96 c, 2026-09-29; #97 a/b: döntés 2026-10-01, megvalósítás 2026-10-02):** mindkét eseményt a Payments
+adja ki a Stripe `balance_transaction` díjából, visszakérdezéssel és determinisztikus
+(`FeeEvent::idFor`, uuid5) azonosítóval. A díj a **saját pénznemében** könyvel — ha az eltér a
+terhelésétől vagy a vitáétól (pl. EUR terhelés, HUF egyenleg), külön, saját devizájú tételként,
+átváltás nélkül (`31-psp-fee-own-currency.json`). Egy nem egész forintos HUF-díjat a Stripe-adapter
+a határon **egyszer**, félnél felfelé kerekít egész forintra; a domain fillért nem lát
+(`30-psp-fee-huf-rounded.json`). A megnyert vitánál visszaadott díj (#97 c) még nincs beolvasva.
 
 Egy esemény, aminek **nincs** bejegyzése a `ledger.mappings`-ban, nem könyvelési esemény —
 a `LedgerMapper::map()` `null`-t ad vissza, és a legtöbb domain esemény ilyen (`LedgerMapper.php:37`).
@@ -192,15 +194,12 @@ definíciója `LedgerPoster.php:164`.
    szándékos, és **a specifikációt kell módosítani, nem a leképzést** — a díj a fizetés
    pillanatában még nem ismert. A specifikáció szövegének tényleges módosítása a tulajdonos
    döntése; ez a dokumentum csak jelzi az eltérést.
-5. **`psp_fee.observed` és `dispute.fee_charged` termelő oldala nem található a modulokban** —
-   csak a `config/ventpay.php` mappingje és a golden fixture-ök hivatkoznak rájuk. Konkrétan a
-   `dispute.fee_charged`-re: a `dispute.lost` kimenő eseménye (`DatabasePayments.php:1642-1650`)
-   nem hordoz `fee_minor` mezőt, és a repóban sehol nincs kód, ami ezt az eseményt kiadná — **a
-   chargeback-díj könyvelése (5200 D / 1100 K) ma NEM automatikus**, csak a mapping és az
-   aranyminta létezik hozzá. A díj tényleges megfigyelése (a PSP payout-tranzakciói felől)
-   feltehetően a rekonciliáció (`app/Modules/Ledger/Infrastructure/DatabaseReconciliation.php`)
-   vagy egy még meg nem épült háttérjob felelőssége lenne — **ezt a kódból nem tudtam
-   megerősíteni**, tulajdonosi/csapat megerősítést igényel. Ugyanez, más szemszögből, a
-   `docs/vita-kepviseleti-eljaras.md` 3. és 6. szakaszában.
+5. **`psp_fee.observed` és `dispute.fee_charged`:** a termelő megépült (#96 c), a nem egész
+   forintos HUF-díj és az eltérő devizájú díj könyvelése is (#97 a/b) — lásd a 2. tábla ‡
+   lábjegyzetét. Nyitott: a megnyert vitánál visszaadott díj (#97 c), és élő fiókon mérendő, hogy
+   a két szél egyáltalán előfordul-e (#21). **Könyvelői kérdés (HUMAN-QUEUE #106):** ha a díj
+   más devizában jelenik meg, mint a terhelés, a PSP a bruttót is átváltotta — ezt az átváltást
+   semmi nem könyveli, így az 1100 devizánkénti egyenlege szerkezetileg eltér a Stripe valódi
+   egyenlegeitől; a kerekítés díjanként legfeljebb ±0,50 Ft maradványt hagy.
 6. **Spec 14.5 „napi job”-ja megvan:** `Schedule::command('ventpay:reconcile')->dailyAt('04:10')`
    (`routes/console.php:93`) — ez a pont nem eltérés, csak megerősítés.

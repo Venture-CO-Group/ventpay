@@ -1,0 +1,24 @@
+{
+  "name": "PSP-díj HUF-ban, a Stripe-határon kerekítve egész forintra (HUMAN-QUEUE #97 a)",
+  "source": "Owner decision 2026-10-01: a Stripe HUF-díja fillérben jöhet, 100-zal nem oszthatóan (itt 19 050 fillér = 190,50 Ft). Az EGYETLEN kerekítés ezen az adapterhatáron történik, félnél felfelé, mielőtt a domain Money-t kap: 191 Ft (StripeAmountMapper::feeFromStripe(), mért a StripeAmountMapperTest property-tesztjével és a StripeGatewayTest feature-tesztjével). A ledger innentől a MÁR kerekített, egész forintos összeget kapja, és a szokásos módon könyveli — ez a forgatókönyv azt bizonyítja, hogy egy ilyen, kerekítésből származó összeg a leképzésen semmiben nem különbözik egy kerek díjétól.",
+  "events": [
+    {"name": "billing_document.finalized", "payload": {"billing_document_id": "bd-30", "total_minor": 12700, "tax_minor": 2700, "currency": "HUF"}},
+    {"name": "payment.succeeded", "payload": {"payment_id": "p-30", "amount_minor": 12700, "currency": "HUF"}},
+    {"name": "psp_fee.observed", "payload": {"payment_id": "p-30", "fee_minor": 191, "currency": "HUF"}}
+  ],
+  "expected_entries": [
+    {"description": "Billing document finalised", "currency": "HUF", "lines": [
+      ["1200", "D", 12700, 12700],
+      ["4100", "C", 10000, 10000],
+      ["2100", "C", 2700, 2700]
+    ]},
+    {"description": "Payment succeeded", "currency": "HUF", "lines": [
+      ["1100", "D", 12700, 12700],
+      ["1200", "C", 12700, 12700]
+    ]},
+    {"description": "Provider fee", "currency": "HUF", "lines": [
+      ["5100", "D", 191, 191],
+      ["1100", "C", 191, 191]
+    ]}
+  ]
+}

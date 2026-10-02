@@ -312,7 +312,7 @@ final class StripeGateway implements PaymentGateway
                 reinstatedAt: $reinstatedAt,
                 // HUMAN-QUEUE #96 (c): the same balance_transactions array
                 // $withdrawnAt is read from.
-                fee: $this->disputeFee($body, $currency),
+                fee: $this->disputeFee($body),
             );
         } catch (InvalidArgumentException) {
             // An unmapped status or an amount the mapper refuses: could not
@@ -379,16 +379,20 @@ final class StripeGateway implements PaymentGateway
      * the network's own fee posting) answers null, not zero: the fee is
      * unknown, not free.
      *
-     * `$disputeCurrency` is the dispute's OWN amount currency — Stripe's own
-     * shape never disagrees between a movement's fee and the dispute it
-     * belongs to, but PR #91 review (S6 b) asked for the guard anyway: a fee
-     * in a different currency is not this adapter's to convert or to guess a
-     * relationship for, so it is treated the same as one it could not parse
-     * at all — null, logged, never invented.
+     * The fee's OWN currency, not the dispute's (HUMAN-QUEUE #97 b, owner
+     * decision 2026-10-01) — the two may differ (a HUF balance, a EUR
+     * dispute), and this adapter neither converts nor rejects that: it books
+     * in whichever currency the provider actually charged the fee, and lets
+     * the ledger open its own entry for it (`5200 D · 1100 K`, in that
+     * currency — one journal entry holds one currency, so a mismatched fee
+     * is simply its own entry, never an FX conversion). What used to be a
+     * `currency_mismatch` refusal here is gone: the mismatch was never a
+     * reason not to book, only a reason this adapter once assumed the wrong
+     * currency.
      *
      * @param  array<string, mixed>  $body
      */
-    private function disputeFee(array $body, string $disputeCurrency): ?Money
+    private function disputeFee(array $body): ?Money
     {
         $earliestAt = null;
         $fee = null;
@@ -416,39 +420,38 @@ final class StripeGateway implements PaymentGateway
             return null;
         }
 
-        if (strcasecmp($feeCurrency, $disputeCurrency) !== 0) {
-            // Log::error, not ::warning (HUMAN-QUEUE #97, PR #91 review NIT
-            // a): a skipped fee is exactly the silent gap #97 is about, and
-            // the loudness matches every other "this cannot be ignored"
-            // alarm in this repo (`ProcessGatewayEvent::alarmIfDispute()`'s
-            // own dead-letter alarm is `Log::error`, ids only, same shape).
-            // Chosen over a new outbox event on purpose — the LIGHTER of
-            // the two options this review offered: an outbox event carries
-            // dedupe and downstream-delivery semantics a fee gap does not
-            // need, and would be a second, competing way to say the same
-            // thing an alarm-grade log line already says once. `reason` is
-            // machine-filterable, the same field name in both branches.
-            Log::error('A dispute fee arrived in a different currency than the dispute itself; the fee was not booked.', [
+        if ($fee < 0) {
+            // A chargeback fee is the provider's cut, always taken — never
+            // given — so a negative figure is not a direction this adapter
+            // has a meaning for (PR #103 review 3). Inventing a sign would be
+            // guessing; booking the magnitude would book the wrong side of a
+            // journal entry. Logged and refused, the same shape as every
+            // other "this adapter cannot read it" branch below.
+            Log::error('A dispute fee arrived with an unexpected sign; the dispute was recorded without a booked fee.', [
                 'dispute' => is_string($body['id'] ?? null) ? $body['id'] : null,
-                'reason' => 'currency_mismatch',
+                'reason' => 'unexpected_fee_sign',
             ]);
 
             return null;
         }
 
         try {
-            return $this->amounts->signedFromStripe($fee, $feeCurrency);
+            // feeFromStripe(), not signedFromStripe(): the ONE rounding a PSP
+            // fee is allowed (HUMAN-QUEUE #97 a) lives there, and only there.
+            $converted = $this->amounts->feeFromStripe($fee, $feeCurrency);
         } catch (InvalidArgumentException|UnknownCurrency) {
             // HUMAN-QUEUE #96 (c), PR #91 review (B2): a fee this adapter
-            // cannot convert — not divisible by the HUF scaling factor, or a
-            // currency with no registered exponent — must not fail the
-            // WHOLE dispute. The dispute is real and still has to be
-            // recorded; only the fee is unknown. No rounding either way:
-            // the one-rounding rule leaves nothing this adapter may invent
-            // on its own, so this stays an owner decision (HUMAN-QUEUE).
-            // Ids only in the log — the raw fee figure is the provider's
-            // own, not ours to echo into a log line by habit. Log::error,
-            // same reasoning as the currency-mismatch branch above.
+            // genuinely cannot read — an unregistered currency, or a HUF
+            // registry misconfigured at the wrong exponent — must not fail
+            // the WHOLE dispute. The dispute is real and still has to be
+            // recorded; only the fee is unknown. HUMAN-QUEUE #97 (a) took the
+            // ONE case this used to cover that was not a genuine error — a
+            // HUF fee not divisible by a hundred — out of this branch
+            // entirely: feeFromStripe() rounds that, half up, instead of
+            // throwing. What is left here is a real configuration fault, so
+            // it is still logged and still null, never invented. Ids only in
+            // the log — the raw fee figure is the provider's own, not ours
+            // to echo into a log line by habit.
             Log::error('A dispute fee could not be converted; the dispute was recorded without a booked fee.', [
                 'dispute' => is_string($body['id'] ?? null) ? $body['id'] : null,
                 'reason' => 'unbookable_fee',
@@ -456,6 +459,14 @@ final class StripeGateway implements PaymentGateway
 
             return null;
         }
+
+        // A fillér figure of 1-49 rounds DOWN to nothing (PR #103 review 2):
+        // not the same fact as the `$fee === 0` guard above, which is the
+        // provider reporting no fee at all. Here the provider reported one,
+        // and this adapter's own rounding is what erased it — so the event
+        // this would otherwise produce (`fee_minor: 0`) is not published:
+        // a zero fee is not a fact to announce, in either source.
+        return $converted->isZero() ? null : $converted;
     }
 
     public function findPaymentIntent(string $reference, Money $expected): ?PaymentIntentResult
@@ -492,7 +503,7 @@ final class StripeGateway implements PaymentGateway
                 settledAt: $this->providerMoment($body),
                 // HUMAN-QUEUE #96 (c): the same expanded balance transaction
                 // `providerMoment()` already reads the date from.
-                fee: $this->chargeFee($body, $expected->currency->code),
+                fee: $this->chargeFee($body),
             );
         } catch (InvalidArgumentException) {
             // An unmapped status or a body with no id. Null rather than an
@@ -552,9 +563,16 @@ final class StripeGateway implements PaymentGateway
      * genuinely zero, which is not the same fact as "unknown" but is nothing
      * for a producer to announce either.
      *
+     * The fee's OWN currency, not the payment's (HUMAN-QUEUE #97 b, owner
+     * decision 2026-10-01) — see `disputeFee()`'s twin docblock for the full
+     * reasoning: a HUF-balance fee on a EUR charge is booked in HUF, its own
+     * entry (`5100 D · 1100 K`), never converted and never refused for the
+     * mismatch alone. What used to take `$expectedCurrency` to compare
+     * against is gone with that comparison.
+     *
      * @param  array<string, mixed>  $body
      */
-    private function chargeFee(array $body, string $expectedCurrency): ?Money
+    private function chargeFee(array $body): ?Money
     {
         $charge = $body['latest_charge'] ?? null;
         $balanceTransaction = is_array($charge) ? ($charge['balance_transaction'] ?? null) : null;
@@ -571,30 +589,29 @@ final class StripeGateway implements PaymentGateway
             return null;
         }
 
-        // PR #91 review (S6 b): a fee in a different currency than the
-        // payment itself is not this adapter's to convert or to guess a
-        // relationship for — treated the same as one it could not parse.
-        //
-        // Log::error, not ::warning, with a machine-filterable `reason`
-        // (HUMAN-QUEUE #97, PR #91 review NIT a) — see `disputeFee()`'s
-        // twin branch for the full choice-of-alarm reasoning.
-        if (strcasecmp($balanceTransaction['currency'], $expectedCurrency) !== 0) {
-            Log::error('A payment fee arrived in a different currency than the payment itself; the fee was not booked.', [
+        if ($fee < 0) {
+            // A PSP fee is the provider's cut, always taken — never given —
+            // so a negative figure is not a direction this adapter has a
+            // meaning for (PR #103 review 3). See disputeFee()'s twin for the
+            // full reasoning. Logged and refused, not guessed at.
+            Log::error('A payment fee arrived with an unexpected sign; the payment settled without a booked fee.', [
                 'payment_intent' => is_string($body['id'] ?? null) ? $body['id'] : null,
-                'reason' => 'currency_mismatch',
+                'reason' => 'unexpected_fee_sign',
             ]);
 
             return null;
         }
 
         try {
-            return $this->amounts->signedFromStripe($fee, $balanceTransaction['currency']);
+            // feeFromStripe(), not signedFromStripe(): the ONE rounding a PSP
+            // fee is allowed (HUMAN-QUEUE #97 a) lives there, and only there.
+            $converted = $this->amounts->feeFromStripe($fee, $balanceTransaction['currency']);
         } catch (InvalidArgumentException|UnknownCurrency) {
             // HUMAN-QUEUE #96 (c), PR #91 review (B2): isolated from
             // findPaymentIntent()'s own outer catch — a fee this adapter
-            // cannot convert must not null the WHOLE settlement. See
-            // disputeFee()'s twin for the full reasoning, including why
-            // this is Log::error rather than ::warning.
+            // genuinely cannot read must not null the WHOLE settlement. See
+            // disputeFee()'s twin for the full reasoning, including why a
+            // non-divisible HUF fee no longer reaches this branch at all.
             Log::error('A payment fee could not be converted; the payment settled without a booked fee.', [
                 'payment_intent' => is_string($body['id'] ?? null) ? $body['id'] : null,
                 'reason' => 'unbookable_fee',
@@ -602,6 +619,12 @@ final class StripeGateway implements PaymentGateway
 
             return null;
         }
+
+        // A fillér figure of 1-49 rounds DOWN to nothing (PR #103 review 2):
+        // see disputeFee()'s twin for why this is not the `$fee === 0` guard
+        // above, and why the zero that comes OUT of rounding is not published
+        // as `fee_minor: 0` either.
+        return $converted->isZero() ? null : $converted;
     }
 
     /**
@@ -880,7 +903,25 @@ final class StripeGateway implements PaymentGateway
         // Signed: on the provider's own ledger a refund, a payout and a
         // dispute are negative, and that is their meaning rather than a fault.
         $gross = $this->amounts->signedFromStripe($amount, $currency);
-        $feeAmount = $this->amounts->signedFromStripe($fee, $currency);
+
+        // feeFromStripe(), not signedFromStripe() (HUMAN-QUEUE #97 a, PR #103
+        // review 1): a HUF fee not divisible by a hundred used to throw here,
+        // and the exception was caught by `balanceTransactions()`'s own loop
+        // as an UNREADABLE ROW — not just an unreadable fee, the WHOLE
+        // transaction, including the `gross` figure above, which is the one
+        // thing `DatabaseReconciliation::compare()` actually compares
+        // (`comparableAmount()` reads `presented ?? gross`; it never reads
+        // `fee` or `net`). One odd fee was taking a correct, comparable gross
+        // amount out of the month's reconciliation with it.
+        //
+        // The rounding this introduces — at most ±0.50 Ft between the
+        // provider's exact fillér figure and the whole-forint `fee`/`net`
+        // below — needs no tolerance window in `compare()` for that same
+        // reason: nothing there reads either field today. Documented here so
+        // that changes: a FUTURE comparison keyed on `fee` or `net` must
+        // treat a difference of up to 50 fillér (rounding both sides can
+        // independently incur) as within tolerance, not a mismatch.
+        $feeAmount = $this->amounts->feeFromStripe($fee, $currency);
 
         return new BalanceTransaction(
             reference: $this->reference($row, 'balance_transaction'),

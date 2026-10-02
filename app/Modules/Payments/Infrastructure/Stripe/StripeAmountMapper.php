@@ -8,6 +8,7 @@ use App\Modules\Payments\Domain\Gateway\UnsupportedAmount;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\Rounding;
 
 /**
  * Stripe's idea of an amount, and ours.
@@ -133,5 +134,53 @@ final class StripeAmountMapper
     public function currencyFor(Money $amount): string
     {
         return strtolower($amount->currency->code);
+    }
+
+    /**
+     * The provider's own cut, converted for the domain — with the ONE
+     * rounding a PSP fee is allowed (HUMAN-QUEUE #97 a, owner decision
+     * 2026-10-01).
+     *
+     * A charge amount is constrained to a whole forint going OUT, by
+     * toStripe()'s own divisibility rule — but nothing constrains a FEE
+     * coming back the same way: Stripe computes it as a percentage plus a
+     * fixed amount, in fillér, and the result is not guaranteed to land on a
+     * multiple of a hundred. signedFromStripe() refuses that (correctly, for
+     * an amount nobody may invent a figure for) — but a fee is not an
+     * amount nobody agreed to; it is a real cost whose only fault is a
+     * fractional forint, and CLAUDE.md 5. asks for exactly one rounding,
+     * not a refusal to book the money at all.
+     *
+     * So: HERE, and ONLY here — never in signedFromStripe()/fromStripe(),
+     * which stay exact for a charge, a refund or a dispute's own amount, all
+     * of which Stripe (and this adapter) require to be whole forints already.
+     * Half up, away from zero — the same direction `Rounding` uses
+     * everywhere else in this codebase. The Money this method returns is
+     * already the FINAL figure: the domain never sees fillér, and nothing
+     * downstream may round it a second time.
+     *
+     * Every other scale passes straight through signedFromStripe()
+     * unrounded: an exponent-2 currency's minor unit already IS the
+     * domain's, so there is nothing here to round.
+     */
+    public function feeFromStripe(int $amount, string $currency): Money
+    {
+        $code = strtoupper($currency);
+        $factor = self::SCALED[$code] ?? 1;
+
+        if ($factor === 1) {
+            return $this->signedFromStripe($amount, $currency);
+        }
+
+        $registered = $this->currencies->get($code);
+
+        if ($registered->exponent !== self::EXPECTED_EXPONENT[$code]) {
+            throw UnsupportedAmount::wrongExponent(
+                Money::of($amount, $registered),
+                self::EXPECTED_EXPONENT[$code],
+            );
+        }
+
+        return Money::of(Rounding::halfUp($amount, 1, $factor), $registered);
     }
 }
