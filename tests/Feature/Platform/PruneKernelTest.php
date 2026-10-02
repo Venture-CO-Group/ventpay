@@ -38,6 +38,7 @@ afterEach(function () {
     $this->owner->table('usage_reference_digests')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('usage_records')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('meters')->where('tenant_id', $this->tenant->id)->delete();
+    $this->owner->table('dunning_processes')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('billing_documents')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('subscriptions')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('prices')->where('tenant_id', $this->tenant->id)->delete();
@@ -48,6 +49,7 @@ afterEach(function () {
     $this->owner->table('customers')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('idempotency_keys')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('outbox_events')->where('tenant_id', $this->tenant->id)->delete();
+    $this->owner->table('reasons')->where('tenant_id', $this->tenant->id)->delete();
     $this->owner->table('tenants')->where('id', $this->tenant->id)->delete();
 });
 
@@ -123,7 +125,7 @@ it('az alkalmazás role-ja nem törölhet ezekből a táblákból', function () 
     // The prune runs as the owner precisely so the request path never gets
     // DELETE: an audit-adjacent record the request path can remove is not a
     // record.
-    foreach (['idempotency_keys', 'outbox_events', 'audit_logs', 'usage_records', 'webhook_deliveries'] as $table) {
+    foreach (['idempotency_keys', 'outbox_events', 'audit_logs', 'usage_records', 'webhook_deliveries', 'reasons'] as $table) {
         /** @var object{granted: bool} $result */
         $result = DB::selectOne(
             'select has_table_privilege(current_user, ?, ?) as granted',
@@ -364,4 +366,128 @@ it('a VIES-takarítás nem fut, ha a cache tovább tart; egyébként minden bér
         ->and($this->owner->table('vies_checks')->where('id', $theirs)->exists())->toBeFalse();
 
     $this->owner->table('tenants')->where('id', $other->id)->delete();
+});
+
+it('a megőrzési időn túli indoklást TÖRLI, a frisset nem (HUMAN-QUEUE #72, #95 c)', function () {
+    // Unlike a change note or an abandon reason, a `reasons` row has nothing
+    // else worth keeping once its text is gone — so this is a DELETE, not a
+    // cleared column, the same way a finished dunning process is.
+    $old = (string) Str::uuid();
+    $recent = (string) Str::uuid();
+
+    foreach ([[$old, 800], [$recent, 10]] as [$id, $daysAgo]) {
+        $this->owner->table('reasons')->insert([
+            'id' => $id,
+            'tenant_id' => $this->tenant->id,
+            'subject_type' => 'dunning_process',
+            'subject_id' => (string) Str::uuid(),
+            'action' => 'dunning.rescheduled',
+            'text' => 'Az ügyfél telefonált, új kártyát adott meg.',
+            'created_at' => now()->subDays($daysAgo),
+        ]);
+    }
+
+    $this->artisan('ventpay:prune-kernel')->assertSuccessful();
+
+    expect($this->owner->table('reasons')->where('id', $old)->exists())->toBeFalse()
+        ->and($this->owner->table('reasons')->where('id', $recent)->exists())->toBeTrue();
+});
+
+it('egy lezárt dunning-folyamat törlésekor a HOZZÁ TARTOZÓ indoklás is megy — akkor is, ha a saját megőrzési ideje még nem telt le', function () {
+    // The owner's wording is "deleted together with the process" — not "no
+    // later than its own 730-day window". A reason created the day the
+    // process was overridden, and a `dunning_months` cutoff that lands a
+    // day or two earlier than 730 days in some calendar, would otherwise
+    // let this row outlive the very subject line it is about.
+    $documentId = $this->createBillingDocument($this->tenant->id, connection: 'pgsql_owner');
+    $processId = (string) Str::uuid();
+    $started = now()->subMonths(30);
+    $endedAt = now()->subMonths(25);
+
+    $this->owner->table('dunning_processes')->insert([
+        'id' => $processId,
+        'tenant_id' => $this->tenant->id,
+        'billing_document_id' => $documentId,
+        'subscription_id' => (string) $this->owner->table('billing_documents')->where('id', $documentId)->value('subscription_id'),
+        'customer_id' => (string) $this->owner->table('billing_documents')->where('id', $documentId)->value('customer_id'),
+        'state' => 'recovered',
+        'attempts' => 1,
+        'started_at' => $started,
+        'ended_at' => $endedAt,
+        'ended_reason' => 'paid',
+        'created_at' => $started,
+        'updated_at' => $endedAt,
+    ]);
+
+    $reasonId = (string) Str::uuid();
+    $this->owner->table('reasons')->insert([
+        'id' => $reasonId,
+        'tenant_id' => $this->tenant->id,
+        'subject_type' => 'dunning_process',
+        'subject_id' => $processId,
+        'action' => 'dunning.rescheduled',
+        'text' => 'Az ügyfél telefonált, új kártyát adott meg.',
+        // Freshly written — well within its own 730-day window — but the
+        // PROCESS it is about is old enough to be purged this run.
+        'created_at' => now()->subDay(),
+    ]);
+
+    $this->artisan('ventpay:prune-kernel')->assertSuccessful();
+
+    expect($this->owner->table('dunning_processes')->where('id', $processId)->exists())->toBeFalse()
+        ->and($this->owner->table('reasons')->where('id', $reasonId)->exists())->toBeFalse();
+});
+
+it('egy MÉG AKTÍV dunning-folyamat indoklását nem nyúlja, a sajátján belül', function () {
+    $documentId = $this->createBillingDocument($this->tenant->id, connection: 'pgsql_owner');
+    $processId = (string) Str::uuid();
+
+    $this->owner->table('dunning_processes')->insert([
+        'id' => $processId,
+        'tenant_id' => $this->tenant->id,
+        'billing_document_id' => $documentId,
+        'subscription_id' => (string) $this->owner->table('billing_documents')->where('id', $documentId)->value('subscription_id'),
+        'customer_id' => (string) $this->owner->table('billing_documents')->where('id', $documentId)->value('customer_id'),
+        'state' => 'active',
+        'attempts' => 1,
+        'started_at' => now()->subDays(5),
+        'next_attempt_at' => now()->addDay(),
+        'ended_at' => null,
+        'created_at' => now()->subDays(5),
+        'updated_at' => now()->subDays(5),
+    ]);
+
+    $reasonId = (string) Str::uuid();
+    $this->owner->table('reasons')->insert([
+        'id' => $reasonId,
+        'tenant_id' => $this->tenant->id,
+        'subject_type' => 'dunning_process',
+        'subject_id' => $processId,
+        'action' => 'dunning.rescheduled',
+        'text' => 'Fizetésnap után próbáljuk újra.',
+        'created_at' => now()->subDay(),
+    ]);
+
+    $this->artisan('ventpay:prune-kernel')->assertSuccessful();
+
+    expect($this->owner->table('dunning_processes')->where('id', $processId)->exists())->toBeTrue()
+        ->and($this->owner->table('reasons')->where('id', $reasonId)->exists())->toBeTrue();
+});
+
+it('a --dry-run az indoklásokat sem törli', function () {
+    $id = (string) Str::uuid();
+
+    $this->owner->table('reasons')->insert([
+        'id' => $id,
+        'tenant_id' => $this->tenant->id,
+        'subject_type' => 'gateway_account',
+        'subject_id' => (string) Str::uuid(),
+        'action' => 'gateway_account.new_charges_stopped',
+        'text' => 'Karbantartás.',
+        'created_at' => now()->subDays(800),
+    ]);
+
+    $this->artisan('ventpay:prune-kernel', ['--dry-run' => true])->assertSuccessful();
+
+    expect($this->owner->table('reasons')->where('id', $id)->exists())->toBeTrue();
 });

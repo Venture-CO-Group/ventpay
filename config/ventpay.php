@@ -122,6 +122,7 @@ return [
             'token_package_prices',
             'integration_setups',
             'integration_probes',
+            'reasons',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -1003,6 +1004,22 @@ return [
         // which only ever empties the column — the row, `abandoned_at` and
         // every other field of a finished setup stay for good.
         'integration_abandon_reason_days' => (int) env('VENTPAY_INTEGRATION_ABANDON_REASON_RETENTION_DAYS', 730),
+
+        // `reasons` (HUMAN-QUEUE #72, #95 c; owner decision, 2026-10-01): the
+        // shared home for a free-text reason an administrator typed — a
+        // dunning override, a gateway account's stop/resume, an invoicer
+        // account's activation. `audit_logs.changes` keeps only the
+        // `reason_ref` this table hands out, never the text, and
+        // `ventpay:prune-kernel` deletes the row itself once it is past this
+        // window — unlike `integration_setups.abandon_reason` or a
+        // subscription's change note, a `reasons` row has nothing else worth
+        // keeping once its text is gone. Same 730 days as those two: long
+        // enough to answer "why was this done" from memory, short enough
+        // that it does not become a permanent record of a phone call. NOT
+        // `reopen_reason` on `accounting_periods` — that one is a fiscal
+        // record on purpose and keeps the eight years `audit_logs` does;
+        // this list is for judgement calls, not the fiscal record.
+        'reason_days' => (int) env('VENTPAY_REASON_RETENTION_DAYS', 730),
     ],
 
     /*

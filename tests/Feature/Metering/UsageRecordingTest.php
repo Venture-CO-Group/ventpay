@@ -11,8 +11,10 @@ use App\Modules\Metering\Domain\ReferenceDigest;
 use App\Modules\Metering\Domain\UnknownMeter;
 use App\Modules\Metering\Domain\UsageReferenceReused;
 use App\Modules\Metering\Infrastructure\DatabaseUsageRecords;
+use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -309,7 +311,48 @@ it('a VOID kiveszi a jelentést a számításból, de a sort meghagyja', functio
 
     // És nyomot hagy: egy szám, ami megváltozott, magyarázat nélkül pont az,
     // amit ez a tábla megelőzni hivatott.
-    expect(DB::table('audit_logs')->where('action', 'usage_record.voided')->count())->toBe(1);
+    $audit = DB::table('audit_logs')->where('action', 'usage_record.voided')->first();
+    $changes = json_decode((string) $audit->changes, true);
+
+    expect($audit)->not->toBeNull()
+        // A szabad szöveg a `void_reason` oszlopon él (saját, meglévő helye —
+        // ezt a csomagot nem bántja), az auditba csak hivatkozás kerül
+        // (HUMAN-QUEUE #72 kiterjesztés, koordinátori NIT 4 kapcsán talált
+        // további eset).
+        ->and($changes)->not->toHaveKey('reason')
+        ->and(app(Reasons::class)->find($changes['reason_ref']))->toBe('a jelentő nanoszekundumot küldött');
+});
+
+it('a VOID egy tranzakcióban írja a sort, az indoklást és az auditot — egy sikertelen audit-írás semmit nem hagy maga után (koordinátori SHOULD)', function () {
+    $record = report_usage(9_001, 'elgepelt-2');
+
+    app()->instance(AuditLog::class, new class implements AuditLog
+    {
+        public function record(string $action, string $resourceType, ?string $resourceId, AuditActor $actor, ?array $changes = null): void
+        {
+            if ($action === 'usage_record.voided') {
+                throw new RuntimeException('simulated audit failure');
+            }
+        }
+
+        public function recordChange(string $action, string $resourceType, ?string $resourceId, AuditActor $actor, array $before, array $after): void {}
+    });
+    // `UsageRecords` is `scoped`: already resolved once in `beforeEach` with
+    // the REAL `AuditLog` built in. Forgetting it is what makes the next
+    // resolution see the fake.
+    app()->forgetInstance(UsageRecords::class);
+
+    $reasonsBefore = DB::table('reasons')->count();
+
+    expect(fn () => app(UsageRecords::class)->void($record->id, 'a jelentő nanoszekundumot küldött'))
+        ->toThrow(RuntimeException::class);
+
+    // No orphan, no half-voided row: the `usage_records` UPDATE and the
+    // `reasons` INSERT go down with the same transaction the failed audit
+    // write does.
+    expect(DB::table('usage_records')->where('id', $record->id)->value('voided_at'))->toBeNull()
+        ->and(DB::table('usage_records')->where('id', $record->id)->value('void_reason'))->toBeNull()
+        ->and(DB::table('reasons')->count())->toBe($reasonsBefore);
 });
 
 it('INDOK nélkül nem lehet visszavonni', function () {
@@ -663,6 +706,7 @@ it('NEM KANONIKUS bérlő-azonosítóval hangosan megáll', function () {
         app(AuditLog::class),
         app(CurrentActor::class),
         app(ReferenceDigest::class),
+        app(Reasons::class),
     );
 
     expect(fn () => $records->record(

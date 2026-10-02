@@ -18,6 +18,7 @@ use App\Modules\Platform\Domain\Contracts\MailTransport;
 use App\Modules\Platform\Domain\Contracts\MaintenanceLog;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\OutboxLookup;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use App\Modules\Platform\Domain\Contracts\Tenants;
@@ -34,6 +35,7 @@ use App\Modules\Platform\Infrastructure\Mail\VentMailClient;
 use App\Modules\Platform\Infrastructure\Money\DatabaseCurrencies;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutbox;
 use App\Modules\Platform\Infrastructure\Outbox\DatabaseOutboxLookup;
+use App\Modules\Platform\Infrastructure\Reasons\DatabaseReasons;
 use App\Modules\Platform\Infrastructure\Storage\FileStoreFactory;
 use App\Modules\Platform\Infrastructure\Tenancy\DatabaseTenants;
 use App\Modules\Platform\Infrastructure\Tenancy\PostgresTenantContext;
@@ -73,6 +75,7 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             MaintenanceLog::class => DatabaseMaintenanceLog::class,
             Outbox::class => DatabaseOutbox::class,
             OutboxLookup::class => DatabaseOutboxLookup::class,
+            Reasons::class => DatabaseReasons::class,
             Trace::class => ContextTrace::class,
             CurrentActor::class => RequestActor::class,
             Authorization::class => RoleAuthorization::class,

@@ -6,6 +6,7 @@ use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Invoicing\Domain\Contracts\FiscalIssuance;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
@@ -70,10 +71,24 @@ it('a tulajdonos leállítja a gateway új terheléseit — indokkal, auditálva
         ->and($row->new_charges_stopped_reason)->toBe('A kártyás szolgáltató karbantartás miatt szünetel.')
         ->and(DB::table('audit_logs')->where('action', 'gateway_account.new_charges_stopped')->count())->toBe(1);
 
+    // The audit keeps only the reference (HUMAN-QUEUE #95 c) — never the
+    // text, which lives in `reasons` and is pruned on its own retention.
+    $stopChanges = json_decode((string) DB::table('audit_logs')->where('action', 'gateway_account.new_charges_stopped')->value('changes'), true);
+    expect($stopChanges)->not->toHaveKey('reason')
+        ->and($stopChanges['reason_ref'])->toBeString()
+        ->and(app(Reasons::class)->find($stopChanges['reason_ref']))->toBe('A kártyás szolgáltató karbantartás miatt szünetel.');
+
     ($this->post)("/admin/connectors/gateways/{$this->gatewayId}/resume", 'owner', ['reason' => 'Vége a karbantartásnak.'])->assertRedirect('/admin/connectors');
 
     expect(DB::table('gateway_accounts')->where('id', $this->gatewayId)->value('new_charges_stopped_at'))->toBeNull()
         ->and(DB::table('audit_logs')->where('action', 'gateway_account.new_charges_resumed')->count())->toBe(1);
+
+    // The resume reason has nowhere else to live — `new_charges_stopped_reason`
+    // is already cleared by the resume itself — so `reasons` is its only
+    // record, referenced the same way.
+    $resumeChanges = json_decode((string) DB::table('audit_logs')->where('action', 'gateway_account.new_charges_resumed')->value('changes'), true);
+    expect($resumeChanges)->not->toHaveKey('reason')
+        ->and(app(Reasons::class)->find($resumeChanges['reason_ref']))->toBe('Vége a karbantartásnak.');
 });
 
 it('indok nélkül nem kapcsol, és az ismétlés nem auditál kétszer', function () {
@@ -131,7 +146,8 @@ it('a számlázófiók váltható: az új aktív, a régi nem, a függő bizonyl
     $changes = json_decode((string) DB::table('audit_logs')->where('action', 'invoicer_account.activated')->value('changes'), true);
 
     expect($changes['previous'])->toBe($old)
-        ->and($changes['reason'])->toBe('Új sorszámtartomány januártól.');
+        ->and($changes)->not->toHaveKey('reason')
+        ->and(app(Reasons::class)->find($changes['reason_ref']))->toBe('Új sorszámtartomány januártól.');
 });
 
 it('másik szolgáltató fiókjára nem vált — ahhoz konfiguráció és fiókonkénti hitelesítő kell (#22)', function () {

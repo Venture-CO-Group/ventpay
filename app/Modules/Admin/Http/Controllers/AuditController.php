@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Http\Controllers;
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Platform\Domain\Audit\AuditEntry;
 use App\Modules\Platform\Domain\Contracts\AuditTrail;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -22,10 +23,28 @@ use Inertia\Response;
  * THE CHANGES GO OUT AS RECORDED, redacted. An `amount_minor` in a diff is
  * shown as the integer it is, with its field name: this is the record, not a
  * figure the front end formats or computes with.
+ *
+ * ONE EXCEPTION: `refs` (HUMAN-QUEUE #72, #95 c; coordinator SHOULD 4).
+ * `changes` may carry one or more of `Reasons::REF_KEYS` — `reason_ref` for a
+ * dunning override or a gateway stop/resume, `requested_by_ref` for a webhook
+ * endpoint's prefix change, `read_by_ref` for its signing key being read —
+ * and every one of those ids goes out AS RECORDED, unresolved, same as every
+ * other field. `refs` is a SIBLING the screen reads beside `changes`: for
+ * each of THOSE keys present on the entry, the text `Reasons::findMany()`
+ * still has for that id, or null once it has been pruned past
+ * `ventpay.retention.reason_days` — the screen shows "reason deleted" for
+ * that case, never an error. The list is CLOSED, not "any key ending in
+ * `_ref`": a suffix check alone also matches `customer.created`'s own
+ * `external_ref`, which never points into `reasons` (security review, PR
+ * #105 follow-up).
+ *
+ * ONE QUERY FOR THE WHOLE PAGE, not one per entry: every `*_ref` id on the
+ * page is collected first, `Reasons::findMany()` is called once, and each
+ * entry's `refs` is built from that single result.
  */
 final class AuditController
 {
-    public function __invoke(Request $request, AdminScope $scope, AuditTrail $trail): Response
+    public function __invoke(Request $request, AdminScope $scope, AuditTrail $trail, Reasons $reasons): Response
     {
         $tenantId = $scope->sessionTenant();
 
@@ -42,17 +61,20 @@ final class AuditController
             [$type, $id] = [null, null];
         }
 
-        $page = $scope->forTenant($tenantId, fn () => $trail->page(
-            cursor: is_string($request->query('cursor')) ? $request->query('cursor') : null,
-            limit: PageSize::from($request->query('limit')),
-            resourceType: $type,
-            resourceId: $id,
-        ));
+        [$page, $entries] = $scope->forTenant($tenantId, function () use ($trail, $request, $type, $id, $reasons): array {
+            $page = $trail->page(
+                cursor: is_string($request->query('cursor')) ? $request->query('cursor') : null,
+                limit: PageSize::from($request->query('limit')),
+                resourceType: $type,
+                resourceId: $id,
+            );
 
-        return Inertia::render('Audit', [
-            'tenant' => $tenantId,
-            'filter' => $type === null ? null : ['resourceType' => $type, 'resourceId' => $id],
-            'entries' => array_map(fn (AuditEntry $entry): array => [
+            $refsPerEntry = array_map(fn (AuditEntry $entry): array => $this->refKeysOf($entry), $page->entries);
+
+            $allIds = array_values(array_unique(array_merge([], ...$refsPerEntry)));
+            $texts = $allIds === [] ? [] : $reasons->findMany($allIds);
+
+            $entries = array_map(fn (AuditEntry $entry, array $refKeys): array => [
                 'id' => $entry->id,
                 'at' => $entry->at->toIso8601String(),
                 'actorType' => $entry->actorType,
@@ -63,9 +85,52 @@ final class AuditController
                 'resourceId' => $entry->resourceId,
                 'changes' => $entry->changes,
                 'traceId' => $entry->traceId,
-            ], $page->entries),
+                'refs' => array_map(fn (string $refId): ?string => $texts[$refId] ?? null, $refKeys),
+            ], $page->entries, $refsPerEntry);
+
+            return [$page, $entries];
+        });
+
+        return Inertia::render('Audit', [
+            'tenant' => $tenantId,
+            'filter' => $type === null ? null : ['resourceType' => $type, 'resourceId' => $id],
+            'entries' => $entries,
             'nextCursor' => $page->nextCursor,
         ]);
+    }
+
+    /**
+     * This entry's reference keys, each mapped to the id it names — `['reason_ref'
+     * => '…']`, say. `changes` is already a flat, one-level map for every
+     * caller that writes one (`AuditLog::record()`'s own signature), so a
+     * shallow scan is all this needs; nothing nests a reference key inside a
+     * sub-array.
+     *
+     * `Reasons::REF_KEYS`, the CLOSED list — not "any key ending in `_ref`"
+     * (security review, PR #105 follow-up). A suffix check alone also
+     * matches `customer.created`'s own `external_ref`, a `Customers`-module
+     * identifier that never points into `reasons`, and would have shown
+     * "reason deleted" under it on every customer audit entry.
+     *
+     * @return array<string, string>
+     */
+    private function refKeysOf(AuditEntry $entry): array
+    {
+        if ($entry->changes === null) {
+            return [];
+        }
+
+        $refs = [];
+
+        foreach (Reasons::REF_KEYS as $field) {
+            $value = $entry->changes[$field] ?? null;
+
+            if (is_string($value)) {
+                $refs[$field] = $value;
+            }
+        }
+
+        return $refs;
     }
 
     /**

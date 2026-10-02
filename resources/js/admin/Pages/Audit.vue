@@ -17,6 +17,22 @@ type Entry = {
   // an `amount_minor` here is the record's integer, not a figure to format.
   changes: Record<string, unknown> | null
   traceId: string | null
+  // A sibling of `changes`, not part of it (HUMAN-QUEUE #72, #95 c;
+  // coordinator SHOULD 4): one key per `*_ref` field `changes` carries
+  // (`reason_ref`, `requested_by_ref`, `read_by_ref`, …), each mapped to the
+  // text `Reasons::findMany()` still has for it — or null once it has been
+  // pruned. Empty when the entry carries no `*_ref` field at all.
+  refs: Record<string, string | null>
+}
+
+// Labelled, not shown by their raw field name: `reason_ref` reads as
+// "Reason", `requested_by_ref`/`read_by_ref` as "who asked" — an unknown key
+// (a future `*_ref` this screen has not been told about yet) falls back to
+// itself rather than disappearing.
+const REF_LABEL_KEYS: Record<string, string> = {
+  reason_ref: 'audit.reason',
+  requested_by_ref: 'audit.requestedBy',
+  read_by_ref: 'audit.readBy',
 }
 
 const props = defineProps<{
@@ -32,6 +48,12 @@ const { t } = useI18n()
 // diff was written by whoever changed the record, and `{{ }}` escapes it.
 function show(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
+function refLabel(key: string): string {
+  const i18nKey = REF_LABEL_KEYS[key]
+
+  return i18nKey ? t(i18nKey) : key
 }
 
 function historyOf(entry: Entry): string {
@@ -87,6 +109,13 @@ function moreHref(): string {
               <div v-for="(value, field) in entry.changes" :key="field" class="audit__change">
                 <dt class="audit__code">{{ field }}</dt>
                 <dd class="audit__code audit__value">{{ show(value) }}</dd>
+              </div>
+            </dl>
+
+            <dl v-if="Object.keys(entry.refs).length" class="audit__changes">
+              <div v-for="(text, key) in entry.refs" :key="key" class="audit__change">
+                <dt class="audit__code">{{ refLabel(key) }}</dt>
+                <dd class="audit__value">{{ text ?? t('audit.reasonDeleted') }}</dd>
               </div>
             </dl>
 

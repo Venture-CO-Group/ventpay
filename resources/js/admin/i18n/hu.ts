@@ -112,6 +112,10 @@ export default {
         clear: 'Minden bejegyzés',
         older: 'Régebbi bejegyzések',
         trace: 'Nyomkövetés: {id}',
+        reason: 'Indoklás',
+        reasonDeleted: 'Az indoklás törölve',
+        requestedBy: 'Kérte',
+        readBy: 'Olvasta',
         actor: {
             member: 'Tag: {id}',
             service_client: 'Szolgáltatás-kliens: {id}',

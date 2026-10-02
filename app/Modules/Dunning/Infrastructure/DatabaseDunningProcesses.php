@@ -21,6 +21,7 @@ use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\Mailer;
 use App\Modules\Platform\Domain\Contracts\Outbox;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Mail\MailMessage;
@@ -64,6 +65,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
         private AuditLog $audit,
         private CurrentActor $actors,
         private DunningSchedule $schedule,
+        private Reasons $reasons,
     ) {}
 
     public function recordFailure(
@@ -228,6 +230,12 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
 
             $this->update($processId, ['next_attempt_at' => $to]);
 
+            // The reference only (HUMAN-QUEUE #72) — the text itself lives in
+            // `reasons`, pruned on its own retention
+            // (`ventpay.retention.reason_days`, read by `ventpay:prune-kernel`),
+            // never in this append-only, years-long trail.
+            $reasonRef = $this->reasons->store('dunning_process', $processId, 'dunning.rescheduled', $reason);
+
             // The one write in dunning a person makes; the audit carries who,
             // why, and from what to what — "who moved my charge to Saturday".
             $this->audit->record(
@@ -236,7 +244,7 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
                 resourceId: $processId,
                 actor: $this->actors->actor(),
                 changes: [
-                    'reason' => $reason,
+                    'reason_ref' => $reasonRef,
                     'from' => $from?->toIso8601String(),
                     'requested' => $at->copy()->utc()->toIso8601String(),
                     'to' => $to->toIso8601String(),
@@ -254,12 +262,15 @@ final readonly class DatabaseDunningProcesses implements DunningProcesses
 
             $this->end($processId, 'stopped', 'admin_override', ($process->last_failure_code ?? null) === null ? null : (string) $process->last_failure_code);
 
+            // The reference only (HUMAN-QUEUE #72) — same as `reschedule()`.
+            $reasonRef = $this->reasons->store('dunning_process', $processId, 'dunning.stopped_by_admin', $reason);
+
             $this->audit->record(
                 action: 'dunning.stopped_by_admin',
                 resourceType: 'dunning_process',
                 resourceId: $processId,
                 actor: $this->actors->actor(),
-                changes: ['reason' => $reason, 'state_before' => (string) $process->state],
+                changes: ['reason_ref' => $reasonRef, 'state_before' => (string) $process->state],
             );
         });
     }

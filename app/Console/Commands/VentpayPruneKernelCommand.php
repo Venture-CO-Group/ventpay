@@ -14,14 +14,17 @@ use Illuminate\Support\Facades\Date;
  * Deletes the kernel's expired working data.
  *
  * idempotency_keys hold a stored response body, outbox_events hold a payload,
- * the billing run's own log is keyed by subscription_id, and a change note is
- * whatever somebody typed about a customer: all of them will contain or point
- * at customer data, so all of them need a retention period and a way to end
- * it. The note is cleared rather than deleted — its event is the record and
- * stays. Without one, "we keep it forever" is the policy by
- * default, which is not a policy anyone chose — and a retention rule in a
- * config file with nothing that acts on it is the same policy wearing a
- * better hat.
+ * the billing run's own log is keyed by subscription_id, a change note is
+ * whatever somebody typed about a customer, and `reasons` (HUMAN-QUEUE #72,
+ * #95 c) is whatever an administrator typed about a dunning override, a
+ * gateway account stop/resume, or an invoicer activation: all of them will
+ * contain or point at customer data, so all of them need a retention period
+ * and a way to end it. The note is cleared rather than deleted — its event is
+ * the record and stays; a `reasons` row has no event of its own to leave
+ * standing, so it is deleted outright. Without one, "we keep it forever" is
+ * the policy by default, which is not a policy anyone chose — and a
+ * retention rule in a config file with nothing that acts on it is the same
+ * policy wearing a better hat.
  *
  * It runs on the owner connection deliberately. Giving the application role
  * DELETE on these tables to enable a prune would also give it DELETE on the
@@ -80,6 +83,7 @@ final class VentpayPruneKernelCommand extends Command
             ->subDays((int) Config::get('ventpay.retention.reconciliation_explanation_days'));
         $deliveriesBefore = Date::now()->subDays((int) Config::get('ventpay.retention.webhook_log_days'));
         $usageBefore = Date::now()->subDays((int) Config::get('ventpay.retention.usage_days'));
+        $reasonsBefore = Date::now()->subDays((int) Config::get('ventpay.retention.reason_days'));
         $viesDays = (int) Config::get('ventpay.retention.unused_vies_check_days');
         $viesBefore = Date::now()->subDays($viesDays);
 
@@ -99,6 +103,7 @@ final class VentpayPruneKernelCommand extends Command
         $deletedSnapshots = 0;
         $deletedDeliveries = 0;
         $deletedChecks = 0;
+        $deletedReasons = 0;
         $clearedUsage = 0;
         $clearedNotes = 0;
         $clearedExplanations = 0;
@@ -156,6 +161,43 @@ final class VentpayPruneKernelCommand extends Command
                 ->whereNotNull('ended_at')
                 ->where('ended_at', '<', $dunningBefore);
 
+            // A SUBQUERY, not a PHP id array read out beforehand: the set of
+            // ids this matches is evaluated by Postgres itself, against
+            // `dunning_processes` AS IT STANDS at the moment this query runs
+            // — which only matters, and only works, because this is now
+            // DELETED BEFORE `$dunning` below, in the same transaction. A
+            // plucked array read at this point in the method would still be
+            // correct today, but would silently go stale the moment anything
+            // reordered the two deletes without noticing the dependency.
+            //
+            // "Deleted together with the process" (HUMAN-QUEUE #72, #95 c
+            // follow-up) is a stronger promise than `reason_days` alone can
+            // keep: a reason is written the moment an admin overrides, which
+            // can be long before the process ENDS, and `dunning_months`
+            // counts from `ended_at` in CALENDAR months while `reason_days`
+            // counts from the reason's own `created_at` in a fixed number of
+            // days — two clocks that are not guaranteed to agree to the day.
+            // Deleting the dunning reasons keyed to the SAME selection the
+            // process delete uses removes the question entirely rather than
+            // trusting the two windows to stay in order.
+            //
+            // Excludes what the age-based `$reasons` query below already
+            // counts, so a reason old enough to qualify BOTH ways is not
+            // counted twice in the dry-run total.
+            // The tenant named explicitly here too, on both the outer query
+            // and the subquery — the same defence `$checks` (`vies_checks`)
+            // below already applies: an owner that bypasses row level
+            // security would otherwise match a dunning process id against
+            // every tenant's `reasons`, not only this one's.
+            $dunningReasons = $connection->table('reasons')
+                ->where('tenant_id', (string) $tenantId)
+                ->where('subject_type', 'dunning_process')
+                ->whereIn('subject_id', fn (Builder $query) => $query->select('id')->from('dunning_processes')
+                    ->where('tenant_id', (string) $tenantId)
+                    ->whereNotNull('ended_at')
+                    ->where('ended_at', '<', $dunningBefore))
+                ->where('created_at', '>=', $reasonsBefore);
+
             // Entitlement history past its window. The rows say who a customer
             // was and that they stopped paying — personal data with an end,
             // and the table is append-only for the application, so the owner
@@ -176,6 +218,17 @@ final class VentpayPruneKernelCommand extends Command
                         ->whereColumn('newer.tenant_id', 'entitlement_snapshots.tenant_id')
                         ->whereColumn('newer.version', '>', 'entitlement_snapshots.version'))
                     ->orWhere('access', 'revoked'));
+
+            // A reason past its own window (HUMAN-QUEUE #72, #95 c): DELETED,
+            // not cleared — unlike the rows above, a `reasons` row has
+            // nothing else worth keeping once its text is gone. The audit
+            // entry that holds this row's id as `reason_ref` stays exactly as
+            // it is; `Reasons::find()` answers null for it from here on, and
+            // the screen that reads it shows "reason deleted". The tenant
+            // named explicitly, the same defence `$checks` below applies.
+            $reasons = $connection->table('reasons')
+                ->where('tenant_id', (string) $tenantId)
+                ->where('created_at', '<', $reasonsBefore);
 
             // The note, not the event. `subscription_events` is append-only
             // by grant and carries the coded reason, which is the trail; the
@@ -212,32 +265,52 @@ final class VentpayPruneKernelCommand extends Command
 
             if ($dryRun) {
                 $wouldDelete += $keys->count() + $events->count() + $runs->count()
-                    + $dunning->count() + $snapshots->count() + $deliveries->count() + ($pruneChecks ? $checks->count() : 0);
+                    + $dunning->count() + $snapshots->count() + $deliveries->count() + ($pruneChecks ? $checks->count() : 0)
+                    + $reasons->count() + $dunningReasons->count();
                 $wouldClear += $usageReferences->count();
                 $wouldClear += $notes->count() + $explanations->count();
 
                 continue;
             }
 
-            $deletedDunning += $dunning->delete();
-            $deletedSnapshots += $snapshots->delete();
-            $deletedKeys += $keys->delete();
-            $deletedEvents += $events->delete();
-            $deletedRuns += $runs->delete();
-            $deletedDeliveries += $deliveries->delete();
-            $deletedChecks += $pruneChecks ? $checks->delete() : 0;
-            // The reference becomes its own id, so the row stays unique and
-            // stops carrying somebody else's string.
-            $clearedUsage += $usageReferences->update([
-                'reference' => $connection->raw("'".self::REDACTED."-' || id::text"),
-            ]);
-            // Cleared, not deleted: the event is the record, the note is the
-            // part with an end date.
-            $clearedNotes += $notes->update(['note' => null]);
-            $clearedExplanations += $explanations->update([
-                'explanation' => self::REDACTED,
-                'explained_by' => self::REDACTED,
-            ]);
+            // One transaction per tenant: a prune that fails halfway through
+            // (a constraint this command did not anticipate, a connection
+            // drop) must not leave one tenant with some of its expired rows
+            // gone and the rest still standing — the next run has to find
+            // the SAME tenant in the SAME "fully due" state it started in,
+            // not a mix the counts above no longer describe.
+            $connection->transaction(function () use (
+                $connection, $dunning, $dunningReasons, $snapshots, $keys, $events, $runs, $deliveries,
+                $pruneChecks, $checks, $reasons, $usageReferences, $notes, $explanations,
+                &$deletedDunning, &$deletedReasons, &$deletedSnapshots, &$deletedKeys, &$deletedEvents,
+                &$deletedRuns, &$deletedDeliveries, &$deletedChecks, &$clearedUsage, &$clearedNotes,
+                &$clearedExplanations,
+            ): void {
+                // BEFORE `$dunning`, not after — see the long comment on
+                // `$dunningReasons` above for why the order itself is load-
+                // bearing, not incidental.
+                $deletedReasons += $dunningReasons->delete();
+                $deletedDunning += $dunning->delete();
+                $deletedSnapshots += $snapshots->delete();
+                $deletedKeys += $keys->delete();
+                $deletedEvents += $events->delete();
+                $deletedRuns += $runs->delete();
+                $deletedDeliveries += $deliveries->delete();
+                $deletedChecks += $pruneChecks ? $checks->delete() : 0;
+                $deletedReasons += $reasons->delete();
+                // The reference becomes its own id, so the row stays unique
+                // and stops carrying somebody else's string.
+                $clearedUsage += $usageReferences->update([
+                    'reference' => $connection->raw("'".self::REDACTED."-' || id::text"),
+                ]);
+                // Cleared, not deleted: the event is the record, the note is
+                // the part with an end date.
+                $clearedNotes += $notes->update(['note' => null]);
+                $clearedExplanations += $explanations->update([
+                    'explanation' => self::REDACTED,
+                    'explained_by' => self::REDACTED,
+                ]);
+            });
         }
 
         // Whatever happens, leave the connection unscoped: a pooled owner
@@ -258,8 +331,8 @@ final class VentpayPruneKernelCommand extends Command
         $this->components->info(
             "Deleted {$deletedKeys} idempotency key(s), {$deletedEvents} delivered outbox event(s), "
             ."{$deletedDeliveries} delivered webhook(s), {$deletedChecks} unused VIES check(s), "
-            ."{$deletedRuns} finished billing run(s), {$deletedDunning} finished dunning process(es) "
-            ."and {$deletedSnapshots} superseded entitlement snapshot(s); "
+            ."{$deletedRuns} finished billing run(s), {$deletedDunning} finished dunning process(es), "
+            ."{$deletedSnapshots} superseded entitlement snapshot(s) and {$deletedReasons} expired reason(s); "
             ."cleared {$clearedNotes} change note(s) and {$clearedUsage} usage reference(s). "
             ."Redacted {$clearedExplanations} reconciliation explanation(s). "
             .'Across '.count($tenants).' tenant(s).'

@@ -118,10 +118,15 @@ final readonly class DocumentTax
             // non-Union consumer needs on its own.
             //
             // Recorded as `IpCountry` because `mandateCountryFor()` is
-            // SERVER-DERIVED from the request's IP at the moment of consent
-            // (`Payments::acceptMandate()`), never a field the client sends
-            // and never copied from the billing address — which is exactly
-            // what makes it independent. If that source ever changes (a
+            // server-side BY CONTRACT (`Payments::acceptMandate()` is meant to
+            // take the country from the request's IP, never from a field the
+            // client sends and never copied from the billing address) — which
+            // is what would make it independent. NOT YET ENFORCED: nothing
+            // today stops a caller of `acceptMandate()` from passing a
+            // client-supplied or checkout-metadata country instead, and
+            // `DocumentTax` has no way to tell the difference once it is
+            // stored — see HUMAN-QUEUE #107 (b), which asks for the
+            // contract test that closes this. If that source ever changes (a
             // provider-reported card country, say), the KIND recorded here
             // has to change with it: the Tax engine's independent-evidence
             // gate is an ALLOWLIST of kinds it trusts for this (`IpCountry`,

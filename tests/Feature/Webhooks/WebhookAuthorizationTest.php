@@ -6,7 +6,9 @@ use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Authorization\NotAllowed;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Http\Problem\ProblemRenderer;
 use App\Modules\Platform\Infrastructure\Audit\RoleAuthorization;
@@ -97,12 +99,51 @@ it('kulcsot forgatni és kiolvasni csak az owner — az admin sem', function () 
     $this->endpoints->rotateSecret($this->endpoint->id);
     expect($this->endpoints->revealSigningKey($this->endpoint->id, 'Anna'))->toBeString();
 
-    // A kiolvasás a nyomban: ki kérte — a kulcs maga soha.
+    // A kiolvasás a nyomban: ki kérte — a kulcs maga soha. Immár csak
+    // hivatkozás a nyomban (HUMAN-QUEUE #72, #95 c kiterjesztése): a szöveg
+    // a `reasons` táblában, a nyom csak a `read_by_ref`-et viszi.
     $key = $this->endpoints->revealSigningKey($this->endpoint->id, 'Anna');
     $read = DB::table('audit_logs')->where('action', 'webhook_endpoint.key_read')->latest('created_at')->first();
+    $changes = json_decode((string) $read->changes, true);
+
     expect($read)->not->toBeNull()
-        ->and((string) $read->changes)->toContain('Anna')
-        ->and((string) $read->changes)->not->toContain($key);
+        ->and($changes)->not->toHaveKey('read_by')
+        ->and((string) $read->changes)->not->toContain('Anna')
+        ->and((string) $read->changes)->not->toContain($key)
+        ->and(app(Reasons::class)->find($changes['read_by_ref']))->toBe('Anna')
+        // `reasons.action` az AUDIT sor saját action-je (koordinátori NIT).
+        ->and(DB::table('reasons')->where('id', $changes['read_by_ref'])->value('action'))
+        ->toBe('webhook_endpoint.key_read');
+});
+
+it('egy SIKERTELEN audit-írás a kulcs-kiolvasásnál sem hagy árva indoklást — egy tranzakcióban történik (koordinátori SHOULD 3)', function () {
+    as_member('owner');
+
+    app()->instance(AuditLog::class, new class implements AuditLog
+    {
+        public function record(string $action, string $resourceType, ?string $resourceId, AuditActor $actor, ?array $changes = null): void
+        {
+            if ($action === 'webhook_endpoint.key_read') {
+                throw new RuntimeException('simulated audit failure');
+            }
+        }
+
+        public function recordChange(string $action, string $resourceType, ?string $resourceId, AuditActor $actor, array $before, array $after): void {}
+    });
+    // `WebhookEndpoints` is `scoped`: already resolved once in `beforeEach`
+    // with the REAL `AuditLog` built in. Forgetting it is what makes the
+    // next resolution see the fake.
+    app()->forgetInstance(WebhookEndpoints::class);
+
+    $before = DB::table('reasons')->count();
+
+    expect(fn () => app(WebhookEndpoints::class)->revealSigningKey($this->endpoint->id, 'Anna'))
+        ->toThrow(RuntimeException::class);
+
+    // No orphan: the `reasons` row goes down with the same transaction the
+    // failed audit write does, the same way `setCustomerRefPrefix()`'s own
+    // rollback test already proves for itself.
+    expect(DB::table('reasons')->count())->toBe($before);
 });
 
 it('a kézbesítés újraküldése admin', function () {
@@ -228,4 +269,15 @@ it('a kulcs-parancs kiírja a kulcsot, és a kiolvasás a nyomban', function () 
         ->assertSuccessful();
 
     expect(DB::table('audit_logs')->where('action', 'webhook_endpoint.key_read')->where('resource_id', $this->endpoint->id)->count())->toBe(1);
+});
+
+it('--actor 500 karakternél hosszabb esetén tiszta hibával utasít el, nem egy Postgres-kivétellel (koordinátori NIT)', function () {
+    $this->artisan('ventpay:webhook-key', [
+        'tenant' => $this->tenant->id, 'endpoint' => $this->endpoint->id, '--actor' => str_repeat('a', 501),
+    ])
+        ->expectsOutputToContain('--actor must be at most 500 characters')
+        ->assertFailed();
+
+    expect(DB::table('audit_logs')->where('action', 'webhook_endpoint.key_read')->count())->toBe(0)
+        ->and(DB::table('reasons')->count())->toBe(0);
 });
