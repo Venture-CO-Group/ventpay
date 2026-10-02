@@ -62,14 +62,37 @@ final class SetRequestLocale
 
         // The FULL supported list, not `$candidates` — `display` has no
         // translation file to be missing.
-        $this->app->instance(MoneyDisplay::REQUEST_LOCALE, self::negotiate($request, $supported));
+        //
+        // `scoped()`, not `instance()` (general review, PR #106 follow-up):
+        // `scoped()` registers the key on the container's own
+        // `scopedInstances` list, which Octane clears between requests
+        // (`forgetScopedInstances()`) and Horizon's worker loop clears
+        // between jobs the same way. A plain `instance()` binding sits
+        // outside that list — correct on a one-process-per-request deploy,
+        // where this middleware overwrites it anyway, but a liability the
+        // moment the container itself outlives a single request, where
+        // nothing would ever clear a value nobody's `SetRequestLocale` call
+        // happened to overwrite.
+        $this->app->scoped(MoneyDisplay::REQUEST_LOCALE, fn (): string => self::negotiate($request, $supported));
 
         $response = $next($request);
 
         // Said out loud, and cacheable per language: a shared cache must not
-        // hand one caller's Hungarian to another's English. (An idempotent
-        // replay is labelled with THIS request's language; only 2xx bodies
-        // are replayed, and they carry data, not translated text.)
+        // hand one caller's Hungarian to another's English.
+        //
+        // NO LONGER FULLY TRUE OF THE BODY (general review, PR #106
+        // follow-up): `Content-Language` below is always THIS request's
+        // wording locale, replay or not — `RequireIdempotencyKey` does not
+        // store this header, every response sets it fresh. The BODY is a
+        // different story since `display` (HUMAN-QUEUE #98): an idempotent
+        // replay returns the ORIGINAL request's stored bytes unchanged, and
+        // if that body carries a `Money`'s `display` field, that string is
+        // in the ORIGINAL request's display locale — which a retry sent
+        // with a different `Accept-Language` never gets to change. The
+        // header and the body's `display` strings can therefore name two
+        // different languages on a replay. `amount_minor`/`currency`, the
+        // field a client may actually compute on, are unaffected either way
+        // — `display` says so itself, in its own OpenAPI description.
         $response->headers->set('Content-Language', $locale);
         $response->setVary(array_values(array_unique([...$response->getVary(), 'Accept-Language'])));
 

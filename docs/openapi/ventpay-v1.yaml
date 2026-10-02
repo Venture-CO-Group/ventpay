@@ -1775,6 +1775,27 @@ components:
             nyelvenként és verziók között is változhat anélkül, hogy ez
             breaking change lenne. Az összeg igazsága változatlanul az
             `amount_minor` és a `currency`.
+
+
+            A `display` nyelve NEM feltétlenül ugyanaz, mint a
+            `Content-Language` fejlécé: a fejléc azt mondja, milyen nyelven
+            van a VÁLASZ SZÖVEGE (hibaüzenetek, mezőleírások — csak a
+            lefordított nyelvekre korlátozva), a `display` pedig egy szélesebb
+            nyelvlistán negociál, mert egy szám csoportosítása nem igényel
+            fordítást. Egy `Accept-Language: de`-vel érkező kérésen a
+            `Content-Language` tehát `en` lehet (a német még nincs lefordítva),
+            miközben a `display` ténylegesen németül (`.` ezres, `,` tizedes)
+            jön.
+
+
+            IDEMPOTENS ISMÉTLÉSEN a válasz TÖRZSE — a `display` mezővel együtt
+            — byte-ra ugyanaz, mint az első válaszé: az ismétlés nem fut le
+            újra, tehát a `display` az EREDETI kérés nyelvén marad akkor is,
+            ha a második kérés más `Accept-Language`-et küldött. A
+            `Content-Language` fejléc ettől függetlenül mindig AZ AKTUÁLIS
+            kérés nyelvét mondja ki. A kettő emiatt egy ismétlésen
+            eltérhet — ez nem hiba, és nem érinti az `amount_minor`/`currency`
+            párt, amit a kliens ténylegesen felhasznál.
   parameters:
     TokenPackageId:
       name: package

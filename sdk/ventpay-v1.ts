@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 82c0b0c928a3b0d4966e9ab679fee5a07905405abb4a28646a2e62786e399b8a
+// Source: 1681d987f92f09167f0724093f3eb46542f256909c72f3f41dad157fbd4de150
 
-export const VENTPAY_OPENAPI_SHA256 = '82c0b0c928a3b0d4966e9ab679fee5a07905405abb4a28646a2e62786e399b8a'
+export const VENTPAY_OPENAPI_SHA256 = '1681d987f92f09167f0724093f3eb46542f256909c72f3f41dad157fbd4de150'
 
 export interface TokenOrder {
   id: string
@@ -173,7 +173,7 @@ export interface JournalEntry {
 export interface Money {
   amount_minor: number
   currency: string
-  /** Lokalizált, ember által olvasható alak a kérés nyelvén (`Accept-Language`, #86 mintája) — ezres tagolással, a deviza tizedesjegyeivel és a pénznemjellel, a nyelv saját szokása szerint (`3 218 400 Ft`, `€32.00`, `32,00 €`). HUMAN-QUEUE #98 (tulajdonosi döntés, 2026-10-01): additív `/v1`-mező. KIZÁRÓLAG megjelenítésre — a kliens NEM elemezheti vissza, az alak nyelvenként és verziók között is változhat anélkül, hogy ez breaking change lenne. Az összeg igazsága változatlanul az `amount_minor` és a `currency`. */
+  /** Lokalizált, ember által olvasható alak a kérés nyelvén (`Accept-Language`, #86 mintája) — ezres tagolással, a deviza tizedesjegyeivel és a pénznemjellel, a nyelv saját szokása szerint (`3 218 400 Ft`, `€32.00`, `32,00 €`). HUMAN-QUEUE #98 (tulajdonosi döntés, 2026-10-01): additív `/v1`-mező. KIZÁRÓLAG megjelenítésre — a kliens NEM elemezheti vissza, az alak nyelvenként és verziók között is változhat anélkül, hogy ez breaking change lenne. Az összeg igazsága változatlanul az `amount_minor` és a `currency`. A `display` nyelve NEM feltétlenül ugyanaz, mint a `Content-Language` fejlécé: a fejléc azt mondja, milyen nyelven van a VÁLASZ SZÖVEGE (hibaüzenetek, mezőleírások — csak a lefordított nyelvekre korlátozva), a `display` pedig egy szélesebb nyelvlistán negociál, mert egy szám csoportosítása nem igényel fordítást. Egy `Accept-Language: de`-vel érkező kérésen a `Content-Language` tehát `en` lehet (a német még nincs lefordítva), miközben a `display` ténylegesen németül (`.` ezres, `,` tizedes) jön. IDEMPOTENS ISMÉTLÉSEN a válasz TÖRZSE — a `display` mezővel együtt — byte-ra ugyanaz, mint az első válaszé: az ismétlés nem fut le újra, tehát a `display` az EREDETI kérés nyelvén marad akkor is, ha a második kérés más `Accept-Language`-et küldött. A `Content-Language` fejléc ettől függetlenül mindig AZ AKTUÁLIS kérés nyelvét mondja ki. A kettő emiatt egy ismétlésen eltérhet — ez nem hiba, és nem érinti az `amount_minor`/`currency` párt, amit a kliens ténylegesen felhasznál. */
   display: string
 }
 
