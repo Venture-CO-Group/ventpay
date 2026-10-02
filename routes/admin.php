@@ -93,8 +93,16 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             // kivezetett (offboarded) tenant's write before the key is even
             // asked for (HUMAN-QUEUE #80 a). A reason is required by the
             // form request. Neither action charges.
+            //
+            // RESCHEDULE and STOP split, deliberately (HUMAN-QUEUE #80
+            // review, PR #100): a reschedule asks the card again on a new
+            // schedule — money-moving, guarded. A stop only ever ends the
+            // chase; it is the same kill switch a gateway's own `stop`
+            // below is, and stays reachable on an offboarded tenant.
             Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
                 Route::post('/dunning/{process}/reschedule', [DunningOverrideController::class, 'reschedule'])->name('dunning.reschedule');
+            });
+            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
                 Route::post('/dunning/{process}/stop', [DunningOverrideController::class, 'stop'])->name('dunning.stop');
             });
             Route::get('/ledger', LedgerController::class)->name('ledger');
@@ -140,12 +148,19 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             // new documents start on. Reason, audit, Idempotency-Key.
             // `admin.tenant.active`: HUMAN-QUEUE #80 (a) — refused on a
             // kivezetett (offboarded) tenant, same as the dunning override.
+            //
+            // STOP IS THE EXCEPTION (HUMAN-QUEUE #80 review, PR #100): it
+            // only ever stops new charges — a kill switch, never a new
+            // charge or a new fiscal number range — and stays reachable on
+            // an offboarded tenant, the same way the dunning stop does.
             Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
                 // A uuid, or no route: anything else reached Postgres as an
                 // invalid uuid and came back a 500.
-                Route::post('/connectors/gateways/{account}/stop', [ConnectorWritesController::class, 'stopGateway'])->whereUuid('account')->name('connectors.gateway.stop');
                 Route::post('/connectors/gateways/{account}/resume', [ConnectorWritesController::class, 'resumeGateway'])->whereUuid('account')->name('connectors.gateway.resume');
                 Route::post('/connectors/invoicers/{account}/activate', [ConnectorWritesController::class, 'activateInvoicer'])->whereUuid('account')->name('connectors.invoicer.activate');
+            });
+            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                Route::post('/connectors/gateways/{account}/stop', [ConnectorWritesController::class, 'stopGateway'])->whereUuid('account')->name('connectors.gateway.stop');
             });
         });
 
@@ -166,7 +181,11 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
                 Route::get('/integrations', [IntegrationSetupsController::class, 'index'])->name('integrations');
                 Route::get('/integrations/{setup}', IntegrationSetupController::class)->whereUuid('setup')->name('integrations.show');
 
-                Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+                // `admin.tenant.active` (HUMAN-QUEUE #80 review, PR #100):
+                // every one of these either creates or activates something
+                // — a setup, a service client, a webhook endpoint, a signing
+                // key — on a tenant the owner decided has left.
+                Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
                     Route::post('/integrations', [IntegrationSetupsController::class, 'store'])->name('integrations.store');
                     Route::post('/integrations/{setup}/scopes', [IntegrationSetupStepsController::class, 'scopes'])->whereUuid('setup')->name('integrations.scopes');
                     Route::post('/integrations/{setup}/client', [IntegrationSetupStepsController::class, 'client'])->whereUuid('setup')->name('integrations.client');
@@ -174,13 +193,21 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
                     Route::post('/integrations/{setup}/probe', [IntegrationSetupStepsController::class, 'probe'])->whereUuid('setup')->name('integrations.probe');
                     Route::post('/integrations/{setup}/awaiting', [IntegrationSetupStepsController::class, 'awaiting'])->whereUuid('setup')->name('integrations.awaiting');
                     Route::post('/integrations/{setup}/complete', [IntegrationSetupStepsController::class, 'complete'])->whereUuid('setup')->name('integrations.complete');
+                });
+
+                // `abandon` IS THE EXCEPTION (HUMAN-QUEUE #80 review, PR
+                // #100): it only ever revokes — deactivates the endpoint,
+                // revokes the service client — and never creates or
+                // activates anything, the same shape as the two `stop`s
+                // above.
+                Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
                     Route::post('/integrations/{setup}/abandon', [IntegrationSetupStepsController::class, 'abandon'])->whereUuid('setup')->name('integrations.abandon');
                 });
 
                 // The signing key, once (ADR 0003 "Titkok"): its own
                 // idempotency mode — `no-store` — so the response carrying
                 // the secret is never written to the idempotency store.
-                Route::middleware(['admin.tenant', 'idempotency:no-store'])->group(function (): void {
+                Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency:no-store'])->group(function (): void {
                     Route::post('/integrations/{setup}/signing-key', RevealSigningKeyController::class)->whereUuid('setup')->name('integrations.signing-key');
                 });
             });

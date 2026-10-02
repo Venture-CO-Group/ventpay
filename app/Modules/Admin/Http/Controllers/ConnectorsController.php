@@ -10,6 +10,7 @@ use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountBrowse;
 use App\Modules\Invoicing\Domain\InvoicerAccountView;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountBrowse;
 use App\Modules\Payments\Domain\GatewayAccountView;
+use App\Modules\Platform\Domain\Contracts\Tenants;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -31,16 +32,23 @@ final class ConnectorsController
         LiveSwitches $switches,
         GatewayAccountBrowse $gateways,
         InvoicerAccountBrowse $invoicers,
+        Tenants $tenants,
         Request $request,
     ): Response {
         $tenantId = $scope->sessionTenant();
 
-        [$gatewayRows, $invoicerRows] = $tenantId === null
-            ? [[], []]
-            : $scope->forTenant($tenantId, fn (): array => [$gateways->all(), $invoicers->all()]);
+        [$gatewayRows, $invoicerRows, $tenantOffboarded] = $tenantId === null
+            ? [[], [], false]
+            : $scope->forTenant($tenantId, fn (): array => [$gateways->all(), $invoicers->all(), $tenants->isOffboarded()]);
 
         return Inertia::render('Connectors', [
             'tenant' => $tenantId,
+            // HUMAN-QUEUE #80 review (PR #100), (4): the resume and the
+            // invoicer-activate forms disable themselves on this,
+            // client-side, before the admin's own `X-Inertia` request to a
+            // guarded route ever goes out. `stop` stays enabled — it is not
+            // guarded (it only stops, never starts).
+            'tenantOffboarded' => $tenantOffboarded,
             // The last owner write, for the screen to confirm (HUMAN-QUEUE #71).
             'written' => $request->session()->get('connectorWritten'),
             'gateways' => array_map(fn (GatewayAccountView $g): array => [

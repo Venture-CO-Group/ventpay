@@ -8,8 +8,14 @@ declare(strict_types=1);
  * angolra esne vissza.
  */
 return [
+    // SEMLEGES, szándékosan (HUMAN-QUEUE #80 review, PR #100): ez a
+    // visszautasítás több úton is megszólal — minden pénzmozgató admin-írás
+    // (`RequireActiveTenant`), de egy bejelentkezés is, amit a bérlő saját
+    // emberei többé nem fejezhetnek be (`ProvisionWorkspaceMember`). A
+    // „pénzmozgató írás" mondat téves magyarázat volna a második úton — egy
+    // bejelentkezés sosem mozgat pénzt.
     'tenant_offboarded' => [
         'title' => 'Kivezetett bérlő',
-        'detail' => 'Ez a bérlő ki van vezetve. Pénzt mozgató vagy számlázási állapotot módosító művelet rajta nem engedélyezett.',
+        'detail' => 'Ez a bérlő ki van vezetve. Semmi, ami a bérlő aktív állapotától függ, nem folytatható.',
     ],
 ];

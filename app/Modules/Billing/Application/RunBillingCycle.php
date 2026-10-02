@@ -62,9 +62,42 @@ final readonly class RunBillingCycle
     {
         $report = ['raised' => 0, 'reassessed' => 0, 'finalized' => 0, 'charged' => 0, 'no_method' => 0, 'outside_window' => 0, 'failed' => 0, 'token_orders_completed' => 0, 'token_orders_abandoned' => 0, 'token_orders_uncharged' => 0, 'token_orders_credited' => 0];
 
+        // Paid, and not in the wallet: the credit runs on the payment event,
+        // and one that dead-lettered is money in with no tokens out. Healed
+        // here — the credit is idempotent on the document — and counted.
+        //
+        // BEFORE the offboarded skip below (HUMAN-QUEUE #80 review, PR
+        // #100): this is fulfilment of a price ALREADY PAID, not a new
+        // charge — the money moved whatever this tenant's standing is
+        // today, on an event that already happened, and a customer who paid
+        // keeps what they paid for. `chargeOffSession` itself is the one
+        // choke point that refuses NEW money (`DatabasePayments`); nothing
+        // here asks the provider for anything.
+        foreach ($this->cycle->tokenDocumentsPaidSince($at->copy()->subDays(30)) as $documentId) {
+            $this->guarded($report, 'token_credit', $documentId, function () use ($documentId, &$report): void {
+                if (! $this->tokenOrders->credited($documentId) && $this->tokenOrders->creditTokens($documentId)) {
+                    $report['token_orders_credited']++;
+                }
+            });
+        }
+
+        if ($report['token_orders_credited'] > 0) {
+            Log::warning('ventPay billing cycle credited paid token orders the payment event had not.', [
+                'count' => $report['token_orders_credited'],
+                'trace_id' => $this->trace->id(),
+            ]);
+        }
+
         // HUMAN-QUEUE #80 (a): a bérlő kivezetése után a lánc meg sem
         // próbál. Nincs új felvetés, nincs adódöntés, nincs véglegesítés,
         // nincs terhelés — a bérlő pénze marad, de ez a kör nem nyúl hozzá.
+        //
+        // TOCTOU, said out loud: this is read ONCE, here, and a tenant could
+        // be offboarded a moment later, mid-pass. That race is not this
+        // check's to close — `DatabasePayments::chargeOffSession()` reads
+        // the tenant's standing again, on its OWN, right before it would
+        // ask the provider for money, and refuses there regardless of what
+        // this line saw.
         if ($this->tenants->isOffboarded()) {
             return $report;
         }
@@ -105,24 +138,6 @@ final readonly class RunBillingCycle
                     default => null,
                 };
             });
-        }
-
-        // Paid, and not in the wallet: the credit runs on the payment event,
-        // and one that dead-lettered is money in with no tokens out. Healed
-        // here — the credit is idempotent on the document — and counted.
-        foreach ($this->cycle->tokenDocumentsPaidSince($at->copy()->subDays(30)) as $documentId) {
-            $this->guarded($report, 'token_credit', $documentId, function () use ($documentId, &$report): void {
-                if (! $this->tokenOrders->credited($documentId) && $this->tokenOrders->creditTokens($documentId)) {
-                    $report['token_orders_credited']++;
-                }
-            });
-        }
-
-        if ($report['token_orders_credited'] > 0) {
-            Log::warning('ventPay billing cycle credited paid token orders the payment event had not.', [
-                'count' => $report['token_orders_credited'],
-                'trace_id' => $this->trace->id(),
-            ]);
         }
 
         if ($report['token_orders_uncharged'] > 0) {

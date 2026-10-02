@@ -62,6 +62,12 @@ final readonly class RunDunning
         // #95 (d) szerint már az éles leállításnál is append-only naplózási
         // gond — egy kivezetett bérlőnél, aki soha nem jön vissza, ez a sor
         // örökre nőne. A meglévő folyamatok megmaradnak, csak nem mozdulnak.
+        //
+        // TOCTOU (HUMAN-QUEUE #80 review, PR #100): ez EGYSZER dől el, itt —
+        // a bérlő elvben kivezethető egy pillanattal később, menet közben.
+        // Azt a versenyt nem ez a sor zárja: a `Payments::chargeOffSession()`
+        // a maga, friss olvasásával megtagad, mielőtt pénzt kérdezne a
+        // szolgáltatótól, függetlenül attól, mit látott ez a sor.
         if ($this->tenants->isOffboarded()) {
             return ['attempted' => 0, 'recovered' => 0, 'exhausted' => 0, 'moved' => 0];
         }

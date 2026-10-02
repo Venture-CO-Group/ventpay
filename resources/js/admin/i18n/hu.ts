@@ -479,6 +479,7 @@ export default {
     connectors: {
         switches: 'Éles kapcsolók',
         switchesNote: 'Ember állítja a környezetben — soha nem erről a képernyőről, és soha nem kódból.',
+        tenantOffboarded: 'Ez a bérlő ki van vezetve. A gateway visszaengedése és a számlázófiók aktiválása letiltva — az új terhelések leállítása továbbra is működik.',
         on: 'Be',
         off: 'Ki',
         drivers: 'Fizetési driver: {payments} · Számlázó driver: {invoicing}. Null driverrel a bekapcsolt fizetési vagy számlázó kapcsoló semmit nem mozgat.',
@@ -519,6 +520,7 @@ export default {
     dunningOverride: {
         title: 'Felülbírálás',
         note: 'Egyik művelet sem terheli a kártyát. Az átütemezés a következő kísérletet mozdítja; a terhelés a szokásos futásban történik, minden ellenőrzésével.',
+        tenantOffboarded: 'Ez a bérlő ki van vezetve. Az átütemezés letiltva — a behajtás leállítása továbbra is működik.',
         reschedule: 'A következő kísérlet átütemezése',
         now: 'Most',
         at: 'Egy későbbi időpontban',

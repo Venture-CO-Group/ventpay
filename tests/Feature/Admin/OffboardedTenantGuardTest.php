@@ -12,6 +12,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Illuminate\Support\ViewErrorBag;
 use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RebuildsSchemaWithoutTransaction;
 
@@ -22,12 +23,15 @@ uses(RebuildsSchemaWithoutTransaction::class, CreatesBillingDocuments::class);
  * bérlőn — EGY központi őr, nem öt másolt ellenőrzés.
  *
  * A RÁCSOZOTT ÚTVONALAK, ma, az `app/Modules/Admin` alatt:
- *  - `/admin/dunning/{process}/reschedule`, `/stop` (finance, a behajtás
- *    felülbírálása — a HUMAN-QUEUE #80 szövegében „override and retry");
- *  - `/admin/connectors/gateways/{account}/stop`, `/resume` (owner, a
- *    gateway-fiók kapcsolója);
- *  - `/admin/connectors/invoicers/{account}/activate` (owner, a számlázófiók
- *    váltása).
+ *  - `/admin/dunning/{process}/reschedule` (finance);
+ *  - `/admin/connectors/gateways/{account}/resume` (owner);
+ *  - `/admin/connectors/invoicers/{account}/activate` (owner).
+ *
+ * A KIVÉTEL — tulajdonosi döntés, PR #100 review után — a LEÁLLÍTÁS:
+ * `/admin/dunning/{process}/stop` és `/admin/connectors/gateways/{account}/
+ * stop` csak pénzt ÁLLÍT MEG, soha nem indít és nem mozgat — vészkapcsoló,
+ * nem pénzmozgató írás. Ugyanez az ok tartja nyitva a wizard `abandon`
+ * lépését (lásd `OffboardedTenantWizardGuardTest.php`): az is csak visszavon.
  *
  * Visszatérítés, kézi terhelés és helyesbítő admin-POST-ja ma nem létezik —
  * amikor megépül, ugyanide, a központi őr alá kerül, nem újra bekötve.
@@ -90,21 +94,29 @@ beforeEach(function () {
     $this->offboard = fn (?string $tenantId = null) => DB::connection('pgsql_owner')
         ->table('tenants')->where('id', $tenantId ?? $this->tenant->id)->update(['offboarded_at' => now()]);
 
-    $this->post = fn (string $path, string $role, array $body = ['reason' => 'Rutin adminisztrációs indok, tíz karakternél hosszabb.']) => $this
+    $this->post = fn (string $path, string $role, array $body = ['reason' => 'Rutin adminisztrációs indok, tíz karakternél hosszabb.'], ?string $key = null) => $this
         ->withSession(($this->sessionAs)($role))
-        ->withHeader('Idempotency-Key', (string) Str::uuid())
+        ->withHeader('Idempotency-Key', $key ?? (string) Str::uuid())
         ->post($path, $body);
 });
 
 afterEach(fn () => Carbon::setTestNow());
 
 it('kivezetett bérlőn minden pénzmozgató admin-írás RFC 7807 problémával tagad, és semmit nem ír', function (string $route, string $role, array $body) {
+    if ($route === 'gateway.resume') {
+        // VALÓDI állítás, nem üres: a fiók MÁR leállítva indul, és a
+        // tagadott visszaengedés után is pontosan ott kell maradnia — a
+        // korábbi alak nullán indult és nullát is várt vissza, ami a
+        // visszaengedés tagadása NÉLKÜL is igaz lett volna.
+        DB::table('gateway_accounts')->where('id', $this->gatewayId)->update([
+            'new_charges_stopped_at' => now(), 'new_charges_stopped_reason' => 'Karbantartás.',
+        ]);
+    }
+
     ($this->offboard)();
 
     $path = match ($route) {
         'dunning.reschedule' => "/admin/dunning/{$this->processId}/reschedule",
-        'dunning.stop' => "/admin/dunning/{$this->processId}/stop",
-        'gateway.stop' => "/admin/connectors/gateways/{$this->gatewayId}/stop",
         'gateway.resume' => "/admin/connectors/gateways/{$this->gatewayId}/resume",
         'invoicer.activate' => "/admin/connectors/invoicers/{$this->invoicerNew}/activate",
     };
@@ -120,23 +132,43 @@ it('kivezetett bérlőn minden pénzmozgató admin-írás RFC 7807 problémával
         ->and($response->json('detail'))->not->toBeEmpty()
         ->and($response->json('trace_id'))->not->toBeEmpty();
 
-    // Semmi nem mozdult — sem a célzott sor, sem az audit.
+    // Semmi nem mozdult — sem a célzott sor, sem az audit. A gateway-fiók
+    // kapcsolója a `gateway.resume` esetben SZÁNDÉKOSAN leállítva indult
+    // (fent) — ez az állítás így valódi: a tagadott visszaengedés nem
+    // mozdította vissza.
+    $gatewayStoppedAt = DB::table('gateway_accounts')->where('id', $this->gatewayId)->value('new_charges_stopped_at');
+
+    if ($route === 'gateway.resume') {
+        expect($gatewayStoppedAt)->not->toBeNull();
+    } else {
+        expect($gatewayStoppedAt)->toBeNull();
+    }
+
     expect(DB::table('dunning_processes')->where('id', $this->processId)->value('state'))->toBe('active')
-        ->and(DB::table('gateway_accounts')->where('id', $this->gatewayId)->value('new_charges_stopped_at'))->toBeNull()
         ->and(DB::table('invoicer_accounts')->where('id', $this->invoicerNew)->value('active'))->toBeFalse()
         ->and(DB::table('audit_logs')->count())->toBe(0);
 })->with([
     'dunning átütemezés' => ['route' => 'dunning.reschedule', 'role' => 'finance', 'body' => ['when' => 'now', 'reason' => 'Rutin adminisztrációs indok, tíz karakternél hosszabb.']],
-    'dunning leállítás' => ['route' => 'dunning.stop', 'role' => 'finance', 'body' => ['reason' => 'Rutin adminisztrációs indok, tíz karakternél hosszabb.']],
-    'gateway leállítás' => ['route' => 'gateway.stop', 'role' => 'owner', 'body' => ['reason' => 'Rutin adminisztrációs indok.']],
     'gateway visszaengedés' => ['route' => 'gateway.resume', 'role' => 'owner', 'body' => ['reason' => 'Rutin adminisztrációs indok.']],
     'számlázófiók váltás' => ['route' => 'invoicer.activate', 'role' => 'owner', 'body' => ['reason' => 'Rutin adminisztrációs indok.']],
 ]);
 
 it('nem kivezetett bérlőn ugyanezek az írások a szokásos módon mennek át', function () {
-    ($this->post)("/admin/dunning/{$this->processId}/stop", 'finance')->assertRedirect("/admin/dunning/{$this->processId}");
+    ($this->post)("/admin/dunning/{$this->processId}/reschedule", 'finance', ['when' => 'now', 'reason' => 'Rutin adminisztrációs indok, tíz karakternél hosszabb.'])
+        ->assertRedirect("/admin/dunning/{$this->processId}");
 
+    expect(DB::table('dunning_processes')->where('id', $this->processId)->value('state'))->toBe('active')
+        ->and(Carbon::parse((string) DB::table('dunning_processes')->where('id', $this->processId)->value('next_attempt_at'))->equalTo(Carbon::now()))->toBeTrue();
+});
+
+it('kivezetett bérlőn a LEÁLLÍTÁS (stop) továbbra is elérhető — csak pénzt mozgató írásokat tagad', function () {
+    ($this->offboard)();
+
+    ($this->post)("/admin/dunning/{$this->processId}/stop", 'finance')->assertRedirect("/admin/dunning/{$this->processId}");
     expect(DB::table('dunning_processes')->where('id', $this->processId)->value('state'))->toBe('stopped');
+
+    ($this->post)("/admin/connectors/gateways/{$this->gatewayId}/stop", 'owner')->assertRedirect('/admin/connectors');
+    expect(DB::table('gateway_accounts')->where('id', $this->gatewayId)->value('new_charges_stopped_at'))->not->toBeNull();
 });
 
 it('a kivezetés UTÁN beállítva is tagad — nem csak a kérés pillanatában ellenőrzött egyszeri állapot', function () {
@@ -149,6 +181,21 @@ it('a kivezetés UTÁN beállítva is tagad — nem csak a kérés pillanatában
     expect(DB::table('gateway_accounts')->where('id', $this->gatewayId)->value('new_charges_stopped_at'))->not->toBeNull();
 });
 
+it('a kivezetés ELŐTT tárolt idempotencia-kulcs újrajátszása a kivezetés UTÁN is tagad — az őr az idempotencia előtt fut', function () {
+    $key = (string) Str::uuid();
+    $body = ['when' => 'now', 'reason' => 'Rutin adminisztrációs indok, tíz karakternél hosszabb.'];
+
+    ($this->post)("/admin/dunning/{$this->processId}/reschedule", 'finance', $body, $key)
+        ->assertRedirect("/admin/dunning/{$this->processId}");
+
+    ($this->offboard)();
+
+    // Ugyanaz a kulcs, ugyanaz a test — ha az idempotencia-tár válaszolna
+    // elsőként, ez a korábbi SIKERES választ adná vissza. Az őr előbb fut.
+    ($this->post)("/admin/dunning/{$this->processId}/reschedule", 'finance', $body, $key)
+        ->assertStatus(409);
+});
+
 it('kivezetett bérlőn az olvasó képernyők tovább működnek', function () {
     ($this->offboard)();
 
@@ -156,6 +203,37 @@ it('kivezetett bérlőn az olvasó képernyők tovább működnek', function () 
     $this->withSession(($this->sessionAs)('finance'))->get("/admin/dunning/{$this->processId}")->assertOk();
     $this->withSession(($this->sessionAs)('owner'))->get('/admin/connectors')->assertOk();
     $this->withSession(($this->sessionAs)('readonly'))->get('/admin')->assertOk();
+});
+
+/**
+ * HUMAN-QUEUE #80 review (PR #100), (4): a valódi kliens Inertián át küld
+ * — a `DunningProcess` és a `Connectors` képernyő előre jelzi a kivezetést,
+ * hogy a formák ki se menjenek próbálkozni.
+ */
+it('a DunningProcess és a Connectors képernyő saját tenantOffboarded propot kap', function () {
+    ($this->offboard)();
+
+    $this->withSession(($this->sessionAs)('finance'))
+        ->get("/admin/dunning/{$this->processId}")
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where('tenantOffboarded', true));
+
+    $this->withSession(($this->sessionAs)('owner'))
+        ->get('/admin/connectors')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where('tenantOffboarded', true));
+});
+
+it('nem kivezetett bérlőn a tenantOffboarded prop false', function () {
+    $this->withSession(($this->sessionAs)('finance'))
+        ->get("/admin/dunning/{$this->processId}")
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where('tenantOffboarded', false));
+
+    $this->withSession(($this->sessionAs)('owner'))
+        ->get('/admin/connectors')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where('tenantOffboarded', false));
 });
 
 it('a választó a kivezetett bérlőt megjelöli, a nem kivezetettet nem', function () {
@@ -175,4 +253,26 @@ it('a választó a kivezetett bérlőt megjelöli, a nem kivezetettet nem', func
 
     expect($tenants[$this->tenant->id]['offboarded'])->toBeTrue()
         ->and($tenants[$other->id]['offboarded'])->toBeFalse();
+});
+
+it('X-Inertia kéréssel az őr a forma saját hibazsákjába válaszol — nem nyers problem+json, ami az Inertia kliens hibamodálját nyitná', function () {
+    ($this->offboard)();
+
+    $response = $this
+        ->withSession(($this->sessionAs)('finance'))
+        ->withHeader('Idempotency-Key', (string) Str::uuid())
+        ->withHeader('X-Inertia', 'true')
+        ->withHeader('Referer', "/admin/dunning/{$this->processId}")
+        ->post("/admin/dunning/{$this->processId}/reschedule", ['when' => 'now', 'reason' => 'Rutin adminisztrációs indok, tíz karakternél hosszabb.']);
+
+    $response->assertRedirect("/admin/dunning/{$this->processId}");
+    expect($response->headers->get('Content-Type'))->not->toBe(Problem::CONTENT_TYPE);
+
+    /** @var ViewErrorBag $errors */
+    $errors = session('errors');
+    expect($errors)->not->toBeNull()
+        ->and($errors->getBag('default')->has('tenant_offboarded'))->toBeTrue();
+
+    // Semmi nem mozdult, pontosan mint a JSON-úton.
+    expect(DB::table('dunning_processes')->where('id', $this->processId)->value('state'))->toBe('active');
 });

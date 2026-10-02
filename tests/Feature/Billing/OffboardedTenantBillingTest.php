@@ -3,18 +3,25 @@
 declare(strict_types=1);
 
 use App\Modules\Billing\Application\RunBillingCycle;
+use App\Modules\Billing\Application\TokenPackageOrders;
+use App\Modules\Billing\Domain\Contracts\BillingDocuments;
+use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
+use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Metering\Domain\Contracts\TokenWallets;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Concerns\LoadsTaxRates;
 use Tests\Concerns\RebuildsSchemaWithoutTransaction;
 
@@ -114,6 +121,11 @@ it('a kivezetés UTÁN is kihagyja a láncot — egy már felvetett bizonylatot 
 
     expect($report)->toMatchArray(['finalized' => 0, 'charged' => 0])
         ->and(DB::table('billing_documents')->where('subscription_id', $subscription)->value('status'))->toBe($statusBefore)
+        // Nem csak az, hogy nem véglegesített/terhelt tovább: EGYETLEN
+        // bizonylat maradt a periódusra — egy második kör nem vetett fel
+        // egy újat sem (a `raised` fenti nullája ezt a számlálóban mondja,
+        // ez pedig a táblán, a kettő nem ugyanaz az állítás).
+        ->and(DB::table('billing_documents')->where('subscription_id', $subscription)->count())->toBe(1)
         ->and(DB::table('payments')->count())->toBe(0);
 });
 
@@ -125,4 +137,85 @@ it('nem kivezetett bérlőnél a kihagyás nem fut le — a lánc a szokásos m�
 
     expect($report)->toMatchArray(['raised' => 1, 'finalized' => 1, 'charged' => 1])
         ->and(DB::table('billing_documents')->where('subscription_id', $subscription)->value('status'))->toBe('paid');
+});
+
+/**
+ * HUMAN-QUEUE #80 review (PR #100), (3): a token-jóváírás pótlása egy MÁR
+ * KIFIZETETT ár teljesítése, nem terhelés — a pénz a fizetési esemény
+ * pillanatában mozgott, függetlenül attól, mi a bérlő mai állapota. Ezért fut
+ * az offboarded-kihagyás ELŐTT a `RunBillingCycle`-ben.
+ */
+it('a token-jóváírás pótlása kivezetett bérlőn is lefut — ez teljesítés, nem terhelés', function () {
+    $customerId = offboarded_billing_customer('Dead Letter Kft.');
+
+    $packages = app(TokenPackages::class);
+    $package = $packages->publish(
+        $packages->create('ventsign', 'signatures-100', '100 aláírás', 100, null, 'standard', Money::of(50_000, new Currency('HUF', 0)))->id
+    );
+
+    $documentId = app(TokenPackageDocuments::class)->open((string) Str::uuid(), $customerId, $package->id)->id;
+    $billing = app(BillingDocuments::class);
+    $billing->finalize($documentId);
+    // Kifizetve, de az esemény nem jutott el a listenerig (dead letter) — a
+    // tárca üres marad, amíg a ciklus nem pótolja.
+    $billing->markPaid($documentId, 'pay-1');
+
+    DB::connection('pgsql_owner')->table('tenants')->where('id', $this->tenant->id)->update(['offboarded_at' => now()]);
+
+    $report = app(RunBillingCycle::class)->handle(Carbon::now());
+
+    $tokens = app(TokenWallets::class);
+
+    expect($report['token_orders_credited'])->toBe(1)
+        // A FŐ sáv viszont kihagyva marad — ez nem egy második kivétel az
+        // offboarded-szünethez, hanem pontosan ugyanaz, amit a fenti tesztek
+        // mérnek.
+        ->and($report)->toMatchArray(['raised' => 0, 'finalized' => 0, 'charged' => 0])
+        ->and($tokens->balance($tokens->walletFor($customerId, 'ventsign')->id))->toBe(100);
+});
+
+/**
+ * HUMAN-QUEUE #80 review (PR #100), (1c): a `Payments::chargeOffSession()`
+ * EGY ponton tagad minden jövőbeli és jelenlegi terhelési utat — itt a token-
+ * rendelésen át, ami szinkron terhel a `/v1/token-orders` POST-ján.
+ */
+it('kivezetett bérlőn egy token-rendelés nem terhel — a Payments choke point megállítja', function () {
+    config()->set('ventpay.live.payments', true);
+    $customerId = offboarded_billing_customer('Token Vevő Kft.');
+
+    $packages = app(TokenPackages::class);
+    $package = $packages->publish(
+        $packages->create('ventsign', 'signatures-100', '100 aláírás', 100, null, 'standard', Money::of(50_000, new Currency('HUF', 0)))->id
+    );
+
+    DB::connection('pgsql_owner')->table('tenants')->where('id', $this->tenant->id)->update(['offboarded_at' => now()]);
+
+    $orders = app(TokenPackageOrders::class);
+
+    expect(fn () => $orders->place($customerId, $package->id, 'ventsign', (string) Str::uuid()))
+        ->toThrow(TenantOffboarded::class);
+
+    expect(DB::table('payments')->count())->toBe(0);
+});
+
+it('kivezetett bérlőn egy egyszerű terhelési kísérlet is a Payments choke pointon áll meg', function () {
+    config()->set('ventpay.live.payments', true);
+    $customerId = offboarded_billing_customer('Közvetlen Terhelés Kft.');
+    $subscription = offboarded_billing_subscription($customerId);
+
+    // Felvetve és véglegesítve, MÉG a kivezetés előtt — ugyanaz a bizonylat,
+    // amit egy élő bérlőn a lánc most terhelne.
+    config()->set('ventpay.live.payments', false);
+    offboarded_billing_cycle_at('2026-04-01T00:05:00');
+    $document = DB::table('billing_documents')->where('subscription_id', $subscription)->first();
+
+    DB::connection('pgsql_owner')->table('tenants')->where('id', $this->tenant->id)->update(['offboarded_at' => now()]);
+    config()->set('ventpay.live.payments', true);
+
+    $methodId = DB::table('payment_methods')->where('customer_id', $customerId)->value('id');
+
+    expect(fn () => app(Payments::class)->chargeOffSession($document->id, $methodId))
+        ->toThrow(TenantOffboarded::class);
+
+    expect(DB::table('payments')->count())->toBe(0);
 });

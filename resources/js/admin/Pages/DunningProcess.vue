@@ -34,12 +34,18 @@ const props = defineProps<{
   // The override just done, as the write reported it — the moment in the
   // tenant's zone, and whether the weekend rule moved it.
   overridden: { action: 'reschedule' | 'stop'; at: string | null; moved: boolean } | null
+  // HUMAN-QUEUE #80 review (PR #100), (4): disables the RESCHEDULE form —
+  // `stop` stays enabled, it is not a guarded write (it only ever stops).
+  tenantOffboarded: boolean
 }>()
 
 const { t } = useI18n()
 const page = usePage()
 // Each form its own error bag: an error on one must not light up the other.
-type Bag = Partial<Record<'reason' | 'at' | 'when' | 'override', string>>
+// `tenant_offboarded` is the ONE central guard's own field (`RequireActiveTenant`),
+// never written by this form — a fallback for a stale page, since the prop
+// above already disables the form before this could ever be reached.
+type Bag = Partial<Record<'reason' | 'at' | 'when' | 'override' | 'tenant_offboarded', string>>
 const bags = computed(() => (page.props.errors ?? {}) as Record<string, Bag>)
 const rescheduleErrors = computed<Bag>(() => bags.value.reschedule ?? {})
 const stopErrors = computed<Bag>(() => bags.value.stop ?? {})
@@ -170,11 +176,22 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
       <h2 class="dp__heading">{{ t('dunningOverride.title') }}</h2>
       <p class="dp__meta">{{ t('dunningOverride.note') }}</p>
 
+      <!--
+        HUMAN-QUEUE #80 review (PR #100), (4): the prop disables the
+        RESCHEDULE form before its own `X-Inertia` request ever goes out —
+        `stop` is not a guarded write and stays enabled below. The same
+        text also answers a `tenant_offboarded` error in the reschedule
+        bag, the fallback for a stale page.
+      -->
+      <p v-if="overrides.reschedule && (tenantOffboarded || rescheduleErrors.tenant_offboarded)" class="dp__refused" role="status">
+        {{ t('dunningOverride.tenantOffboarded') }}
+      </p>
+
       <form v-if="overrides.reschedule" class="dp__form" @submit.prevent="reschedule">
         <h3 class="dp__subheading">{{ t('dunningOverride.reschedule') }}</h3>
         <div class="dp__choices">
-          <VtRadio v-model="when" value="now" name="when">{{ t('dunningOverride.now') }}</VtRadio>
-          <VtRadio v-model="when" value="at" name="when">{{ t('dunningOverride.at') }}</VtRadio>
+          <VtRadio v-model="when" value="now" name="when" :disabled="tenantOffboarded">{{ t('dunningOverride.now') }}</VtRadio>
+          <VtRadio v-model="when" value="at" name="when" :disabled="tenantOffboarded">{{ t('dunningOverride.at') }}</VtRadio>
         </div>
         <VtField
           v-if="when === 'at'"
@@ -183,13 +200,13 @@ const columns = computed<VtColumn<Attempt>[]>(() => [
           :error="rescheduleErrors.at"
           required
         >
-          <VtInput v-model="at" type="datetime-local" :invalid="!!rescheduleErrors.at" />
+          <VtInput v-model="at" type="datetime-local" :invalid="!!rescheduleErrors.at" :disabled="tenantOffboarded" />
         </VtField>
         <VtField :label="t('dunningOverride.reason')" :hint="t('dunningOverride.reasonHint')" :error="rescheduleErrors.reason" required>
-          <VtTextarea v-model="rescheduleReason" :rows="3" :invalid="!!rescheduleErrors.reason" />
+          <VtTextarea v-model="rescheduleReason" :rows="3" :invalid="!!rescheduleErrors.reason" :disabled="tenantOffboarded" />
         </VtField>
         <p v-if="overrideError(rescheduleErrors)" class="dp__refused" role="alert">{{ overrideError(rescheduleErrors) }}</p>
-        <VtButton type="submit" :loading="busy" :disabled="busy">{{ t('dunningOverride.rescheduleSubmit') }}</VtButton>
+        <VtButton type="submit" :loading="busy" :disabled="busy || tenantOffboarded">{{ t('dunningOverride.rescheduleSubmit') }}</VtButton>
       </form>
 
       <form v-if="overrides.stop" class="dp__form" @submit.prevent="confirmingStop = true">

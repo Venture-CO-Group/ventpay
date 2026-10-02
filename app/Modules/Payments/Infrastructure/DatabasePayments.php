@@ -50,8 +50,10 @@ use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
 use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
+use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -92,6 +94,10 @@ final class DatabasePayments implements Payments
         private readonly GatewayObjectOwners $owners,
         private readonly PaymentRows $rows,
         private readonly Customers $customers,
+        // Named apart from `$tenants` above (`TenantContext`, the bound
+        // tenant's id) — this answers a different question, whether that
+        // tenant has left.
+        private readonly Tenants $tenantStanding,
     ) {}
 
     public function storePaymentMethod(
@@ -199,11 +205,32 @@ final class DatabasePayments implements Payments
 
     public function chargeOffSession(string $billingDocumentId, string $paymentMethodId): PaymentRef
     {
+        // HUMAN-QUEUE #80 review (PR #100), (1c): the ONE choke point every
+        // off-session charge passes through, present and future —
+        // `RunBillingCycle` and `RunDunning` already skip an offboarded
+        // tenant before reaching here, but a direct caller (the token order
+        // API, today) must not reach the provider either. Refunds and
+        // credits are untouched: this guards a NEW charge, never money
+        // coming back.
+        //
+        // Also the answer to a TOCTOU a reviewer could otherwise raise: the
+        // billing cycle and the dunning run each check `isOffboarded()`
+        // exactly ONCE, at the top of their own pass, and a tenant could be
+        // offboarded a moment later, mid-pass. This is where that race ends
+        // regardless — the step that actually asks the provider for money
+        // refuses on its OWN, current read of the tenant's standing.
+        $this->assertTenantActive();
+
         return $this->collect($billingDocumentId, $paymentMethodId, offSession: true);
     }
 
     public function retryWith(string $paymentId, string $paymentMethodId): PaymentRef
     {
+        // Unreachable from any route today (no caller builds the admin
+        // "retry" HUMAN-QUEUE #80's own text names) — guarded anyway, for
+        // the day it is, and for the same reason `chargeOffSession` is.
+        $this->assertTenantActive();
+
         // A retry opens a new intent: new money, refused on a switched-off
         // account before anything is claimed or cancelled (PR #87 review).
         $this->assertTakesNewCharges();
@@ -2954,6 +2981,17 @@ final class DatabasePayments implements Payments
     {
         if (! $this->takesNewCharges()) {
             throw GatewayTakesNoNewCharges::for($this->providerName());
+        }
+    }
+
+    /**
+     * HUMAN-QUEUE #80 review (PR #100), (1c): the choke point itself — no
+     * new off-session money for an offboarded tenant, whatever called this.
+     */
+    private function assertTenantActive(): void
+    {
+        if ($this->tenantStanding->isOffboarded()) {
+            throw new TenantOffboarded('This tenant has been offboarded; no new charge is allowed.');
         }
     }
 
