@@ -13,6 +13,7 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use App\Modules\Platform\Infrastructure\Outbox\RelayOutbox;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
 use Illuminate\Support\Carbon;
@@ -22,26 +23,25 @@ use Tests\Concerns\RebuildsSchemaWithoutTransaction;
 uses(RebuildsSchemaWithoutTransaction::class);
 
 /**
- * HUMAN-QUEUE #96 (b): a vita vesztésének saját előfizetés-következménye is
- * egy olyan ÍRÁS, amit a #80 (a) tulajdonosi döntése (2026-10-01) kivezetett
- * bérlőn megállít — ugyanúgy, ahogy a számlázási láncot és a behajtást is.
+ * HUMAN-QUEUE #96 (b) × #80 (a), owner decisions of 2026-10-01, reworked per
+ * the PR #102 review (design SHOULD accepted 2026-10-02): the lost dispute's
+ * own subscription consequence now lives in the Dunning module's listener —
+ * and that listener is exactly where the offboarded-tenant freeze has to be
+ * checked, since Payments no longer knows this consequence exists at all.
  *
- * A DISPUTE FELDOLGOZÁSA MAGA NEM áll meg: a kártyatársaság döntése attól
- * még megtörtént, hogy a bérlőt kivezettük, és a `dispute.lost` esemény —
- * amire a ledger-ellentételezés épül — ugyanúgy kimegy. Csak az ÚJ, ebben a
- * csomagban épült lépés marad el: az előfizetés nem mozdul `unpaid`-re, mert
- * az egy döntés-jellegű írás, pontosan az a fajta, amit a #80 (a) megállít.
- *
- * `RebuildsSchemaWithoutTransaction`, nem `RefreshesSchema`: a kivezetés
- * jelzőjét csak az OWNER kapcsolat írhatja (az alkalmazás-szerep csak
- * SELECT-et és INSERT-et kap a `tenants` táblán), és egy másik kapcsolat nem
- * látja ennek a tesztnek a (különben visszagörgetett) tranzakciójában még el
- * nem köteleződött bérlő-sort.
+ * `RebuildsSchemaWithoutTransaction`, not `RefreshesSchema` (the same reason
+ * `OffboardedTenantDunningTest`/`OffboardedTenantBillingTest` need it): the
+ * offboarding flag can only be written through the OWNER connection — the
+ * application role gets only `select`/`insert` on `tenants` — and a second
+ * connection cannot see this test's own (otherwise rolled-back) transaction's
+ * uncommitted tenant row. Without a transaction, both connections see the
+ * same, genuinely committed, row.
  */
 beforeEach(function () {
-    $this->context = app(TenantContext::class);
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+
     $this->tenant = Tenant::create(['slug' => 'off-dispute', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id);
+    app(TenantContext::class)->bind($this->tenant->id);
 
     $this->huf = new Currency('HUF', 0);
     $catalogue = app(Catalogue::class);
@@ -50,16 +50,15 @@ beforeEach(function () {
     $catalogue->addPrice($version->id, $this->huf, 'month', PricingModel::Flat, Money::of(31_000, $this->huf));
     $catalogue->publish($version->id);
 
-    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
-
     $customer = untaxed_customer(app(Customers::class)->create('Kivezetett Vitás Kft.')->id);
     $this->subscriptionId = app(Subscriptions::class)->create($customer, $version->id, 'HUF')->id;
     app(Subscriptions::class)->transition($this->subscriptionId, SubscriptionState::Active, 'fizetve');
 
-    Carbon::setTestNow(Carbon::parse('2026-04-01T00:05:00', 'Europe/Budapest'));
+    $periodEnd = app(Subscriptions::class)->find($this->subscriptionId)->currentPeriodEnd;
+    Carbon::setTestNow($periodEnd->copy()->addMinutes(5));
     app(BillingRun::class)->execute(Carbon::now());
 
-    $documentId = (string) DB::table('billing_documents')->value('id');
+    $documentId = (string) DB::table('billing_documents')->where('subscription_id', $this->subscriptionId)->value('id');
     app(BillingDocuments::class)->finalize($documentId);
 
     $this->payments = app(Payments::class);
@@ -75,8 +74,6 @@ function offboarded_dispute_offboard(string $tenantId): void
 }
 
 it('a kivezetett bérlőnél az elvesztett vita eseménye kimegy, de az előfizetés nem mozdul', function () {
-    // Alapzaj: a `beforeEach` maga is ad egy `subscription.changed` eseményt
-    // (incomplete → active, a fixture felvetele közben).
     $before = DB::table('outbox_events')->where('name', 'subscription.changed')->count();
 
     $dispute = $this->payments->openDispute(
@@ -90,8 +87,14 @@ it('a kivezetett bérlőnél az elvesztett vita eseménye kimegy, de az előfize
 
     $lost = $this->payments->advanceDispute($dispute->id, DisputeState::Lost);
 
+    // A vita saját könyvelése a kivezetéstől függetlenül megtörtént — ez
+    // NEM a listener dolga, Payments ezt magától, a maga tranzakciójában
+    // végezte el.
     expect($lost->state)->toBe(DisputeState::Lost)
-        ->and(DB::table('outbox_events')->where('name', 'dispute.lost')->count())->toBe(1)
-        ->and(DB::table('outbox_events')->where('name', 'subscription.changed')->count())->toBe($before)
+        ->and(DB::table('outbox_events')->where('name', 'dispute.lost')->count())->toBe(1);
+
+    app(RelayOutbox::class)->handle();
+
+    expect(DB::table('outbox_events')->where('name', 'subscription.changed')->count())->toBe($before)
         ->and(app(Subscriptions::class)->find($this->subscriptionId)->state)->toBe(SubscriptionState::Active);
 });

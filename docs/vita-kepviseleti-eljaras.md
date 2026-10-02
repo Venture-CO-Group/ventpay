@@ -83,26 +83,31 @@ válaszadási határidő lejár. Ilyenkor emberi döntés kell.
 | Kimenő esemény a fogyasztó appnak (`dispute.opened`/`.lost`/`.won`) | **igen** | `config/ventpay.php:305` (`published_fields`) |
 | Ledger-ellentételezés vesztes vitánál (1200 D / 1100 K) | **igen** | `docs/szamlatukor.md` 2. — `dispute.lost` |
 | A chargeback-díj könyvelése (5200 D / 1100 K) | **NEM — a díj eseményének nincs termelője**, lásd `docs/szamlatukor.md` 3. szakasz, 5. pont | `dispute.fee_charged` mappingje és aranymintája létezik, kiváltó kódja nem |
-| Entitlement tényleges visszavonása | **igen, a ventPay maga lép** (2026-10-02, HUMAN-QUEUE #96 b): az előfizetés `unpaid`, a jogosultság `read_only` | lásd 3.1 |
+| Entitlement korlátozása | **igen, a ventPay maga lép** (2026-10-02, HUMAN-QUEUE #96 b): az előfizetés `unpaid`, a jogosultság `read_only` | lásd 3.1 |
 | **Bizonyíték benyújtása a kártyatársaságnak** | **NEM** — a Stripe dashboardon történik | lásd 3.2 |
 | Válaszadási határidő figyelése | részleges: `respond_by` rögzítve és megjelenítve, de nincs emlékeztető/riasztás-job a kódban | lásd 3.3 |
 
 ### 3.1 Az entitlement-döntés — a ventPay maga lép
 
-*(Tulajdonosi döntés, 2026-10-01, HUMAN-QUEUE #96 (b); megépült 2026-10-02.)* Elvesztett vitánál
-a ventPay a saját előfizetését mozgatja: a vitatott fizetés bizonylatához tartozó előfizetés
-`past_due`-n át `unpaid` lesz — ugyanazon az állapotgépen és auditált úton, amit a behajtási
-lépcső használ —, a jogosultság ebből következően `read_only` (`EntitlementResolver::accessFor()`).
-Két `subscription.changed` és egy `entitlement.changed` esemény megy ki a szokásos úton.
+*(Tulajdonosi döntés, 2026-10-01, HUMAN-QUEUE #96 (b); megépült 2026-10-02.)* A Payments a vita
+`lost` átmenetét könyveli és a `dispute.lost` eseményt kiadja; erre a **Dunning** modul lép: a
+vitatott fizetés bizonylatához tartozó előfizetést `past_due`-n át `unpaid`-re mozgatja, ugyanazon
+az állapotgépen és auditált úton, amit a behajtási lépcső használ. A jogosultság ebből
+következően `read_only` (`EntitlementResolver::accessFor()`); az `entitlement.changed` a
+szokásos módon, a jogosultság következő kiszámításakor keletkezik.
 
-- **Egyszer, idempotensen:** a lépés a vita tényleges `lost` átmenetéhez kötött; webhook-ismétlés,
-  újraküldés vagy egy `lost` utáni `won` nem ismétli és nem fordítja vissza.
+- **Egyszer, vitánként:** webhook-ismétlés, újraküldés vagy egy `lost` utáni `won` nem ismétli és
+  nem fordítja vissza; az előfizetés eseménytörténete megnevezi a vitát.
+- **A könyvelés nem függ tőle:** ha az előfizetés-lépés elbukik, a vita lezárása és a főkönyvi
+  ellentételezés akkor is megmarad.
 - **Amit nem mozgat:** lemondott (`canceled`) előfizetést nem éleszt fel; ahol az állapotgép nem
-  enged lépést (próbaidő, szüneteltetés), ott megáll; előfizetés nélküli fizetésnél (token-rendelés,
-  egyszeri bizonylat) csak az esemény megy ki.
+  enged lépést, ott nem lép; előfizetés nélküli fizetésnél (token-rendelés, egyszeri bizonylat)
+  csak az esemény megy ki.
 - **Kivezetett bérlő** (#80 a): a vita könyvelése és az esemény megy, az előfizetés nem mozdul.
 - A `dispute.lost` `entitlement_decision: "revoke"` mezője megmarad: a fogyasztó app ezen felül is
   dönthet saját hatásról, de a ventPay jogosultság-válasza (`GET /v1/entitlements`) már `read_only`.
+- **Nyitott (HUMAN-QUEUE #105):** az így `unpaid`-re lépett előfizetésnek ma nincs kijárata —
+  nincs megszüntetés és nincs visszaállás; tulajdonosi döntésre vár.
 
 ### 3.2 Bizonyíték benyújtása — a Stripe dashboardon, nem a ventPay-ben
 

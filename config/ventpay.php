@@ -342,12 +342,14 @@ return [
             // owner decision 2026-10-01, changed what this field MEANS, not
             // its shape — it stays additive to `/v1`. Until then it was only
             // a recommendation to the consuming app; ventPay now also acts on
-            // its own, moving the disputed payment's own subscription to
-            // `unpaid` (and, through it, the customer's entitlement to
-            // `read_only`) through the normal `Subscriptions::transition()`
-            // path. A consuming app that already revoked on this field keeps
-            // working unchanged — the field's VALUE never changed, only who
-            // else now also acts on the fact it states.
+            // its own, through a Dunning module listener on this very event
+            // (PR #102 review, design SHOULD accepted 2026-10-02) that moves
+            // the disputed payment's own subscription to `unpaid` — and,
+            // through it, the customer's entitlement to `read_only` — through
+            // the normal `Subscriptions::transition()` path, decoupled from
+            // this event's own booking. A consuming app that already revoked
+            // on this field keeps working unchanged — the field's VALUE never
+            // changed, only who else now also acts on the fact it states.
             'dispute.lost' => ['dispute_id', 'payment_id', 'customer_id', 'billing_document_id', 'amount_minor', 'currency', 'entitlement_decision'],
             'dispute.won' => ['dispute_id', 'payment_id', 'customer_id', 'amount_minor', 'currency', 'funds_withdrawn'],
             'token.balance_low' => ['wallet_id', 'customer_id', 'balance', 'threshold'],
