@@ -513,6 +513,10 @@ export default {
         unverified: 'Not verified yet',
         invoicers: 'Invoicer',
         invoicersNote: 'At most one is active per tenant. Documents already created — issued or still pending — keep the account they started on; new ones start on the one you activate. Until per-account credentials exist, every account of this provider is issued through the same deployment credential.',
+        // HUMAN-QUEUE #95 (a), owner decision 2026-10-01: shown whenever the
+        // invoicing driver is a real provider — the switch below is disabled,
+        // not just refused after a submit.
+        invoicerSwitchForbidden: 'Switching the active invoicer account is forbidden for a real provider until per-account credentials exist (HUMAN-QUEUE #22): this deployment has one credential, shared by every account of that provider, so switching would not reach a different account there. The null driver is the only exception.',
         noInvoicer: 'No active invoicer account — nothing can be invoiced for this tenant.',
         active: 'Active',
         inactive: 'Inactive',

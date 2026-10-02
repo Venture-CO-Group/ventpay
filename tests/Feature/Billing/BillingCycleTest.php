@@ -7,6 +7,7 @@ use App\Modules\Billing\Domain\Contracts\BillingRun;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Payments\Domain\Contracts\GatewayAccountSwitch;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
@@ -225,6 +226,42 @@ it('az ablakon kívüli, soha nem terhelt bizonylatot nem terheli, de megszámol
     expect($report['outside_window'])->toBe(1)
         ->and(DB::table('payments')->count())->toBe(0)
         ->and(cycle_document($subscription)->status)->toBe('open');
+});
+
+it('a visszaengedés a leállás alatt véglegesített, ablakon kívülre csúszott bizonylatot is megterheli — megnyúlt ablak (HUMAN-QUEUE #95 b)', function () {
+    config()->set('ventpay.live.payments', false);
+    $subscription = cycle_subscription(cycle_customer('Leállt Kft.'));
+
+    // Véglegesítve, de PAYMENTS_LIVE nélkül nem terhelve.
+    cycle_at('2026-04-01T00:05:00');
+
+    config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.billing.first_charge_window_days', 7);
+
+    // A gateway-fiók rögtön a véglegesítés után leáll, és 18 napig marad
+    // leállítva — enélkül a sima 7 napos ablak régen bezárult volna, mire
+    // visszaengedik.
+    $accountId = (string) Str::uuid();
+    DB::table('gateway_accounts')->insert([
+        'id' => $accountId, 'tenant_id' => $this->tenant->id, 'provider' => 'stripe',
+        'external_account_id' => 'acct_test123', 'livemode' => false, 'credential_source' => 'env',
+        'display_name' => 'Alpha sandbox', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $switch = app(GatewayAccountSwitch::class);
+
+    Carbon::setTestNow(Carbon::parse('2026-04-01T01:00:00', 'Europe/Budapest'));
+    $switch->stopNewCharges($accountId, 'karbantartás');
+
+    Carbon::setTestNow(Carbon::parse('2026-04-19T00:00:00', 'Europe/Budapest'));
+    $switch->resumeNewCharges($accountId, 'vége a karbantartásnak');
+
+    // Tizenkilenc nappal a véglegesítés után — a sima ablakon kívül, a
+    // leállással megnyújtva még benne.
+    $report = cycle_at('2026-04-20T00:05:00');
+
+    expect($report)->toMatchArray(['charged' => 1, 'outside_window' => 0])
+        ->and(cycle_document($subscription)->status)->toBe('paid');
 });
 
 it('ha az ok változik, az audit rögzíti', function () {

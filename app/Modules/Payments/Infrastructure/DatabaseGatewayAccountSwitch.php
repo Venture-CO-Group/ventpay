@@ -8,8 +8,10 @@ use App\Modules\Payments\Domain\Contracts\GatewayAccountSwitch;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Authorization;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 final readonly class DatabaseGatewayAccountSwitch implements GatewayAccountSwitch
@@ -19,6 +21,7 @@ final readonly class DatabaseGatewayAccountSwitch implements GatewayAccountSwitc
         private Authorization $authorization,
         private AuditLog $audit,
         private CurrentActor $actors,
+        private TenantContext $tenants,
     ) {}
 
     public function stopNewCharges(string $accountId, string $reason): void
@@ -54,10 +57,27 @@ final readonly class DatabaseGatewayAccountSwitch implements GatewayAccountSwitc
                 return;
             }
 
+            $now = Date::now();
+
             $this->database->connection()->table('gateway_accounts')->where('id', $accountId)->update([
-                'new_charges_stopped_at' => $stop ? Date::now() : null,
+                'new_charges_stopped_at' => $stop ? $now : null,
                 'new_charges_stopped_reason' => $stop ? $reason : null,
-                'updated_at' => Date::now(),
+                'updated_at' => $now,
+            ]);
+
+            // The history (HUMAN-QUEUE #95 b, e): one row per event, never
+            // updated — `DatabaseGatewayStopHistory` pairs them back into
+            // intervals on read. Written only on an ACTUAL transition (the
+            // early return above already caught the retry and the race), so
+            // this never doubles up either.
+            $this->database->connection()->table('gateway_account_stops')->insert([
+                'id' => (string) Str::uuid(),
+                'tenant_id' => $this->tenants->id(),
+                'gateway_account_id' => $accountId,
+                'event' => $stop ? 'stopped' : 'resumed',
+                'occurred_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
             ]);
 
             $this->audit->record(

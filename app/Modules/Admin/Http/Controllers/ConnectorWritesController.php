@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Http\Requests\ConnectorWriteRequest;
 use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountSwitch;
+use App\Modules\Invoicing\Domain\InvoicerAccountSwitchForbidden;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountSwitch;
 use Illuminate\Http\RedirectResponse;
 use InvalidArgumentException;
@@ -42,6 +43,11 @@ final class ConnectorWritesController
 
         try {
             $write();
+        } catch (InvoicerAccountSwitchForbidden) {
+            // HUMAN-QUEUE #95 (a): its own code, not the generic 'refused' —
+            // the screen says WHY (one credential per install, until #22),
+            // not just that the write did not happen.
+            return $back->withErrors(['connector' => 'invoicer_switch_forbidden'], ConnectorWriteRequest::bagFor($request));
         } catch (InvalidArgumentException) {
             return $back->withErrors(['connector' => 'refused'], ConnectorWriteRequest::bagFor($request));
         }

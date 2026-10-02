@@ -7,8 +7,10 @@ namespace App\Modules\Billing\Application;
 use App\Modules\Billing\Domain\Contracts\BillingCycleDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingRun;
+use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\GatewayStopOverlap;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use Illuminate\Support\Carbon;
@@ -50,6 +52,7 @@ final readonly class RunBillingCycle
         private Trace $trace,
         private TokenPackageOrders $tokenOrders,
         private Tenants $tenants,
+        private GatewayStopHistory $gatewayStops,
     ) {}
 
     /**
@@ -158,7 +161,28 @@ final readonly class RunBillingCycle
             return $report;
         }
 
-        foreach ([...$this->cycle->openFinalizedBefore($since), ...$this->cycle->tokenDocumentsOpenBefore($since)] as $documentId) {
+        // HUMAN-QUEUE #95 (b), owner decision 2026-10-01: SUBSCRIPTION
+        // documents get an EXTENDED window — the ordinary
+        // `first_charge_window_days`, plus however long the gateway account
+        // has, over its whole recorded history, been stopped. A stop makes
+        // the first charge IMPOSSIBLE, not merely late — a document
+        // finalised while it was down must not be abandoned to
+        // `outside_window` forever just because the stop outlasted the
+        // ordinary window. The NEXT scheduled run picks it up through this
+        // same, already-idempotent charge path (`openFinalizedSince()`
+        // below); nothing is charged synchronously from the resume request
+        // itself (`DatabaseGatewayAccountSwitch`), which would duplicate
+        // every guard this loop already has (offboarded tenant, already
+        // charged, no usable method) outside of them.
+        //
+        // Token package documents are NOT extended here: HUMAN-QUEUE #95 (b)
+        // is about subscription billing documents, and `$since` for them
+        // stays exactly what it already was.
+        $subscriptionSince = $since->copy()->subSeconds(
+            GatewayStopOverlap::stoppedSecondsBetween(Carbon::createFromTimestamp(0), $at, $this->gatewayStops->intervals())
+        );
+
+        foreach ([...$this->cycle->openFinalizedBefore($subscriptionSince), ...$this->cycle->tokenDocumentsOpenBefore($since)] as $documentId) {
             // Never charged and now outside the window: not charged by
             // surprise, but counted, so an open invoice nobody is collecting
             // shows up in the report instead of nowhere (second reviewer).
@@ -176,7 +200,7 @@ final readonly class RunBillingCycle
             ]);
         }
 
-        foreach ($this->cycle->openFinalizedSince($since) as $documentId) {
+        foreach ($this->cycle->openFinalizedSince($subscriptionSince) as $documentId) {
             $this->guarded($report, 'charge', $documentId, function () use ($documentId, &$report): void {
                 if ($this->paymentBrowse->forDocument($documentId) !== []) {
                     // Charged before — succeeded, pending, or failed and now

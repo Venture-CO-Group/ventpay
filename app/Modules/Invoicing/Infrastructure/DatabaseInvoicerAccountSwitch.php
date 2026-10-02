@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Invoicing\Infrastructure;
 
 use App\Modules\Invoicing\Domain\Contracts\InvoicerAccountSwitch;
+use App\Modules\Invoicing\Domain\InvoicerAccountSwitchForbidden;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Authorization;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -32,7 +33,25 @@ final readonly class DatabaseInvoicerAccountSwitch implements InvoicerAccountSwi
             throw new InvalidArgumentException('Switching the invoicer account needs a reason.');
         }
 
-        $this->database->connection()->transaction(function () use ($accountId, $reason): void {
+        // The adapter and its credential are the deployment's, not the
+        // account's, until `@venture/kms` holds per-account secrets
+        // (HUMAN-QUEUE #22).
+        $driver = (string) Config::get('ventpay.invoicing.driver', 'null');
+
+        // HUMAN-QUEUE #95 (a), owner decision 2026-10-01: for a REAL
+        // provider the switch is forbidden outright, until #22 — not only
+        // across providers (below), but between two accounts of the SAME
+        // provider too. A real provider's credential is one per install, so
+        // every row of that provider issues through the exact same
+        // credential; "activating" a different row would only move which
+        // row ventPay calls active, not reach a different account at the
+        // provider. The null driver is the one exception: nothing is issued
+        // anywhere, so nothing is misattributed.
+        if ($driver !== 'null') {
+            throw InvoicerAccountSwitchForbidden::untilKmsIsLive($driver);
+        }
+
+        $this->database->connection()->transaction(function () use ($accountId, $reason, $driver): void {
             // Every account of the tenant, locked: two owners switching at once
             // must not leave two active or none.
             $accounts = $this->database->connection()->table('invoicer_accounts')->lockForUpdate()->get(['id', 'provider', 'active']);
@@ -41,12 +60,6 @@ final readonly class DatabaseInvoicerAccountSwitch implements InvoicerAccountSwi
             if ($target === null) {
                 throw new InvalidArgumentException("No invoicer account {$accountId} in this tenant.");
             }
-
-            // The adapter and its credential are the deployment's, not the
-            // account's, until `@venture/kms` holds per-account secrets
-            // (HUMAN-QUEUE #22): an account of another provider would have its
-            // documents issued through the wrong one.
-            $driver = (string) Config::get('ventpay.invoicing.driver', 'null');
 
             if ((string) $target->provider !== $driver) {
                 throw new InvalidArgumentException(sprintf(
