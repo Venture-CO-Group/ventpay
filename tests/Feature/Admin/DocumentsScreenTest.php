@@ -243,10 +243,10 @@ it('NYITOTT: a tartozás a jóváírással csökkentett fennálló', function ()
     $doc = document_props($this, $id);
     $row = $this->withSession($this->session)->get('/admin/documents')->viewData('page')['props']['documents'][0];
 
-    expect($doc['owed'])->toBe(Money::of(15_510, $huf)->formatted())
+    expect($doc['owed'])->toBe(Money::of(15_510, $huf)->displayIn('en'))
         ->and($doc['creditedAfterPayment'])->toBeNull()
         ->and($doc['writtenOff'])->toBeNull()
-        ->and($row['owed'])->toBe(Money::of(15_510, $huf)->formatted());
+        ->and($row['owed'])->toBe(Money::of(15_510, $huf)->displayIn('en'));
 });
 
 it('FIZETVE: nincs tartozás', function () {
@@ -256,7 +256,7 @@ it('FIZETVE: nincs tartozás', function () {
     $doc = document_props($this, $id);
     $row = $this->withSession($this->session)->get('/admin/documents')->viewData('page')['props']['documents'][0];
 
-    expect($doc['owed'])->toBe(Money::of(0, app(Currencies::class)->get('HUF'))->formatted())
+    expect($doc['owed'])->toBe(Money::of(0, app(Currencies::class)->get('HUF'))->displayIn('en'))
         ->and($doc['creditedAfterPayment'])->toBeNull()
         ->and($row['owed'])->toBe($doc['owed']);
 });
@@ -280,9 +280,9 @@ it('FIZETVE, UTÁNA JÓVÁÍRVA: nincs tartozás, és a jóváírás TÉNYKÉNT 
     $doc = document_props($this, $id);
     $row = $this->withSession($this->session)->get('/admin/documents')->viewData('page')['props']['documents'][0];
 
-    expect($doc['owed'])->toBe(Money::of(0, $huf)->formatted())
-        ->and($doc['creditedAfterPayment'])->toBe(Money::of(1_000, $huf)->formatted())
-        ->and($row['creditedAfterPayment'])->toBe(Money::of(1_000, $huf)->formatted())
+    expect($doc['owed'])->toBe(Money::of(0, $huf)->displayIn('en'))
+        ->and($doc['creditedAfterPayment'])->toBe(Money::of(1_000, $huf)->displayIn('en'))
+        ->and($row['creditedAfterPayment'])->toBe(Money::of(1_000, $huf)->displayIn('en'))
         ->and($doc)->not->toHaveKey('refundDue');
 });
 
@@ -290,7 +290,7 @@ it('ÉRVÉNYTELEN: nincs tartozás — soha nem is volt', function () {
     $id = ($this->finalized)();
     app(BillingDocuments::class)->void($id, 'teszt');
 
-    expect(document_props($this, $id)['owed'])->toBe(Money::of(0, app(Currencies::class)->get('HUF'))->formatted());
+    expect(document_props($this, $id)['owed'])->toBe(Money::of(0, app(Currencies::class)->get('HUF'))->displayIn('en'));
 });
 
 it('LEÍRVA: a tartozás nem nulla, hanem MÁS kategória; a leírt nettó és a váró ÁFA külön áll', function () {
@@ -315,8 +315,8 @@ it('LEÍRVA: a tartozás nem nulla, hanem MÁS kategória; a leírt nettó és a
 
     expect($before['owed'])->toBeNull()
         ->and($before['owedLabel'])->toBe('written_off')
-        ->and($before['writtenOff'])->toBe(Money::of(13_000, $huf)->formatted())
-        ->and($before['taxAwaitingReversal'])->toBe(Money::of(3_510, $huf)->formatted())
+        ->and($before['writtenOff'])->toBe(Money::of(13_000, $huf)->displayIn('en'))
+        ->and($before['taxAwaitingReversal'])->toBe(Money::of(3_510, $huf)->displayIn('en'))
         ->and($after['taxAwaitingReversal'])->toBeNull()
         ->and($row['owed'])->toBeNull()
         ->and($row['taxAwaitingReversal'])->toBeNull();
@@ -328,7 +328,7 @@ it('LEÍRVA, visszafordítás ELŐTT: a lista is mutatja a váró ÁFÁ-t', func
 
     $row = $this->withSession($this->session)->get('/admin/documents')->viewData('page')['props']['documents'][0];
 
-    expect($row['taxAwaitingReversal'])->toBe(Money::of(3_510, app(Currencies::class)->get('HUF'))->formatted());
+    expect($row['taxAwaitingReversal'])->toBe(Money::of(3_510, app(Currencies::class)->get('HUF'))->displayIn('en'));
 });
 
 it('PISZKOZAT: a tartozás NINCS még — nem nulla, hanem nem értelmezett', function () {

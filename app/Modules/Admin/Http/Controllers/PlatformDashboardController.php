@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Http\Controllers;
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use App\Modules\Reporting\Domain\Contracts\RevenueReport;
 use App\Modules\Reporting\Domain\UnreportableCharge;
 use Illuminate\Support\Facades\Date;
@@ -91,8 +92,8 @@ final class PlatformDashboardController
             // Said out loud, not swallowed. A total that quietly omits a
             // tenant is worse than one that names the omission.
             'unreadable' => $failed,
-            'monthly' => ['formatted' => $monthly->formatted(), 'minor' => $monthly->amountMinor],
-            'annual' => ['formatted' => $annual->formatted(), 'minor' => $annual->amountMinor],
+            'monthly' => ['formatted' => $monthly->displayIn(MoneyDisplay::requestLocale()), 'minor' => $monthly->amountMinor],
+            'annual' => ['formatted' => $annual->displayIn(MoneyDisplay::requestLocale()), 'minor' => $annual->amountMinor],
             'asOf' => $now->toIso8601String(),
         ]);
     }

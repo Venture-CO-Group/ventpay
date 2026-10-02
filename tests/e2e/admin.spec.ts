@@ -39,7 +39,9 @@ const screens: Array<{ path: string; shows?: string }> = [
   { path: '/admin/payments', shows: 'Példa Ügyfél Kft.' },
   { path: '/admin/dunning', shows: 'Példa Ügyfél Kft.' },
   // The seeder books the open invoice: receivable, revenue, output VAT.
-  { path: '/admin/ledger', shows: '11900 HUF' },
+  // Localized (HUMAN-QUEUE #98): grouped, with the browser's own `en`
+  // Accept-Language — `MoneyDisplay`, not the old ungrouped `Money::formatted()`.
+  { path: '/admin/ledger', shows: 'HUF 11,900' },
   { path: '/admin/tokens', shows: 'Példa Ügyfél Kft.' },
   { path: '/admin/connectors', shows: 'Példa sandbox' },
   // The seeder's own writes leave audit rows (the token wallet debit).

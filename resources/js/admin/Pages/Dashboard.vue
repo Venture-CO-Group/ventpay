@@ -293,6 +293,10 @@ const stateLabel = (state: string) => (te(`state.${state}`) ? t(`state.${state}`
 
 .dash__flag--on {
   background: var(--vt-color-success);
+  /* TODO @venture-co-group/design: --vt-on-success — this surface has no
+     contrast-safe text token of its own (HUMAN-QUEUE #98). `--vt-color-neutral-0`
+     is a stand-in, not a decision: it happens to read on today's success
+     colour, and nothing ties the two together if either one moves. */
   color: var(--vt-color-neutral-0);
 }
 

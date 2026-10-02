@@ -13,6 +13,7 @@ use App\Modules\Invoicing\Domain\Contracts\FiscalRecords;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalRecord;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -70,6 +71,7 @@ final class DocumentController
 
         $ref = $found['ref'];
         $tax = $found['tax'];
+        $locale = MoneyDisplay::requestLocale();
 
         return Inertia::render('Document', [
             'tenant' => $tenantId,
@@ -83,14 +85,14 @@ final class DocumentController
                 'finalizedAt' => $ref->finalizedAt?->toDateString(),
                 'voidedAt' => $ref->voidedAt?->toDateString(),
                 'writtenOffAt' => $ref->writtenOffAt?->toDateString(),
-                'subtotal' => $ref->subtotal->formatted(),
-                'discount' => $ref->discount->formatted(),
-                'tax' => $ref->tax->formatted(),
-                'total' => $ref->total->formatted(),
-                'credited' => $ref->credited->formatted(),
+                'subtotal' => $ref->subtotal->displayIn($locale),
+                'discount' => $ref->discount->displayIn($locale),
+                'tax' => $ref->tax->displayIn($locale),
+                'total' => $ref->total->displayIn($locale),
+                'credited' => $ref->credited->displayIn($locale),
                 // Read per status — see `DocumentBalance`. Null means "not a
                 // question yet" (a draft owes nothing YET) or "nothing here".
-                'owed' => $found['balance']->owed?->formatted(),
+                'owed' => $found['balance']->owed?->displayIn($locale),
                 // WHY `owed` is null, said by the server: the page must not
                 // guess from the status, or a future null-owed status would
                 // silently read as "not a claim yet".
@@ -99,17 +101,17 @@ final class DocumentController
                     $ref->status === DocumentStatus::Uncollectible => 'written_off',
                     default => null,
                 },
-                'creditedAfterPayment' => $found['balance']->creditedAfterPayment?->formatted(),
-                'writtenOff' => $found['balance']->writtenOff?->formatted(),
-                'taxAwaitingReversal' => $found['balance']->taxAwaitingReversal?->formatted(),
+                'creditedAfterPayment' => $found['balance']->creditedAfterPayment?->displayIn($locale),
+                'writtenOff' => $found['balance']->writtenOff?->displayIn($locale),
+                'taxAwaitingReversal' => $found['balance']->taxAwaitingReversal?->displayIn($locale),
             ],
             'lines' => array_map(fn (DocumentLine $line): array => [
                 'lineNumber' => $line->lineNumber,
                 'kind' => $line->kind->value,
                 'quantity' => $line->quantity,
-                'unitAmount' => $line->unitAmount->formatted(),
-                'amount' => $line->amount->formatted(),
-                'taxAmount' => $line->taxAmount->formatted(),
+                'unitAmount' => $line->unitAmount->displayIn($locale),
+                'amount' => $line->amount->displayIn($locale),
+                'taxAmount' => $line->taxAmount->displayIn($locale),
                 'periodStart' => $line->periodStart->toDateString(),
                 'periodEnd' => $line->periodEnd->toDateString(),
             ], $found['lines']),
@@ -140,11 +142,11 @@ final class DocumentController
             'payments' => array_map(fn (array $pair): array => [
                 'id' => $pair[0]->id,
                 'state' => $pair[0]->state->value,
-                'amount' => $pair[0]->amount->formatted(),
+                'amount' => $pair[0]->amount->displayIn($locale),
                 'settledAt' => $pair[0]->settledAt?->toDateString(),
-                'refunded' => $pair[1]->refunded->formatted(),
-                'refundsInFlight' => $pair[1]->refundsInFlight->formatted(),
-                'withheld' => $pair[1]->withheld->formatted(),
+                'refunded' => $pair[1]->refunded->displayIn($locale),
+                'refundsInFlight' => $pair[1]->refundsInFlight->displayIn($locale),
+                'withheld' => $pair[1]->withheld->displayIn($locale),
                 'attention' => $pair[1]->needsAttention(),
             ], $found['payments']),
         ]);

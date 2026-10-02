@@ -9,6 +9,7 @@ use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -48,6 +49,8 @@ final class PaymentsController
             ];
         });
 
+        $locale = MoneyDisplay::requestLocale();
+
         return Inertia::render('Payments', [
             'tenant' => $tenantId,
             'state' => $state?->value,
@@ -58,7 +61,7 @@ final class PaymentsController
                 'customerName' => $names[$payment->customerId] ?? null,
                 // The rail reads this and nothing else.
                 'state' => $payment->state->value,
-                'amount' => $payment->amount->formatted(),
+                'amount' => $payment->amount->displayIn($locale),
                 'failureCode' => $payment->failureCode,
                 'settledAt' => $payment->settledAt?->toDateString(),
                 'createdAt' => $payment->createdAt?->toDateString(),

@@ -11,6 +11,7 @@ use App\Modules\Ledger\Domain\Contracts\LedgerBalances;
 use App\Modules\Ledger\Domain\Contracts\LedgerBrowse;
 use App\Modules\Ledger\Domain\LedgerAccount;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -46,6 +47,8 @@ final class LedgerController
             $chart[$account->code] = $account;
         }
 
+        $locale = MoneyDisplay::requestLocale();
+
         return Inertia::render('Ledger', [
             'tenant' => $tenantId,
             'provisional' => $provisional,
@@ -66,9 +69,9 @@ final class LedgerController
                 // A SIDE AND A MAGNITUDE, not a signed number. Debit minus
                 // credit made every revenue, liability and equity balance
                 // negative; "−12 M revenue" read aloud is a loss.
-                'balance' => $b->balance->absolute()->formatted(),
+                'balance' => $b->balance->absolute()->displayIn($locale),
                 'side' => self::side($b->balance),
-                'hufBalance' => $b->hufBalance->absolute()->formatted(),
+                'hufBalance' => $b->hufBalance->absolute()->displayIn($locale),
                 'hufSide' => self::side($b->hufBalance),
                 'lineCount' => $b->lineCount,
             ], $rows),

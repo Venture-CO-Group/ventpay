@@ -25,6 +25,17 @@ use Illuminate\Support\Facades\Config;
  *
  * A listed field whose value is an array is dropped: the lists record flat
  * fields, and nothing nested has been decided on.
+ *
+ * NO `display` FIELD, EVER (HUMAN-QUEUE #98, owner decision 2026-10-01). The
+ * `/v1` `display` field (a localized, human-readable form of a `Money`) is
+ * additive on request/response pairs, where a language was negotiated for
+ * THIS caller's THIS request. A webhook has neither: it is recorded once and
+ * may be delivered, retried or re-read long after, by a worker that never
+ * had a request to negotiate a language on. Every money field reaching this
+ * allow-list is a flat `amount_minor`/`currency` pair for that reason — never
+ * a `Money::toArrayLocalized()` — and `display` names no event's field list,
+ * so even a future payload that carried one would be dropped the same way
+ * any other un-allowlisted field is (`tests/Contract/PublishedWebhookPayloadsTest.php`).
  */
 final readonly class PublishedPayload
 {

@@ -7,6 +7,7 @@ namespace App\Modules\Reporting\Http\Controllers;
 use App\Modules\Ledger\Domain\Query\JournalEntryRow;
 use App\Modules\Ledger\Domain\Query\JournalLineRow;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use App\Modules\Platform\Http\Problem\Problem;
 use App\Modules\Reporting\Domain\Contracts\LedgerReport;
 use App\Modules\Reporting\Domain\Contracts\RevenueReport;
@@ -47,8 +48,8 @@ final class ReportingController extends Controller
             'annual' => self::amounts($snapshot->annual),
             'at_risk' => self::amounts($snapshot->atRisk),
             'ending' => self::amounts($snapshot->ending),
-            'monthly_huf' => $snapshot->monthlyHuf->toArray(),
-            'annual_huf' => $snapshot->annualHuf->toArray(),
+            'monthly_huf' => $snapshot->monthlyHuf->toArrayLocalized(MoneyDisplay::requestLocale()),
+            'annual_huf' => $snapshot->annualHuf->toArrayLocalized(MoneyDisplay::requestLocale()),
             'fx' => [
                 // What made the forint figures. Without it a number that moved
                 // because the rate moved is indistinguishable from a business
@@ -150,12 +151,17 @@ final class ReportingController extends Controller
     }
 
     /**
+     * `display` rides beside the raw shape, additively (HUMAN-QUEUE #98) —
+     * the request's own language, never a value a client parses back.
+     *
      * @param  array<string, Money>  $amounts
      * @return array<string, array<string, int|string>>
      */
     private static function amounts(array $amounts): array
     {
-        return array_map(fn (Money $money): array => $money->toArray(), $amounts);
+        $locale = MoneyDisplay::requestLocale();
+
+        return array_map(fn (Money $money): array => $money->toArrayLocalized($locale), $amounts);
     }
 
     /**

@@ -9,6 +9,7 @@ use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
 use App\Modules\Billing\Domain\Documents\DocumentRef;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Customers\Domain\Contracts\CustomerBrowse;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -57,6 +58,8 @@ final class DocumentsController
             ];
         });
 
+        $locale = MoneyDisplay::requestLocale();
+
         return Inertia::render('Documents', [
             'tenant' => $tenantId,
             'status' => $status?->value,
@@ -68,8 +71,8 @@ final class DocumentsController
                 'periodStart' => $document->periodStart->toDateString(),
                 'periodEnd' => $document->periodEnd->toDateString(),
                 'finalizedAt' => $document->finalizedAt?->toDateString(),
-                'total' => $document->total->formatted(),
-                'owed' => $balances[$document->id]->owed?->formatted(),
+                'total' => $document->total->displayIn($locale),
+                'owed' => $balances[$document->id]->owed?->displayIn($locale),
                 // WHY `owed` is null, said by the server: the page must not
                 // guess from the status, or a future null-owed status would
                 // silently read as "not a claim yet".
@@ -78,10 +81,10 @@ final class DocumentsController
                     $document->status === DocumentStatus::Uncollectible => 'written_off',
                     default => null,
                 },
-                'creditedAfterPayment' => $balances[$document->id]->creditedAfterPayment?->formatted(),
+                'creditedAfterPayment' => $balances[$document->id]->creditedAfterPayment?->displayIn($locale),
                 // On the list too, not only in the detail: a written-off
                 // document with tax still on the receivable is work for a person.
-                'taxAwaitingReversal' => $balances[$document->id]->taxAwaitingReversal?->formatted(),
+                'taxAwaitingReversal' => $balances[$document->id]->taxAwaitingReversal?->displayIn($locale),
             ], $page->documents),
             'nextCursor' => $page->nextCursor,
         ]);

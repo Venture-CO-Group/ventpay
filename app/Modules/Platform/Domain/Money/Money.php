@@ -209,6 +209,29 @@ final readonly class Money implements Arrayable, JsonSerializable
     }
 
     /**
+     * A human-readable form in the given locale's own grouping, decimal
+     * separator and currency symbol placement (HUMAN-QUEUE #98) — what the
+     * `/v1` `display` field carries, never what a client parses back.
+     */
+    public function displayIn(string $locale): string
+    {
+        return MoneyDisplay::format($this, $locale);
+    }
+
+    /**
+     * `toArray()` plus `display`, additively: `toArray()` itself stays
+     * exactly what it was, because it has no parameter to carry a locale with
+     * and `Arrayable`'s automatic conversion (a `Collection` holding a
+     * `Money`) depends on that two-key shape never growing one.
+     *
+     * @return array{amount_minor: int, currency: string, display: string}
+     */
+    public function toArrayLocalized(string $locale): array
+    {
+        return [...$this->toArray(), 'display' => $this->displayIn($locale)];
+    }
+
+    /**
      * @return array{amount_minor: int, currency: string}
      */
     public function jsonSerialize(): array

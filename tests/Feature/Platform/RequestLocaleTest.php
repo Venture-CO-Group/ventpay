@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Tests\Concerns\RefreshesSchema;
@@ -18,6 +19,15 @@ beforeEach(function () {
     Route::post('/_test/validated', function (Request $request): array {
         return $request->validate(['amount_minor' => ['required', 'integer']]);
     });
+
+    // A szöveges nyelv (fordítás-korlátos) és a pénz-megjelenítés nyelve
+    // (HUMAN-QUEUE #98) KÉT KÜLÖN negociáció — ez a próba mindkettőt
+    // visszaolvassa EGY kérésből, ahelyett hogy csak a `Content-Language`
+    // fejlécre hagyatkozna, ami kizárólag a szöveges oldalt mondja ki.
+    Route::get('/_test/locales', fn (): array => [
+        'wording' => app()->getLocale(),
+        'display' => MoneyDisplay::requestLocale(),
+    ]);
 });
 
 it('magyar hívónak magyar validációs üzenet — a típus és a mezőnév változatlan', function () {
@@ -61,4 +71,33 @@ it('a le nem fordított első választás után a LEFORDÍTOTT második nyer —
     $this->postJson('/_test/validated', [], ['Accept-Language' => 'de-DE,de;q=0.9,hu;q=0.8'])
         ->assertHeader('Content-Language', 'hu')
         ->assertJsonPath('errors.amount_minor.0', 'A(z) amount minor mező kötelező.');
+});
+
+it('a kevert fejléc szétválasztja a két negociációt: a szöveg a FORDÍTOTT nyelvre esik, a pénz megjelenítése a legmagasabb rangú TÁMOGATOTT nyelvre', function () {
+    // Ugyanaz a fejléc, mint a fenti teszté — de itt a `MoneyDisplay`
+    // oldalát is megnézzük, nem csak a `Content-Language`-et. A német nincs
+    // lefordítva (a szöveg ezért magyarra esik vissza), de a CLDR ismeri a
+    // német számformázást, tehát a pénz megjelenítése NEM esik vissza — a
+    // kérő első, legmagasabb rangú kérése nyer.
+    $response = $this->getJson('/_test/locales', ['Accept-Language' => 'de-DE,de;q=0.9,hu;q=0.8']);
+
+    $response->assertHeader('Content-Language', 'hu')
+        ->assertJsonPath('wording', 'hu')
+        ->assertJsonPath('display', 'de');
+});
+
+it('a display-locale kötés a konténer SCOPED listáján van, nem csak egy ki nem ürülő instance', function () {
+    // Fehér doboz: a `MoneyDisplay::REQUEST_LOCALE`-nak a konténer saját
+    // `scopedInstances` listáján kell szerepelnie, mert Octane EZEN a listán
+    // át üríti a kötéseket a kérések között (`forgetScopedInstances()`), és
+    // Horizon a jobok között ugyanígy — egy sima `$app->instance(...)` ezen a
+    // listán kívül marad, és egy hosszú életű workerben soha nem ürülne ki
+    // magától. Nem lehet Octane-t indítani ebben a tesztben, de az, amire
+    // Octane támaszkodna, közvetlenül megnézhető.
+    $this->getJson('/_test/locales', ['Accept-Language' => 'de'])
+        ->assertJsonPath('display', 'de');
+
+    $scoped = (new ReflectionProperty(app(), 'scopedInstances'))->getValue(app());
+
+    expect($scoped)->toContain(MoneyDisplay::REQUEST_LOCALE);
 });

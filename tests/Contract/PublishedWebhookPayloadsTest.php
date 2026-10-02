@@ -97,6 +97,56 @@ it('nem publikálható esemény semmit nem visz ki', function () {
     expect((new PublishedPayload)->of('tokens.consumed', ['wallet_id' => 'w', 'amount_minor' => 1]))->toBe([]);
 });
 
+/**
+ * HUMAN-QUEUE #98 (owner decision, 2026-10-01): `display` is a `/v1` field,
+ * not a webhook one.
+ *
+ * A webhook event has no REQUEST — nobody sent an `Accept-Language` the
+ * dispatcher could answer in, and the event may be delivered hours after it
+ * was recorded, redelivered after a provider retry, or read by a worker with
+ * no notion of a caller's language at all. `display`'s own OpenAPI
+ * description says a client must not parse it; a webhook body a consumer app
+ * stores and later shows a human is exactly the kind of place that
+ * temptation would land hardest, in a language that was never theirs to
+ * begin with.
+ *
+ * NO CODE ENFORCES THIS DIRECTLY, and none needs to: `PublishedPayload` is
+ * already an ALLOW list (HUMAN-QUEUE #64), and nothing in
+ * `ventpay.webhooks.published_fields` names `display` — so even an event
+ * payload that carried one (today, none does: every money field reaching the
+ * outbox is a flat `amount_minor`/`currency` pair, never a `Money` object's
+ * `toArrayLocalized()`) would have it dropped the same way an
+ * un-allowlisted field always is. These two tests are that guarantee, read
+ * back from the configuration rather than asserted in prose alone.
+ */
+it('egyetlen rögzített listán sincs display mező — a webhooknak nincs kérés-nyelve', function () {
+    $named = [];
+
+    foreach (published_fields() as $event => $fields) {
+        if (in_array('display', $fields, true)) {
+            $named[] = $event;
+        }
+    }
+
+    expect($named)->toBe([], 'A display mezőt rögzítő esemény: '.implode(', ', $named));
+});
+
+it('egy display mezőt hordozó payloadot is kiszűr — nem publikált, amíg senki nem vette fel a listára', function () {
+    $published = (new PublishedPayload)->of('payment.succeeded', [
+        'payment_id' => 'p-1',
+        'billing_document_id' => 'doc-1',
+        'customer_id' => 'c-1',
+        'amount_minor' => 1_000,
+        'currency' => 'HUF',
+        // Ha valaha egy kibocsátó a Money::toArrayLocalized() alakját adná
+        // tovább a payloadba, ez a mező menne ki vele — és marad kint, amíg
+        // a `published_fields` nem nevezi meg.
+        'display' => 'HUF 1,000',
+    ]);
+
+    expect(array_keys($published))->toBe(['payment_id', 'billing_document_id', 'customer_id', 'amount_minor', 'currency']);
+});
+
 it('egyetlen rögzített lista sem nevez meg belső könyvelési mezőt', function () {
     $leaks = [];
 

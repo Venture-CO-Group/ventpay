@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use App\Modules\Reporting\Domain\Contracts\RevenueReport;
 use App\Modules\Reporting\Domain\Contracts\SubscriptionsReport;
 use Illuminate\Support\Facades\Config;
@@ -20,9 +21,11 @@ use Inertia\Response;
  * convenience (CLAUDE.md §11). A front end that formats money has to know
  * each currency's exponent, and the moment it knows that it can also be wrong
  * about it — HUF with two decimals is a hundredfold error displayed to the
- * person whose job is to notice hundredfold errors. So `Money::formatted()`
- * does it once, on the side that owns the currency registry, and the screen
- * renders a string it cannot misinterpret.
+ * person whose job is to notice hundredfold errors. So `MoneyDisplay` (the
+ * same formatter the `/v1` `display` field uses, HUMAN-QUEUE #98) does it
+ * once, on the side that owns the currency registry, grouped and localized
+ * for the admin's own request language, and the screen renders a string it
+ * cannot misinterpret.
  *
  * THE MINOR UNITS TRAVEL TOO, and not for arithmetic: a chart needs a number
  * to scale a bar by. They are integers, named so nobody mistakes them for
@@ -153,7 +156,10 @@ final class DashboardController
     private function money(Money $money): array
     {
         return [
-            'formatted' => $money->formatted(),
+            // Localized (HUMAN-QUEUE #98), in the admin's own request
+            // language — `Money::formatted()` is for logs and fixtures, not
+            // a screen.
+            'formatted' => $money->displayIn(MoneyDisplay::requestLocale()),
             // For scaling a bar, never for adding up. An integer, so a client
             // that tried would at least not do it in floating point.
             'minor' => $money->amountMinor,
