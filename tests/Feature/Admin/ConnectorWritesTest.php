@@ -162,6 +162,20 @@ it('valódi szolgáltatónál a számlázófiók-váltás TILTOTT a #22-ig — a
         ->and(DB::table('audit_logs')->where('action', 'invoicer_account.activated')->count())->toBe(0);
 });
 
+it('az ELSŐ számlázófiók-aktiválás valódi szolgáltatónál is engedett — nincs mitől váltani (HUMAN-QUEUE #95 a, PR #101 review SHOULD 6)', function () {
+    config()->set('ventpay.invoicing.driver', 'szamlazz');
+
+    // Egyetlen fiók sincs AKTÍVVÁ jelölve — ez nem váltás, hanem az első
+    // kijelölés, tehát valódi szolgáltatónál is engedett.
+    $first = ($this->invoicer)(false, 'szamlazz');
+
+    ($this->post)("/admin/connectors/invoicers/{$first}/activate", 'owner', ['reason' => 'Az első kiállító fiók beállítása.'])
+        ->assertRedirect('/admin/connectors');
+
+    expect(DB::table('invoicer_accounts')->where('id', $first)->value('active'))->toBeTrue()
+        ->and(DB::table('audit_logs')->where('action', 'invoicer_account.activated')->count())->toBe(1);
+});
+
 it('a képernyő mutatja a leállítást és az okát', function () {
     ($this->post)("/admin/connectors/gateways/{$this->gatewayId}/stop", 'owner');
 

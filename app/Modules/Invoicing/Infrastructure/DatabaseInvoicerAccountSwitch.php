@@ -38,19 +38,6 @@ final readonly class DatabaseInvoicerAccountSwitch implements InvoicerAccountSwi
         // (HUMAN-QUEUE #22).
         $driver = (string) Config::get('ventpay.invoicing.driver', 'null');
 
-        // HUMAN-QUEUE #95 (a), owner decision 2026-10-01: for a REAL
-        // provider the switch is forbidden outright, until #22 — not only
-        // across providers (below), but between two accounts of the SAME
-        // provider too. A real provider's credential is one per install, so
-        // every row of that provider issues through the exact same
-        // credential; "activating" a different row would only move which
-        // row ventPay calls active, not reach a different account at the
-        // provider. The null driver is the one exception: nothing is issued
-        // anywhere, so nothing is misattributed.
-        if ($driver !== 'null') {
-            throw InvoicerAccountSwitchForbidden::untilKmsIsLive($driver);
-        }
-
         $this->database->connection()->transaction(function () use ($accountId, $reason, $driver): void {
             // Every account of the tenant, locked: two owners switching at once
             // must not leave two active or none.
@@ -75,6 +62,23 @@ final readonly class DatabaseInvoicerAccountSwitch implements InvoicerAccountSwi
             }
 
             $previous = $accounts->firstWhere('active', true);
+
+            // HUMAN-QUEUE #95 (a), owner decision 2026-10-01 (PR #101
+            // review, SHOULD 6): forbidden for a REAL provider only when
+            // this IS a switch — an active account already exists, and
+            // this would move away from it. A real provider's credential is
+            // one per install, so every row of that provider issues through
+            // the exact same credential; moving which row is "active" would
+            // only move which row ventPay calls active, not reach a
+            // different account at the provider. The FIRST activation, with
+            // no active account yet, is not a switch — there is nothing to
+            // misattribute away from — so it is allowed even on a real
+            // provider; the null driver stays the only exception once an
+            // account IS already active.
+            if ($driver !== 'null' && $previous !== null) {
+                throw InvoicerAccountSwitchForbidden::untilPerAccountCredentials($driver);
+            }
+
             $now = Date::now();
 
             // Off first: at most one active account is an index, and the order

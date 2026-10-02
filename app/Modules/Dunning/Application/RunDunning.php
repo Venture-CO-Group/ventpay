@@ -374,6 +374,13 @@ final readonly class RunDunning
      * first pass after resuming step straight to the bottom of the ladder,
      * with not one charge attempted — the owner's switch, not the customer,
      * caused every one of those days.
+     *
+     * NIT (PR #101 review): `$effectiveStart` is shifted by whole SECONDS,
+     * then floored to a calendar day in the tenant's own timezone — the same
+     * two-step the day count already took before this packet. That floor can
+     * delay a step by up to one day beyond the exact second the exclusion
+     * would otherwise allow, never bring one forward: always in the
+     * customer's favour, never against them.
      */
     private function walkTheLadder(Carbon $now): int
     {

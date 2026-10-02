@@ -23,6 +23,11 @@ uses(RefreshesSchema::class);
  * ladder's excluded stopped time need the whole history, not just today's.
  */
 beforeEach(function () {
+    // The charging driver this deployment actually uses — `intervals()` is
+    // filtered to it (PR #101 review, BLOCKING B2), the same predicate
+    // `DatabasePayments::takesNewCharges()` uses.
+    config()->set('ventpay.payments.driver', 'stripe');
+
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha Kft.', 'timezone' => 'Europe/Budapest']);
     $this->context->bind($this->tenant->id);
@@ -50,7 +55,7 @@ it('a tábla egyetlen oszlopa sem tarthat titkot, és kizárólag insert-et enge
     sort($columns);
 
     expect($columns)->toBe([
-        'created_at', 'event', 'gateway_account_id', 'id', 'occurred_at', 'tenant_id', 'updated_at',
+        'created_at', 'event', 'gateway_account_id', 'id', 'occurred_at', 'seq', 'tenant_id', 'updated_at',
     ]);
 
     $privileges = DB::table('information_schema.role_table_grants')
@@ -124,4 +129,54 @@ it('másik bérlő history-ja nem látszik', function () {
 
     expect(app(GatewayStopHistory::class)->intervals())->toBe([])
         ->and(DB::table('gateway_account_stops')->count())->toBe(0);
+});
+
+it('egy NEM TERHELŐ fiók leállása nem kerül az intervallumok közé (HUMAN-QUEUE #95, PR #101 review BLOCKING B2)', function () {
+    // A telepítés 'stripe'-on keresztül terhel (lásd a beforeEach-et); egy
+    // 'simplepay' fiók leállása soha nem érintett egyetlen terhelést sem itt
+    // — ugyanaz a predikátum, mint a `DatabasePayments::takesNewCharges()`.
+    $otherAccountId = (string) Str::uuid();
+    DB::table('gateway_accounts')->insert([
+        'id' => $otherAccountId, 'tenant_id' => $this->tenant->id, 'provider' => 'simplepay',
+        'external_account_id' => 'acct_other', 'livemode' => false, 'credential_source' => 'env',
+        'display_name' => 'Alpha SimplePay', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $this->switch->stopNewCharges($otherAccountId, 'simplepay karbantartás');
+    $this->switch->stopNewCharges($this->accountId, 'stripe karbantartás');
+
+    $intervals = $this->history->intervals();
+
+    expect($intervals)->toHaveCount(1);
+    // Csak a stripe fiók leállása — nincs mód a sima equals-ra, mert a
+    // StopInterval nem hordozza a fiók azonosítóját, de egyetlen sor van,
+    // és az imént a stripe fiókot állítottuk le utoljára, tehát ez az.
+});
+
+it('két esemény ugyanabban a pillanatban a `seq` szerint rendeződik, nem véletlen azonosító szerint (PR #101 review, SHOULD 3)', function () {
+    $frozen = Carbon::parse('2026-05-01T00:00:00Z');
+    Carbon::setTestNow($frozen);
+
+    // Leállítás és visszaengedés UGYANABBAN a fagyasztott pillanatban — pont
+    // az eset, amiben `occurred_at` egyedül nem dönt a két esemény sorrendjéről,
+    // és egy véletlen `id` szerinti rendezés a `stopped`-et a `resumed` UTÁN is
+    // sorolhatná, amivel a visszaengedés egy SOHA meg nem nyílt intervallumot
+    // zárna le.
+    $this->switch->stopNewCharges($this->accountId, 'leáll');
+    $this->switch->resumeNewCharges($this->accountId, 'visszaengedve');
+
+    $rows = DB::table('gateway_account_stops')->orderBy('occurred_at')->orderBy('seq')->get();
+
+    expect($rows)->toHaveCount(2)
+        ->and((string) $rows[0]->occurred_at)->toBe((string) $rows[1]->occurred_at)
+        ->and((int) $rows[0]->seq)->toBeLessThan((int) $rows[1]->seq)
+        ->and($rows[0]->event)->toBe('stopped')
+        ->and($rows[1]->event)->toBe('resumed');
+
+    // Egy LEZÁRT (nem nyitott) intervallum — a `seq` rendezése nélkül ez a
+    // pár fordítva is párosodhatna.
+    $intervals = $this->history->intervals();
+
+    expect($intervals)->toHaveCount(1)
+        ->and($intervals[0]->resumedAt)->not->toBeNull();
 });

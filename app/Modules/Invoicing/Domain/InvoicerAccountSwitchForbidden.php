@@ -22,7 +22,7 @@ use RuntimeException;
  */
 final class InvoicerAccountSwitchForbidden extends RuntimeException implements Conflict
 {
-    public static function untilKmsIsLive(string $driver): self
+    public static function untilPerAccountCredentials(string $driver): self
     {
         return new self(
             "Switching the active invoicer account is forbidden for the '{$driver}' provider until "

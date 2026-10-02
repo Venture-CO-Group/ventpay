@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Infrastructure;
 use App\Modules\Billing\Domain\Contracts\BillingCycleDocuments;
 use App\Modules\Billing\Domain\Documents\DocumentSource;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Billing\Domain\Documents\OpenDocumentWindow;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -220,9 +221,14 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
     // `finalized_at`, and on that clock alone it would be charged for a period
     // that ended months back: the very mass charge the window exists to stop
     // (second reviewer, PR #64).
+    //
+    // CANDIDATES, not the final answer (PR #101 review, BLOCKING B1): `$since`
+    // here is the cycle's own PREFILTER, widened by the tenant's whole stop
+    // history — the actual per-document decision, against each document's
+    // OWN overlap with that history, is the caller's.
     public function openFinalizedSince(Carbon $since): array
     {
-        return $this->ids($this->table('billing_documents')
+        return $this->windowRows($this->table('billing_documents')
             ->where('status', DocumentStatus::Open->value)
             ->whereNotNull('subscription_id')
             ->where('finalized_at', '>=', $since)
@@ -231,7 +237,7 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
 
     public function openFinalizedBefore(Carbon $before): array
     {
-        return $this->ids($this->table('billing_documents')
+        return $this->windowRows($this->table('billing_documents')
             ->where('status', DocumentStatus::Open->value)
             ->whereNotNull('subscription_id')
             ->where(fn (Builder $query) => $query
@@ -301,6 +307,25 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
     {
         return $query->orderBy('created_at')->orderBy('id')->pluck('id')
             ->map(fn (mixed $id): string => (string) $id)->values()->all();
+    }
+
+    /**
+     * Candidate open documents, with both clocks the caller's own per-document
+     * window decision needs (PR #101 review, BLOCKING B1).
+     *
+     * @return list<OpenDocumentWindow>
+     */
+    private function windowRows(Builder $query): array
+    {
+        return $query->orderBy('created_at')->orderBy('id')
+            ->get(['id', 'finalized_at', 'period_end'])
+            ->map(fn (object $row): OpenDocumentWindow => new OpenDocumentWindow(
+                id: (string) $row->id,
+                finalizedAt: Carbon::parse((string) $row->finalized_at),
+                periodEnd: Carbon::parse((string) $row->period_end),
+            ))
+            ->values()
+            ->all();
     }
 
     private function table(string $table): Builder

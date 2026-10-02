@@ -229,13 +229,19 @@ it('az ablakon kívüli, soha nem terhelt bizonylatot nem terheli, de megszámol
 });
 
 it('a visszaengedés a leállás alatt véglegesített, ablakon kívülre csúszott bizonylatot is megterheli — megnyúlt ablak (HUMAN-QUEUE #95 b)', function () {
+    // VALÓDI szolgáltató, a leállított fiókéval EGYEZŐ (PR #101 review,
+    // BLOCKING B2) — a `GatewayStopHistory` a terhelő driverre szűr, tehát
+    // a leállásnak ezen kell lennie, nem egy a null driver mellett
+    // véletlenül jelenlévő, terheléstől független fiókon.
+    config()->set('ventpay.payments.driver', 'stripe');
+    config()->set('ventpay.payments.stripe.secret', 'rk_test_placeholder');
     config()->set('ventpay.live.payments', false);
+
     $subscription = cycle_subscription(cycle_customer('Leállt Kft.'));
 
     // Véglegesítve, de PAYMENTS_LIVE nélkül nem terhelve.
     cycle_at('2026-04-01T00:05:00');
 
-    config()->set('ventpay.live.payments', true);
     config()->set('ventpay.billing.first_charge_window_days', 7);
 
     // A gateway-fiók rögtön a véglegesítés után leáll, és 18 napig marad
@@ -256,12 +262,112 @@ it('a visszaengedés a leállás alatt véglegesített, ablakon kívülre csúsz
     Carbon::setTestNow(Carbon::parse('2026-04-19T00:00:00', 'Europe/Budapest'));
     $switch->resumeNewCharges($accountId, 'vége a karbantartásnak');
 
+    config()->set('ventpay.live.payments', true);
+
+    // A bizonylat teljes összege 39 370 HUF (31 000 + 27% ÁFA) — a Stripe
+    // válasz ezt adja vissza, a szolgáltató saját (x100) ábrázolásában; a
+    // megosztott `payment_intent_succeeded` fixtúra egy ÁFA NÉLKÜLI,
+    // 31 000-es összegre szól (`ScaAndMitTest`'s `untaxed_customer()`), ami
+    // itt `GatewayContradiction`-t dobna.
+    Http::fake(['api.stripe.com/*' => Http::response([
+        'id' => 'pi_3Oq1aB2eZvKYlo2C0abcdefg',
+        'object' => 'payment_intent',
+        'amount' => 3_937_000,
+        'amount_received' => 3_937_000,
+        'currency' => 'huf',
+        'status' => 'succeeded',
+        'client_secret' => 'example-client-secret-placeholder',
+        'livemode' => false,
+        'created' => 1_772_409_600,
+    ])]);
+
     // Tizenkilenc nappal a véglegesítés után — a sima ablakon kívül, a
     // leállással megnyújtva még benne.
     $report = cycle_at('2026-04-20T00:05:00');
 
     expect($report)->toMatchArray(['charged' => 1, 'outside_window' => 0])
         ->and(cycle_document($subscription)->status)->toBe('paid');
+});
+
+it('egy RÉGI, lezárult leállás, amit a bizonylat ablaka NEM fed át, nem terhel — a 20 napos bizonylatot nem mentheti meg egy rég véget ért leállás (HUMAN-QUEUE #95 b; PR #101 review, BLOCKING B1 negative test 1)', function () {
+    config()->set('ventpay.payments.driver', 'stripe');
+    config()->set('ventpay.payments.stripe.secret', 'rk_test_placeholder');
+    config()->set('ventpay.live.payments', false);
+
+    $accountId = (string) Str::uuid();
+    DB::table('gateway_accounts')->insert([
+        'id' => $accountId, 'tenant_id' => $this->tenant->id, 'provider' => 'stripe',
+        'external_account_id' => 'acct_test456', 'livemode' => false, 'credential_source' => 'env',
+        'display_name' => 'Alpha sandbox', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $switch = app(GatewayAccountSwitch::class);
+
+    // Egy RÉGI, 60 napja lezárult leállás — jóval a bizonylat véglegesítése
+    // ELŐTT kezdődött és végződött is.
+    Carbon::setTestNow(Carbon::parse('2026-01-01T00:00:00', 'Europe/Budapest'));
+    $switch->stopNewCharges($accountId, 'nagyon régi karbantartás');
+    Carbon::setTestNow(Carbon::parse('2026-01-05T00:00:00', 'Europe/Budapest'));
+    $switch->resumeNewCharges($accountId, 'nagyon régi karbantartás vége');
+
+    // Vissza a megszokott kiindulóponthoz (`beforeEach`) — a leállás dátumos
+    // manipulációja ne tolja el, mikortól számít a bizonylat időszaka.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+    $subscription = cycle_subscription(cycle_customer('Régi Leállás Kft.'));
+
+    config()->set('ventpay.billing.first_charge_window_days', 7);
+    cycle_at('2026-04-01T00:05:00');
+
+    config()->set('ventpay.live.payments', true);
+
+    // Húsz nappal a véglegesítés után — a 7 napos ablakon kívül, és a
+    // januári leállás a bizonylat `[finalized_at, at]` ablakával SOHA nem
+    // fedett át, tehát nem nyújtja meg semmivel.
+    $report = cycle_at('2026-04-20T00:05:00');
+
+    expect($report)->toMatchArray(['charged' => 0, 'outside_window' => 1])
+        ->and(DB::table('payments')->count())->toBe(0)
+        ->and(cycle_document($subscription)->status)->toBe('open');
+});
+
+it('egy olyan leállás, ami a véglegesítés ELŐTT ért véget, nem nyújt semmit — a terhelés az ablak szélén, meghosszabbítás nélkül bukik (HUMAN-QUEUE #95 b; PR #101 review, BLOCKING B1 negative test 2)', function () {
+    config()->set('ventpay.payments.driver', 'stripe');
+    config()->set('ventpay.payments.stripe.secret', 'rk_test_placeholder');
+    config()->set('ventpay.live.payments', false);
+
+    $accountId = (string) Str::uuid();
+    DB::table('gateway_accounts')->insert([
+        'id' => $accountId, 'tenant_id' => $this->tenant->id, 'provider' => 'stripe',
+        'external_account_id' => 'acct_test789', 'livemode' => false, 'credential_source' => 'env',
+        'display_name' => 'Alpha sandbox', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $switch = app(GatewayAccountSwitch::class);
+
+    // A leállás VÉGET ÉR a véglegesítés előtt két nappal — tehát a
+    // dokumentum `[finalized_at, at]` ablakával nem fedhet át semennyit.
+    Carbon::setTestNow(Carbon::parse('2026-03-29T00:00:00', 'Europe/Budapest'));
+    $switch->stopNewCharges($accountId, 'karbantartás');
+    Carbon::setTestNow(Carbon::parse('2026-03-30T00:00:00', 'Europe/Budapest'));
+    $switch->resumeNewCharges($accountId, 'karbantartás vége');
+
+    // Vissza a megszokott kiindulóponthoz (`beforeEach`) — a leállás dátumos
+    // manipulációja ne tolja el, mikortól számít a bizonylat időszaka.
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+    $subscription = cycle_subscription(cycle_customer('Előtte Leállt Kft.'));
+
+    config()->set('ventpay.billing.first_charge_window_days', 7);
+    cycle_at('2026-04-01T00:05:00');
+
+    config()->set('ventpay.live.payments', true);
+
+    // Pontosan az ablak szélén túl, meghosszabbítás nélkül: a sima 7 nap a
+    // 2026-04-08T00:05-kor járna le, tehát a 09-i kör már kívül esik.
+    $report = cycle_at('2026-04-09T00:05:00');
+
+    expect($report)->toMatchArray(['charged' => 0, 'outside_window' => 1])
+        ->and(DB::table('payments')->count())->toBe(0)
+        ->and(cycle_document($subscription)->status)->toBe('open');
 });
 
 it('ha az ok változik, az audit rögzíti', function () {

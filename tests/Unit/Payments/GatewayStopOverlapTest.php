@@ -27,7 +27,14 @@ it('tetszőleges sorrendű, nyitott és átfedő leállási intervallumokon ugya
         $mask = array_fill(0, $horizon, false);
         $intervals = [];
 
-        foreach (range(1, mt_rand(0, 5)) as $_) {
+        // NOT `range(1, mt_rand(0, 5))` (PR #101 review, NIT): `range(1, 0)`
+        // is `[1, 0]` in PHP — two elements, counting DOWN — not an empty
+        // list, so a drawn `0` silently ran the body twice instead of zero
+        // times, and the "no intervals at all" case this test claims to
+        // cover never actually happened.
+        $intervalCount = mt_rand(0, 5);
+
+        for ($i = 0; $i < $intervalCount; $i++) {
             $start = mt_rand(0, $horizon - 1);
             $open = mt_rand(0, 4) === 0;
             $end = $open ? null : mt_rand($start, $horizon - 1);
