@@ -95,7 +95,9 @@ EU adatrezidencia. Alapértelmezett könyvviteli deviza: **HUF** (a magyar entit
 prezentációs deviza tetszőleges.
 
 **2.8 Két integrációs út.** A család appjai **közvetlenül** integrálnak (közös ventSSO,
-client_credentials service token); külső szoftver **wizarddal** — megtervezve most, élesen v2-ben.
+client_credentials service token); a bekötésük önkiszolgálóan, a **wizarddal** is történhet. *(Tulajdonosi döntés, 2026-10-01: a
+wizard egy fogyasztó (család)appot köt be egy bérlőbe — nem külső ügyfeleknek szóló merchant portál, az v2-ben marad —; v1-ben megépül, a `WIZARD_ENABLED` élő kapcsoló mögött — `docs/adr/0003-integration-wizard.md`.
+Élesítése a ventSSO `client_credentials` grantjára és a HUMAN-QUEUE #102-re vár.)*
 
 **2.9 Null driver mindenre.** Minden külső függőségnek (gateway, invoicer, FX, mail, storage) van
 Null implementációja. A rendszer **nulla darab hitelesítő adattal** felépül, elindul és a
@@ -1138,7 +1140,7 @@ Teljes előfizetés-motor, adómeghatározás, dunning, entitlement, token, ledg
 - pénz tartása vagy továbbítása (facilitator mód)
 - KYC / AML folyamat
 - merchant portál külső ügyfeleknek
-- self-service integrációs wizard (megtervezve, nem élesítve)
+- ~~self-service integrációs wizard~~ — 2026-10-01-től v1-cél, a `WIZARD_ENABLED` kapcsoló mögött (ADR 0003)
 - bevételelszámolás (ASC 606 / IFRS 15) teljes mélységben — csak a halasztott bevétel alapja
 - könyvelőprogram-szintű riportok — a ventOS dolga a ledgerből
 - fizikai termék, szállítás, készlet
@@ -1147,7 +1149,7 @@ Teljes előfizetés-motor, adómeghatározás, dunning, entitlement, token, ledg
 ### 23.3 v2 irány
 
 Per-tenant facilitator mód (merchant of record) · KYC/AML onboarding · payout motor ·
-merchant portál · self-service wizard · további gateway adapterek (Barion, SimplePay v2.1,
+merchant portál · további gateway adapterek (Barion, SimplePay v2.1,
 PayPal) · további invoicer (Billingo v3) · bevételelszámolás · usage-based árazás mélyítése.
 
 ---

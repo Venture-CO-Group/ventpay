@@ -7,7 +7,17 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const page = usePage()
 
-const identity = computed(() => page.props.identity as { name?: string; email?: string } | null)
+const identity = computed(
+  () => page.props.identity as { name?: string; email?: string; isAdmin?: boolean } | null,
+)
+// ADR 0003 (owner decision, 2026-10-01): `WIZARD_ENABLED` off by default —
+// the nav item disappears rather than linking to a 404, the same silence
+// the route itself answers with (`RequireWizardEnabled`).
+const wizardEnabled = computed(() => page.props.wizardEnabled === true)
+// `admin.session:admin` is the wizard's own floor (owner satisfies it too,
+// the usual hierarchy) — a readonly/finance/support identity sees no link
+// that only ever answers 403 for them.
+const wizardReachable = computed(() => wizardEnabled.value && identity.value?.isAdmin === true)
 
 // The eleven screens of specifikáció 20.1, in the order the chapter lists
 // them. The order is not decorative: it goes from what a person checks daily
@@ -28,7 +38,16 @@ const screens = [
   { key: 'tokens', href: '/admin/tokens', built: true },
   { key: 'connectors', href: '/admin/connectors', built: true },
   { key: 'audit', href: '/admin/audit', built: true },
+  // Not among the eleven — ADR 0003's self-service wizard, entirely behind
+  // `WIZARD_ENABLED`. Hidden outright when the switch is off (`wizardVisible`
+  // below), not shown as a disabled placeholder: the other eleven ARE always
+  // meant to exist and simply are not built yet, where this one is a
+  // deliberate, reversible choice an environment makes — the two read
+  // differently, so they look different here.
+  { key: 'integrations', href: '/admin/integrations', built: true },
 ] as const
+
+const wizardVisible = (key: string): boolean => key !== 'integrations' || wizardReachable.value
 
 const current = computed(() => page.url.split('?')[0])
 </script>
@@ -39,24 +58,26 @@ const current = computed(() => page.url.split('?')[0])
       <p class="admin__brand">ventPay</p>
 
       <ul class="admin__screens">
-        <li v-for="screen in screens" :key="screen.key">
-          <Link
-            v-if="screen.built"
-            :href="screen.href"
-            class="admin__screen"
-            :aria-current="current === screen.href ? 'page' : undefined"
-          >
-            {{ t(`nav.${screen.key}`) }}
-          </Link>
-          <!--
-            Not a link, and not hidden either. A disabled entry says the screen
-            is planned and not here; removing it would make the interface look
-            finished while nine elevenths of it is not.
-          -->
-          <span v-else class="admin__screen admin__screen--planned" aria-disabled="true">
-            {{ t(`nav.${screen.key}`) }}
-          </span>
-        </li>
+        <template v-for="screen in screens" :key="screen.key">
+          <li v-if="wizardVisible(screen.key)">
+            <Link
+              v-if="screen.built"
+              :href="screen.href"
+              class="admin__screen"
+              :aria-current="current === screen.href ? 'page' : undefined"
+            >
+              {{ t(`nav.${screen.key}`) }}
+            </Link>
+            <!--
+              Not a link, and not hidden either. A disabled entry says the screen
+              is planned and not here; removing it would make the interface look
+              finished while nine elevenths of it is not.
+            -->
+            <span v-else class="admin__screen admin__screen--planned" aria-disabled="true">
+              {{ t(`nav.${screen.key}`) }}
+            </span>
+          </li>
+        </template>
       </ul>
 
       <p v-if="identity" class="admin__identity">

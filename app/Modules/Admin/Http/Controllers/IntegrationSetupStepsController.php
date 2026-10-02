@@ -79,7 +79,16 @@ final class IntegrationSetupStepsController
 
     public function probe(string $setup, IntegrationSetupVersionRequest $request): RedirectResponse
     {
-        return $this->attempt($request, $setup, 'probe', fn (string $actor) => $this->setups->runProbe(
+        // `'wizard'`, not `'probe'` (PR #99 review, SHOULD #K): the three
+        // steps that carry nothing but `expected_version` share ONE form
+        // request, `IntegrationSetupVersionRequest`, whose OWN `$errorBag`
+        // is `'wizard'` — a validation failure on its single field
+        // (`expected_version` itself missing or not an integer) flashes
+        // there regardless of which of the three asked. Naming a different
+        // bag here would only ever catch the DOMAIN refusal below, leaving
+        // the request's own validation failure in a bag the screen never
+        // reads.
+        return $this->attempt($request, $setup, 'wizard', fn (string $actor) => $this->setups->runProbe(
             $setup,
             $request->expectedVersion(),
             $actor,
@@ -88,7 +97,7 @@ final class IntegrationSetupStepsController
 
     public function awaiting(string $setup, IntegrationSetupVersionRequest $request): RedirectResponse
     {
-        return $this->attempt($request, $setup, 'awaiting', fn (string $actor) => $this->setups->markAwaitingVentsso(
+        return $this->attempt($request, $setup, 'wizard', fn (string $actor) => $this->setups->markAwaitingVentsso(
             $setup,
             $request->expectedVersion(),
             $actor,
@@ -97,7 +106,7 @@ final class IntegrationSetupStepsController
 
     public function complete(string $setup, IntegrationSetupVersionRequest $request): RedirectResponse
     {
-        return $this->attempt($request, $setup, 'complete', fn (string $actor) => $this->setups->complete(
+        return $this->attempt($request, $setup, 'wizard', fn (string $actor) => $this->setups->complete(
             $setup,
             $request->expectedVersion(),
             $actor,

@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
+use App\Modules\Identity\Domain\ServiceScope;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use App\Modules\Webhooks\Domain\Contracts\OutboundAddresses;
 use App\Modules\Webhooks\Domain\EndpointSecret;
@@ -312,6 +314,40 @@ it('az aláírókulcs feltárása: közvetlen JSON, no-store, soha nem auditált
         ->assertJsonPath('type', 'https://ventpay.app/problems/integration-setup-key-already-revealed');
 });
 
+it('a bérlő-zóna olvasása a reveal ELŐTT történik — egy utólagos hiba nem veszi el a kulcsot válasz nélkül', function () {
+    // Security re-review, 2026-10-02: `RevealSigningKeyController` a
+    // tenant-zónát (`Tenants::timezone()`) a `revealKey()` hívás UTÁN
+    // olvasta — egy ott bedobott kivétel 500-at adott volna, miután a
+    // domén már elvégezte az egyetlen, vissza nem fordítható műveletét.
+    [$id, $version] = ($this->startAndScope)();
+
+    ($this->post)("/admin/integrations/{$id}/client", ['expected_version' => $version, 'client_id' => 'ventcookie']);
+    ($this->post)("/admin/integrations/{$id}/endpoint", [
+        'expected_version' => 3, 'url' => 'https://consumer.test/hooks', 'event_names' => ['subscription.changed'],
+    ]);
+
+    app()->instance(Tenants::class, new class implements Tenants
+    {
+        public function timezone(): string
+        {
+            throw new RuntimeException('tenant lookup failed');
+        }
+
+        public function isOffboarded(): bool
+        {
+            return false;
+        }
+    });
+
+    ($this->postJson)("/admin/integrations/{$id}/signing-key", ['expected_version' => 4])
+        ->assertStatus(500);
+
+    // A reveal NEM történt meg — a zóna-olvasás a domén egyetlen
+    // visszafordíthatatlan írása ELŐTT bukott el, nem utána.
+    expect(DB::table('integration_setups')->where('id', $id)->value('state'))->toBe('endpoint_registered')
+        ->and(DB::table('integration_setups')->where('id', $id)->value('signing_key_revealed_at'))->toBeNull();
+});
+
 it('a próba BLOKKOL, ha a rontott lábra is 2xx jön — a setup marad key_revealed', function () {
     [$id, $version] = ($this->setupToKeyRevealed)();
 
@@ -434,6 +470,30 @@ it('idegen bérlő setupja és egy nem-uuid azonosító: 404', function () {
 
     ($this->get)("/admin/integrations/{$id}", $otherSession)->assertNotFound();
     ($this->get)('/admin/integrations/nem-uuid', $this->session)->assertNotFound();
+});
+
+it('a setup saját képernyője renderel, a props-okkal — a screens packet 3 saját útvonala', function () {
+    [$id, $version, $endpointId] = ($this->setupToKeyRevealed)();
+
+    ($this->get)("/admin/integrations/{$id}")
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('IntegrationSetup')
+            ->where('setup.id', $id)
+            ->where('setup.state', 'key_revealed')
+            ->where('setup.version', $version)
+            ->where('setup.serviceClientId', 'ventcookie')
+            ->where('setup.webhookEndpointId', $endpointId)
+            ->where('setup.signingKeyVersion', 1)
+            // A zárt scope-katalógus és az owner-only részhalmaz a
+            // `ServiceScope`-ból jön, nem egy a frontendbe másolt listából
+            // (PR #99 review, NIT).
+            ->where('scopeCatalogue', ServiceScope::values())
+            ->where('ownerOnlyScopes', ServiceScope::ownerOnly())
+            // A kulcs maga sosem utazik vissza ide — csak hogy OLVASTÁK, és mikor.
+            ->missing('setup.signingKey')
+            ->missing('setup.key')
+            ->missing('setup.devTokenSample'));
 });
 
 it('ütköző customer_ref-előtaggal induló második setup elutasítva, amíg az első folyamatban van', function () {

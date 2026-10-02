@@ -5,9 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Application\AdminScope;
+use App\Modules\Identity\Domain\ServiceScope;
 use App\Modules\Integrations\Domain\Contracts\IntegrationSetups;
-use App\Modules\Integrations\Domain\IntegrationSetup;
 use App\Modules\Integrations\Domain\SetupNotFound;
+use App\Modules\Platform\Domain\Contracts\Tenants;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -23,20 +24,29 @@ use Inertia\Response;
  */
 final class IntegrationSetupController
 {
-    public function __invoke(string $setup, AdminScope $scope, IntegrationSetups $setups): Response
+    public function __invoke(string $setup, AdminScope $scope, IntegrationSetups $setups, Tenants $tenants): Response
     {
         $tenantId = $scope->sessionTenant();
 
         abort_if($tenantId === null, 404);
 
         try {
-            $row = $scope->forTenant($tenantId, fn (): IntegrationSetup => $setups->find($setup));
+            [$row, $tz] = $scope->forTenant(
+                $tenantId,
+                fn (): array => [$setups->find($setup), $tenants->timezone()],
+            );
         } catch (SetupNotFound) {
             abort(404);
         }
 
         return Inertia::render('IntegrationSetup', [
             'tenant' => $tenantId,
+            // The closed scope catalogue and the owner-reserved subset of it
+            // (ADR 0003 §2 step 2) — read from `ServiceScope` itself, so the
+            // screen can never list a scope `/v1` does not also check, or
+            // disagree with the domain about which two are reserved.
+            'scopeCatalogue' => ServiceScope::values(),
+            'ownerOnlyScopes' => ServiceScope::ownerOnly(),
             'setup' => [
                 'id' => $row->id,
                 'state' => $row->state->value,
@@ -49,11 +59,11 @@ final class IntegrationSetupController
                 'webhookEndpointId' => $row->webhookEndpointId,
                 'eventNames' => $row->eventNames,
                 'signingKeyVersion' => $row->signingKeyVersion,
-                'signingKeyRevealedAt' => $row->signingKeyRevealedAt?->toIso8601String(),
+                'signingKeyRevealedAt' => $row->signingKeyRevealedAt?->copy()->setTimezone($tz)->toIso8601String(),
                 'probeOutcome' => $row->probeOutcome,
-                'completedAt' => $row->completedAt?->toIso8601String(),
-                'abandonedAt' => $row->abandonedAt?->toIso8601String(),
-                'createdAt' => $row->createdAt->toIso8601String(),
+                'completedAt' => $row->completedAt?->copy()->setTimezone($tz)->toIso8601String(),
+                'abandonedAt' => $row->abandonedAt?->copy()->setTimezone($tz)->toIso8601String(),
+                'createdAt' => $row->createdAt->copy()->setTimezone($tz)->toIso8601String(),
             ],
         ]);
     }

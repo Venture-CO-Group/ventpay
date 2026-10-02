@@ -235,6 +235,40 @@ it('az ÉLES KAPCSOLÓK látszanak — itt veszi észre valaki, hogy a számláz
         );
 });
 
+it('wizardEnabled a kapcsolóval egyezik — alapból KI, a config bekapcsolásával IGAZ', function () {
+    // `ShareAdminContext` saját megosztott propja (PR #99 review, item 5):
+    // a nav-elem és a wizard útvonalai is ugyanezt a kapcsolót olvassák
+    // (`RequireWizardEnabled`), de ez a KÉPERNYŐ oldaláról mért kontraktus —
+    // soha nem egy második igazságforrás.
+    $this->withSession(signed_in(tenantId: $this->tenant->id))
+        ->get('/admin')
+        ->assertInertia(fn ($page) => $page->where('wizardEnabled', false));
+
+    config()->set('ventpay.live.wizard', true);
+
+    $this->withSession(signed_in(tenantId: $this->tenant->id))
+        ->get('/admin')
+        ->assertInertia(fn ($page) => $page->where('wizardEnabled', true));
+});
+
+it('identity.isOwner és identity.isAdmin a szerepkör-rangsort tükrözi', function () {
+    // `isAdmin` admin ÉS owner alatt is igaz (a rangsor felfelé teljesít,
+    // ugyanúgy, ahogy a fenti "FELFELÉ teljesít" teszt méri) — ez az, ami a
+    // wizard nav-elemét elrejti egy olyan szerepkörtől, ami csak 403-at
+    // kapna rajta (`AdminLayout.vue`).
+    $this->withSession(signed_in(roles: ['readonly'], tenantId: $this->tenant->id))
+        ->get('/admin')
+        ->assertInertia(fn ($page) => $page->where('identity.isOwner', false)->where('identity.isAdmin', false));
+
+    $this->withSession(signed_in(roles: ['admin'], tenantId: $this->tenant->id))
+        ->get('/admin')
+        ->assertInertia(fn ($page) => $page->where('identity.isOwner', false)->where('identity.isAdmin', true));
+
+    $this->withSession(signed_in(roles: ['owner'], tenantId: $this->tenant->id))
+        ->get('/admin')
+        ->assertInertia(fn ($page) => $page->where('identity.isOwner', true)->where('identity.isAdmin', true));
+});
+
 it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function () {
     // A meglévő gyökér-útvonal teszt csak az ÍRHATÓ metódusokra szűkít, tehát
     // a `POST /admin/tenant` fedve volt, a két GET viszont nem — pedig épp
