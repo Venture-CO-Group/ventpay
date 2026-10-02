@@ -7,6 +7,7 @@ namespace App\Modules\Webhooks\Infrastructure;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Authorization;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Webhooks\Domain\Contracts\OutboundAddresses;
 use App\Modules\Webhooks\Domain\Contracts\WebhookEndpoints;
@@ -32,6 +33,7 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
         private OutboundAddresses $addresses,
         private Authorization $authorization,
         private EndpointSecret $secrets,
+        private Reasons $reasons,
     ) {}
 
     /**
@@ -152,17 +154,26 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
                 'updated_at' => Date::now(),
             ]);
 
-            // `record()`, not `recordChange()`: the trail needs `$actor` — a
-            // free-text "who asked", the same reason `revealSigningKey()`'s
-            // `$readBy` is one — alongside the old and new value, and
-            // `recordChange()` has no slot for a field that is not itself
-            // part of the before/after diff.
+            // `record()`, not `recordChange()`: the trail needs `$actor` —
+            // alongside the old and new value, and `recordChange()` has no
+            // slot for a field that is not itself part of the before/after
+            // diff.
+            //
+            // The reference only (HUMAN-QUEUE #72, #95 c kiterjesztése): `$actor`
+            // is free-text "who asked", the same reason `revealSigningKey()`'s
+            // `$readBy` is one, and the same risk a dunning override's reason
+            // or a gateway account's stop/resume reason carries — a name, in
+            // an append-only table with no deletion path. The text lives in
+            // `reasons`, pruned on its own retention; the audit keeps only
+            // `requested_by_ref`.
+            $requestedByRef = $this->reasons->store('webhook_endpoint', $endpointId, 'requested_by', $actor);
+
             $this->audit->record(
                 action: 'webhook_endpoint.customer_ref_prefix_set',
                 resourceType: 'webhook_endpoint',
                 resourceId: $endpointId,
                 actor: $this->actors->actor(),
-                changes: ['from' => $from, 'to' => $customerRefPrefix, 'requested_by' => $actor],
+                changes: ['from' => $from, 'to' => $customerRefPrefix, 'requested_by_ref' => $requestedByRef],
             );
         });
     }
@@ -175,6 +186,12 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
 
         $endpoint = $this->find($endpointId);
 
+        // The reference only (HUMAN-QUEUE #72, #95 c kiterjesztése): `$readBy`
+        // is the same free-text "who asked" `setCustomerRefPrefix()`'s
+        // `$actor` is — a console caller's name, kept in `reasons` with its
+        // own retention, never in this append-only trail.
+        $readByRef = $this->reasons->store('webhook_endpoint', $endpointId, 'read_by', $readBy);
+
         // The trail records that somebody read it, never the key itself — a
         // secret in an append-only table is a secret for ever.
         $this->audit->record(
@@ -182,7 +199,7 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
             resourceType: 'webhook_endpoint',
             resourceId: $endpointId,
             actor: $this->actors->actor(),
-            changes: ['secret_version' => $endpoint->secretVersion, 'read_by' => $readBy],
+            changes: ['secret_version' => $endpoint->secretVersion, 'read_by_ref' => $readByRef],
         );
 
         return $this->secrets->for($endpointId, $endpoint->secretVersion);

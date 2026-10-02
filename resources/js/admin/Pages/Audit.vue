@@ -17,6 +17,11 @@ type Entry = {
   // an `amount_minor` here is the record's integer, not a figure to format.
   changes: Record<string, unknown> | null
   traceId: string | null
+  // A sibling of `changes`, not part of it (HUMAN-QUEUE #72, #95 c): present
+  // only when `changes.reason_ref` is. The text behind that reference, or
+  // null once it has been pruned — `changes.reason_ref` itself is how the
+  // screen tells "no reason on this entry" apart from "the reason is gone".
+  reasonText: string | null
 }
 
 const props = defineProps<{
@@ -32,6 +37,12 @@ const { t } = useI18n()
 // diff was written by whoever changed the record, and `{{ }}` escapes it.
 function show(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
+// `changes.reason_ref` is how "no reason on this entry" is told apart from
+// "the reason is gone" — `reasonText` alone cannot: it is null in both cases.
+function hasReasonRef(entry: Entry): boolean {
+  return typeof entry.changes?.reason_ref === 'string'
 }
 
 function historyOf(entry: Entry): string {
@@ -90,6 +101,10 @@ function moreHref(): string {
               </div>
             </dl>
 
+            <p v-if="hasReasonRef(entry)" class="audit__reason">
+              {{ t('audit.reason') }}: {{ entry.reasonText ?? t('audit.reasonDeleted') }}
+            </p>
+
             <p v-if="entry.traceId" class="audit__trace audit__code">{{ t('audit.trace', { id: entry.traceId }) }}</p>
           </VtGlassPanel>
         </li>
@@ -146,6 +161,7 @@ function moreHref(): string {
 .audit__at,
 .audit__who,
 .audit__what,
+.audit__reason,
 .audit__trace {
   margin: 0;
   color: var(--vt-text-subtle);

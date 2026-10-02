@@ -7,6 +7,7 @@ use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Authorization\NotAllowed;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Http\Problem\ProblemRenderer;
 use App\Modules\Platform\Infrastructure\Audit\RoleAuthorization;
@@ -97,12 +98,18 @@ it('kulcsot forgatni és kiolvasni csak az owner — az admin sem', function () 
     $this->endpoints->rotateSecret($this->endpoint->id);
     expect($this->endpoints->revealSigningKey($this->endpoint->id, 'Anna'))->toBeString();
 
-    // A kiolvasás a nyomban: ki kérte — a kulcs maga soha.
+    // A kiolvasás a nyomban: ki kérte — a kulcs maga soha. Immár csak
+    // hivatkozás a nyomban (HUMAN-QUEUE #72, #95 c kiterjesztése): a szöveg
+    // a `reasons` táblában, a nyom csak a `read_by_ref`-et viszi.
     $key = $this->endpoints->revealSigningKey($this->endpoint->id, 'Anna');
     $read = DB::table('audit_logs')->where('action', 'webhook_endpoint.key_read')->latest('created_at')->first();
+    $changes = json_decode((string) $read->changes, true);
+
     expect($read)->not->toBeNull()
-        ->and((string) $read->changes)->toContain('Anna')
-        ->and((string) $read->changes)->not->toContain($key);
+        ->and($changes)->not->toHaveKey('read_by')
+        ->and((string) $read->changes)->not->toContain('Anna')
+        ->and((string) $read->changes)->not->toContain($key)
+        ->and(app(Reasons::class)->find($changes['read_by_ref']))->toBe('Anna');
 });
 
 it('a kézbesítés újraküldése admin', function () {

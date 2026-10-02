@@ -8,6 +8,7 @@ use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\AuditTrail;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
@@ -109,6 +110,51 @@ it('a valódi író úton rögzített változás megjelenik, ki és miből mi le
         'actorId' => 'sso-cecil',
         'actorCountry' => 'HU',
     ])->and($entry['changes'])->not->toBeNull();
+});
+
+it('egy reason_ref hivatkozás szövegét feloldva adja vissza a képernyőnek (HUMAN-QUEUE #72, #95 c)', function () {
+    $reasonRef = app(Reasons::class)->store('dunning_process', (string) Str::uuid(), 'dunning.stopped_by_admin', 'Részletfizetésben állapodtunk meg.');
+
+    app(AuditLog::class)->record(
+        'dunning.stopped_by_admin', 'dunning_process', 'p-1', AuditActor::member('sso-cecil', 'HU'),
+        ['reason_ref' => $reasonRef, 'state_before' => 'active'],
+    );
+
+    $entry = $this->withSession($this->session)->get('/admin/audit')->viewData('page')['props']['entries'][0];
+
+    expect($entry['changes']['reason_ref'])->toBe($reasonRef)
+        // THE RAW CHANGES STAY AS RECORDED — no text injected into `changes`
+        // itself, only a sibling field the screen reads beside it.
+        ->and($entry['changes'])->not->toHaveKey('reason')
+        ->and($entry['reasonText'])->toBe('Részletfizetésben állapodtunk meg.');
+});
+
+it('egy MÁR TÖRÖLT indoklásra null jön — a képernyő mondja ki, hogy törölve van', function () {
+    // `ventpay:prune-kernel` DELETES an expired `reasons` row outright
+    // (`PruneKernelTest` proves that); the audit row — and its `reason_ref`
+    // — stands exactly as it was written. A reference that was never stored
+    // answers `Reasons::find()` identically to one that was and got pruned,
+    // so a random id stands in for "pruned" here without needing the
+    // owner-connection machinery that test already covers.
+    $reasonRef = (string) Str::uuid();
+
+    app(AuditLog::class)->record(
+        'gateway_account.new_charges_stopped', 'gateway_account', 'g-1', AuditActor::member('sso-cecil', 'HU'),
+        ['reason_ref' => $reasonRef],
+    );
+
+    $entry = $this->withSession($this->session)->get('/admin/audit')->viewData('page')['props']['entries'][0];
+
+    expect($entry['changes']['reason_ref'])->toBe($reasonRef)
+        ->and($entry['reasonText'])->toBeNull();
+});
+
+it('egy reason_ref nélküli bejegyzésnél a reasonText is null', function () {
+    audit_row($this->tenant->id, now(), changes: ['plan' => 'pro']);
+
+    $entry = $this->withSession($this->session)->get('/admin/audit')->viewData('page')['props']['entries'][0];
+
+    expect($entry['reasonText'])->toBeNull();
 });
 
 it('OLVASÁSKOR is kitakar — egy régebben kiírt titok sem jelenik meg', function () {

@@ -339,6 +339,18 @@ it('a bérlő-zóna olvasása a reveal ELŐTT történik — egy utólagos hiba 
         }
     });
 
+    // Proves the 500 below is THIS stub's exception, and not some other
+    // failure that happens to also answer 500 (a routing bug, a missing
+    // binding): `withoutExceptionHandling()` lets it propagate instead of
+    // being turned into a response, so the test can assert on the exact
+    // exception class and message.
+    $this->withoutExceptionHandling();
+
+    expect(fn () => ($this->postJson)("/admin/integrations/{$id}/signing-key", ['expected_version' => 4]))
+        ->toThrow(RuntimeException::class, 'tenant lookup failed');
+
+    $this->withExceptionHandling();
+
     ($this->postJson)("/admin/integrations/{$id}/signing-key", ['expected_version' => 4])
         ->assertStatus(500);
 

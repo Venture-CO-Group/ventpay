@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
 use App\Modules\Identity\Domain\SsoIdentity;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Carbon;
@@ -93,7 +94,11 @@ it('ÁTÜTEMEZÉS most: a következő kísérlet most esedékes, és az audit me
         // The pseudonymous ventSSO subject — never an e-mail address.
         ->and($audit->actor_id)->toBe('sso-anna')
         ->and($audit->resource_id)->toBe($id)
-        ->and($changes['reason'])->toBe('Az ügyfél telefonált, új kártyát adott meg.')
+        // The reference only (HUMAN-QUEUE #72) — never the text itself, which
+        // lives in `reasons` and is pruned on its own retention.
+        ->and($changes)->not->toHaveKey('reason')
+        ->and($changes['reason_ref'])->toBeString()
+        ->and(app(Reasons::class)->find($changes['reason_ref']))->toBe('Az ügyfél telefonált, új kártyát adott meg.')
         ->and($changes['from'])->toBe('2026-09-06T08:00:00+00:00')
         ->and($changes['to'])->toBe(Carbon::now()->utc()->toIso8601String());
 });
@@ -128,7 +133,9 @@ it('LEÁLLÍTÁS: a folyamat a mi okunkkal áll meg, esemény és audit indoklá
 
     $audit = DB::table('audit_logs')->where('action', 'dunning.stopped_by_admin')->first();
     $changes = json_decode((string) $audit->changes, true);
-    expect($changes['reason'])->toBe('Részletfizetésben állapodtunk meg.')
+    expect($changes)->not->toHaveKey('reason')
+        ->and($changes['reason_ref'])->toBeString()
+        ->and(app(Reasons::class)->find($changes['reason_ref']))->toBe('Részletfizetésben állapodtunk meg.')
         ->and($changes['state_before'])->toBe('active')
         ->and($audit->actor_type)->toBe('member')
         ->and($audit->actor_id)->toBe('sso-anna');

@@ -8,6 +8,7 @@ use App\Modules\Payments\Domain\Contracts\GatewayAccountSwitch;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Authorization;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Facades\Date;
@@ -22,6 +23,7 @@ final readonly class DatabaseGatewayAccountSwitch implements GatewayAccountSwitc
         private AuditLog $audit,
         private CurrentActor $actors,
         private TenantContext $tenants,
+        private Reasons $reasons,
     ) {}
 
     public function stopNewCharges(string $accountId, string $reason): void
@@ -80,12 +82,23 @@ final readonly class DatabaseGatewayAccountSwitch implements GatewayAccountSwitc
                 'updated_at' => $now,
             ]);
 
+            $action = $stop ? 'gateway_account.new_charges_stopped' : 'gateway_account.new_charges_resumed';
+
+            // The reference only (HUMAN-QUEUE #95 c) — the text itself lives
+            // in `reasons`, pruned on its own retention, never in this
+            // append-only trail. `gateway_accounts.new_charges_stopped_reason`
+            // is untouched by this: it is the account's CURRENT stop reason,
+            // already cleared on resume, and this is a separate, independent
+            // record of each stop AND resume reason for the audit line beside
+            // it.
+            $reasonRef = $this->reasons->store('gateway_account', $accountId, $action, $reason);
+
             $this->audit->record(
-                action: $stop ? 'gateway_account.new_charges_stopped' : 'gateway_account.new_charges_resumed',
+                action: $action,
                 resourceType: 'gateway_account',
                 resourceId: $accountId,
                 actor: $this->actors->actor(),
-                changes: ['provider' => (string) $row->provider, 'reason' => $reason],
+                changes: ['provider' => (string) $row->provider, 'reason_ref' => $reasonRef],
             );
         });
     }

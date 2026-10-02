@@ -9,6 +9,7 @@ use App\Modules\Invoicing\Domain\InvoicerAccountSwitchForbidden;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Authorization;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
@@ -21,6 +22,7 @@ final readonly class DatabaseInvoicerAccountSwitch implements InvoicerAccountSwi
         private Authorization $authorization,
         private AuditLog $audit,
         private CurrentActor $actors,
+        private Reasons $reasons,
     ) {}
 
     public function activate(string $accountId, string $reason): void
@@ -86,6 +88,12 @@ final readonly class DatabaseInvoicerAccountSwitch implements InvoicerAccountSwi
             $this->database->connection()->table('invoicer_accounts')->where('active', true)->update(['active' => false, 'updated_at' => $now]);
             $this->database->connection()->table('invoicer_accounts')->where('id', $accountId)->update(['active' => true, 'updated_at' => $now]);
 
+            // The reference only (HUMAN-QUEUE #95 c) — same shape as the
+            // dunning override and the gateway stop/resume: the text lives in
+            // `reasons`, pruned on its own retention, never in this
+            // append-only trail.
+            $reasonRef = $this->reasons->store('invoicer_account', $accountId, 'invoicer_account.activated', $reason);
+
             $this->audit->record(
                 action: 'invoicer_account.activated',
                 resourceType: 'invoicer_account',
@@ -93,7 +101,7 @@ final readonly class DatabaseInvoicerAccountSwitch implements InvoicerAccountSwi
                 actor: $this->actors->actor(),
                 changes: [
                     'previous' => $previous === null ? null : (string) $previous->id,
-                    'reason' => $reason,
+                    'reason_ref' => $reasonRef,
                 ],
             );
         });

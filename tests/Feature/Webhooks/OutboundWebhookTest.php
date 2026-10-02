@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Platform\Domain\Audit\AuditActor;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
@@ -1299,7 +1300,10 @@ it('a customer_ref_prefix módosítása auditált — a RÉGI és az ÚJ érték
 
     expect($changes['from'])->toBe('ventcookie')
         ->and($changes['to'])->toBe('ventsign')
-        ->and($changes['requested_by'])->toBe('ops-anna');
+        // The reference only (HUMAN-QUEUE #72, #95 c kiterjesztése) — "ki
+        // kérte" szabad szöveg, a `reasons` táblában él, pruntolható.
+        ->and($changes)->not->toHaveKey('requested_by')
+        ->and(app(Reasons::class)->find($changes['requested_by_ref']))->toBe('ops-anna');
 });
 
 it('a KÉZBESÍTÉS KÖZBEN MEGVÁLTOZOTT előtag megállítja a sorban álló kézbesítést, nem küldi ki', function () {
@@ -1437,7 +1441,11 @@ it('egy SIKERTELEN audit-írás VISSZAGÖRDÍTI az előtag-módosítást — egy
     expect(fn () => app(WebhookEndpoints::class)->setCustomerRefPrefix($endpoint->id, 'ventsign', 'ops-anna'))
         ->toThrow(RuntimeException::class);
 
-    expect(DB::table('webhook_endpoints')->where('id', $endpoint->id)->value('customer_ref_prefix'))->toBe('ventcookie');
+    expect(DB::table('webhook_endpoints')->where('id', $endpoint->id)->value('customer_ref_prefix'))->toBe('ventcookie')
+        // The `reasons` row goes down with the same transaction — an orphan
+        // reason with no audit entry pointing at it would be a leak the
+        // rollback was supposed to prevent.
+        ->and(DB::table('reasons')->where('subject_id', $endpoint->id)->count())->toBe(0);
 });
 
 /**
