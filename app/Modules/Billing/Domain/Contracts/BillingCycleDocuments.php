@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Domain\Contracts;
 
+use App\Modules\Billing\Domain\Documents\OpenDocumentWindow;
 use Illuminate\Support\Carbon;
 
 /**
@@ -40,22 +41,20 @@ interface BillingCycleDocuments
     public function readyToFinalize(): array;
 
     /**
-     * Run-raised documents still open that were finalised at or after
-     * `$since` AND whose period ended at or after it, oldest first — the
-     * candidates for a first charge.
+     * EVERY run-raised document still open — no cutoff (HUMAN-QUEUE #95 b;
+     * PR #101 review, round 2 NIT): whether one is still inside ITS OWN
+     * first-charge window, stop history included, is a PER-DOCUMENT
+     * decision the caller makes with both clocks `OpenDocumentWindow`
+     * carries — a `$since` parameter here would only ever be an SQL
+     * prefilter, and a prefilter whose caller already has to ask the same
+     * question about every row it returns, with a value wide enough to
+     * never actually exclude one, filters nothing. Said once, honestly,
+     * rather than carrying a parameter that looks like it narrows the set
+     * and does not.
      *
-     * @return list<string>
+     * @return list<OpenDocumentWindow>
      */
-    public function openFinalizedSince(Carbon $since): array;
-
-    /**
-     * Run-raised documents still open that were finalised, or whose period
-     * ended, BEFORE `$before` — outside the first-charge window. The cycle counts the uncharged ones so
-     * they are seen rather than silently left open.
-     *
-     * @return list<string>
-     */
-    public function openFinalizedBefore(Carbon $before): array;
+    public function openSubscriptionDocuments(): array;
 
     /**
      * Token package drafts whose tax is decided and whose day of supply has

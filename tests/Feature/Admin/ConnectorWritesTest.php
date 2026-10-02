@@ -11,6 +11,7 @@ use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Illuminate\Support\ViewErrorBag;
 use Tests\Concerns\CreatesBillingDocuments;
 use Tests\Concerns\RefreshesSchema;
 
@@ -142,6 +143,37 @@ it('másik szolgáltató fiókjára nem vált — ahhoz konfiguráció és fiók
 
     expect(DB::table('invoicer_accounts')->where('id', $old)->value('active'))->toBeTrue()
         ->and(DB::table('invoicer_accounts')->where('id', $other)->value('active'))->toBeFalse();
+});
+
+it('valódi szolgáltatónál a számlázófiók-váltás TILTOTT a #22-ig — a null driver a kivétel (HUMAN-QUEUE #95 a, tulajdonosi döntés 2026-10-01)', function () {
+    config()->set('ventpay.invoicing.driver', 'szamlazz');
+
+    $old = ($this->invoicer)(true, 'szamlazz');
+    $other = ($this->invoicer)(false, 'szamlazz');
+
+    ($this->post)("/admin/connectors/invoicers/{$other}/activate", 'owner', ['reason' => 'Újra akarom osztani a sorszámtartományt.'])
+        ->assertSessionHasErrorsIn('invoicer-'.$other, 'connector');
+
+    /** @var ViewErrorBag $errors */
+    $errors = session('errors');
+    expect($errors->getBag('invoicer-'.$other)->first('connector'))->toBe('invoicer_switch_forbidden')
+        ->and(DB::table('invoicer_accounts')->where('id', $old)->value('active'))->toBeTrue()
+        ->and(DB::table('invoicer_accounts')->where('id', $other)->value('active'))->toBeFalse()
+        ->and(DB::table('audit_logs')->where('action', 'invoicer_account.activated')->count())->toBe(0);
+});
+
+it('az ELSŐ számlázófiók-aktiválás valódi szolgáltatónál is engedett — nincs mitől váltani (HUMAN-QUEUE #95 a, PR #101 review SHOULD 6)', function () {
+    config()->set('ventpay.invoicing.driver', 'szamlazz');
+
+    // Egyetlen fiók sincs AKTÍVVÁ jelölve — ez nem váltás, hanem az első
+    // kijelölés, tehát valódi szolgáltatónál is engedett.
+    $first = ($this->invoicer)(false, 'szamlazz');
+
+    ($this->post)("/admin/connectors/invoicers/{$first}/activate", 'owner', ['reason' => 'Az első kiállító fiók beállítása.'])
+        ->assertRedirect('/admin/connectors');
+
+    expect(DB::table('invoicer_accounts')->where('id', $first)->value('active'))->toBeTrue()
+        ->and(DB::table('audit_logs')->where('action', 'invoicer_account.activated')->count())->toBe(1);
 });
 
 it('a képernyő mutatja a leállítást és az okát', function () {

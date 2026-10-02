@@ -7,11 +7,13 @@ use App\Modules\Billing\Domain\Contracts\TokenPackageDocuments;
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Dunning\Application\RunDunning;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
+use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\GatewayTakesNoNewCharges;
 use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
 use App\Modules\Payments\Domain\Payment\PaymentState;
+use App\Modules\Payments\Domain\StopInterval;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -703,18 +705,17 @@ it('a LEZÁRT folyamatokra a létra NEM dolgozik feleslegesen', function () {
 
     // A szám maga nem szent — a határ az, hogy egy LEZÁRT folyamat ne kerüljön
     // semmibe. Az őr nélkül ez a passz kettővel többet futtat.
-    // KILENC a mai szám (NYOLC volt a #80 (a) előtt, plusz EGY: a
-    // `Tenants::isOffboarded()` lekérdezés, amit a `handle()` elején minden
-    // passz lefuttat — ez is tiszta veszteség egy lezárt folyamatnál, de
-    // olcsóbb, mint amit mér: nélküle a bérlő kivezetése után a lánc nem
-    // tudná megelőzni a saját munkáját). TIZENEGY lenne az őr nélkül.
-    // A küszöb szorosan a mai érték fölött áll, mert egy laza küszöb pont azt
-    // engedné vissza, amit mérni akar — az első alakom 12-t mondott, és a
-    // mutáció zölden átsétált rajta.
+    // TÍZ a mai szám (KILENC volt a #95 (e) előtt, plusz EGY: a
+    // `GatewayStopHistory::intervals()` lekérdezés, amit a `walkTheLadder()`
+    // a passz elején PONTOSAN EGYSZER futtat — nem folyamatonként, tehát nem
+    // N+1 —, hogy a leállított idő kiessen minden folyamat napjainak
+    // számításából). A küszöb szorosan a mai érték fölött áll, mert egy laza
+    // küszöb pont azt engedné vissza, amit mérni akar — az első alakom 12-t
+    // mondott, és a mutáció zölden átsétált rajta.
     //
     // Ha egy jövőbeli változás jogosan visz többet, az ezt a sort is átírja,
     // és akkor valaki elolvassa. Ez a szándék.
-    expect($queries)->toBeLessThanOrEqual(9, "Egy LEZÁRT folyamatot tartalmazó passz {$queries} lekérdezést futtatott.");
+    expect($queries)->toBeLessThanOrEqual(10, "Egy LEZÁRT folyamatot tartalmazó passz {$queries} lekérdezést futtatott.");
 });
 
 it('a VEVŐRE VÁRÓ folyamat is lezárul, ha a bizonylat már nem tartozik', function () {
@@ -1644,6 +1645,167 @@ it('a LEÁLLÍTOTT gateway-fiók a jogosultsági LÉPCSŐT is megállítja — n
     expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))->not->toBeIn(['unpaid', 'canceled'])
         ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('open')
         ->and(DB::table('outbox_events')->where('name', 'like', '%written_off%')->count())->toBe(0);
+});
+
+it('a leállított idő kiesik a jogosultsági lépcső napjaiból — egy hosszú, már lezárult leállítás után az első menet nem lép egyből (HUMAN-QUEUE #95 e, tulajdonosi döntés 2026-10-01)', function () {
+    config()->set('ventpay.dunning.readonly_after_days', 14);
+    config()->set('ventpay.dunning.cancel_after_days', 30);
+
+    $start = Carbon::parse('2026-05-04T11:00:00+02:00');
+    Carbon::setTestNow($start);
+    dunning_start($this->documentId, $this->customerId);
+
+    // A gateway a folyamat 1. napján állt le és a 35. napon engedték vissza
+    // — 34 nap leállás. `takesNewCharges()` az alapértelmezés szerint MÁR
+    // igazat ad (`fake_payments()` saját alapértelmezése): a fiók ma, a
+    // menet indulásakor, nincs leállítva — a leállás a MÚLTBAN történt és
+    // véget ért, a történet mégis számít.
+    fake_payments(fn (): PaymentRef => charged('failed'));
+
+    $stoppedAt = $start->copy()->addDay();
+    $resumedAt = $start->copy()->addDays(35);
+
+    app()->instance(
+        GatewayStopHistory::class,
+        new class($stoppedAt, $resumedAt) implements GatewayStopHistory
+        {
+            public function __construct(private Carbon $stoppedAt, private Carbon $resumedAt) {}
+
+            public function intervals(): array
+            {
+                return [new StopInterval($this->stoppedAt, $this->resumedAt)];
+            }
+        }
+    );
+
+    // Falióra szerint 36 nap telt el — ami a leállás nélkül RÉGEN túl volna
+    // a 30 napos megszűnési küszöbön. A ténylegesen eltelt idő, a 34 napos
+    // leállást levonva, mindössze 2 nap: a lépcső legfeljebb az ELSŐ fokig
+    // lép (`past_due`, teljes hozzáféréssel — lásd „az ELŐFIZETÉS a lépcső
+    // szerint lép" a nulladik napra), SOHA nem a 14. vagy 30. napi fokig.
+    Carbon::setTestNow($start->copy()->addDays(36));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))->not->toBeIn(['unpaid', 'canceled'])
+        ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('open')
+        ->and(DB::table('outbox_events')->where('name', 'like', '%written_off%')->count())->toBe(0);
+});
+
+it('a leállított idő kivonása után PONTOSAN readonly_after_days − 1 nap még past_due-n hagy (PR #101 review, SHOULD 5)', function () {
+    config()->set('ventpay.dunning.readonly_after_days', 14);
+    config()->set('ventpay.dunning.cancel_after_days', 30);
+
+    $start = Carbon::parse('2026-05-04T11:00:00+02:00');
+    Carbon::setTestNow($start);
+    dunning_start($this->documentId, $this->customerId);
+
+    fake_payments(fn (): PaymentRef => charged('failed'));
+
+    // Hét napos leállás a folyamat ablakán belül — húsz fali nap mínusz hét
+    // leállított nap PONTOSAN tizenhárom, eggyel a küszöb (14) alatt.
+    $stoppedAt = $start->copy()->addDays(2);
+    $resumedAt = $stoppedAt->copy()->addDays(7);
+
+    app()->instance(
+        GatewayStopHistory::class,
+        new class($stoppedAt, $resumedAt) implements GatewayStopHistory
+        {
+            public function __construct(private Carbon $stoppedAt, private Carbon $resumedAt) {}
+
+            public function intervals(): array
+            {
+                return [new StopInterval($this->stoppedAt, $this->resumedAt)];
+            }
+        }
+    );
+
+    // Nulladik nap: past_due, teljes hozzáféréssel.
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))->toBe('past_due');
+
+    // Húsz fali nap múlva — effektíve tizenhárom: MÉG past_due, nem unpaid.
+    Carbon::setTestNow($start->copy()->addDays(20));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))->toBe('past_due');
+});
+
+it('a leállított idő kivonása után PONTOSAN readonly_after_days napnál unpaid-re lép (PR #101 review, SHOULD 5)', function () {
+    config()->set('ventpay.dunning.readonly_after_days', 14);
+    config()->set('ventpay.dunning.cancel_after_days', 30);
+
+    $start = Carbon::parse('2026-05-04T11:00:00+02:00');
+    Carbon::setTestNow($start);
+    dunning_start($this->documentId, $this->customerId);
+
+    fake_payments(fn (): PaymentRef => charged('failed'));
+
+    // Hat napos leállás — húsz fali nap mínusz hat leállított nap PONTOSAN
+    // tizennégy, a küszöbön.
+    $stoppedAt = $start->copy()->addDays(2);
+    $resumedAt = $stoppedAt->copy()->addDays(6);
+
+    app()->instance(
+        GatewayStopHistory::class,
+        new class($stoppedAt, $resumedAt) implements GatewayStopHistory
+        {
+            public function __construct(private Carbon $stoppedAt, private Carbon $resumedAt) {}
+
+            public function intervals(): array
+            {
+                return [new StopInterval($this->stoppedAt, $this->resumedAt)];
+            }
+        }
+    );
+
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))->toBe('past_due');
+
+    Carbon::setTestNow($start->copy()->addDays(20));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))->toBe('unpaid');
+});
+
+it('egy, a folyamat INDULÁSA ELŐTT lezárult leállás nem számít bele — a lépcső a megszokott ütemben lép (PR #101 review, SHOULD 5)', function () {
+    config()->set('ventpay.dunning.readonly_after_days', 14);
+    config()->set('ventpay.dunning.cancel_after_days', 30);
+
+    $start = Carbon::parse('2026-05-04T11:00:00+02:00');
+
+    // A leállás VÉGET ÉRT, mielőtt a folyamat egyáltalán elindult volna —
+    // nincs átfedés a folyamat `[started_at, now]` ablakával, tehát nem
+    // nyújthatja meg a napok számát.
+    $stoppedAt = $start->copy()->subDays(10);
+    $resumedAt = $start->copy()->subDays(5);
+
+    app()->instance(
+        GatewayStopHistory::class,
+        new class($stoppedAt, $resumedAt) implements GatewayStopHistory
+        {
+            public function __construct(private Carbon $stoppedAt, private Carbon $resumedAt) {}
+
+            public function intervals(): array
+            {
+                return [new StopInterval($this->stoppedAt, $this->resumedAt)];
+            }
+        }
+    );
+
+    Carbon::setTestNow($start);
+    dunning_start($this->documentId, $this->customerId);
+
+    fake_payments(fn (): PaymentRef => charged('failed'));
+
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))->toBe('past_due');
+
+    // Pontosan a megszokott tizennegyedik napon — a korábban lezárult,
+    // érintetlen leállás nélkül is pontosan ennyi kellene.
+    Carbon::setTestNow($start->copy()->addDays(14));
+    $this->artisan('ventpay:run-dunning')->assertSuccessful();
+
+    expect(DB::table('subscriptions')->where('id', $this->subscriptionId)->value('state'))->toBe('unpaid');
 });
 
 /**

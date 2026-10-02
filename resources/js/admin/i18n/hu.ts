@@ -497,6 +497,10 @@ export default {
         unverified: 'Még nincs ellenőrizve',
         invoicers: 'Számlázó',
         invoicersNote: 'Bérlőnként legfeljebb egy aktív. A már létrehozott — kiállított vagy függőben lévő — bizonylat a saját fiókján marad, az új az aktivált fiókon indul. Amíg fiókonkénti hitelesítő nincs, a szolgáltató minden fiókja ugyanazzal a telepítési hitelesítővel állít ki.',
+        // HUMAN-QUEUE #95 (a), tulajdonosi döntés 2026-10-01: akkor jelenik
+        // meg, ha a számlázó driver valódi szolgáltató — a lenti kapcsoló
+        // ekkor letiltva, nem csak az elküldés után utasítja el.
+        invoicerSwitchForbidden: 'A számlázófiók-váltás valódi szolgáltatónál TILTOTT, amíg fiókonkénti hitelesítő nincs (HUMAN-QUEUE #22): ennek a telepítésnek egy hitelesítője van, amit a szolgáltató minden fiókja megoszt, tehát a váltás nem érne el másik fiókot a szolgáltatónál. A null driver a kivétel.',
         noInvoicer: 'Nincs aktív számlázó fiók — ennek a bérlőnek semmi nem számlázható.',
         active: 'Aktív',
         inactive: 'Inaktív',

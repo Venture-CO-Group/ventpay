@@ -169,6 +169,14 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
       <VtGlassPanel as="section" class="con__panel" :aria-label="t('connectors.invoicers')">
         <h2 class="con__heading">{{ t('connectors.invoicers') }}</h2>
         <p class="con__meta">{{ t('connectors.invoicersNote') }}</p>
+        <!--
+          HUMAN-QUEUE #95 (a), owner decision 2026-10-01 (PR #101 review,
+          SHOULD 6): a real provider cannot SWITCH its active account until
+          #22 — but the FIRST activation, with none active yet, is not a
+          switch, and stays allowed even on a real provider. So the warning
+          and the disablement below both need an active account to apply to.
+        -->
+        <p v-if="drivers.invoicing !== 'null' && hasActiveInvoicer" class="con__warn">{{ t('connectors.invoicerSwitchForbidden') }}</p>
         <p v-if="!hasActiveInvoicer" class="con__warn">{{ t('connectors.noInvoicer') }}</p>
         <ul v-if="invoicers.length" class="con__list">
           <li v-for="i in invoicers" :key="i.id" class="con__item">
@@ -180,11 +188,12 @@ const resumeDisabled = (g: Gateway): boolean => props.tenantOffboarded && !!g.ne
             <span class="con__state">{{ i.active ? t('connectors.active') : t('connectors.inactive') }}</span>
             <form v-if="!i.active" class="con__form" @submit.prevent="write('invoicer', i.id, `/admin/connectors/invoicers/${i.id}/activate`)">
               <VtField :label="t('connectors.reason')" :hint="t('connectors.reasonHint')" :error="errorFor('invoicer', i.id).reason" required>
-                <VtTextarea v-model="reasons[i.id]" :rows="2" :invalid="!!errorFor('invoicer', i.id).reason" :disabled="tenantOffboarded" />
+                <VtTextarea v-model="reasons[i.id]" :rows="2" :invalid="!!errorFor('invoicer', i.id).reason" :disabled="tenantOffboarded || (drivers.invoicing !== 'null' && hasActiveInvoicer)" />
               </VtField>
-              <p v-if="errorFor('invoicer', i.id).connector" class="con__warn">{{ t('connectors.refused') }}</p>
+              <p v-if="errorFor('invoicer', i.id).connector === 'invoicer_switch_forbidden'" class="con__warn">{{ t('connectors.invoicerSwitchForbidden') }}</p>
+              <p v-else-if="errorFor('invoicer', i.id).connector" class="con__warn">{{ t('connectors.refused') }}</p>
               <p v-if="errorFor('invoicer', i.id).tenant_offboarded" class="con__warn">{{ t('connectors.tenantOffboarded') }}</p>
-              <VtButton type="submit" variant="subtle" :loading="busy === i.id" :disabled="busy !== null || tenantOffboarded">
+              <VtButton type="submit" variant="subtle" :loading="busy === i.id" :disabled="busy !== null || tenantOffboarded || (drivers.invoicing !== 'null' && hasActiveInvoicer)">
                 {{ t('connectors.activateInvoicer') }}
               </VtButton>
             </form>

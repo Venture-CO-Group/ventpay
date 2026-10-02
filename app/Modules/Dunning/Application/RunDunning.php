@@ -9,8 +9,10 @@ use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Dunning\Domain\Contracts\DunningProcesses;
 use App\Modules\Dunning\Domain\DunningClaim;
 use App\Modules\Dunning\Domain\DunningProcess;
+use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\GatewayStopOverlap;
 use App\Modules\Payments\Domain\GatewayTakesNoNewCharges;
 use App\Modules\Payments\Domain\Payment\PaymentExceedsOutstanding;
 use App\Modules\Payments\Domain\Payment\PaymentRef;
@@ -47,6 +49,7 @@ final readonly class RunDunning
         private Tenants $tenants,
         private DatabaseManager $database,
         private SubscriptionStateMachine $machine,
+        private GatewayStopHistory $gatewayStops,
     ) {}
 
     /**
@@ -361,6 +364,23 @@ final readonly class RunDunning
      * to day thirty. Both numbers are configuration: they are a commercial
      * judgement about how long to carry a customer, and every business answers
      * it differently.
+     *
+     * STOPPED TIME IS EXCLUDED (HUMAN-QUEUE #95 e, owner decision of
+     * 2026-10-01): while the gateway account is stopped the ladder already
+     * holds below (`$held`) — but a process that started BEFORE a long stop
+     * and is read again only AFTER it resumed must not have spent that stop
+     * against the customer. Before this, day count ran from the calendar
+     * alone: a stop lasting longer than `cancel_after_days` made the very
+     * first pass after resuming step straight to the bottom of the ladder,
+     * with not one charge attempted — the owner's switch, not the customer,
+     * caused every one of those days.
+     *
+     * NIT (PR #101 review): `$effectiveStart` is shifted by whole SECONDS,
+     * then floored to a calendar day in the tenant's own timezone — the same
+     * two-step the day count already took before this packet. That floor can
+     * delay a step by up to one day beyond the exact second the exclusion
+     * would otherwise allow, never bring one forward: always in the
+     * customer's favour, never against them.
      */
     private function walkTheLadder(Carbon $now): int
     {
@@ -376,6 +396,10 @@ final readonly class RunDunning
         // close below — that is not a step against the customer.
         $held = ! $this->payments->takesNewCharges();
 
+        // Fetched ONCE per pass, not per process: the history is the same
+        // for every one of the tenant's processes, and this table is tiny.
+        $stopIntervals = $this->gatewayStops->intervals();
+
         $open = $this->database->connection()
             ->table('dunning_processes')
             ->whereIn('state', ['active', 'awaiting_customer', 'exhausted', 'stopped'])
@@ -389,7 +413,18 @@ final readonly class RunDunning
             $documentId = (string) $row->billing_document_id;
 
             try {
-                $days = Carbon::parse((string) $row->started_at)->setTimezone($timezone)
+                $startedAt = Carbon::parse((string) $row->started_at);
+
+                // The raw instant shifted forward by however much of
+                // `[startedAt, now]` was stopped — never past `now` itself
+                // (`GatewayStopOverlap` never returns more seconds than the
+                // window holds). Calendar-day diffed AFTERWARDS, exactly as
+                // before: only WHICH instant counts as "the start" changes.
+                $effectiveStart = $startedAt->copy()->addSeconds(
+                    GatewayStopOverlap::stoppedSecondsBetween($startedAt, $now, $stopIntervals)
+                );
+
+                $days = $effectiveStart->setTimezone($timezone)
                     ->startOfDay()
                     ->diffInDays($now->copy()->setTimezone($timezone)->startOfDay());
 

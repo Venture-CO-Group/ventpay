@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Infrastructure;
 use App\Modules\Billing\Domain\Contracts\BillingCycleDocuments;
 use App\Modules\Billing\Domain\Documents\DocumentSource;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
+use App\Modules\Billing\Domain\Documents\OpenDocumentWindow;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
@@ -17,6 +18,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Date;
+use RuntimeException;
 
 final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocuments
 {
@@ -215,28 +217,20 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
             ->where('source', DocumentSource::TokenPackage->value);
     }
 
-    // Recent by BOTH clocks. A draft raised long ago and finalised only today
-    // — a pre-#73 draft the cycle has just given its tax — carries today's
-    // `finalized_at`, and on that clock alone it would be charged for a period
-    // that ended months back: the very mass charge the window exists to stop
-    // (second reviewer, PR #64).
-    public function openFinalizedSince(Carbon $since): array
+    // NO cutoff (PR #101 review, round 2 NIT): the two clocks that decide
+    // whether one is chargeable — `finalized_at` AND `period_end`, both
+    // extended by that document's OWN stop overlap — are the caller's own
+    // question now, not SQL's. A `$since` here used to look like a
+    // prefilter; it was not one, because the caller already asked every row
+    // it returned the same per-document question, with a bound wide enough
+    // to never actually exclude a row the caller would go on to re-ask
+    // about — so it filtered nothing, cost a second query, and a reader
+    // could mistake it for doing work it did not do.
+    public function openSubscriptionDocuments(): array
     {
-        return $this->ids($this->table('billing_documents')
+        return $this->windowRows($this->table('billing_documents')
             ->where('status', DocumentStatus::Open->value)
-            ->whereNotNull('subscription_id')
-            ->where('finalized_at', '>=', $since)
-            ->where('period_end', '>=', $since));
-    }
-
-    public function openFinalizedBefore(Carbon $before): array
-    {
-        return $this->ids($this->table('billing_documents')
-            ->where('status', DocumentStatus::Open->value)
-            ->whereNotNull('subscription_id')
-            ->where(fn (Builder $query) => $query
-                ->where('finalized_at', '<', $before)
-                ->orWhere('period_end', '<', $before)));
+            ->whereNotNull('subscription_id'));
     }
 
     /**
@@ -301,6 +295,41 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
     {
         return $query->orderBy('created_at')->orderBy('id')->pluck('id')
             ->map(fn (mixed $id): string => (string) $id)->values()->all();
+    }
+
+    /**
+     * Every row the query names, with both clocks the caller's own
+     * per-document window decision needs (PR #101 review, BLOCKING B1;
+     * round 2 NIT: no cutoff is applied here or above — see
+     * `openSubscriptionDocuments()`'s own comment on why one would not
+     * actually filter anything).
+     *
+     * @return list<OpenDocumentWindow>
+     */
+    private function windowRows(Builder $query): array
+    {
+        return $query->orderBy('created_at')->orderBy('id')
+            ->get(['id', 'finalized_at', 'period_end'])
+            ->map(fn (object $row): OpenDocumentWindow => new OpenDocumentWindow(
+                id: (string) $row->id,
+                // GUARDED, not trusted (PR #101 review, round 2 NIT):
+                // `Carbon::parse((string) null)` is `Carbon::parse('')`,
+                // which is "now" — silently, not an error — and "now" for a
+                // missing `finalized_at` reads as the newest document in the
+                // tenant rather than a broken row. The
+                // `billing_documents_finalized_consistently` CHECK never
+                // actually lets an OPEN document carry a null here; this is
+                // what happens the day that constraint and this code
+                // disagree, instead of nothing visible happening at all.
+                finalizedAt: $row->finalized_at === null
+                    ? throw new RuntimeException("Billing document {$row->id} is open with no finalized_at.")
+                    : Carbon::parse((string) $row->finalized_at),
+                periodEnd: $row->period_end === null
+                    ? throw new RuntimeException("Billing document {$row->id} is open with no period_end.")
+                    : Carbon::parse((string) $row->period_end),
+            ))
+            ->values()
+            ->all();
     }
 
     private function table(string $table): Builder

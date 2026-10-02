@@ -7,8 +7,11 @@ namespace App\Modules\Billing\Application;
 use App\Modules\Billing\Domain\Contracts\BillingCycleDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingRun;
+use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Payments\Domain\GatewayStopOverlap;
+use App\Modules\Payments\Domain\StopInterval;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Contracts\Trace;
 use Illuminate\Support\Carbon;
@@ -50,6 +53,7 @@ final readonly class RunBillingCycle
         private Trace $trace,
         private TokenPackageOrders $tokenOrders,
         private Tenants $tenants,
+        private GatewayStopHistory $gatewayStops,
     ) {}
 
     /**
@@ -158,7 +162,56 @@ final readonly class RunBillingCycle
             return $report;
         }
 
-        foreach ([...$this->cycle->openFinalizedBefore($since), ...$this->cycle->tokenDocumentsOpenBefore($since)] as $documentId) {
+        // HUMAN-QUEUE #95 (b), owner decision 2026-10-01: SUBSCRIPTION
+        // documents get an EXTENDED window — the ordinary
+        // `first_charge_window_days`, plus however long THAT DOCUMENT'S OWN
+        // charge was stopped for. A stop makes the first charge IMPOSSIBLE,
+        // not merely late — a document finalised while it was down must not
+        // be abandoned to `outside_window` forever just because the stop
+        // outlasted the ordinary window. The NEXT scheduled run picks it up
+        // through this same, already-idempotent charge path below; nothing
+        // is charged synchronously from the resume request itself
+        // (`DatabaseGatewayAccountSwitch`), which would duplicate every
+        // guard this loop already has (offboarded tenant, already charged,
+        // no usable method) outside of them.
+        //
+        // PR #101 review, BLOCKING B1: the decision is PER DOCUMENT, against
+        // EACH document's own two clocks — a single tenant-wide extension
+        // (the whole gateway's stop history, applied to every document
+        // alike) would charge a document the stop never actually touched,
+        // and miss one a shorter, OLDER stop should have reached.
+        // `chargeableNow()` decides every open subscription document, which
+        // is also what makes `outside_window` use the exact same predicate
+        // as the charge itself.
+        //
+        // NO SQL-SIDE PREFILTER on top of that (PR #101 review, round 2
+        // NIT): an earlier version narrowed the query by a `$since` widened
+        // with the tenant's WHOLE stop history, on the theory that no
+        // document's own window could ever need to reach further back than
+        // that. True, and useless — querying "since" that bound and
+        // "before" the SAME bound is every open document there is, so the
+        // "prefilter" filtered nothing and cost a second query for the
+        // privilege of looking like it did. `openSubscriptionDocuments()`
+        // just says so and returns the lot; every row still gets exactly
+        // one classification, below.
+        //
+        // Token package documents are NOT extended here: HUMAN-QUEUE #95 (b)
+        // is about subscription billing documents, and `$since` for them
+        // stays exactly what it already was.
+        $intervals = $this->gatewayStops->intervals();
+
+        $chargeableIds = [];
+        $outsideWindowIds = [];
+
+        foreach ($this->cycle->openSubscriptionDocuments() as $candidate) {
+            if ($this->chargeableNow($since, $at, $candidate->finalizedAt, $candidate->periodEnd, $intervals)) {
+                $chargeableIds[] = $candidate->id;
+            } else {
+                $outsideWindowIds[] = $candidate->id;
+            }
+        }
+
+        foreach ([...$outsideWindowIds, ...$this->cycle->tokenDocumentsOpenBefore($since)] as $documentId) {
             // Never charged and now outside the window: not charged by
             // surprise, but counted, so an open invoice nobody is collecting
             // shows up in the report instead of nowhere (second reviewer).
@@ -176,7 +229,7 @@ final readonly class RunBillingCycle
             ]);
         }
 
-        foreach ($this->cycle->openFinalizedSince($since) as $documentId) {
+        foreach ($chargeableIds as $documentId) {
             $this->guarded($report, 'charge', $documentId, function () use ($documentId, &$report): void {
                 if ($this->paymentBrowse->forDocument($documentId) !== []) {
                     // Charged before — succeeded, pending, or failed and now
@@ -201,6 +254,39 @@ final readonly class RunBillingCycle
         }
 
         return $report;
+    }
+
+    /**
+     * Whether ONE document's own first-charge window, stop history included,
+     * still covers `$at` (PR #101 review, BLOCKING B1): the window is
+     * `since` (the ordinary cutoff), pushed further back by exactly how much
+     * of `[$clockInstant, $at]` this document's own charging account was
+     * stopped for — never by more, and never by the WHOLE tenant's stop
+     * history regardless of whether it ever touched this document.
+     *
+     * BOTH clocks must still be inside the window, independently — a
+     * document finalised recently for a period that ended long ago is not
+     * rescued by one clock being fine, same as before this packet.
+     *
+     * @param  list<StopInterval>  $intervals
+     */
+    private function chargeableNow(Carbon $since, Carbon $at, Carbon $finalizedAt, Carbon $periodEnd, array $intervals): bool
+    {
+        return $finalizedAt->greaterThanOrEqualTo($this->extendedSince($since, $at, $finalizedAt, $intervals))
+            && $periodEnd->greaterThanOrEqualTo($this->extendedSince($since, $at, $periodEnd, $intervals));
+    }
+
+    /**
+     * `$since`, pushed back by how much of `[$clockInstant, $at]` fell inside
+     * a stop — the document's OWN overlap, not the tenant's whole history.
+     *
+     * @param  list<StopInterval>  $intervals
+     */
+    private function extendedSince(Carbon $since, Carbon $at, Carbon $clockInstant, array $intervals): Carbon
+    {
+        return $since->copy()->subSeconds(
+            GatewayStopOverlap::stoppedSecondsBetween($clockInstant, $at, $intervals)
+        );
     }
 
     /**

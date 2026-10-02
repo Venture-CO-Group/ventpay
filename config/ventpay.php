@@ -100,6 +100,7 @@ return [
             'billing_document_lines',
             'billing_run_items',
             'gateway_accounts',
+            'gateway_account_stops',
             'payment_methods',
             'mandates',
             'payments',

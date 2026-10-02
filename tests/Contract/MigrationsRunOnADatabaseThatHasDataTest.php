@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -208,6 +209,65 @@ it('a kifizetett összeg migrációja PONTOSAN visszatölti a meglévő kifizete
         $owner->table('plan_versions')->where('tenant_id', $tenantId)->delete();
         $owner->table('plans')->where('tenant_id', $tenantId)->delete();
         $owner->table('products')->where('tenant_id', $tenantId)->delete();
+        $owner->table('tenants')->where('id', $tenantId)->delete();
+    }
+});
+
+it('a gateway_account_stops migrációja BACKFILLEL egy már leállított fiókra (HUMAN-QUEUE #95, PR #101 review SHOULD 2)', function () {
+    // A migráció előtt leállított fiók `new_charges_stopped_at`-ja az
+    // EGYETLEN nyoma annak, mikor kezdődött a leállás — enélkül a backfill
+    // nélkül `GatewayStopOverlap` nem látna semmilyen leállást egy ilyen
+    // fióknál, és a (b) megnyúlt ablak, az (e) lépcső-kivétel is csendben
+    // kimaradna rá, pont a jelenleg is álló leállásra.
+    $owner = DB::connection('pgsql_owner');
+    $target = '2026_11_08_100000_create_gateway_account_stops';
+
+    expect($owner->table('migrations')->where('migration', $target)->exists())
+        ->toBeTrue("Nincs ilyen migráció: {$target}");
+
+    $steps = $owner->table('migrations')->where('migration', '>=', $target)->count();
+
+    $tenantId = (string) Str::uuid();
+    $accountId = (string) Str::uuid();
+    $stoppedAt = now()->subDays(10);
+
+    try {
+        Artisan::call('migrate:rollback', ['--step' => $steps, '--database' => 'pgsql_owner', '--force' => true]);
+
+        expect($owner->getSchemaBuilder()->hasTable('gateway_account_stops'))->toBeFalse();
+
+        $owner->table('tenants')->insert([
+            'id' => $tenantId, 'slug' => 'mig-gas-'.Str::random(6), 'name' => 'Migrációs bérlő',
+            'timezone' => 'Europe/Budapest', 'default_currency' => 'HUF',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $owner->table('gateway_accounts')->insert([
+            'id' => $accountId, 'tenant_id' => $tenantId, 'provider' => 'stripe',
+            'external_account_id' => 'acct_premigr', 'livemode' => false, 'credential_source' => 'env',
+            'display_name' => 'Már leállítva a migráció előtt',
+            'new_charges_stopped_at' => $stoppedAt,
+            'new_charges_stopped_reason' => 'korábbi leállítás, a migráció előtt',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        Artisan::call('migrate', ['--database' => 'pgsql_owner', '--force' => true]);
+
+        $row = $owner->table('gateway_account_stops')->where('gateway_account_id', $accountId)->first();
+
+        expect($row)->not->toBeNull()
+            ->and($row->event)->toBe('stopped')
+            // Másodperc-pontossággal: a `timestampTz` oszlopok ezredmásodperc
+            // nélkül tárolnak, és a backfill a MÁR VISSZAOLVASOTT (tehát már
+            // csonkolt) `new_charges_stopped_at`-ot írja tovább — a PHP-oldali
+            // `$stoppedAt` viszont a maga mikroszekundumával hasonlítana.
+            ->and(Carbon::parse((string) $row->occurred_at)->toDateTimeString())->toBe($stoppedAt->toDateTimeString())
+            ->and($row->tenant_id)->toBe($tenantId);
+    } finally {
+        Artisan::call('migrate', ['--database' => 'pgsql_owner', '--force' => true]);
+
+        $owner->table('gateway_account_stops')->where('tenant_id', $tenantId)->delete();
+        $owner->table('gateway_accounts')->where('tenant_id', $tenantId)->delete();
         $owner->table('tenants')->where('id', $tenantId)->delete();
     }
 });
