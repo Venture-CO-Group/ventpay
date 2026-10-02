@@ -11,6 +11,7 @@ use App\Modules\Ledger\Domain\Query\JournalEntryRow;
 use App\Modules\Ledger\Domain\Query\JournalLineRow;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -60,7 +61,8 @@ final class LedgerJournalController
             return [$page, $journal->withheld(settledBelow: $horizon), $discarded];
         });
 
-        $format = fn (int $minor, string $currency): string => Money::of($minor, $currencies->get($currency))->formatted();
+        $locale = MoneyDisplay::requestLocale();
+        $format = fn (int $minor, string $currency): string => Money::of($minor, $currencies->get($currency))->displayIn($locale);
 
         return Inertia::render('LedgerJournal', [
             'tenant' => $tenantId,

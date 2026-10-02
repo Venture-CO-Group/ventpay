@@ -1487,10 +1487,15 @@ components:
         billing_document_id: { type: string, format: uuid }
     MoneyAmount:
       type: object
-      required: [amount_minor, currency]
+      required: [amount_minor, currency, display]
       properties:
         amount_minor: { type: integer, format: int64 }
         currency: { type: string }
+        display:
+          type: string
+          description: >
+            Lásd `Money.display` — ugyanaz a mező, ugyanazzal a szabállyal
+            (HUMAN-QUEUE #98): lokalizált, a kliens nem elemezheti vissza.
     TokenPackage:
       type: object
       required: [id, product_key, key, name, token_count, expires_after_days, price]
@@ -1503,10 +1508,15 @@ components:
         expires_after_days: { type: integer, nullable: true, description: 'null: nem jár le.' }
         price:
           type: object
-          required: [amount_minor, currency]
+          required: [amount_minor, currency, display]
           properties:
             amount_minor: { type: integer, format: int64 }
             currency: { type: string }
+            display:
+              type: string
+              description: >
+                Lásd `Money.display` — ugyanaz a mező, ugyanazzal a szabállyal
+                (HUMAN-QUEUE #98): lokalizált, a kliens nem elemezheti vissza.
     TokenPackageAdmin:
       allOf:
         - $ref: '#/components/schemas/TokenPackage'
@@ -1744,7 +1754,7 @@ components:
 
     Money:
       type: object
-      required: [amount_minor, currency]
+      required: [amount_minor, currency, display]
       properties:
         amount_minor:
           type: integer
@@ -1753,6 +1763,18 @@ components:
           type: string
           minLength: 3
           maxLength: 3
+        display:
+          type: string
+          description: >
+            Lokalizált, ember által olvasható alak a kérés nyelvén
+            (`Accept-Language`, #86 mintája) — ezres tagolással, a deviza
+            tizedesjegyeivel és a pénznemjellel, a nyelv saját szokása szerint
+            (`3 218 400 Ft`, `€32.00`, `32,00 €`). HUMAN-QUEUE #98
+            (tulajdonosi döntés, 2026-10-01): additív `/v1`-mező. KIZÁRÓLAG
+            megjelenítésre — a kliens NEM elemezheti vissza, az alak
+            nyelvenként és verziók között is változhat anélkül, hogy ez
+            breaking change lenne. Az összeg igazsága változatlanul az
+            `amount_minor` és a `currency`.
   parameters:
     TokenPackageId:
       name: package

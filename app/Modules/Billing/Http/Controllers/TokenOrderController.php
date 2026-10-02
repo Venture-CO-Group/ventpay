@@ -11,6 +11,7 @@ use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Domain\ServiceIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantResolver;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use App\Modules\Platform\Http\Problem\Problem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -114,9 +115,12 @@ final class TokenOrderController
             'product_key' => $order->sale->productKey,
             'token_count' => $order->sale->tokenCount,
             'expires_after_days' => $order->sale->expiresAfterDays,
-            'subtotal' => ['amount_minor' => $document->subtotal->amountMinor, 'currency' => $document->subtotal->currency->code],
-            'tax' => ['amount_minor' => $document->tax->amountMinor, 'currency' => $document->tax->currency->code],
-            'total' => ['amount_minor' => $document->total->amountMinor, 'currency' => $document->total->currency->code],
+            // `display` rides beside the raw shape, additively (HUMAN-QUEUE
+            // #98) — the request's own language, never a value a client
+            // parses back.
+            'subtotal' => $document->subtotal->toArrayLocalized(MoneyDisplay::requestLocale()),
+            'tax' => $document->tax->toArrayLocalized(MoneyDisplay::requestLocale()),
+            'total' => $document->total->toArrayLocalized(MoneyDisplay::requestLocale()),
             'billing_document_id' => $document->id,
         ];
     }

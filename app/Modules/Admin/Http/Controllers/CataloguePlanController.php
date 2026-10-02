@@ -10,17 +10,20 @@ use App\Modules\Catalog\Domain\Browse\PlanVersionView;
 use App\Modules\Catalog\Domain\Browse\PriceView;
 use App\Modules\Catalog\Domain\Browse\TierView;
 use App\Modules\Catalog\Domain\Contracts\CatalogueBrowse;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use Inertia\Inertia;
 use Inertia\Response;
 
 /**
  * One plan, every version newest first, with its prices and features.
- * Amounts leave formatted: the screen does not do arithmetic on money.
+ * Amounts leave formatted — localized, per `MoneyDisplay` (HUMAN-QUEUE #98)
+ * — never arithmetic the screen could do itself.
  */
 final class CataloguePlanController
 {
     public function __invoke(string $plan, AdminScope $scope, CatalogueBrowse $catalogue): Response
     {
+        $locale = MoneyDisplay::requestLocale();
         $tenantId = $scope->sessionTenant();
 
         abort_if($tenantId === null, 404);
@@ -48,14 +51,14 @@ final class CataloguePlanController
                     'interval' => $p->interval,
                     'intervalCount' => $p->intervalCount,
                     'model' => $p->model->value,
-                    'amount' => $p->amount?->formatted(),
+                    'amount' => $p->amount?->displayIn($locale),
                     'packageSize' => $p->packageSize,
                     'meterKey' => $p->meterKey,
                     'tiers' => array_map(fn (TierView $t): array => [
                         'upTo' => $t->upTo,
-                        'unitAmount' => $t->unitAmount->formatted(),
+                        'unitAmount' => $t->unitAmount->displayIn($locale),
                         // Null when there is none, so the screen need not compare money to zero.
-                        'flatAmount' => $t->flatAmount->isZero() ? null : $t->flatAmount->formatted(),
+                        'flatAmount' => $t->flatAmount->isZero() ? null : $t->flatAmount->displayIn($locale),
                     ], $p->tiers),
                 ], $v->prices),
                 'features' => array_map(fn (FeatureLimit $f): array => [

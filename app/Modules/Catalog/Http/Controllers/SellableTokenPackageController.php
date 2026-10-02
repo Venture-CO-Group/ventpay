@@ -6,6 +6,7 @@ namespace App\Modules\Catalog\Http\Controllers;
 
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Catalog\Domain\TokenPackageRef;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use App\Support\Http\CursorPage;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Http\JsonResponse;
@@ -72,10 +73,10 @@ final class SellableTokenPackageController
             'name' => $package->name,
             'token_count' => $package->tokenCount,
             'expires_after_days' => $package->expiresAfterDays,
-            'price' => [
-                'amount_minor' => $package->price->amountMinor,
-                'currency' => $package->price->currency->code,
-            ],
+            // `display` rides beside the raw shape, additively (HUMAN-QUEUE
+            // #98) — the request's own language, never a value a client
+            // parses back.
+            'price' => $package->price->toArrayLocalized(MoneyDisplay::requestLocale()),
         ];
     }
 }

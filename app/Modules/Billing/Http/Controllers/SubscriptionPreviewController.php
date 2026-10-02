@@ -14,6 +14,7 @@ use App\Modules\Identity\Domain\PlanAllowList;
 use App\Modules\Identity\Domain\PlanNotAllowed;
 use App\Modules\Identity\Domain\ServiceIdentity;
 use App\Modules\Platform\Domain\Contracts\TenantResolver;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use App\Modules\Subscriptions\Domain\ChangeReason;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use Illuminate\Http\JsonResponse;
@@ -157,8 +158,10 @@ final class SubscriptionPreviewController
             'lines' => array_map(fn ($line): array => [
                 'kind' => $line->kind->value,
                 // Minor units on the wire, always. A decimal string is a float
-                // in the next language that parses it.
-                'amount' => $line->amount->toArray(),
+                // in the next language that parses it. `display` rides
+                // beside it, additively (HUMAN-QUEUE #98) — the request's own
+                // language, never a value a client parses back.
+                'amount' => $line->amount->toArrayLocalized(MoneyDisplay::requestLocale()),
                 // Remaining, not elapsed: this is the part of the period the
                 // line is priced for. Named for what it is, because /v1 does
                 // not get renamed later.
@@ -177,7 +180,7 @@ final class SubscriptionPreviewController
             // this number, so a consumer that prints it as "we will deduct
             // this now" is wrong from the second change onwards. The name says
             // which of the two it is, because /v1 freezes.
-            'period_net' => $result->net()->toArray(),
+            'period_net' => $result->net()->toArrayLocalized(MoneyDisplay::requestLocale()),
         ];
     }
 

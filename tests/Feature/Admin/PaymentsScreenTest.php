@@ -68,7 +68,7 @@ it('a lista a fizetéseket mutatja, az összeg FORMÁZVA és a rail állapota a 
 
     expect($row['id'])->toBe($id)
         ->and($row['state'])->toBe('failed')
-        ->and($row['amount'])->toBe(Money::of(16_510, $this->huf)->formatted())
+        ->and($row['amount'])->toBe(Money::of(16_510, $this->huf)->displayIn('en'))
         ->and($row['customerName'])->toBe('Teszt Ügyfél')
         ->and($row['failureCode'])->toBe('declined');
 });
@@ -121,10 +121,10 @@ it('a részletnézet a kísérleteket, a visszatérítéseket és a vitákat mut
         ->and($props['attempts'])->toHaveCount(1)
         ->and($props['attempts'][0])->toMatchArray(['ordinal' => 1, 'offSession' => true, 'state' => 'succeeded'])
         ->and($props['refunds'][0])->toMatchArray([
-            'amount' => Money::of(1_000, $this->huf)->formatted(), 'state' => 'succeeded', 'reasonCode' => 'requested_by_customer',
+            'amount' => Money::of(1_000, $this->huf)->displayIn('en'), 'state' => 'succeeded', 'reasonCode' => 'requested_by_customer',
         ])
         ->and($props['disputes'][0])->toMatchArray([
-            'state' => 'needs_response', 'amount' => Money::of(16_510, $this->huf)->formatted(), 'withheld' => true,
+            'state' => 'needs_response', 'amount' => Money::of(16_510, $this->huf)->displayIn('en'), 'withheld' => true,
             // HUMAN-QUEUE #92 (a): a DOMAIN reason now, not the provider's own
             // word — the fixture row happens to share Stripe's spelling (see
             // `DisputeReason`'s own docblock for why), but what goes out is
@@ -226,8 +226,8 @@ it('a BIZONYLAT részletnézete mutatja a hozzá tartozó fizetéseket és a vis
 
     expect($props['payments'])->toHaveCount(1)
         ->and($props['payments'][0])->toMatchArray([
-            'id' => $id, 'state' => 'succeeded', 'amount' => Money::of(16_510, $this->huf)->formatted(),
-            'refunded' => Money::of(1_000, $this->huf)->formatted(),
+            'id' => $id, 'state' => 'succeeded', 'amount' => Money::of(16_510, $this->huf)->displayIn('en'),
+            'refunded' => Money::of(1_000, $this->huf)->displayIn('en'),
         ]);
 });
 
@@ -263,9 +263,9 @@ it('a részletnézet a FOLYAMATBAN lévő visszatérítést és a VISSZATARTOTT 
 
     $payment = $this->withSession($this->session)->get("/admin/payments/{$id}")->viewData('page')['props']['payment'];
 
-    expect($payment['refunded'])->toBe(Money::of(0, $this->huf)->formatted())
-        ->and($payment['refundsInFlight'])->toBe(Money::of(4_000, $this->huf)->formatted())
-        ->and($payment['withheld'])->toBe(Money::of(6_000, $this->huf)->formatted());
+    expect($payment['refunded'])->toBe(Money::of(0, $this->huf)->displayIn('en'))
+        ->and($payment['refundsInFlight'])->toBe(Money::of(4_000, $this->huf)->displayIn('en'))
+        ->and($payment['withheld'])->toBe(Money::of(6_000, $this->huf)->displayIn('en'));
 });
 
 it('a lista és a bizonylat is JELZI, ha a pénz egy része nincs a helyén', function () {
@@ -277,8 +277,8 @@ it('a lista és a bizonylat is JELZI, ha a pénz egy része nincs a helyén', fu
 
     expect($rows[$id]['attention'])->toBeTrue()
         ->and($rows[$clean]['attention'])->toBeFalse()
-        ->and($onDocument['refundsInFlight'])->toBe(Money::of(4_000, $this->huf)->formatted())
-        ->and($onDocument['withheld'])->toBe(Money::of(6_000, $this->huf)->formatted());
+        ->and($onDocument['refundsInFlight'])->toBe(Money::of(4_000, $this->huf)->displayIn('en'))
+        ->and($onDocument['withheld'])->toBe(Money::of(6_000, $this->huf)->displayIn('en'));
 });
 
 it('egy ELŐZETES megkeresés és egy MEGNYERT vita nem visszatartott pénz', function (string $state) {
@@ -292,7 +292,7 @@ it('egy ELŐZETES megkeresés és egy MEGNYERT vita nem visszatartott pénz', fu
     $props = $this->withSession($this->session)->get("/admin/payments/{$id}")->viewData('page')['props'];
 
     expect($props['disputes'][0]['withheld'])->toBeFalse()
-        ->and($props['payment']['withheld'])->toBe(Money::of(0, $this->huf)->formatted());
+        ->and($props['payment']['withheld'])->toBe(Money::of(0, $this->huf)->displayIn('en'));
 })->with(['warning_needs_response', 'won']);
 
 it('más pénznemű visszatérítés nem számít bele a forintos összegbe', function () {
@@ -305,7 +305,7 @@ it('más pénznemű visszatérítés nem számít bele a forintos összegbe', fu
 
     $payment = $this->withSession($this->session)->get("/admin/payments/{$id}")->viewData('page')['props']['payment'];
 
-    expect($payment['refunded'])->toBe(Money::of(0, $this->huf)->formatted());
+    expect($payment['refunded'])->toBe(Money::of(0, $this->huf)->displayIn('en'));
 });
 
 it('egy elvesztett vita ÖNMAGÁBAN is figyelmet kelt, visszatérítés nélkül', function () {

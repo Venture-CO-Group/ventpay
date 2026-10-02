@@ -110,14 +110,14 @@ it('az egyenlegek számlánként, a számlatükör nevével, FORMÁZVA jönnek',
 
     expect($receivable)->toMatchArray([
         'account' => '1200', 'name' => 'Vevőkövetelés', 'type' => 'asset',
-        'balance' => Money::of(12_700, $this->huf)->formatted(), 'side' => 'debit',
-        'hufBalance' => Money::of(12_700, $this->huf)->formatted(), 'hufSide' => 'debit',
+        'balance' => Money::of(12_700, $this->huf)->displayIn('en'), 'side' => 'debit',
+        'hufBalance' => Money::of(12_700, $this->huf)->displayIn('en'), 'hufSide' => 'debit',
     ])
         ->and(array_keys($receivable))->toEqualCanonicalizing(['account', 'name', 'type', 'balance', 'side', 'hufBalance', 'hufSide', 'lineCount'])
         // THE SIDE, NOT A MINUS SIGN. Debit minus credit made every revenue,
         // liability and equity balance negative — "−12 M revenue" quoted in a
         // board meeting reads as a loss. A credit balance is a credit balance.
-        ->and($revenue)->toMatchArray(['balance' => Money::of(10_000, $this->huf)->formatted(), 'side' => 'credit']);
+        ->and($revenue)->toMatchArray(['balance' => Money::of(10_000, $this->huf)->displayIn('en'), 'side' => 'credit']);
 });
 
 it('a PROVIZÓRIKUS jelzés és a frissítés ideje ott van', function (bool $provisional) {
@@ -181,7 +181,7 @@ it('a napló a tételeket a soraikkal mutatja, az összegek FORMÁZVA', function
         // what the other tenants booked (DatabaseJournal says so itself).
         ->and($entry)->not->toHaveKey('sequence')
         ->and($entry['lines'])->toHaveCount(2)
-        ->and($entry['lines'][0])->toMatchArray(['account' => '1200', 'debit' => Money::of(12_700, $this->huf)->formatted(), 'credit' => null])
+        ->and($entry['lines'][0])->toMatchArray(['account' => '1200', 'debit' => Money::of(12_700, $this->huf)->displayIn('en'), 'credit' => null])
         ->and($props['withheld'])->toBeFalse();
 });
 

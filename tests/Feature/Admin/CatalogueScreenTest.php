@@ -124,15 +124,17 @@ it('a részletnézet a verziókat mutatja, a legújabb elöl, az árakkal és a 
         $byKey[$price['currency'].'/'.$price['interval']] = $price;
     }
 
-    expect($byKey['HUF/month'])->toMatchArray(['model' => 'flat', 'amount' => '11900 HUF', 'intervalCount' => 1, 'tiers' => []])
-        ->and($byKey['EUR/month']['amount'])->toBe('29.00 EUR')
+    // Localized (HUMAN-QUEUE #98): the admin's own request language — `en`
+    // here, since none of these requests sends `Accept-Language`.
+    expect($byKey['HUF/month'])->toMatchArray(['model' => 'flat', 'amount' => "HUF\u{00A0}11,900", 'intervalCount' => 1, 'tiers' => []])
+        ->and($byKey['EUR/month']['amount'])->toBe('€29.00')
         ->and($byKey['EUR/year'])->toMatchArray(['model' => 'tiered_graduated', 'amount' => null])
         ->and($byKey['EUR/year']['tiers'])->toBe([
-            ['upTo' => 10, 'unitAmount' => '5.00 EUR', 'flatAmount' => '10.00 EUR'],
-            ['upTo' => null, 'unitAmount' => '2.50 EUR', 'flatAmount' => null],
+            ['upTo' => 10, 'unitAmount' => '€5.00', 'flatAmount' => '€10.00'],
+            ['upTo' => null, 'unitAmount' => '€2.50', 'flatAmount' => null],
         ])
-        ->and($byKey['EUR/week'])->toMatchArray(['model' => 'package', 'amount' => '50.00 EUR', 'packageSize' => 1_000])
-        ->and($byKey['EUR/day'])->toMatchArray(['model' => 'metered', 'amount' => '0.03 EUR', 'meterKey' => 'api_calls']);
+        ->and($byKey['EUR/week'])->toMatchArray(['model' => 'package', 'amount' => '€50.00', 'packageSize' => 1_000])
+        ->and($byKey['EUR/day'])->toMatchArray(['model' => 'metered', 'amount' => '€0.03', 'meterKey' => 'api_calls']);
 
     // Null is unlimited, not zero: a quota of zero forbids the feature.
     expect($v2['features'])->toEqualCanonicalizing([
@@ -159,7 +161,7 @@ it('a kuponok: a kedvezmény formázva jön, a százalék is', function () {
 
     expect($byCode['HUSZ'])->toMatchArray(['discount' => '20%', 'duration' => 'once', 'periods' => null, 'planKey' => null, 'active' => true])
         ->and($byCode['FEL'])->toMatchArray(['discount' => '12.5%', 'duration' => 'repeating', 'periods' => 3, 'redeemed' => 0, 'maxRedemptions' => 100, 'planKey' => 'pro', 'productKey' => 'ventstudio'])
-        ->and($byCode['OT'])->toMatchArray(['discount' => '5.00 EUR', 'duration' => 'forever', 'stackable' => true, 'active' => false])
+        ->and($byCode['OT'])->toMatchArray(['discount' => '€5.00', 'duration' => 'forever', 'stackable' => true, 'active' => false])
         ->and($byCode['OT']['redeemBy'])->toBe(now()->addMonth()->toDateString())
         ->and(array_keys($byCode['HUSZ']))->toEqualCanonicalizing([
             'id', 'code', 'discount', 'duration', 'periods', 'redeemBy', 'redeemed', 'maxRedemptions', 'stackable', 'active', 'planKey', 'productKey',
@@ -264,7 +266,7 @@ it('a token-csomagok fülén minden csomag látszik, a formázott árral és az 
             'tokenCount' => 100,
             'expiresAfterDays' => 365,
             'taxRateKind' => 'standard',
-            'price' => Money::of(50_000, $this->huf)->formatted(),
+            'price' => Money::of(50_000, $this->huf)->displayIn('en'),
             'published' => true,
             'active' => true,
         ])

@@ -42,6 +42,14 @@ use Symfony\Component\Finder\Finder;
  * new one (or a deleted one) changes the count and fails the test, which is
  * the point — the allowlist is a census, not a set.
  *
+ * THE COMPARISON IS `!==`, NOT `>` (general review, PR #105 follow-up #2):
+ * a ceiling alone only ever caught growth. `free_text_reason_violations()`
+ * walks the UNION of the lines actually found and the lines allowlisted for
+ * that file, so a call site that disappeared — leaving the allowlist larger
+ * than reality — fails the test exactly as loudly as one that appeared. The
+ * allowlist shrinking is not a courtesy; it is what keeps a future, unrelated
+ * line of identical text from being read as "already vetted".
+ *
  * FOUR SHAPES recur in the entries below:
  * - CODED: every production caller passes a fixed string literal (a system
  *   code, never user input) — verified by reading every call site of the
@@ -157,10 +165,17 @@ function free_text_reason_violations(array $allowlist, string $relativePath, str
     $allowedCounts = $allowlist[$relativePath] ?? [];
     $violations = [];
 
-    foreach ($foundCounts as $line => $count) {
+    // EXACT match (`!==`), not a ceiling (general review, PR #105 follow-up):
+    // a ceiling only ever caught a NEW or GROWN call site. A REMOVED one left
+    // the allowlist oversized and silent — the found count never carried the
+    // key at all, so a loop over `$foundCounts` alone never visited it. The
+    // union of both key sets is what makes a shrink visible, and shrinking
+    // the allowlist is exactly what a removed call site requires.
+    foreach (array_unique([...array_keys($foundCounts), ...array_keys($allowedCounts)]) as $line) {
+        $count = $foundCounts[$line] ?? 0;
         $allowed = $allowedCounts[$line] ?? 0;
 
-        if ($count > $allowed) {
+        if ($count !== $allowed) {
             $violations[] = sprintf('%s: found %dx, allowlisted %dx: %s', $relativePath, $count, $allowed, $line);
         }
     }
@@ -190,6 +205,19 @@ it('az őr tényleg megszólal egy ÚJ, nem allowlistezett előfordulásra', fun
     // találna semmit.
     expect(free_text_reason_violations($allowlist, 'app/Modules/Example/Infrastructure/NewThing.php', "        changes: ['reason' => \$freeText],\n"))
         ->toBe(["app/Modules/Example/Infrastructure/NewThing.php: found 1x, allowlisted 0x: changes: ['reason' => \$freeText],"]);
+});
+
+it('az őr megszólal, ha egy allowlistezett sor ELTŰNIK a hívó helyről — a lista nem maradhat nagyobb a valóságnál', function () {
+    // A pontos egyezés (!==) próbája a másik irányban: egy eltávolított
+    // hívóhely az allowlistet túlméretezetten hagyná, és egy UGYANOLYAN
+    // alakú, de MÁS jelentésű jövőbeli sor (más fájlban, más metódusban)
+    // átcsúszhatna rajta, mert a számláló sosem ellenőrizte lefelé. A
+    // tartalom egyszer sem hordozza az allowlistezett sort.
+    $localAllowlist = ['app/Modules/Example/Infrastructure/Shrunk.php' => ["'reason' => \$reason," => 1]];
+    $contents = "        'other_field' => \$value,\n";
+
+    expect(free_text_reason_violations($localAllowlist, 'app/Modules/Example/Infrastructure/Shrunk.php', $contents))
+        ->toBe(["app/Modules/Example/Infrastructure/Shrunk.php: found 0x, allowlisted 1x: 'reason' => \$reason,"]);
 });
 
 it('az őr egy MÁR allowlistezett fájlban is megszólal, ha a sor EGGYEL TÖBBSZÖR fordul elő, mint amennyi allowlistezve van', function () {

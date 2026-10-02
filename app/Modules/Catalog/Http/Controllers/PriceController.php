@@ -10,6 +10,7 @@ use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Catalog\Domain\Pricing\Tier;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Money\Money;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -108,7 +109,10 @@ final class PriceController
             'interval' => $price->interval,
             'interval_count' => $price->intervalCount,
             'model' => $model->value,
-            'amount' => $price->amount?->toArray(),
+            // `display` rides beside the raw shape, additively (HUMAN-QUEUE
+            // #98) — the request's own language, never a value a client
+            // parses back.
+            'amount' => $price->amount?->toArrayLocalized(MoneyDisplay::requestLocale()),
         ]], 201);
     }
 }

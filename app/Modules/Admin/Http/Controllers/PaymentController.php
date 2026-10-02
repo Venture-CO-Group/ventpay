@@ -10,6 +10,7 @@ use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Payment\DisputeRef;
 use App\Modules\Payments\Domain\Payment\PaymentAttempt;
 use App\Modules\Payments\Domain\Payment\RefundRef;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -48,6 +49,7 @@ final class PaymentController
         abort_if($found === null, 404);
 
         $ref = $found['ref'];
+        $locale = MoneyDisplay::requestLocale();
 
         return Inertia::render('Payment', [
             'tenant' => $tenantId,
@@ -57,14 +59,14 @@ final class PaymentController
                 'customerId' => $ref->customerId,
                 'customerName' => $found['name'],
                 'state' => $ref->state->value,
-                'amount' => $ref->amount->formatted(),
+                'amount' => $ref->amount->displayIn($locale),
                 // Three figures, not one: what went back, what may be going
                 // back, and what a dispute holds. "Refunded" alone read a
                 // payment with an unknown refund and a lost dispute as
                 // untouched (`PaymentOutflow`).
-                'refunded' => $found['outflow']->refunded->formatted(),
-                'refundsInFlight' => $found['outflow']->refundsInFlight->formatted(),
-                'withheld' => $found['outflow']->withheld->formatted(),
+                'refunded' => $found['outflow']->refunded->displayIn($locale),
+                'refundsInFlight' => $found['outflow']->refundsInFlight->displayIn($locale),
+                'withheld' => $found['outflow']->withheld->displayIn($locale),
                 'failureCode' => $ref->failureCode,
                 'settledAt' => $ref->settledAt?->toDateString(),
                 'createdAt' => $ref->createdAt?->toDateString(),
@@ -77,7 +79,7 @@ final class PaymentController
                 'attemptedAt' => $a->attemptedAt->toIso8601String(),
             ], $found['attempts']),
             'refunds' => array_map(fn (RefundRef $r): array => [
-                'amount' => $r->amount->formatted(),
+                'amount' => $r->amount->displayIn($locale),
                 'state' => $r->state->value,
                 'reasonCode' => $r->reasonCode,
                 'failureCode' => $r->failureCode,
@@ -88,7 +90,7 @@ final class PaymentController
             ], $found['refunds']),
             'disputes' => array_map(fn (DisputeRef $d): array => [
                 'state' => $d->state->value,
-                'amount' => $d->amount->formatted(),
+                'amount' => $d->amount->displayIn($locale),
                 // Whether this dispute's money is held right now. An early
                 // inquiry holds nothing yet, a won dispute gave it back — the
                 // same amount must not read the same in all three.

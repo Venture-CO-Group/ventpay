@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Http\Controllers;
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Catalog\Domain\Browse\CouponView;
 use App\Modules\Catalog\Domain\Contracts\CatalogueBrowse;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -31,12 +32,17 @@ final class CouponsController
             limit: PageSize::from($request->query('limit')),
         ));
 
+        $locale = MoneyDisplay::requestLocale();
+
         return Inertia::render('Coupons', [
             'tenant' => $tenantId,
             'coupons' => array_map(fn (CouponView $c): array => [
                 'id' => $c->id,
                 'code' => $c->code,
-                'discount' => $c->percentage?->formatted() ?? $c->amount?->formatted(),
+                // The percentage side is unaffected by #98 — only money is
+                // localized, a basis-point percentage is the same number in
+                // every language.
+                'discount' => $c->percentage?->formatted() ?? $c->amount?->displayIn($locale),
                 'duration' => $c->duration->value,
                 'periods' => $c->durationInPeriods,
                 'redeemBy' => $c->redeemBy?->toDateString(),

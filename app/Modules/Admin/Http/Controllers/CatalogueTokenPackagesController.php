@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Http\Controllers;
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Catalog\Domain\Contracts\TokenPackages;
 use App\Modules\Catalog\Domain\TokenPackageRef;
+use App\Modules\Platform\Domain\Money\MoneyDisplay;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -32,6 +33,8 @@ final class CatalogueTokenPackagesController
             PageSize::from($request->query('limit')),
         ));
 
+        $locale = MoneyDisplay::requestLocale();
+
         return Inertia::render('CatalogueTokenPackages', [
             'tenant' => $tenantId,
             'packages' => array_map(fn (TokenPackageRef $p): array => [
@@ -42,8 +45,9 @@ final class CatalogueTokenPackagesController
                 'tokenCount' => $p->tokenCount,
                 'expiresAfterDays' => $p->expiresAfterDays,
                 'taxRateKind' => $p->taxRateKind,
-                // Formatted here: the frontend does not compute money.
-                'price' => $p->price->formatted(),
+                // Formatted here, localized (HUMAN-QUEUE #98): the frontend
+                // does not compute or format money.
+                'price' => $p->price->displayIn($locale),
                 'published' => $p->isPublished(),
                 'active' => $p->active,
             ], $page->packages),
