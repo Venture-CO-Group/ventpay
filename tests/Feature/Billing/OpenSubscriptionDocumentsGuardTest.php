@@ -66,8 +66,16 @@ it('egy hiányzó véglegesítési dátumon hangosan hibázik, nem csendben "mos
         // The bad row itself, first — restoring the CHECK while it still
         // stands would refuse the very constraint this teardown is trying
         // to put back.
-        $owner->table('billing_documents')->where('id', $documentId)->delete();
-
-        $owner->statement("alter table billing_documents add constraint billing_documents_finalized_consistently {$definition}");
+        //
+        // Its OWN inner `finally` (PR #101 review, round 2 NIT): without one,
+        // a delete that itself throws skips the restore below and leaves the
+        // schema with the CHECK still dropped for every later test — the
+        // delete and the restore are two independent risks, and one failing
+        // must not take the other down with it.
+        try {
+            $owner->table('billing_documents')->where('id', $documentId)->delete();
+        } finally {
+            $owner->statement("alter table billing_documents add constraint billing_documents_finalized_consistently {$definition}");
+        }
     }
 });

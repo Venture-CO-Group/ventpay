@@ -1704,11 +1704,25 @@ final class DatabasePayments implements Payments
     /**
      * Says what a resolved dispute costs.
      *
-     * Specifikáció 12.6. Three consequences, none of them this module's to
-     * carry out: the ledger reverses the revenue and books the fee, and
-     * Entitlements decides what the customer keeps. The default is immediate
-     * revocation, and the event states it rather than leaving a consumer to
-     * infer it from an absence.
+     * Specifikáció 12.6. Three consequences, and this module ANNOUNCES all
+     * three — it carries out none of them. The ledger reverses the revenue
+     * and books the fee from this same event; the Dunning module's own
+     * listener (HUMAN-QUEUE #96 b, PR #102 review, design SHOULD accepted
+     * 2026-10-02) moves the subscription to `unpaid` and, through it, the
+     * customer's entitlement to `read_only`. The default stated on the event
+     * is immediate revocation, and the event says so rather than leaving a
+     * consumer to infer it from an absence.
+     *
+     * Payments acts on nothing it announces here — not even its own
+     * `entitlement_decision`. Reacting from inside this method would put
+     * another module's failure mode inside THIS transaction: a subscription
+     * that cannot legally reach `unpaid` yet (an expired trial the sweep has
+     * not swept) would roll back the dispute's own resolved state, its audit
+     * row and this very event along with it — the ledger reversal and the
+     * chargeback fee lost over a problem that belongs to a different module
+     * entirely. `DunningServiceProvider::followPayments()` states the same
+     * principle for `payment.failed`/`payment.succeeded`: a listener, never
+     * a call from here.
      */
     private function announceResolution(
         string $disputeId,
@@ -1717,11 +1731,24 @@ final class DatabasePayments implements Payments
         Money $amount,
     ): void {
         if ($state === DisputeState::Lost) {
-            // Specifikáció 12.6. Three consequences, and none of them are this
-            // module's to carry out: the ledger reverses the revenue and books
-            // the fee, and Entitlements decides what the customer keeps. The
-            // default is immediate revocation, and the event says so rather
-            // than assuming the consumer knows.
+            // Specifikáció 12.6, owner decision HUMAN-QUEUE #96 (b),
+            // 2026-10-01: a lost dispute is no longer only a recommendation —
+            // ventPay itself acts on it. But NOT from here, and NOT inside
+            // this transaction (PR #102 review, design SHOULD accepted
+            // 2026-10-02): this module announces the fact, and that is ALL
+            // it does. A listener on this very event, in the Dunning module
+            // — which already owns the `past_due → unpaid` ladder — moves
+            // the subscription and, through it, the entitlement, decoupled
+            // from whatever this transaction commits.
+            //
+            // The reason is the same one `DunningServiceProvider.php`
+            // already states for `followPayments()`: Payments has no business
+            // knowing that anybody reacts to a lost dispute, and a failure in
+            // that reaction must never roll back the ledger reversal, the fee
+            // or this very event — an expired trial the sweep has not yet
+            // swept, for one, is a deterministic `ForbiddenTransition` the
+            // SUBSCRIPTION side has to absorb, not a reason to lose the
+            // chargeback booking.
             $this->outbox->record(new OutboxEvent('dispute.lost', [
                 'dispute_id' => $disputeId,
                 'payment_id' => $payment->id,

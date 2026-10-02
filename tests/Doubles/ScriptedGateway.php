@@ -48,11 +48,39 @@ final class ScriptedGateway implements PaymentGateway
         public ?Closure $onOffSession = null,
         public ?Closure $onCreate = null,
         public ?Closure $onFind = null,
+        public ?Closure $onFindDispute = null,
+        /**
+         * `disputes`, ASKED FOR (PR #102 review NIT), not advertised to
+         * every test whether it scripts a dispute answer or not: the null
+         * gateway itself refuses the capability on purpose (specifikáció —
+         * no live provider, no real dispute object), and a double that
+         * silently granted it regardless would let a test exercise a path no
+         * real adapter configuration could reach without the owner's own
+         * `disputes`-capable provider switched on.
+         */
+        private bool $disputes = false,
     ) {}
 
     public function capabilities(): GatewayCapabilities
     {
-        return $this->inner->capabilities();
+        $names = self::capabilityNames($this->inner->capabilities());
+
+        if ($this->disputes) {
+            $names[] = 'disputes';
+        }
+
+        return new GatewayCapabilities($names);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function capabilityNames(GatewayCapabilities $capabilities): array
+    {
+        return array_values(array_filter(
+            GatewayCapabilities::NAMES,
+            static fn (string $name): bool => $capabilities->supports($name)
+        ));
     }
 
     public function createSetupIntent(SetupIntentRequest $request): SetupIntentResult
@@ -100,7 +128,7 @@ final class ScriptedGateway implements PaymentGateway
 
     public function findDispute(string $reference): ?DisputeResult
     {
-        return $this->inner->findDispute($reference);
+        return $this->onFindDispute !== null ? ($this->onFindDispute)($reference) : $this->inner->findDispute($reference);
     }
 
     public function assertUsable(): void

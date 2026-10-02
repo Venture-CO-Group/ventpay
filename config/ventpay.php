@@ -338,6 +338,18 @@ return [
             'payment.refund_reversed' => ['payment_id', 'refund_id', 'amount_minor', 'currency'],
             'payment.requires_action' => ['payment_id', 'billing_document_id', 'customer_id', 'off_session', 'action_url'],
             'dispute.opened' => ['dispute_id', 'payment_id', 'customer_id', 'state', 'amount_minor', 'currency', 'respond_by', 'exceeds_payment'],
+            // `entitlement_decision` (always `revoke`): HUMAN-QUEUE #96 (b),
+            // owner decision 2026-10-01, changed what this field MEANS, not
+            // its shape — it stays additive to `/v1`. Until then it was only
+            // a recommendation to the consuming app; ventPay now also acts on
+            // its own, through a Dunning module listener on this very event
+            // (PR #102 review, design SHOULD accepted 2026-10-02) that moves
+            // the disputed payment's own subscription to `unpaid` — and,
+            // through it, the customer's entitlement to `read_only` — through
+            // the normal `Subscriptions::transition()` path, decoupled from
+            // this event's own booking. A consuming app that already revoked
+            // on this field keeps working unchanged — the field's VALUE never
+            // changed, only who else now also acts on the fact it states.
             'dispute.lost' => ['dispute_id', 'payment_id', 'customer_id', 'billing_document_id', 'amount_minor', 'currency', 'entitlement_decision'],
             'dispute.won' => ['dispute_id', 'payment_id', 'customer_id', 'amount_minor', 'currency', 'funds_withdrawn'],
             'token.balance_low' => ['wallet_id', 'customer_id', 'balance', 'threshold'],
@@ -835,6 +847,35 @@ return [
          */
         'conflict_retry_seconds' => (int) env('DUNNING_CONFLICT_RETRY_SECONDS', 21600),
         'max_conflicts' => (int) env('DUNNING_MAX_CONFLICTS', 20),
+
+        /*
+         * `ApplyDisputeLost`'s own retry, away from the outbox relay's
+         * (PR #102 review, round 3): the listener on `dispute.lost` must
+         * never throw — doing so used to hold back the SAME dispatch's other
+         * listeners (the ledger, Entitlements' cache invalidation, and the
+         * webhook fan-out, which boots after this module and so never even
+         * ran) behind this module's own retryable cases. A queued job gets
+         * its own backoff instead, decoupled from everyone else who is also
+         * listening for this event.
+         *
+         * ONLY the schedule is configured here (PR #102 review, round 4,
+         * security NIT) — `ApplyDisputeLost::$tries` is DERIVED from its own
+         * length (`count($backoff) + 1`: one wait before each retry, plus the
+         * first, immediate attempt), rather than kept as an independent
+         * number that could silently drift from the array it describes. A
+         * sixth backoff entry here always means a seventh attempt, never a
+         * number to remember to update in two places.
+         *
+         * Six waits, about 171 minutes (2 h 51 m) end to end across seven
+         * attempts — comfortably past the hourly trial sweep
+         * (`endExpiredTrials()`) this schedule exists for in the first
+         * place: the second wait alone (5 m) already covers one tick most of
+         * the time, and the fourth (30 m) covers it even starting right
+         * after a sweep just ran.
+         */
+        'dispute_lost_retry' => [
+            'backoff_seconds' => [60, 300, 900, 1800, 3600, 3600],
+        ],
     ],
 
     'tokens' => [
