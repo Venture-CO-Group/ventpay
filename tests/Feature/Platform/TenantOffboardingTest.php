@@ -7,6 +7,7 @@ use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Application\ProvisionWorkspaceMember;
 use App\Modules\Identity\Domain\SsoIdentity;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -86,6 +87,20 @@ it('a kivezetés elveszi a hozzáférést, és elfelejti a vevőket', function (
         ->and(DB::table('webhook_endpoints')->where('active', true)->count())->toBe(0)
         ->and(DB::table('customers')->where('id', $customer)->value('name'))->toBe('[forgotten]')
         ->and(DB::table('maintenance_runs')->where('command', 'ventpay:offboard-tenant')->count())->toBe(1);
+});
+
+it('a kivezetés törli a bérlő `reasons` sorait is — azokat is, amiket egy ügyfél-felejtés nem ér el (koordinátori SHOULD 1)', function () {
+    // A bérlő sora csak MEGJELÖLŐDIK (`offboarded_at`), nem törlődik — a
+    // `tenants.id`-ra épülő cascade tehát SOHA nem sül el itt. Egy
+    // gateway-fiók leállításának indoklása nem egy ügyfélhez köthető, így az
+    // ügyfél-felejtés sem éri el: ezt magának a kivezetésnek kell törölnie.
+    $reasonId = app(Reasons::class)
+        ->store('gateway_account', (string) Str::uuid(), 'gateway_account.new_charges_stopped', 'Karbantartás a leállás előtt.');
+
+    $this->artisan('ventpay:offboard-tenant', ['tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful();
+
+    expect(DB::table('reasons')->where('id', $reasonId)->exists())->toBeFalse();
 });
 
 it('másodszor futtatva sikeres, és nem ír újra semmit', function () {

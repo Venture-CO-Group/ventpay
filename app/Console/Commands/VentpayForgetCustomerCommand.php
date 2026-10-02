@@ -52,6 +52,11 @@ use InvalidArgumentException;
  *   unpublished or dead-lettered row would otherwise carry the forgotten
  *   customer's reference indefinitely — the relay retries it for weeks, and a
  *   dead letter sits until an operator resends it.
+ * - the free text behind this customer's own dunning overrides
+ *   (`reasons` where `subject_type = 'dunning_process'`, HUMAN-QUEUE #72):
+ *   the dunning process row stays — forgetting the customer does not unmake
+ *   the chase — but an admin's own words about them do not have a reason to
+ *   outlive the person they are about either.
  *
  * Documents, payments, tax determinations, the ledger and fiscal documents
  * are not touched: they are the accounting record (eight years).
@@ -158,9 +163,9 @@ final class VentpayForgetCustomerCommand extends Command
         }
 
         $this->info(sprintf(
-            'Customer %s forgotten. Cleared: %d change reason(s)/note(s), %d audit row(s), %d entitlement snapshot(s), %d VIES check(s), %d usage reference(s), %d mail dispatch row(s), %d outbox customer_ref(s), %d webhook delivery customer_ref(s).',
+            'Customer %s forgotten. Cleared: %d change reason(s)/note(s), %d audit row(s), %d entitlement snapshot(s), %d VIES check(s), %d usage reference(s), %d mail dispatch row(s), %d outbox customer_ref(s), %d webhook delivery customer_ref(s), %d dunning override reason(s).',
             $customerId, $counts['events'], $counts['audit'], $counts['snapshots'], $counts['checks'], $counts['usage'], $counts['mail'],
-            $counts['outbox_customer_ref'], $counts['delivery_customer_ref'],
+            $counts['outbox_customer_ref'], $counts['delivery_customer_ref'], $counts['dunning_reasons'],
         ));
 
         if ($unreached > 0) {
@@ -183,7 +188,7 @@ final class VentpayForgetCustomerCommand extends Command
      * @param  list<string>  $vatNumbers
      * @param  list<string>  $emails  lowercased, the fallback match for a row
      *                                with no `subject_ref`
-     * @return array{events: int, audit: int, snapshots: int, checks: int, usage: int, mail: int, outbox_customer_ref: int, delivery_customer_ref: int}
+     * @return array{events: int, audit: int, snapshots: int, checks: int, usage: int, mail: int, outbox_customer_ref: int, delivery_customer_ref: int, dunning_reasons: int}
      */
     private function scrub(ConnectionInterface $owner, string $connectionName, string $tenantId, string $customerId, array $vatNumbers, array $emails): array
     {
@@ -214,6 +219,24 @@ final class VentpayForgetCustomerCommand extends Command
             ->update(['changes' => $owner->raw("changes || jsonb_build_object('brand', '".self::FORGOTTEN."', 'last_four', '".self::FORGOTTEN."')")]);
 
         $snapshots = $owner->table('entitlement_snapshots')->where('tenant_id', $tenantId)->where('customer_id', $customerId)->delete();
+
+        // The free text behind this customer's own dunning overrides
+        // (HUMAN-QUEUE #72, coordinator SHOULD 1): `reasons.subject_id` is
+        // not a real foreign key (the subject table varies by
+        // `subject_type`), so nothing else ties a reason to the process it
+        // is about once the CUSTOMER is forgotten — the process row itself
+        // stays (forgetting a customer does not erase the chase, only the
+        // person), but a reason naming them, in their own words, is exactly
+        // what this command exists to remove. A subquery, not a plucked id
+        // array: the set of this customer's processes is read and matched in
+        // the SAME query, so nothing can drift between the two.
+        $dunningReasons = $owner->table('reasons')
+            ->where('tenant_id', $tenantId)
+            ->where('subject_type', 'dunning_process')
+            ->whereIn('subject_id', fn ($query) => $query->select('id')->from('dunning_processes')
+                ->where('tenant_id', $tenantId)
+                ->where('customer_id', $customerId))
+            ->delete();
 
         // Only this tenant's checks of this customer's numbers, only those no
         // determination cites, and none of a number another customer of the
@@ -291,6 +314,7 @@ final class VentpayForgetCustomerCommand extends Command
             'mail' => $mail,
             'outbox_customer_ref' => $outboxCustomerRef,
             'delivery_customer_ref' => $deliveryCustomerRef,
+            'dunning_reasons' => $dunningReasons,
         ];
 
         // In the same transaction: thinning append-only tables is exactly

@@ -11,6 +11,7 @@ use App\Modules\Metering\Domain\UsageRecord;
 use App\Modules\Metering\Domain\UsageReferenceReused;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
@@ -54,6 +55,7 @@ final readonly class DatabaseUsageRecords implements UsageRecords
         private AuditLog $audit,
         private CurrentActor $actors,
         private ReferenceDigest $digests,
+        private Reasons $reasons,
     ) {}
 
     public function defineMeter(string $key, string $unit, string $aggregation = 'sum'): void
@@ -393,6 +395,13 @@ final readonly class DatabaseUsageRecords implements UsageRecords
             'void_reason' => $reason,
         ]);
 
+        // The reference only (HUMAN-QUEUE #72 extension, found via the
+        // coordinator's source sweep for free text reaching `AuditLog`): the
+        // text itself stays exactly where it already lived, on
+        // `usage_records.void_reason` — this changes only what goes into the
+        // append-only trail beside it, never the column.
+        $reasonRef = $this->reasons->store('usage_record', $recordId, 'usage_record.voided', $reason);
+
         $this->audit->record(
             action: 'usage_record.voided',
             resourceType: 'usage_record',
@@ -401,7 +410,7 @@ final readonly class DatabaseUsageRecords implements UsageRecords
             changes: [
                 'meter_key' => (string) $row->meter_key,
                 'quantity' => (int) $row->quantity,
-                'reason' => $reason,
+                'reason_ref' => $reasonRef,
             ],
         );
     }

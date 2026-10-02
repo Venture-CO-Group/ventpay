@@ -166,7 +166,7 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
             // an append-only table with no deletion path. The text lives in
             // `reasons`, pruned on its own retention; the audit keeps only
             // `requested_by_ref`.
-            $requestedByRef = $this->reasons->store('webhook_endpoint', $endpointId, 'requested_by', $actor);
+            $requestedByRef = $this->reasons->store('webhook_endpoint', $endpointId, 'webhook_endpoint.customer_ref_prefix_set', $actor);
 
             $this->audit->record(
                 action: 'webhook_endpoint.customer_ref_prefix_set',
@@ -186,21 +186,30 @@ final readonly class DatabaseWebhookEndpoints implements WebhookEndpoints
 
         $endpoint = $this->find($endpointId);
 
-        // The reference only (HUMAN-QUEUE #72, #95 c kiterjesztése): `$readBy`
-        // is the same free-text "who asked" `setCustomerRefPrefix()`'s
-        // `$actor` is — a console caller's name, kept in `reasons` with its
-        // own retention, never in this append-only trail.
-        $readByRef = $this->reasons->store('webhook_endpoint', $endpointId, 'read_by', $readBy);
+        // One transaction (koordinátori SHOULD 3): a failed audit write must
+        // not leave an ORPHAN `reasons` row behind — one with no audit entry
+        // ever pointing at it. The same shape `setCustomerRefPrefix()` already
+        // uses, just without an UPDATE to protect: this method's own
+        // irreversible act is the key being handed back below, which runs
+        // AFTER both writes, so neither one has anything to roll back out of.
+        $this->database->connection()->transaction(function () use ($endpointId, $readBy, $endpoint): void {
+            // The reference only (HUMAN-QUEUE #72, #95 c kiterjesztése):
+            // `$readBy` is the same free-text "who asked"
+            // `setCustomerRefPrefix()`'s `$actor` is — a console caller's
+            // name, kept in `reasons` with its own retention, never in this
+            // append-only trail.
+            $readByRef = $this->reasons->store('webhook_endpoint', $endpointId, 'webhook_endpoint.key_read', $readBy);
 
-        // The trail records that somebody read it, never the key itself — a
-        // secret in an append-only table is a secret for ever.
-        $this->audit->record(
-            action: 'webhook_endpoint.key_read',
-            resourceType: 'webhook_endpoint',
-            resourceId: $endpointId,
-            actor: $this->actors->actor(),
-            changes: ['secret_version' => $endpoint->secretVersion, 'read_by_ref' => $readByRef],
-        );
+            // The trail records that somebody read it, never the key itself —
+            // a secret in an append-only table is a secret for ever.
+            $this->audit->record(
+                action: 'webhook_endpoint.key_read',
+                resourceType: 'webhook_endpoint',
+                resourceId: $endpointId,
+                actor: $this->actors->actor(),
+                changes: ['secret_version' => $endpoint->secretVersion, 'read_by_ref' => $readByRef],
+            );
+        });
 
         return $this->secrets->for($endpointId, $endpoint->secretVersion);
     }

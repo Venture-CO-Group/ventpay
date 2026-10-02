@@ -24,13 +24,20 @@ use Inertia\Response;
  * shown as the integer it is, with its field name: this is the record, not a
  * figure the front end formats or computes with.
  *
- * ONE EXCEPTION: `reasonText` (HUMAN-QUEUE #72, #95 c). `changes` may carry a
- * `reason_ref` — a dunning override, a gateway stop/resume, an invoicer
- * activation — and that id is exactly what goes out AS RECORDED, unresolved,
- * same as every other field. `reasonText` is a SIBLING the screen reads
- * beside it: the text `Reasons::find()` still has for that id, or null once
- * it has been pruned past `ventpay.retention.reason_days` — the screen shows
- * "reason deleted" for that case, never an error.
+ * ONE EXCEPTION: `refs` (HUMAN-QUEUE #72, #95 c; coordinator SHOULD 4).
+ * `changes` may carry one or more keys ending in `_ref` — `reason_ref` for a
+ * dunning override or a gateway stop/resume, `requested_by_ref` for a webhook
+ * endpoint's prefix change, `read_by_ref` for its signing key being read —
+ * and every one of those ids goes out AS RECORDED, unresolved, same as every
+ * other field. `refs` is a SIBLING the screen reads beside `changes`: for
+ * each `*_ref` key on the entry, the text `Reasons::findMany()` still has for
+ * that id, or null once it has been pruned past
+ * `ventpay.retention.reason_days` — the screen shows "reason deleted" for
+ * that case, never an error.
+ *
+ * ONE QUERY FOR THE WHOLE PAGE, not one per entry: every `*_ref` id on the
+ * page is collected first, `Reasons::findMany()` is called once, and each
+ * entry's `refs` is built from that single result.
  */
 final class AuditController
 {
@@ -59,7 +66,12 @@ final class AuditController
                 resourceId: $id,
             );
 
-            $entries = array_map(fn (AuditEntry $entry): array => [
+            $refsPerEntry = array_map(fn (AuditEntry $entry): array => $this->refKeysOf($entry), $page->entries);
+
+            $allIds = array_values(array_unique(array_merge([], ...$refsPerEntry)));
+            $texts = $allIds === [] ? [] : $reasons->findMany($allIds);
+
+            $entries = array_map(fn (AuditEntry $entry, array $refKeys): array => [
                 'id' => $entry->id,
                 'at' => $entry->at->toIso8601String(),
                 'actorType' => $entry->actorType,
@@ -70,8 +82,8 @@ final class AuditController
                 'resourceId' => $entry->resourceId,
                 'changes' => $entry->changes,
                 'traceId' => $entry->traceId,
-                'reasonText' => $this->reasonTextFor($entry, $reasons),
-            ], $page->entries);
+                'refs' => array_map(fn (string $refId): ?string => $texts[$refId] ?? null, $refKeys),
+            ], $page->entries, $refsPerEntry);
 
             return [$page, $entries];
         });
@@ -85,16 +97,29 @@ final class AuditController
     }
 
     /**
-     * Null when this entry carries no `reason_ref` at all, and also null —
-     * indistinguishably, from this method's own answer — once the reason it
-     * names has been pruned. The screen tells the two apart by whether
-     * `changes.reason_ref` is present, not by this return value.
+     * This entry's `*_ref` keys, each mapped to the id it names — `['reason_ref'
+     * => '…']`, say. `changes` is already a flat, one-level map for every
+     * caller that writes one (`AuditLog::record()`'s own signature), so a
+     * shallow scan is all this needs; nothing nests a `*_ref` key inside a
+     * sub-array.
+     *
+     * @return array<string, string>
      */
-    private function reasonTextFor(AuditEntry $entry, Reasons $reasons): ?string
+    private function refKeysOf(AuditEntry $entry): array
     {
-        $ref = $entry->changes['reason_ref'] ?? null;
+        if ($entry->changes === null) {
+            return [];
+        }
 
-        return is_string($ref) ? $reasons->find($ref) : null;
+        $refs = [];
+
+        foreach ($entry->changes as $field => $value) {
+            if (is_string($value) && str_ends_with($field, '_ref')) {
+                $refs[$field] = $value;
+            }
+        }
+
+        return $refs;
     }
 
     /**

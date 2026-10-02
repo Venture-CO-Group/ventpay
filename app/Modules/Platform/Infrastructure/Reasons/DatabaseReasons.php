@@ -49,4 +49,22 @@ final class DatabaseReasons implements Reasons
 
         return $row === null ? null : (string) $row->text;
     }
+
+    public function findMany(array $ids): array
+    {
+        // The same refusal as `find()`, per id, rather than letting one
+        // malformed value turn a page of otherwise-valid references into a
+        // Postgres exception.
+        $valid = array_values(array_unique(array_filter($ids, fn (string $id): bool => Str::isUuid($id))));
+
+        if ($valid === []) {
+            return [];
+        }
+
+        return $this->database->connection()->table('reasons')
+            ->whereIn('id', $valid)
+            ->pluck('text', 'id')
+            ->map(fn (mixed $text): string => (string) $text)
+            ->all();
+    }
 }

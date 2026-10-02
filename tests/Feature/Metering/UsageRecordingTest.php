@@ -13,6 +13,7 @@ use App\Modules\Metering\Domain\UsageReferenceReused;
 use App\Modules\Metering\Infrastructure\DatabaseUsageRecords;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -309,7 +310,16 @@ it('a VOID kiveszi a jelentést a számításból, de a sort meghagyja', functio
 
     // És nyomot hagy: egy szám, ami megváltozott, magyarázat nélkül pont az,
     // amit ez a tábla megelőzni hivatott.
-    expect(DB::table('audit_logs')->where('action', 'usage_record.voided')->count())->toBe(1);
+    $audit = DB::table('audit_logs')->where('action', 'usage_record.voided')->first();
+    $changes = json_decode((string) $audit->changes, true);
+
+    expect($audit)->not->toBeNull()
+        // A szabad szöveg a `void_reason` oszlopon él (saját, meglévő helye —
+        // ezt a csomagot nem bántja), az auditba csak hivatkozás kerül
+        // (HUMAN-QUEUE #72 kiterjesztés, koordinátori NIT 4 kapcsán talált
+        // további eset).
+        ->and($changes)->not->toHaveKey('reason')
+        ->and(app(Reasons::class)->find($changes['reason_ref']))->toBe('a jelentő nanoszekundumot küldött');
 });
 
 it('INDOK nélkül nem lehet visszavonni', function () {
@@ -663,6 +673,7 @@ it('NEM KANONIKUS bérlő-azonosítóval hangosan megáll', function () {
         app(AuditLog::class),
         app(CurrentActor::class),
         app(ReferenceDigest::class),
+        app(Reasons::class),
     );
 
     expect(fn () => $records->record(

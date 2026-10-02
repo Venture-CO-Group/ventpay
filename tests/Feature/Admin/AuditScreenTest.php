@@ -112,7 +112,7 @@ it('a valódi író úton rögzített változás megjelenik, ki és miből mi le
     ])->and($entry['changes'])->not->toBeNull();
 });
 
-it('egy reason_ref hivatkozás szövegét feloldva adja vissza a képernyőnek (HUMAN-QUEUE #72, #95 c)', function () {
+it('egy reason_ref hivatkozás szövegét feloldva adja vissza a képernyőnek, a refs mezőben (HUMAN-QUEUE #72, #95 c)', function () {
     $reasonRef = app(Reasons::class)->store('dunning_process', (string) Str::uuid(), 'dunning.stopped_by_admin', 'Részletfizetésben állapodtunk meg.');
 
     app(AuditLog::class)->record(
@@ -126,15 +126,28 @@ it('egy reason_ref hivatkozás szövegét feloldva adja vissza a képernyőnek (
         // THE RAW CHANGES STAY AS RECORDED — no text injected into `changes`
         // itself, only a sibling field the screen reads beside it.
         ->and($entry['changes'])->not->toHaveKey('reason')
-        ->and($entry['reasonText'])->toBe('Részletfizetésben állapodtunk meg.');
+        ->and($entry['refs'])->toBe(['reason_ref' => 'Részletfizetésben állapodtunk meg.']);
 });
 
-it('egy MÁR TÖRÖLT indoklásra null jön — a képernyő mondja ki, hogy törölve van', function () {
+it('MINDEN *_ref kulcsot feloldja egy bejegyzésen — nem csak a reason_ref-et (koordinátori SHOULD 4)', function () {
+    $requestedByRef = app(Reasons::class)->store('webhook_endpoint', (string) Str::uuid(), 'requested_by', 'ops-anna');
+
+    app(AuditLog::class)->record(
+        'webhook_endpoint.customer_ref_prefix_set', 'webhook_endpoint', 'e-1', AuditActor::member('sso-cecil', 'HU'),
+        ['from' => 'ventcookie', 'to' => 'ventsign', 'requested_by_ref' => $requestedByRef],
+    );
+
+    $entry = $this->withSession($this->session)->get('/admin/audit')->viewData('page')['props']['entries'][0];
+
+    expect($entry['refs'])->toBe(['requested_by_ref' => 'ops-anna']);
+});
+
+it('egy MÁR TÖRÖLT indoklásra null jön a refs-ben — a képernyő mondja ki, hogy törölve van', function () {
     // `ventpay:prune-kernel` DELETES an expired `reasons` row outright
     // (`PruneKernelTest` proves that); the audit row — and its `reason_ref`
     // — stands exactly as it was written. A reference that was never stored
-    // answers `Reasons::find()` identically to one that was and got pruned,
-    // so a random id stands in for "pruned" here without needing the
+    // answers `Reasons::findMany()` identically to one that was and got
+    // pruned, so a random id stands in for "pruned" here without needing the
     // owner-connection machinery that test already covers.
     $reasonRef = (string) Str::uuid();
 
@@ -146,15 +159,42 @@ it('egy MÁR TÖRÖLT indoklásra null jön — a képernyő mondja ki, hogy tö
     $entry = $this->withSession($this->session)->get('/admin/audit')->viewData('page')['props']['entries'][0];
 
     expect($entry['changes']['reason_ref'])->toBe($reasonRef)
-        ->and($entry['reasonText'])->toBeNull();
+        ->and($entry['refs'])->toBe(['reason_ref' => null]);
 });
 
-it('egy reason_ref nélküli bejegyzésnél a reasonText is null', function () {
+it('egy *_ref nélküli bejegyzésnél a refs üres', function () {
     audit_row($this->tenant->id, now(), changes: ['plan' => 'pro']);
 
     $entry = $this->withSession($this->session)->get('/admin/audit')->viewData('page')['props']['entries'][0];
 
-    expect($entry['reasonText'])->toBeNull();
+    expect($entry['refs'])->toBe([]);
+});
+
+it('egy oldalnyi bejegyzés feloldása EGYETLEN lekérdezéssel történik — nincs N+1 (koordinátori SHOULD 4)', function () {
+    $ids = [];
+
+    foreach (range(1, 5) as $i) {
+        $ids[] = app(Reasons::class)->store('dunning_process', (string) Str::uuid(), 'dunning.stopped_by_admin', "Indoklás {$i}.");
+    }
+
+    foreach ($ids as $i => $reasonRef) {
+        app(AuditLog::class)->record('dunning.stopped_by_admin', 'dunning_process', "p-{$i}", AuditActor::member('sso-cecil', 'HU'), ['reason_ref' => $reasonRef]);
+    }
+
+    $reasonsQueries = 0;
+    DB::listen(function ($query) use (&$reasonsQueries): void {
+        if (str_contains($query->sql, 'reasons')) {
+            $reasonsQueries++;
+        }
+    });
+
+    $entries = $this->withSession($this->session)->get('/admin/audit')->viewData('page')['props']['entries'];
+
+    // One query resolves every `reason_ref` on the page, however many
+    // entries carry one — `Reasons::findMany()`, not `find()` per entry.
+    $resolved = array_filter(array_column($entries, 'refs'), fn (array $refs): bool => $refs !== []);
+    expect($resolved)->toHaveCount(5)
+        ->and($reasonsQueries)->toBe(1);
 });
 
 it('OLVASÁSKOR is kitakar — egy régebben kiírt titok sem jelenik meg', function () {

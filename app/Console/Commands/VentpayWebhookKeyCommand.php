@@ -48,6 +48,17 @@ final class VentpayWebhookKeyCommand extends Command
             return self::FAILURE;
         }
 
+        // The same limit `reasons.text` (varchar(500)) enforces, checked here
+        // first — otherwise this fails as a raw `QueryException` from
+        // `Reasons::store()`, mid-reveal, with the column's own name and
+        // limit in a message meant for an operator, not a Postgres log
+        // (coordinator NIT).
+        if (mb_strlen($actor) > 500) {
+            $this->error('--actor must be at most 500 characters.');
+
+            return self::FAILURE;
+        }
+
         $context->runFor((string) $this->argument('tenant'), function () use ($endpoints, $endpointId, $actor): void {
             $endpoint = $endpoints->find($endpointId);
             $key = $endpoints->revealSigningKey($endpointId, $actor);

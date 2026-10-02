@@ -98,7 +98,8 @@ final class VentpayOffboardTenantCommand extends Command
             // check — the subscription paths do not take this row yet
             // (HUMAN-QUEUE #80) — and the forget then refuses that customer
             // and lists its id, so it is seen, not lost.
-            $outcome = $owner->transaction(function () use ($owner, $tenantId, $connectionName, $terminal): int {
+            /** @var array{access: int, reasons: int} $outcome */
+            $outcome = $owner->transaction(function () use ($owner, $tenantId, $connectionName, $terminal): array {
                 $owner->table('tenants')->where('id', $tenantId)->lockForUpdate()->first();
                 $now = Date::now();
 
@@ -121,6 +122,19 @@ final class VentpayOffboardTenantCommand extends Command
                 // gone is access nobody should keep.
                 $members = $owner->table('workspace_members')->where('tenant_id', $tenantId)->delete();
 
+                // Every free-text reason this tenant's admins ever typed
+                // (HUMAN-QUEUE #72, #95 c; coordinator SHOULD 1) — a gateway
+                // stop/resume, an invoicer activation, a webhook "who asked",
+                // whatever is not tied to a customer this run's
+                // `ventpay:forget-customer` pass below will reach. Offboarding
+                // only MARKS the tenant row (`offboarded_at`) rather than
+                // deleting it — the accounting-records CHECK refuses an
+                // actual delete for as long as there is one — so the
+                // `tenant_id` cascade `reasons` otherwise relies on never
+                // fires here. Explicit, in the same transaction as the mark,
+                // rather than waiting for a tenant purge that may never come.
+                $reasons = $owner->table('reasons')->where('tenant_id', $tenantId)->delete();
+
                 $owner->table('tenants')->where('id', $tenantId)->whereNull('offboarded_at')
                     ->update(['offboarded_at' => $now, 'updated_at' => $now]);
 
@@ -128,19 +142,21 @@ final class VentpayOffboardTenantCommand extends Command
                     'service_clients_revoked' => $clients,
                     'webhook_endpoints_silenced' => $endpoints,
                     'workspace_members_removed' => $members,
+                    'reasons_removed' => $reasons,
                 ];
 
                 $this->maintenance->record(
                     connection: $connectionName,
                     command: 'ventpay:offboard-tenant',
                     target: 'tenant_access',
-                    affected: count($clients) + count($endpoints) + $members,
+                    affected: count($clients) + count($endpoints) + $members + $reasons,
                     actor: $this->actors->actor(),
                     options: [
                         'tenant_id' => $tenantId,
                         'service_clients_revoked' => implode(',', $clients),
                         'webhook_endpoints_silenced' => implode(',', $endpoints),
                         'workspace_members_removed' => $members,
+                        'reasons_removed' => $reasons,
                     ],
                 );
 
@@ -158,10 +174,11 @@ final class VentpayOffboardTenantCommand extends Command
                     'created_at' => $now,
                 ]);
 
-                return count($clients) + count($endpoints) + $members;
+                return ['access' => count($clients) + count($endpoints) + $members, 'reasons' => $reasons];
             });
 
-            $access = (int) $outcome;
+            $access = (int) $outcome['access'];
+            $reasonsRemoved = (int) $outcome['reasons'];
 
             $customers = $owner->table('customers')
                 ->where('tenant_id', $tenantId)
@@ -202,7 +219,7 @@ final class VentpayOffboardTenantCommand extends Command
             }
         }
 
-        $this->info("Tenant {$tenantId} offboarded: {$access} access grant(s) removed, {$forgotten} customer(s) forgotten.");
+        $this->info("Tenant {$tenantId} offboarded: {$access} access grant(s) removed, {$reasonsRemoved} reason(s) removed, {$forgotten} customer(s) forgotten.");
 
         if ($refused !== []) {
             // Ids only: the reason is in the forget command's own refusal,

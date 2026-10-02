@@ -1303,7 +1303,11 @@ it('a customer_ref_prefix módosítása auditált — a RÉGI és az ÚJ érték
         // The reference only (HUMAN-QUEUE #72, #95 c kiterjesztése) — "ki
         // kérte" szabad szöveg, a `reasons` táblában él, pruntolható.
         ->and($changes)->not->toHaveKey('requested_by')
-        ->and(app(Reasons::class)->find($changes['requested_by_ref']))->toBe('ops-anna');
+        ->and(app(Reasons::class)->find($changes['requested_by_ref']))->toBe('ops-anna')
+        // `reasons.action` az AUDIT sor saját action-je (koordinátori NIT),
+        // nem egy erre a célra kitalált rövid címke.
+        ->and(DB::table('reasons')->where('id', $changes['requested_by_ref'])->value('action'))
+        ->toBe('webhook_endpoint.customer_ref_prefix_set');
 });
 
 it('a KÉZBESÍTÉS KÖZBEN MEGVÁLTOZOTT előtag megállítja a sorban álló kézbesítést, nem küldi ki', function () {

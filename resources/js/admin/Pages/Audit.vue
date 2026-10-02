@@ -17,11 +17,22 @@ type Entry = {
   // an `amount_minor` here is the record's integer, not a figure to format.
   changes: Record<string, unknown> | null
   traceId: string | null
-  // A sibling of `changes`, not part of it (HUMAN-QUEUE #72, #95 c): present
-  // only when `changes.reason_ref` is. The text behind that reference, or
-  // null once it has been pruned — `changes.reason_ref` itself is how the
-  // screen tells "no reason on this entry" apart from "the reason is gone".
-  reasonText: string | null
+  // A sibling of `changes`, not part of it (HUMAN-QUEUE #72, #95 c;
+  // coordinator SHOULD 4): one key per `*_ref` field `changes` carries
+  // (`reason_ref`, `requested_by_ref`, `read_by_ref`, …), each mapped to the
+  // text `Reasons::findMany()` still has for it — or null once it has been
+  // pruned. Empty when the entry carries no `*_ref` field at all.
+  refs: Record<string, string | null>
+}
+
+// Labelled, not shown by their raw field name: `reason_ref` reads as
+// "Reason", `requested_by_ref`/`read_by_ref` as "who asked" — an unknown key
+// (a future `*_ref` this screen has not been told about yet) falls back to
+// itself rather than disappearing.
+const REF_LABEL_KEYS: Record<string, string> = {
+  reason_ref: 'audit.reason',
+  requested_by_ref: 'audit.requestedBy',
+  read_by_ref: 'audit.readBy',
 }
 
 const props = defineProps<{
@@ -39,10 +50,10 @@ function show(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value)
 }
 
-// `changes.reason_ref` is how "no reason on this entry" is told apart from
-// "the reason is gone" — `reasonText` alone cannot: it is null in both cases.
-function hasReasonRef(entry: Entry): boolean {
-  return typeof entry.changes?.reason_ref === 'string'
+function refLabel(key: string): string {
+  const i18nKey = REF_LABEL_KEYS[key]
+
+  return i18nKey ? t(i18nKey) : key
 }
 
 function historyOf(entry: Entry): string {
@@ -101,9 +112,12 @@ function moreHref(): string {
               </div>
             </dl>
 
-            <p v-if="hasReasonRef(entry)" class="audit__reason">
-              {{ t('audit.reason') }}: {{ entry.reasonText ?? t('audit.reasonDeleted') }}
-            </p>
+            <dl v-if="Object.keys(entry.refs).length" class="audit__changes">
+              <div v-for="(text, key) in entry.refs" :key="key" class="audit__change">
+                <dt class="audit__code">{{ refLabel(key) }}</dt>
+                <dd class="audit__value">{{ text ?? t('audit.reasonDeleted') }}</dd>
+              </div>
+            </dl>
 
             <p v-if="entry.traceId" class="audit__trace audit__code">{{ t('audit.trace', { id: entry.traceId }) }}</p>
           </VtGlassPanel>
@@ -161,7 +175,6 @@ function moreHref(): string {
 .audit__at,
 .audit__who,
 .audit__what,
-.audit__reason,
 .audit__trace {
   margin: 0;
   color: var(--vt-text-subtle);

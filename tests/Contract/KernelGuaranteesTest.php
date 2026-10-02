@@ -91,8 +91,11 @@ it('van mit őriznie ennek a tesztnek', function () {
 it('az append-only táblák grantje írja elő az append-only-t, nem trigger', function () {
     // A spec 17.2 szerint: INSERT igen, UPDATE/DELETE nem — granttel.
     // `gateway_account_stops` (HUMAN-QUEUE #95 b, e; PR #101 review, SHOULD 4):
-    // one row per stop/resume event, never updated or deleted.
-    $appendOnly = ['audit_logs', 'gateway_account_stops'];
+    // one row per stop/resume event, never updated or deleted. `reasons`
+    // (HUMAN-QUEUE #72, #95 c): the application role may store a free-text
+    // reason and read it back, never update or delete one — pruning is the
+    // owner connection's job alone (`ventpay:prune-kernel`).
+    $appendOnly = ['audit_logs', 'gateway_account_stops', 'reasons'];
     $violations = [];
 
     foreach ($appendOnly as $table) {

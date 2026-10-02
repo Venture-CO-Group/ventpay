@@ -30,4 +30,16 @@ interface Reasons
      * tenant can see — pruned, or never written.
      */
     public function find(string $id): ?string;
+
+    /**
+     * The same answer as calling `find()` once per id, in one query — for a
+     * page of audit entries, each of which may carry its own `reason_ref`,
+     * `requested_by_ref`, `read_by_ref` or the like. A missing key means
+     * exactly what a `find()` of that id alone would: pruned, or never
+     * written.
+     *
+     * @param  list<string>  $ids
+     * @return array<string, string> only the ids this tenant can still see
+     */
+    public function findMany(array $ids): array;
 }

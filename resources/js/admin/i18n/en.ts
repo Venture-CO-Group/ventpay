@@ -120,6 +120,12 @@ export default {
         // pruned — never an error, and never the raw id in its place.
         reason: 'Reason',
         reasonDeleted: 'Reason deleted',
+        // Labels for the other `*_ref` kinds a webhook endpoint's own writes
+        // can carry (coordinator SHOULD 4) — free text about WHO asked,
+        // rather than why, but the same risk and the same "reason deleted"
+        // fallback once pruned.
+        requestedBy: 'Requested by',
+        readBy: 'Read by',
         // One per `AuditActor` kind. The id is the pseudonymous ventSSO
         // subject, never an e-mail address (specifikáció 21.4).
         actor: {

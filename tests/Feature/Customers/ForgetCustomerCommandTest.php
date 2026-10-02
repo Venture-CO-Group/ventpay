@@ -6,6 +6,7 @@ use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Payments\Domain\Contracts\Payments;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
@@ -76,6 +77,31 @@ beforeEach(function () {
         'rate_bps' => 0, 'vies_check_id' => $this->citedCheck, 'reference' => '', 'decided_at' => $now,
         'created_at' => $now, 'updated_at' => $now,
     ]);
+
+    // Egy dunning-folyamat a törlendő ügyfélre, egy felülbírálási
+    // indoklással (HUMAN-QUEUE #72) — a `reasons` sornak a bérlő-cascade-on
+    // kívül ez az egyetlen más útja, amin egy alanya elveszhet.
+    // `void`, not `draft` — a still-open or draft document is "unsettled"
+    // and would refuse the forget itself (`ForgetCustomer::handle()`),
+    // which is not what this fixture is about.
+    $document = (string) Str::uuid();
+    DB::table('billing_documents')->insert([
+        'id' => $document, 'tenant_id' => $this->tenant->id, 'subscription_id' => $this->subscription,
+        'customer_id' => $this->customer, 'status' => 'void', 'currency' => 'HUF',
+        'period_start' => $now, 'period_end' => $now->copy()->addMonth(), 'voided_at' => $now,
+        'created_at' => $now, 'updated_at' => $now,
+    ]);
+
+    $this->dunningProcess = (string) Str::uuid();
+    DB::table('dunning_processes')->insert([
+        'id' => $this->dunningProcess, 'tenant_id' => $this->tenant->id, 'billing_document_id' => $document,
+        'subscription_id' => $this->subscription, 'customer_id' => $this->customer,
+        'state' => 'stopped', 'attempts' => 1, 'started_at' => $now, 'ended_at' => $now, 'ended_reason' => 'admin_override',
+        'created_at' => $now, 'updated_at' => $now,
+    ]);
+
+    $this->dunningReason = app(Reasons::class)
+        ->store('dunning_process', $this->dunningProcess, 'dunning.stopped_by_admin', 'Anna kérte, hogy ne keressük többet.');
 });
 
 it('a naplókból is kitakarítja a személyt, és ami adóbizonyíték, azt meghagyja', function () {
@@ -90,6 +116,21 @@ it('a naplókból is kitakarítja a személyt, és ami adóbizonyíték, azt meg
             ->whereRaw("changes::text like '%app:user-42%'")->count())->toBe(0)
         ->and(DB::table('audit_logs')->where('resource_type', 'payment_method')->whereRaw("changes::text like '%4242%'")->count())->toBe(0)
         ->and(DB::table('maintenance_runs')->where('command', 'ventpay:forget-customer')->count())->toBe(1);
+});
+
+it('a törölt ügyfél dunning-folyamatainak indoklásait is törli (HUMAN-QUEUE #72, koordinátori SHOULD 1)', function () {
+    // Egyetlen más útja sincs, ahogy egy `reasons` sor elveszhetne a bérlő
+    // teljes törlésén kívül — ez az: a dunning-folyamat MARAD (nem az övé
+    // a törlés), csak a benne szereplő szabad szöveg megy.
+    $otherReason = app(Reasons::class)->store('dunning_process', (string) Str::uuid(), 'dunning.stopped_by_admin', 'Másik ügyfél, másik folyamat.');
+
+    $this->artisan('ventpay:forget-customer', ['customer' => $this->customer, '--tenant' => $this->tenant->id, '--force' => true])
+        ->assertSuccessful();
+
+    expect(DB::table('dunning_processes')->where('id', $this->dunningProcess)->exists())->toBeTrue()
+        ->and(DB::table('reasons')->where('id', $this->dunningReason)->exists())->toBeFalse()
+        // Egy MÁSIK ügyfél (más dunning-folyamat) indoklása nem veszhet el.
+        ->and(DB::table('reasons')->where('id', $otherReason)->exists())->toBeTrue();
 });
 
 it('a subject_ref-fel jelölt sort törli AKKOR IS, ha a címzett azóta megváltozott', function () {
