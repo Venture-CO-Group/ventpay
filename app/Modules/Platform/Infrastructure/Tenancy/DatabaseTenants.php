@@ -30,6 +30,7 @@ final class DatabaseTenants implements TenantDirectory, Tenants
                 id: (string) $row->id,
                 slug: (string) $row->slug,
                 timezone: (string) $row->timezone,
+                offboarded: $row->offboarded_at !== null,
             ))
             ->all();
     }

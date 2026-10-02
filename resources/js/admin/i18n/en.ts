@@ -28,6 +28,9 @@ export default {
         pickTenant: 'Choose a tenant — every figure below is that tenant’s.',
         currency: 'Currency',
         window: '{from} to {to}',
+        // HUMAN-QUEUE #80 (a): the selector's own label for a tenant that has
+        // left — marked, not hidden, and still selectable.
+        offboarded: 'Offboarded',
     },
     // ONE ENTRY PER `SubscriptionState` CASE, and a contract test measures
     // that. `unpaid` and `incomplete_expired` were missing from the first

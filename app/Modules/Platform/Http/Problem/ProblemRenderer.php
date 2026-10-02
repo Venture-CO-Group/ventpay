@@ -10,11 +10,13 @@ use App\Modules\Platform\Domain\Problem\Conflict;
 use App\Modules\Platform\Domain\Problem\Forbidden;
 use App\Modules\Platform\Domain\Problem\Unprocessable;
 use App\Modules\Platform\Domain\Tenancy\TenantContextMissing;
+use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Throwable;
@@ -38,6 +40,23 @@ final class ProblemRenderer
 {
     public static function render(Throwable $e, Request $request): ?JsonResponse
     {
+        // HUMAN-QUEUE #80 (a): answered BEFORE the content-negotiation gate
+        // below, on purpose. That gate exists for `/v1` and genuine API
+        // callers; the admin screens sit behind no `HandleInertiaRequests`
+        // middleware that would turn a refusal into something friendlier, and
+        // their own requests carry a browser's ordinary `Accept` header —
+        // which `wantsProblem()` reads as "not asking for JSON". A write that
+        // moves no money must still say WHY, on every surface, not render
+        // Laravel's blank default error page for a status nobody explained.
+        if (self::isTenantOffboarded($e)) {
+            return Problem::response(
+                409,
+                'tenant-offboarded',
+                __('problems.tenant_offboarded.title'),
+                __('problems.tenant_offboarded.detail'),
+            );
+        }
+
         if (! self::wantsProblem($request)) {
             return null;
         }
@@ -142,6 +161,19 @@ final class ProblemRenderer
             fn (string $name): bool => in_array(strtolower($name), $allowed, true),
             ARRAY_FILTER_USE_KEY,
         );
+    }
+
+    /**
+     * `TenantOffboarded` is ALSO mapped to `ConflictHttpException`
+     * (bootstrap/app.php), the same way `NotAllowed` is mapped to
+     * `AccessDeniedHttpException`: `prepareException()` replaces it before
+     * any render callback runs. The mapping passes the original as the
+     * `previous` exception, which is how this still recognises it afterwards.
+     */
+    private static function isTenantOffboarded(Throwable $e): bool
+    {
+        return $e instanceof TenantOffboarded
+            || ($e instanceof ConflictHttpException && $e->getPrevious() instanceof TenantOffboarded);
     }
 
     private static function wantsProblem(Request $request): bool

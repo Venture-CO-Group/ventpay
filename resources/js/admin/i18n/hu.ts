@@ -28,6 +28,9 @@ export default {
         pickTenant: 'Válassz bérlőt — minden szám alább arra a bérlőre vonatkozik.',
         currency: 'Deviza',
         window: '{from} — {to}',
+        // HUMAN-QUEUE #80 (a): a választó saját címkéje egy kivezetett
+        // bérlőn — megjelölve, nem elrejtve, továbbra is kiválasztható.
+        offboarded: 'Kivezetve',
     },
     // Minden `SubscriptionState` esetre pontosan egy sor, és ezt szerződéses
     // teszt méri. Az első változatból az `unpaid` és az `incomplete_expired`

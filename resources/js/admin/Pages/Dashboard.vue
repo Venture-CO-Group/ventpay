@@ -18,7 +18,9 @@ const props = defineProps<{
   // mellett semmivel válaszol — egy magabiztos nulla annak, akinek pont az a
   // dolga, hogy észrevegye a nullát.
   tenant: string | null
-  tenants?: { id: string; slug: string }[]
+  // `offboarded` HUMAN-QUEUE #80 (a): a kivezetett bérlő jelölve jelenik meg
+  // a választóban — nem rejtve, nem tiltva a kiválasztása.
+  tenants?: { id: string; slug: string; offboarded: boolean }[]
   revenue?: {
     asOf: string
     monthly: Amount
@@ -94,6 +96,16 @@ const stateLabel = (state: string) => (te(`state.${state}`) ? t(`state.${state}`
         <li v-for="option in tenants ?? []" :key="option.id">
           <button type="submit" name="tenant" :value="option.id" class="dash__tenant">
             {{ option.slug }}
+            <!--
+              HUMAN-QUEUE #80 (a): marked, not hidden and not blocked — the
+              owner's decision keeps the tenant selectable, read-only screens
+              keep working on it, only the money-moving writes refuse. The
+              word travels, not only the colour (same rule as the switches
+              below): a colour-blind reader needs this exactly as much.
+            -->
+            <span v-if="option.offboarded" class="dash__flag dash__flag--off">
+              {{ t('dashboard.offboarded') }}
+            </span>
           </button>
         </li>
       </ul>

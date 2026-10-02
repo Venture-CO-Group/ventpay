@@ -54,6 +54,18 @@ final readonly class RunDunning
     public function handle(): array
     {
         $now = Date::now();
+
+        // HUMAN-QUEUE #80 (a): a bérlő kivezetése után a behajtás egyszerűen
+        // megáll — nincs új kísérlet, nincs lépcső-lépés, és nincs sor a
+        // `dunning_attempts`-ben sem. Szándékosan NEM a #71 (b) „paused"
+        // mintáját követi: az minden hat órás menetben egy sort ír, ami a
+        // #95 (d) szerint már az éles leállításnál is append-only naplózási
+        // gond — egy kivezetett bérlőnél, aki soha nem jön vissza, ez a sor
+        // örökre nőne. A meglévő folyamatok megmaradnak, csak nem mozdulnak.
+        if ($this->tenants->isOffboarded()) {
+            return ['attempted' => 0, 'recovered' => 0, 'exhausted' => 0, 'moved' => 0];
+        }
+
         $attempted = 0;
         $recovered = 0;
 

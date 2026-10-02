@@ -89,9 +89,11 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::get('/dunning/{process}', DunningProcessController::class)->name('dunning.process');
             // THE OVERRIDE — the admin's first write with money behind it.
             // The session's tenant is bound first, because the idempotency
-            // record is per tenant; then the key is required. A reason is
-            // required by the form request. Neither action charges.
-            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+            // record is per tenant; then `admin.tenant.active` refuses a
+            // kivezetett (offboarded) tenant's write before the key is even
+            // asked for (HUMAN-QUEUE #80 a). A reason is required by the
+            // form request. Neither action charges.
+            Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
                 Route::post('/dunning/{process}/reschedule', [DunningOverrideController::class, 'reschedule'])->name('dunning.reschedule');
                 Route::post('/dunning/{process}/stop', [DunningOverrideController::class, 'stop'])->name('dunning.stop');
             });
@@ -136,7 +138,9 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             // HUMAN-QUEUE #71 (b), (c): the owner's writes on the accounts —
             // a gateway's switch for new charges, and which invoicer account
             // new documents start on. Reason, audit, Idempotency-Key.
-            Route::middleware(['admin.tenant', 'idempotency'])->group(function (): void {
+            // `admin.tenant.active`: HUMAN-QUEUE #80 (a) — refused on a
+            // kivezetett (offboarded) tenant, same as the dunning override.
+            Route::middleware(['admin.tenant', 'admin.tenant.active', 'idempotency'])->group(function (): void {
                 // A uuid, or no route: anything else reached Postgres as an
                 // invalid uuid and came back a 500.
                 Route::post('/connectors/gateways/{account}/stop', [ConnectorWritesController::class, 'stopGateway'])->whereUuid('account')->name('connectors.gateway.stop');

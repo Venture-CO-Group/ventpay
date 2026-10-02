@@ -350,3 +350,10 @@ it('a régen lezárt időszak bizonylatát ma véglegesítve sem terheli — az 
         ->and(DB::table('payments')->where('billing_document_id', $document->id)->count())->toBe(0)
         ->and($report['outside_window'])->toBeGreaterThanOrEqual(1);
 });
+
+// HUMAN-QUEUE #80 (a): a kivezetett bérlő számlázási lánc-kihagyása a maga
+// dedikált, tranzakció nélküli tesztjében él —
+// `tests/Feature/Billing/OffboardedTenantBillingTest.php` —, mert a kivezetés
+// jelzőjét csak az OWNER kapcsolat írhatja, és egy másik kapcsolat nem látja
+// ennek a fájlnak a (visszagörgetett) tranzakciójában még el nem köteleződött
+// bérlő-sort.
