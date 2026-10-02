@@ -154,8 +154,32 @@ it('betöltött kulcs nélkül a motor elutasít, és a bizonylat felülvizsgál
     expect(document_of($subscription)->tax_review_reason)->toBe('no_rate');
 });
 
-it('a harmadik országbeli vevő adója nulla, és a döntés outside_scope', function () {
+it('a harmadik országbeli FOGYASZTÓ önbevallása ÖNMAGÁBAN már nem elég — felülvizsgálatra megy', function () {
+    // Tulajdonosi döntés (#46, újranyitva és szűkítve 2026-10-01): a vevőtől
+    // FÜGGETLEN bizonyíték nélkül (kártya- vagy IP-ország) egy EU-n kívüli
+    // fogyasztó számlázási címe önmagában nem ad 0%-ot — a bizonylat
+    // felülvizsgálatra megy, nem áll adó nélkül csendben.
     $subscription = taxed_subscription(taxed_customer('Acme Inc.', 'US'), $this->pro);
+
+    taxed_sweep('2026-04-01T00:05:00');
+
+    $document = document_of($subscription);
+
+    expect((int) $document->tax_minor)->toBe(0)
+        ->and($document->tax_review_reason)->toBe('insufficient_evidence')
+        ->and(DB::table('tax_determinations')->where('billing_document_id', $document->id)->exists())->toBeFalse();
+});
+
+it('a harmadik országbeli fogyasztó a MEGBÍZÁS országával (független bizonyíték) mégis 0%-on áll', function () {
+    // Ugyanaz a vevő, de egy elfogadott megbízással: a megbízás országa a
+    // kérés országa, nem a számlázási cím (specifikáció 21.4) — tehát a
+    // vevőtől FÜGGETLEN jelzés. Ha egyezik az önbevallott országgal, a
+    // bizonylat outside_scope-ra fut, nem elbírálásra.
+    $customerId = taxed_customer('Acme Inc.', 'US');
+    $payments = app(Payments::class);
+    $method = $payments->storePaymentMethod($customerId, 'pm_teszt', 'visa', '4242');
+    $payments->acceptMandate($method->id, 'v1', 'I agree.', 'US');
+    $subscription = taxed_subscription($customerId, $this->pro);
 
     taxed_sweep('2026-04-01T00:05:00');
 

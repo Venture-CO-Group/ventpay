@@ -35,12 +35,24 @@ function ventpay_modules(): array
  * document that waits for a tax review and cannot be finalised, which is
  * right in production and beside the point in those tests. Saying "outside
  * scope" out loud is the honest version of what the old zero implied.
+ *
+ * A business customer, with a (non-community) US tax identifier — not
+ * because any test here cares about B2B, but because the owner's decision of
+ * 2026-10-01 (HUMAN-QUEUE #46, reopened) now asks a non-Union CONSUMER for a
+ * piece of evidence independent of the billing address before deciding
+ * `outside_scope` at all; a bare declaration goes to review instead. That
+ * gate names a consumer and leaves a business customer's own rules alone, so
+ * marking this fixture a business keeps it exactly what its name says — a
+ * customer tax does not concern — without wiring a payment mandate into every
+ * one of its callers just to manufacture independent evidence they have no
+ * other use for.
  */
 function untaxed_customer(string $customerId): string
 {
     $customers = app(Customers::class);
     $address = $customers->setBillingAddress($customerId, 'US', '10001', 'New York', '1 Main St');
-    $customers->setBillingProfile($customerId, 'HUF', $address);
+    $identity = $customers->setTaxIdentity($customerId, 'ein', '12-3456789', 'US');
+    $customers->setBillingProfile($customerId, 'HUF', $address, $identity);
 
     return $customerId;
 }

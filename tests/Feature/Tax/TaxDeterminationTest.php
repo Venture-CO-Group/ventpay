@@ -411,17 +411,85 @@ it('EU-n KÍVÜLI állítás sem áll, ha a bizonyíték az Unióba mutat', func
         ->and($decision->reviewReason)->toBe(ReviewReason::ContradictingEvidence);
 });
 
-it('EU-n KÍVÜLI ügylet bizonyíték nélkül is áll — a vevő szavára', function () {
-    // Tulajdonosi döntés (#46, 2026-09-15): a két bizonyíték szabálya csak a
-    // határon átnyúló uniós ügyletre köt. EU-n kívül nem számolunk EU-ÁFÁ-t,
-    // tehát egy második jelzés egyetlen számot sem változtatna — a követelése
-    // egy eladást állítana meg semmiért.
+it('EU-n KÍVÜLI FOGYASZTÓ bizonyíték nélkül MÁR NEM áll — a puszta nyilatkozat elbírálásra megy', function () {
+    // Tulajdonosi döntés (#46, eredetileg 2026-09-15, ÚJRANYITVA és SZŰKÍTVE
+    // 2026-10-01): a két bizonyíték szabálya továbbra is csak a határon
+    // átnyúló uniós ügyletre köt — EU-n kívül nem számolunk EU-ÁFÁ-t, tehát egy
+    // MÁSODIK jelzés egyetlen számot sem változtatna.
     //
-    // A sor viszont KIMONDJA, hogy mi az alap: nem „bizonyíték", hanem „a vevő
-    // állítása". Egy adóellenőrzés ezt akarja megtalálni.
+    // De az ELSŐ, a vevőtől FÜGGETLEN jelzés mostantól kell egy EU-n kívüli
+    // FOGYASZTÓNAK: a 282/2011/EU vhr. 24b-24f cikke a vevő helyét bizonyítékkal
+    // kéri, a „harmadik ország" állításnál is, és egy puszta önbevallás nem az.
+    // Számlázási cím önmagában nem elég, mert az éppen ez az önbevallás.
     tax_rate('HU', 'standard', 2_700);
 
     $decision = $this->engine->determine(tax_context('US', evidence: []));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview)
+        ->and($decision->reviewReason)->toBe(ReviewReason::InsufficientEvidence)
+        ->and($decision->placeOfSupply)->toBeNull();
+});
+
+it('EU-n KÍVÜLI FOGYASZTÓNÁL a számlázási cím ÖNMAGÁBAN sem elég — nem független a vevőtől', function () {
+    // A számlázási cím a vevő saját állítása, pontosan az, amit a #46
+    // szűkítése kiszűrni akar — tehát egyetlen ilyen jelzés sem elég, még akkor
+    // sem, ha technikailag "bizonyítékként" érkezik.
+    tax_rate('HU', 'standard', 2_700);
+
+    $decision = $this->engine->determine(tax_context('US', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'US'),
+    ]));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview)
+        ->and($decision->reviewReason)->toBe(ReviewReason::InsufficientEvidence);
+});
+
+it('EU-n KÍVÜLI FOGYASZTÓ EGYETLEN FÜGGETLEN bizonyítékkal (kártya- vagy IP-ország) áll, outside scope', function () {
+    // A kártya kibocsátó országa vagy az IP-ből képzett ország — a vevőtől
+    // FÜGGETLEN jelzés — a számlázási cím MELLETT (vagy akár önmagában) elég:
+    // itt nem a darabszám dönt, hanem hogy van-e legalább egy, ami nem a vevő
+    // saját szava.
+    tax_rate('HU', 'standard', 2_700);
+
+    $decision = $this->engine->determine(tax_context('US', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'US'),
+        new Evidence(EvidenceKind::PaymentMethodCountry, 'US'),
+    ]));
+
+    expect($decision->treatment)->toBe(TaxTreatment::OutsideScope)
+        ->and($decision->grounds)->toBe(DecisionGrounds::Evidence);
+
+    // A számlázási cím NÉLKÜL, pusztán a független jelzéssel is.
+    $decisionWithoutAddress = $this->engine->determine(tax_context('US', evidence: [
+        new Evidence(EvidenceKind::IpCountry, 'US'),
+    ]));
+
+    expect($decisionWithoutAddress->treatment)->toBe(TaxTreatment::OutsideScope)
+        ->and($decisionWithoutAddress->grounds)->toBe(DecisionGrounds::Evidence);
+});
+
+it('EU-n KÍVÜLI FOGYASZTÓNÁL a FÜGGETLEN bizonyíték ELLENTMONDÁSA is elbírálásra megy — mint eddig', function () {
+    // A KÖVETKEZETESSÉG ellenőrzése nem új — ez már ma is mindenhol köt. Itt
+    // csak megerősíti, hogy a #46 szűkítése nem gyengítette.
+    tax_rate('HU', 'standard', 2_700);
+
+    $decision = $this->engine->determine(tax_context('US', evidence: [
+        new Evidence(EvidenceKind::BillingAddress, 'US'),
+        new Evidence(EvidenceKind::PaymentMethodCountry, 'DE'),
+    ]));
+
+    expect($decision->treatment)->toBe(TaxTreatment::ManualReview)
+        ->and($decision->reviewReason)->toBe(ReviewReason::ContradictingEvidence);
+});
+
+it('EU-n KÍVÜLI ÜZLETI vevőnél a #46 szűkítése NEM köt — bizonyíték nélkül is áll', function () {
+    // A tulajdonosi döntés kifejezetten a FOGYASZTÓRÓL (B2C) szól. Egy EU-n
+    // kívüli üzleti vevő a magáét kapja (itt: nincs ellenőrizhető közösségi
+    // adószáma, tehát ugyanúgy outside_scope-ra fut, mint egy fogyasztó) — de a
+    // gazda nélkül nem küldjük elbírálásra pusztán azért, mert üzleti vevő.
+    tax_rate('HU', 'standard', 2_700);
+
+    $decision = $this->engine->determine(tax_context('US', business: true, evidence: []));
 
     expect($decision->treatment)->toBe(TaxTreatment::OutsideScope)
         ->and($decision->grounds)->toBe(DecisionGrounds::CustomerDeclaration);

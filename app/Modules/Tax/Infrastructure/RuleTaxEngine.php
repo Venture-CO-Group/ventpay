@@ -12,6 +12,7 @@ use App\Modules\Tax\Domain\Contracts\Vies;
 use App\Modules\Tax\Domain\CountryCode;
 use App\Modules\Tax\Domain\DecisionGrounds;
 use App\Modules\Tax\Domain\Evidence;
+use App\Modules\Tax\Domain\EvidenceKind;
 use App\Modules\Tax\Domain\ReviewReason;
 use App\Modules\Tax\Domain\TaxContext;
 use App\Modules\Tax\Domain\TaxDecision;
@@ -255,12 +256,12 @@ final readonly class RuleTaxEngine implements TaxEngine
             return ReviewReason::ContradictingEvidence;
         }
 
-        // The count rule binds cross-border Union sales only — the owner's
-        // decision of 2026-09-15 (HUMAN-QUEUE #46), and it is the case the
-        // specification's two-evidence rule is actually about: which member
-        // state's rate applies. Domestically the answer is the home rate either
-        // way, and outside the Union no EU VAT is charged, so a second
-        // indication there would stop a sale without changing a figure.
+        // The TWO-evidence count rule binds cross-border Union sales only —
+        // the owner's decision of 2026-09-15 (HUMAN-QUEUE #46), and it is the
+        // case the specification's two-evidence rule is actually about: which
+        // member state's rate applies. Domestically the answer is the home
+        // rate either way, so a second indication there would stop a sale
+        // without changing a figure.
         //
         // The CONSISTENCY check above still applies everywhere, and that is the
         // half that matters here: evidence pointing into the Union while the
@@ -268,7 +269,30 @@ final readonly class RuleTaxEngine implements TaxEngine
         // the claim would mean charging nothing on a Union sale, and it goes to
         // a person regardless of how many indications there are.
         if (! $this->crossBorderUnion($context)) {
-            return null;
+            if ($this->inUnion($context->customerCountry) || $context->isBusiness) {
+                // Domestic: the home rate applies regardless of evidence,
+                // either way. And a business customer outside the Union: its
+                // own rules — a VAT ID, or none at all — untouched by a gate
+                // the owner named for a CONSUMER (HUMAN-QUEUE #46).
+                return null;
+            }
+
+            // A non-Union CONSUMER. The owner's decision of 2026-10-01
+            // (HUMAN-QUEUE #46, reopened) narrows the 2026-09-15 ruling: no EU
+            // VAT is charged outside the Union either way, but the customer's
+            // own word alone no longer earns that zero rate. At least one
+            // piece of evidence INDEPENDENT of the customer's own statement —
+            // the billing address IS that statement, so it is excluded here —
+            // has to agree with the declared country. The 282/2011/EU
+            // implementing regulation (articles 24b-24f) asks for evidence of
+            // the customer's location even for a "third country" claim; a bare
+            // declaration is not that.
+            $independent = array_filter(
+                $context->evidence,
+                fn (Evidence $evidence): bool => $evidence->kind !== EvidenceKind::BillingAddress,
+            );
+
+            return $independent === [] ? ReviewReason::InsufficientEvidence : null;
         }
 
         $required = Config::get('ventpay.tax.require_two_evidences') === true ? 2 : 1;
@@ -365,8 +389,10 @@ final readonly class RuleTaxEngine implements TaxEngine
     }
 
     /**
-     * A Union sale to another member state — the only place the two-evidence
-     * rule binds (HUMAN-QUEUE #46).
+     * A Union sale to another member state — the only place the TWO-evidence
+     * rule binds (HUMAN-QUEUE #46). A non-Union consumer has its own,
+     * one-independent-evidence gate instead (see evidenceProblem);
+     * domestically and for a non-Union business there is none.
      */
     private function crossBorderUnion(TaxContext $context): bool
     {

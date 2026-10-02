@@ -65,7 +65,14 @@
   ország” állításnál is. **Ajánlásom:** az Unión kívüli fogyasztónál is legyen legalább egy,
   a vevőtől független bizonyíték (a megbízás országa vagy a kártya kibocsátó országa), és
   anélkül a bizonylat menjen felülvizsgálatra. Ez a #46 megfordítása, ezért **a tulajdonosé**
-  (HUMAN-QUEUE #46, újranyitva).
+  (HUMAN-QUEUE #46, újranyitva). **LEZÁRVA (tulajdonosi döntés 2026-10-01, megépült
+  2026-10-02):** az Unión kívüli fogyasztónál a 0%-hoz legalább egy, a vevőtől független
+  bizonyíték kell (ma a megbízás országa; a kártya kibocsátó országa még nincs tárolva); a
+  számlázási cím nem számít függetlennek, mert az maga a vevő állítása. Független bizonyíték
+  nélkül a bizonylat felülvizsgálatra megy (`insufficient_evidence`), ellentmondásnál ugyanúgy
+  (`contradicting_evidence`). Üzleti vevőt a döntés nem érint. Üzemeltetési ár: amíg nincs
+  megbízás, minden Unión kívüli fogyasztói bizonylat emberi döntésre vár.
+  (`RuleTaxEngine::evidenceProblem()`; a döntés tulajdonosi, nem szakmai adótanácsadás.)
 - **S3 — fordított adózás név/cím egyeztetés nélkül.** A vhr. 18. cikk (1) a) a szám
   érvényessége MELLETT a név és cím megerősítését is kéri; ma egy fogyasztó bármely érvényes
   német adószámmal 0%-ot kaphat. **Ajánlásom:** a VIES-válasz nevét összevetni a számlázási

@@ -30,10 +30,16 @@ enum DecisionGrounds: string
     /**
      * The customer's own statement of where they are, and nothing else.
      *
-     * Allowed only where the two-evidence rule does not bind — domestically and
-     * outside the Union (HUMAN-QUEUE #46, the owner's decision of 2026-09-15) —
-     * because there the answer does not turn on it: the home rate applies
-     * either way, or no EU VAT does.
+     * Allowed domestically, where the answer does not turn on it — the home
+     * rate applies either way (HUMAN-QUEUE #46, the owner's decision of
+     * 2026-09-15) — and outside the Union for a BUSINESS customer, whose own
+     * rules this ground does not touch.
+     *
+     * Outside the Union for a CONSUMER it is no longer reachable on a decided
+     * determination: the owner's decision of 2026-10-01 (HUMAN-QUEUE #46,
+     * reopened) requires at least one piece of evidence independent of the
+     * customer's own statement before the engine decides at all, so a decided
+     * outcome there always carries DecisionGrounds::Evidence instead.
      *
      * A separate ground rather than a missing one, and that is the point. A row
      * saying "evidence" with no evidence behind it is a lie; a row saying "the
