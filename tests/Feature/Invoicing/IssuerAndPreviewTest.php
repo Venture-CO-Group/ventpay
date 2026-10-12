@@ -51,8 +51,14 @@ it('az alapértelmezett kibocsátó a Venture CO Scribers Kft.', function () {
 });
 
 it('a kitöltetlen cégadatokat felsorolja, nem találja ki', function () {
+    config()->set('issuers.felig-kitoltott', [
+        'name' => 'Félig Kft.', 'address' => ['postal_code' => '<KITÖLTENDŐ>', 'city' => 'Budapest', 'street' => '', 'country' => 'HU'],
+        'tax_number' => '<KITÖLTENDŐ>', 'eu_vat_number' => null, 'company_registration_number' => '01-09-111111', 'bank_account' => '<KITÖLTENDŐ>',
+    ]);
+    config()->set('ventpay.invoicing.default_issuer', 'felig-kitoltott');
+
     expect(app(Issuers::class)->forTenant('barki')->missing())
-        ->toContain('tax_number', 'eu_vat_number', 'company_registration_number', 'bank_account', 'address.postal_code');
+        ->toBe(['address.postal_code', 'address.street', 'tax_number', 'eu_vat_number', 'bank_account']);
 });
 
 it('a modell többcéges: egy bérlő saját kibocsátót kaphat', function () {
@@ -82,7 +88,8 @@ it('a Null invoicer előnézetet tárol: kibocsátó, belföldi 27%, nem fiskál
     expect($result->isFiscal)->toBeFalse()
         ->and($preview['null_label'])->toBe($result->number)
         ->and($preview['issuer']['name'])->toBe('Venture CO Scribers Kft.')
-        ->and($preview['issuer']['missing'])->toContain('tax_number')
+        ->and($preview['issuer']['missing'])->toBe([])
+        ->and($preview['issuer']['tax_number'])->toBe('28973940-1-13')
         ->and($preview['vat']['treatment'])->toBe('domestic')
         ->and($preview['vat']['rate'])->toBe('27')
         ->and($preview['amounts']['gross'])->toEqual(['amount_minor' => 12_700, 'currency' => 'HUF'])
@@ -127,4 +134,12 @@ it('az előnézet bérlőhöz kötött (RLS): más bérlő nem látja', function
     app(TenantContext::class)->runFor($this->tenant->id, fn () => app(NullInvoicer::class)->issue(preview_request()));
 
     expect(app(TenantContext::class)->runFor($other->id, fn () => app(InvoicePreviews::class)->latest(10)))->toBe([]);
+});
+
+it('a Venture CO Scribers Kft. adatai ki vannak töltve (HUMAN-QUEUE #111)', function () {
+    $issuer = app(Issuers::class)->forTenant('barki');
+
+    expect($issuer->missing())->toBe([])
+        ->and($issuer->euVatNumber)->toBe('HU28973940')
+        ->and($issuer->address['city'])->toBe('Őrbottyán');
 });

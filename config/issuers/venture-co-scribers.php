@@ -9,9 +9,8 @@ declare(strict_types=1);
  * default_issuer` names the default, `ventpay.invoicing.tenant_issuers` maps a
  * tenant ID to another one. Company facts only — no secret belongs here.
  *
- * <KITÖLTENDŐ>: the owner fills these in (HUMAN-QUEUE, deploy-test-mode). In
- * test mode a missing value blocks nothing: the Null invoicer's preview lists
- * every field still unfilled. The Számlázz.hu invoicer does NOT read this
+ * Filled in by the owner on 2026-10-12 (HUMAN-QUEUE #111). A field reset to
+ * <KITÖLTENDŐ> or left empty is listed by the Null invoicer's preview. The Számlázz.hu invoicer does NOT read this
  * file: its seller block comes from the account behind the agent key, so these
  * values must match that account - a person checks it before INVOICING_LIVE
  * (HUMAN-QUEUE #110, #111); no code guard enforces it today.
@@ -19,17 +18,17 @@ declare(strict_types=1);
 return [
     'name' => 'Venture CO Scribers Kft.',
     'address' => [
-        'postal_code' => '<KITÖLTENDŐ>',
-        'city' => '<KITÖLTENDŐ>',
-        'street' => '<KITÖLTENDŐ>',
+        'postal_code' => '2162',
+        'city' => 'Őrbottyán',
+        'street' => 'Tó utca 113.',
         'country' => 'HU',
     ],
     // Adószám, e.g. 12345678-1-42
-    'tax_number' => '<KITÖLTENDŐ>',
+    'tax_number' => '28973940-1-13',
     // Közösségi adószám, e.g. HU12345678
-    'eu_vat_number' => '<KITÖLTENDŐ>',
+    'eu_vat_number' => 'HU28973940',
     // Cégjegyzékszám, e.g. 01-09-123456
-    'company_registration_number' => '<KITÖLTENDŐ>',
+    'company_registration_number' => '13-09-231650',
     // Bankszámlaszám (HU IBAN or 3×8 digits)
-    'bank_account' => '<KITÖLTENDŐ>',
+    'bank_account' => '12072552-01752469-00100001',
 ];

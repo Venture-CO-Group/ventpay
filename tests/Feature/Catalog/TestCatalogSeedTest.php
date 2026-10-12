@@ -116,3 +116,40 @@ it('a csomagok a ventMail saját funkcióneveit és küldési kvótáját hordoz
         ->and($features[1]['journeys'])->toBeNull()
         ->and($features[1]['sends_counter'])->toBe(50_000);
 });
+
+it('a valódi ventMail-csomagok a tulajdonos árain, a TEST csomagok mellett (#112)', function () {
+    $this->artisan('ventpay:seed-test-catalog')->assertSuccessful();
+    $this->artisan('ventpay:seed-ventmail-catalog')->assertSuccessful();
+    $this->artisan('ventpay:seed-ventmail-catalog')->assertSuccessful();
+    $tenant = Tenant::query()->where('slug', 'ventmail')->firstOrFail();
+
+    [$keys, $prices] = app(TenantContext::class)->runFor($tenant->id, function () {
+        $catalogue = app(Catalogue::class);
+        $price = fn (string $plan, string $currency) => $catalogue->priceFor(
+            $catalogue->currentVersion((string) DB::table('plans')->where('key', $plan)->value('id'))->id, $currency, 'month'
+        )->amount?->amountMinor;
+
+        return [
+            DB::table('plans')->orderBy('key')->pluck('key')->all(),
+            ['pro' => [$price('pro', 'HUF'), $price('pro', 'EUR'), $price('pro', 'USD')],
+                'business' => [$price('business', 'HUF'), $price('business', 'EUR'), $price('business', 'USD')],
+                'free' => [$price('free', 'HUF'), $price('free', 'EUR'), $price('free', 'USD')]],
+        ];
+    });
+
+    expect($keys)->toBe(['business', 'free', 'pro', 'test-business', 'test-free', 'test-pro'])
+        ->and($prices)->toBe([
+            'pro' => [5_990, 1_600, 1_800],
+            'business' => [8_990, 2_500, 2_900],
+            'free' => [0, 0, 0],
+        ]);
+});
+
+it('a valódi csomagok neve nem TEST', function () {
+    $this->artisan('ventpay:seed-ventmail-catalog')->assertSuccessful();
+    $tenant = Tenant::query()->where('slug', 'ventmail')->firstOrFail();
+
+    $names = app(TenantContext::class)->runFor($tenant->id, fn () => DB::table('plans')->pluck('name')->all());
+
+    expect($names)->each->not->toContain('TEST');
+});
