@@ -72,7 +72,7 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
         $secret = $this->config->get('ventpay.identity.oidc.client_secret');
 
         if (! is_string($secret) || $secret === '') {
-            throw SsoUnavailable::because('VENTSSO_CLIENT_SECRET is not set');
+            throw SsoUnavailable::notConfigured('VENTSSO_CLIENT_SECRET');
         }
 
         try {
@@ -154,7 +154,12 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
             if (! str_contains($e->getMessage(), '"kid"')) {
                 throw InvalidSsoToken::because($this->reason($e));
             }
-            // A key we have not seen: ventSSO may have rotated. One refetch.
+            // A key we have not seen: ventSSO may have rotated. One refetch —
+            // at most once a minute, so unknown kids cannot turn every request
+            // into a JWKS fetch.
+            if (! $this->cache->add('ventpay:oidc:jwks-refetch:'.sha1($this->issuer()), true, 60)) {
+                throw InvalidSsoToken::because('unknown signing key');
+            }
             try {
                 $claims = $this->decodeWith($this->keys(refresh: true), $jwt);
             } catch (Throwable $retry) {
@@ -222,12 +227,7 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
     {
         $cacheKey = 'ventpay:oidc:jwks:'.sha1($this->issuer());
 
-        if ($refresh) {
-            $this->cache->forget($cacheKey);
-        }
-
-        /** @var array<string, mixed> $set */
-        $set = $this->cache->remember($cacheKey, $this->ttl(), function (): array {
+        $fetch = function (): array {
             $set = $this->fetchJson($this->endpoint('jwks_uri'), 'the JWK set');
 
             if (! is_array($set['keys'] ?? null) || $set['keys'] === []) {
@@ -235,7 +235,17 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
             }
 
             return $set;
-        });
+        };
+
+        if ($refresh) {
+            // Replaced only by a successful fetch: a failed refetch keeps the
+            // keys we have.
+            $set = $fetch();
+            $this->cache->put($cacheKey, $set, $this->ttl());
+        } else {
+            /** @var array<string, mixed> $set */
+            $set = $this->cache->remember($cacheKey, $this->ttl(), $fetch);
+        }
 
         // Only signing keys for the one algorithm we accept.
         $set['keys'] = array_values(array_filter(
@@ -279,6 +289,8 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
             throw SsoUnavailable::because("the discovery document has no {$name}");
         }
 
+        $this->assertHttps($url, $name);
+
         return $url;
     }
 
@@ -308,10 +320,25 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
         $issuer = $this->config->get('ventpay.family.ventsso_issuer');
 
         if (! is_string($issuer) || trim($issuer) === '') {
-            throw SsoUnavailable::because('VENTSSO_ISSUER is not set');
+            throw SsoUnavailable::notConfigured('VENTSSO_ISSUER');
         }
 
-        return rtrim(trim($issuer), '/');
+        $issuer = rtrim(trim($issuer), '/');
+        $this->assertHttps($issuer, 'the issuer');
+
+        return $issuer;
+    }
+
+    /**
+     * Outside local development every ventSSO URL is https: over http the
+     * client secret (Basic auth) would travel in clear, and a swapped JWK set
+     * would let anyone mint tokens.
+     */
+    private function assertHttps(string $url, string $what): void
+    {
+        if (! str_starts_with($url, 'https://') && ! app()->environment(['local', 'testing'])) {
+            throw SsoUnavailable::because("{$what} must be an https URL");
+        }
     }
 
     private function clientId(): string
@@ -319,7 +346,7 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
         $id = $this->config->get('ventpay.identity.oidc.client_id');
 
         if (! is_string($id) || $id === '') {
-            throw SsoUnavailable::because('VENTSSO_CLIENT_ID is not set');
+            throw SsoUnavailable::notConfigured('VENTSSO_CLIENT_ID');
         }
 
         return $id;

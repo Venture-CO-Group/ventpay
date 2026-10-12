@@ -37,7 +37,7 @@ beforeEach(function () {
     app(TenantContext::class)->bind($this->tenant->id);
 
     $this->sessionAs = fn (string $role): array => [
-        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
         AdminScope::SESSION_KEY => $this->tenant->id,
     ];
 
@@ -212,7 +212,7 @@ it('a kontraktus KÖTETLEN bérlő mellett semmit nem ad vissza', function () {
 
 it('bérlő nélkül a választást kéri', function () {
     $props = $this->withSession([
-        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['finance']),
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['finance']),
     ])->get('/admin/documents')->viewData('page')['props'];
 
     expect($props['tenant'])->toBeNull()->and($props['documents'])->toBe([]);

@@ -153,6 +153,11 @@ Schedule::command('ventpay:prune-mail-dispatches')
     ->dailyAt('03:35')
     ->name('ventpay:prune-mail-dispatches');
 
+// The Null invoicer's previews (deploy-test-mode): pseudonymous, 90 days.
+Schedule::command('ventpay:prune-invoice-previews')
+    ->dailyAt('03:40')
+    ->name('ventpay:prune-invoice-previews');
+
 // ADR 0003, owner decision 2026-10-01: an abandoned wizard setup's free-text
 // reason does not live forever either. On the APPLICATION connection — see
 // the command's own docblock for why this one differs from its siblings

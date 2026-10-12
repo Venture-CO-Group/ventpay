@@ -7,8 +7,8 @@ namespace App\Console\Commands;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\DuplicateCatalogEntry;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
+use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
-use App\Modules\Platform\Domain\Money\Currency;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Console\Command;
@@ -58,9 +58,7 @@ final class VentpaySeedTestCatalogCommand extends Command
         ], ['HUF' => 14_990, 'EUR' => 3_990, 'USD' => 4_490]],
     ];
 
-    private const EXPONENTS = ['HUF' => 0, 'EUR' => 2, 'USD' => 2];
-
-    public function handle(Catalogue $catalogue, TenantContext $tenants): int
+    public function handle(Catalogue $catalogue, TenantContext $tenants, Currencies $currencies): int
     {
         if (Config::get('ventpay.live.payments') === true) {
             $this->components->error('PAYMENTS_LIVE is on: the TEST catalogue is not seeded next to real money.');
@@ -73,9 +71,9 @@ final class VentpaySeedTestCatalogCommand extends Command
             ['name' => 'ventMail', 'timezone' => 'Europe/Budapest', 'default_currency' => 'HUF'],
         );
 
-        $tenants->runFor($tenant->id, function () use ($catalogue): void {
+        $tenants->runFor($tenant->id, function () use ($catalogue, $currencies): void {
             foreach (self::PLANS as $key => [$name, $features, $prices]) {
-                DB::transaction(function () use ($catalogue, $key, $name, $features, $prices): void {
+                DB::transaction(function () use ($catalogue, $currencies, $key, $name, $features, $prices): void {
                     try {
                         $plan = $catalogue->createPlan('ventmail', $key, $name);
                     } catch (DuplicateCatalogEntry) {
@@ -87,7 +85,7 @@ final class VentpaySeedTestCatalogCommand extends Command
                     $version = $catalogue->draftVersion($plan->id);
 
                     foreach ($prices as $code => $minor) {
-                        $currency = new Currency($code, self::EXPONENTS[$code]);
+                        $currency = $currencies->get($code);
                         $catalogue->addPrice($version->id, $currency, 'month', PricingModel::Flat, Money::of($minor, $currency));
                     }
 

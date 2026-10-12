@@ -35,7 +35,7 @@ beforeEach(function () {
     app(TenantContext::class)->bind($this->tenant->id);
 
     $this->sessionAs = fn (string $role): array => [
-        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
         AdminScope::SESSION_KEY => $this->tenant->id,
     ];
     $this->session = ($this->sessionAs)('owner');
@@ -179,7 +179,7 @@ it('a munkamenet bérlőjét olvassa, nem a kérés környezetébe kötöttet', 
 
     // Ambient: alpha. Session: gamma. The screen must show gamma's account.
     $props = $this->withSession([
-        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['owner']),
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['owner']),
         AdminScope::SESSION_KEY => $beta->id,
     ])->get('/admin/connectors')->viewData('page')['props'];
 
@@ -233,7 +233,7 @@ it('bérlő nélkül a kapcsolók látszanak, a fiókok nem', function () {
     ($this->gateway)($this->tenant->id);
 
     $props = $this->withSession([
-        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['owner']),
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['owner']),
     ])->get('/admin/connectors')->assertOk()->viewData('page')['props'];
 
     expect($props['tenant'])->toBeNull()

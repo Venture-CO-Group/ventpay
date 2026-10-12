@@ -49,6 +49,9 @@ final class RequireAdminSession
 {
     public const SESSION_KEY = 'ventpay.admin.identity';
 
+    /** When the identity was written (unix time): the session's absolute end counts from here. */
+    public const SIGNED_IN_AT = 'ventpay.admin.signed_in_at';
+
     public function __construct(private readonly CurrentActor $actors) {}
 
     public function handle(Request $request, Closure $next, string $role = 'readonly'): Response
@@ -68,6 +71,18 @@ final class RequireAdminSession
         $identity = $request->session()->get(self::SESSION_KEY);
 
         if (! $identity instanceof SsoIdentity) {
+            return $this->refuse($request, 'signedOut', 401);
+        }
+
+        // An absolute end, not only the sliding idle timeout: the roles were
+        // read at sign-in. A session without a sign-in time (one written
+        // before this check existed) is as old as it can be.
+        $signedInAt = $request->session()->get(self::SIGNED_IN_AT);
+        $maxSeconds = (int) Config::get('ventpay.identity.oidc.max_session_hours', 10) * 3600;
+
+        if (! is_int($signedInAt) || now()->getTimestamp() - $signedInAt > $maxSeconds) {
+            $request->session()->invalidate();
+
             return $this->refuse($request, 'signedOut', 401);
         }
 

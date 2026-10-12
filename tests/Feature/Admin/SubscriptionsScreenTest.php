@@ -40,7 +40,7 @@ beforeEach(function () {
     app(TenantContext::class)->bind($this->tenant->id);
 
     $this->session = [
-        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['admin']),
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['admin']),
         AdminScope::SESSION_KEY => $this->tenant->id,
     ];
 });
@@ -337,7 +337,7 @@ it('AZONOS pillanatban létrejött sorok is végiglapozhatók', function () {
 });
 
 it('BÉRLŐ NÉLKÜL a lista sem nullát mutat, hanem a választást kéri', function () {
-    $session = [RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['admin'])];
+    $session = [RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['admin'])];
 
     $this->withSession($session)
         ->get('/admin/subscriptions')

@@ -11,8 +11,7 @@ it('a megbízható edge-től jövő X-Forwarded-Proto https URL-t ad', function 
 
     $this->withServerVariables(['REMOTE_ADDR' => '10.9.9.9'])
         ->withHeaders(['X-Forwarded-Proto' => 'https', 'X-Forwarded-Host' => 'pay.example'])
-        ->get('/auth/login')
-        ->assertStatus(503); // no issuer here; what matters is below
+        ->get('/up');
 
     expect(request()->isSecure())->toBeTrue();
 });

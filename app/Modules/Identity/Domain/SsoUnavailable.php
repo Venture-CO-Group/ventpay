@@ -12,8 +12,19 @@ use RuntimeException;
  */
 final class SsoUnavailable extends RuntimeException
 {
+    /** True when this deployment lacks configuration, not when ventSSO failed. */
+    public bool $notConfigured = false;
+
     public static function because(string $reason): self
     {
         return new self("ventSSO sign-in unavailable: {$reason}.");
+    }
+
+    public static function notConfigured(string $what): self
+    {
+        $e = new self("ventSSO sign-in unavailable: {$what} is not set.");
+        $e->notConfigured = true;
+
+        return $e;
     }
 }

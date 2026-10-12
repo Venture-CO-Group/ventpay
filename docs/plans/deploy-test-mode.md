@@ -3,8 +3,8 @@
 **Dátum:** 2026-10-12 · **Branch:** `feat/deploy-test-mode` · **Infra branch:** `venture-infra` `feat/trust-ventpay`
 **Feladat:** `docs/prompts/deploy-test-mode.md` (helyi, nem verziózott — Stripe teszt-kártyaszámokat tartalmaz, amit a titokszkenner megfog)
 
-Teszt mód: a gép, a domain, a belépés, a főkönyv, az előfizetés-életciklus és a webhookok élesben
-futnak; valódi pénz nem mozog (`PAYMENTS_LIVE=false`, Stripe csak test kulccsal), valódi számla nem
+Teszt mód: a gép, a domain, a belépés, a főkönyv és a webhookok élesben futnak; az előfizetés-életciklus
+terhelés nélkül (a megújító terhelés és így a dunning a `PAYMENTS_LIVE`-hoz kötött, D3b); valódi pénz nem mozog (`PAYMENTS_LIVE=false`, Stripe csak test kulccsal), valódi számla nem
 készül (Null invoicer, előnézettel).
 
 ---
@@ -66,6 +66,12 @@ kulcsa bizonyítja a teszt módot (`sk_test_`/`rk_test_`). Élő kulccsal és ki
 szolgál tovább. Valódi `artisan` folyamattal bizonyítva (`StripeTestModeTest`). A Stripe-kulcs prefixe
 kizárólag a Stripe adapterben él (`GatewayIsolationTest`).
 
+**D3b — Teszt módban nincs automatikus terhelés.** A számlázási futás a bizonylatot véglegesíti, de a
+megújító terhelést (és így a dunninget, a `past_due`-t) csak `PAYMENTS_LIVE=true` mellett indítja
+(`RunBillingCycle`, `TokenPackageOrders`). A kör ezt szándékosan nem lazította: a prompt E2E-jének 7.
+lépéséhez (sikertelen megújítás → dunning) egy Payments Domain predikátum kell ("terhelhet-e": élő
+kapcsoló VAGY teszt-módú gateway test kulccsal), pénzügyi review-val — HUMAN-QUEUE #109 (b).
+
 **D4 — Checkout, Stripe Billing, Customer Portal: NEM épült meg ebben a körben.**
 A ventPay architektúrája szerint az előfizetés-motor a ventPay (spec, CLAUDE.md: "nem Stripe-klón"); a
 Stripe csak terhel (PaymentIntent/SetupIntent). A Stripe Billing subscriptionre építés ezzel ellentétes,
@@ -82,7 +88,7 @@ Billinghez kellenének (D4). Devizánként fix ár a ventPay katalógusában él
 **D6 — Kibocsátó: konfigurációból, többcéges.**
 `config/issuers/<kulcs>.php` (Laravel `issuers.<kulcs>`-ként tölti), alapértelmezés
 `venture-co-scribers`, bérlőnként felülírható (`ventpay.invoicing.tenant_issuers`, bérlő-id szerint). A
-`<KITÖLTENDŐ>` mezőket az `Issuer::missing()` nevezi meg. Nincs migráció: céges tényadat, nem tranzakciós
+`<KITÖLTENDŐ>` mezőket az `Issuer::missing()` nevezi meg. A Számlázz.hu adapter ezt a fájlt NEM olvassa (az eladói blokk az agent-kulcs mögötti fiókból jön), az egyezést élesítés előtt ember ellenőrzi. Nincs migráció: céges tényadat, nem tranzakciós
 adat. **HUMAN-QUEUE #111.**
 
 **D7 — Eseménynevek: a `/v1` élő nevei maradnak.**
@@ -95,12 +101,14 @@ bizonylat kiállítása mint fogyasztói esemény) additív bővítés lehet —
 **D8 — Null invoicer előnézet: tárolt, de személyes adat nélkül.**
 `invoice_previews` (RLS, append-only grant): kibocsátó (a hiányzó mezőkkel), áfakezelés (belföldi /
 területen kívüli / nulla kulcsú kód), összegek minor egységben, dátumok. A vevőből csak az ország és
-"van-e adószám" — így a táblának nincs törlési útja, és nem kell a `forget-customer`-be bekötni.
+"van-e adószám". A hivatkozás, az összegek és a dátumok a `fiscal_documents`-en át mégis ügyfélhez
+köthetők (pszeudonim adat — a biztonsági review jelezte), ezért 90 nap után törlődnek
+(`ventpay:prune-invoice-previews`).
 
 **D9 — Production csomagolás a ventSSO mintájára, két eltéréssel.**
 (1) **Két adatbázis-szerep:** a kiszolgáló konténerek csak az RLS-kötött `ventpay_app` szereppel
 csatlakoznak (`.env`); a séma-tulajdonos jelszava (`owner.env`) csak az egyszeri `ops` konténerbe jut, a
-migrációhoz. A tulajdonos mentes a row level security alól. Ehhez új infra-szkript: `new-app-role.sh`.
+migrációhoz. A táblák `FORCE ROW LEVEL SECURITY`-vel futnak, de a tulajdonos ezt ki tudja kapcsolni (`ALTER TABLE … NO FORCE`), ezért a jelszava nem lehet a kiszolgáló konténerekben. Ehhez új infra-szkript: `new-app-role.sh`.
 (2) **Két worker-konténer:** mérés szerint egy Horizon az összes supervisorral üresjáratban ~430 MiB (13
 PHP-folyamat × ~33 MiB) — az 512 MiB-os keretben nem maradt hely skálázni. `HORIZON_SUPERVISORS`
 szétosztja: `worker` (gateway-events, invoicing, dunning) és `worker-io` (default, webhooks-out, mail),

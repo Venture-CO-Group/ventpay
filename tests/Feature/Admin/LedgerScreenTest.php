@@ -41,7 +41,7 @@ beforeEach(function () {
     $this->huf = new Currency('HUF', 0);
 
     $this->sessionAs = fn (string $role): array => [
-        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
         AdminScope::SESSION_KEY => $this->tenant->id,
     ];
     $this->session = ($this->sessionAs)('finance');
@@ -232,7 +232,7 @@ it('bérlő nélkül a választást kéri', function () {
     ($this->balances)();
 
     $props = $this->withSession([
-        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['finance']),
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['finance']),
     ])->get('/admin/ledger')->viewData('page')['props'];
 
     expect($props['tenant'])->toBeNull()->and($props['balances'])->toBe([]);

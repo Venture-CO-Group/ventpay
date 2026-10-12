@@ -38,7 +38,7 @@ beforeEach(function () {
     app(TenantContext::class)->bind($this->tenant->id);
 
     $this->sessionAs = fn (string $role): array => [
-        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
         AdminScope::SESSION_KEY => $this->tenant->id,
     ];
 
@@ -316,7 +316,7 @@ it('bérlő nélkül a választást kéri', function () {
     audit_row($this->tenant->id, now());
 
     $props = $this->withSession([
-        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['admin']),
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['admin']),
     ])->get('/admin/audit')->viewData('page')['props'];
 
     expect($props['tenant'])->toBeNull()->and($props['entries'])->toBe([]);

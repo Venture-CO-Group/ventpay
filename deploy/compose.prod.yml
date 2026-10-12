@@ -10,8 +10,9 @@
 #
 # DATABASE ROLES: the serving containers get only .env, whose DB_USERNAME is the
 # RLS-bound runtime role (ventpay_app). The schema owner's credentials
-# (owner.env) reach the one-off `ops` container alone, for migrations: the owner
-# is exempt from row level security, so a serving container holding them could
+# (owner.env) reach the one-off `ops` container alone, for migrations: the
+# tables FORCE row level security, but their owner can switch it off (ALTER
+# TABLE ... NO FORCE), so a serving container holding the owner's password could
 # read every tenant.
 
 x-php: &php

@@ -14,8 +14,10 @@ use Illuminate\Support\Facades\Schema;
  *
  * NOT A FISCAL RECORD. `fiscal_documents` stays the record of what was asked
  * for; this is the preview of the request body. No buyer name or address is
- * stored (country and whether a tax number was present only), so the table
- * holds no personal data and needs no erasure path.
+ * stored (country and whether a tax number was present only); the reference,
+ * amounts and dates still lead back to a customer through `fiscal_documents`,
+ * so the rows are pseudonymous and end after 90 days
+ * (`ventpay:prune-invoice-previews`).
  *
  * Append-only by grant: the application role may select and insert.
  * Expand-only: a new table, nothing existing changes.

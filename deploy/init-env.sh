@@ -50,8 +50,10 @@ owner_user="$(value DB_USERNAME db.env)"
 owner_pw="$(value DB_PASSWORD db.env)"
 app_user="$(value DB_USERNAME "db-$APP_ROLE.env")"
 app_pw="$(value DB_PASSWORD "db-$APP_ROLE.env")"
-[ -n "$owner_user" ] && [ -n "$owner_pw" ] && [ -n "$app_user" ] && [ -n "$app_pw" ] ||
-    { log "db.env or db-$APP_ROLE.env is incomplete"; exit 1; }
+if [ -z "$owner_user" ] || [ -z "$owner_pw" ] || [ -z "$app_user" ] || [ -z "$app_pw" ]; then
+    log "db.env or db-$APP_ROLE.env is incomplete"
+    exit 1
+fi
 [ "$app_user" = "$APP_ROLE" ] || { log "db-$APP_ROLE.env names another role"; exit 1; }
 
 app_key="$(docker run --rm --entrypoint php "$IMAGE:$tag" artisan key:generate --show --no-ansi | tr -d '[:space:]')"

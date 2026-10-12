@@ -7,13 +7,14 @@ declare(strict_types=1);
  *
  * One file per issuing company (config/issuers/<key>.php); `ventpay.invoicing.
  * default_issuer` names the default, `ventpay.invoicing.tenant_issuers` maps a
- * tenant slug to another one. Company facts only — no secret belongs here.
+ * tenant ID to another one. Company facts only — no secret belongs here.
  *
  * <KITÖLTENDŐ>: the owner fills these in (HUMAN-QUEUE, deploy-test-mode). In
  * test mode a missing value blocks nothing: the Null invoicer's preview lists
- * every field still unfilled. The live invoicer refuses to issue while any is.
- * With Számlázz.hu the seller block comes from the account behind the agent
- * key; these values must match it.
+ * every field still unfilled. The Számlázz.hu invoicer does NOT read this
+ * file: its seller block comes from the account behind the agent key, so these
+ * values must match that account - a person checks it before INVOICING_LIVE
+ * (HUMAN-QUEUE #110, #111); no code guard enforces it today.
  */
 return [
     'name' => 'Venture CO Scribers Kft.',

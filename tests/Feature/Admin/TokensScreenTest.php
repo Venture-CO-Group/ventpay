@@ -36,7 +36,7 @@ beforeEach(function () {
     app(TenantContext::class)->bind($this->tenant->id);
 
     $this->sessionAs = fn (string $role): array => [
-        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
         AdminScope::SESSION_KEY => $this->tenant->id,
     ];
     $this->session = ($this->sessionAs)('finance');
@@ -180,6 +180,8 @@ it('a LEJÁRT, még le nem írt tétel meg van jelölve', function () {
     // write-off stuck in the 2300 liability.
     $id = ($this->wallet)();
     $this->travel(40)->days();
+    // A fresh sign-in after the jump: an admin session has an absolute end.
+    $this->session[RequireAdminSession::SIGNED_IN_AT] = now()->getTimestamp();
 
     $lots = $this->withSession($this->session)->get("/admin/tokens/{$id}")->viewData('page')['props']['lots'];
 

@@ -54,7 +54,7 @@ beforeEach(function () {
  */
 function signed_in(array $roles = ['admin'], ?string $tenantId = null): array
 {
-    $session = [RequireAdminSession::SESSION_KEY => new SsoIdentity(
+    $session = [RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity(
         subject: 'sso-anna',
         email: 'anna@example.test',
         name: 'Anna',

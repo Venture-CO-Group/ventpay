@@ -166,3 +166,14 @@ it('szerepkör-mátrix', function (array $roles, string $path, int $status) {
 
     $this->get($path)->assertStatus($status);
 })->with('role matrix');
+
+it('az admin munkamenetnek abszolút lejárata van: utána újra be kell lépni', function () {
+    sign_in_as($this, ['finance']);
+    $this->withSession([AdminScope::SESSION_KEY => $this->tenant->id]);
+    $this->get('/admin/payments')->assertOk();
+
+    $this->travel(config('ventpay.identity.oidc.max_session_hours') * 60 + 1)->minutes();
+
+    $this->get('/admin/payments')->assertStatus(401);
+    expect(session(RequireAdminSession::SESSION_KEY))->toBeNull();
+});

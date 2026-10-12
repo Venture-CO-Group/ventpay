@@ -84,6 +84,7 @@ final class SignInController
         $request->session()->regenerateToken();
         $request->session()->put(RequireAdminSession::SESSION_KEY, $signedIn->identity);
         $request->session()->put(self::ID_TOKEN, $signedIn->idToken);
+        $request->session()->put(RequireAdminSession::SIGNED_IN_AT, now()->getTimestamp());
 
         return redirect($pending['to']);
     }
@@ -127,7 +128,7 @@ final class SignInController
         // The reason names the failed check, never a token, code or secret.
         Log::warning('ventSSO sign-in refused', ['reason' => $e->getMessage()]);
 
-        return $e instanceof SsoUnavailable && str_contains($e->getMessage(), 'not set')
+        return $e instanceof SsoUnavailable && $e->notConfigured
             ? $this->render($request, 'noSso', 503)
             : $this->render($request, 'signInFailed', $e instanceof SsoUnavailable ? 502 : 401);
     }

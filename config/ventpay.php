@@ -4,12 +4,6 @@ declare(strict_types=1);
 
 return [
 
-    /*
-     * Live switches. filter_var, not the raw env value: a switch arrives as
-     * "false" from a .env file, as "" from PHPUnit and as a boolean from a
-     * cached config, and a switch whose value is a non-empty string like
-     * "off" must not read as on.
-     */
     // Addresses whose X-Forwarded-* headers are believed: in production the
     // trust box's edge Caddy (172.30.0.2/32). Empty trusts nobody.
     'trusted_proxies' => array_values(array_filter(
@@ -19,6 +13,12 @@ return [
     // The release tag the image was built from (Dockerfile ARG VERSION).
     'version' => env('VENTPAY_VERSION', 'dev'),
 
+    /*
+     * Live switches. filter_var, not the raw env value: a switch arrives as
+     * "false" from a .env file, as "" from PHPUnit and as a boolean from a
+     * cached config, and a switch whose value is a non-empty string like
+     * "off" must not read as on.
+     */
     'live' => [
         'payments' => filter_var(env('PAYMENTS_LIVE', false), FILTER_VALIDATE_BOOLEAN),
         'invoicing' => filter_var(env('INVOICING_LIVE', false), FILTER_VALIDATE_BOOLEAN),
@@ -175,6 +175,10 @@ return [
             // Discovery and JWKS are cached; an unknown `kid` refetches once.
             'cache_seconds' => 3600,
             'http_timeout_seconds' => 5,
+            // An admin session ends this many hours after sign-in, however
+            // active: roles are read at sign-in, and a role revoked in ventSSO
+            // must not live on in a session that keeps being used.
+            'max_session_hours' => 10,
         ],
     ],
 
@@ -932,6 +936,9 @@ return [
         // stored response body is not a permanent record.
         'idempotency_grace_hours' => env('VENTPAY_IDEMPOTENCY_RETENTION_HOURS', 72),
         'outbox_days' => env('VENTPAY_OUTBOX_RETENTION_DAYS', 30),
+        // The Null invoicer's previews: pseudonymous test-mode data, not a
+        // fiscal record (ventpay:prune-invoice-previews).
+        'invoice_preview_days' => 90,
         // Read by `ventpay:prune-fiscal` (M6.6b): audit rows and archived
         // invoice PDFs go at the start of the ninth year after the fiscal year
         // they belong to. Never below eight — the command refuses.

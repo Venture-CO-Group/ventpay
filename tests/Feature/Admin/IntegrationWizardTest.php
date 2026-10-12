@@ -43,7 +43,7 @@ beforeEach(function () {
         $tenantId ??= $this->tenant->id;
 
         return [
-            RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', name: 'Anna', roles: $roles),
+            RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', name: 'Anna', roles: $roles),
             AdminScope::SESSION_KEY => $tenantId,
         ];
     };

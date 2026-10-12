@@ -167,3 +167,24 @@ it('az SsoTokenVerifier szerepkört nem ad az ID tokenből', function () {
 
     expect($identity->subject)->toBe('user-42')->and($identity->roles)->toBe([]);
 });
+
+it('élesben http végpontot nem fogad el a discoveryből (a titok és a JWKS titkosítatlanul utazna)', function () {
+    app()->detectEnvironment(fn () => 'production');
+    config()->set('ventpay.family.ventsso_issuer', 'http://sso.example');
+
+    app(OidcSignIn::class)->begin('https://pay.example/cb');
+})->throws(SsoUnavailable::class, 'https');
+
+it('ismeretlen kid esetén percenként legfeljebb egyszer kéri újra a JWKS-t', function () {
+    sign_in_with($this->sso);
+    $this->sso->rotate();
+    expect(sign_in_with($this->sso)->identity->subject)->toBe('user-42');
+
+    // A second rotation within the same minute: no further refetch, the token is refused.
+    $this->sso->rotate();
+    $fetches = fn () => collect(Http::recorded())->filter(fn ($pair) => str_ends_with($pair[0]->url(), '/jwks.json'))->count();
+    $before = $fetches();
+
+    expect(fn () => sign_in_with($this->sso))->toThrow(InvalidSsoToken::class)
+        ->and($fetches())->toBe($before);
+});
