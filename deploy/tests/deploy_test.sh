@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# Tests for deploy/deploy.sh, init-env.sh and set-secret.sh against a stub
+# `docker` that records every call.
+# shellcheck disable=SC2016,SC2034 # expectations are strings eval'd after each run
+#   deploy/tests/deploy_test.sh
+# A call fails when its recorded line matches the regex in $FAKE_FAIL.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+DEPLOY="$HERE/../deploy.sh"
+PASS=0
+FAIL=0
+
+setup() {
+    WORK="$(mktemp -d)"
+    mkdir -p "$WORK/bin" "$WORK/app" "$WORK/backups"
+    cat >"$WORK/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+line="VENTPAY_TAG=${VENTPAY_TAG:-} VENTPAY_COLOR=${VENTPAY_COLOR:-} $*"
+echo "$line" >>"$CALLS"
+[ -n "${APP_URL:-}" ] && echo "APP_URL=$APP_URL leaked into compose" >>"$CALLS"
+[ -n "${TRUSTED_PROXIES:-}" ] && echo "TRUSTED_PROXIES=$TRUSTED_PROXIES leaked into compose" >>"$CALLS"
+if [ -n "${FAKE_FAIL:-}" ] && [[ "$line" =~ $FAKE_FAIL ]]; then exit 1; fi
+if [ -n "${FAKE_RUNNING:-}" ] && [[ "$*" == ps* ]] && [[ "$*" == *"project=$FAKE_RUNNING"* ]]; then echo deadbeef; fi
+case "$*" in *key:generate*) echo "base64:${FAKE_APP_KEY:-x}" ;; esac
+exit 0
+STUB
+    chmod +x "$WORK/bin/docker"
+    cp "$HERE/../compose.prod.yml" "$HERE/../compose.data.yml" "$WORK/app/"
+    printf 'DB_DATABASE=ventpay\n' >"$WORK/app/.env"
+    printf 'DB_OWNER_USERNAME=ventpay\n' >"$WORK/app/owner.env"
+    export PATH="$WORK/bin:$PATH" CALLS="$WORK/calls" APP_DIR="$WORK/app" BACKUP_DIR="$WORK/backups"
+    export WAIT_TIMEOUT=5 DRAIN_SECONDS=0
+    unset FAKE_FAIL FAKE_RUNNING
+    : >"$CALLS"
+}
+teardown() { rm -rf "$WORK"; }
+
+ok() { PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; }
+no() {
+    FAIL=$((FAIL + 1))
+    printf '  FAIL  %s\n' "$1"
+    sed 's/^/          /' "$CALLS" 2>/dev/null || true
+}
+expect() { if eval "$2"; then ok "$1"; else no "$1"; fi; }
+deployed() { cat "$APP_DIR/.deployed-tag" 2>/dev/null || echo "<none>"; }
+color() { cat "$APP_DIR/.active-color" 2>/dev/null || echo "<none>"; }
+called() { grep -Eq -- "$1" "$CALLS"; }
+order() { # order <regex>... : the calls appear in this order
+    local last=0 n
+    for pattern in "$@"; do
+        n="$(grep -En -- "$pattern" "$CALLS" | head -1 | cut -d: -f1)"
+        [ -n "$n" ] && [ "$n" -gt "$last" ] || return 1
+        last="$n"
+    done
+}
+hex64() { # hex64 <key> <file>: the generated secret has the right shape (never compared as a literal)
+    awk -F= -v k="$1" '$1 == k && $2 ~ /^[0-9a-f]+$/ && length($2) == 64 { found = 1 } END { exit !found }' "$2"
+}
+
+echo "deploy.sh"
+
+setup
+rc=0; "$DEPLOY" latest >/dev/null 2>&1 || rc=$?
+expect "rejects :latest" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
+rc=0; "$DEPLOY" 'v1.0.0;rm' >/dev/null 2>&1 || rc=$?
+expect "rejects a malformed tag before touching docker" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
+rc=0; "$DEPLOY" >/dev/null 2>&1 || rc=$?
+expect "requires a tag" '[ "$rc" -ne 0 ]'
+teardown
+
+setup
+rm "$APP_DIR/owner.env"
+rc=0; "$DEPLOY" v1.0.0 >/dev/null 2>&1 || rc=$?
+expect "refuses without owner.env (migrations need the schema owner)" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
+teardown
+
+setup
+"$DEPLOY" v1.0.0 >/dev/null 2>&1
+expect "first deploy records the tag and starts blue" '[ "$(deployed)" = v1.0.0 ] && [ "$(color)" = blue ]'
+expect "pull -> data stack -> archive volume -> caches -> backup -> migrate (owner) -> verify -> colour up, in that order" \
+    'order "pull ghcr.io/venture-co-group/ventpay:v1.0.0" "-p ventpay-data .*up -d --wait" "volume create ventpay-archive" "ops artisan config:cache" "ops artisan route:cache" "ops artisan view:cache" "ops artisan event:cache" "pg_dump" "ops artisan migrate --force --isolated --no-interaction --database=pgsql_owner" "ops artisan ventpay:verify-deployment" "^VENTPAY_TAG=v1.0.0 VENTPAY_COLOR=blue .*-p ventpay-blue .*up -d --remove-orphans --wait"'
+expect "the pre-migration dump lands in the backup dir" 'ls "$BACKUP_DIR"/ventpay/ventpay-predeploy-v1.0.0-*.dump >/dev/null 2>&1'
+APP_URL=https://shell.example TRUSTED_PROXIES=0.0.0.0/0 "$DEPLOY" v1.1.0 >/dev/null 2>&1
+expect "the next release starts on the other colour" 'called "^VENTPAY_TAG=v1.1.0 VENTPAY_COLOR=green .*-p ventpay-green .*up -d --remove-orphans --wait" && [ "$(color)" = green ] && [ "$(deployed)" = v1.1.0 ]'
+expect "... and the old colour is retired only after the new one is healthy" \
+    'order "-p ventpay-green .*up -d --remove-orphans --wait" "-p ventpay-blue .*down"'
+expect "never lets the caller's shell override .env values in compose interpolation" '! grep -q "leaked into compose" "$CALLS"'
+expect "never removes volumes" '! called "down .*(-v|--volumes)" && ! called "volume (rm|prune)"'
+expect "drains the old colour at the edge before stopping it" \
+    'order "-p ventpay-blue .*exec -T web touch /tmp/ventpay-draining" "-p ventpay-blue .*down"'
+expect "never touches a live switch" '! called "PAYMENTS_LIVE|INVOICING_LIVE|LEDGER_AUTHORITATIVE"'
+teardown
+
+setup
+echo v1.0.0 >"$APP_DIR/.deployed-tag"
+echo blue >"$APP_DIR/.active-color"
+export FAKE_FAIL='pull .*:v9\.9\.9'
+rc=0; "$DEPLOY" v9.9.9 >/dev/null 2>&1 || rc=$?
+expect "a tag that cannot be pulled fails and changes nothing" '[ "$rc" -ne 0 ] && ! called "up -d" && ! called migrate && ! called down && [ "$(deployed)" = v1.0.0 ] && [ "$(color)" = blue ]'
+teardown
+
+setup
+export FAKE_FAIL='ops artisan config:cache'
+rc=0; "$DEPLOY" v1.0.0 >/dev/null 2>&1 || rc=$?
+expect "a release that does not boot (e.g. live Stripe key in test mode) stops before the dump and the migration" '[ "$rc" -ne 0 ] && ! called pg_dump && ! called migrate'
+teardown
+
+setup
+echo v1.0.0 >"$APP_DIR/.deployed-tag"
+echo blue >"$APP_DIR/.active-color"
+export FAKE_FAIL='migrate'
+rc=0; "$DEPLOY" v1.1.0 >/dev/null 2>&1 || rc=$?
+expect "a failed migration stops before any colour changes" '[ "$rc" -ne 0 ] && ! called "-p ventpay-(blue|green) .*up" && ! called down && [ "$(deployed)" = v1.0.0 ]'
+teardown
+
+setup
+echo v1.0.0 >"$APP_DIR/.deployed-tag"
+echo blue >"$APP_DIR/.active-color"
+export FAKE_FAIL='ventpay:verify-deployment'
+rc=0; "$DEPLOY" v1.1.0 >/dev/null 2>&1 || rc=$?
+expect "a failed deployment verification stops before any colour changes" '[ "$rc" -ne 0 ] && ! called "-p ventpay-(blue|green) .*up" && [ "$(color)" = blue ]'
+teardown
+
+setup
+echo v1.0.0 >"$APP_DIR/.deployed-tag"
+echo blue >"$APP_DIR/.active-color"
+export FAKE_FAIL='-p ventpay-green .*up -d --remove-orphans'
+rc=0; "$DEPLOY" v1.1.0 >/dev/null 2>&1 || rc=$?
+expect "an unhealthy release fails, is discarded, and never touches the serving colour" \
+    '[ "$rc" -ne 0 ] && called "-p ventpay-green .*down" && ! called "-p ventpay-blue .*(down|stop|up)" && [ "$(deployed)" = v1.0.0 ] && [ "$(color)" = blue ]'
+teardown
+
+setup
+printf 'APP_ENV=production\n' >"$APP_DIR/.env"
+rc=0; "$DEPLOY" v1.0.0 >/dev/null 2>&1 || rc=$?
+expect "refuses to migrate without knowing which database to dump" '[ "$rc" -ne 0 ] && ! called migrate'
+teardown
+
+setup
+export FAKE_FAIL='pg_dump'
+rc=0; "$DEPLOY" v1.0.0 >/dev/null 2>&1 || rc=$?
+expect "a failed dump stops before the migration and leaves no partial dump" '[ "$rc" -ne 0 ] && ! called migrate && ! ls "$BACKUP_DIR"/ventpay/*.dump >/dev/null 2>&1'
+teardown
+
+setup
+export FAKE_RUNNING=ventpay-green
+rc=0; "$DEPLOY" v1.0.0 >/dev/null 2>&1 || rc=$?
+expect "refuses to guess when .active-color is lost but a colour is running" '[ "$rc" -ne 0 ] && ! called migrate'
+teardown
+
+setup
+mkdir "$APP_DIR/.deploy.lock"
+rc=0; "$DEPLOY" v1.0.0 >/dev/null 2>&1 || rc=$?
+expect "refuses to run while another deploy holds the lock" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
+teardown
+
+echo "init-env.sh"
+INIT="$HERE/../init-env.sh"
+
+setup
+rm -f "$APP_DIR/.env" "$APP_DIR/owner.env"
+FAKE_APP_KEY="$(openssl rand -base64 32)"
+OWNER_PW="$(openssl rand -hex 16)"
+APP_PW="$(openssl rand -hex 16)"
+export FAKE_APP_KEY
+printf 'DB_CONNECTION=pgsql\nDB_HOST=trust-postgres\nDB_PORT=5432\nDB_DATABASE=ventpay\nDB_USERNAME=ventpay\nDB_PASSWORD=%s\n' "$OWNER_PW" >"$APP_DIR/db.env"
+rc=0; "$INIT" v1.0.0 >/dev/null 2>&1 || rc=$?
+expect "refuses without the runtime role's credentials" '[ "$rc" -ne 0 ] && [ ! -f "$APP_DIR/.env" ]'
+printf 'DB_USERNAME=ventpay_app\nDB_PASSWORD=%s\n' "$APP_PW" >"$APP_DIR/db-ventpay_app.env"
+out="$("$INIT" v1.0.0 2>&1)"
+expect "writes .env and owner.env with mode 600" '[ "$(stat -c %a "$APP_DIR/.env" 2>/dev/null || stat -f %Lp "$APP_DIR/.env")" = 600 ] && [ "$(stat -c %a "$APP_DIR/owner.env" 2>/dev/null || stat -f %Lp "$APP_DIR/owner.env")" = 600 ]'
+expect "never prints a secret" '! grep -qF "$FAKE_APP_KEY" <<<"$out" && ! grep -qF "$OWNER_PW" <<<"$out" && ! grep -qF "$APP_PW" <<<"$out"'
+expect "the serving .env holds the RUNTIME role, never the owner" 'grep -qx "DB_USERNAME=ventpay_app" "$APP_DIR/.env" && grep -qx "DB_PASSWORD=$APP_PW" "$APP_DIR/.env" && ! grep -qF "$OWNER_PW" "$APP_DIR/.env"'
+expect "owner.env holds the owner for migrations" 'grep -qx "DB_OWNER_USERNAME=ventpay" "$APP_DIR/owner.env" && grep -qx "DB_OWNER_PASSWORD=$OWNER_PW" "$APP_DIR/owner.env"'
+expect "test mode: every live switch false, Null drivers" 'for s in PAYMENTS_LIVE INVOICING_LIVE FX_LIVE LEDGER_AUTHORITATIVE FACILITATOR_LIVE VENTVAULT_ENABLED VENTMAIL_ENABLED WIZARD_ENABLED; do grep -qx "$s=false" "$APP_DIR/.env" || exit 1; done; grep -qx "PAYMENTS_DRIVER=null" "$APP_DIR/.env" && grep -qx "INVOICING_DRIVER=null" "$APP_DIR/.env"'
+expect "sets every key the production example lists" \
+    'missing=0; for k in $(sed -n "s/^\([A-Z][A-Z0-9_]*\)=$/\1/p" "$HERE/../.env.production.example"); do grep -q "^$k=" "$APP_DIR/.env" || { echo "missing $k"; missing=1; }; done; [ "$missing" = 0 ]'
+expect "production values" 'grep -qx "APP_ENV=production" "$APP_DIR/.env" && grep -qx "APP_DEBUG=false" "$APP_DIR/.env" && grep -qx "VENTPAY_DEV_TOKENS=false" "$APP_DIR/.env" && grep -qx "VENTSSO_ISSUER=https://sso.ventureco.app" "$APP_DIR/.env" && grep -qx "APP_URL=https://pay.ventureco.app" "$APP_DIR/.env"'
+expect "provider keys start empty (set-secret.sh)" 'grep -qx "STRIPE_SECRET=" "$APP_DIR/.env" && grep -qx "VENTSSO_CLIENT_SECRET=" "$APP_DIR/.env"'
+expect "generates the webhook, usage and Redis secrets" 'hex64 VENTPAY_WEBHOOK_SIGNING_SECRET "$APP_DIR/.env" && hex64 VENTPAY_USAGE_REFERENCE_SECRET "$APP_DIR/.env" && hex64 REDIS_PASSWORD "$APP_DIR/.env"'
+expect "trusts only the edge proxy address" 'grep -qx "TRUSTED_PROXIES=172.30.0.2/32" "$APP_DIR/.env"'
+before="$(cat "$APP_DIR/.env")"
+"$INIT" v1.0.0 >/dev/null 2>&1
+expect "is idempotent: an existing .env is never overwritten" '[ "$(cat "$APP_DIR/.env")" = "$before" ]'
+teardown
+
+echo "set-secret.sh"
+SET="$HERE/../set-secret.sh"
+
+setup
+printf 'PAYMENTS_LIVE=false\nPAYMENTS_DRIVER=null\nSTRIPE_SECRET=\nOTHER=keep\n' >"$APP_DIR/.env"
+TEST_KEY="sk_test_$(openssl rand -hex 12)"
+LIVE_KEY="sk_""live_$(openssl rand -hex 12)"
+out="$(printf '%s\n' "$TEST_KEY" | "$SET" STRIPE_SECRET 2>&1)"
+expect "stores a test key and switches the driver to stripe" 'grep -qx "STRIPE_SECRET=$TEST_KEY" "$APP_DIR/.env" && grep -qx "PAYMENTS_DRIVER=stripe" "$APP_DIR/.env" && grep -qx "OTHER=keep" "$APP_DIR/.env"'
+expect "never echoes the value" '! grep -qF "$TEST_KEY" <<<"$out"'
+expect "keeps .env private" '[ "$(stat -c %a "$APP_DIR/.env" 2>/dev/null || stat -f %Lp "$APP_DIR/.env")" = 600 ]'
+rc=0; printf '%s\n' "$LIVE_KEY" | "$SET" STRIPE_SECRET >/dev/null 2>&1 || rc=$?
+expect "refuses a live Stripe key while PAYMENTS_LIVE=false, changing nothing" '[ "$rc" -ne 0 ] && grep -qx "STRIPE_SECRET=$TEST_KEY" "$APP_DIR/.env"'
+rc=0; printf 'pk_test_abc\n' | "$SET" STRIPE_SECRET >/dev/null 2>&1 || rc=$?
+expect "refuses a publishable key as the secret" '[ "$rc" -ne 0 ]'
+rc=0; printf 'whsec_abc\n' | "$SET" PAYMENTS_LIVE >/dev/null 2>&1 || rc=$?
+expect "cannot set a live switch" '[ "$rc" -ne 0 ] && grep -qx "PAYMENTS_LIVE=false" "$APP_DIR/.env"'
+rc=0; printf 'a b;c\n' | "$SET" VENTSSO_CLIENT_SECRET >/dev/null 2>&1 || rc=$?
+expect "refuses a value with characters a secret cannot have" '[ "$rc" -ne 0 ]'
+WHSEC="whsec_$(openssl rand -hex 8)"
+printf '%s\n' "$WHSEC" | "$SET" STRIPE_WEBHOOK_SECRET >/dev/null 2>&1
+expect "adds a key that was not there yet" 'grep -qx "STRIPE_WEBHOOK_SECRET=$WHSEC" "$APP_DIR/.env"'
+teardown
+
+echo
+echo "passed: $PASS  failed: $FAIL"
+[ "$FAIL" -eq 0 ]

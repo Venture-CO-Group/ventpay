@@ -1,0 +1,125 @@
+# One ventPay release ("colour"). deploy.sh runs it as compose project
+# ventpay-blue or ventpay-green with VENTPAY_TAG + VENTPAY_COLOR set, next to the
+# colour already serving, and retires the old colour only once the new one is
+# healthy. Shared state (Redis) lives in compose.data.yml; nothing writable
+# under storage/ is shared, so two releases never see each other's compiled views.
+#
+# The trust-box edge reaches `web` as ventpay-web-<colour>:8080 over the external
+# `edge` network. Postgres is reached over the internal `trust-db` network.
+# Nothing here publishes a host port - Docker would bypass ufw for it.
+#
+# DATABASE ROLES: the serving containers get only .env, whose DB_USERNAME is the
+# RLS-bound runtime role (ventpay_app). The schema owner's credentials
+# (owner.env) reach the one-off `ops` container alone, for migrations: the owner
+# is exempt from row level security, so a serving container holding them could
+# read every tenant.
+
+x-php: &php
+  image: ghcr.io/venture-co-group/ventpay:${VENTPAY_TAG:?VENTPAY_TAG is set by deploy.sh}
+  env_file: .env
+  restart: unless-stopped
+  networks: [default, data, trust-db]
+
+services:
+  app:
+    <<: *php
+    command: ["app"]
+    volumes:
+      - fpm:/run/php
+      - archive:/app/storage/app/private
+    # SIGQUIT is php-fpm's graceful stop: in-flight requests finish.
+    stop_signal: SIGQUIT
+    stop_grace_period: 30s
+    mem_limit: 1g
+    cpus: 1.0
+
+  # Two Horizon instances, 512 MB each (config/horizon.php, HORIZON_SUPERVISORS):
+  # the money path, and everything else. Every supervisor runs in exactly one
+  # of them (tests/Contract/DeployComposeTest.php).
+  worker:
+    <<: *php
+    command: ["worker"]
+    environment:
+      HORIZON_SUPERVISORS: ventpay-gateway-events,ventpay-invoicing,ventpay-dunning
+    volumes:
+      - archive:/app/storage/app/private
+    stop_signal: SIGTERM
+    stop_grace_period: 60s
+    mem_limit: 512m
+    cpus: 0.5
+
+  worker-io:
+    <<: *php
+    command: ["worker"]
+    environment:
+      HORIZON_SUPERVISORS: ventpay-default,ventpay-webhooks-out,ventpay-mail
+    volumes:
+      - archive:/app/storage/app/private
+    stop_signal: SIGTERM
+    stop_grace_period: 60s
+    mem_limit: 512m
+    cpus: 0.5
+
+  scheduler:
+    <<: *php
+    command: ["scheduler"]
+    volumes:
+      - archive:/app/storage/app/private
+    mem_limit: 256m
+    cpus: 0.25
+
+  # Static files + FastCGI to this colour's `app` over the shared socket. Gets
+  # only what it needs from .env (compose interpolates these from that file).
+  web:
+    image: ghcr.io/venture-co-group/ventpay:${VENTPAY_TAG:?VENTPAY_TAG is set by deploy.sh}
+    command: ["web"]
+    environment:
+      APP_URL: ${APP_URL:?APP_URL missing from .env}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:?TRUSTED_PROXIES missing from .env}
+    volumes:
+      - fpm:/run/php
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      default: {}
+      edge:
+        aliases: ["ventpay-web-${VENTPAY_COLOR:?VENTPAY_COLOR is set by deploy.sh}"]
+    mem_limit: 128m
+    cpus: 0.25
+
+  # One-off maintenance container (caches preflight, migrate, verify, seeding).
+  # The only service that gets the schema owner's credentials.
+  ops:
+    image: ghcr.io/venture-co-group/ventpay:${VENTPAY_TAG:?VENTPAY_TAG is set by deploy.sh}
+    profiles: ["ops"]
+    env_file: [.env, owner.env]
+    entrypoint: ["php"]
+    command: ["artisan", "list"]
+    volumes:
+      - archive:/app/storage/app/private
+    networks: [default, data, trust-db]
+    mem_limit: 512m
+    cpus: 0.5
+
+networks:
+  default: {}
+  data:
+    name: ventpay-data
+    external: true
+  trust-db:
+    name: trust-db
+    external: true
+  edge:
+    name: edge
+    external: true
+
+volumes:
+  # php-fpm socket; project-scoped, so each colour has its own.
+  fpm: {}
+  # Invoice PDFs waiting for ventVault (the `pending` archive driver keeps them
+  # on local disk: TODO ventVault). Shared by both colours, never removed.
+  archive:
+    name: ventpay-archive
+    external: true
