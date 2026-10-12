@@ -66,7 +66,7 @@ kulcsa bizonyítja a teszt módot (`sk_test_`/`rk_test_`). Élő kulccsal és ki
 szolgál tovább. Valódi `artisan` folyamattal bizonyítva (`StripeTestModeTest`). A Stripe-kulcs prefixe
 kizárólag a Stripe adapterben él (`GatewayIsolationTest`).
 
-**D3b — Teszt módban nincs automatikus terhelés.** A számlázási futás a bizonylatot véglegesíti, de a
+**D3b — Teszt módban terhelés, test kulccsal (tulajdonosi döntés 2026-10-12, megépült 2026-10-13).** *Eredetileg:* teszt módban nem volt automatikus terhelés. A számlázási futás a bizonylatot véglegesíti, de a
 megújító terhelést (és így a dunninget, a `past_due`-t) csak `PAYMENTS_LIVE=true` mellett indítja
 (`RunBillingCycle`, `TokenPackageOrders`). A kör ezt szándékosan nem lazította: a prompt E2E-jének 7.
 lépéséhez (sikertelen megújítás → dunning) egy Payments Domain predikátum kell ("terhelhet-e": élő

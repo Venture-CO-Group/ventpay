@@ -1,0 +1,104 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Payments\Infrastructure\Stripe;
+
+use App\Modules\Payments\Domain\Contracts\GatewayAccountRegistration;
+use App\Modules\Platform\Domain\Audit\AuditActor;
+use App\Modules\Platform\Domain\Contracts\AuditLog;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Factory as HttpFactory;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use RuntimeException;
+
+/**
+ * The Stripe side of `GatewayAccountRegistration`: GET /v1/account with the
+ * configured key. The account's mode is the key's (`sk_test_`/`sk_live_`): a
+ * key reaches exactly one mode of one account.
+ *
+ * Not through `StripeClient`: its every call first asserts that an account is
+ * on record — the record this writes.
+ */
+final class StripeAccountRegistration implements GatewayAccountRegistration
+{
+    public function __construct(
+        private readonly HttpFactory $http,
+        private readonly TenantContext $tenants,
+        private readonly AuditLog $audit,
+    ) {}
+
+    public function register(string $provider): string
+    {
+        if ($provider !== 'stripe') {
+            throw new RuntimeException("Registering a '{$provider}' account is not supported.");
+        }
+
+        $secret = (string) Config::get('ventpay.payments.stripe.secret', '');
+        $mode = StripeKeyGuard::modeOf($secret);
+
+        if ($mode === null) {
+            throw new RuntimeException('No usable Stripe secret key is configured (sk_/rk_ test or live).');
+        }
+
+        try {
+            $response = $this->http->withToken($secret)
+                ->withHeaders(['Stripe-Version' => (string) Config::get('ventpay.payments.stripe.api_version')])
+                ->timeout(10)
+                ->get('https://api.stripe.com/v1/account');
+        } catch (ConnectionException) {
+            throw new RuntimeException('Stripe could not be reached; nothing was recorded.');
+        }
+
+        $accountId = $response->json('id');
+
+        if (! $response->successful() || ! is_string($accountId) || preg_match('/^acct_[A-Za-z0-9]+$/', $accountId) !== 1) {
+            throw new RuntimeException('Stripe did not name an account (HTTP '.$response->status().'); nothing was recorded.');
+        }
+
+        $displayName = $response->json('settings.dashboard.display_name');
+        $displayName = is_string($displayName) && $displayName !== '' ? Str::limit($displayName, 120, '') : 'Stripe '.$accountId;
+        $live = $mode === 'live';
+        $tenantId = $this->tenants->id();
+        $now = Carbon::now();
+
+        DB::transaction(function () use ($accountId, $displayName, $live, $tenantId, $now): void {
+            $existing = DB::table('gateway_accounts')->where('provider', 'stripe')->lockForUpdate()->first();
+
+            if ($existing !== null) {
+                if ($existing->external_account_id !== $accountId || (bool) $existing->livemode !== $live) {
+                    throw new RuntimeException(
+                        "The tenant's recorded Stripe account ({$existing->external_account_id}, "
+                        .((bool) $existing->livemode ? 'live' : 'test').') is not the one the configured key '
+                        ."reaches ({$accountId}, ".($live ? 'live' : 'test').'). Refusing to re-point it.'
+                    );
+                }
+
+                DB::table('gateway_accounts')->where('id', $existing->id)->update(['verified_at' => $now, 'updated_at' => $now]);
+
+                return;
+            }
+
+            $id = (string) Str::uuid();
+            DB::table('gateway_accounts')->insert([
+                'id' => $id, 'tenant_id' => $tenantId, 'provider' => 'stripe',
+                'external_account_id' => $accountId, 'livemode' => $live, 'credential_source' => 'env',
+                'display_name' => $displayName, 'verified_at' => $now, 'created_at' => $now, 'updated_at' => $now,
+            ]);
+
+            $this->audit->record(
+                action: 'gateway_account.registered',
+                resourceType: 'gateway_account',
+                resourceId: $id,
+                actor: AuditActor::system(),
+                changes: ['provider' => 'stripe', 'external_account_id' => $accountId, 'livemode' => $live],
+            );
+        });
+
+        return $accountId;
+    }
+}

@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Application;
 use App\Modules\Billing\Domain\Contracts\BillingCycleDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingRun;
+use App\Modules\Payments\Domain\Contracts\ChargingPolicy;
 use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
@@ -54,6 +55,7 @@ final readonly class RunBillingCycle
         private TokenPackageOrders $tokenOrders,
         private Tenants $tenants,
         private GatewayStopHistory $gatewayStops,
+        private ChargingPolicy $charging,
     ) {}
 
     /**
@@ -158,7 +160,9 @@ final readonly class RunBillingCycle
             });
         }
 
-        if (Config::get('ventpay.live.payments') !== true) {
+        // Live, or test mode with a test-mode gateway (HUMAN-QUEUE #109 b).
+        // Never on the Null driver: its "success" is not money.
+        if (! $this->charging->mayCharge()) {
             return $report;
         }
 
