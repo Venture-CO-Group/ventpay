@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Payments\Domain\Contracts\ChargingPolicy;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Infrastructure\Outbox\RelayOutbox;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions as SubscriptionsContract;
@@ -105,7 +106,9 @@ Schedule::command('ventpay:reconcile')
     //
     // A LIVE provider that cannot report stays a hard failure: that is a real
     // configuration problem, and it should wake somebody.
-    ->skip(fn (): bool => ! Config::get('ventpay.live.payments'));
+    // Runs whenever ventPay may charge (live, or test mode with a test-mode
+    // gateway, HUMAN-QUEUE #109 b): test mode exercises reconciliation too.
+    ->skip(fn (): bool => ! app(ChargingPolicy::class)->mayCharge());
 
 // HUMAN-QUEUE #62 (a)(c): stuck fiscal documents and a mismatch with the
 // invoicer, both alarmed daily until a person acts. After the reconciliation

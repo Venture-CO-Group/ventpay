@@ -8,6 +8,7 @@ use App\Modules\Payments\Domain\Contracts\GatewayAccountRegistration;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\TenantDirectory;
 use Illuminate\Console\Command;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Config;
 use RuntimeException;
 
@@ -20,7 +21,8 @@ final class VentpayRegisterGatewayAccountCommand extends Command
     /** @var string */
     protected $signature = 'ventpay:register-gateway-account
         {tenant : The tenant slug}
-        {provider? : The gateway; defaults to the configured driver}';
+        {provider? : The gateway; defaults to the configured driver}
+        {--replace : Re-point a recorded account to the one the key reaches (go-live; audited)}';
 
     /** @var string */
     protected $description = 'Record the gateway account the configured credential reaches, for a tenant';
@@ -43,7 +45,14 @@ final class VentpayRegisterGatewayAccountCommand extends Command
         }
 
         try {
-            $account = $tenants->runFor($tenant->id, fn (): string => $registration->register($this->provider()));
+            $account = $tenants->runFor($tenant->id, fn (): string => $registration->register($this->provider(), (bool) $this->option('replace')));
+        } catch (QueryException) {
+            // A concurrent registration won the unique (tenant, provider) race.
+            // First: a QueryException is a RuntimeException too, and its message
+            // carries the statement.
+            $this->components->error('Another registration for this tenant ran at the same time; run it again to verify.');
+
+            return self::FAILURE;
         } catch (RuntimeException $e) {
             $this->components->error($e->getMessage());
 

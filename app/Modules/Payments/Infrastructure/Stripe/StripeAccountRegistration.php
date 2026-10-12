@@ -32,7 +32,7 @@ final class StripeAccountRegistration implements GatewayAccountRegistration
         private readonly AuditLog $audit,
     ) {}
 
-    public function register(string $provider): string
+    public function register(string $provider, bool $replace = false): string
     {
         if ($provider !== 'stripe') {
             throw new RuntimeException("Registering a '{$provider}' account is not supported.");
@@ -66,15 +66,37 @@ final class StripeAccountRegistration implements GatewayAccountRegistration
         $tenantId = $this->tenants->id();
         $now = Carbon::now();
 
-        DB::transaction(function () use ($accountId, $displayName, $live, $tenantId, $now): void {
+        DB::transaction(function () use ($accountId, $displayName, $live, $tenantId, $now, $replace): void {
             $existing = DB::table('gateway_accounts')->where('provider', 'stripe')->lockForUpdate()->first();
 
             if ($existing !== null) {
-                if ($existing->external_account_id !== $accountId || (bool) $existing->livemode !== $live) {
+                $differs = $existing->external_account_id !== $accountId || (bool) $existing->livemode !== $live;
+
+                if ($differs && $replace) {
+                    DB::table('gateway_accounts')->where('id', $existing->id)->update([
+                        'external_account_id' => $accountId, 'livemode' => $live, 'display_name' => $displayName,
+                        'verified_at' => $now, 'updated_at' => $now,
+                    ]);
+                    $this->audit->record(
+                        action: 'gateway_account.re_registered',
+                        resourceType: 'gateway_account',
+                        resourceId: (string) $existing->id,
+                        actor: AuditActor::system(),
+                        changes: [
+                            'from' => ['external_account_id' => $existing->external_account_id, 'livemode' => (bool) $existing->livemode],
+                            'to' => ['external_account_id' => $accountId, 'livemode' => $live],
+                        ],
+                    );
+
+                    return;
+                }
+
+                if ($differs) {
                     throw new RuntimeException(
                         "The tenant's recorded Stripe account ({$existing->external_account_id}, "
                         .((bool) $existing->livemode ? 'live' : 'test').') is not the one the configured key '
-                        ."reaches ({$accountId}, ".($live ? 'live' : 'test').'). Refusing to re-point it.'
+                        ."reaches ({$accountId}, ".($live ? 'live' : 'test').'). Refusing to re-point it; at go-live '
+                        .'a person re-points it with --replace (RUNBOOK).'
                     );
                 }
 

@@ -93,3 +93,34 @@ it('a Null driverhez nincs mit rögzíteni', function () {
 
     Http::assertNothingSent();
 });
+
+it('élő kulccsal élő fiókként rögzít', function () {
+    config()->set('ventpay.payments.stripe.secret', 'sk_'.'live_register');
+
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail'])->assertSuccessful();
+
+    expect((bool) gateway_rows($this->tenant->id)[0]->livemode)->toBeTrue();
+});
+
+it('élesítéskor (ugyanaz a fiók, most élő kulccsal) csak --replace-szel írja át, auditálva', function () {
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail'])->assertSuccessful();
+    config()->set('ventpay.payments.stripe.secret', 'sk_'.'live_register');
+
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail'])->assertFailed();
+    expect((bool) gateway_rows($this->tenant->id)[0]->livemode)->toBeFalse();
+
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail', '--replace' => true])->assertSuccessful();
+
+    $rows = gateway_rows($this->tenant->id);
+    $audit = app(TenantContext::class)->runFor($this->tenant->id, fn () => DB::table('audit_logs')->where('action', 'gateway_account.re_registered')->count());
+    expect($rows)->toHaveCount(1)->and((bool) $rows[0]->livemode)->toBeTrue()->and($audit)->toBe(1);
+});
+
+it('a hibaüzenet a kulcsot nem tartalmazza', function () {
+    Http::swap(new Factory);
+    Http::fake(['api.stripe.com/v1/account' => Http::response(['error' => ['message' => 'Invalid API Key provided: sk_test_register']], 401)]);
+
+    $this->artisan('ventpay:register-gateway-account', ['tenant' => 'ventmail'])
+        ->doesntExpectOutputToContain('sk_test_register')
+        ->assertFailed();
+});

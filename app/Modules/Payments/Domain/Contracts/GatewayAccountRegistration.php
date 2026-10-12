@@ -16,9 +16,10 @@ namespace App\Modules\Payments\Domain\Contracts;
 interface GatewayAccountRegistration
 {
     /**
+     * @param  bool  $replace  a human-approved re-point (e.g. test → live at go-live), audited
      * @return string the provider's account id
      *
      * @throws \RuntimeException
      */
-    public function register(string $provider): string;
+    public function register(string $provider, bool $replace = false): string;
 }

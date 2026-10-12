@@ -23,7 +23,7 @@ final class FactoryGatewayAccountRegistration implements GatewayAccountRegistrat
 
     public function __construct(private readonly Container $container) {}
 
-    public function register(string $provider): string
+    public function register(string $provider, bool $replace = false): string
     {
         $class = self::REGISTRATIONS[$provider] ?? null;
 
@@ -31,6 +31,6 @@ final class FactoryGatewayAccountRegistration implements GatewayAccountRegistrat
             throw new RuntimeException("Registering a '{$provider}' account is not supported.");
         }
 
-        return $this->container->make($class)->register($provider);
+        return $this->container->make($class)->register($provider, $replace);
     }
 }

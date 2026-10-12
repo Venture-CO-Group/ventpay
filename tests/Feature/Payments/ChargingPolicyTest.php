@@ -42,3 +42,9 @@ it('kapcsoló nélkül teszt-módra nem képes gateway-jel nem terhel', function
 it('ismeretlen driverrel nem terhel', function () {
     expect(charging('barion', false))->toBeFalse();
 });
+
+it('élesben a Null driverrel élő kapcsoló mellett sem terhel — a „siker" nem pénz', function () {
+    app()->detectEnvironment(fn () => 'production');
+
+    expect(charging('null', true))->toBeFalse();
+});
