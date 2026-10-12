@@ -10,7 +10,8 @@ auth.json
 
 vendor
 node_modules
-public/build
+# public/build is NOT ignored: the release image takes the assets the CI
+# frontend job built from the same commit (Dockerfile refuses without them).
 public/hot
 
 storage/app
@@ -20,3 +21,13 @@ storage/logs
 docs
 tests
 *.md
+
+deploy
+test-results
+playwright-report
+docker-compose*.yml
+.DS_Store
+
+# Generated per environment: a developer machine's package manifest names dev-only
+# providers the release image does not have.
+bootstrap/cache/*.php

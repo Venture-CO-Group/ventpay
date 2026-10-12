@@ -111,3 +111,18 @@ Pénzt a frontend nem számol — minden összeg a backendtől jön, formázva i
 ## 12. Dev környezet
 
 `dev.ventpay.app` — noindex + Basic Auth, Caddyn kikényszerítve. Titok kizárólag env-ből.
+
+## 13. Éles környezet — teszt mód (2026-10-12, `v1.0.0`)
+
+`https://pay.ventureco.app` a trust boxon (`ssh trust`, `/srv/apps/ventpay`), a ventSSO mintáján:
+`Dockerfile` + `deploy/` (blue/green `deploy.sh`, `init-env.sh`, `set-secret.sh`,
+`stripe-webhook-endpoint.sh`), image csak a CI-ből (`release.yml` → `ghcr.io/venture-co-group/ventpay`).
+Működtetés: `venture-infra` `docs/RUNBOOK-trust.md`, ventPay-fejezet. Terv és döntések:
+`docs/plans/deploy-test-mode.md`.
+
+- **Teszt mód:** minden kapcsoló `false`. A Stripe adapter `PAYMENTS_LIVE=false` mellett CSAK test
+  kulccsal épül fel; élő kulccsal a boot megáll (`TestModeCapable`, `StripeKeyGuard`). Ezt lazítani tilos.
+- **Két DB-szerep:** a kiszolgáló konténerek az RLS-kötött `ventpay_app`-ként csatlakoznak; a
+  séma-tulajdonos jelszava (`owner.env`) csak az `ops` konténerbe kerül, migrációhoz.
+- **Belépés:** ventSSO OIDC (`VentSsoOidc`); az admin identitást egyedül a `SignInController` írja.
+- **Titok** a szerverre csak `set-secret.sh`-val (terminálból olvas, argv-ben és logban nincs).

@@ -95,3 +95,24 @@ it('éles fizetési kapcsolóval nem seedel teszt-katalógust', function () {
 
     expect(Tenant::query()->where('slug', 'ventmail')->exists())->toBeFalse();
 });
+
+it('a csomagok a ventMail saját funkcióneveit és küldési kvótáját hordozzák', function () {
+    $this->artisan('ventpay:seed-test-catalog')->assertSuccessful();
+    $tenant = Tenant::query()->where('slug', 'ventmail')->firstOrFail();
+
+    $features = app(TenantContext::class)->runFor($tenant->id, function () {
+        $catalogue = app(Catalogue::class);
+        $free = DB::table('plans')->where('key', 'test-free')->value('id');
+        $pro = DB::table('plans')->where('key', 'test-pro')->value('id');
+
+        return [
+            $catalogue->featuresFor($catalogue->currentVersion((string) $free)->id),
+            $catalogue->featuresFor($catalogue->currentVersion((string) $pro)->id),
+        ];
+    });
+
+    expect(array_keys($features[0]))->toEqualCanonicalizing(['sends_counter', 'journeys', 'custom_domain', 'dedicated_ip', 'inbound_routes', 'validation_bulk'])
+        ->and($features[0]['journeys'])->toBe(0)
+        ->and($features[1]['journeys'])->toBeNull()
+        ->and($features[1]['sends_counter'])->toBe(50_000);
+});

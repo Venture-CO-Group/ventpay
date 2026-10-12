@@ -10,6 +10,12 @@ return [
      * cached config, and a switch whose value is a non-empty string like
      * "off" must not read as on.
      */
+    // Addresses whose X-Forwarded-* headers are believed: in production the
+    // trust box's edge Caddy (172.30.0.2/32). Empty trusts nobody.
+    'trusted_proxies' => array_values(array_filter(
+        array_map('trim', explode(',', (string) env('TRUSTED_PROXIES', '')))
+    )),
+
     // The release tag the image was built from (Dockerfile ARG VERSION).
     'version' => env('VENTPAY_VERSION', 'dev'),
 

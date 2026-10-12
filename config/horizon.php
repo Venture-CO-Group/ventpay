@@ -4,6 +4,20 @@ declare(strict_types=1);
 
 use Illuminate\Support\Str;
 
+/*
+ * Which supervisors THIS Horizon instance runs (HORIZON_SUPERVISORS, a comma
+ * list; empty = all). The trust box runs two worker containers of 512 MB each
+ * (deploy/compose.prod.yml): one for the money path (gateway events,
+ * invoicing, dunning) and one for the rest. One Horizon running every
+ * supervisor measured ~430 MB idle — thirteen PHP processes at ~33 MB — so a
+ * single 512 MB container had no room to scale. Each queue keeps its own
+ * supervisor, timeout and tries; only where it runs changes.
+ */
+$only = array_values(array_filter(array_map('trim', explode(',', (string) env('HORIZON_SUPERVISORS', '')))));
+$supervisors = static fn (array $all): array => $only === []
+    ? $all
+    : array_intersect_key($all, array_flip($only));
+
 return [
 
     /*
@@ -198,7 +212,7 @@ return [
     |
     */
 
-    'defaults' => [
+    'defaults' => $supervisors([
         /*
          * Inbound provider events, on their own workers (specifikáció 12.5).
          *
@@ -347,30 +361,34 @@ return [
             'timeout' => 60,
             'nice' => 0,
         ],
-    ],
+    ]),
 
     'environments' => [
-        'production' => [
+        // Sized for the 2 vCPU / 8 GB trust box (512 MB per worker container);
+        // raise with the resize to 4/16 that comes before PAYMENTS_LIVE.
+        'production' => $supervisors([
             'ventpay-gateway-events' => [
-                'maxProcesses' => 6,
+                'maxProcesses' => (int) env('HORIZON_MAX_GATEWAY_EVENTS', 3),
                 'balanceMaxShift' => 1,
                 'balanceCooldown' => 3,
             ],
 
             'ventpay-invoicing' => [
-                'maxProcesses' => 4,
+                'maxProcesses' => (int) env('HORIZON_MAX_INVOICING', 2),
                 'balanceMaxShift' => 1,
                 'balanceCooldown' => 3,
             ],
 
             'ventpay-default' => [
-                'maxProcesses' => 10,
+                'maxProcesses' => (int) env('HORIZON_MAX_DEFAULT', 3),
                 'balanceMaxShift' => 1,
                 'balanceCooldown' => 3,
             ],
-        ],
+        ]),
 
-        'local' => [
+        // Filtered too: Horizon provisions every environment's plan, and a
+        // supervisor named here but filtered out of `defaults` has no options.
+        'local' => $supervisors([
             'ventpay-gateway-events' => [
                 'maxProcesses' => 2,
             ],
@@ -378,7 +396,7 @@ return [
             'ventpay-default' => [
                 'maxProcesses' => 3,
             ],
-        ],
+        ]),
     ],
 
     /*

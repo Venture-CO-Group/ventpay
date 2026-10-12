@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Http\Middleware\TrustEdgeProxies;
 use App\Modules\Admin\Http\Middleware\BindSessionTenant;
 use App\Modules\Admin\Http\Middleware\RequireActiveTenant;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
@@ -22,6 +23,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
@@ -49,6 +51,10 @@ return Application::configure(basePath: dirname(__DIR__))
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Behind the trust-box edge Caddy: X-Forwarded-* believed from
+        // TRUSTED_PROXIES only (the edge's fixed /32), never from anyone else.
+        $middleware->replace(TrustProxies::class, TrustEdgeProxies::class);
+
         // Every request gets its own trace id, before anything else can fail.
         $middleware->prepend(StartTrace::class);
         // The response's language, before anything writes a message.

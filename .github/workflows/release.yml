@@ -1,0 +1,98 @@
+name: Release
+
+# master push -> ghcr.io/venture-co-group/ventpay:<sha>
+# v* tag      -> ghcr.io/venture-co-group/ventpay:<sha> and :<tag>
+#
+# The image is built only after the full CI gate passed for that same commit,
+# from the frontend assets that gate built. Production pulls a version tag;
+# nothing is ever pushed as :latest, and the server never builds.
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+# Third-party actions are pinned to commit SHAs: the image job can write packages.
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: CI gate
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+    # A called workflow gets at most the caller's permissions; the frontend
+    # job reads the private @venture-co-group packages.
+    permissions:
+      contents: read
+      packages: read
+
+  image:
+    name: image (linux/amd64 -> GHCR)
+    needs: gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # Built by the gate's frontend job from this commit (vue-tsc + vite).
+      - name: Download built assets
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: public-build
+          path: public/build
+
+      - name: Image tags
+        id: meta
+        run: |
+          image="ghcr.io/venture-co-group/ventpay"
+          tags="${image}:${GITHUB_SHA}"
+          version="${GITHUB_SHA}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            tags="${tags},${image}:${GITHUB_REF_NAME}"
+            version="${GITHUB_REF_NAME}"
+          fi
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=prod
+          cache-to: type=gha,mode=max,scope=prod
+
+      - name: Summary
+        run: |
+          {
+            echo "### ventPay image"
+            echo
+            echo "Tags: \`${{ steps.meta.outputs.tags }}\`"
+            echo
+            echo "Digest: \`${{ steps.build.outputs.digest }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

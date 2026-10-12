@@ -35,14 +35,27 @@ final class VentpaySeedTestCatalogCommand extends Command
     protected $description = 'Seed the TEST ventMail catalogue (Free/Pro/Business, fixed HUF/EUR/USD placeholder prices)';
 
     /**
-     * plan key => [name, mailboxes, [currency => monthly amount in minor units]]
+     * plan key => [name, features, [currency => monthly amount in minor units]]
      *
-     * @var array<string, array{string, int|null, array<string, int>}>
+     * The feature keys are ventMail's own (its Billing\Enums\Feature and the
+     * `sends_counter` usage dimension): a limit of 0 is "not in the plan",
+     * null is unlimited. Placeholder values, like the prices.
+     *
+     * @var array<string, array{string, array<string, int|null>, array<string, int>}>
      */
     private const PLANS = [
-        'test-free' => ['TEST · Free', 1, ['HUF' => 0, 'EUR' => 0, 'USD' => 0]],
-        'test-pro' => ['TEST · Pro', 10, ['HUF' => 4_990, 'EUR' => 1_290, 'USD' => 1_490]],
-        'test-business' => ['TEST · Business', null, ['HUF' => 14_990, 'EUR' => 3_990, 'USD' => 4_490]],
+        'test-free' => ['TEST · Free', [
+            'sends_counter' => 1_000, 'journeys' => 0, 'custom_domain' => 0,
+            'dedicated_ip' => 0, 'inbound_routes' => 0, 'validation_bulk' => 0,
+        ], ['HUF' => 0, 'EUR' => 0, 'USD' => 0]],
+        'test-pro' => ['TEST · Pro', [
+            'sends_counter' => 50_000, 'journeys' => null, 'custom_domain' => null,
+            'dedicated_ip' => 0, 'inbound_routes' => null, 'validation_bulk' => null,
+        ], ['HUF' => 4_990, 'EUR' => 1_290, 'USD' => 1_490]],
+        'test-business' => ['TEST · Business', [
+            'sends_counter' => 250_000, 'journeys' => null, 'custom_domain' => null,
+            'dedicated_ip' => null, 'inbound_routes' => null, 'validation_bulk' => null,
+        ], ['HUF' => 14_990, 'EUR' => 3_990, 'USD' => 4_490]],
     ];
 
     private const EXPONENTS = ['HUF' => 0, 'EUR' => 2, 'USD' => 2];
@@ -61,8 +74,8 @@ final class VentpaySeedTestCatalogCommand extends Command
         );
 
         $tenants->runFor($tenant->id, function () use ($catalogue): void {
-            foreach (self::PLANS as $key => [$name, $mailboxes, $prices]) {
-                DB::transaction(function () use ($catalogue, $key, $name, $mailboxes, $prices): void {
+            foreach (self::PLANS as $key => [$name, $features, $prices]) {
+                DB::transaction(function () use ($catalogue, $key, $name, $features, $prices): void {
                     try {
                         $plan = $catalogue->createPlan('ventmail', $key, $name);
                     } catch (DuplicateCatalogEntry) {
@@ -78,7 +91,9 @@ final class VentpaySeedTestCatalogCommand extends Command
                         $catalogue->addPrice($version->id, $currency, 'month', PricingModel::Flat, Money::of($minor, $currency));
                     }
 
-                    $catalogue->setFeature($version->id, 'mailboxes', $mailboxes);
+                    foreach ($features as $feature => $limit) {
+                        $catalogue->setFeature($version->id, $feature, $limit);
+                    }
                     $catalogue->publish($version->id);
 
                     $this->components->twoColumnDetail($name, 'seeded (HUF, EUR, USD)');

@@ -22,6 +22,16 @@ döntés hiányzik, azt **Döntés** jelöli.
 | A törlési út az első valós adat előtt | fejlesztés + tulajdonos | #10 |
 | **Döntés:** maradhat-e személyes adat egy szabad szöveges, nyolc évig törölhetetlen indoklásban | tulajdonos | #72, #95 (c) |
 
+### 0.1 Teszt mód a trust boxon (2026-10-12)
+
+A ventPay a `pay.ventureco.app`-on teszt módban fut (`docs/plans/deploy-test-mode.md`): minden kapcsoló
+`false`, a számlázó Null driveren (előnézettel), a gateway Null driveren — vagy Stripe-on, **de csak
+test kulccsal**: élő kulccsal és `PAYMENTS_LIVE=false` mellett az alkalmazás nem indul el. Kulcsot és
+kliens-titkot kizárólag a szerveren, a `deploy/set-secret.sh`-val lehet bevinni (a terminálból olvas,
+argv-ben és logban nem jelenik meg). A kapcsolók átbillentésének sorrendje és a műveleti lépések: a
+`venture-infra` `docs/RUNBOOK-trust.md` ventPay-fejezete. A `PAYMENTS_LIVE` előtt a trust box 4/16-ra
+méretezendő (HUMAN-QUEUE #115).
+
 ## 1. `PAYMENTS_LIVE`
 
 **Kulcsok és ellenőrzés élő szolgáltató ellen**

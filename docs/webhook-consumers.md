@@ -332,6 +332,24 @@ hibát a mi oldalunkon — de ha a riasztásod a "helyes" próbára is tüzel, a
 alkalom megnézni, hogy valóban ellenőrzöd-e az `X-VentPay-Signature`-t, mielőtt
 bármit csinálsz a payloaddal.
 
+### 3.0.6 Eseménynevek — amit a család-appok keresnek, és ami a `/v1`-ben él (deploy-test-mode, 2026-10-12)
+
+A család-appok integrációs leírásai néha más neveket használnak. A `/v1`-ben ezek élnek, és ezek is
+maradnak (a `/v1` bővíthető, nem változtatható; egy duplikált esemény minden fogyasztónál kettős
+feldolgozás lenne):
+
+| Amit keresel | Amit a ventPay küld | Megjegyzés |
+|---|---|---|
+| `subscription.created` | `subscription.created` | azonos |
+| `subscription.updated` | `subscription.changed` | állapot- vagy csomagváltás |
+| `subscription.canceled` | `subscription.canceled` | azonos |
+| `payment.succeeded` / `payment.failed` | `payment.succeeded` / `payment.failed` | azonos |
+| `entitlements.changed` | `entitlement.changed` | egyes számban |
+| `invoice.issued` | `billing_document.finalized` | a belső számlázási bizonylat véglegesítése; a **fiskális** bizonylat kiállítása ma nem fogyasztói esemény (HUMAN-QUEUE #120) |
+
+A javasolt feldolgozás változatlan: aláírás → deduplikálás az `X-VentPay-Event-Id`-n → visszakérdezés
+a `/v1`-en (3.0.3).
+
 ## 3.1 Kulcsforgatás — és ami szivárgáskor történik
 
 Tervezett cserénél a régi kulcs egy ablakon át elfogadott marad, és mindkét
