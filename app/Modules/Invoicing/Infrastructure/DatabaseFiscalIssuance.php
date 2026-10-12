@@ -26,8 +26,10 @@ use App\Modules\Invoicing\Domain\RequestNotBuildable;
 use App\Modules\Invoicing\Domain\StornoOrCorrection;
 use App\Modules\Platform\Domain\Contracts\AuditLog;
 use App\Modules\Platform\Domain\Contracts\CurrentActor;
+use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Contracts\Tenants;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Tax\Domain\Contracts\TaxDeterminations;
 use App\Modules\Tax\Domain\RecordedDetermination;
 use App\Modules\Tax\Domain\TaxTreatment;
@@ -93,6 +95,7 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
         private CurrentActor $actors,
         private TaxDeterminations $determinations,
         private Tenants $tenantRecords,
+        private Outbox $outbox,
     ) {}
 
     public function retainBuyer(string $customerId): void
@@ -1396,7 +1399,41 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
                     'attempts' => $attempt,
                 ],
             );
+
+            $this->publishIssued($id, $result, $now);
         });
+    }
+
+    /**
+     * `invoice.issued` for the consumer apps (owner decision 2026-10-12,
+     * HUMAN-QUEUE #120): the fiscal document exists, under this number. In the
+     * same transaction as the `issued` state, so it is published exactly once
+     * — the `pending → issued` update above is what a repeated attempt cannot
+     * do twice. `is_fiscal` says whether a tax authority will ever see it (the
+     * Null invoicer's NULL-INV- labels never are).
+     */
+    private function publishIssued(string $id, FiscalDocumentResult $result, Carbon $issuedAt): void
+    {
+        $row = $this->documents()->where('id', $id)->first(['billing_document_id', 'expected_gross_minor', 'amount_currency']);
+
+        if ($row === null) {
+            return;
+        }
+
+        $document = $this->documentsRead->find((string) $row->billing_document_id);
+
+        $this->outbox->record(new OutboxEvent('invoice.issued', [
+            'fiscal_document_id' => $id,
+            'billing_document_id' => $document->id,
+            'customer_id' => $document->customerId,
+            'kind' => $result->kind->value,
+            'number' => $result->number,
+            'is_fiscal' => $result->isFiscal,
+            'total_minor' => $row->expected_gross_minor === null ? $document->total->amountMinor : (int) $row->expected_gross_minor,
+            'currency' => $row->amount_currency ?? $document->total->currency->code,
+            'issued_at' => $issuedAt->toIso8601ZuluString(),
+            'customer_ref' => $this->customers->externalRefOf($document->customerId),
+        ]));
     }
 
     /**

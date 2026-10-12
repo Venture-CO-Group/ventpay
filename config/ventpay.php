@@ -356,6 +356,11 @@ return [
             // 2026-09-28): it went out before the allow-list, and a consumer
             // showing an invoice needs it.
             'billing_document.finalized' => ['billing_document_id', 'source', 'subscription_id', 'customer_id', 'subtotal_minor', 'discount_minor', 'tax_minor', 'total_minor', 'currency', 'occurred_at'],
+            // The fiscal document exists (owner decision 2026-10-12, HUMAN-QUEUE
+            // #120): its number, its kind (invoice / storno / correction …),
+            // and whether a tax authority sees it — `is_fiscal` is false for the
+            // Null invoicer's NULL-INV- labels in test mode.
+            'invoice.issued' => ['fiscal_document_id', 'billing_document_id', 'customer_id', 'kind', 'number', 'is_fiscal', 'total_minor', 'currency', 'issued_at', 'customer_ref'],
             // `outstanding_minor` is the addition of HUMAN-QUEUE #66: after a
             // partial credit note the amount paid is not the document's total,
             // and `/v1` grows rather than changes.
@@ -427,6 +432,8 @@ return [
             'entitlement.changed',
             // Billing documents a customer can see.
             'billing_document.finalized',
+            // The fiscal document behind it (#120).
+            'invoice.issued',
             'billing_document.paid',
             'billing_document.voided',
             // A credit note changes what the customer owes, so a consumer app

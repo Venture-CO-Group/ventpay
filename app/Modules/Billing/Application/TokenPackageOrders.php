@@ -12,6 +12,7 @@ use App\Modules\Billing\Domain\Orders\TokenCredit;
 use App\Modules\Billing\Domain\Orders\TokenOrder;
 use App\Modules\Billing\Domain\Orders\TokenOrderStatus;
 use App\Modules\Metering\Domain\Contracts\TokenWallets;
+use App\Modules\Payments\Domain\Contracts\ChargingPolicy;
 use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\GatewayTakesNoNewCharges;
@@ -21,7 +22,6 @@ use App\Modules\Platform\Domain\Tenancy\TenantOffboarded;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use Ramsey\Uuid\Uuid;
@@ -60,6 +60,7 @@ final readonly class TokenPackageOrders
         // tenant's id) — this answers a different question, whether that
         // tenant has left.
         private Tenants $tenantStanding,
+        private ChargingPolicy $charging,
     ) {}
 
     /**
@@ -349,8 +350,9 @@ final readonly class TokenPackageOrders
         return false;
     }
 
+    /** Live, or test mode with a test-mode gateway (HUMAN-QUEUE #109 b). */
     private function live(): bool
     {
-        return Config::get('ventpay.live.payments') === true;
+        return $this->charging->mayCharge();
     }
 }
