@@ -314,8 +314,9 @@ it('a setup intent kliens-titkot ad', function () {
         ->and($result->status)->toBe(PaymentIntentStatus::Succeeded);
 });
 
-it('a kapcsoló nélkül fel sem épül', function () {
+it('a kapcsoló nélkül, élő kulccsal fel sem épül (teszt kulccsal teszt módban igen: StripeTestModeTest)', function () {
     config()->set('ventpay.live.payments', false);
+    config()->set('ventpay.payments.stripe.secret', 'sk_live_abc');
 
     expect(fn () => app(GatewayFactory::class)->make('stripe'))
         ->toThrow(LiveDriverDisabled::class);

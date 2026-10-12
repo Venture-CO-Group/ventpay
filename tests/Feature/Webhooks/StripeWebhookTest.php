@@ -237,7 +237,9 @@ it('a szolgáltatóhoz egyetlen hívás sem megy a kérés alatt', function () {
 it('kikapcsolt adapternél 503, és a szolgáltató később újra próbálhat', function () {
     // Nem a kérés rossz — mi nem állunk készen. Egy 400 azt mondaná a
     // szolgáltatónak, hogy ne is próbálja többet.
+    // Kapcsoló nélkül, és test kulcs nélkül: teszt módban sem épülhet adapter.
     config()->set('ventpay.live.payments', false);
+    config()->set('ventpay.payments.stripe.secret', '');
 
     $payload = webhook_event_payload();
 

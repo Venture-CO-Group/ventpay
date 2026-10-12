@@ -212,6 +212,9 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // VentSsoOidc); `state` köti a böngészőhöz. `throttle:ventpay-admin`, `web`.
         'GET auth/callback',
         'GET auth/login',
+        // A kapcsolók állapota és az adatbázis elérhetősége (deploy-test-mode).
+        // Titkot, szolgáltatót, hostot nem nevez; ütemkorlátos.
+        'GET health',
         // Az egészség-végpont: állapotot nem ír, adatot nem ad.
         'GET up',
         // A FELÜLBÍRÁLÁS — az admin első pénzmozgató írása (tulajdonosi

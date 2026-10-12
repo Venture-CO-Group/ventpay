@@ -10,6 +10,9 @@ return [
      * cached config, and a switch whose value is a non-empty string like
      * "off" must not read as on.
      */
+    // The release tag the image was built from (Dockerfile ARG VERSION).
+    'version' => env('VENTPAY_VERSION', 'dev'),
+
     'live' => [
         'payments' => filter_var(env('PAYMENTS_LIVE', false), FILTER_VALIDATE_BOOLEAN),
         'invoicing' => filter_var(env('INVOICING_LIVE', false), FILTER_VALIDATE_BOOLEAN),
