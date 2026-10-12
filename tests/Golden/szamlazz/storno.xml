@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xmlszamlast xmlns="http://www.szamlazz.hu/xmlszamlast">
+  <beallitasok>
+    <szamlaagentkulcs>teszt-agent-kulcs</szamlaagentkulcs>
+    <eszamla>true</eszamla>
+    <szamlaLetoltes>false</szamlaLetoltes>
+    <valaszVerzio>2</valaszVerzio>
+    <szamlaKulsoAzon>credit:c1</szamlaKulsoAzon>
+  </beallitasok>
+  <fejlec>
+    <szamlaszam>2026-A-1</szamlaszam>
+    <megjegyzes>Téves kiállítás</megjegyzes>
+  </fejlec>
+</xmlszamlast>
