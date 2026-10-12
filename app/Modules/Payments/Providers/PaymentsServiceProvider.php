@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Providers;
 
+use App\Modules\Payments\Domain\Contracts\ChargingPolicy;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountBrowse;
+use App\Modules\Payments\Domain\Contracts\GatewayAccountRegistration;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountSwitch;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\GatewayStopHistory;
@@ -14,6 +16,7 @@ use App\Modules\Payments\Domain\Contracts\PaymentMethodDirectory;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Contracts\Payouts as PayoutsContract;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
+use App\Modules\Payments\Infrastructure\ConfiguredChargingPolicy;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayAccountBrowse;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayAccountSwitch;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayObjectOwners;
@@ -22,6 +25,7 @@ use App\Modules\Payments\Infrastructure\DatabasePaymentBrowse;
 use App\Modules\Payments\Infrastructure\DatabasePaymentMethodDirectory;
 use App\Modules\Payments\Infrastructure\DatabasePayments;
 use App\Modules\Payments\Infrastructure\DatabaseSettledMovements;
+use App\Modules\Payments\Infrastructure\FactoryGatewayAccountRegistration;
 use App\Modules\Payments\Infrastructure\FactoryWebhookGateways;
 use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Payments\Infrastructure\NullPayouts;
@@ -47,6 +51,8 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         );
 
         $this->app->scoped(Payments::class, DatabasePayments::class);
+        $this->app->bind(ChargingPolicy::class, ConfiguredChargingPolicy::class);
+        $this->app->bind(GatewayAccountRegistration::class, FactoryGatewayAccountRegistration::class);
 
         // The v2 skeleton's seam. Only the Null implementation exists, and it
         // refuses — there is no live one to choose between, and the day there

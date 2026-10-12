@@ -345,7 +345,13 @@ feldolgozás lenne):
 | `subscription.canceled` | `subscription.canceled` | azonos |
 | `payment.succeeded` / `payment.failed` | `payment.succeeded` / `payment.failed` | azonos |
 | `entitlements.changed` | `entitlement.changed` | egyes számban |
-| `invoice.issued` | `billing_document.finalized` | a belső számlázási bizonylat véglegesítése; a **fiskális** bizonylat kiállítása ma nem fogyasztói esemény (HUMAN-QUEUE #120) |
+| `invoice.issued` | `invoice.issued` (2026-10-13-tól) | a **fiskális** bizonylat kiállítása, a számával; a belső bizonylat véglegesítése továbbra is `billing_document.finalized` |
+
+**`invoice.issued`** (additív, tulajdonosi döntés 2026-10-12, HUMAN-QUEUE #120) — a mezők sorrendben:
+`fiscal_document_id`, `billing_document_id`, `customer_id`, `kind` (`invoice`, `storno`, `correction`,
+`proforma`, `receipt`), `number` (a számlázó sorszáma), `is_fiscal` (teszt módban a Null invoicer
+`NULL-INV-…` címkéi `false`-ok: ezeket adóhatóság soha nem látja), `total_minor`, `currency`,
+`issued_at`, `customer_ref`. Bizonylatonként egyszer megy ki.
 
 A javasolt feldolgozás változatlan: aláírás → deduplikálás az `X-VentPay-Event-Id`-n → visszakérdezés
 a `/v1`-en (3.0.3).

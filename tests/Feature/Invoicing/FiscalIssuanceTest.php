@@ -359,3 +359,32 @@ it('a szolgáltató üzenete RÖVIDÍTVE kerül a kísérletsorba', function () 
     expect(mb_strlen((string) DB::table('fiscal_document_attempts')->value('error_message')))
         ->toBeLessThanOrEqual(200);
 });
+
+it('a kiállításból `invoice.issued` esemény lesz az outboxban, a bizonylat számával (#120)', function () {
+    invoicer_that(fn () => issued_result('2026-A-120'));
+    $document = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
+
+    $id = $this->issuance->issueFor($document);
+
+    $events = DB::table('outbox_events')->where('name', 'invoice.issued')->get();
+    expect($events)->toHaveCount(1);
+
+    $payload = json_decode((string) $events[0]->payload, true);
+    expect($payload['fiscal_document_id'])->toBe($id)
+        ->and($payload['billing_document_id'])->toBe($document)
+        ->and($payload['number'])->toBe('2026-A-120')
+        ->and($payload['kind'])->toBe('invoice')
+        ->and($payload['is_fiscal'])->toBeTrue()
+        ->and($payload)->toHaveKeys(['customer_id', 'total_minor', 'currency', 'issued_at', 'customer_ref'])
+        ->and($payload['total_minor'])->toBeInt();
+});
+
+it('a megismételt kiállítás nem küld második `invoice.issued`-ot', function () {
+    invoicer_that(fn () => issued_result('2026-A-121'));
+    $document = $this->createBillingDocument($this->tenant->id, withTaxDetermination: true);
+
+    $this->issuance->issueFor($document);
+    $this->issuance->issueFor($document);
+
+    expect(DB::table('outbox_events')->where('name', 'invoice.issued')->count())->toBe(1);
+});

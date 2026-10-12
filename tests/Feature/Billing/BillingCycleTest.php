@@ -234,7 +234,7 @@ it('a visszaengedés a leállás alatt véglegesített, ablakon kívülre csúsz
     // a leállásnak ezen kell lennie, nem egy a null driver mellett
     // véletlenül jelenlévő, terheléstől független fiókon.
     config()->set('ventpay.payments.driver', 'stripe');
-    config()->set('ventpay.payments.stripe.secret', 'rk_test_placeholder');
+    config()->set('ventpay.payments.stripe.secret', '');  // no test-mode key yet: test mode would charge (#109 b)
     config()->set('ventpay.live.payments', false);
 
     $subscription = cycle_subscription(cycle_customer('Leállt Kft.'));
@@ -263,6 +263,7 @@ it('a visszaengedés a leállás alatt véglegesített, ablakon kívülre csúsz
     $switch->resumeNewCharges($accountId, 'vége a karbantartásnak');
 
     config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.payments.stripe.secret', 'rk_test_placeholder');
 
     // A bizonylat teljes összege 39 370 HUF (31 000 + 27% ÁFA) — a Stripe
     // válasz ezt adja vissza, a szolgáltató saját (x100) ábrázolásában; a
@@ -291,7 +292,7 @@ it('a visszaengedés a leállás alatt véglegesített, ablakon kívülre csúsz
 
 it('egy RÉGI, lezárult leállás, amit a bizonylat ablaka NEM fed át, nem terhel — a 20 napos bizonylatot nem mentheti meg egy rég véget ért leállás (HUMAN-QUEUE #95 b; PR #101 review, BLOCKING B1 negative test 1)', function () {
     config()->set('ventpay.payments.driver', 'stripe');
-    config()->set('ventpay.payments.stripe.secret', 'rk_test_placeholder');
+    config()->set('ventpay.payments.stripe.secret', '');  // no test-mode key yet: test mode would charge (#109 b)
     config()->set('ventpay.live.payments', false);
 
     $accountId = (string) Str::uuid();
@@ -326,6 +327,7 @@ it('egy RÉGI, lezárult leállás, amit a bizonylat ablaka NEM fed át, nem ter
     cycle_at('2026-04-01T00:05:00');
 
     config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.payments.stripe.secret', 'rk_test_placeholder');
 
     // Húsz nappal a véglegesítés után — a 7 napos ablakon kívül, és a
     // januári leállás a bizonylat `[finalized_at, at]` ablakával SOHA nem
@@ -339,7 +341,7 @@ it('egy RÉGI, lezárult leállás, amit a bizonylat ablaka NEM fed át, nem ter
 
 it('egy olyan leállás, ami a véglegesítés ELŐTT ért véget, nem nyújt semmit — a terhelés az ablak szélén, meghosszabbítás nélkül bukik (HUMAN-QUEUE #95 b; PR #101 review, BLOCKING B1 negative test 2)', function () {
     config()->set('ventpay.payments.driver', 'stripe');
-    config()->set('ventpay.payments.stripe.secret', 'rk_test_placeholder');
+    config()->set('ventpay.payments.stripe.secret', '');  // no test-mode key yet: test mode would charge (#109 b)
     config()->set('ventpay.live.payments', false);
 
     $accountId = (string) Str::uuid();
@@ -367,6 +369,7 @@ it('egy olyan leállás, ami a véglegesítés ELŐTT ért véget, nem nyújt se
     cycle_at('2026-04-01T00:05:00');
 
     config()->set('ventpay.live.payments', true);
+    config()->set('ventpay.payments.stripe.secret', 'rk_test_placeholder');
 
     // Pontosan az ablak szélén túl, meghosszabbítás nélkül: a sima 7 nap a
     // 2026-04-08T00:05-kor járna le, tehát a 09-i kör már kívül esik.
@@ -512,3 +515,45 @@ it('a régen lezárt időszak bizonylatát ma véglegesítve sem terheli — az 
 // jelzőjét csak az OWNER kapcsolat írhatja, és egy másik kapcsolat nem látja
 // ennek a fájlnak a (visszagörgetett) tranzakciójában még el nem köteleződött
 // bérlő-sort.
+
+it('teszt módban (kapcsoló nélkül, Stripe test kulccsal) a futás terhel (#109 b)', function () {
+    // Owner decision 2026-10-12: with a test-mode key the whole life cycle runs,
+    // charging included — the Stripe test account moves no real money.
+    config()->set('ventpay.live.payments', false);
+    config()->set('ventpay.payments.driver', 'stripe');
+    config()->set('ventpay.payments.stripe.secret', 'rk_test_placeholder');
+    Http::fake(['api.stripe.com/*' => Http::response([
+        'id' => 'pi_3Oq1aB2eZvKYlo2C0abcdefg',
+        'object' => 'payment_intent',
+        'amount' => 3_937_000,
+        'amount_received' => 3_937_000,
+        'currency' => 'huf',
+        'status' => 'succeeded',
+        'client_secret' => 'example-client-secret-placeholder',
+        'livemode' => false,
+        'created' => 1_772_409_600,
+    ])]);
+    // The tenant's Stripe TEST account, as gateway sync records it.
+    DB::table('gateway_accounts')->insert([
+        'id' => (string) Str::uuid(), 'tenant_id' => $this->tenant->id, 'provider' => 'stripe',
+        'external_account_id' => 'acct_test123', 'livemode' => false, 'credential_source' => 'env',
+        'display_name' => 'Alpha sandbox', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $subscription = cycle_subscription(cycle_customer('Teszt Mód Kft.'));
+
+    $report = cycle_at('2026-04-01T00:05:00');
+
+    expect($report['charged'])->toBe(1)
+        ->and(cycle_document($subscription)->status)->toBe('paid');
+});
+
+it('teszt módban a Null driverrel továbbra sem terhel', function () {
+    config()->set('ventpay.live.payments', false);
+    config()->set('ventpay.payments.driver', 'null');
+    $subscription = cycle_subscription(cycle_customer('Null Kft.'));
+
+    $report = cycle_at('2026-04-01T00:05:00');
+
+    expect($report['charged'])->toBe(0)
+        ->and(cycle_document($subscription)->status)->toBe('open');
+});
