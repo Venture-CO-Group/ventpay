@@ -34,7 +34,7 @@ STUB
     unset FAKE_FAIL FAKE_RUNNING
     : >"$CALLS"
 }
-teardown() { rm -rf "$WORK"; }
+teardown() { rm -rf "$WORK"; unset FAKE_EXISTING; }
 
 ok() { PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; }
 no() {
@@ -207,6 +207,54 @@ expect "refuses a value with characters a secret cannot have" '[ "$rc" -ne 0 ]'
 WHSEC="whsec_$(openssl rand -hex 8)"
 printf '%s\n' "$WHSEC" | "$SET" STRIPE_WEBHOOK_SECRET >/dev/null 2>&1
 expect "adds a key that was not there yet" 'grep -qx "STRIPE_WEBHOOK_SECRET=$WHSEC" "$APP_DIR/.env"'
+teardown
+
+echo "stripe-webhook-endpoint.sh"
+HOOK="$HERE/../stripe-webhook-endpoint.sh"
+
+curl_stub() {
+    cat >"$WORK/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+# Records argv (never the config on stdin) and the config separately.
+echo "curl $*" >>"$CALLS"
+cat >>"$CALLS.stdin"
+case "$*" in
+    *"-X POST"*) printf '{"id":"we_1","secret":"%s"}\n' "$FAKE_WHSEC" ;;
+    *) if [ -n "${FAKE_EXISTING:-}" ]; then printf '{"data":[{"url":"https://pay.ventureco.app/webhooks/stripe"}]}\n'; else printf '{"data":[]}\n'; fi ;;
+esac
+STUB
+    chmod +x "$WORK/bin/curl"
+}
+
+setup
+curl_stub
+cp "$HERE/../set-secret.sh" "$APP_DIR/"
+TEST_KEY="sk_test_$(openssl rand -hex 12)"
+FAKE_WHSEC="whsec_$(openssl rand -hex 12)"
+export FAKE_WHSEC
+printf 'PAYMENTS_LIVE=false\nSTRIPE_SECRET=%s\nSTRIPE_WEBHOOK_SECRET=\n' "$TEST_KEY" >"$APP_DIR/.env"
+out="$("$HOOK" 2>&1)"
+expect "creates the endpoint and stores its signing secret in .env" 'grep -qx "STRIPE_WEBHOOK_SECRET=$FAKE_WHSEC" "$APP_DIR/.env"'
+expect "the API key never reaches curl's argv" '! grep -qF "$TEST_KEY" "$CALLS" && grep -qF "$TEST_KEY" "$CALLS.stdin"'
+expect "neither the key nor the secret is printed" '! grep -qF "$TEST_KEY" <<<"$out" && ! grep -qF "$FAKE_WHSEC" <<<"$out"'
+expect "subscribes the routed events, the URL and nothing else" 'called "enabled_events\[\]=payment_intent.succeeded" && called "enabled_events\[\]=charge.dispute.closed" && called "url=https://pay.ventureco.app/webhooks/stripe"'
+: >"$CALLS"
+FAKE_EXISTING=1 "$HOOK" >/dev/null 2>&1
+expect "idempotent: an existing endpoint with a stored secret is left alone" '! called "-X POST"'
+teardown
+
+setup
+curl_stub
+cp "$HERE/../set-secret.sh" "$APP_DIR/"
+printf 'PAYMENTS_LIVE=false\n%s=sk_%s\n' STRIPE_SECRET "live_$(openssl rand -hex 12)" >"$APP_DIR/.env"
+rc=0; "$HOOK" >/dev/null 2>&1 || rc=$?
+expect "refuses a live key in test mode, before calling Stripe" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
+printf 'PAYMENTS_LIVE=false\nSTRIPE_SECRET=\n' >"$APP_DIR/.env"
+rc=0; "$HOOK" >/dev/null 2>&1 || rc=$?
+expect "refuses without a key" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
+printf 'PAYMENTS_LIVE=false\n%s=%s\n' STRIPE_SECRET "sk_test_$(openssl rand -hex 6)" >"$APP_DIR/.env"
+rc=0; FAKE_EXISTING=1 "$HOOK" >/dev/null 2>&1 || rc=$?
+expect "an existing endpoint without a stored secret is a manual step, not a second endpoint" '[ "$rc" -ne 0 ] && ! called "-X POST"'
 teardown
 
 echo
