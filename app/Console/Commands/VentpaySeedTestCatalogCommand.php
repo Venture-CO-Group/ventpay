@@ -5,15 +5,10 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
-use App\Modules\Catalog\Domain\DuplicateCatalogEntry;
-use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Platform\Domain\Contracts\Currencies;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
-use App\Modules\Platform\Domain\Money\Money;
-use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Config;
-use Illuminate\Support\Facades\DB;
 
 /**
  * The test-mode catalogue (deploy-test-mode): ventMail's Free / Pro / Business,
@@ -28,6 +23,8 @@ use Illuminate\Support\Facades\DB;
  */
 final class VentpaySeedTestCatalogCommand extends Command
 {
+    use SeedsVentmailPlans;
+
     /** @var string */
     protected $signature = 'ventpay:seed-test-catalog';
 
@@ -66,38 +63,7 @@ final class VentpaySeedTestCatalogCommand extends Command
             return self::FAILURE;
         }
 
-        $tenant = Tenant::query()->firstOrCreate(
-            ['slug' => 'ventmail'],
-            ['name' => 'ventMail', 'timezone' => 'Europe/Budapest', 'default_currency' => 'HUF'],
-        );
-
-        $tenants->runFor($tenant->id, function () use ($catalogue, $currencies): void {
-            foreach (self::PLANS as $key => [$name, $features, $prices]) {
-                DB::transaction(function () use ($catalogue, $currencies, $key, $name, $features, $prices): void {
-                    try {
-                        $plan = $catalogue->createPlan('ventmail', $key, $name);
-                    } catch (DuplicateCatalogEntry) {
-                        $this->components->twoColumnDetail($name, 'already there');
-
-                        return;
-                    }
-
-                    $version = $catalogue->draftVersion($plan->id);
-
-                    foreach ($prices as $code => $minor) {
-                        $currency = $currencies->get($code);
-                        $catalogue->addPrice($version->id, $currency, 'month', PricingModel::Flat, Money::of($minor, $currency));
-                    }
-
-                    foreach ($features as $feature => $limit) {
-                        $catalogue->setFeature($version->id, $feature, $limit);
-                    }
-                    $catalogue->publish($version->id);
-
-                    $this->components->twoColumnDetail($name, 'seeded (HUF, EUR, USD)');
-                });
-            }
-        });
+        $this->seedVentmailPlans(self::PLANS, $catalogue, $tenants, $currencies);
 
         $this->components->info('TEST catalogue ready on tenant ventmail. Real prices: HUMAN-QUEUE.');
 
