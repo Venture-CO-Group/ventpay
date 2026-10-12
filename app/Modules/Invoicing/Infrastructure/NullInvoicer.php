@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Invoicing\Infrastructure;
 
+use App\Modules\Invoicing\Domain\Contracts\InvoicePreviews;
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
+use App\Modules\Invoicing\Domain\Contracts\Issuers;
 use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentResult;
@@ -15,6 +17,7 @@ use App\Modules\Invoicing\Domain\Invoicing\ProformaRequest;
 use App\Modules\Invoicing\Domain\Invoicing\ReceiptRequest;
 use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Platform\Domain\Contracts\TenantContext;
+use App\Modules\Platform\Domain\Money\Money;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -41,7 +44,11 @@ final class NullInvoicer implements Invoicer
     /** The fixture is the same bytes every time; reading it per document is waste. */
     private static ?string $fixture = null;
 
-    public function __construct(private readonly TenantContext $tenants) {}
+    public function __construct(
+        private readonly TenantContext $tenants,
+        private readonly Issuers $issuers,
+        private readonly InvoicePreviews $previews,
+    ) {}
 
     public function capabilities(): InvoicerCapabilities
     {
@@ -52,7 +59,47 @@ final class NullInvoicer implements Invoicer
 
     public function issue(IssueInvoiceRequest $request): FiscalDocumentResult
     {
-        return $this->document(FiscalDocumentKind::Invoice, $request->idempotencyKey);
+        $result = $this->document(FiscalDocumentKind::Invoice, $request->idempotencyKey);
+
+        // Test mode's window on what the provider would have received: the
+        // issuer, the VAT treatment, the amounts — never the buyer's name or
+        // address. Same key, same number, one preview.
+        $this->previews->record($result->externalId, $result->number, $result->kind->value, $request->documentReference, [
+            'is_fiscal' => false,
+            'issuer' => $this->issuers->current()->toArray(),
+            'buyer' => [
+                'country' => $request->buyer->country,
+                'has_tax_number' => $request->buyer->taxNumber !== null && $request->buyer->taxNumber !== '',
+            ],
+            'vat' => [
+                'rate' => $request->amounts->rate,
+                'treatment' => match (true) {
+                    $request->outsideHungarianVat => 'outside_hungarian_vat',
+                    ctype_digit($request->amounts->rate) => 'domestic',
+                    default => 'zero_rated',
+                },
+                'tax_reference' => $request->taxReference,
+            ],
+            'amounts' => [
+                'net' => self::money($request->amounts->net),
+                'vat' => self::money($request->amounts->vat),
+                'gross' => self::money($request->amounts->gross),
+            ],
+            'fulfilment_date' => $request->fulfilmentDate,
+            'due_date' => $request->dueDate,
+            'payment_method' => $request->paymentMethod,
+            'language' => $request->language,
+        ]);
+
+        return $result;
+    }
+
+    /**
+     * @return array{amount_minor: int, currency: string}
+     */
+    private static function money(Money $money): array
+    {
+        return ['amount_minor' => $money->amountMinor, 'currency' => $money->currency->code];
     }
 
     public function storno(StornoRequest $request): FiscalDocumentResult

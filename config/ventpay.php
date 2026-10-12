@@ -126,6 +126,7 @@ return [
             'integration_setups',
             'integration_probes',
             'reasons',
+            'invoice_previews',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -483,6 +484,12 @@ return [
 
     'invoicing' => [
         'driver' => env('INVOICING_DRIVER') ?: 'null',
+
+        // The issuing companies live in config/issuers/<key>.php (Laravel
+        // loads them as `issuers.<key>`). The model is multi-company: a tenant
+        // (by id) may name its own issuer; everyone else gets the default.
+        'default_issuer' => env('VENTPAY_DEFAULT_ISSUER') ?: 'venture-co-scribers',
+        'tenant_issuers' => [],
 
         // How many times a fiscal issuance may be attempted before it is given
         // up on. There has to be a number: an issuance that retries for ever is
