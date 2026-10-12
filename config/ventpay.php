@@ -132,7 +132,7 @@ return [
         // The ventSSO client whose roles count as ventPay roles.
         // ?: not the env() default: an empty VENTSSO_CLIENT_ID reaches config
         // as '' and would silently map every claim path to nothing.
-        'client_role_key' => env('VENTSSO_CLIENT_ID') ?: 'ventpay',
+        'client_role_key' => env('VENTSSO_CLIENT_NAME') ?: 'ventpay',
         // The signature-free development verifiers refuse to run without this.
         // filter_var, because a boolean arrives as "1" from PHPUnit, as "true"
         // from a .env file, and as true from a cached config.
@@ -140,6 +140,32 @@ return [
         'audience' => 'ventpay',
         // Ordered by decreasing authority; a role outside this list is ignored.
         'roles' => ['owner', 'admin', 'finance', 'support', 'readonly'],
+        // ventSSO client-role names that mean a ventPay role. The ventpay
+        // client in ventSSO issues superadmin / finance / viewer; the ranking
+        // above stays the one source of what each may do.
+        'role_aliases' => [
+            'superadmin' => 'owner',
+            'viewer' => 'readonly',
+        ],
+
+        /*
+         * The browser sign-in (Authorization Code + PKCE, confidential client).
+         * `client_id` is the OAuth client identifier ventSSO issued and the
+         * `aud` every token must carry; `client_role_key` above is the client's
+         * NAME, under which ventSSO puts its roles (resource_access.<name>).
+         * The secret comes from the environment only.
+         */
+        'oidc' => [
+            'client_id' => env('VENTSSO_CLIENT_ID') ?: null,
+            'client_secret' => env('VENTSSO_CLIENT_SECRET') ?: null,
+            'redirect_path' => '/auth/callback',
+            'post_logout_path' => '/',
+            // Clock skew between ventSSO and this box, in seconds.
+            'leeway_seconds' => 60,
+            // Discovery and JWKS are cached; an unknown `kid` refetches once.
+            'cache_seconds' => 3600,
+            'http_timeout_seconds' => 5,
+        ],
     ],
 
     /*

@@ -24,14 +24,13 @@ use Symfony\Component\HttpFoundation\Response;
  * middleware does not go around it — it reads what the OIDC callback will put
  * in the session, and refuses when there is nothing there.
  *
- * WHAT IS MISSING IS NOT VENTPAY'S TO BUILD. A browser session needs the OIDC
- * authorisation-code flow against ventSSO, which needs a registered client —
- * an id, a secret and a redirect URI that only the owner can create
- * (HUMAN-QUEUE #68). Until then this refuses in the shape every other
- * unconfigured integration refuses: naming what is missing, without inventing
- * a stand-in. An admin interface that lets somebody in because the
- * environment is not production is one variable away from doing it when it
- * is, and what it guards is every customer's billing data.
+ * THE IDENTITY IS WRITTEN BY ONE CONTROLLER. `SignInController` runs the
+ * OIDC authorisation-code flow against ventSSO and stores the identity only
+ * after the tokens pass every check. Without an issuer this refuses in the
+ * shape every other unconfigured integration refuses: naming what is missing,
+ * without inventing a stand-in. An admin interface that lets somebody in
+ * because the environment is not production is one variable away from doing
+ * it when it is, and what it guards is every customer's billing data.
  *
  * AND AUTHENTICATION IS NOT AUTHORISATION. The first version of this asked
  * one question — is there an identity — which would have given any ventSSO
@@ -104,7 +103,14 @@ final class RequireAdminSession
         // under ordinary HTTP, and not guaranteed to be under Octane or
         // anything else that clones a request — and there was never a reason
         // to look it up when it is a parameter.
-        return Inertia::render('Unavailable', ['reason' => $reason])
+        // A signed-out browser gets the way in; the others have nothing to sign into.
+        $props = ['reason' => $reason];
+
+        if ($reason === 'signedOut') {
+            $props['signInUrl'] = '/auth/login?'.http_build_query(['to' => $request->getRequestUri()]);
+        }
+
+        return Inertia::render('Unavailable', $props)
             ->toResponse($request)
             ->setStatusCode($status);
     }

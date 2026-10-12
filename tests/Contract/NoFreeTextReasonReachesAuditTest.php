@@ -85,7 +85,12 @@ $allowlist = [
     ],
     // One request's Inertia prop, never written to a table. NOT PERSISTED.
     'app/Modules/Admin/Http/Middleware/RequireAdminSession.php' => [
-        "return Inertia::render('Unavailable', ['reason' => \$reason])" => 1,
+        "\$props = ['reason' => \$reason];" => 1,
+    ],
+    // The sign-in refusal: a fixed i18n key ('noSso' | 'signInFailed') as an
+    // Inertia prop of one response. NOT PERSISTED.
+    'app/Modules/Admin/Http/Controllers/SignInController.php' => [
+        "return Inertia::render('Unavailable', ['reason' => \$reason, 'signInUrl' => '/auth/login'])" => 1,
     ],
     // `transition()`'s only production callers (`MoveSubscriptionForLostDispute`,
     // `RunDunning`) pass fixed strings built from enum values and ids, never

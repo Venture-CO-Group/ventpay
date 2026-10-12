@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Identity\Providers;
 
+use App\Modules\Identity\Domain\Contracts\OidcSignIn;
 use App\Modules\Identity\Domain\Contracts\ServiceClients;
 use App\Modules\Identity\Domain\Contracts\ServiceTokenVerifier;
 use App\Modules\Identity\Domain\Contracts\SsoTokenVerifier;
@@ -12,6 +13,7 @@ use App\Modules\Identity\Infrastructure\Auth\GuestGuard;
 use App\Modules\Identity\Infrastructure\DatabaseServiceClients;
 use App\Modules\Identity\Infrastructure\Sso\DevServiceTokenVerifier;
 use App\Modules\Identity\Infrastructure\Sso\DevSsoTokenVerifier;
+use App\Modules\Identity\Infrastructure\Sso\VentSsoOidc;
 use App\Modules\Identity\Infrastructure\Tenancy\RequestTenantResolver;
 use App\Modules\Platform\Domain\Contracts\TenantResolver;
 use App\Providers\ModuleServiceProvider;
@@ -30,9 +32,9 @@ final class IdentityServiceProvider extends ModuleServiceProvider
     public function contractBindings(): array
     {
         return [
-            // TODO ventSSO: both are development stand-ins that verify no
-            // signature, and both refuse to run once an issuer is configured.
-            SsoTokenVerifier::class => DevSsoTokenVerifier::class,
+            // TODO ventSSO: a development stand-in that verifies no signature
+            // and refuses to run once an issuer is configured (client_credentials
+            // tokens for family apps: a later packet).
             ServiceTokenVerifier::class => DevServiceTokenVerifier::class,
             ServiceClients::class => DatabaseServiceClients::class,
         ];
@@ -42,10 +44,24 @@ final class IdentityServiceProvider extends ModuleServiceProvider
     {
         parent::register();
 
-        $this->app->singleton(RoleMapper::class, fn (): RoleMapper => new RoleMapper(
+        $this->app->bind(RoleMapper::class, fn (): RoleMapper => new RoleMapper(
             clientKey: (string) $this->app['config']->get('ventpay.identity.client_role_key'),
-            knownRoles: (array) $this->app['config']->get('ventpay.identity.roles'),
+            knownRoles: array_values((array) $this->app['config']->get('ventpay.identity.roles')),
+            aliases: (array) $this->app['config']->get('ventpay.identity.role_aliases', []),
         ));
+
+        $this->app->bind(OidcSignIn::class, VentSsoOidc::class);
+
+        // With an issuer configured, ID tokens are verified against its JWK
+        // set; without one, only the development verifier exists, and it
+        // refuses outside local/testing with the dev switch on.
+        $this->app->bind(SsoTokenVerifier::class, function (): SsoTokenVerifier {
+            $issuer = $this->app['config']->get('ventpay.family.ventsso_issuer');
+
+            return is_string($issuer) && trim($issuer) !== ''
+                ? $this->app->make(VentSsoOidc::class)
+                : $this->app->make(DevSsoTokenVerifier::class);
+        });
 
         // Emptying config/auth.php is not enough: LoadConfiguration merges the
         // framework's own auth defaults back over it (guards, providers,

@@ -15,7 +15,7 @@ use Illuminate\Support\Str;
  */
 final readonly class AuthorizationRequest
 {
-    private const SCOPE = 'openid profile email';
+    private const BASE_SCOPES = ['openid', 'profile', 'email'];
 
     private function __construct(
         public string $issuer,
@@ -26,9 +26,13 @@ final readonly class AuthorizationRequest
         public string $state,
         public string $nonce,
         public string $codeChallengeMethod = 'S256',
+        public string $scope = 'openid profile email',
     ) {}
 
-    public static function create(string $issuer, string $clientId, string $redirectUri): self
+    /**
+     * @param  list<string>  $extraScopes  e.g. venture:billing — only what this sign-in needs
+     */
+    public static function create(string $issuer, string $clientId, string $redirectUri, array $extraScopes = []): self
     {
         // 64 characters from the RFC 7636 unreserved alphabet, inside the
         // permitted 43..128 range.
@@ -42,6 +46,7 @@ final readonly class AuthorizationRequest
             codeChallenge: self::challengeFor($verifier),
             state: Str::random(40),
             nonce: Str::random(40),
+            scope: implode(' ', array_values(array_unique([...self::BASE_SCOPES, ...$extraScopes]))),
         );
     }
 
@@ -50,13 +55,20 @@ final readonly class AuthorizationRequest
         return self::base64Url(hash('sha256', $codeVerifier, true));
     }
 
-    public function url(): string
+    /**
+     * The endpoint comes from the issuer's discovery document: ventSSO serves
+     * /oauth/authorize, and a path guessed from another IdP's layout is a
+     * login that 404s in production.
+     */
+    public function url(string $authorizationEndpoint): string
     {
-        return $this->issuer.'/protocol/openid-connect/auth?'.http_build_query([
+        $glue = str_contains($authorizationEndpoint, '?') ? '&' : '?';
+
+        return $authorizationEndpoint.$glue.http_build_query([
             'response_type' => 'code',
             'client_id' => $this->clientId,
             'redirect_uri' => $this->redirectUri,
-            'scope' => self::SCOPE,
+            'scope' => $this->scope,
             'state' => $this->state,
             'nonce' => $this->nonce,
             'code_challenge' => $this->codeChallenge,
@@ -67,9 +79,11 @@ final readonly class AuthorizationRequest
     /**
      * RP-initiated logout: ventSSO ends the session, not ventPay.
      */
-    public static function logoutUrl(string $issuer, string $idToken, string $redirectUri): string
+    public static function logoutUrl(string $endSessionEndpoint, string $idToken, string $redirectUri): string
     {
-        return rtrim($issuer, '/').'/protocol/openid-connect/logout?'.http_build_query([
+        $glue = str_contains($endSessionEndpoint, '?') ? '&' : '?';
+
+        return $endSessionEndpoint.$glue.http_build_query([
             'id_token_hint' => $idToken,
             'post_logout_redirect_uri' => $redirectUri,
         ], '', '&', PHP_QUERY_RFC3986);

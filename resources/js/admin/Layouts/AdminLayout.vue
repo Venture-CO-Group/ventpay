@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { Link, usePage } from '@inertiajs/vue3'
-import { VtGlassPanel } from '@venture-co-group/ui'
+import { VtButton, VtGlassPanel } from '@venture-co-group/ui'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const page = usePage()
+// Sign-out is a plain form POST (ventSSO's end_session redirect follows it), so it carries the token itself.
+const csrfToken = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? ''
 
 const identity = computed(
   () => page.props.identity as { name?: string; email?: string; isAdmin?: boolean } | null,
@@ -80,9 +82,11 @@ const current = computed(() => page.url.split('?')[0])
         </template>
       </ul>
 
-      <p v-if="identity" class="admin__identity">
-        {{ identity.name ?? identity.email }}
-      </p>
+      <form v-if="identity" class="admin__identity" method="post" action="/auth/logout">
+        <span>{{ identity.name ?? identity.email }}</span>
+        <input type="hidden" name="_token" :value="csrfToken" />
+        <VtButton type="submit" variant="subtle" size="sm">{{ t('error.signOut') }}</VtButton>
+      </form>
     </VtGlassPanel>
 
     <main class="admin__main">
@@ -151,6 +155,9 @@ const current = computed(() => page.url.split('?')[0])
 }
 
 .admin__identity {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-2);
   margin: auto 0 0;
   color: var(--vt-text-muted);
   font-size: var(--vt-fs-body-sm);

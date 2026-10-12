@@ -1,0 +1,345 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Identity\Infrastructure\Sso;
+
+use App\Modules\Identity\Domain\Contracts\OidcSignIn;
+use App\Modules\Identity\Domain\Contracts\SsoTokenVerifier;
+use App\Modules\Identity\Domain\InvalidSsoToken;
+use App\Modules\Identity\Domain\Oidc\AuthorizationRequest;
+use App\Modules\Identity\Domain\Oidc\BillingProfile;
+use App\Modules\Identity\Domain\Oidc\SignedIn;
+use App\Modules\Identity\Domain\RoleMapper;
+use App\Modules\Identity\Domain\SsoIdentity;
+use App\Modules\Identity\Domain\SsoUnavailable;
+use Firebase\JWT\JWK;
+use Firebase\JWT\JWT;
+use Firebase\JWT\Key;
+use Illuminate\Contracts\Cache\Repository as Cache;
+use Illuminate\Contracts\Config\Repository as Config;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Factory as Http;
+use Throwable;
+use UnexpectedValueException;
+
+/**
+ * ventSSO as an OpenID Provider, from the relying party's side.
+ *
+ * WHAT IS BELIEVED, AND WHY. A token is believed only when its RS256 signature
+ * verifies against a key in the issuer's published JWK set, its `iss` is the
+ * configured issuer exactly, its `aud` names this client, it has not expired
+ * (60 s leeway for clock skew), and — for the ID token of a sign-in — its
+ * `nonce` is the one this browser session sent. `alg` comes from the key, not
+ * from the token header, so `none` and HS256-with-the-public-key are refused
+ * by construction.
+ *
+ * ROLES COME FROM THE ACCESS TOKEN. ventSSO puts `resource_access` only into
+ * access tokens; the ID token carries the person and the consented profile
+ * claims. Both are verified, and both must name the same subject.
+ *
+ * Discovery and the JWK set are cached; a `kid` the cache does not know
+ * triggers one refetch, which is how a key rotation at ventSSO reaches us.
+ */
+final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
+{
+    private const ALGORITHM = 'RS256';
+
+    public function __construct(
+        private readonly Http $http,
+        private readonly Cache $cache,
+        private readonly Config $config,
+        private readonly RoleMapper $roles,
+    ) {}
+
+    public function begin(string $redirectUri, array $extraScopes = []): AuthorizationRequest
+    {
+        return AuthorizationRequest::create($this->issuer(), $this->clientId(), $redirectUri, $extraScopes);
+    }
+
+    public function authorizationUrl(AuthorizationRequest $request): string
+    {
+        return $request->url($this->endpoint('authorization_endpoint'));
+    }
+
+    public function logoutUrl(string $idToken, string $postLogoutRedirectUri): string
+    {
+        return AuthorizationRequest::logoutUrl($this->endpoint('end_session_endpoint'), $idToken, $postLogoutRedirectUri);
+    }
+
+    public function complete(string $code, string $codeVerifier, string $nonce, string $redirectUri): SignedIn
+    {
+        $secret = $this->config->get('ventpay.identity.oidc.client_secret');
+
+        if (! is_string($secret) || $secret === '') {
+            throw SsoUnavailable::because('VENTSSO_CLIENT_SECRET is not set');
+        }
+
+        try {
+            $response = $this->http->asForm()
+                ->acceptJson()
+                ->timeout($this->timeout())
+                ->withBasicAuth($this->clientId(), $secret)
+                ->post($this->endpoint('token_endpoint'), [
+                    'grant_type' => 'authorization_code',
+                    'code' => $code,
+                    'redirect_uri' => $redirectUri,
+                    'code_verifier' => $codeVerifier,
+                ]);
+        } catch (ConnectionException) {
+            throw SsoUnavailable::because('the token endpoint could not be reached');
+        }
+
+        if (! $response->successful()) {
+            // The OAuth error code only (e.g. invalid_grant); never the body.
+            $error = $response->json('error');
+
+            throw SsoUnavailable::because('the code exchange was refused ('.(is_string($error) ? $error : 'HTTP '.$response->status()).')');
+        }
+
+        $idToken = $response->json('id_token');
+        $accessToken = $response->json('access_token');
+
+        if (! is_string($idToken) || ! is_string($accessToken)) {
+            throw InvalidSsoToken::because('the token response lacks an id_token or an access_token');
+        }
+
+        $id = $this->decode($idToken, requireIssuer: true);
+
+        if (! is_string($id['nonce'] ?? null) || ! hash_equals($nonce, $id['nonce'])) {
+            throw InvalidSsoToken::because('nonce mismatch');
+        }
+
+        $access = $this->decode($accessToken, requireIssuer: false);
+
+        if (($access['sub'] ?? null) !== $id['sub']) {
+            throw InvalidSsoToken::because('the access token belongs to another subject');
+        }
+
+        return new SignedIn(
+            identity: new SsoIdentity(
+                subject: (string) $id['sub'],
+                email: is_string($id['email'] ?? null) ? $id['email'] : null,
+                name: is_string($id['name'] ?? null) ? $id['name'] : null,
+                roles: $this->roles->map($access),
+            ),
+            billing: BillingProfile::fromClaims($id),
+            idToken: $idToken,
+        );
+    }
+
+    /**
+     * An ID token outside a sign-in (no nonce to compare): signature, issuer,
+     * audience and expiry. Roles are not in an ID token, so none are granted.
+     */
+    public function verify(string $idToken): SsoIdentity
+    {
+        $claims = $this->decode($idToken, requireIssuer: true);
+
+        return new SsoIdentity(
+            subject: (string) $claims['sub'],
+            email: is_string($claims['email'] ?? null) ? $claims['email'] : null,
+            name: is_string($claims['name'] ?? null) ? $claims['name'] : null,
+        );
+    }
+
+    /**
+     * @return array<string, mixed> with a non-empty string `sub`
+     */
+    private function decode(string $jwt, bool $requireIssuer): array
+    {
+        try {
+            $claims = $this->decodeWith($this->keys(refresh: false), $jwt);
+        } catch (UnexpectedValueException $e) {
+            if (! str_contains($e->getMessage(), '"kid"')) {
+                throw InvalidSsoToken::because($this->reason($e));
+            }
+            // A key we have not seen: ventSSO may have rotated. One refetch.
+            try {
+                $claims = $this->decodeWith($this->keys(refresh: true), $jwt);
+            } catch (Throwable $retry) {
+                throw InvalidSsoToken::because($this->reason($retry));
+            }
+        } catch (Throwable $e) {
+            throw InvalidSsoToken::because($this->reason($e));
+        }
+
+        $issuer = $claims['iss'] ?? null;
+
+        if (($requireIssuer || $issuer !== null) && $issuer !== $this->issuer()) {
+            throw InvalidSsoToken::because('wrong issuer');
+        }
+
+        $audience = $claims['aud'] ?? null;
+        $audiences = is_array($audience) ? $audience : [$audience];
+
+        if (! in_array($this->clientId(), $audiences, true)) {
+            throw InvalidSsoToken::because('wrong audience');
+        }
+
+        // OIDC Core 3.1.3.7: with several audiences, the token must have been
+        // issued to us (azp).
+        if (count($audiences) > 1 && ($claims['azp'] ?? null) !== $this->clientId()) {
+            throw InvalidSsoToken::because('authorized party is not this client');
+        }
+
+        if (! is_int($claims['exp'] ?? null)) {
+            throw InvalidSsoToken::because('no expiry');
+        }
+
+        if (! is_string($claims['sub'] ?? null) || $claims['sub'] === '') {
+            throw InvalidSsoToken::because('no subject');
+        }
+
+        return $claims;
+    }
+
+    /**
+     * @param  array<string, Key>  $keys
+     * @return array<string, mixed>
+     */
+    private function decodeWith(array $keys, string $jwt): array
+    {
+        $previous = JWT::$leeway;
+        JWT::$leeway = (int) $this->config->get('ventpay.identity.oidc.leeway_seconds', 60);
+
+        try {
+            $decoded = JWT::decode($jwt, $keys);
+        } finally {
+            JWT::$leeway = $previous;
+        }
+
+        /** @var array<string, mixed> $claims */
+        $claims = json_decode((string) json_encode($decoded), true, 32, JSON_THROW_ON_ERROR);
+
+        return $claims;
+    }
+
+    /**
+     * @return array<string, Key>
+     */
+    private function keys(bool $refresh): array
+    {
+        $cacheKey = 'ventpay:oidc:jwks:'.sha1($this->issuer());
+
+        if ($refresh) {
+            $this->cache->forget($cacheKey);
+        }
+
+        /** @var array<string, mixed> $set */
+        $set = $this->cache->remember($cacheKey, $this->ttl(), function (): array {
+            $set = $this->fetchJson($this->endpoint('jwks_uri'), 'the JWK set');
+
+            if (! is_array($set['keys'] ?? null) || $set['keys'] === []) {
+                throw SsoUnavailable::because('the JWK set is empty');
+            }
+
+            return $set;
+        });
+
+        // Only signing keys for the one algorithm we accept.
+        $set['keys'] = array_values(array_filter(
+            (array) $set['keys'],
+            fn (mixed $key): bool => is_array($key)
+                && ($key['kty'] ?? null) === 'RSA'
+                && ($key['use'] ?? 'sig') === 'sig'
+                && ($key['alg'] ?? self::ALGORITHM) === self::ALGORITHM
+        ));
+
+        try {
+            return JWK::parseKeySet($set, self::ALGORITHM);
+        } catch (Throwable) {
+            throw SsoUnavailable::because('the JWK set could not be parsed');
+        }
+    }
+
+    private function endpoint(string $name): string
+    {
+        $issuer = $this->issuer();
+
+        /** @var array<string, mixed> $discovery */
+        $discovery = $this->cache->remember(
+            'ventpay:oidc:discovery:'.sha1($issuer),
+            $this->ttl(),
+            function () use ($issuer): array {
+                $document = $this->fetchJson($issuer.'/.well-known/openid-configuration', 'the discovery document');
+
+                if (($document['issuer'] ?? null) !== $issuer) {
+                    // OIDC Discovery 4.3: the document must name the issuer we asked.
+                    throw SsoUnavailable::because('the discovery document names another issuer');
+                }
+
+                return $document;
+            }
+        );
+
+        $url = $discovery[$name] ?? null;
+
+        if (! is_string($url) || ! str_starts_with($url, 'https://') && ! str_starts_with($url, 'http://')) {
+            throw SsoUnavailable::because("the discovery document has no {$name}");
+        }
+
+        return $url;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function fetchJson(string $url, string $what): array
+    {
+        try {
+            $response = $this->http->acceptJson()->timeout($this->timeout())->get($url);
+        } catch (ConnectionException) {
+            throw SsoUnavailable::because("{$what} could not be fetched");
+        }
+
+        $json = $response->successful() ? $response->json() : null;
+
+        if (! is_array($json)) {
+            throw SsoUnavailable::because("{$what} could not be fetched (HTTP {$response->status()})");
+        }
+
+        /** @var array<string, mixed> $json */
+        return $json;
+    }
+
+    private function issuer(): string
+    {
+        $issuer = $this->config->get('ventpay.family.ventsso_issuer');
+
+        if (! is_string($issuer) || trim($issuer) === '') {
+            throw SsoUnavailable::because('VENTSSO_ISSUER is not set');
+        }
+
+        return rtrim(trim($issuer), '/');
+    }
+
+    private function clientId(): string
+    {
+        $id = $this->config->get('ventpay.identity.oidc.client_id');
+
+        if (! is_string($id) || $id === '') {
+            throw SsoUnavailable::because('VENTSSO_CLIENT_ID is not set');
+        }
+
+        return $id;
+    }
+
+    private function ttl(): int
+    {
+        return (int) $this->config->get('ventpay.identity.oidc.cache_seconds', 3600);
+    }
+
+    private function timeout(): int
+    {
+        return (int) $this->config->get('ventpay.identity.oidc.http_timeout_seconds', 5);
+    }
+
+    /**
+     * The library's reason, which names the failed check and never the token.
+     */
+    private function reason(Throwable $e): string
+    {
+        return $e instanceof SsoUnavailable ? $e->getMessage() : strtolower(rtrim($e->getMessage(), '.'));
+    }
+}
