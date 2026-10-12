@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xmlszamla xmlns="http://www.szamlazz.hu/xmlszamla">
+  <beallitasok>
+    <szamlaagentkulcs>teszt-agent-kulcs</szamlaagentkulcs>
+    <eszamla>true</eszamla>
+    <szamlaLetoltes>true</szamlaLetoltes>
+    <valaszVerzio>2</valaszVerzio>
+    <szamlaKulsoAzon>inv-abc123</szamlaKulsoAzon>
+  </beallitasok>
+  <fejlec>
+    <teljesitesDatum>2026-04-10</teljesitesDatum>
+    <fizetesiHataridoDatum>2026-04-10</fizetesiHataridoDatum>
+    <fizmod>Bankkártya</fizmod>
+    <penznem>HUF</penznem>
+    <szamlaNyelve>hu</szamlaNyelve>
+    <rendelesSzam>BD-1</rendelesSzam>
+  </fejlec>
+  <elado></elado>
+  <vevo>
+    <nev>Teszt Kft.</nev>
+    <orszag>HU</orszag>
+    <irsz>1114</irsz>
+    <telepules>Budapest</telepules>
+    <cim>Bartók Béla út 1.</cim>
+  </vevo>
+  <tetelek>
+    <tetel>
+      <megnevezes>Szolgáltatás</megnevezes>
+      <mennyiseg>1</mennyiseg>
+      <mennyisegiEgyseg>db</mennyisegiEgyseg>
+      <nettoEgysegar>10000</nettoEgysegar>
+      <afakulcs>27</afakulcs>
+      <nettoErtek>10000</nettoErtek>
+      <afaErtek>2700</afaErtek>
+      <bruttoErtek>12700</bruttoErtek>
+    </tetel>
+  </tetelek>
+</xmlszamla>

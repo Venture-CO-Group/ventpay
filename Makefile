@@ -1,4 +1,4 @@
-.PHONY: help init install up down reset check test lint stan fresh openapi human secrets review e2e sdk-types
+.PHONY: help init install up down reset check test lint stan fresh openapi human secrets review e2e sdk-types deploy-test audit
 
 help:
 	@echo "init    - első indítás tiszta gépen"
@@ -14,6 +14,8 @@ help:
 	@echo "secrets - titok- és kártyaadat-szkenner"
 	@echo "review  - coderabbit review a helyi változásokra"
 	@echo "human   - a nyitott emberi kapuk listája"
+	@echo "deploy-test - a deploy/ szkriptek tesztjei (shellcheck + stubolt docker)"
+	@echo "audit   - composer audit, npm audit, licencek"
 
 init:
 	composer install
@@ -106,3 +108,12 @@ human:
 
 nightly: ## a nightly mérések (tízezer előfizetés < 10 perc)
 	php -d memory_limit=1G ./vendor/bin/pest --group=nightly
+
+deploy-test:
+	shellcheck deploy/*.sh deploy/tests/*.sh docker/prod/*.sh
+	deploy/tests/deploy_test.sh
+
+audit:
+	composer audit
+	NPM_TOKEN=unused-for-audit npm audit --package-lock-only --audit-level=high
+	php scripts/license-check.php

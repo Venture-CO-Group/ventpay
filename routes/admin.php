@@ -27,6 +27,7 @@ use App\Modules\Admin\Http\Controllers\PaymentsController;
 use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
 use App\Modules\Admin\Http\Controllers\RevealSigningKeyController;
 use App\Modules\Admin\Http\Controllers\SelectTenantController;
+use App\Modules\Admin\Http\Controllers\SignInController;
 use App\Modules\Admin\Http\Controllers\SubscriptionsController;
 use App\Modules\Admin\Http\Controllers\TokensController;
 use App\Modules\Admin\Http\Controllers\TokenWalletController;
@@ -60,6 +61,21 @@ use Illuminate\Support\Facades\Route;
  * path"). An unthrottled admin page is the same query with the limiter taken
  * off.
  */
+/*
+ * THE SIGN-IN, through ventSSO (Authorization Code + PKCE). The only routes
+ * that write an admin identity into the session, and only from tokens that
+ * passed every check (`VentSsoOidc`). Throttled like the screens: the
+ * callback costs a token exchange and a JWKS lookup.
+ */
+Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
+    ->prefix('auth')
+    ->name('auth.')
+    ->group(function (): void {
+        Route::get('/login', [SignInController::class, 'login'])->name('login');
+        Route::get('/callback', [SignInController::class, 'callback'])->name('callback');
+        Route::post('/logout', [SignInController::class, 'logout'])->name('logout');
+    });
+
 Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
     ->prefix('admin')
     ->name('admin.')

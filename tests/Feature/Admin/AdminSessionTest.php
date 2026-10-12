@@ -54,7 +54,7 @@ beforeEach(function () {
  */
 function signed_in(array $roles = ['admin'], ?string $tenantId = null): array
 {
-    $session = [RequireAdminSession::SESSION_KEY => new SsoIdentity(
+    $session = [RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity(
         subject: 'sso-anna',
         email: 'anna@example.test',
         name: 'Anna',
@@ -128,12 +128,13 @@ it('a szerepkör-rangsor FELFELÉ teljesít — az owner mindent olvas', functio
         ->assertOk();
 });
 
-it('NINCS olyan útvonal, ami identitást ÍRNA a munkamenetbe', function () {
+it('EGYETLEN hely írja az identitást a munkamenetbe: az ellenőrzött ventSSO-callback', function () {
     // Az első alakom három karakterláncra illesztett útvonal-URI-kat
     // (`login`, `sign-in`, `auth/callback`) — egy `/admin/sso/return` nevű
     // callback simán átment volna rajta. Most azt méri, ami számít: KI ÍRJA
-    // a munkamenet-kulcsot. A callback packet ezt a tesztet fogja átírni, és
-    // pont ez a szándék: az a pillanat, amikor a jogosultságról dönteni kell.
+    // a munkamenet-kulcsot. A callback packet (deploy-test-mode) átírta:
+    // a `SignInController` az egyetlen író, és csak a `VentSsoOidc` minden
+    // ellenőrzésén átment token után ír (SignInTest). Egy második író itt bukik.
     $writers = [];
 
     $finder = new RecursiveIteratorIterator(
@@ -166,9 +167,9 @@ it('NINCS olyan útvonal, ami identitást ÍRNA a munkamenetbe', function () {
     }
 
     expect($writers)->toBe(
-        [],
-        'Valami identitást ír az admin munkamenetbe. Az identitás a ventSSO-é — '
-        .'és ha ez a callback packet, akkor a jogosultságról is dönteni kell: '
+        ['SignInController.php'],
+        'Valami más is identitást ír az admin munkamenetbe. Az identitás a ventSSO-é, '
+        .'és csak az ellenőrzött callback írhatja: '
         .implode(', ', $writers)
     );
 });

@@ -4,6 +4,15 @@ declare(strict_types=1);
 
 return [
 
+    // Addresses whose X-Forwarded-* headers are believed: in production the
+    // trust box's edge Caddy (172.30.0.2/32). Empty trusts nobody.
+    'trusted_proxies' => array_values(array_filter(
+        array_map('trim', explode(',', (string) env('TRUSTED_PROXIES', '')))
+    )),
+
+    // The release tag the image was built from (Dockerfile ARG VERSION).
+    'version' => env('VENTPAY_VERSION', 'dev'),
+
     /*
      * Live switches. filter_var, not the raw env value: a switch arrives as
      * "false" from a .env file, as "" from PHPUnit and as a boolean from a
@@ -123,6 +132,7 @@ return [
             'integration_setups',
             'integration_probes',
             'reasons',
+            'invoice_previews',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -132,7 +142,7 @@ return [
         // The ventSSO client whose roles count as ventPay roles.
         // ?: not the env() default: an empty VENTSSO_CLIENT_ID reaches config
         // as '' and would silently map every claim path to nothing.
-        'client_role_key' => env('VENTSSO_CLIENT_ID') ?: 'ventpay',
+        'client_role_key' => env('VENTSSO_CLIENT_NAME') ?: 'ventpay',
         // The signature-free development verifiers refuse to run without this.
         // filter_var, because a boolean arrives as "1" from PHPUnit, as "true"
         // from a .env file, and as true from a cached config.
@@ -140,6 +150,36 @@ return [
         'audience' => 'ventpay',
         // Ordered by decreasing authority; a role outside this list is ignored.
         'roles' => ['owner', 'admin', 'finance', 'support', 'readonly'],
+        // ventSSO client-role names that mean a ventPay role. The ventpay
+        // client in ventSSO issues superadmin / finance / viewer; the ranking
+        // above stays the one source of what each may do.
+        'role_aliases' => [
+            'superadmin' => 'owner',
+            'viewer' => 'readonly',
+        ],
+
+        /*
+         * The browser sign-in (Authorization Code + PKCE, confidential client).
+         * `client_id` is the OAuth client identifier ventSSO issued and the
+         * `aud` every token must carry; `client_role_key` above is the client's
+         * NAME, under which ventSSO puts its roles (resource_access.<name>).
+         * The secret comes from the environment only.
+         */
+        'oidc' => [
+            'client_id' => env('VENTSSO_CLIENT_ID') ?: null,
+            'client_secret' => env('VENTSSO_CLIENT_SECRET') ?: null,
+            'redirect_path' => '/auth/callback',
+            'post_logout_path' => '/',
+            // Clock skew between ventSSO and this box, in seconds.
+            'leeway_seconds' => 60,
+            // Discovery and JWKS are cached; an unknown `kid` refetches once.
+            'cache_seconds' => 3600,
+            'http_timeout_seconds' => 5,
+            // An admin session ends this many hours after sign-in, however
+            // active: roles are read at sign-in, and a role revoked in ventSSO
+            // must not live on in a session that keeps being used.
+            'max_session_hours' => 10,
+        ],
     ],
 
     /*
@@ -454,6 +494,12 @@ return [
 
     'invoicing' => [
         'driver' => env('INVOICING_DRIVER') ?: 'null',
+
+        // The issuing companies live in config/issuers/<key>.php (Laravel
+        // loads them as `issuers.<key>`). The model is multi-company: a tenant
+        // (by id) may name its own issuer; everyone else gets the default.
+        'default_issuer' => env('VENTPAY_DEFAULT_ISSUER') ?: 'venture-co-scribers',
+        'tenant_issuers' => [],
 
         // How many times a fiscal issuance may be attempted before it is given
         // up on. There has to be a number: an issuance that retries for ever is
@@ -890,6 +936,9 @@ return [
         // stored response body is not a permanent record.
         'idempotency_grace_hours' => env('VENTPAY_IDEMPOTENCY_RETENTION_HOURS', 72),
         'outbox_days' => env('VENTPAY_OUTBOX_RETENTION_DAYS', 30),
+        // The Null invoicer's previews: pseudonymous test-mode data, not a
+        // fiscal record (ventpay:prune-invoice-previews).
+        'invoice_preview_days' => 90,
         // Read by `ventpay:prune-fiscal` (M6.6b): audit rows and archived
         // invoice PDFs go at the start of the ninth year after the fiscal year
         // they belong to. Never below eight — the command refuses.

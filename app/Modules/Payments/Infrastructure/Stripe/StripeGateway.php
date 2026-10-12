@@ -25,10 +25,12 @@ use App\Modules\Payments\Domain\Gateway\SetupIntentResult;
 use App\Modules\Payments\Domain\Gateway\UnsupportedAmount;
 use App\Modules\Payments\Domain\Gateway\WebhookVerification;
 use App\Modules\Payments\Domain\Payment\DisputeState;
+use App\Modules\Payments\Infrastructure\TestModeCapable;
 use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Money\UnknownCurrency;
 use App\Modules\Platform\Domain\ReadsPayloadDepth;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use JsonException;
@@ -44,9 +46,19 @@ use JsonException;
  * the refusal vocabulary in {@see StripeErrorMapper}; this class is the shape
  * of the conversation.
  */
-final class StripeGateway implements PaymentGateway
+final class StripeGateway implements PaymentGateway, TestModeCapable
 {
     use ReadsPayloadDepth;
+
+    public static function configuredForTestMode(): bool
+    {
+        return StripeKeyGuard::isTestKey((string) Config::get('ventpay.payments.stripe.secret', ''));
+    }
+
+    public static function assertBootable(bool $live): void
+    {
+        StripeKeyGuard::assertBootable($live, (string) Config::get('ventpay.payments.stripe.secret', ''));
+    }
 
     /** The provider's maximum, so a month takes as few round trips as it can. */
     private const BALANCE_PAGE = 100;

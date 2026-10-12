@@ -594,6 +594,9 @@ export default {
         forbidden: 'This screen needs a role your ventSSO identity does not carry.',
         noSso: 'ventPay does not sign anyone in on its own. Identity belongs to ventSSO, and this deployment has no issuer configured.',
         signedOut: 'This session has no ventSSO identity.',
+        signInFailed: 'The sign-in through ventSSO did not complete. Nothing was stored; try again.',
+        signIn: 'Sign in with ventSSO',
+        signOut: 'Sign out',
     },
     // The self-service integration wizard (ADR 0003). ONE ENTRY PER
     // `SetupState` CASE under `state`, and per `ProbeResult` case under

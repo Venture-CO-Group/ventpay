@@ -184,7 +184,7 @@ it('az admin munkamenet a személyt a szerepköreivel köti, és a kérés vég�
         return response()->json(['type' => $actors->actor()->type, 'roles' => $actors->roles()]);
     });
 
-    $this->withSession([RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['finance'])])
+    $this->withSession([RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['finance'])])
         ->get('/admin/__actor_probe')
         ->assertOk()
         ->assertJson(['type' => 'member', 'roles' => ['finance']]);

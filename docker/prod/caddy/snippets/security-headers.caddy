@@ -1,0 +1,17 @@
+# Security headers for every ventPay response. HSTS comes from the trust-box
+# edge. The CSP is a default (`?`): the application may set a stricter one.
+# Card data never reaches ventPay (PCI SAQ-A): no Stripe script is served from
+# here, so script-src stays 'self'.
+(security_headers) {
+	header {
+		X-Frame-Options "DENY"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=(), usb=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		?Content-Security-Policy "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https://sso.ventureco.app; object-src 'none'; img-src 'self' data:; font-src 'self' https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self'; connect-src 'self'"
+		-X-Powered-By
+		-Server
+	}
+}

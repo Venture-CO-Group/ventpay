@@ -25,6 +25,7 @@ use App\Modules\Payments\Infrastructure\DatabaseSettledMovements;
 use App\Modules\Payments\Infrastructure\FactoryWebhookGateways;
 use App\Modules\Payments\Infrastructure\GatewayFactory;
 use App\Modules\Payments\Infrastructure\NullPayouts;
+use App\Modules\Payments\Infrastructure\TestModeCapable;
 use App\Modules\Webhooks\Domain\Contracts\WebhookGateways;
 use App\Providers\ModuleServiceProvider;
 
@@ -61,5 +62,26 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
 
         // Webhooks asks by name; the factory answers, live switch and all.
         $this->app->scoped(WebhookGateways::class, FactoryWebhookGateways::class);
+    }
+
+    public function boot(): void
+    {
+        parent::boot();
+
+        // Test mode never boots with live provider credentials
+        // (deploy-test-mode, rule 1): the deploy preflight fails instead.
+        // A bare container (the provider's own unit test) has no configuration
+        // to check; a booted application always has.
+        if (! $this->app->bound('config')) {
+            return;
+        }
+
+        $live = (bool) $this->app['config']->get('ventpay.live.payments');
+
+        foreach (GatewayFactory::ADAPTERS as $adapter) {
+            if (is_a($adapter, TestModeCapable::class, true)) {
+                $adapter::assertBootable($live);
+            }
+        }
     }
 }

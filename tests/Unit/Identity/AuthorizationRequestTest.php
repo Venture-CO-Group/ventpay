@@ -62,10 +62,10 @@ it('az authorizációs URL a kihívást viszi, a verifiert soha', function () {
         'https://ventpay.test/auth/callback'
     );
 
-    $url = $request->url();
+    $url = $request->url('https://sso.ventpay.test/oauth/authorize');
     parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
 
-    expect($url)->toStartWith('https://sso.ventpay.test/protocol/openid-connect/auth?')
+    expect($url)->toStartWith('https://sso.ventpay.test/oauth/authorize?')
         ->and($query['response_type'])->toBe('code')
         ->and($query['client_id'])->toBe('ventpay')
         ->and($query['redirect_uri'])->toBe('https://ventpay.test/auth/callback')
@@ -79,14 +79,30 @@ it('az authorizációs URL a kihívást viszi, a verifiert soha', function () {
 
 it('a kilépési URL az id_tokenre és a visszatérési címre épül', function () {
     $url = AuthorizationRequest::logoutUrl(
-        issuer: 'https://sso.ventpay.test',
+        endSessionEndpoint: 'https://sso.ventpay.test/oauth/logout',
         idToken: 'the-id-token',
         redirectUri: 'https://ventpay.test/'
     );
 
     parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
 
-    expect($url)->toStartWith('https://sso.ventpay.test/protocol/openid-connect/logout?')
+    expect($url)->toStartWith('https://sso.ventpay.test/oauth/logout?')
         ->and($query['id_token_hint'])->toBe('the-id-token')
         ->and($query['post_logout_redirect_uri'])->toBe('https://ventpay.test/');
+});
+
+it('a végpontot a discovery adja, nem egy beégetett Keycloak-útvonal', function () {
+    // ventSSO Passport-alapú: /oauth/authorize, nem /protocol/openid-connect/auth.
+    // Az URL a discovery dokumentum authorization_endpoint-jából épül.
+    $request = AuthorizationRequest::create('https://sso.ventpay.test', 'ventpay', 'https://ventpay.test/cb');
+
+    expect($request->url('https://elsewhere.test/authorize'))->toStartWith('https://elsewhere.test/authorize?')
+        ->and($request->url('https://elsewhere.test/authorize?x=1'))->toStartWith('https://elsewhere.test/authorize?x=1&');
+});
+
+it('a kért scope bővíthető (venture:billing, venture:company)', function () {
+    $request = AuthorizationRequest::create('https://sso.ventpay.test', 'ventpay', 'https://ventpay.test/cb', ['venture:billing']);
+    parse_str((string) parse_url($request->url('https://sso.ventpay.test/oauth/authorize'), PHP_URL_QUERY), $query);
+
+    expect($query['scope'])->toBe('openid profile email venture:billing');
 });

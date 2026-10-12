@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0–M5 **kész** (`m5` tag) → az M6 maradéka
-**Aktuális packet:** **a tervezett packet-lista lezárva (2026-09-29).** #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
+**Aktuális packet:** **deploy teszt módban, `v1.0.0` (2026-10-12)** — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -17,6 +17,18 @@
 | M4 — Ledger, dunning, entitlement, token | ✅ kész | `m4` |
 | M5 — Admin UI, reporting, SDK | ✅ kész (2026-09-29) | `m5` |
 | M6 — Család-integráció, v2 előkészítés | 🟡 folyamatban (M6.0–M6.3c kész; #83 ✅) | — |
+
+## Deploy teszt módban — `v1.0.0` (2026-10-12)
+
+- A ventPay a trust boxon fut teszt módban (`https://pay.ventureco.app`): minden kapcsoló `false`,
+  Null invoicer előnézettel, gateway Null vagy Stripe test kulccsal. Terv és döntések (D1–D14):
+  `docs/plans/deploy-test-mode.md`.
+- Megépült: ventSSO OIDC-belépés (JWKS-ellenőrzés), teszt-mód őr, `/health`, kibocsátó-konfig,
+  Null-előnézet, TEST ventMail-katalógus, Számlázz.hu kérés-snapshot, production image és blue/green
+  deploy, release workflow, infra-bővítések (futásidejű DB-szerep, ellenőrzött feltöltés,
+  ventPay-invariánsok a restore-tesztben).
+- Nem épült meg: a checkout (Stripe Checkout + Customer Portal) — HUMAN-QUEUE #119.
+- Nyitott emberi tételek: HUMAN-QUEUE #109–#124.
 
 ## M6.9 — család-integráció, a ventPay oldala: `customer_ref` az eseményekben (2026-09-29)
 

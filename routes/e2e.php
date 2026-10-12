@@ -35,6 +35,7 @@ Route::middleware('web')->get('/__e2e/login', function (Request $request) {
     // from the last run would otherwise stay selected).
     $request->session()->invalidate();
     $request->session()->put(RequireAdminSession::SESSION_KEY, new SsoIdentity('e2e-'.$role, roles: [$role]));
+    $request->session()->put(RequireAdminSession::SIGNED_IN_AT, time());
 
     if ($tenant !== null) {
         $request->session()->put(AdminScope::SESSION_KEY, $tenant->id);

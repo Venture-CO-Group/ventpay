@@ -1,0 +1,40 @@
+# In-image web tier (the `web` role). Plain HTTP on :8080 inside the ventPay
+# stack; TLS, HSTS and the public hostname belong to the trust-box edge.
+{
+	admin off
+	auto_https off
+	persist_config off
+	servers {
+		# Keep the edge's X-Forwarded-* (client IP, https) instead of replacing
+		# them with this hop's view; believed from the edge proxy address only.
+		trusted_proxies static {$TRUSTED_PROXIES}
+	}
+}
+
+import snippets/security-headers.caddy
+
+:8080 {
+	# deploy.sh drains a colour before stopping it by creating the marker file
+	# /tmp/ventpay-draining: /up then answers 503, the edge's health check moves
+	# traffic to the other colour, in-flight requests finish.
+	@draining {
+		path /up
+		file {
+			root /tmp
+			try_files /ventpay-draining
+		}
+	}
+	respond @draining "draining" 503
+
+	root * /app/public
+	encode zstd gzip
+	import security_headers
+
+	php_fastcgi unix//run/php/fpm.sock
+	file_server
+
+	log {
+		output stdout
+		format json
+	}
+}

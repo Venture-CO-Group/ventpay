@@ -37,7 +37,19 @@ final class GatewayFactory
     {
         $driver ??= (string) Config::get('ventpay.payments.driver', 'null');
 
-        LiveSwitch::guard($driver, 'ventpay.live.payments', 'PAYMENTS_LIVE');
+        // Test mode: an adapter whose credentials prove the provider's test
+        // mode moves no real money, so it may run with the switch off. Every
+        // other adapter, and the same adapter with live credentials, still
+        // needs PAYMENTS_LIVE (and live credentials with the switch off do
+        // not even boot — PaymentsServiceProvider).
+        $adapter = self::ADAPTERS[$driver] ?? null;
+        $testMode = $adapter !== null
+            && is_a($adapter, TestModeCapable::class, true)
+            && $adapter::configuredForTestMode();
+
+        if (! $testMode) {
+            LiveSwitch::guard($driver, 'ventpay.live.payments', 'PAYMENTS_LIVE');
+        }
 
         if (! array_key_exists($driver, self::ADAPTERS)) {
             // The error says which of the two is missing: a switch that is off

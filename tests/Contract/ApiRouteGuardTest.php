@@ -207,6 +207,14 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // nem mennek ki.
         'GET admin/tokens',
         'GET admin/tokens/{wallet}',
+        // A ventSSO-belépés (deploy-test-mode): a login a ventSSO-ra küld, a
+        // callback csak ellenőrzött tokenből ír identitást (SignInController,
+        // VentSsoOidc); `state` köti a böngészőhöz. `throttle:ventpay-admin`, `web`.
+        'GET auth/callback',
+        'GET auth/login',
+        // A kapcsolók állapota és az adatbázis elérhetősége (deploy-test-mode).
+        // Titkot, szolgáltatót, hostot nem nevez; ütemkorlátos.
+        'GET health',
         // Az egészség-végpont: állapotot nem ír, adatot nem ad.
         'GET up',
         // A FELÜLBÍRÁLÁS — az admin első pénzmozgató írása (tulajdonosi
@@ -260,6 +268,9 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // egy bejelentkezett adminisztrátor bármilyen sztringet köthetne az
         // adatbázis-munkamenetre.
         'POST admin/tenant',
+        // A kilépés: a munkamenetet törli, a ventSSO end_session-jére visz.
+        // CSRF mögött (`web`), `throttle:ventpay-admin`.
+        'POST auth/logout',
         // Spec 12.5. Aláírás-ellenőrzés mögött, zárt szolgáltatói listával.
         'POST webhooks/{provider}',
     ], 'Új gyökér-útvonal került a rendszerbe. Ha szándékos, vedd fel ide — és '

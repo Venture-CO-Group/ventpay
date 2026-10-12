@@ -62,7 +62,7 @@ beforeEach(function () {
     app(TenantContext::class)->bind($this->tenant->id);
 
     $this->sessionAs = fn (string $role): array => [
-        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
         AdminScope::SESSION_KEY => $this->tenant->id,
     ];
 
@@ -247,7 +247,7 @@ it('a választó a kivezetett bérlőt megjelöli, a nem kivezetettet nem', func
 
     // NO session tenant bound — this is the selector branch
     // (`DashboardController` renders the list only while none is chosen).
-    $session = [RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['readonly'])];
+    $session = [RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['readonly'])];
 
     $tenants = collect(
         $this->withSession($session)->get('/admin')->assertOk()->viewData('page')['props']['tenants']

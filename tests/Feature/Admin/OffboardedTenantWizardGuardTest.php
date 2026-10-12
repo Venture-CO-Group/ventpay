@@ -44,7 +44,7 @@ beforeEach(function () {
     app(TenantContext::class)->bind($this->tenant->id);
 
     $this->sessionAs = fn (array $roles): array => [
-        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', name: 'Anna', roles: $roles),
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', name: 'Anna', roles: $roles),
         AdminScope::SESSION_KEY => $this->tenant->id,
     ];
     $this->adminSession = ($this->sessionAs)(['admin']);

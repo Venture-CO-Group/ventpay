@@ -43,7 +43,7 @@ beforeEach(function () {
     app(TenantContext::class)->bind($this->tenant->id);
 
     $this->sessionAs = fn (string $role, ?string $tenantId = null): array => [
-        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
         AdminScope::SESSION_KEY => $tenantId ?? $this->tenant->id,
     ];
     $this->session = ($this->sessionAs)('finance');
@@ -340,7 +340,7 @@ it('munkamenet-bérlő nélkül nincs írás', function () {
     $id = ($this->process)();
 
     ($this->post)("/admin/dunning/{$id}/stop", ['reason' => 'Részletfizetésben állapodtunk meg.'], null, [
-        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['finance']),
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['finance']),
     ])->assertNotFound();
 
     expect(DB::table('dunning_processes')->where('id', $id)->value('state'))->toBe('active');

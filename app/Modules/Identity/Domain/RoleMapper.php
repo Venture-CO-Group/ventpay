@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Identity\Domain;
 
+use InvalidArgumentException;
+
 /**
  * Maps ventSSO claims onto ventPay roles.
  *
@@ -16,11 +18,21 @@ final readonly class RoleMapper
 {
     /**
      * @param  list<string>  $knownRoles  in order of decreasing authority
+     * @param  array<string, string>  $aliases  ventSSO role name => ventPay role (e.g. superadmin => owner)
      */
     public function __construct(
         private string $clientKey,
         private array $knownRoles,
-    ) {}
+        private array $aliases = [],
+    ) {
+        foreach ($aliases as $from => $to) {
+            // An alias onto an unknown role would be a permission nobody can
+            // see in the role list. A configuration error, loudly.
+            if (! in_array($to, $knownRoles, true)) {
+                throw new InvalidArgumentException("Role alias '{$from}' points at '{$to}', which is not a ventPay role.");
+            }
+        }
+    }
 
     /**
      * @param  array<string, mixed>  $claims
@@ -37,8 +49,13 @@ final readonly class RoleMapper
             return [];
         }
 
+        $translated = array_map(
+            fn (mixed $role): mixed => is_string($role) ? ($this->aliases[$role] ?? $role) : $role,
+            $roles
+        );
+
         $mapped = array_values(array_unique(array_filter(
-            $roles,
+            $translated,
             fn (mixed $role): bool => is_string($role) && in_array($role, $this->knownRoles, true)
         )));
 

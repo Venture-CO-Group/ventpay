@@ -37,7 +37,7 @@ beforeEach(function () {
     app(TenantContext::class)->bind($this->tenant->id);
 
     $this->sessionAs = fn (string $role): array => [
-        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: [$role]),
         AdminScope::SESSION_KEY => $this->tenant->id,
     ];
 
@@ -218,7 +218,7 @@ it('bérlő nélkül a lista a választást kéri, nem „nincs ügyfél"-et', f
     customers_in($this->tenant->id, 1);
 
     $props = $this->withSession([
-        RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['support']),
+        RequireAdminSession::SIGNED_IN_AT => time(), RequireAdminSession::SESSION_KEY => new SsoIdentity('sso-anna', roles: ['support']),
     ])->get('/admin/customers')->viewData('page')['props'];
 
     expect($props['tenant'])->toBeNull()->and($props['customers'])->toBe([]);

@@ -567,6 +567,9 @@ export default {
         forbidden: 'Ehhez a képernyőhöz olyan szerepkör kell, amit a ventSSO identitásod nem hordoz.',
         noSso: 'A ventPay senkit nem léptet be saját maga. Az identitás a ventSSO-é, és ezen a telepítésen nincs beállítva kibocsátó.',
         signedOut: 'Ennek a munkamenetnek nincs ventSSO identitása.',
+        signInFailed: 'A ventSSO-belépés nem fejeződött be. Semmi nem tárolódott; próbáld újra.',
+        signIn: 'Belépés ventSSO-val',
+        signOut: 'Kilépés',
     },
     // Az önkiszolgáló integrációs varázsló (ADR 0003). EGY BEJEGYZÉS a
     // `SetupState` minden értékéhez `state` alatt, és a `ProbeResult` minden

@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [master, main]
+  # The release workflow runs this whole gate again for the tagged commit.
+  workflow_call:
   schedule:
     # 02:40 UTC. A nightly mérések, és semmi más.
     - cron: '40 2 * * *'
@@ -265,3 +267,88 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  deploy-scripts:
+    name: Deploy scripts (shellcheck + stubbed docker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: shellcheck
+        run: shellcheck deploy/*.sh deploy/tests/*.sh docker/prod/*.sh
+      - name: deploy/tests/deploy_test.sh
+        run: deploy/tests/deploy_test.sh
+
+  supply-chain:
+    name: composer audit, npm audit, licences
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: pdo_pgsql, redis, bcmath, intl, zip, pcntl
+      - name: Composer install
+        run: composer install --prefer-dist --no-progress --no-interaction
+      - name: composer audit
+        run: composer audit
+      # From the lockfile alone: the advisory check needs no install, and so no
+      # private-registry token (the .npmrc line only has to expand).
+      - name: npm audit
+        env:
+          NPM_TOKEN: unused-for-audit
+        run: npm audit --package-lock-only --audit-level=high
+      - name: Licences
+        run: php scripts/license-check.php
+
+  # vue-tsc + vite with the private @venture-co-group packages (GitHub Packages).
+  # The job token reads them only if each package granted this repository
+  # access (package settings → Manage Actions access); an NPM_TOKEN secret with
+  # read:packages works too (HUMAN-QUEUE). The built assets go to the release
+  # image as an artifact: the server never builds.
+  frontend:
+    name: Frontend (vue-tsc + vite build)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    env:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: npm ci
+        run: npm ci
+      - name: Type check
+        run: npm run typecheck
+      - name: Build
+        run: npm run build
+      - name: Upload built assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: public-build
+          path: public/build
+          retention-days: 7
+          if-no-files-found: error
+
+  prod-image:
+    name: Production image builds (amd64, no push)
+    needs: frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: public-build
+          path: public/build
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha,scope=prod
+          cache-to: type=gha,mode=max,scope=prod

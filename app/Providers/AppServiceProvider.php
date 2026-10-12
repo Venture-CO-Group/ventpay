@@ -13,6 +13,7 @@ use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Queue\Failed\CountableFailedJobProvider;
 use Illuminate\Queue\Failed\FailedJobProviderInterface;
 use Illuminate\Queue\Failed\PrunableFailedJobProvider;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Horizon\Contracts\JobRepository;
 
@@ -87,6 +88,12 @@ final class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        //
+        // Production: every absolute URL (the OIDC redirect URI, sign-in
+        // links) is built from APP_URL over https, never from what a request
+        // claims to be.
+        if ($this->app->environment('production')) {
+            URL::forceRootUrl((string) config('app.url'));
+            URL::forceScheme('https');
+        }
     }
 }

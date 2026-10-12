@@ -1,0 +1,41 @@
+# ventPay state that outlives a release: Redis (sessions, cache, queues, Horizon).
+# One instance, shared by the blue and green colours, so a colour switch logs
+# nobody out and loses no queued job. Never part of a colour; never removed by
+# deploy.sh. (The invoice-archive volume both colours mount, ventpay-archive,
+# is created by deploy.sh: compose creates no volume that no service here uses.)
+name: ventpay-data
+
+services:
+  redis:
+    image: redis:8.8.3-alpine
+    restart: unless-stopped
+    # Only the Redis password, interpolated from .env; never the whole file.
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD missing from .env}
+    # The password goes to a private tmpfs config instead of argv, so it never
+    # shows up in a process listing. noeviction: a queue must never drop a job.
+    command:
+      - sh
+      - -c
+      - >-
+        umask 077 && printf 'requirepass %s\n' "$$REDIS_PASSWORD" > /tmp/redis.conf &&
+        exec redis-server /tmp/redis.conf --appendonly yes --maxmemory 200mb --maxmemory-policy noeviction
+    tmpfs: [/tmp]
+    volumes:
+      - redis:/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 256m
+    cpus: 0.25
+
+networks:
+  data:
+    name: ventpay-data
+
+volumes:
+  redis:
+    name: ventpay-redis

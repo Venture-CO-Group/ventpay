@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import { VtGlassPanel } from '@venture-co-group/ui'
+import { VtButton, VtGlassPanel } from '@venture-co-group/ui'
 import { useI18n } from 'vue-i18n'
 
 /**
@@ -11,7 +11,15 @@ import { useI18n } from 'vue-i18n'
  * outage indistinguishable from a fault in the monitoring, and a stack trace
  * in debug mode.
  */
-defineProps<{ reason: 'noSso' | 'signedOut' | 'forbidden' }>()
+const props = defineProps<{
+  reason: 'noSso' | 'signedOut' | 'forbidden' | 'signInFailed'
+  // Present when signing in can help: a full-page navigation to ventSSO, not an Inertia visit.
+  signInUrl?: string
+}>()
+
+function signIn(): void {
+  if (props.signInUrl) window.location.assign(props.signInUrl)
+}
 
 const { t } = useI18n()
 </script>
@@ -23,6 +31,9 @@ const { t } = useI18n()
     <VtGlassPanel class="unavailable__panel">
       <h1 class="unavailable__heading">{{ t('error.title') }}</h1>
       <p class="unavailable__body">{{ t(`error.${reason}`) }}</p>
+      <VtButton v-if="signInUrl" type="button" class="unavailable__action" @click="signIn">
+        {{ t('error.signIn') }}
+      </VtButton>
     </VtGlassPanel>
   </div>
 </template>
@@ -48,6 +59,10 @@ const { t } = useI18n()
   font-family: var(--vt-font-display);
   font-size: var(--vt-fs-h4);
   font-weight: var(--vt-weight-semibold);
+}
+
+.unavailable__action {
+  margin-block-start: var(--vt-space-4);
 }
 
 .unavailable__body {

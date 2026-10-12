@@ -1,0 +1,23 @@
+# Edge site for ventPay. Copied to the edge's sites/ directory once DNS points
+# at the box (add-site.sh checks A/AAAA on two resolvers first, so a failed ACME
+# challenge never burns the Let's Encrypt rate limit), then the edge reloads.
+#
+# Blue/green: both colours are listed; the active health check keeps traffic on
+# whichever is healthy, so a release that never becomes healthy never serves.
+pay.ventureco.app {
+	import security_headers
+	reverse_proxy ventpay-web-blue:8080 ventpay-web-green:8080 {
+		# Never pass on what a client may say about prefix or port.
+		header_up -X-Forwarded-Prefix
+		header_up -X-Forwarded-Port
+		lb_policy first
+		lb_try_duration 10s
+		lb_try_interval 250ms
+		health_uri /up
+		health_interval 2s
+		health_timeout 2s
+		health_headers {
+			Host pay.ventureco.app
+		}
+	}
+}

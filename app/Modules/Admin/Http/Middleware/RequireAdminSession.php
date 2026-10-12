@@ -24,14 +24,13 @@ use Symfony\Component\HttpFoundation\Response;
  * middleware does not go around it — it reads what the OIDC callback will put
  * in the session, and refuses when there is nothing there.
  *
- * WHAT IS MISSING IS NOT VENTPAY'S TO BUILD. A browser session needs the OIDC
- * authorisation-code flow against ventSSO, which needs a registered client —
- * an id, a secret and a redirect URI that only the owner can create
- * (HUMAN-QUEUE #68). Until then this refuses in the shape every other
- * unconfigured integration refuses: naming what is missing, without inventing
- * a stand-in. An admin interface that lets somebody in because the
- * environment is not production is one variable away from doing it when it
- * is, and what it guards is every customer's billing data.
+ * THE IDENTITY IS WRITTEN BY ONE CONTROLLER. `SignInController` runs the
+ * OIDC authorisation-code flow against ventSSO and stores the identity only
+ * after the tokens pass every check. Without an issuer this refuses in the
+ * shape every other unconfigured integration refuses: naming what is missing,
+ * without inventing a stand-in. An admin interface that lets somebody in
+ * because the environment is not production is one variable away from doing
+ * it when it is, and what it guards is every customer's billing data.
  *
  * AND AUTHENTICATION IS NOT AUTHORISATION. The first version of this asked
  * one question — is there an identity — which would have given any ventSSO
@@ -49,6 +48,9 @@ use Symfony\Component\HttpFoundation\Response;
 final class RequireAdminSession
 {
     public const SESSION_KEY = 'ventpay.admin.identity';
+
+    /** When the identity was written (unix time): the session's absolute end counts from here. */
+    public const SIGNED_IN_AT = 'ventpay.admin.signed_in_at';
 
     public function __construct(private readonly CurrentActor $actors) {}
 
@@ -69,6 +71,18 @@ final class RequireAdminSession
         $identity = $request->session()->get(self::SESSION_KEY);
 
         if (! $identity instanceof SsoIdentity) {
+            return $this->refuse($request, 'signedOut', 401);
+        }
+
+        // An absolute end, not only the sliding idle timeout: the roles were
+        // read at sign-in. A session without a sign-in time (one written
+        // before this check existed) is as old as it can be.
+        $signedInAt = $request->session()->get(self::SIGNED_IN_AT);
+        $maxSeconds = (int) Config::get('ventpay.identity.oidc.max_session_hours', 10) * 3600;
+
+        if (! is_int($signedInAt) || now()->getTimestamp() - $signedInAt > $maxSeconds) {
+            $request->session()->invalidate();
+
             return $this->refuse($request, 'signedOut', 401);
         }
 
@@ -104,7 +118,14 @@ final class RequireAdminSession
         // under ordinary HTTP, and not guaranteed to be under Octane or
         // anything else that clones a request — and there was never a reason
         // to look it up when it is a parameter.
-        return Inertia::render('Unavailable', ['reason' => $reason])
+        // A signed-out browser gets the way in; the others have nothing to sign into.
+        $props = ['reason' => $reason];
+
+        if ($reason === 'signedOut') {
+            $props['signInUrl'] = '/auth/login?'.http_build_query(['to' => $request->getRequestUri()]);
+        }
+
+        return Inertia::render('Unavailable', $props)
             ->toResponse($request)
             ->setStatusCode($status);
     }
