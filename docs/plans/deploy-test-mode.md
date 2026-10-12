@@ -142,7 +142,7 @@ CI-t magam ellenőrzöm.
 
 **D13 — Gate-ek.** Az `aikido` és a `nightvision` a CLAUDE.md szerint 2026-09-10 óta kivezetve — nem
 futnak. A pr-review-toolkit CLI-ből nem hívható; helyette a `venture-reviewer` és a kötelező
-`venture-security` második reviewer fut (pénzügyi és auth-kód). Coderabbit: lásd a riportot. **HUMAN-QUEUE #122.**
+`venture-security` második reviewer fut (pénzügyi és auth-kód). Coderabbit és aikido: a tulajdonos 2026-10-12-i döntése szerint nem kell. **HUMAN-QUEUE #122.**
 
 **D14 — Az `aud` a kliens-azonosító, a szerepkör-kulcs a kliens NEVE.** A ventSSO a tokenek `aud`-jába az
 OAuth kliens azonosítóját teszi, a `resource_access`-be a kliens nevét. Új env: `VENTSSO_CLIENT_NAME`
