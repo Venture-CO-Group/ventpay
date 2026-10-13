@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Billing\Http\Controllers\CheckoutSessionController;
 use App\Modules\Billing\Http\Controllers\SubscriptionPreviewController;
 use App\Modules\Billing\Http\Controllers\TokenOrderController;
 use App\Modules\Catalog\Http\Controllers\CouponController;
@@ -42,6 +43,19 @@ Route::prefix('v1')
 
             Route::middleware(['scope:subscriptions.write', 'idempotency'])
                 ->post('{subscription}/change', [SubscriptionPreviewController::class, 'change']);
+        });
+
+        // Specifikáció 3.4 point 2, HUMAN-QUEUE #119: send the customer to the
+        // provider's hosted page — to save a card and start a subscription,
+        // or to replace the card later. Both create something at the
+        // provider, so both carry an Idempotency-Key.
+        // `no-store`: the answer carries the page's address, a bearer link
+        // that is never kept — not in our tables, not in the idempotency
+        // store. A repeat reaches the handler, which answers from the
+        // checkout it already started.
+        Route::middleware(['scope:checkout.write', 'idempotency:no-store'])->group(function (): void {
+            Route::post('checkout-sessions', [CheckoutSessionController::class, 'store']);
+            Route::post('billing-portal-sessions', [CheckoutSessionController::class, 'portal']);
         });
 
         // Specifikáció 15.3: what a customer may use. A GET with the

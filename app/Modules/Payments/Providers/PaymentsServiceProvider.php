@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Providers;
 
 use App\Modules\Payments\Domain\Contracts\ChargingPolicy;
+use App\Modules\Payments\Domain\Contracts\Checkouts;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountBrowse;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountRegistration;
 use App\Modules\Payments\Domain\Contracts\GatewayAccountSwitch;
@@ -17,6 +18,7 @@ use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Contracts\Payouts as PayoutsContract;
 use App\Modules\Payments\Domain\Contracts\SettledMovements;
 use App\Modules\Payments\Infrastructure\ConfiguredChargingPolicy;
+use App\Modules\Payments\Infrastructure\DatabaseCheckouts;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayAccountBrowse;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayAccountSwitch;
 use App\Modules\Payments\Infrastructure\DatabaseGatewayObjectOwners;
@@ -61,6 +63,7 @@ final class PaymentsServiceProvider extends ModuleServiceProvider
         $this->app->scoped(SettledMovements::class, DatabaseSettledMovements::class);
         $this->app->scoped(GatewayObjectOwners::class, DatabaseGatewayObjectOwners::class);
         $this->app->scoped(PaymentMethodDirectory::class, DatabasePaymentMethodDirectory::class);
+        $this->app->scoped(Checkouts::class, DatabaseCheckouts::class);
         $this->app->scoped(PaymentBrowse::class, DatabasePaymentBrowse::class);
         $this->app->scoped(GatewayAccountBrowse::class, DatabaseGatewayAccountBrowse::class);
         $this->app->scoped(GatewayAccountSwitch::class, DatabaseGatewayAccountSwitch::class);

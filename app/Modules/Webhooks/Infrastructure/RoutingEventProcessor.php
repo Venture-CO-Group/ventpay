@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Webhooks\Infrastructure;
 
+use App\Modules\Payments\Domain\Contracts\Checkouts;
 use App\Modules\Payments\Domain\Contracts\GatewayObjectOwners;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\Gateway\GatewayObjectKind;
@@ -56,6 +57,11 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         'charge.dispute.closed' => GatewayObjectKind::Dispute,
         'charge.dispute.funds_withdrawn' => GatewayObjectKind::Dispute,
         'charge.dispute.funds_reinstated' => GatewayObjectKind::Dispute,
+        // Card collection (HUMAN-QUEUE #119): the hosted checkout finishing or
+        // timing out, and a card saved on the provider's card page.
+        'checkout.session.completed' => GatewayObjectKind::CheckoutSession,
+        'checkout.session.expired' => GatewayObjectKind::CheckoutSession,
+        'setup_intent.succeeded' => GatewayObjectKind::SetupIntent,
 
         // The second provider. Its notification is the ONLY one it sends —
         // the payment finishes on a hosted page, and with no ledger export
@@ -85,6 +91,7 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
         private GatewayObjectOwners $owners,
         private Payments $payments,
         private TenantContext $tenants,
+        private Checkouts $checkouts,
     ) {}
 
     /**
@@ -163,14 +170,18 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
 
         $owner = $this->owners->find($event->provider, $reference);
 
-        if ($owner === null && $kind === GatewayObjectKind::Dispute && $event->relatedReference !== null) {
+        if ($owner === null && in_array($kind, [GatewayObjectKind::Dispute, GatewayObjectKind::SetupIntent], true) && $event->relatedReference !== null) {
             // The first word of a dispute names an object nobody has seen; the
             // payment it disputes is ours, and it says whose tenant this is.
-            // Only the TENANT is taken from it — the dispute is still synced
-            // by its own reference, and Payments checks that the provider's
-            // answer disputes a payment of that tenant.
-            $payment = $this->owners->find($event->provider, $event->relatedReference);
-            $owner = $payment === null ? null : new GatewayObjectOwner($payment->tenantId, GatewayObjectKind::Dispute);
+            // A card saved on the provider's own page is the same: new to us,
+            // for a customer who is not. Only the TENANT is taken from it —
+            // the object is still synced by its own reference, and the owning
+            // module checks that the provider's answer is about that tenant.
+            $related = $this->owners->find($event->provider, $event->relatedReference);
+            // And only through the kind of object that can vouch for it: a
+            // dispute through a payment, a saved card through a customer.
+            $vouches = $kind === GatewayObjectKind::Dispute ? GatewayObjectKind::PaymentIntent : GatewayObjectKind::Customer;
+            $owner = $related === null || $related->kind !== $vouches ? null : new GatewayObjectOwner($related->tenantId, $kind);
         }
 
         if ($owner === null) {
@@ -192,7 +203,9 @@ final readonly class RoutingEventProcessor implements GatewayEventProcessor
 
         $this->tenants->runFor(
             $owner->tenantId,
-            fn () => $this->payments->syncFromProvider($reference, $owner->kind)
+            fn () => in_array($owner->kind, [GatewayObjectKind::CheckoutSession, GatewayObjectKind::SetupIntent], true)
+                ? $this->checkouts->syncFromProvider($reference, $owner->kind)
+                : $this->payments->syncFromProvider($reference, $owner->kind)
         );
 
         $this->settle($event, $owner->tenantId, superseded: false);

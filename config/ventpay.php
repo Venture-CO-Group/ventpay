@@ -133,6 +133,8 @@ return [
             'integration_probes',
             'reasons',
             'invoice_previews',
+            'gateway_customers',
+            'checkout_sessions',
         ],
         'app_role' => env('DB_APP_ROLE', 'ventpay_app'),
         'session_variable' => 'ventpay.tenant_id',
@@ -196,6 +198,17 @@ return [
     'payments' => [
         'driver' => env('PAYMENTS_DRIVER') ?: 'null',
 
+        // The consent a card saved on the hosted checkout carries
+        // (HUMAN-QUEUE #119, specifikáció 12.3): shown on the provider's page
+        // above the button, word for word, and recorded as the mandate. A new wording is a new version, never an edit — a mandate
+        // answers a dispute with the text the customer actually saw.
+        'checkout_mandate' => [
+            'text_version' => 'hosted-card-setup-2026-10',
+            'text' => 'By saving this card the customer allows the merchant to charge it for future '
+                .'payments of the subscription in accordance with the merchant\'s terms, until the '
+                .'subscription ends or the card is removed.',
+        ],
+
         'stripe' => [
             // Secrets come from the environment and nowhere else. There is no
             // per-tenant key yet: that needs @venture/kms envelope encryption
@@ -208,6 +221,11 @@ return [
             'api_version' => env('STRIPE_API_VERSION', '2025-08-27.basil'),
             // Specifikáció 12.5.
             'webhook_tolerance_seconds' => 300,
+            // The card-replacement page's configuration (HUMAN-QUEUE #119).
+            // Empty means the account's default; `deploy/stripe-portal-
+            // configuration.sh` creates one that allows nothing but a card
+            // change.
+            'portal_configuration' => env('STRIPE_PORTAL_CONFIGURATION', ''),
         ],
 
         /*

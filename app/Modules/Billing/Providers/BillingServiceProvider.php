@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Providers;
 
+use App\Modules\Billing\Application\SubscriptionCheckouts;
 use App\Modules\Billing\Application\TokenPackageOrders;
 use App\Modules\Billing\Domain\Contracts\BillingCycleDocuments;
 use App\Modules\Billing\Domain\Contracts\BillingDocumentBrowse;
@@ -48,6 +49,34 @@ final class BillingServiceProvider extends ModuleServiceProvider
         parent::boot();
 
         $this->creditPaidTokenOrders();
+        $this->activateCheckedOutSubscriptions();
+    }
+
+    /**
+     * A subscription started on the hosted card page becomes active when the
+     * provider confirms the card (HUMAN-QUEUE #119). Synchronous for the same
+     * reason as the credit below: a throw leaves the event undelivered and
+     * the relay retries it, and the activation is idempotent.
+     */
+    private function activateCheckedOutSubscriptions(): void
+    {
+        Event::listen(function (OutboxEvent $event): void {
+            if ($event->name !== 'checkout.completed' || ! is_string($event->tenantId)) {
+                return;
+            }
+
+            $checkoutId = $event->payload['checkout_id'] ?? null;
+            $clientReference = $event->payload['client_reference'] ?? null;
+
+            if (! is_string($checkoutId) || ! is_string($clientReference)) {
+                return;
+            }
+
+            $this->app->make(TenantContext::class)->runFor(
+                $event->tenantId,
+                fn () => $this->app->make(SubscriptionCheckouts::class)->complete($checkoutId, $clientReference),
+            );
+        });
     }
 
     /**

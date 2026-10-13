@@ -21,6 +21,9 @@ final readonly class GatewayCapabilities
     public const NAMES = [
         'recurring', 'mit', 'three_ds', 'delayed_capture',
         'partial_refund', 'multi_currency', 'payout_reporting', 'disputes',
+        // The provider hosts the card form and keeps customers (HUMAN-QUEUE
+        // #119): `HostedCheckoutGateway`.
+        'hosted_checkout',
     ];
 
     /**

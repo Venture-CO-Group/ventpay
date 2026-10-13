@@ -25,7 +25,7 @@ készül (Null invoicer, előnézettel).
 | `/health` | Csak `/up`, kapcsolók nélkül. |
 | Kibocsátó | Nem volt modell; a Számlázz.hu az agent-kulcs mögötti fiók eladói adataiból dolgozik. |
 | Katalógus | termék → csomag → verzió → ár devizánként; hiányzó devizára nincs ár (teszt volt rá). Stripe Price-szinkron nincs. |
-| Checkout | **Nincs** (sem hosted oldal, sem `/v1/checkout-sessions`). |
+| Checkout | v1.0.0-ban nem volt; **v1.2.0 óta van** (Stripe Checkout setup mód, kártyacsere-oldal, `/v1/checkout-sessions`) — D15. |
 | Production csomagolás | **Nincs** (csak dev image, nincs deploy.sh, nincs GHCR release). |
 
 **Trust box** (`ssh trust`, trust-fra-01): 2 vCPU, 7,7 GiB, ~910 MiB használt, 6,9 GiB szabad; a
@@ -148,6 +148,18 @@ futnak. A pr-review-toolkit CLI-ből nem hívható; helyette a `venture-reviewer
 OAuth kliens azonosítóját teszi, a `resource_access`-be a kliens nevét. Új env: `VENTSSO_CLIENT_NAME`
 (alapértelmezés `ventpay`); a `VENTSSO_CLIENT_ID` innentől csak az azonosító.
 
+**D15 — Checkout: setup mód, az aktiválás a kártya megerősítése (HUMAN-QUEUE #119, 2026-10-13).**
+A checkout NEM terhel: a Stripe Checkout `setup` módban menti a kártyát és a hozzájárulást, a ventPay az
+előfizetést `incomplete`-ként hozza létre, és `active`-ra a kártya visszakérdezett megerősítésekor
+billenti (`checkout.completed` → Billing). Az első terhelés a meglévő számlázási ciklusé, a periódus
+VÉGÉN — a ventPay számlázása utólagos (`dueForBilling`), és ezt a csomag nem írta át. Következmény,
+kimondva: az első hónap a hónap végén terhelődik; ha az a kártya elbukik, a dunning viszi `past_due`-ba.
+Ha a tulajdonos előre fizetést akar (első periódus a checkoutkor), az külön packet: a számlázási ciklus
+modelljét érinti. **A felfedezett hiba:** a terhelés a ventPay saját ügyfél-UUID-jét küldte a Stripe
+`customer` mezőjébe — élesben minden terhelés elbukott volna. A `gateway_customers` (bérlő, ügyfél,
+szolgáltató, mód) kapcsolja a Stripe-ügyfélhez; teszt módú ügyfelet élő kulccsal soha nem idéz. A MIT a
+saját mandátum-azonosítónkat sem küldi többé `mandate`-ként.
+
 ---
 
 ## Leszállított elemek
@@ -165,6 +177,7 @@ OAuth kliens azonosítóját teszi, a `resource_access`-be a kliens nevét. Új 
 | Edge-proxy bizalom, https-kényszer | `app/Http/Middleware/TrustEdgeProxies.php` | `EdgeProxyTest` |
 | Production image, deploy | `Dockerfile`, `docker/prod/`, `deploy/` | `deploy/tests/deploy_test.sh` (50), `DeployComposeTest` |
 | Stripe webhook-végpont létrehozása | `deploy/stripe-webhook-endpoint.sh` | `deploy_test.sh`, `StripeWebhookEventsTest` |
+| Checkout + kártyacsere-oldal, Stripe-ügyfél-kapcsolás (v1.2.0) | `Billing/Application/SubscriptionCheckouts.php`, `Payments/Infrastructure/DatabaseCheckouts.php`, `GatewayCustomerReferences.php`, `Stripe/StripeGateway.php` | `SubscriptionCheckoutTest`, `StripeHostedCheckoutTest`, `ScaAndMitTest` |
 | CI: audit, licenc, frontend, prod image; release → GHCR | `.github/workflows/ci.yml`, `release.yml`, `scripts/license-check.php` | CI |
 | Infra: futásidejű szerep, ellenőrzött feltöltés, restore-invariánsok | `venture-infra` `feat/trust-ventpay` | `tests/run.sh` |
 
