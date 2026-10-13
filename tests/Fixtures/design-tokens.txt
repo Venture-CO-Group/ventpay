@@ -1,4 +1,5 @@
-# A @venture-co-group/design deklarált tokenjei, ahogy a 0.1.0-ban állnak.
+# A @venture-co-group/design deklarált tokenjei, ahogy a 0.4.0-ban állnak
+# (a 0.2–0.4 csak bővített: vemoa-téma tokenek, majd a saját betűtípusok).
 #
 # MIÉRT FIXTÚRA. A token-létezés ellenőrzése a csomag `dist/tokens.css`-ét
 # olvasta, ami a CI-ban nincs ott: oda nem fut `npm ci`, mert a privát
@@ -12,7 +13,10 @@
 #
 # Frissítés: php artisan ventpay:refresh-design-tokens (vagy kézzel, a
 # telepített csomagból), és a drift-teszt megmondja, ha kell.
+
 --vt-accent
+--vt-accent-2
+--vt-accent-2-hover
 --vt-accent-hover
 --vt-bg
 --vt-bg-elevated
@@ -62,6 +66,7 @@
 --vt-color-violet-600
 --vt-color-violet-700
 --vt-color-warning
+--vt-control-height
 --vt-duration-base
 --vt-duration-fast
 --vt-duration-glow
@@ -104,21 +109,25 @@
 --vt-glass-thin-stroke
 --vt-glow-gradient
 --vt-glow-line-bloom
+--vt-leading-display
 --vt-leading-normal
 --vt-leading-relaxed
 --vt-leading-snug
 --vt-leading-tight
 --vt-on-accent
+--vt-on-accent-2
 --vt-radius-2xl
 --vt-radius-full
 --vt-radius-lg
 --vt-radius-md
+--vt-radius-panel
 --vt-radius-sm
 --vt-radius-xl
 --vt-ring
 --vt-shadow-lg
 --vt-shadow-md
 --vt-shadow-sm
+--vt-signature-gradient
 --vt-space-0
 --vt-space-1
 --vt-space-10
@@ -134,9 +143,11 @@
 --vt-space-6
 --vt-space-8
 --vt-surface
+--vt-surface-2
 --vt-text
 --vt-text-muted
 --vt-text-subtle
+--vt-tracking-display
 --vt-tracking-normal
 --vt-tracking-tight
 --vt-tracking-wide

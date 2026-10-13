@@ -59,6 +59,9 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prepend(StartTrace::class);
         // The response's language, before anything writes a message.
         $middleware->append(SetRequestLocale::class);
+        // The language picker writes this cookie from the browser, so it is
+        // never encrypted — and it carries nothing but a two-letter code.
+        $middleware->encryptCookies(except: [SetRequestLocale::COOKIE]);
 
         $middleware->alias([
             // Binds the caller's tenant, and tells PostgreSQL, for one request.

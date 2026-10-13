@@ -8,6 +8,7 @@ import { createI18n } from 'vue-i18n'
 // colour, a spacing or a font (CLAUDE.md §11) — the contract test in
 // tests/Contract/FrontendUsesOnlyTokensTest.php is what makes that true
 // rather than intended.
+import '@venture-co-group/design/fonts.css'
 import '@venture-co-group/design/tokens.css'
 import '@venture-co-group/design/utilities.css'
 import '@venture-co-group/ui/style.css'
@@ -20,6 +21,8 @@ import hu from './i18n/hu'
 //
 // `legacy: false` because the composition API is the one this application
 // uses, and the legacy mode silently changes what `t` means inside setup().
+// The server decides the language — the picker's cookie first, then the
+// browser — and says it in <html lang>; the screen follows it.
 const i18n = createI18n({
     legacy: false,
     locale: document.documentElement.lang || 'en',

@@ -273,6 +273,74 @@ it('wizardEnabled a kapcsolóval egyezik — alapból KI, a config bekapcsolás�
         ->assertInertia(fn ($page) => $page->where('wizardEnabled', true));
 });
 
+it('a shell minden képernyőn tudja a bérlőt, a választható bérlőket, a verziót és a módot', function () {
+    // A felső sáv bérlőváltója és mód-jelzője minden képernyőn ott van, nem
+    // csak a dashboardon (2026-10-13, design a család mintájára).
+    config()->set('ventpay.version', 'v9.9.9');
+
+    $this->withSession(signed_in(tenantId: $this->tenant->id))
+        ->get('/admin/subscriptions')
+        ->assertInertia(fn ($page) => $page
+            ->where('shell.version', 'v9.9.9')
+            ->where('shell.mode', 'test')
+            ->where('shell.tenant.id', $this->tenant->id)
+            ->where('shell.tenant.slug', $this->tenant->slug)
+            ->has('shell.tenants', 1)
+            ->where('shell.tenants.0.slug', $this->tenant->slug)
+        );
+});
+
+it('SZEREPKÖR NÉLKÜLI identitás a 403-as oldalon sem kap bérlőlistát', function () {
+    // Review (PR #119, BLOKKOLÓ): bárki, akinek ventSSO-fiókja van, de
+    // ventPay-szerepe nincs, belép, és a refusal oldal payloadjában ott volt
+    // minden bérlő azonosítója.
+    $this->withSession(signed_in(roles: [], tenantId: $this->tenant->id))
+        ->get('/admin')
+        ->assertStatus(403)
+        ->assertInertia(fn ($page) => $page->where('shell', null));
+});
+
+it('a választott nyelv (süti) dönt a böngésző nyelve helyett — a <html lang> is', function () {
+    $this->withSession(signed_in(tenantId: $this->tenant->id))
+        ->withUnencryptedCookie('ventpay_locale', 'hu')
+        ->withHeader('Accept-Language', 'en-US,en;q=0.9')
+        ->get('/admin')
+        ->assertOk()
+        ->assertSee('<html lang="hu"', false);
+
+    // Ismeretlen értéket figyelmen kívül hagy.
+    $this->withSession(signed_in(tenantId: $this->tenant->id))
+        ->withUnencryptedCookie('ventpay_locale', 'xx')
+        ->withHeader('Accept-Language', 'en-US')
+        ->get('/admin')
+        ->assertSee('<html lang="en"', false);
+});
+
+it('LEJÁRT munkamenet a shellt sem kapja meg — se íráson, se a kijelentkezés-oldalon', function () {
+    // Második review (PR #119): a szerepek a belépéskor rögzültek, és az
+    // abszolút lejárat épp ezért vágja el a munkamenetet.
+    $expired = signed_in(tenantId: $this->tenant->id);
+    $expired[RequireAdminSession::SIGNED_IN_AT] = time() - (int) config('ventpay.identity.oidc.max_session_hours') * 3600 - 60;
+
+    $this->withSession($expired)
+        ->post('/admin/tenant', ['tenant' => $this->tenant->id])
+        ->assertStatus(401)
+        ->assertInertia(fn ($page) => $page->where('shell', null));
+
+    $this->withSession($expired)
+        ->get('/auth/signed-out')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where('shell', null)->where('identity', null));
+});
+
+it('bejelentkezés nélkül a shell nem mond semmit a bérlőkről', function () {
+    $this->get('/admin')->assertRedirect();
+
+    $this->post('/admin/tenant')
+        ->assertStatus(401)
+        ->assertInertia(fn ($page) => $page->where('shell', null));
+});
+
 it('identity.isOwner és identity.isAdmin a szerepkör-rangsort tükrözi', function () {
     // `isAdmin` admin ÉS owner alatt is igaz (a rangsor felfelé teljesít,
     // ugyanúgy, ahogy a fenti "FELFELÉ teljesít" teszt méri) — ez az, ami a

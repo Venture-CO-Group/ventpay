@@ -7,6 +7,9 @@
     <meta name="robots" content="noindex, nofollow">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title inertia>ventPay</title>
+    {{-- The typefaces come with the design package (fonts.css), served from this origin: no third-party font host. --}}
+    {{-- The page behind the app: never the browser's white, even past a scroll edge. --}}
+    <style>html, body { margin: 0; background: var(--vt-bg); }</style>
     @vite(['resources/js/admin/main.ts'])
     @inertiaHead
 </head>

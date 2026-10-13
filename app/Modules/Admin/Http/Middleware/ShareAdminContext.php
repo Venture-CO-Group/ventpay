@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Http\Middleware;
 
+use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Domain\AdminRole;
-use App\Modules\Identity\Domain\SsoIdentity;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
@@ -56,13 +56,9 @@ final class ShareAdminContext extends Middleware
         // point `RequireAdminSession` has not run and the attribute is not
         // there. Reading the session makes this independent of an ordering
         // that is easy to change and hard to notice having changed.
-        $identity = $request->hasSession()
-            ? $request->session()->get(RequireAdminSession::SESSION_KEY)
-            : null;
-
-        if (! $identity instanceof SsoIdentity) {
-            $identity = null;
-        }
+        // Within its absolute lifetime only, the same reading the route
+        // middleware makes: past it, no page shares who or which tenants.
+        $identity = RequireAdminSession::freshIdentity($request);
 
         return array_merge(parent::share($request), [
             // The subject, the name and the email — and nothing else. The
@@ -102,6 +98,44 @@ final class ShareAdminContext extends Middleware
             // not offer a link that leads nowhere. Reading the same switch
             // `LiveSwitches` reads, never a second source of truth for it.
             'wizardEnabled' => Config::get('ventpay.live.wizard') === true,
+            // What the top bar shows on every screen: the tenant in view and
+            // the ones to switch to, the build and whether money is real.
+            // Only for a person with an admin role — a signed-in ventSSO
+            // identity WITHOUT one gets the 403 page, and that page must not
+            // carry the tenant list (review, PR #119). Slugs, as the selector
+            // already shows them; version and mode are what /health says.
+            'shell' => $identity !== null && AdminRole::named('readonly')->satisfiedBy($identity)
+                ? fn (): array => $this->shell()
+                : null,
         ]);
+    }
+
+    /**
+     * @return array{version: string, mode: 'live'|'test', tenant: array{id: string, slug: string}|null, tenants: list<array{id: string, slug: string, offboarded: bool}>}
+     */
+    private function shell(): array
+    {
+        $tenants = app(AdminScope::class)->selectableTenants();
+        // The session's tenant, checked against the list already in hand —
+        // `sessionTenant()` would read the directory a second time.
+        $current = session(AdminScope::SESSION_KEY);
+        $tenant = null;
+
+        foreach ($tenants as $candidate) {
+            if ($candidate->id === $current) {
+                $tenant = ['id' => $candidate->id, 'slug' => $candidate->slug];
+            }
+        }
+
+        return [
+            'version' => (string) Config::get('ventpay.version', 'dev'),
+            // The same reading /health makes: test while payments are not live.
+            'mode' => Config::get('ventpay.live.payments') === true ? 'live' : 'test',
+            'tenant' => $tenant,
+            'tenants' => array_map(
+                fn ($candidate): array => ['id' => $candidate->id, 'slug' => $candidate->slug, 'offboarded' => $candidate->offboarded],
+                $tenants,
+            ),
+        ];
     }
 }
