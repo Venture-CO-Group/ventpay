@@ -12,7 +12,9 @@ recorded in `PHASE.md`.
   are live), a language picker (HU/EN, remembered per browser) and an avatar menu with sign-out and the
   build. The platform view is offered to owners only. Below a tablet width the groups fold into one menu.
 - The family's typefaces (Inter, Space Grotesk, JetBrains Mono) are loaded — until now every screen fell
-  back to the system font — and the page behind the app is never white.
+  back to the system font — **self-hosted** from `@venture-co-group/design` 0.4.0 (no third-party font
+  host, so no visitor address goes to one; the CSP's Google hosts are gone). The page behind the app is
+  never white. ventSSO's part: `docs/handoff/ventsso-fonts.md`.
 - One title size for every screen.
 
 ### Added

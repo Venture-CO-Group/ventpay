@@ -7,10 +7,7 @@
     <meta name="robots" content="noindex, nofollow">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title inertia>ventPay</title>
-    {{-- The family's three typefaces, as ventSSO loads them; the CSP already allows these two hosts. --}}
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+    {{-- The typefaces come with the design package (fonts.css), served from this origin: no third-party font host. --}}
     {{-- The page behind the app: never the browser's white, even past a scroll edge. --}}
     <style>html, body { margin: 0; background: var(--vt-bg); }</style>
     @vite(['resources/js/admin/main.ts'])

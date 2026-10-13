@@ -8,6 +8,7 @@ import { createI18n } from 'vue-i18n'
 // colour, a spacing or a font (CLAUDE.md §11) — the contract test in
 // tests/Contract/FrontendUsesOnlyTokensTest.php is what makes that true
 // rather than intended.
+import '@venture-co-group/design/fonts.css'
 import '@venture-co-group/design/tokens.css'
 import '@venture-co-group/design/utilities.css'
 import '@venture-co-group/ui/style.css'
