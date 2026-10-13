@@ -308,9 +308,18 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
 
         if (! is_array($method) || ($method['type'] ?? null) !== 'card') {
             // Only a card. The provider's card page offers whatever the
-            // account has switched on — BLIK, wallets — and every charge here
-            // asks for `card`: a method of another kind, stored, is a renewal
-            // refused a month later. Measured on the test account, 2026-10-13.
+            // account has switched on — BLIK, Kakao Pay, Link — and every
+            // charge here asks for `card`: a method of another kind, stored,
+            // is a renewal refused a month later. Measured on the test
+            // account, 2026-10-13. Apple Pay and Google Pay ARE `card` (with
+            // `card.wallet`) and pass, rightly: they charge as cards.
+            if (is_array($method)) {
+                Log::warning('A payment method that is not a card was saved at the provider and is not used.', [
+                    'setup' => $reference,
+                    'type' => is_string($method['type'] ?? null) ? $method['type'] : null,
+                ]);
+            }
+
             $method = null;
         }
 

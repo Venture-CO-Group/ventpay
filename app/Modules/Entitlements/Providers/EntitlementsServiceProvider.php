@@ -10,6 +10,8 @@ use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Entitlements module — Plan to feature mapping, read API, cache and invalidation.
@@ -76,10 +78,31 @@ final class EntitlementsServiceProvider extends ModuleServiceProvider
             // that relies on the webhook (ventMail, which cannot read yet)
             // never heard that its customer subscribed or left. An unchanged
             // result writes nothing, so a repeat delivery stays silent.
-            $this->app->make(TenantContext::class)->runFor(
-                $event->tenantId,
-                fn () => $entitlements->forCustomer($customerId),
-            );
+            //
+            // NEVER THROWS, unlike the invalidation above (security review,
+            // v1.2.1): the relay stops at the first listener that throws, and
+            // the webhook fan-out boots after this module — a recomputation
+            // that keeps failing would hold back `subscription.canceled` for
+            // every family app (the PR #102 lesson, DunningServiceProvider).
+            // The next read computes it anyway; the cache is already gone.
+            // In a savepoint: the relay may be inside a transaction, and a
+            // statement that failed in PostgreSQL aborts all of it — caught
+            // without one, every listener after this would find the
+            // connection poisoned.
+            try {
+                $this->app->make(TenantContext::class)->runFor(
+                    $event->tenantId,
+                    fn () => $this->app->make('db')->connection()->transaction(
+                        fn () => $entitlements->forCustomer($customerId),
+                    ),
+                );
+            } catch (Throwable $e) {
+                Log::warning('An entitlement could not be recomputed after a change; the next read will.', [
+                    'event' => $event->name,
+                    'customer_id' => $customerId,
+                    'exception' => $e::class,
+                ]);
+            }
         });
     }
 
