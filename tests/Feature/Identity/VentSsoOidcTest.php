@@ -188,3 +188,15 @@ it('ismeretlen kid esetén percenként legfeljebb egyszer kéri újra a JWKS-t',
     expect(fn () => sign_in_with($this->sso))->toThrow(InvalidSsoToken::class)
         ->and($fetches())->toBe($before);
 });
+
+it('a kid nélküli hozzáférési tokent (Passport) a ventSSO egyetlen kulcsával ellenőrzi', function () {
+    // Élesben (2026-10-13) minden belépés elbukott: „"kid" empty".
+    expect(sign_in_with($this->sso)->identity->subject)->toBe('user-42');
+});
+
+it('a kid nélküli, idegen kulccsal aláírt hozzáférési tokent elutasítja', function () {
+    $this->sso->respondWith($this->sso->idToken(), $this->sso->accessToken(foreignKey: true));
+
+    expect(fn () => app(OidcSignIn::class)->complete('the-code', 'the-verifier', 'the-nonce', 'https://pay.example/auth/callback'))
+        ->toThrow(InvalidSsoToken::class);
+});

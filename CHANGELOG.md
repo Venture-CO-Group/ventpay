@@ -3,6 +3,14 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.3.2] — 2026-10-13 — ventSSO access token without a key id
+
+### Fixed
+- **Every ventSSO sign-in was still refused** ("\"kid\" empty"): ventSSO's access token (Laravel Passport)
+  names no signing key. A token without a `kid` is now verified against the issuer's own published keys in
+  turn — only a bad signature moves on; expiry and the rest are enforced as before, and a key outside the
+  issuer's set is never accepted.
+
 ## [1.3.1] — 2026-10-13 — admin entry
 
 ### Fixed
