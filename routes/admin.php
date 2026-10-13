@@ -74,6 +74,7 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
         Route::get('/login', [SignInController::class, 'login'])->name('login');
         Route::get('/callback', [SignInController::class, 'callback'])->name('callback');
         Route::post('/logout', [SignInController::class, 'logout'])->name('logout');
+        Route::get('/signed-out', [SignInController::class, 'signedOut'])->name('signed-out');
     });
 
 Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])

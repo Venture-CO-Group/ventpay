@@ -134,7 +134,9 @@ const submit = (): void => {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-3);
-  max-inline-size: var(--vt-space-32);
+  /* One spacing step alone was far narrower than the text and button it holds. */
+  inline-size: 100%;
+  max-inline-size: calc(var(--vt-space-32) * 4);
 }
 
 .iwiz__list {

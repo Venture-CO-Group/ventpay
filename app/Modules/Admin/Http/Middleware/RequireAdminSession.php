@@ -123,6 +123,16 @@ final class RequireAdminSession
 
         if ($reason === 'signedOut') {
             $props['signInUrl'] = '/auth/login?'.http_build_query(['to' => $request->getRequestUri()]);
+
+            if ($request->isMethod('GET') || $request->isMethod('HEAD')) {
+                // Straight there, not a page with a button on it: opening
+                // the admin signed out means wanting to sign in. Only for a
+                // read — a write's body would be lost in a redirect, so it
+                // keeps the 401 below. An Inertia visit is an XHR, and a 302
+                // there would be followed to ventSSO and fail on CORS: it
+                // gets Inertia's own full-page location instead.
+                return Inertia::location($props['signInUrl']);
+            }
         }
 
         return Inertia::render('Unavailable', $props)

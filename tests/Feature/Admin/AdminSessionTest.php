@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Http\Middleware\RequireAdminSession;
+use App\Modules\Admin\Http\Middleware\ShareAdminContext;
 use App\Modules\Identity\Domain\SsoIdentity;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Support\Facades\RateLimiter;
@@ -90,13 +91,33 @@ it('az ÜRES kibocsátó is hiányzó kibocsátó', function () {
         ->assertInertia(fn ($page) => $page->where('reason', 'noSso'));
 });
 
-it('identitás nélkül 401, nem 500 — a visszautasítás válasz, nem hiba', function () {
+it('identitás nélkül a böngészőt a belépésre irányítja, nem 500 — a visszautasítás válasz, nem hiba', function () {
     // Kivételként minden hitelesítetlen kérés — crawler, monitor, szkenner —
     // ERROR sort írna a naplóba, és a kimaradás megkülönböztethetetlen lenne
-    // egy valódi hibától. Debug módban ráadásul stack trace-t szolgálna ki.
-    $this->get('/admin')
+    // egy valódi hibától. Egy kijelentkezett böngésző a belépés útját kapja:
+    // egyenesen oda, nem egy oldalt, amin egy gomb van.
+    $this->get('/admin')->assertRedirect('/auth/login?to=%2Fadmin');
+});
+
+it('identitás nélkül az Inertia-navigáció teljes oldalbetöltéssel megy a belépésre', function () {
+    // Egy XHR-re adott 302-t a böngésző a ventSSO felé követné, CORS-hibával.
+    // With the asset version the client would send: without it Inertia's own
+    // version check answers first, with a reload of the same page.
+    $version = (string) app(ShareAdminContext::class)->version(request());
+
+    $this->withHeaders(['X-Inertia' => 'true', 'X-Inertia-Version' => $version])->get('/admin/subscriptions')
+        ->assertStatus(409)
+        ->assertHeader('X-Inertia-Location', '/auth/login?to=%2Fadmin%2Fsubscriptions');
+});
+
+it('identitás nélkül az írás 401, nem átirányítás — a kérés teste nem veszhet el egy redirectben', function () {
+    $this->post('/admin/tenant', ['tenant_id' => (string) $this->tenant->id])
         ->assertStatus(401)
         ->assertInertia(fn ($page) => $page->where('reason', 'signedOut'));
+});
+
+it('a gyökér az admin felületre visz', function () {
+    $this->get('/')->assertRedirect('/admin');
 });
 
 it('SZEREPKÖR NÉLKÜLI identitás nem lát semmit', function () {

@@ -12,7 +12,7 @@ import { useI18n } from 'vue-i18n'
  * in debug mode.
  */
 const props = defineProps<{
-  reason: 'noSso' | 'signedOut' | 'forbidden' | 'signInFailed'
+  reason: 'noSso' | 'signedOut' | 'forbidden' | 'signInFailed' | 'loggedOut'
   // Present when signing in can help: a full-page navigation to ventSSO, not an Inertia visit.
   signInUrl?: string
 }>()
@@ -50,7 +50,9 @@ const { t } = useI18n()
 }
 
 .unavailable__panel {
-  max-inline-size: var(--vt-space-32);
+  /* One spacing step alone was far narrower than the text and button it holds. */
+  inline-size: 100%;
+  max-inline-size: calc(var(--vt-space-32) * 4);
   padding: var(--vt-space-6);
 }
 

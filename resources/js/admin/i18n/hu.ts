@@ -568,6 +568,7 @@ export default {
         noSso: 'A ventPay senkit nem léptet be saját maga. Az identitás a ventSSO-é, és ezen a telepítésen nincs beállítva kibocsátó.',
         signedOut: 'Ennek a munkamenetnek nincs ventSSO identitása.',
         signInFailed: 'A ventSSO-belépés nem fejeződött be. Semmi nem tárolódott; próbáld újra.',
+        loggedOut: 'Kijelentkeztél a ventPay-ből.',
         signIn: 'Belépés ventSSO-val',
         signOut: 'Kilépés',
     },

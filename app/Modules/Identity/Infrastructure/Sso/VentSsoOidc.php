@@ -188,7 +188,13 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
             throw InvalidSsoToken::because('authorized party is not this client');
         }
 
-        if (! is_int($claims['exp'] ?? null)) {
+        // A NumericDate, which RFC 7519 allows to be fractional — and ventSSO's
+        // tokens (lcobucci/jwt, microsecond clocks) carry one. Asking for an
+        // int refused every real sign-in. The expiry itself is enforced by
+        // the decoder above; this only insists that there is one.
+        $expiry = $claims['exp'] ?? null;
+
+        if (! (is_int($expiry) || (is_float($expiry) && is_finite($expiry)))) {
             throw InvalidSsoToken::because('no expiry');
         }
 
