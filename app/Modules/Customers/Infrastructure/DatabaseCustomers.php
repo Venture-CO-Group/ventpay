@@ -141,6 +141,37 @@ final class DatabaseCustomers implements Customers
         return $this->guarded($customerId, fn (): string => $this->setTaxIdentityUnguarded($customerId, $kind, $value, $country));
     }
 
+    public function attachTaxIdentity(string $customerId, string $taxIdentityId): void
+    {
+        $this->guarded($customerId, function () use ($customerId, $taxIdentityId): void {
+            // The identity must be this customer's own: a profile pointing at
+            // another customer's number would invoice the wrong company.
+            $owned = $this->table('tax_identities')
+                ->where('id', $taxIdentityId)
+                ->where('customer_id', $customerId)
+                ->exists();
+
+            if (! $owned) {
+                throw new InvalidArgumentException("Tax identity {$taxIdentityId} is not customer {$customerId}'s.");
+            }
+
+            $updated = $this->table('customer_billing_profiles')->where('customer_id', $customerId)->update([
+                'tax_identity_id' => $taxIdentityId,
+                'updated_at' => Date::now(),
+            ]);
+
+            if ($updated > 0) {
+                $this->audit->record(
+                    action: 'customer.tax_identity_attached',
+                    resourceType: 'customer',
+                    resourceId: $customerId,
+                    actor: $this->actors->actor(),
+                    changes: ['tax_identity_id' => $taxIdentityId],
+                );
+            }
+        });
+    }
+
     public function setBillingProfile(
         string $customerId,
         string $currency,

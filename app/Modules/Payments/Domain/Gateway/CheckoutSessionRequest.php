@@ -22,5 +22,10 @@ final readonly class CheckoutSessionRequest
         public string $idempotencyKey,
         /** Shown above the button, and recorded as the mandate's text. */
         public string $consentText,
+        /**
+         * The terms the customer must accept before the button works, with a
+         * link to them; null asks for no acceptance (HUMAN-QUEUE #113).
+         */
+        public ?string $termsText = null,
     ) {}
 }

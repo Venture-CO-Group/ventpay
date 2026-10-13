@@ -255,6 +255,49 @@ final class DatabaseSubscriptions implements Subscriptions
             ->all();
     }
 
+    public function dueForAdvanceBilling(Carbon $moment): array
+    {
+        return $this->table('subscriptions')
+            // Active only. A trial bills nothing, an incomplete one has not
+            // been paid for, and a past_due one is still owed for the period
+            // it has — the same allow-list the period end applies.
+            ->where('state', SubscriptionState::Active->value)
+            ->whereNull('ended_at')
+            ->where('current_period_start', '<=', $moment)
+            ->where('current_period_end', '>', $moment)
+            ->where(function (Builder $query): void {
+                $query->whereNull('advance_billed_period_start')
+                    ->orWhereColumn('advance_billed_period_start', '<', 'current_period_start');
+            })
+            ->orderBy('current_period_start')
+            ->orderBy('id')
+            ->pluck('id')
+            ->map(fn (mixed $id): string => (string) $id)
+            ->all();
+    }
+
+    public function hasScheduleDueBy(string $subscriptionId, Carbon $moment): bool
+    {
+        // The sweep's own selection, minus the pause (a paused subscription is
+        // never billed ahead): a schedule the sweep has given up on is not
+        // waiting for anything, and must not hold the bill back for ever.
+        return $this->table('subscription_schedules')
+            ->where('subscription_id', $subscriptionId)
+            ->whereNull('applied_at')
+            ->whereNull('revoked_at')
+            ->where('attempts', '<', (int) Config::get('ventpay.subscriptions.max_schedule_attempts'))
+            ->where('effective_at', '<=', $moment)
+            ->exists();
+    }
+
+    public function billedInAdvance(string $subscriptionId, Carbon $periodStart): void
+    {
+        $this->table('subscriptions')->where('id', $subscriptionId)->update([
+            'advance_billed_period_start' => $periodStart,
+            'updated_at' => Date::now(),
+        ]);
+    }
+
     public function stateWhenEnded(string $subscriptionId): ?SubscriptionState
     {
         $from = $this->table('subscription_events')
@@ -2383,6 +2426,9 @@ final class DatabaseSubscriptions implements Subscriptions
             cancelAtPeriodEnd: (bool) $row->cancel_at_period_end,
             endedAt: $row->ended_at === null ? null : Carbon::parse((string) $row->ended_at),
             billedThrough: $row->billed_through === null ? null : Carbon::parse((string) $row->billed_through),
+            advanceBilledPeriodStart: $row->advance_billed_period_start === null
+                ? null
+                : Carbon::parse((string) $row->advance_billed_period_start),
         );
     }
 

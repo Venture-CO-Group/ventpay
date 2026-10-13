@@ -6,9 +6,9 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 3a8f02f65fbdea57bc42ebd46d293702dce07285508827d20def4f6fb65a0eed
+// Source: 4b7785876a75d51c204c2684de6fbf276ac3714738c3886d7bb67c9e4352bb22
 
-export const VENTPAY_OPENAPI_SHA256 = '3a8f02f65fbdea57bc42ebd46d293702dce07285508827d20def4f6fb65a0eed'
+export const VENTPAY_OPENAPI_SHA256 = '4b7785876a75d51c204c2684de6fbf276ac3714738c3886d7bb67c9e4352bb22'
 
 export interface CheckoutSession {
   id: string
@@ -18,7 +18,7 @@ export interface CheckoutSession {
   customer_id: string
   subscription_id: string
   subscription_state: string
-  billing_missing: 'billing_address'[]
+  billing_missing: Array<'billing_address' | 'tax_number'>
 }
 
 export interface TokenOrder {
@@ -476,6 +476,9 @@ export type CreateCheckoutSessionRequest = {
       postal_code?: string
       country?: string
     }
+    company_name?: string
+    tax_number?: string
+    eu_vat_number?: string
   }
 }
 

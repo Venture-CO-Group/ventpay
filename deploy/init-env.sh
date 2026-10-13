@@ -103,6 +103,10 @@ VENTSSO_CLIENT_ID=
 VENTSSO_CLIENT_SECRET=
 VENTPAY_DEV_TOKENS=false
 
+# A period's fee is billed when the period starts (owner decision, 2026-10-13,
+# HUMAN-QUEUE #119 (a)); the first period right after checkout.
+VENTPAY_BILLING_TIMING=advance
+
 # Stripe TEST keys only while PAYMENTS_LIVE=false (a live key fails the boot).
 # Set by set-secret.sh; with them, PAYMENTS_DRIVER=stripe.
 STRIPE_SECRET=

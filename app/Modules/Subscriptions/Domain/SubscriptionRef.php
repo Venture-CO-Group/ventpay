@@ -36,6 +36,11 @@ final readonly class SubscriptionRef
         public bool $cancelAtPeriodEnd = false,
         public ?Carbon $endedAt = null,
         public ?Carbon $billedThrough = null,
+        /**
+         * The start of the period whose fee was billed in advance, or null
+         * (HUMAN-QUEUE #119 (a)).
+         */
+        public ?Carbon $advanceBilledPeriodStart = null,
     ) {}
 
     /**

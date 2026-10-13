@@ -85,6 +85,12 @@ interface Customers
      */
     public function setTaxIdentity(string $customerId, string $kind, string $value, string $country): string;
 
+    /**
+     * Points an existing billing profile at this tax identity, leaving the
+     * rest of the profile as it is. A no-op without a profile.
+     */
+    public function attachTaxIdentity(string $customerId, string $taxIdentityId): void;
+
     public function setBillingProfile(
         string $customerId,
         string $currency,

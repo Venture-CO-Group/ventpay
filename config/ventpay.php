@@ -202,11 +202,34 @@ return [
         // (HUMAN-QUEUE #119, specifikáció 12.3): shown on the provider's page
         // above the button, word for word, and recorded as the mandate. A new wording is a new version, never an edit — a mandate
         // answers a dispute with the text the customer actually saw.
+        // Two texts: the plain one while no terms are shown on the page, and
+        // one naming the terms by version once the customer accepts them
+        // there (HUMAN-QUEUE #113, #119 (f)) — recorded only when the
+        // provider reports the acceptance. A new terms version is a new
+        // `text_version`; mandates already accepted keep theirs.
         'checkout_mandate' => [
             'text_version' => 'hosted-card-setup-2026-10',
             'text' => 'By saving this card the customer allows the merchant to charge it for future '
                 .'payments of the subscription in accordance with the merchant\'s terms, until the '
                 .'subscription ends or the card is removed.',
+            'with_terms' => [
+                'text_version' => 'hosted-card-setup-2026-10b',
+                'text' => 'By saving this card you allow the merchant to charge it for the subscription\'s '
+                    .'recurring fees, at the times and in the amounts set out in the merchant\'s Terms of '
+                    .'Service (version 2026-10-13), until the subscription ends or the card is removed.',
+            ],
+        ],
+
+        // The Terms of Service (ÁSZF, docs/jog/aszf.md) the customer accepts
+        // on the checkout page. Empty URL: no acceptance is asked for — the
+        // ÁSZF has to be published, and the same URL set in the Stripe
+        // account's public details, before this is filled in.
+        'terms' => [
+            'url' => env('VENTPAY_TERMS_URL', ''),
+            'version' => '2026-10-13',
+            'acceptance_text' => 'I accept the [Terms of Service](:url) (version :version). I ask for the '
+                .'service to start now, and I acknowledge that if I withdraw within 14 days I pay for '
+                .'the part already provided.',
         ],
 
         'stripe' => [
@@ -851,6 +874,16 @@ return [
         // charged by surprise — the first thing PAYMENTS_LIVE would otherwise
         // do is sweep every open document the system ever raised.
         'first_charge_window_days' => (int) env('VENTPAY_FIRST_CHARGE_WINDOW_DAYS', 7),
+
+        // When a period's fee is billed (owner decision, 2026-10-13,
+        // HUMAN-QUEUE #119 (a)): `advance` — when the period starts, so the
+        // first period is charged right after checkout; `arrears` — when it
+        // ends. Metered prices are billed in arrears either way: usage is
+        // only known once the period is over. A plan change in the middle of
+        // a period is settled on the next period's document under `advance`.
+        // `arrears` is the default because it is what every document so far
+        // was raised under; the deployment sets `advance`.
+        'timing' => env('VENTPAY_BILLING_TIMING', 'arrears') === 'advance' ? 'advance' : 'arrears',
     ],
 
     'subscriptions' => [

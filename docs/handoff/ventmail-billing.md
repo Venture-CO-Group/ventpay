@@ -30,16 +30,20 @@
 - `POST /v1/checkout-sessions` (scope `checkout.write`, `Idempotency-Key` kötelező): `customer_ref`
   (`ventmail:ws_<id>`), `plan_version_id`, `currency`, `success_url`, `cancel_url` (https), új vevőnél
   `customer.name` (+ `customer.email`), és a `billing.billing_address` a ventSSO `venture:billing`
-  claimjéből, ha a felhasználó megosztotta. Válasz: `url` (ide irányítsd a felhasználót — csak egyszer
+  claimjéből, ha a felhasználó megosztotta. Céges vevőnél (v1.3.0 óta) a `venture:company` claimekből
+  `billing.company_name`, `billing.tax_number`, `billing.eu_vat_number` — a vevő ekkor a cég nevén jön
+  létre, és a számla a cég adószámára szól; cégnév adószám nélkül → `billing_missing: ["tax_number"]`. Válasz: `url` (ide irányítsd a felhasználót — csak egyszer
   jön vissza), `subscription_id`, `subscription_state: incomplete`, `billing_missing`. A Stripe oldal a
-  kártyát menti, NEM terhel; a megerősítéskor az előfizetés `active` lesz, és jön a
-  `subscription.changed` + `entitlement.changed` webhook. Futó előfizetés mellé 409
+  kártyát menti; a megerősítéskor az előfizetés `active` lesz, és jön a
+  `subscription.changed` + `entitlement.changed` webhook. **Előre fizetés (v1.3.0):** az első hónap díját
+  a ventPay rögtön az aktiválás után terheli, a továbbiakat minden hónap első napján; sikertelen
+  terhelésnél `payment.failed` / `dunning.started` jön — ezt a felhasználónak jelezni kell. Futó előfizetés mellé 409
   `subscription-already-held` — csomagváltás: `/v1/subscriptions/{id}/change`.
 - `POST /v1/billing-portal-sessions` (`customer_ref`, `return_url`): a Stripe kártyacsere-oldala.
 
 ## Ami még NINCS a ventPay-ben — és mi következik belőle
 
-1. B2B számlázási adatok (cégnév, adószám) a checkout kérésben — egyelőre csak a cím megy át.
+1. ~~B2B számlázási adatok a checkout kérésben~~ — v1.3.0 óta átmennek (lásd fent).
 2. **Szolgáltatás-token** (client_credentials): a ventPay ellenőrzője még fejlesztői, a ventSSO nem ad
    `client_credentials`-t. A `/v1/entitlements` pull ezért élesben ma nem hitelesíthető; a push
    (aláírt webhook) igen.

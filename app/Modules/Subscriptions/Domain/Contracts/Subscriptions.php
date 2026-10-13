@@ -113,6 +113,35 @@ interface Subscriptions
     public function billedThrough(string $subscriptionId, Carbon $moment): void;
 
     /**
+     * The active subscriptions whose running period has started and whose fee
+     * has not been billed in advance yet (`ventpay.billing.timing = advance`,
+     * HUMAN-QUEUE #119 (a)).
+     *
+     * A period whose end has already passed is not listed: it is the period
+     * end's turn — the run closes and rolls it first, and the new period is
+     * listed on the same pass. Selection only, like `dueForBilling()`: the
+     * decision is made per subscription with the row held.
+     *
+     * @return list<string>
+     */
+    public function dueForAdvanceBilling(Carbon $moment): array;
+
+    /**
+     * Records that the fee of the period starting at this moment has been
+     * billed in advance. Independent of `billedThrough()`, which the period's
+     * END still measures against.
+     */
+    public function billedInAdvance(string $subscriptionId, Carbon $periodStart): void;
+
+    /**
+     * Whether a change scheduled for this moment or earlier is still waiting
+     * for the sweep that applies it — the same selection `applyDueSchedules()`
+     * makes. A period billed in advance before its boundary change is applied
+     * would be priced at the plan it is leaving.
+     */
+    public function hasScheduleDueBy(string $subscriptionId, Carbon $moment): bool;
+
+    /**
      * The state a subscription was in when it ended, or null if it has not.
      *
      * Read from the ending transition itself, which records what it came

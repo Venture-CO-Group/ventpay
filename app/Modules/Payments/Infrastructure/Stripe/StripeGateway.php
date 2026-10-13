@@ -234,7 +234,20 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
      */
     public function createCheckoutSession(CheckoutSessionRequest $request): CheckoutSessionResult
     {
-        $body = $this->client->post('checkout/sessions', [
+        // The terms, accepted on the page with a box the customer ticks
+        // (HUMAN-QUEUE #113). Stripe's own sentence under the button says the
+        // card is charged "in accordance with their terms" — these are those
+        // terms, and the acceptance is what makes the two one statement.
+        // Stripe refuses this unless the account has a terms URL in its
+        // public details, so it is asked for only when one is configured.
+        $terms = $request->termsText === null ? [] : [
+            'consent_collection' => ['terms_of_service' => 'required'],
+        ];
+        $termsText = $request->termsText === null ? [] : [
+            'terms_of_service_acceptance' => ['message' => $request->termsText],
+        ];
+
+        $body = $this->client->post('checkout/sessions', $terms + [
             'mode' => 'setup',
             'customer' => $this->customerReference($request->customerReference),
             'payment_method_types' => ['card'],
@@ -246,7 +259,7 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
             // The consent the customer sees is the text we record as the
             // mandate, word for word: a dispute is answered with what was
             // shown, not with our paraphrase of the provider's wording.
-            'custom_text' => ['submit' => ['message' => $request->consentText]],
+            'custom_text' => ['submit' => ['message' => $request->consentText]] + $termsText,
             // Before the subscription stops waiting (24 h): a card saved in
             // the page's last hour would otherwise land on an expired one.
             'expires_at' => Carbon::now()->addHours(23)->getTimestamp(),
@@ -413,6 +426,7 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
             customerReference: $this->string($body, 'customer'),
             setupReference: is_array($setup) ? $this->string($setup, 'id') : (is_string($setup) ? $setup : null),
             expiresAt: is_int($body['expires_at'] ?? null) ? Carbon::createFromTimestampUTC($body['expires_at']) : null,
+            termsAccepted: is_array($body['consent'] ?? null) && ($body['consent']['terms_of_service'] ?? null) === 'accepted',
         );
     }
 

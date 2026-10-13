@@ -120,7 +120,10 @@ final readonly class DatabaseCheckouts implements Checkouts
             checkoutId: $id,
             // From our checkout, never random (spec 12.4).
             idempotencyKey: 'checkout:'.$id,
-            consentText: (string) Config::get('ventpay.payments.checkout_mandate.text'),
+            consentText: (string) Config::get($this->termsText() === null
+                ? 'ventpay.payments.checkout_mandate.text'
+                : 'ventpay.payments.checkout_mandate.with_terms.text'),
+            termsText: $this->termsText(),
         ));
 
         if ($session->customerReference !== $customerReference) {
@@ -272,9 +275,9 @@ final readonly class DatabaseCheckouts implements Checkouts
             throw GatewayContradiction::unusableSetup($reference);
         }
 
-        $paymentMethodId = $this->storeConfirmed($setup, $customerId, $customerReference);
+        $paymentMethodId = $this->storeConfirmed($setup, $customerId, $customerReference, $session->termsAccepted);
 
-        $this->database->connection()->transaction(function () use ($row, $paymentMethodId, $customerId): void {
+        $this->database->connection()->transaction(function () use ($row, $paymentMethodId, $customerId, $session): void {
             $completed = $this->table()->where('id', $row->id)->where('status', CheckoutStatus::Open->value)->update([
                 'status' => CheckoutStatus::Complete->value,
                 'completed_at' => Date::now(),
@@ -298,7 +301,14 @@ final readonly class DatabaseCheckouts implements Checkouts
                 resourceType: 'checkout_session',
                 resourceId: (string) $row->id,
                 actor: $this->actors->actor(),
-                changes: ['payment_method_id' => $paymentMethodId],
+                changes: [
+                    'payment_method_id' => $paymentMethodId,
+                    // The acceptance the provider reported, with the version
+                    // that was on the page: the evidence a withdrawal dispute
+                    // is answered with (ÁSZF 8.2).
+                    'terms_accepted' => $session->termsAccepted,
+                    'terms_version' => $session->termsAccepted ? (string) Config::get('ventpay.payments.terms.version') : null,
+                ],
             );
         });
     }
@@ -334,13 +344,18 @@ final readonly class DatabaseCheckouts implements Checkouts
      * token is the card's identity, and a card with a live mandate gets no
      * second one — the checkout's two notifications both arrive here.
      */
-    private function storeConfirmed(ConfirmedSetup $setup, string $customerId, string $customerReference): string
+    private function storeConfirmed(ConfirmedSetup $setup, string $customerId, string $customerReference, bool $termsAccepted = false): string
     {
         if ($setup->customerReference !== $customerReference) {
             throw GatewayContradiction::differentCustomer($setup->reference, $customerReference, $setup->customerReference);
         }
 
-        return $this->database->connection()->transaction(function () use ($setup, $customerId): string {
+        // The text the page actually showed: the one naming the terms only when
+        // the customer accepted them there — a mandate quoting terms nobody
+        // was shown would claim a consent that was never given.
+        $mandate = $termsAccepted ? 'ventpay.payments.checkout_mandate.with_terms' : 'ventpay.payments.checkout_mandate';
+
+        return $this->database->connection()->transaction(function () use ($setup, $customerId, $mandate): string {
             $method = $this->payments->storePaymentMethod(
                 $customerId,
                 (string) $setup->paymentMethodToken,
@@ -367,8 +382,8 @@ final readonly class DatabaseCheckouts implements Checkouts
                 // prohibition rules out the address it came from.
                 $mandate = $this->payments->acceptMandate(
                     $method->id,
-                    (string) Config::get('ventpay.payments.checkout_mandate.text_version'),
-                    (string) Config::get('ventpay.payments.checkout_mandate.text'),
+                    (string) Config::get($mandate.'.text_version'),
+                    (string) Config::get($mandate.'.text'),
                 );
 
                 if ($setup->mandateReference !== null) {
@@ -379,6 +394,26 @@ final readonly class DatabaseCheckouts implements Checkouts
 
             return $method->id;
         });
+    }
+
+    /**
+     * The terms acceptance shown on the page, or null while no terms URL is
+     * configured (HUMAN-QUEUE #113: the ÁSZF has to be published first, and
+     * its address set in the provider account's public details too).
+     */
+    private function termsText(): ?string
+    {
+        $url = (string) Config::get('ventpay.payments.terms.url', '');
+
+        if ($url === '') {
+            return null;
+        }
+
+        return str_replace(
+            [':url', ':version'],
+            [$url, (string) Config::get('ventpay.payments.terms.version')],
+            (string) Config::get('ventpay.payments.terms.acceptance_text'),
+        );
     }
 
     private function hosted(): HostedCheckoutGateway&PaymentGateway
