@@ -200,3 +200,23 @@ it('a kid nélküli, idegen kulccsal aláírt hozzáférési tokent elutasítja'
     expect(fn () => app(OidcSignIn::class)->complete('the-code', 'the-verifier', 'the-nonce', 'https://pay.example/auth/callback'))
         ->toThrow(InvalidSsoToken::class);
 });
+
+it('a kid nélküli, saját kulccsal aláírt, de LEJÁRT hozzáférési tokent elutasítja — nem próbál tovább', function () {
+    // A kulcsonkénti próba csak rossz ALÁÍRÁSNÁL lép tovább; a lejárat azonnal bukik.
+    $this->sso->respondWith($this->sso->idToken(), $this->sso->accessToken(['exp' => time() - 600]));
+
+    expect(fn () => app(OidcSignIn::class)->complete('the-code', 'the-verifier', 'the-nonce', 'https://pay.example/auth/callback'))
+        ->toThrow(InvalidSsoToken::class);
+});
+
+it('a kid nélküli HS256-os tokent a publikus kulccsal mint HMAC-titokkal sem fogadja el (algoritmus-összekeverés)', function () {
+    $forged = JWT::encode([
+        'aud' => 'client-uuid', 'sub' => 'user-42', 'iat' => time(), 'exp' => time() + 3600,
+        'resource_access' => ['ventpay' => ['roles' => ['superadmin']]],
+    ], $this->sso->publicPem(), 'HS256');
+
+    $this->sso->respondWith($this->sso->idToken(), $forged);
+
+    expect(fn () => app(OidcSignIn::class)->complete('the-code', 'the-verifier', 'the-nonce', 'https://pay.example/auth/callback'))
+        ->toThrow(InvalidSsoToken::class);
+});
