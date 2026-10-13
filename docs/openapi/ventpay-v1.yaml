@@ -904,12 +904,20 @@ paths:
         (mandátum) menti, NEM terhel: a kártyaadat a gateway-nél marad (SAQ-A).
         Az előfizetés `incomplete` állapotban jön létre, és `active` lesz,
         amikor a gateway — visszakérdezve, nem a webhook szavára — megerősíti a
-        kártyát; az első terhelés a számlázási ciklusé, a periódus végén.
-        Megerősítés nélkül 24 óra után `incomplete_expired`. Ismeretlen
-        `customer_ref`-re a vevő itt jön létre (`customer.name` kötelező). A
-        `billing` a ventSSO `venture:billing` claimjeit hozza (amit a személy
-        megosztott); csak üres számlázási címet tölt ki. A `billing_missing`
-        megmondja, mit kell még bekérni a számlához. Az oldal címe egyszer jön
+        kártyát. Az első terhelés a számlázási ciklusé: előre fizetésnél
+        (`ventpay.billing.timing = advance`, a telepítés beállítása) az
+        aktiválás után azonnal, az első periódusra; utólagosnál a periódus
+        végén. Megerősítés nélkül 24 óra után `incomplete_expired`. Ismeretlen
+        `customer_ref`-re a vevő itt jön létre (`customer.name` vagy
+        `billing.company_name` kötelező; céges vevőnél a cégnév a vevő neve). A
+        `billing` a ventSSO `venture:billing` és `venture:company` claimjeit
+        hozza (amit a személy megosztott); csak üres számlázási profilt tölt ki.
+        A `tax_number` (nemzeti adószám) és az `eu_vat_number` (közösségi
+        adószám) közül magyar címnél a nemzeti (`12345678-1-12` alakban, különben
+        422), másutt a közösségi kerül a számlára. Meglévő vevőnél a céges
+        adatot csak akkor veszi át, ha a profilján még nincs adószám és a vevő
+        neve a cégnév. A `billing_missing` megmondja, mit kell még bekérni a
+        számlához. Az oldal címe egyszer jön
         vissza, a ventPay nem tárolja (az idempotencia-tárban sem): ugyanazzal a
         kulccsal megismételt kérés a checkoutot adja `url` nélkül — kivéve, ha az
         első kérés a szolgáltatóig sem jutott el, akkor az oldal most készül el.
@@ -950,6 +958,9 @@ paths:
                         locality: { type: string, maxLength: 120 }
                         postal_code: { type: string, maxLength: 32 }
                         country: { type: string, minLength: 2, maxLength: 2 }
+                    company_name: { type: string, maxLength: 255 }
+                    tax_number: { type: string, maxLength: 32 }
+                    eu_vat_number: { type: string, maxLength: 20, pattern: '^[A-Za-z]{2}[0-9A-Za-z+*.]{2,12}$' }
       responses:
         '201':
           description: Az oldal elkészült; a vevőt az `url`-re kell irányítani.
@@ -1614,7 +1625,7 @@ components:
         subscription_state: { type: string }
         billing_missing:
           type: array
-          items: { type: string, enum: [billing_address] }
+          items: { type: string, enum: [billing_address, tax_number] }
     TokenOrder:
       type: object
       required: [id, status, customer_id, package_id, product_key, token_count, expires_after_days, subtotal, tax, total, billing_document_id]

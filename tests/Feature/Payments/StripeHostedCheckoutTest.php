@@ -124,7 +124,29 @@ it('a Checkout setup módú, kártyás, a SZOLGÁLTATÓ ügyfelére szól, és a
         && $request['client_reference_id'] === 'chk-1'
         && $request['setup_intent_data']['metadata']['ventpay_checkout'] === 'chk-1'
         && $request['custom_text']['submit']['message'] === 'Hozzájárulok.'
+        && ! isset($request['consent_collection'])
         && ! isset($request['line_items']));
+});
+
+it('ÁSZF-szöveggel a Checkout az ÁSZF elfogadását is megköveteli, a mi szövegünkkel', function () {
+    // HUMAN-QUEUE #113/#119 (f): a Stripe saját mondata a „feltételeinkre"
+    // hivatkozik — az elfogadásuk itt, a gomb előtt, kifejezetten történik.
+    Http::fake(['api.stripe.com/v1/checkout/sessions' => Http::response(hosted_session())]);
+
+    $this->gateway->createCheckoutSession(new CheckoutSessionRequest(
+        customerReference: 'cus_Pr0beCustomer01',
+        successUrl: 'https://app.example.test/ok',
+        cancelUrl: 'https://app.example.test/cancel',
+        checkoutId: 'chk-1',
+        idempotencyKey: 'checkout:chk-1',
+        consentText: 'Hozzájárulok.',
+        termsText: 'Elfogadom az [ÁSZF-et](https://example.test/aszf).',
+    ));
+
+    Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/v1/checkout/sessions')
+        && $request['consent_collection']['terms_of_service'] === 'required'
+        && $request['custom_text']['terms_of_service_acceptance']['message'] === 'Elfogadom az [ÁSZF-et](https://example.test/aszf).'
+        && $request['custom_text']['submit']['message'] === 'Hozzájárulok.');
 });
 
 it('a saját ügyfél-azonosítónkat SOHA nem küldi oda, ahol a szolgáltatóé áll', function () {

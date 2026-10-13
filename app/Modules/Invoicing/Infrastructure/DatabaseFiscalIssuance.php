@@ -1179,7 +1179,34 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             city: (string) $address->city,
             street: $address->street(),
             country: $address->country,
+            taxNumber: $this->buyerTaxNumber($customerId),
         );
+    }
+
+    /**
+     * The buyer's tax number as the invoice states it (HUMAN-QUEUE #119 (b)).
+     *
+     * The provider's `adoszam` is a Hungarian adószám for a Hungarian buyer;
+     * a buyer elsewhere in the Union is named by its community VAT number. A
+     * Hungarian buyer known only by its community number gets none rather
+     * than a number in the wrong field — the invoice is still valid, and the
+     * adószám is what the checkout asks for.
+     */
+    private function buyerTaxNumber(string $customerId): ?string
+    {
+        $identity = $this->customers->billingTaxIdentity($customerId);
+
+        if ($identity === null || trim($identity->value) === '') {
+            return null;
+        }
+
+        $hungarian = strtoupper($identity->country) === 'HU';
+
+        return match ($identity->kind) {
+            'tax_number' => $hungarian ? $identity->value : null,
+            'eu_vat' => $hungarian ? null : $identity->value,
+            default => null,
+        };
     }
 
     /**

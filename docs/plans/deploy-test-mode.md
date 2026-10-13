@@ -160,6 +160,19 @@ modelljét érinti. **A felfedezett hiba:** a terhelés a ventPay saját ügyfé
 szolgáltató, mód) kapcsolja a Stripe-ügyfélhez; teszt módú ügyfelet élő kulccsal soha nem idéz. A MIT a
 saját mandátum-azonosítónkat sem küldi többé `mandate`-ként.
 
+**D16 — Előre fizetés, céges vevő, ÁSZF (tulajdonosi döntés, HUMAN-QUEUE #119 (a)(b), #113, 2026-10-13, `v1.3.0`).**
+A periódus díja a periódus ELEJÉN számlázódik (`VENTPAY_BILLING_TIMING=advance`, a telepítés beállítása;
+a kód alapértelmezése `arrears` marad, mert minden eddigi bizonylat így készült). A számlázási motor
+lényege nem változott: periódusonként egy bizonylat (`(subscription_id, period_start)` egyedi), csak az
+időpontja más. A periódus vége továbbra is görget — megtalálja az előre kiállított bizonylatot, rendezi a
+frontiert és lép. A félidei csomagváltás arányosítása a KÖVETKEZŐ periódus bizonylatára kerül; hogy
+pontosan egyszer, azt a bizonylatok döntik el ("van-e már arányosítási sor erre az időszakra"), nem a mód
+— így a két mód közti váltás sem számláz kétszer. Property-teszt: bármely napi váltásnál két periódusra
+előre és utólag ugyanannyi. A mért díj utólagos marad. Kimondott korlát: ha a váltás utáni periódust
+semmi nem követi (lemondás), az arányosítás nem kerül bizonylatra — hangos log, kézi rendezés (ÁSZF 7.4).
+Az azonnali lemondás nem ír jóvá (ÁSZF 7.1). Váltáskor a meglévő, futó előfizetések aktuális periódusa a
+következő órás futáskor kiszámlázódik — teszt módban ez a négy E2E előfizetés.
+
 ---
 
 ## Leszállított elemek

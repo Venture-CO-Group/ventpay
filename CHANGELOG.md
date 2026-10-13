@@ -3,6 +3,28 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.3.0] — 2026-10-13 — paid upfront, business buyers, terms (HUMAN-QUEUE #119 (a)(b)(f), #113)
+
+### Added
+- **Billing in advance** (`VENTPAY_BILLING_TIMING=advance`, the deployment's setting; `arrears` stays the
+  default): a period's fee is billed when the period starts, so the first period is billed and charged
+  right after checkout (the billing pass is queued on activation). The period end still closes and rolls
+  the period; a plan change made mid-period is prorated onto the next period's document, exactly once —
+  deduplicated on the documents, so a switch between the two modes never bills a change twice. Metered
+  prices stay in arrears. Past-due, trialing and incomplete subscriptions are not billed ahead. A change in
+  a final period with nothing after it is logged for a person to settle. New column
+  `subscriptions.advance_billed_period_start` (expand-only).
+- `POST /v1/checkout-sessions` accepts `billing.company_name`, `billing.tax_number` and
+  `billing.eu_vat_number` (`venture:company` claims). A new customer with a company name is created under
+  it; both tax numbers are recorded, and the billing profile points at the national one for a Hungarian
+  buyer and at the community VAT number for anyone else. `billing_missing` lists `tax_number` for a
+  company without one.
+- The invoice states the buyer's tax number: a Hungarian buyer's adószám, or another EU buyer's community
+  VAT number — never a number in the wrong field.
+- Terms acceptance on the checkout page when `VENTPAY_TERMS_URL` is set (Stripe `consent_collection`),
+  with the immediate-start request the 14-day withdrawal rule needs. The mandate text names the terms
+  version (`hosted-card-setup-2026-10b`). Draft ÁSZF: `docs/jog/aszf.md`.
+
 ## [1.2.1] — 2026-10-13 — fixes from the test-mode E2E
 
 ### Fixed

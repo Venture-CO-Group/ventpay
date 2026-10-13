@@ -8,6 +8,7 @@ use App\Modules\Billing\Domain\Contracts\BillingRun;
 use App\Modules\Billing\Domain\Contracts\ProrationPlanner;
 use App\Modules\Billing\Domain\Documents\DocumentStatus;
 use App\Modules\Billing\Domain\Documents\LineKind;
+use App\Modules\Billing\Domain\Proration\ProrationLine;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\PriceRef;
 use App\Modules\Metering\Domain\Contracts\UsageRecords;
@@ -106,9 +107,243 @@ final class DatabaseBillingRun implements BillingRun
             }
         }
 
+        // Advance billing (HUMAN-QUEUE #119 (a)) AFTER the period ends above:
+        // a period that closed has just been rolled, and the period it rolled
+        // into is billed on this same pass rather than an hour later.
+        //
+        // Not run items. The selection is a frontier on the subscription, so
+        // a restarted pass reads what is left without a list of its own — and
+        // a run item per subscription per period start would be a second row
+        // keyed by a customer for every row the period end already writes.
+        if ($this->inAdvance()) {
+            $moment = Date::now()->max($scheduledFor);
+
+            foreach ($this->subscriptions->dueForAdvanceBilling($moment) as $subscriptionId) {
+                try {
+                    if ($this->billAhead($runId, $subscriptionId, $moment)) {
+                        $raised++;
+                    }
+                } catch (Throwable $e) {
+                    // The same boundary as above: one customer's failure must
+                    // not leave the rest of the tenant unbilled. Selected again
+                    // next hour — the frontier did not move.
+                    Log::warning('ventPay advance billing skipped one subscription.', [
+                        'exception' => $e::class,
+                        'trace_id' => $this->trace->id(),
+                        'subscription_id' => $subscriptionId,
+                    ]);
+                }
+            }
+        }
+
         $this->closeRun($runId);
 
         return $raised;
+    }
+
+    /**
+     * Raises the running period's document at its start (HUMAN-QUEUE #119 (a)).
+     *
+     * The fee is the whole period at the plan in force when it began — the
+     * same recurring line the period end would have raised — plus the
+     * proration of changes made in the period before, which were made after
+     * that period's own document was raised. Every change is billed once,
+     * on the first document raised after it.
+     *
+     * The period end still closes and rolls it: it finds this document,
+     * settles the frontier and moves on (`billOne()`, "document already
+     * raised"). A metered price is left to the period end entirely.
+     */
+    private function billAhead(string $runId, string $subscriptionId, Carbon $moment): bool
+    {
+        return (bool) $this->database->connection()->transaction(function () use ($runId, $subscriptionId, $moment): bool {
+            // Held, and asked again: two passes must not both see the period
+            // as unbilled. The unique index stops the second document either
+            // way; the lock is what stops the second one being attempted.
+            $subscription = $this->subscriptions->lockAndFind($subscriptionId);
+            $period = new Period($subscription->currentPeriodStart, $subscription->currentPeriodEnd);
+
+            if ($subscription->state !== SubscriptionState::Active
+                || $subscription->endedAt !== null
+                || $period->start->greaterThan($moment)
+                || ! $period->end->greaterThan($moment)
+                || ($subscription->advanceBilledPeriodStart !== null
+                    && ! $subscription->advanceBilledPeriodStart->lessThan($period->start))) {
+                return false;
+            }
+
+            if ($this->subscriptions->hasScheduleDueBy($subscriptionId, $period->start)) {
+                // A change scheduled for this boundary has not been applied
+                // yet — the lifecycle sweep runs after this pass. Billing now
+                // prices the period at the plan the customer is leaving, and
+                // nothing afterwards corrects it: a change AT the period's
+                // start prorates to nothing. Not marked, so the next pass
+                // bills it on the new plan; a schedule the sweep gives up on
+                // stops holding it.
+                return false;
+            }
+
+            if ($this->opensOnUsagePrice($subscription, $period) || $this->documentExists($subscription->id, $period)) {
+                // Metered: usage is only known at the end. Already raised: by
+                // the period end of a pass that ran before this mode was on,
+                // or by an operator. Either way nothing to raise now, and the
+                // mark stops the hourly selection asking again.
+                $this->subscriptions->billedInAdvance($subscriptionId, $period->start);
+
+                return false;
+            }
+
+            $currency = $this->currencies->get($subscription->currency);
+            $documentId = $this->raiseDocument(
+                $runId,
+                $subscription,
+                $period,
+                [...$this->advanceFeeLines($subscription, $period), ...$this->carriedProrationLines($subscription)],
+                inAdvance: true,
+            );
+
+            $this->subscriptions->billedInAdvance($subscriptionId, $period->start);
+
+            return $documentId !== null;
+        });
+    }
+
+    private function inAdvance(): bool
+    {
+        return config('ventpay.billing.timing') === 'advance';
+    }
+
+    private function opensOnUsagePrice(SubscriptionRef $subscription, Period $period): bool
+    {
+        $phases = $this->subscriptions->phasesIn($subscription->id, $period->start, $period->end);
+
+        if ($phases === []) {
+            return false;
+        }
+
+        return $this->catalogue->priceFor(
+            $phases[0]->planVersionId,
+            $subscription->currency,
+            $subscription->billingInterval,
+            $subscription->intervalCount,
+        )->definition->model->isUsageBased();
+    }
+
+    /**
+     * The whole period's fee, at the plan in force when the period began.
+     *
+     * Never shortened: nothing has been served yet, and a cancellation later
+     * in the period does not take it back — that is a refund, and a refund is
+     * a person's decision (ÁSZF), not the run's.
+     *
+     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>
+     */
+    private function advanceFeeLines(SubscriptionRef $subscription, Period $period): array
+    {
+        $phases = $this->subscriptions->phasesIn($subscription->id, $period->start, $period->end);
+
+        if ($phases === []) {
+            return [];
+        }
+
+        $opening = $phases[0];
+        $price = $this->catalogue->priceFor(
+            $opening->planVersionId,
+            $subscription->currency,
+            $subscription->billingInterval,
+            $subscription->intervalCount,
+        );
+
+        if ($price->amount === null) {
+            return [];
+        }
+
+        return [[
+            'kind' => LineKind::Subscription,
+            'quantity' => $opening->quantity,
+            'unit' => $price->amount,
+            'amount' => $price->amount->times($opening->quantity),
+            'period_start' => $period->start,
+            'period_end' => $period->end,
+            // The period's own start, as in arrears: the fee is for the
+            // period, and the rate in force when it began applies.
+            'tax_point_at' => $period->start,
+            'plan_version_id' => $opening->planVersionId,
+        ]];
+    }
+
+    /**
+     * The proration of changes made in the period that just closed — unless a
+     * document already carries it.
+     *
+     * Asked of the documents, not of the timing. A period billed in arrears
+     * carries its own proration on its own document; a period billed in
+     * advance cannot, because the changes came after it. Asking "is there a
+     * proration line dated inside that period already" bills each change
+     * exactly once whichever way the period was billed — including across a
+     * switch between the two modes.
+     *
+     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>
+     */
+    private function carriedProrationLines(SubscriptionRef $subscription): array
+    {
+        if ($subscription->previousPeriodStart === null) {
+            return [];
+        }
+
+        $previous = new Period($subscription->previousPeriodStart, $subscription->currentPeriodStart);
+
+        if ($this->prorationBilledWithin($subscription->id, $previous)) {
+            return [];
+        }
+
+        return $this->prorationRows($this->proration->forRecordedChange($subscription->id, $previous)->lines);
+    }
+
+    private function prorationBilledWithin(string $subscriptionId, Period $period): bool
+    {
+        return $this->table('billing_document_lines')
+            ->join('billing_documents', 'billing_documents.id', '=', 'billing_document_lines.billing_document_id')
+            ->where('billing_documents.subscription_id', $subscriptionId)
+            // Voided ones count too: a change billed on a document that was
+            // later withdrawn is a person's to re-bill, the same as the month
+            // itself (the run never makes up a voided period on its own).
+            ->whereIn('billing_document_lines.kind', [LineKind::ProrationCredit->value, LineKind::ProrationDebit->value])
+            ->where('billing_document_lines.period_start', '>=', $period->start)
+            ->where('billing_document_lines.period_start', '<', $period->end)
+            ->exists();
+    }
+
+    /**
+     * A period billed in advance that ends with nothing after it — cancelled,
+     * or ending at the boundary — has no next document for its changes to be
+     * carried to. Said out loud, once (the frontier settles right after), so
+     * that a person raises the correction: a downgrade's credit is the
+     * customer's money.
+     */
+    private function warnUnbilledProration(SubscriptionRef $subscription, Carbon $servedEnd): void
+    {
+        $full = new Period($subscription->currentPeriodStart, $subscription->currentPeriodEnd);
+
+        if ($this->prorationBilledWithin($subscription->id, $full)) {
+            return;
+        }
+
+        $result = $servedEnd->lessThan($full->end)
+            ? $this->proration->forServedWindow($subscription->id, $full, $servedEnd)
+            : $this->proration->forRecordedChange($subscription->id, $full);
+
+        if ($result->lines === []) {
+            return;
+        }
+
+        Log::warning('ventPay could not bill a proration: the period was billed in advance and no later period follows.', [
+            'subscription_id' => $subscription->id,
+            'period_start' => $full->start->toIso8601String(),
+            'line_count' => count($result->lines),
+            'net_minor' => array_sum(array_map(fn ($line): int => $line->amount->amountMinor, $result->lines)),
+            'currency' => $subscription->currency,
+        ]);
     }
 
     /**
@@ -320,6 +555,19 @@ final class DatabaseBillingRun implements BillingRun
                 // rolling back one savepoint per already-billed subscription
                 // — ten thousand exceptions on a nightly retry, which is
                 // where the ten-minute budget goes.
+                if ($subscription->state->isTerminal() || $subscription->cancelAtPeriodEnd) {
+                    try {
+                        $this->warnUnbilledProration($subscription, $servedEnd);
+                    } catch (Throwable $e) {
+                        // A diagnostic must never hold the period open: the
+                        // frontier has to settle below whatever this says.
+                        Log::warning('ventPay could not check a final period for unbilled proration.', [
+                            'subscription_id' => $subscription->id,
+                            'exception' => $e::class,
+                        ]);
+                    }
+                }
+
                 $this->settle($subscriptionId, $subscription, $servedEnd);
                 $this->markItem($runId, $subscriptionId, 'skipped', skipReason: 'document already raised');
 
@@ -503,7 +751,10 @@ final class DatabaseBillingRun implements BillingRun
         $this->subscriptions->advancePeriod($subscriptionId);
     }
 
-    private function raiseDocument(string $runId, SubscriptionRef $subscription, Period $closing): ?string
+    /**
+     * @param  list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string, meter_key?: string, usage_record_ids?: list<string>}>|null  $lines  null: the closing period's own lines
+     */
+    private function raiseDocument(string $runId, SubscriptionRef $subscription, Period $closing, ?array $lines = null, bool $inAdvance = false): ?string
     {
         if ($this->database->connection()->transactionLevel() === 0) {
             // The document and the mark that says which usage it billed have
@@ -519,7 +770,15 @@ final class DatabaseBillingRun implements BillingRun
         $id = (string) Str::uuid();
         $now = Date::now();
 
-        $lines = $this->linesFor($subscription, $closing, $currency);
+        // Whatever the mode, the period before's changes ride along if no
+        // document carries them yet: a period billed in advance cannot carry
+        // its own, and the mode may have changed since — advance to arrears
+        // lost them silently otherwise. Deduplicated on the documents, so a
+        // period billed in arrears (which carries its own) adds nothing.
+        $lines ??= [
+            ...$this->linesFor($subscription, $closing, $currency),
+            ...$this->carriedProrationLines($subscription),
+        ];
 
         if ($lines === []) {
             // No phase in the period, or a plan with no periodic amount. A
@@ -652,8 +911,12 @@ final class DatabaseBillingRun implements BillingRun
                 // Where this leaves the subscription's settled-up-to mark.
                 // Without it, a document later voided leaves no trace of how
                 // the frontier moved, and "what is still owed" becomes a
-                // question nobody can answer from the record.
-                'billed_through' => $closing->end->toIso8601String(),
+                // question nobody can answer from the record. An advance
+                // document moves a different mark — the period end still
+                // settles this one.
+                ...($inAdvance
+                    ? ['billed_in_advance_from' => $closing->start->toIso8601String()]
+                    : ['billed_through' => $closing->end->toIso8601String()]),
             ],
         );
 
@@ -885,31 +1148,42 @@ final class DatabaseBillingRun implements BillingRun
             ? $this->proration->forServedWindow($subscription->id, $full, $closing->end)
             : $this->proration->forRecordedChange($subscription->id, $full);
 
-        foreach ($proration->lines as $line) {
-            $lines[] = [
-                'kind' => LineKind::fromProration($line->kind),
-                // One, and the unit is the whole amount. The proration is
-                // already multiplied by the seats and then cut to the days
-                // left, so there is no unit price left in it that times the
-                // seat count gives the amount — and a line claiming otherwise
-                // is one the invoicer would re-price by its own arithmetic.
-                // The seat count for the period lives on the phase, and how a
-                // fiscal document should present it is the invoicer's format
-                // question (BACKLOG).
-                'quantity' => 1,
-                'unit' => $line->amount,
-                'amount' => $line->amount,
-                'period_start' => $line->periodStart,
-                'period_end' => $line->periodEnd,
-                // Carried from the proration, not recomputed: the credit's
-                // tax point is the original transaction's and the charge's is
-                // the day of the change, and that difference is the point.
-                'tax_point_at' => $line->taxPointAt,
-                'plan_version_id' => $line->planVersionId,
-            ];
+        foreach ($this->prorationRows($proration->lines) as $row) {
+            $lines[] = $row;
         }
 
         return $lines;
+    }
+
+    /**
+     * Proration lines as document rows.
+     *
+     * @param  list<ProrationLine>  $lines
+     * @return list<array{kind: LineKind, quantity: int, unit: Money, amount: Money, period_start: Carbon, period_end: Carbon, tax_point_at: Carbon, plan_version_id: ?string}>
+     */
+    private function prorationRows(array $lines): array
+    {
+        return array_map(fn (ProrationLine $line): array => [
+            'kind' => LineKind::fromProration($line->kind),
+            // One, and the unit is the whole amount. The proration is
+            // already multiplied by the seats and then cut to the days
+            // left, so there is no unit price left in it that times the
+            // seat count gives the amount — and a line claiming otherwise
+            // is one the invoicer would re-price by its own arithmetic.
+            // The seat count for the period lives on the phase, and how a
+            // fiscal document should present it is the invoicer's format
+            // question (BACKLOG).
+            'quantity' => 1,
+            'unit' => $line->amount,
+            'amount' => $line->amount,
+            'period_start' => $line->periodStart,
+            'period_end' => $line->periodEnd,
+            // Carried from the proration, not recomputed: the credit's
+            // tax point is the original transaction's and the charge's is
+            // the day of the change, and that difference is the point.
+            'tax_point_at' => $line->taxPointAt,
+            'plan_version_id' => $line->planVersionId,
+        ], $lines);
     }
 
     private function documentExists(string $subscriptionId, Period $closing): bool

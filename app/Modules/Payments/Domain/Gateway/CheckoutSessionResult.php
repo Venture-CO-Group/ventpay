@@ -18,5 +18,10 @@ final readonly class CheckoutSessionResult
         /** The card-saving operation inside the session, once there is one. */
         public ?string $setupReference,
         public ?Carbon $expiresAt,
+        /**
+         * Whether the customer accepted the terms on the page — asked of the
+         * provider, never assumed from having asked (HUMAN-QUEUE #113).
+         */
+        public bool $termsAccepted = false,
     ) {}
 }

@@ -13,6 +13,7 @@ use App\Modules\Payments\Domain\Contracts\Checkouts;
 use App\Modules\Platform\Http\Problem\Problem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
 /**
@@ -55,7 +56,25 @@ final class CheckoutSessionController
             'billing.billing_address.locality' => ['sometimes', 'string', 'max:120'],
             'billing.billing_address.postal_code' => ['sometimes', 'string', 'max:32'],
             'billing.billing_address.country' => ['sometimes', 'string', 'size:2'],
+            // A business buyer (owner decision, 2026-10-13, HUMAN-QUEUE #119
+            // (b)): the invoice is made out to the company, under its tax
+            // number. `venture:company` claim names.
+            'billing.company_name' => ['sometimes', 'string', 'max:255'],
+            'billing.tax_number' => ['sometimes', 'string', 'max:32'],
+            'billing.eu_vat_number' => ['sometimes', 'string', 'max:20', 'regex:/^[A-Za-z]{2}[0-9A-Za-z+*.]{2,12}$/'],
         ]);
+
+        $taxNumber = $validated['billing']['tax_number'] ?? null;
+        $billingCountry = strtoupper((string) ($validated['billing']['billing_address']['country'] ?? ''));
+
+        if (is_string($taxNumber) && $billingCountry === 'HU' && preg_match('/^\d{8}-\d-\d{2}$/', trim($taxNumber)) !== 1) {
+            // A Hungarian adószám goes onto the invoice as it is; a malformed
+            // one would be refused by the invoicer only after the card was
+            // charged.
+            throw ValidationException::withMessages([
+                'billing.tax_number' => 'A Hungarian tax number has the form 12345678-1-12.',
+            ]);
+        }
 
         $currency = strtoupper($validated['currency']);
         $interval = $validated['interval'] ?? 'month';
@@ -78,14 +97,15 @@ final class CheckoutSessionController
         $customer = $this->customers->findByExternalRef($validated['customer_ref']);
 
         if ($customer === null) {
-            $name = $validated['customer']['name'] ?? null;
+            // A company buys under its own name: that is the invoice's buyer.
+            $name = $validated['billing']['company_name'] ?? $validated['customer']['name'] ?? null;
 
             if (! is_string($name) || trim($name) === '') {
                 return Problem::response(
                     status: 422,
                     type: 'customer-name-required',
                     title: 'A new customer needs a name.',
-                    detail: 'The customer_ref is unknown in this tenant; send customer.name to create it.',
+                    detail: 'The customer_ref is unknown in this tenant; send customer.name (or billing.company_name) to create it.',
                 );
             }
 

@@ -7,8 +7,10 @@ namespace App\Modules\Billing\Application;
 use App\Modules\Billing\Domain\Checkout\SubscriptionAlreadyHeld;
 use App\Modules\Billing\Domain\Checkout\SubscriptionCheckout;
 use App\Modules\Customers\Domain\Contracts\Customers;
+use App\Modules\Customers\Domain\TaxIdentityRef;
 use App\Modules\Identity\Domain\Oidc\BillingProfile;
 use App\Modules\Payments\Domain\Contracts\Checkouts;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Subscriptions\Domain\Contracts\Subscriptions;
 use App\Modules\Subscriptions\Domain\SubscriptionRef;
 use App\Modules\Subscriptions\Domain\SubscriptionState;
@@ -23,8 +25,9 @@ use Illuminate\Support\Str;
  * The page saves a card and charges nothing. The subscription is created
  * `incomplete` and becomes `active` when the provider confirms the card and
  * the consent — the "first payment" of specifikáció 9.1 is, in setup mode,
- * the authority to charge; the first charge itself is the billing cycle's,
- * at the end of the period, like every later one. Without a confirmed card
+ * the authority to charge; the first charge itself is the billing cycle's —
+ * right after activation when billing in advance, at the end of the period
+ * in arrears. Without a confirmed card
  * the subscription expires as `incomplete_expired` and entitles nobody.
  */
 final readonly class SubscriptionCheckouts
@@ -36,6 +39,7 @@ final readonly class SubscriptionCheckouts
         private Subscriptions $subscriptions,
         private Checkouts $checkouts,
         private DatabaseManager $database,
+        private TenantContext $tenants,
     ) {}
 
     public function start(
@@ -94,7 +98,7 @@ final readonly class SubscriptionCheckouts
         return new SubscriptionCheckout(
             $checkout,
             $subscription,
-            $this->customers->billingCountry($customerId) === null ? ['billing_address'] : [],
+            $this->missingBilling($customerId, $billing),
         );
     }
 
@@ -110,7 +114,7 @@ final readonly class SubscriptionCheckouts
             return;
         }
 
-        $this->database->connection()->transaction(function () use ($checkoutId, $subscriptionId): void {
+        $activated = (bool) $this->database->connection()->transaction(function () use ($checkoutId, $subscriptionId): bool {
             $subscription = $this->subscriptions->find($subscriptionId);
 
             // The same lock `start()` takes, and the same question asked
@@ -128,11 +132,11 @@ final readonly class SubscriptionCheckouts
                     'subscription_id' => $subscriptionId,
                 ]);
 
-                return;
+                return false;
             }
 
             if ($subscription->state !== SubscriptionState::Incomplete) {
-                return;
+                return false;
             }
 
             foreach ($this->subscriptions->forCustomer($subscription->customerId) as $held) {
@@ -143,12 +147,22 @@ final readonly class SubscriptionCheckouts
                         'running_subscription_id' => $held->id,
                     ]);
 
-                    return;
+                    return false;
                 }
             }
 
             $this->subscriptions->transition($subscriptionId, SubscriptionState::Active, 'checkout:'.$checkoutId);
+
+            return true;
         });
+
+        if ($activated && config('ventpay.billing.timing') === 'advance') {
+            // Paid up front (HUMAN-QUEUE #119 (a)): the first period is billed
+            // and charged now, not at the next hourly pass. Queued, after the
+            // activation has committed — the pass must see the subscription
+            // active — one waiting per tenant (BillTenantNow).
+            BillTenantNow::dispatch($this->tenants->id())->afterCommit();
+        }
     }
 
     private function subscriptionOf(string $clientReference): ?string
@@ -169,7 +183,11 @@ final readonly class SubscriptionCheckouts
      */
     private function prefillBilling(string $customerId, string $currency, ?BillingProfile $billing, ?string $invoiceEmail): void
     {
-        if ($this->customers->billingCountry($customerId) !== null) {
+        $known = $this->customers->billingCountry($customerId);
+
+        if ($known !== null) {
+            $this->completeCompanyIdentity($customerId, $known, $billing);
+
             return;
         }
 
@@ -188,6 +206,98 @@ final readonly class SubscriptionCheckouts
             $address['street_address'] ?? null,
         );
 
-        $this->customers->setBillingProfile($customerId, $currency, $addressId, null, $invoiceEmail);
+        $this->customers->setBillingProfile(
+            $customerId,
+            $currency,
+            $addressId,
+            $this->recordTaxIdentities($customerId, $country, $billing),
+            $invoiceEmail,
+        );
+    }
+
+    /**
+     * A business buyer's tax numbers (HUMAN-QUEUE #119 (b)), and which one the
+     * invoice is made out under.
+     *
+     * Both are kept when both are given. The profile points at the national
+     * number for a Hungarian buyer — a domestic invoice carries the adószám —
+     * and at the community VAT number for anyone else, which is the one a
+     * cross-border reverse charge rests on. "HU" is the invoicer's
+     * jurisdiction (Számlázz.hu), not a tax rule. Recorded unvalidated, like
+     * every tax identity (specifikáció 11.3).
+     */
+    private function recordTaxIdentities(string $customerId, string $country, ?BillingProfile $billing): ?string
+    {
+        $community = null;
+        $national = null;
+
+        if ($billing?->euVatNumber !== null) {
+            $vat = strtoupper(str_replace(' ', '', $billing->euVatNumber));
+            $prefix = substr($vat, 0, 2);
+            // Greece's VAT numbers say EL, its country code GR.
+            $community = $this->customers->setTaxIdentity($customerId, 'eu_vat', $vat, $prefix === 'EL' ? 'GR' : $prefix);
+        }
+
+        if ($billing?->taxNumber !== null) {
+            $national = $this->customers->setTaxIdentity($customerId, 'tax_number', $billing->taxNumber, $country);
+        }
+
+        return $country === 'HU' ? ($national ?? $community) : ($community ?? $national);
+    }
+
+    /**
+     * A known customer's profile gains the company's tax number — only when
+     * it has none yet, and only when the customer already IS that company.
+     * The invoice is made out to the customer's name; a private person's
+     * name above a company's tax number would be an invoice to nobody, and
+     * renaming a customer is not something a checkout decides.
+     */
+    private function completeCompanyIdentity(string $customerId, string $country, ?BillingProfile $billing): void
+    {
+        if ($billing?->companyName === null
+            || $this->customers->billingTaxIdentity($customerId) !== null
+            || $this->customers->find($customerId)->name !== $billing->companyName) {
+            return;
+        }
+
+        $identityId = $this->recordTaxIdentities($customerId, $country, $billing);
+
+        if ($identityId !== null) {
+            $this->customers->attachTaxIdentity($customerId, $identityId);
+        }
+    }
+
+    private function invoiceable(?TaxIdentityRef $identity): bool
+    {
+        if ($identity === null) {
+            return false;
+        }
+
+        $hungarian = strtoupper($identity->country) === 'HU';
+
+        return ($identity->kind === 'tax_number' && $hungarian) || ($identity->kind === 'eu_vat' && ! $hungarian);
+    }
+
+    /**
+     * What the invoice still lacks: the address for anyone, and — for a buyer
+     * who named a company — a tax number the invoice can carry. The same
+     * reading the invoice makes: a Hungarian company needs its adószám, a
+     * company elsewhere its community VAT number.
+     *
+     * @return list<string>
+     */
+    private function missingBilling(string $customerId, ?BillingProfile $billing): array
+    {
+        $missing = [];
+
+        if ($this->customers->billingCountry($customerId) === null) {
+            $missing[] = 'billing_address';
+        }
+
+        if ($billing?->companyName !== null && ! $this->invoiceable($this->customers->billingTaxIdentity($customerId))) {
+            $missing[] = 'tax_number';
+        }
+
+        return $missing;
     }
 }

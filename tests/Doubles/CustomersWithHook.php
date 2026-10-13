@@ -55,6 +55,11 @@ final class CustomersWithHook implements Customers
         return $this->inner->setTaxIdentity($customerId, $kind, $value, $country);
     }
 
+    public function attachTaxIdentity(string $customerId, string $taxIdentityId): void
+    {
+        $this->inner->attachTaxIdentity($customerId, $taxIdentityId);
+    }
+
     public function setBillingProfile(
         string $customerId,
         string $currency,

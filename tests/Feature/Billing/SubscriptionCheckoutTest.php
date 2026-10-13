@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Billing\Application\BillTenantNow;
 use App\Modules\Catalog\Domain\Contracts\Catalogue;
 use App\Modules\Catalog\Domain\Pricing\PricingModel;
 use App\Modules\Customers\Domain\Contracts\Customers;
@@ -141,6 +142,7 @@ function checkout_provider(string $sessionStatus = 'open', array $setup = []): v
             'id' => substr($request->url(), strrpos($request->url(), '/') + 1), 'object' => 'checkout.session', 'mode' => 'setup',
             'status' => test()->providerSession, 'url' => null, 'customer' => test()->providerSetup['customer'] ?? 'cus_Pr0beCustomer01',
             'setup_intent' => test()->providerSession === 'complete' ? 'seti_Pr0be01' : null, 'expires_at' => 1_792_000_000,
+            'consent' => test()->providerSetup['consent'] ?? null,
         ]),
         'api.stripe.com/v1/checkout/sessions' => function () {
             $id = test()->sessionsCreated++ === 0 ? 'cs_test_Pr0be01' : 'cs_test_Pr0be0'.test()->sessionsCreated;
@@ -247,6 +249,186 @@ it('a kártya mentése után — a webhookot visszakérdezve — a kártya, a ma
 
     expect(DB::table('payment_methods')->count())->toBe(1)
         ->and(DB::table('mandates')->count())->toBe(1);
+});
+
+it('előre fizetésnél a kártya megerősítése után azonnal számláz — nem a következő órás futásig vár', function (string $timing, int $queued) {
+    // Tulajdonosi döntés (2026-10-13, #119 (a)): az első periódus a
+    // checkoutkor fizetendő. Az aktiválás után a bérlő számlázási futása
+    // rögtön sorba kerül; utólagos módban nincs mit előre számlázni.
+    config(['ventpay.billing.timing' => $timing]);
+    Queue::fake();
+
+    checkout_provider();
+    $started = checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)->json('data');
+
+    checkout_provider('complete');
+    checkout_webhook('checkout.session.completed', ['id' => 'cs_test_Pr0be01', 'object' => 'checkout.session']);
+
+    $this->context->forget();
+    app(RelayOutbox::class)->handle();
+    $this->context->bind($this->tenant->id);
+
+    expect(app(Subscriptions::class)->find((string) $started['subscription_id'])->state)->toBe(SubscriptionState::Active);
+
+    Queue::assertPushed(BillTenantNow::class, $queued);
+
+    if ($queued > 0) {
+        Queue::assertPushed(BillTenantNow::class, fn (BillTenantNow $job): bool => $job->tenantId === test()->tenant->id);
+    }
+})->with([
+    'advance' => ['advance', 1],
+    'arrears' => ['arrears', 0],
+]);
+
+it('céges vevőnél a cégnév a vevő neve, az adószám a számlázási profilon — belföldön a magyar adószám', function () {
+    // Tulajdonosi döntés (2026-10-13, #119 (b)): a checkout átviszi a
+    // cégnevet és az adószámot, ha van.
+    checkout_provider();
+
+    $body = checkout_body(['customer_ref' => 'ventmail:ws_b2b']);
+    $body['billing'] += ['company_name' => 'Példa Kft.', 'tax_number' => '12345678-2-13', 'eu_vat_number' => 'HU12345678'];
+
+    $started = checkout_request('/v1/checkout-sessions', $body, $this->tenant->id)->assertCreated()->json('data');
+
+    $this->context->bind($this->tenant->id);
+    $customers = app(Customers::class);
+    $customerId = (string) $started['customer_id'];
+
+    expect($customers->find($customerId)->name)->toBe('Példa Kft.')
+        ->and($customers->billingTaxIdentity($customerId)?->kind)->toBe('tax_number')
+        ->and($customers->billingTaxIdentity($customerId)?->value)->toBe('12345678-2-13')
+        ->and(DB::table('tax_identities')->where('customer_id', $customerId)->pluck('kind')->sort()->values()->all())->toBe(['eu_vat', 'tax_number'])
+        ->and($started['billing_missing'])->toBe([]);
+});
+
+it('külföldi céges vevőnél a közösségi adószám a profilon', function () {
+    checkout_provider();
+
+    $body = checkout_body(['customer_ref' => 'ventmail:ws_de']);
+    $body['billing'] = ['billing_address' => ['country' => 'DE', 'postal_code' => '10115', 'locality' => 'Berlin', 'street_address' => 'Unter den Linden 1'],
+        'company_name' => 'Beispiel GmbH', 'tax_number' => '27/123/45678', 'eu_vat_number' => 'DE123456789'];
+
+    $started = checkout_request('/v1/checkout-sessions', $body, $this->tenant->id)->assertCreated()->json('data');
+
+    $this->context->bind($this->tenant->id);
+    $identity = app(Customers::class)->billingTaxIdentity((string) $started['customer_id']);
+
+    expect($identity?->kind)->toBe('eu_vat')
+        ->and($identity?->value)->toBe('DE123456789')
+        ->and($identity?->country)->toBe('DE');
+});
+
+it('cégnév adószám nélkül: a checkout elindul, és a hiányt jelzi', function () {
+    checkout_provider();
+
+    $noTax = checkout_body(['customer_ref' => 'ventmail:ws_notax']);
+    $noTax['billing'] += ['company_name' => 'Adószám Nélküli Kft.'];
+
+    expect(checkout_request('/v1/checkout-sessions', $noTax, $this->tenant->id, 'key-notax')->assertCreated()->json('data.billing_missing'))->toBe(['tax_number']);
+});
+
+it('magyar cég csak közösségi adószámmal: a hiányzó magyar adószámot jelzi', function () {
+    checkout_provider();
+
+    $body = checkout_body(['customer_ref' => 'ventmail:ws_hu_vat']);
+    $body['billing'] += ['company_name' => 'Példa Kft.', 'eu_vat_number' => 'HU12345678'];
+
+    expect(checkout_request('/v1/checkout-sessions', $body, $this->tenant->id)->assertCreated()->json('data.billing_missing'))->toBe(['tax_number']);
+});
+
+it('meglévő céges vevő adószám nélküli profilja a checkoutból megkapja az adószámot', function () {
+    checkout_provider();
+
+    $this->context->bind($this->tenant->id);
+    $customers = app(Customers::class);
+    $customer = $customers->create('Példa Kft.', null, 'ventmail:ws_known');
+    $address = $customers->setBillingAddress($customer->id, 'HU', '2162', 'Őrbottyán', 'Tó utca 1.');
+    $customers->setBillingProfile($customer->id, 'HUF', $address);
+    $this->context->forget();
+
+    $body = checkout_body(['customer_ref' => 'ventmail:ws_known']);
+    $body['billing'] += ['company_name' => 'Példa Kft.', 'tax_number' => '12345678-2-13'];
+
+    $started = checkout_request('/v1/checkout-sessions', $body, $this->tenant->id)->assertCreated()->json('data');
+
+    $this->context->bind($this->tenant->id);
+
+    expect($customers->billingTaxIdentity($customer->id)?->value)->toBe('12345678-2-13')
+        ->and($customers->billingAddress($customer->id)?->city)->toBe('Őrbottyán')
+        ->and($started['billing_missing'])->toBe([]);
+});
+
+it('magánszemély nevű meglévő vevőre nem tesz céges adószámot', function () {
+    checkout_provider();
+
+    $this->context->bind($this->tenant->id);
+    $customers = app(Customers::class);
+    $customer = $customers->create('Kovács Anna', null, 'ventmail:ws_person');
+    $address = $customers->setBillingAddress($customer->id, 'HU', '2162', 'Őrbottyán', 'Tó utca 1.');
+    $customers->setBillingProfile($customer->id, 'HUF', $address);
+    $this->context->forget();
+
+    $body = checkout_body(['customer_ref' => 'ventmail:ws_person']);
+    $body['billing'] += ['company_name' => 'Példa Kft.', 'tax_number' => '12345678-2-13'];
+
+    $started = checkout_request('/v1/checkout-sessions', $body, $this->tenant->id)->assertCreated()->json('data');
+
+    $this->context->bind($this->tenant->id);
+
+    expect($customers->billingTaxIdentity($customer->id))->toBeNull()
+        ->and($started['billing_missing'])->toBe(['tax_number']);
+});
+
+it('a hibás formájú magyar adószámot elutasítja, mielőtt bármit írna', function () {
+    $body = checkout_body(['customer_ref' => 'ventmail:ws_badhu']);
+    $body['billing'] += ['company_name' => 'Példa Kft.', 'tax_number' => '1234'];
+
+    checkout_request('/v1/checkout-sessions', $body, $this->tenant->id)->assertStatus(422);
+
+    $this->context->bind($this->tenant->id);
+    expect(app(Customers::class)->findByExternalRef('ventmail:ws_badhu'))->toBeNull();
+});
+
+it('a hibás közösségi adószámot elutasítja', function () {
+    $body = checkout_body(['customer_ref' => 'ventmail:ws_bad']);
+    $body['billing'] += ['eu_vat_number' => 'nem adószám'];
+
+    checkout_request('/v1/checkout-sessions', $body, $this->tenant->id)->assertStatus(422);
+});
+
+it('beállított ÁSZF-címmel az oldal az ÁSZF elfogadását kéri, verzióval — és a visszakérdezett elfogadást rögzíti', function () {
+    config(['ventpay.payments.terms.url' => 'https://ventureco.app/aszf']);
+    checkout_provider();
+
+    checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)->assertCreated();
+
+    Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/v1/checkout/sessions')
+        && $request['consent_collection']['terms_of_service'] === 'required'
+        && str_contains((string) $request['custom_text']['submit']['message'], 'Terms of Service (version 2026-10-13)')
+        && str_contains((string) $request['custom_text']['terms_of_service_acceptance']['message'], '(https://ventureco.app/aszf) (version 2026-10-13)'));
+
+    checkout_provider('complete', ['consent' => ['terms_of_service' => 'accepted']]);
+    checkout_webhook('checkout.session.completed', ['id' => 'cs_test_Pr0be01', 'object' => 'checkout.session']);
+
+    $this->context->bind($this->tenant->id);
+
+    expect(DB::table('mandates')->value('text_version'))->toBe('hosted-card-setup-2026-10b')
+        ->and(DB::table('audit_logs')->where('action', 'checkout.completed')->value('changes'))->toContain('"terms_version": "2026-10-13"');
+});
+
+it('ÁSZF nélkül a mandátum nem hivatkozik ÁSZF-verzióra', function () {
+    checkout_provider();
+    checkout_request('/v1/checkout-sessions', checkout_body(), $this->tenant->id)->assertCreated();
+
+    Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/v1/checkout/sessions')
+        && ! str_contains((string) $request['custom_text']['submit']['message'], 'version'));
+
+    checkout_provider('complete');
+    checkout_webhook('checkout.session.completed', ['id' => 'cs_test_Pr0be01', 'object' => 'checkout.session']);
+
+    $this->context->bind($this->tenant->id);
+
+    expect(DB::table('mandates')->value('text_version'))->toBe('hosted-card-setup-2026-10');
 });
 
 it('egy vevőnek módonként egy szolgáltatói ügyfele van — a teszt módú nem él tovább élesben', function () {
