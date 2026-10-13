@@ -273,6 +273,31 @@ it('wizardEnabled a kapcsolóval egyezik — alapból KI, a config bekapcsolás�
         ->assertInertia(fn ($page) => $page->where('wizardEnabled', true));
 });
 
+it('a shell minden képernyőn tudja a bérlőt, a választható bérlőket, a verziót és a módot', function () {
+    // A felső sáv bérlőváltója és mód-jelzője minden képernyőn ott van, nem
+    // csak a dashboardon (2026-10-13, design a család mintájára).
+    config()->set('ventpay.version', 'v9.9.9');
+
+    $this->withSession(signed_in(tenantId: $this->tenant->id))
+        ->get('/admin/subscriptions')
+        ->assertInertia(fn ($page) => $page
+            ->where('shell.version', 'v9.9.9')
+            ->where('shell.mode', 'test')
+            ->where('shell.tenant.id', $this->tenant->id)
+            ->where('shell.tenant.slug', $this->tenant->slug)
+            ->has('shell.tenants', 1)
+            ->where('shell.tenants.0.slug', $this->tenant->slug)
+        );
+});
+
+it('bejelentkezés nélkül a shell nem mond semmit a bérlőkről', function () {
+    $this->get('/admin')->assertRedirect();
+
+    $this->post('/admin/tenant')
+        ->assertStatus(401)
+        ->assertInertia(fn ($page) => $page->where('shell', null));
+});
+
 it('identity.isOwner és identity.isAdmin a szerepkör-rangsort tükrözi', function () {
     // `isAdmin` admin ÉS owner alatt is igaz (a rangsor felfelé teljesít,
     // ugyanúgy, ahogy a fenti "FELFELÉ teljesít" teszt méri) — ez az, ami a

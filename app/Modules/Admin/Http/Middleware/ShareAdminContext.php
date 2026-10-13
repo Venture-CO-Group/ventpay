@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Http\Middleware;
 
+use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Domain\AdminRole;
 use App\Modules\Identity\Domain\SsoIdentity;
 use Closure;
@@ -102,6 +103,40 @@ final class ShareAdminContext extends Middleware
             // not offer a link that leads nowhere. Reading the same switch
             // `LiveSwitches` reads, never a second source of truth for it.
             'wizardEnabled' => Config::get('ventpay.live.wizard') === true,
+            // What the top bar shows on every screen: the tenant in view and
+            // the ones to switch to, the build and whether money is real.
+            // Only for a signed-in person — a refusal page names no tenant.
+            // Slugs, as the selector already shows them; the version and
+            // the mode are what /health tells anybody anyway.
+            'shell' => $identity === null ? null : fn (): array => $this->shell(),
         ]);
+    }
+
+    /**
+     * @return array{version: string, mode: 'live'|'test', tenant: array{id: string, slug: string}|null, tenants: list<array{id: string, slug: string, offboarded: bool}>}
+     */
+    private function shell(): array
+    {
+        $scope = app(AdminScope::class);
+        $tenants = $scope->selectableTenants();
+        $current = $scope->sessionTenant();
+        $tenant = null;
+
+        foreach ($tenants as $candidate) {
+            if ($candidate->id === $current) {
+                $tenant = ['id' => $candidate->id, 'slug' => $candidate->slug];
+            }
+        }
+
+        return [
+            'version' => (string) Config::get('ventpay.version', 'dev'),
+            // The same reading /health makes: test while payments are not live.
+            'mode' => Config::get('ventpay.live.payments') === true ? 'live' : 'test',
+            'tenant' => $tenant,
+            'tenants' => array_map(
+                fn ($candidate): array => ['id' => $candidate->id, 'slug' => $candidate->slug, 'offboarded' => $candidate->offboarded],
+                $tenants,
+            ),
+        ];
     }
 }

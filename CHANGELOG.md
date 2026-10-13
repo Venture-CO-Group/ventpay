@@ -3,6 +3,23 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.4.0] — 2026-10-13 — the admin in the family's shape
+
+### Changed
+- **The admin shell is the family's** (ventSec, ventMail): a sticky glass top bar instead of the cramped
+  sidebar — the screens in four groups (Overview, Customers, Money, Setup) with a line on each, the tenant
+  in view with a switcher on every screen, a test/live badge (and a thin bar across the top while payments
+  are live), a language picker (HU/EN, remembered per browser) and an avatar menu with sign-out and the
+  build. The platform view is offered to owners only. Below a tablet width the groups fold into one menu.
+- The family's typefaces (Inter, Space Grotesk, JetBrains Mono) are loaded — until now every screen fell
+  back to the system font — and the page behind the app is never white.
+- One title size for every screen.
+
+### Added
+- Shared admin prop `shell` (signed-in only): version, mode, the tenant in view and the selectable tenants.
+- `tests/e2e/shell.spec.ts`: navigation through a group, the tenant switch, the mode badge, owner-only
+  platform, and no sideways scroll on a phone.
+
 ## [1.3.3] — 2026-10-13 — admin rate limit
 
 ### Fixed
