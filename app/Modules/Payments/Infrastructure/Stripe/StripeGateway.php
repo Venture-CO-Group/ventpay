@@ -305,6 +305,24 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
         }
 
         $method = $body['payment_method'] ?? null;
+
+        if (! is_array($method) || ($method['type'] ?? null) !== 'card') {
+            // Only a card. The provider's card page offers whatever the
+            // account has switched on — BLIK, Kakao Pay, Link — and every
+            // charge here asks for `card`: a method of another kind, stored,
+            // is a renewal refused a month later. Measured on the test
+            // account, 2026-10-13. Apple Pay and Google Pay ARE `card` (with
+            // `card.wallet`) and pass, rightly: they charge as cards.
+            if (is_array($method)) {
+                Log::warning('A payment method that is not a card was saved at the provider and is not used.', [
+                    'setup' => $reference,
+                    'type' => is_string($method['type'] ?? null) ? $method['type'] : null,
+                ]);
+            }
+
+            $method = null;
+        }
+
         $card = is_array($method) && is_array($method['card'] ?? null) ? $method['card'] : [];
         $lastFour = is_string($card['last4'] ?? null) && preg_match('/^\d{4}$/', $card['last4']) === 1 ? $card['last4'] : null;
         $brand = is_string($card['brand'] ?? null) ? substr($card['brand'], 0, 32) : null;
@@ -314,7 +332,7 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
             succeeded: ($body['status'] ?? null) === 'succeeded',
             offSession: ($body['usage'] ?? null) === 'off_session',
             customerReference: $this->string($body, 'customer'),
-            paymentMethodToken: is_array($method) ? $this->string($method, 'id') : $this->string($body, 'payment_method'),
+            paymentMethodToken: is_array($method) ? $this->string($method, 'id') : null,
             brand: $brand,
             lastFour: $lastFour,
             mandateReference: $this->string($body, 'mandate'),

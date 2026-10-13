@@ -191,11 +191,17 @@ it('a kártyamentésből csak a márka és az utolsó négy jön át — lejára
 it('a csak egyszeri, on-session mentett kártya nem használható megújításra', function () {
     Http::fake(['api.stripe.com/v1/setup_intents/*' => Http::sequence()
         ->push(hosted_setup(['usage' => 'on_session']))
-        ->push(hosted_setup(['status' => 'requires_payment_method', 'payment_method' => null])),
+        ->push(hosted_setup(['status' => 'requires_payment_method', 'payment_method' => null]))
+        // Not a card: the card page offers what the account switched on, and
+        // every charge here asks for `card`.
+        ->push(hosted_setup(['payment_method' => ['id' => 'pm_Blik01', 'object' => 'payment_method', 'type' => 'blik']]))
+        // Not expanded: a bare id says nothing about its kind.
+        ->push(hosted_setup(['payment_method' => 'pm_Bare01'])),
     ]);
 
-    expect($this->gateway->findSetup('seti_Pr0be01')?->usable())->toBeFalse()
-        ->and($this->gateway->findSetup('seti_Pr0be01')?->usable())->toBeFalse();
+    foreach (range(1, 4) as $ignored) {
+        expect($this->gateway->findSetup('seti_Pr0be01')?->usable())->toBeFalse();
+    }
 });
 
 it('a kártyacsere-oldal csak kártyacserét enged, és a beállított konfigurációt használja', function () {

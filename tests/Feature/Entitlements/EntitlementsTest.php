@@ -429,3 +429,70 @@ it('a sikeres FIZETÉS is érvénytelenít', function () {
 
     expect($this->entitlements->forCustomer($this->customer)->status)->toBe('past_due');
 });
+
+it('az entitlement.changed OLVASÁS NÉLKÜL is kimegy — a webhookra támaszkodó app különben sosem tudná meg (v1.2.1)', function () {
+    // Measured on the test-mode box (2026-10-13): four subscriptions
+    // activated through the checkout and not one `entitlement.changed`,
+    // because the snapshot — and with it the event — was only ever written
+    // when somebody READ the entitlement. ventMail cannot read yet (no
+    // service token from ventSSO), so it would never have heard.
+    $before = DB::table('outbox_events')->where('name', 'entitlement.changed')->count();
+
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::Canceled, 'teszt');
+    app(RelayOutbox::class)->handle();
+
+    $events = DB::table('outbox_events')->where('name', 'entitlement.changed')->orderBy('created_at')->get();
+
+    expect($events->count())->toBe($before + 1)
+        ->and(json_decode((string) $events->last()->payload, true)['access'])->toBe('revoked');
+
+    // And the relay delivering it again changes nothing: no second event.
+    app(RelayOutbox::class)->handle();
+
+    expect(DB::table('outbox_events')->where('name', 'entitlement.changed')->count())->toBe($before + 1);
+});
+
+it('az aktiválás is kimegy entitlement.changed-ként, olvasás nélkül', function () {
+    $customer = app(Customers::class)->create('Új Kft.', null, 'ventstudio:tenant_43')->id;
+    $subscription = app(Subscriptions::class)->create(customerId: $customer, planVersionId: $this->versionId, currency: 'HUF')->id;
+    app(Subscriptions::class)->transition($subscription, SubscriptionState::Active, 'checkout');
+    app(RelayOutbox::class)->handle();
+
+    $event = DB::table('outbox_events')->where('name', 'entitlement.changed')->get()
+        ->first(fn ($row) => json_decode((string) $row->payload, true)['customer_id'] === $customer);
+
+    expect($event)->not->toBeNull()
+        ->and(json_decode((string) $event->payload, true)['access'])->toBe('full');
+});
+
+it('ha az újraszámolás elbukik, az esemény többi címzettje (a webhook-kiküldés) akkor is megkapja', function () {
+    $this->app->instance(Entitlements::class, new class($this->entitlements) implements Entitlements
+    {
+        public function __construct(private Entitlements $inner) {}
+
+        public function forCustomer(string $customerId): EntitlementSnapshot
+        {
+            return $this->inner->forCustomer($customerId);
+        }
+
+        public function record(string $customerId): void
+        {
+            throw new RuntimeException('recompute down');
+        }
+
+        public function forExternalRef(string $externalRef): ?EntitlementSnapshot
+        {
+            return $this->inner->forExternalRef($externalRef);
+        }
+
+        public function forget(string $customerId): void
+        {
+            $this->inner->forget($customerId);
+        }
+    });
+
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::Canceled, 'teszt');
+    app(RelayOutbox::class)->handle();
+
+    expect(DB::table('outbox_events')->where('name', 'subscription.canceled')->whereNull('published_at')->count())->toBe(0);
+});

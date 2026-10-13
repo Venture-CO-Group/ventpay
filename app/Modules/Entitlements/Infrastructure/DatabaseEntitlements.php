@@ -110,6 +110,11 @@ final readonly class DatabaseEntitlements implements Entitlements
         return $snapshot;
     }
 
+    public function record(string $customerId): void
+    {
+        $this->recordIfChanged($this->resolver->resolve($customerId, $this->factsFor($customerId)));
+    }
+
     public function forExternalRef(string $externalRef): ?EntitlementSnapshot
     {
         // Through the contract, not the table. The module boundary test caught
