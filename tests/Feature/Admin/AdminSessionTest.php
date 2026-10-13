@@ -314,21 +314,40 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
             ->values()
             ->all();
 
+        // The platform view carries its own tighter bucket on top.
         expect($throttles)->toBe(
-            ['throttle:ventpay-admin'],
+            $route->uri() === 'admin/platform'
+                ? ['throttle:ventpay-admin', 'throttle:ventpay-admin-platform']
+                : ['throttle:ventpay-admin'],
             $route->methods()[0].' '.$route->uri().' nincs ütemkorlátozva.'
         );
     }
 });
 
-it('az admin kerete SZŰKEBB, mint a riporté — mert bérlőnként futtat riportot', function () {
+it('a PLATFORM nézet kerete SZŰKEBB, mint a riporté — mert bérlőnként futtat riportot', function () {
     // A riport-keret EGY riportra volt méretezve kérésenként. A platform
     // nézet bérlőnként futtat egyet — ez az ára annak, hogy az összesítés nem
     // kerüli meg a row level securityt —, tehát ugyanaz a szám N-szeres
     // terhelést engedne ugyanarra az adatbázisra, amivel a spec 22 szerint a
     // fizetési út nem versenyezhet.
-    expect((int) config('ventpay.api.admin_rate_limit_per_minute'))
+    expect((int) config('ventpay.api.admin_platform_rate_limit_per_minute'))
         ->toBeLessThan((int) config('ventpay.api.reporting_rate_limit_per_minute'));
+});
+
+it('az admin kerete elég egy kattintgató embernek — percenként tíz kérés 429-et adott (2026-10-13)', function () {
+    expect((int) config('ventpay.api.admin_rate_limit_per_minute'))->toBeGreaterThanOrEqual(120);
+});
+
+it('a platform nézet a saját szűk vödrét is viseli, a többi képernyő nem', function () {
+    $platform = collect(app('router')->getRoutes()->getRoutes())->first(fn ($route) => $route->getName() === 'admin.platform');
+    $subscriptions = collect(app('router')->getRoutes()->getRoutes())->first(fn ($route) => $route->getName() === 'admin.subscriptions');
+
+    expect($platform->gatherMiddleware())->toContain('throttle:ventpay-admin-platform')
+        ->and($subscriptions->gatherMiddleware())->not->toContain('throttle:ventpay-admin-platform');
+
+    config()->set('ventpay.api.admin_platform_rate_limit_per_minute', 5);
+
+    expect(RateLimiter::limiter('ventpay-admin-platform')(request())->maxAttempts)->toBe(5);
 });
 
 it('a MÁR NEM LÉTEZŐ bérlő nem visz tovább egy nyitott munkamenetet', function () {

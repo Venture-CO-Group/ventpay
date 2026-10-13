@@ -3,6 +3,14 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.3.3] — 2026-10-13 — admin rate limit
+
+### Fixed
+- Clicking through the admin answered **429 Too Many Requests** after a handful of pages: every screen
+  shared the ten-a-minute ceiling sized for the platform view. Admin screens now allow 120 a minute per
+  signed-in person (`VENTPAY_ADMIN_RATE_LIMIT`); the platform view keeps its own ten
+  (`VENTPAY_ADMIN_PLATFORM_RATE_LIMIT`), because it runs a report per tenant.
+
 ## [1.3.2] — 2026-10-13 — ventSSO access token without a key id
 
 ### Fixed
