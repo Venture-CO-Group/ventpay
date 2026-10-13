@@ -67,6 +67,21 @@ it('az érvényes callback identitást ír a munkamenetbe, és a kért oldalra v
         ->and($identity->roles)->toBe(['finance']);
 });
 
+it('a törtszámú lejárat (ventSSO: lcobucci/jwt, mikroszekundummal) érvényes — RFC 7519 NumericDate', function () {
+    // Élesben így bukott el minden belépés (2026-10-13): „ID token rejected:
+    // no expiry", mert az ellenőrzés egész számot várt.
+    $login = $this->get('/auth/login');
+    parse_str((string) parse_url((string) $login->headers->get('Location'), PHP_URL_QUERY), $query);
+    $this->sso->respondWith(
+        $this->sso->idToken(['nonce' => $query['nonce'], 'iat' => time() + 0.25, 'exp' => time() + 3600.123456]),
+        $this->sso->accessToken(),
+    );
+
+    $this->get('/auth/callback?code=abc&state='.$query['state'])->assertRedirect();
+
+    expect(session(RequireAdminSession::SESSION_KEY))->toBeInstanceOf(SsoIdentity::class);
+});
+
 it('idegen state-tel a callback semmit nem ír (login CSRF)', function () {
     $this->get('/auth/login');
     $this->sso->respondWith($this->sso->idToken(), $this->sso->accessToken());
@@ -133,9 +148,7 @@ it('a kilépés törli a munkamenetet, és a ventSSO end_session végpontjára v
 });
 
 it('kijelentkezve a képernyő a belépés útját adja', function () {
-    $this->get('/admin/payments')
-        ->assertStatus(401)
-        ->assertInertia(fn ($page) => $page->where('reason', 'signedOut')->where('signInUrl', '/auth/login?to=%2Fadmin%2Fpayments'));
+    $this->get('/admin/payments')->assertRedirect('/auth/login?to=%2Fadmin%2Fpayments');
 });
 
 /*
@@ -174,6 +187,6 @@ it('az admin munkamenetnek abszolút lejárata van: utána újra be kell lépni'
 
     $this->travel(config('ventpay.identity.oidc.max_session_hours') * 60 + 1)->minutes();
 
-    $this->get('/admin/payments')->assertStatus(401);
+    $this->get('/admin/payments')->assertRedirect('/auth/login?to=%2Fadmin%2Fpayments');
     expect(session(RequireAdminSession::SESSION_KEY))->toBeNull();
 });

@@ -50,7 +50,9 @@ const { t } = useI18n()
 }
 
 .unavailable__panel {
-  max-inline-size: var(--vt-space-32);
+  /* 8rem alone was the bug: the panel and its button spilled out of a 128px box. */
+  inline-size: 100%;
+  max-inline-size: calc(var(--vt-space-32) * 4);
   padding: var(--vt-space-6);
 }
 

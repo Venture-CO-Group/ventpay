@@ -134,7 +134,9 @@ const submit = (): void => {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-3);
-  max-inline-size: var(--vt-space-32);
+  /* 8rem alone was the bug: the panel and its button spilled out of a 128px box. */
+  inline-size: 100%;
+  max-inline-size: calc(var(--vt-space-32) * 4);
 }
 
 .iwiz__list {
