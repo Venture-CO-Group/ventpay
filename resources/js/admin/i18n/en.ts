@@ -595,6 +595,7 @@ export default {
         noSso: 'ventPay does not sign anyone in on its own. Identity belongs to ventSSO, and this deployment has no issuer configured.',
         signedOut: 'This session has no ventSSO identity.',
         signInFailed: 'The sign-in through ventSSO did not complete. Nothing was stored; try again.',
+        loggedOut: 'You have signed out of ventPay.',
         signIn: 'Sign in with ventSSO',
         signOut: 'Sign out',
     },

@@ -180,6 +180,16 @@ it('szerepkör-mátrix', function (array $roles, string $path, int $status) {
     $this->get($path)->assertStatus($status);
 })->with('role matrix');
 
+it('ventSSO-kijelentkezés nélküli kilépés oldalon áll meg, nem visz vissza csendben a belépésbe', function () {
+    // Második review (v1.3.1): a `/` most az /admin-on át a belépésre visz, és
+    // élő ventSSO-munkamenettel ez azonnal újra beléptetne.
+    $this->post('/auth/logout')->assertRedirect(url('/auth/signed-out'));
+
+    $this->get('/auth/signed-out')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->component('Unavailable')->where('reason', 'loggedOut'));
+});
+
 it('az admin munkamenetnek abszolút lejárata van: utána újra be kell lépni', function () {
     sign_in_as($this, ['finance']);
     $this->withSession([AdminScope::SESSION_KEY => $this->tenant->id]);

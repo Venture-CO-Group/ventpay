@@ -98,16 +98,30 @@ final class SignInController
 
         $home = url((string) Config::get('ventpay.identity.oidc.post_logout_path', '/'));
 
+        // Without ventSSO's own sign-out its session lives on, and `/` now
+        // leads straight back through /admin to the sign-in — which would
+        // sign the person in again at once. Those two paths stop on a page.
+        $stop = url('/auth/signed-out');
+
         if (! is_string($idToken)) {
-            return redirect($home);
+            return redirect($stop);
         }
 
         try {
             // ventSSO ends its own session too: single sign-out.
             return redirect()->away($this->sso->logoutUrl($idToken, $home));
         } catch (SsoUnavailable) {
-            return redirect($home);
+            return redirect($stop);
         }
+    }
+
+    /**
+     * Where a sign-out that could not end ventSSO's session lands: a page,
+     * not a redirect, with the way back in.
+     */
+    public function signedOut(Request $request): Response
+    {
+        return $this->render($request, 'loggedOut', 200);
     }
 
     private function callbackUrl(): string
@@ -134,7 +148,7 @@ final class SignInController
     }
 
     /**
-     * @param  'noSso'|'signInFailed'  $reason
+     * @param  'noSso'|'signInFailed'|'loggedOut'  $reason
      */
     private function render(Request $request, string $reason, int $status): Response
     {

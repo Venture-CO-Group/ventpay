@@ -14,6 +14,8 @@ recorded in `PHASE.md`.
 ### Changed
 - `/` redirects to `/admin`; a signed-out read of an admin page goes straight to the ventSSO sign-in
   (`/auth/login?to=…`; an Inertia visit gets a full-page location). A signed-out write still answers 401.
+- A sign-out that cannot end ventSSO's own session stops on `/auth/signed-out` instead of `/`, which would
+  now sign the person straight back in.
 
 ## [1.3.0] — 2026-10-13 — paid upfront, business buyers, terms (HUMAN-QUEUE #119 (a)(b)(f), #113)
 

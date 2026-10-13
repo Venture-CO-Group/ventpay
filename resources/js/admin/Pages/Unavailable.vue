@@ -12,7 +12,7 @@ import { useI18n } from 'vue-i18n'
  * in debug mode.
  */
 const props = defineProps<{
-  reason: 'noSso' | 'signedOut' | 'forbidden' | 'signInFailed'
+  reason: 'noSso' | 'signedOut' | 'forbidden' | 'signInFailed' | 'loggedOut'
   // Present when signing in can help: a full-page navigation to ventSSO, not an Inertia visit.
   signInUrl?: string
 }>()
