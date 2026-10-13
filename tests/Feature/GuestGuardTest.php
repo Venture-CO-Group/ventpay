@@ -19,7 +19,7 @@ it('a vendég guard minden kérdésre nemet mond', function () {
 it('a kezdőlap kiszolgálható hitelesítés nélkül', function () {
     // The web middleware group starts a session, which resolves the default
     // guard. A missing guard turned this into a 500 once already.
-    $this->get('/')->assertOk();
+    $this->get('/')->assertRedirect('/admin');
 });
 
 it('a vendég guard nem fogad el felhasználót', function () {

@@ -137,7 +137,7 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
     sort($uris);
 
     expect($uris)->toBe([
-        // A kezdőlap.
+        // A kezdőlap: átirányítás az admin felületre.
         'GET /',
         // Az admin felület (spec 20). MI VÉDI: az `admin.session` middleware,
         // ami ventSSO-identitást követel a munkamenetben, és annak hiányában
@@ -216,6 +216,8 @@ it('a /v1-en kívüli útvonalak halmaza zárt és nevesített', function () {
         // VentSsoOidc); `state` köti a böngészőhöz. `throttle:ventpay-admin`, `web`.
         'GET auth/callback',
         'GET auth/login',
+        // A ventSSO-kijelentkezés nélküli kilépés megállója: egy oldal, nincs adat mögötte.
+        'GET auth/signed-out',
         // A kapcsolók állapota és az adatbázis elérhetősége (deploy-test-mode).
         // Titkot, szolgáltatót, hostot nem nevez; ütemkorlátos.
         'GET health',
