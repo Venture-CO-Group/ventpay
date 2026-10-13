@@ -51,3 +51,35 @@ test('on a phone the groups fold into one menu, and nothing scrolls sideways', a
   await page.locator('#admin-mobile-menu').getByRole('link', { name: /Payments|Fizetések/ }).click()
   await expect(page).toHaveURL(/\/admin\/payments$/)
 })
+
+test('the language picker switches the whole page, <html lang> included, and it stays', async ({ page }) => {
+  await login(page, 'owner')
+
+  await page.getByTestId('locale-switch').click()
+  await page.getByRole('menuitemradio', { name: 'Magyar' }).click()
+
+  await expect(page.locator('html')).toHaveAttribute('lang', 'hu')
+  await expect(page.getByTestId('group-money')).toContainText('Pénzügy')
+
+  await page.goto('/admin/payments')
+  await expect(page.locator('html')).toHaveAttribute('lang', 'hu')
+})
+
+test('the tenant switcher names the tenant in view to a screen reader', async ({ page }) => {
+  await login(page, 'owner')
+
+  await expect(page.getByTestId('tenant-switch')).toHaveAttribute('aria-label', /e2e-alfa/)
+})
+
+test('the phone menu closes on Escape and gives focus back', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await login(page, 'owner')
+
+  const burger = page.getByRole('button', { name: /Menu|Menü/ })
+  await burger.click()
+  await expect(page.locator('#admin-mobile-menu')).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#admin-mobile-menu')).toHaveCount(0)
+  await expect(burger).toBeFocused()
+})

@@ -38,6 +38,9 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final class SetRequestLocale
 {
+    /** The language picker's choice: a plain, unencrypted two-letter cookie. */
+    public const COOKIE = 'ventpay_locale';
+
     public function __construct(private readonly Application $app) {}
 
     public function handle(Request $request, Closure $next): Response
@@ -104,6 +107,14 @@ final class SetRequestLocale
      */
     private static function negotiate(Request $request, array $candidates): string
     {
+        // A person's own choice — the admin's language picker writes it —
+        // wins over what the browser sends, when it is a language on offer.
+        $chosen = $request->cookies->get(self::COOKIE);
+
+        if (is_string($chosen) && in_array($chosen, $candidates, true)) {
+            return $chosen;
+        }
+
         $locale = $request->hasHeader('Accept-Language')
             ? ($request->getPreferredLanguage($candidates) ?? $candidates[0])
             : $candidates[0];

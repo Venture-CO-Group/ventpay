@@ -45,6 +45,8 @@ export default {
         mode: {
             test: 'Test mode',
             live: 'Live',
+            testShort: 'Test',
+            liveShort: 'Live',
             testHint: 'Payments are not live: nothing real is charged.',
             liveHint: 'Payments are live: charges move real money.',
         },

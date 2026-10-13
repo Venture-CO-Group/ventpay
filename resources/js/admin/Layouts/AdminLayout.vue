@@ -8,8 +8,8 @@
 // EVERY VALUE IS A TOKEN, or a calc() of tokens. Not one colour, spacing step
 // or font is written here as a literal, and a contract test fails the build
 // if one appears.
-import { Link, usePage } from '@inertiajs/vue3'
-import { computed, ref } from 'vue'
+import { Link, router, usePage } from '@inertiajs/vue3'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ShellMenu from '../Components/Shell/ShellMenu.vue'
 
@@ -103,19 +103,49 @@ const role = computed(() => {
 
 const locales = ['hu', 'en'] as const
 
+// The choice goes to the server (SetRequestLocale reads the cookie), so the
+// page's language, the server's money formatting and its messages all
+// follow it — a reload, not a client-side swap that would leave <html lang>
+// and every server-written string behind.
 function chooseLocale(code: (typeof locales)[number], close: (returnFocus?: boolean) => void): void {
   close(true)
-  locale.value = code
-  document.documentElement.lang = code
 
-  try {
-    window.localStorage.setItem('ventpay.admin.locale', code)
-  } catch {
-    // Private mode: the choice lasts for this page only.
-  }
+  if (code === locale.value) return
+
+  const secure = window.location.protocol === 'https:' ? '; Secure' : ''
+  document.cookie = `ventpay_locale=${code}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`
+  window.location.reload()
 }
 
+const tenantLabel = computed(() => `${t('shell.tenant')}: ${shell.value?.tenant?.slug ?? t('shell.noTenant')}`)
+const localeLabel = computed(() => `${t('shell.language')}: ${t(`shell.locale.${locale.value}`)}`)
+
+// The phone menu: a landmark, Esc closes it, focus enters it and comes back,
+// and any navigation closes it — what the desktop menus already do.
 const mobileOpen = ref(false)
+const burger = ref<HTMLButtonElement | null>(null)
+const mobileMenu = ref<HTMLElement | null>(null)
+
+watch(mobileOpen, async (open) => {
+  if (!open) return
+
+  await nextTick()
+  mobileMenu.value?.querySelector<HTMLElement>('a')?.focus()
+})
+
+function closeMobile(returnFocus = false): void {
+  mobileOpen.value = false
+
+  if (returnFocus) void nextTick(() => burger.value?.focus())
+}
+
+let stopNavigate: (() => void) | undefined
+
+onMounted(() => {
+  stopNavigate = router.on('navigate', () => closeMobile())
+})
+
+onBeforeUnmount(() => stopNavigate?.())
 </script>
 
 <template>
@@ -126,6 +156,7 @@ const mobileOpen = ref(false)
     <header class="topbar">
       <div class="topbar__row">
         <button
+          ref="burger"
           type="button"
           class="topbar__burger"
           :aria-label="t('shell.menu')"
@@ -184,10 +215,11 @@ const mobileOpen = ref(false)
           :title="t(`shell.mode.${shell.mode}Hint`)"
           data-testid="mode"
         >
-          {{ t(`shell.mode.${shell.mode}`) }}
+          <span class="mode__long">{{ t(`shell.mode.${shell.mode}`) }}</span>
+          <span class="mode__short" aria-hidden="true">{{ t(`shell.mode.${shell.mode}Short`) }}</span>
         </span>
 
-        <ShellMenu v-if="shell && shell.tenants.length > 0" id="tenant" align="end" :label="t('shell.tenant')" testid="tenant-switch">
+        <ShellMenu v-if="shell && shell.tenants.length > 0" id="tenant" align="end" :label="tenantLabel" testid="tenant-switch">
           <template #trigger>
             <span class="tenant">
               <span class="tenant__label">{{ t('shell.tenant') }}</span>
@@ -214,7 +246,7 @@ const mobileOpen = ref(false)
           </template>
         </ShellMenu>
 
-        <ShellMenu id="locale" align="end" :label="t('shell.language')" testid="locale-switch">
+        <ShellMenu id="locale" align="end" :label="localeLabel" testid="locale-switch">
           <template #trigger>
             <span class="lang">{{ locale.toUpperCase() }}</span>
           </template>
@@ -256,7 +288,14 @@ const mobileOpen = ref(false)
         </ShellMenu>
       </div>
 
-      <div v-if="mobileOpen" id="admin-mobile-menu" class="mobile">
+      <nav
+        v-if="mobileOpen"
+        id="admin-mobile-menu"
+        ref="mobileMenu"
+        class="mobile"
+        :aria-label="t('shell.navigation')"
+        @keydown.esc="closeMobile(true)"
+      >
         <template v-for="group in groups" :key="group.key">
           <p class="mobile__group">{{ t(`shell.group.${group.key}`) }}</p>
           <Link
@@ -271,7 +310,7 @@ const mobileOpen = ref(false)
             {{ t(`nav.${item.key}`) }}
           </Link>
         </template>
-      </div>
+      </nav>
 
       <div class="topbar__glow" aria-hidden="true"></div>
     </header>
@@ -491,6 +530,10 @@ const mobileOpen = ref(false)
   text-wrap: nowrap;
 }
 
+.mode__short {
+  display: none;
+}
+
 .mode--test {
   border: thin solid var(--vt-color-warning);
   background: var(--vt-surface);
@@ -625,11 +668,24 @@ const mobileOpen = ref(false)
   }
 }
 
-/* A phone: the brand keeps its mark, the language its place in the menu. */
+/* A phone: the brand keeps its mark; everything else stays, closer together. */
 @media (max-width: 40rem) {
   .brand__text,
-  .lang {
+  .caret {
     display: none;
+  }
+
+  /* The short word on screen; the long one stays for a screen reader. */
+  .mode__short {
+    display: inline;
+  }
+
+  .mode__long {
+    position: absolute;
+    clip-path: inset(50%);
+    inline-size: calc(var(--vt-space-1) / 4);
+    block-size: calc(var(--vt-space-1) / 4);
+    overflow: hidden;
   }
 
   .topbar__row {

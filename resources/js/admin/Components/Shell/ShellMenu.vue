@@ -120,6 +120,7 @@ onBeforeUnmount(() => {
 <template>
   <div ref="root" class="menu" :class="{ 'menu--open': open }" @focusout="onFocusOut">
     <button
+      :id="`${panelId}-trigger`"
       ref="trigger"
       type="button"
       class="menu__trigger"
@@ -140,7 +141,7 @@ onBeforeUnmount(() => {
       class="menu__panel vt-glass"
       :class="{ 'menu__panel--end': align === 'end' }"
       role="menu"
-      :aria-label="label"
+      :aria-labelledby="`${panelId}-trigger`"
       @keydown="onPanelKey"
     >
       <slot :close="close" />

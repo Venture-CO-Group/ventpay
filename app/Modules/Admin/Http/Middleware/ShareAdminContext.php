@@ -105,10 +105,13 @@ final class ShareAdminContext extends Middleware
             'wizardEnabled' => Config::get('ventpay.live.wizard') === true,
             // What the top bar shows on every screen: the tenant in view and
             // the ones to switch to, the build and whether money is real.
-            // Only for a signed-in person — a refusal page names no tenant.
-            // Slugs, as the selector already shows them; the version and
-            // the mode are what /health tells anybody anyway.
-            'shell' => $identity === null ? null : fn (): array => $this->shell(),
+            // Only for a person with an admin role — a signed-in ventSSO
+            // identity WITHOUT one gets the 403 page, and that page must not
+            // carry the tenant list (review, PR #119). Slugs, as the selector
+            // already shows them; version and mode are what /health says.
+            'shell' => $identity !== null && AdminRole::named('readonly')->satisfiedBy($identity)
+                ? fn (): array => $this->shell()
+                : null,
         ]);
     }
 
@@ -117,9 +120,10 @@ final class ShareAdminContext extends Middleware
      */
     private function shell(): array
     {
-        $scope = app(AdminScope::class);
-        $tenants = $scope->selectableTenants();
-        $current = $scope->sessionTenant();
+        $tenants = app(AdminScope::class)->selectableTenants();
+        // The session's tenant, checked against the list already in hand —
+        // `sessionTenant()` would read the directory a second time.
+        $current = session(AdminScope::SESSION_KEY);
         $tenant = null;
 
         foreach ($tenants as $candidate) {

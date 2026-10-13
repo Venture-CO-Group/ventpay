@@ -45,6 +45,8 @@ export default {
         mode: {
             test: 'Teszt mód',
             live: 'Éles',
+            testShort: 'Teszt',
+            liveShort: 'Éles',
             testHint: 'A fizetés nem éles: valódi terhelés nincs.',
             liveHint: 'A fizetés éles: a terhelések valódi pénzt mozgatnak.',
         },

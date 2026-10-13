@@ -290,6 +290,32 @@ it('a shell minden képernyőn tudja a bérlőt, a választható bérlőket, a v
         );
 });
 
+it('SZEREPKÖR NÉLKÜLI identitás a 403-as oldalon sem kap bérlőlistát', function () {
+    // Review (PR #119, BLOKKOLÓ): bárki, akinek ventSSO-fiókja van, de
+    // ventPay-szerepe nincs, belép, és a refusal oldal payloadjában ott volt
+    // minden bérlő azonosítója.
+    $this->withSession(signed_in(roles: [], tenantId: $this->tenant->id))
+        ->get('/admin')
+        ->assertStatus(403)
+        ->assertInertia(fn ($page) => $page->where('shell', null));
+});
+
+it('a választott nyelv (süti) dönt a böngésző nyelve helyett — a <html lang> is', function () {
+    $this->withSession(signed_in(tenantId: $this->tenant->id))
+        ->withUnencryptedCookie('ventpay_locale', 'hu')
+        ->withHeader('Accept-Language', 'en-US,en;q=0.9')
+        ->get('/admin')
+        ->assertOk()
+        ->assertSee('<html lang="hu"', false);
+
+    // Ismeretlen értéket figyelmen kívül hagy.
+    $this->withSession(signed_in(tenantId: $this->tenant->id))
+        ->withUnencryptedCookie('ventpay_locale', 'xx')
+        ->withHeader('Accept-Language', 'en-US')
+        ->get('/admin')
+        ->assertSee('<html lang="en"', false);
+});
+
 it('bejelentkezés nélkül a shell nem mond semmit a bérlőkről', function () {
     $this->get('/admin')->assertRedirect();
 

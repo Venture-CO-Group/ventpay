@@ -20,18 +20,11 @@ import hu from './i18n/hu'
 //
 // `legacy: false` because the composition API is the one this application
 // uses, and the legacy mode silently changes what `t` means inside setup().
-// The language picker's choice wins over the server's default, per browser.
-const storedLocale = (() => {
-    try {
-        return window.localStorage.getItem('ventpay.admin.locale')
-    } catch {
-        return null
-    }
-})()
-
+// The server decides the language — the picker's cookie first, then the
+// browser — and says it in <html lang>; the screen follows it.
 const i18n = createI18n({
     legacy: false,
-    locale: storedLocale === 'hu' || storedLocale === 'en' ? storedLocale : document.documentElement.lang || 'en',
+    locale: document.documentElement.lang || 'en',
     fallbackLocale: 'en',
     messages: { en, hu },
 })
