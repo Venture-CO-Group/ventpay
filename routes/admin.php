@@ -154,7 +154,9 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
         // `AdminScope::selectableTenants()` where every screen would inherit
         // it at once.
         Route::middleware('admin.session:owner')->group(function (): void {
-            Route::get('/platform', PlatformDashboardController::class)->name('platform');
+            Route::get('/platform', PlatformDashboardController::class)
+                ->middleware('throttle:ventpay-admin-platform')
+                ->name('platform');
             // Provider accounts and the live switches — the spec's super_admin.
             // No secret is stored to show (HUMAN-QUEUE #22) and a LIVE switch
             // is never flipped from here or from code.

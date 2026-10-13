@@ -1475,17 +1475,23 @@ return [
         'reporting_rate_limit_per_minute' => (int) env('VENTPAY_REPORTING_RATE_LIMIT', 30),
 
         /*
-         * The admin screens, and a smaller number than the one above on
-         * purpose.
-         *
-         * The reporting ceiling was sized for ONE report per request. The
-         * platform view runs one per TENANT — the price of aggregating
-         * without bypassing row level security — so the same number would
-         * mean thirty requests a minute each doing N full-table reads, on the
-         * database specifikáció 22 says must not compete with the payment
-         * path.
+         * The admin screens: a person clicking through pages. Ten a minute —
+         * the number below, once applied to every screen — answered 429 to
+         * the owner after a handful of clicks (2026-10-13). An abuse ceiling
+         * per signed-in subject, not a shaping limit.
          */
-        'admin_rate_limit_per_minute' => env('VENTPAY_ADMIN_RATE_LIMIT', 10),
+        'admin_rate_limit_per_minute' => (int) env('VENTPAY_ADMIN_RATE_LIMIT', 120),
+
+        /*
+         * The platform view alone, and a smaller number than the reporting
+         * one on purpose: the reporting ceiling was sized for ONE report per
+         * request, and the platform view runs one per TENANT — the price of
+         * aggregating without bypassing row level security — so the same
+         * number would mean thirty requests a minute each doing N full-table
+         * reads, on the database specifikáció 22 says must not compete with
+         * the payment path.
+         */
+        'admin_platform_rate_limit_per_minute' => (int) env('VENTPAY_ADMIN_PLATFORM_RATE_LIMIT', 10),
 
         // The inbound webhook ceiling. Higher still, because the caller is a
         // payment provider replaying a backlog after an outage, and throttling

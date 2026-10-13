@@ -219,6 +219,20 @@ final class PlatformServiceProvider extends ModuleServiceProvider
             return Limit::perMinute((int) Config::get('ventpay.api.admin_rate_limit_per_minute'))->by($key);
         });
 
+        // The platform view's own, tighter bucket, on top of the one above:
+        // it runs a report per tenant (see the config).
+        RateLimiter::for('ventpay-admin-platform', function (Request $request): Limit {
+            $identity = $request->hasSession()
+                ? $request->session()->get(RequireAdminSession::SESSION_KEY)
+                : null;
+
+            $key = $identity instanceof SsoIdentity
+                ? 'admin-platform:'.$identity->subject
+                : self::addressKey($request);
+
+            return Limit::perMinute((int) Config::get('ventpay.api.admin_platform_rate_limit_per_minute'))->by($key);
+        });
+
         RateLimiter::for('ventpay-unauthenticated', fn (Request $request): Limit => Limit::perMinute(
             (int) Config::get('ventpay.api.unauthenticated_rate_limit_per_minute')
         )->by(self::addressKey($request)));
