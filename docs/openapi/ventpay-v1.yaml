@@ -894,6 +894,133 @@ paths:
                       id: { type: string, format: uuid }
                       code: { type: string }
 
+  /checkout-sessions:
+    post:
+      summary: Előfizetés indítása a gateway hosztolt kártyaoldalán
+      description: >
+        HUMAN-QUEUE #119. A fogyasztó app a saját vevőhivatkozásával és egy
+        katalógusbeli plan-verzióval kér egy oldalt, ahová a vevőt irányítja. Az
+        oldal a kártyát és a jövőbeli terhelésekhez adott hozzájárulást
+        (mandátum) menti, NEM terhel: a kártyaadat a gateway-nél marad (SAQ-A).
+        Az előfizetés `incomplete` állapotban jön létre, és `active` lesz,
+        amikor a gateway — visszakérdezve, nem a webhook szavára — megerősíti a
+        kártyát; az első terhelés a számlázási ciklusé, a periódus végén.
+        Megerősítés nélkül 24 óra után `incomplete_expired`. Ismeretlen
+        `customer_ref`-re a vevő itt jön létre (`customer.name` kötelező). A
+        `billing` a ventSSO `venture:billing` claimjeit hozza (amit a személy
+        megosztott); csak üres számlázási címet tölt ki. A `billing_missing`
+        megmondja, mit kell még bekérni a számlához. Az oldal címe egyszer jön
+        vissza, a ventPay nem tárolja (az idempotencia-tárban sem): ugyanazzal a
+        kulccsal megismételt kérés a checkoutot adja `url` nélkül — kivéve, ha az
+        első kérés a szolgáltatóig sem jutott el, akkor az oldal most készül el.
+        Új checkout ugyanarra a vevőre a korábbi, be nem fejezett előfizetést
+        `incomplete_expired`-re állítja: a régi oldal befejezése nem aktivál.
+      operationId: createCheckoutSession
+      security:
+        - serviceToken: [checkout.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customer_ref, plan_version_id, currency, success_url, cancel_url]
+              properties:
+                customer_ref: { type: string, maxLength: 255 }
+                plan_version_id: { type: string, format: uuid }
+                currency: { type: string, minLength: 3, maxLength: 3 }
+                interval: { type: string, enum: [day, week, month, year] }
+                interval_count: { type: integer, minimum: 1, maximum: 12 }
+                success_url: { type: string, format: uri, maxLength: 2048 }
+                cancel_url: { type: string, format: uri, maxLength: 2048 }
+                customer:
+                  type: object
+                  properties:
+                    name: { type: string, maxLength: 255 }
+                    email: { type: [string, 'null'], format: email, maxLength: 255 }
+                billing:
+                  type: object
+                  properties:
+                    billing_address:
+                      type: object
+                      properties:
+                        street_address: { type: string, maxLength: 255 }
+                        locality: { type: string, maxLength: 120 }
+                        postal_code: { type: string, maxLength: 32 }
+                        country: { type: string, minLength: 2, maxLength: 2 }
+      responses:
+        '201':
+          description: Az oldal elkészült; a vevőt az `url`-re kell irányítani.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/CheckoutSession' }
+        '409':
+          description: >
+            `subscription-already-held` — a vevőnek fut előfizetése (csomagváltás:
+            `/subscriptions/{subscription}/change`, kártyacsere:
+            `/billing-portal-sessions`), vagy `gateway-takes-no-new-charges`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >
+            `plan-price-not-found` (nincs ár a plan-verzióhoz ebben a devizában
+            és intervallumban), `customer-name-required`, vagy érvénytelen kérés.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /billing-portal-sessions:
+    post:
+      summary: Kártyacsere a gateway hosztolt oldalán
+      description: >
+        HUMAN-QUEUE #119. Egy oldal, ahol a vevő a mentett kártyáját cseréli —
+        mást nem tud rajta tenni. Az új kártya a gateway megerősítése után kerül
+        a ventPay-be, mandátummal; a következő terhelés már azt használja.
+      operationId: createBillingPortalSession
+      security:
+        - serviceToken: [checkout.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customer_ref, return_url]
+              properties:
+                customer_ref: { type: string, maxLength: 255 }
+                return_url: { type: string, format: uri, maxLength: 2048 }
+      responses:
+        '201':
+          description: Az oldal elkészült.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [url]
+                    properties:
+                      url: { type: string, format: uri }
+        '404':
+          description: Ismeretlen vevő EBBEN a bérlőben.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
   /token-orders:
     post:
       summary: Token-csomag rendelése
@@ -1470,6 +1597,24 @@ components:
         tehet — a bérlő megnevezése önmagában semmire nem jogosít.
 
   schemas:
+    CheckoutSession:
+      type: object
+      required: [id, status, url, expires_at, customer_id, subscription_id, subscription_state, billing_missing]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [open, complete, expired] }
+        url:
+          type: [string, 'null']
+          format: uri
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+        customer_id: { type: string, format: uuid }
+        subscription_id: { type: string, format: uuid }
+        subscription_state: { type: string }
+        billing_missing:
+          type: array
+          items: { type: string, enum: [billing_address] }
     TokenOrder:
       type: object
       required: [id, status, customer_id, package_id, product_key, token_count, expires_after_days, subtotal, tax, total, billing_document_id]

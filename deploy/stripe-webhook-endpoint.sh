@@ -9,9 +9,11 @@
 # signing secret goes from Stripe's response to set-secret.sh through a pipe,
 # never to the terminal or a log. Test mode (PAYMENTS_LIVE=false) refuses
 # anything but a test key. Idempotent: an endpoint already registered for the
-# URL is not created twice (Stripe returns the secret only at creation, so an
-# existing endpoint without a stored secret is a manual step: roll its secret
-# in the Stripe dashboard and run set-secret.sh STRIPE_WEBHOOK_SECRET).
+# URL is not created twice — its event list is brought up to EVENTS instead, so
+# a release that routes a new type reruns this script and nothing else (Stripe
+# returns the secret only at creation, so an existing endpoint without a stored
+# secret is a manual step: roll its secret in the Stripe dashboard and run
+# set-secret.sh STRIPE_WEBHOOK_SECRET).
 #
 # The events are exactly the Stripe types ventPay routes
 # (RoutingEventProcessor::HANDLED; tests/Contract/StripeWebhookEventsTest.php).
@@ -36,6 +38,9 @@ EVENTS=(
     charge.dispute.closed
     charge.dispute.funds_withdrawn
     charge.dispute.funds_reinstated
+    checkout.session.completed
+    checkout.session.expired
+    setup_intent.succeeded
 )
 
 die() { echo "stripe-webhook-endpoint: $*" >&2; exit 1; }
@@ -57,16 +62,21 @@ stripe() { # stripe <curl args...>: the key goes in through stdin, never argv
     printf 'user = "%s:"\n' "$secret" | curl -sS --fail-with-body --config - "$@"
 }
 
-existing="$(stripe "$STRIPE_API/v1/webhook_endpoints?limit=100" | jq -r --arg url "$url" '[.data[] | select(.url == $url)] | length')" ||
+existing="$(stripe "$STRIPE_API/v1/webhook_endpoints?limit=100" | jq -r --arg url "$url" '[.data[] | select(.url == $url) | .id] | first // empty')" ||
     die "could not list the account's webhook endpoints"
 
-if [ "$existing" != 0 ]; then
+if [ -n "$existing" ]; then
     stored="$(sed -n 's/^STRIPE_WEBHOOK_SECRET=//p' .env | tail -1)"
-    if [[ "$stored" == whsec_* ]]; then
-        echo "an endpoint for $url exists and its secret is in .env; nothing to do" >&2
-        exit 0
-    fi
-    die "an endpoint for $url exists but .env has no signing secret: roll it in the Stripe dashboard, then set-secret.sh STRIPE_WEBHOOK_SECRET"
+    [[ "$stored" == whsec_* ]] ||
+        die "an endpoint for $url exists but .env has no signing secret: roll it in the Stripe dashboard, then set-secret.sh STRIPE_WEBHOOK_SECRET"
+    [[ "$existing" =~ ^we_[A-Za-z0-9]+$ ]] || die "unexpected endpoint id from Stripe"
+    args=(-X POST "$STRIPE_API/v1/webhook_endpoints/$existing")
+    for event in "${EVENTS[@]}"; do
+        args+=(--data-urlencode "enabled_events[]=$event")
+    done
+    stripe "${args[@]}" >/dev/null || die "updating the endpoint's events failed"
+    echo "the endpoint for $url exists; its events are now the ${#EVENTS[@]} ventPay routes" >&2
+    exit 0
 fi
 
 args=(-X POST "$STRIPE_API/v1/webhook_endpoints" --data-urlencode "url=$url"

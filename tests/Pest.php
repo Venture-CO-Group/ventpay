@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use App\Modules\Customers\Domain\Contracts\Customers;
 use App\Modules\Identity\Infrastructure\Eloquent\ServiceClient;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 uses(TestCase::class)->in('Feature', 'Contract', 'Golden', 'Unit');
@@ -68,6 +70,31 @@ function untaxed_customer(string $customerId): string
     $customers->setBillingProfile($customerId, 'HUF', $address, $identityId);
 
     DB::table('tax_identities')->where('id', $identityId)->update(['validated_at' => now()]);
+
+    return $customerId;
+}
+
+/**
+ * The customer's provider-side customer, already on file (HUMAN-QUEUE #119),
+ * so the first charge does not create one at the provider.
+ *
+ * For the tests whose faked provider answers a `Http::sequence()`: Laravel
+ * asks EVERY stub about every request, so the customer-creating call that
+ * `TestCase` answers would still consume the sequence's next answer — and
+ * the charge would get the reply meant for the question after it. The same
+ * extra request would also break an exact `assertSentCount()`.
+ */
+function stripe_customer_on_file(string $customerId, string $reference = 'cus_Pr0beCustomer01'): string
+{
+    DB::table('gateway_customers')->insert([
+        'id' => (string) Str::uuid(),
+        'tenant_id' => app(TenantContext::class)->id(),
+        'customer_id' => $customerId,
+        'provider' => 'stripe',
+        'livemode' => false,
+        'gateway_reference' => $reference,
+        'created_at' => now(),
+    ]);
 
     return $customerId;
 }

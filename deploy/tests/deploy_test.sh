@@ -220,7 +220,7 @@ echo "curl $*" >>"$CALLS"
 cat >>"$CALLS.stdin"
 case "$*" in
     *"-X POST"*) printf '{"id":"we_1","secret":"%s"}\n' "$FAKE_WHSEC" ;;
-    *) if [ -n "${FAKE_EXISTING:-}" ]; then printf '{"data":[{"url":"https://pay.ventureco.app/webhooks/stripe"}]}\n'; else printf '{"data":[]}\n'; fi ;;
+    *) if [ -n "${FAKE_EXISTING:-}" ]; then printf '{"data":[{"id":"we_1","url":"https://pay.ventureco.app/webhooks/stripe"}]}\n'; else printf '{"data":[]}\n'; fi ;;
 esac
 STUB
     chmod +x "$WORK/bin/curl"
@@ -240,7 +240,7 @@ expect "neither the key nor the secret is printed" '! grep -qF "$TEST_KEY" <<<"$
 expect "subscribes the routed events, the URL and nothing else" 'called "enabled_events\[\]=payment_intent.succeeded" && called "enabled_events\[\]=charge.dispute.closed" && called "url=https://pay.ventureco.app/webhooks/stripe"'
 : >"$CALLS"
 FAKE_EXISTING=1 "$HOOK" >/dev/null 2>&1
-expect "idempotent: an existing endpoint with a stored secret is left alone" '! called "-X POST"'
+expect "idempotent: an existing endpoint is not created again, its events are brought up to date" 'called "webhook_endpoints/we_1" && called "enabled_events\[\]=checkout.session.completed" && ! called "description=" && grep -qx "STRIPE_WEBHOOK_SECRET=$FAKE_WHSEC" "$APP_DIR/.env"'
 teardown
 
 setup
@@ -255,6 +255,39 @@ expect "refuses without a key" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
 printf 'PAYMENTS_LIVE=false\n%s=%s\n' STRIPE_SECRET "sk_test_$(openssl rand -hex 6)" >"$APP_DIR/.env"
 rc=0; FAKE_EXISTING=1 "$HOOK" >/dev/null 2>&1 || rc=$?
 expect "an existing endpoint without a stored secret is a manual step, not a second endpoint" '[ "$rc" -ne 0 ] && ! called "-X POST"'
+teardown
+
+echo "stripe-portal-configuration.sh"
+PORTAL="$HERE/../stripe-portal-configuration.sh"
+
+portal_stub() {
+    cat >"$WORK/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+echo "curl $*" >>"$CALLS"
+cat >>"$CALLS.stdin"
+printf '{"id":"bpc_Pr0be1"}\n'
+STUB
+    chmod +x "$WORK/bin/curl"
+}
+
+setup
+portal_stub
+TEST_KEY="sk_test_$(openssl rand -hex 12)"
+printf 'PAYMENTS_LIVE=false\nSTRIPE_SECRET=%s\nSTRIPE_PORTAL_CONFIGURATION=\n' "$TEST_KEY" >"$APP_DIR/.env"
+chmod 600 "$APP_DIR/.env"
+"$PORTAL" >/dev/null 2>&1
+expect "creates a card-only configuration and records its id" 'grep -qx "STRIPE_PORTAL_CONFIGURATION=bpc_Pr0be1" "$APP_DIR/.env" && called "features\[payment_method_update\]\[enabled\]=true" && called "features\[subscription_cancel\]\[enabled\]=false"'
+expect "the API key never reaches curl's argv, and .env keeps its mode" '! grep -qF "$TEST_KEY" "$CALLS" && [ "$(stat -c %a "$APP_DIR/.env" 2>/dev/null || stat -f %Lp "$APP_DIR/.env")" = 600 ]'
+: >"$CALLS"
+"$PORTAL" >/dev/null 2>&1
+expect "idempotent: a recorded configuration is left alone" '[ ! -s "$CALLS" ] && grep -qx "STRIPE_PORTAL_CONFIGURATION_MODE=test" "$APP_DIR/.env"'
+printf 'PAYMENTS_LIVE=true\n%s=sk_%s\nSTRIPE_PORTAL_CONFIGURATION=bpc_Pr0be1\nSTRIPE_PORTAL_CONFIGURATION_MODE=test\n' STRIPE_SECRET "live_$(openssl rand -hex 6)" >"$APP_DIR/.env"
+"$PORTAL" >/dev/null 2>&1
+expect "after the switch to live the test-mode configuration is replaced, not kept" 'called "billing_portal/configurations" && grep -qx "STRIPE_PORTAL_CONFIGURATION_MODE=live" "$APP_DIR/.env" && [ "$(grep -c "^STRIPE_PORTAL_CONFIGURATION=" "$APP_DIR/.env")" = 1 ]'
+: >"$CALLS"
+printf 'PAYMENTS_LIVE=false\n%s=sk_%s\n' STRIPE_SECRET "live_$(openssl rand -hex 12)" >"$APP_DIR/.env"
+rc=0; "$PORTAL" >/dev/null 2>&1 || rc=$?
+expect "refuses a live key in test mode, before calling Stripe" '[ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]'
 teardown
 
 echo

@@ -83,7 +83,7 @@ beforeEach(function () {
     app(BillingDocuments::class)->finalize($this->documentId);
 
     $this->payments = app(Payments::class);
-    $this->method = $this->payments->storePaymentMethod($this->customer, 'pm_teszt', 'visa', '4242');
+    $this->method = $this->payments->storePaymentMethod(stripe_customer_on_file($this->customer, 'cus_Pr0beSeeded01'), 'pm_teszt', 'visa', '4242');
 });
 
 afterEach(fn () => Carbon::setTestNow());
@@ -997,7 +997,7 @@ function stripe_decline(string $code, ?string $declineCode = null): array
     ])];
 }
 
-it('a retry kimenő kérése off-session, a mandátummal, új idempotencia-kulccsal', function () {
+it('a retry kimenő kérése off-session, a saját mandátum-azonosítónk nélkül, új idempotencia-kulccsal', function () {
     $this->payments->acceptMandate($this->method->id, 'v1', 'Hozzájárulok.', 'HU');
 
     Http::fake(['api.stripe.com/*' => Http::sequence()
@@ -1016,8 +1016,13 @@ it('a retry kimenő kérése off-session, a mandátummal, új idempotencia-kulcc
 
     $second = $requests[2];
 
+    // `off_session`, and NO `mandate` parameter: the consent is the card
+    // saved for off-session use, and our own mandate id quoted to the
+    // provider is a renewal refused with "no such mandate" (HUMAN-QUEUE #119).
+    // And the provider's own customer, never ours: the card hangs from it.
     expect($second->body())->toContain('off_session')
-        ->and($second->body())->toContain('mandate')
+        ->and($second->body())->toContain('customer=cus_Pr0beSeeded01')
+        ->and($second->body())->not->toContain('mandate=')
         ->and($second->header('Idempotency-Key')[0])->not->toBe($requests[0]->header('Idempotency-Key')[0]);
 });
 
@@ -1065,7 +1070,7 @@ it('egy portálon (mandátum nélkül) indított, elutasított fizetést az off-
     Http::assertSentCount(3);
     expect($requests[1]->url())->toEndWith('/cancel')
         ->and($requests[2]->body())->toContain('off_session')
-        ->and($requests[2]->body())->toContain('mandate')
+        ->and($requests[2]->body())->not->toContain('mandate=')
         ->and($charged->id)->not->toBe($first->id)
         ->and($charged->mandateId)->not->toBeNull();
 });
@@ -1389,4 +1394,33 @@ it('a leállított fiókon a FÉLBESZAKADT rendezés befejeződik — az nem új
         ->and(DB::table('billing_documents')->where('id', $this->documentId)->value('status'))->toBe('paid');
 
     Http::assertNothingSent();
+});
+
+it('az első terhelés előbb létrehozza a szolgáltatói ügyfelet, és azt idézi — a mi azonosítónkat soha (HUMAN-QUEUE #119)', function () {
+    // A second customer, billed the same way, with NO provider customer on
+    // file — the one in `beforeEach` has one, and a link cannot be deleted
+    // by the application role.
+    $versionId = (string) DB::table('subscriptions')->value('plan_version_id');
+    Carbon::setTestNow(Carbon::parse('2026-03-01T00:00:00', 'Europe/Budapest'));
+    $customer = untaxed_customer(app(Customers::class)->create('Második Kft.')->id);
+    $subscription = app(Subscriptions::class)->create($customer, $versionId, 'HUF');
+    app(Subscriptions::class)->transition($subscription->id, SubscriptionState::Active, 'fizetve');
+    Carbon::setTestNow(Carbon::parse('2026-04-01T00:06:00', 'Europe/Budapest'));
+    app(BillingRun::class)->execute(Carbon::now());
+    $documentId = (string) DB::table('billing_documents')->where('customer_id', $customer)->value('id');
+    app(BillingDocuments::class)->finalize($documentId);
+    $method = $this->payments->storePaymentMethod($customer, 'pm_masodik', 'visa', '4242');
+
+    Http::fake(['api.stripe.com/v1/payment_intents' => Http::response(stripe_body('payment_intent_succeeded'))]);
+
+    $this->payments->payDocument($documentId, $method->id);
+
+    $requests = Http::recorded()->map(fn ($pair) => $pair[0])->values();
+
+    expect($requests[0]->url())->toEndWith('/v1/customers')
+        ->and($requests[0]['metadata']['ventpay_customer'])->toBe($customer)
+        ->and($requests[1]->url())->toEndWith('/v1/payment_intents')
+        ->and($requests[1]['customer'])->toBe('cus_Pr0beCustomer01')
+        ->and($requests[1]->body())->not->toContain($customer)
+        ->and(DB::table('gateway_customers')->where('customer_id', $customer)->value('gateway_reference'))->toBe('cus_Pr0beCustomer01');
 });

@@ -24,6 +24,8 @@ enum ServiceScope: string
     case ReportingRead = 'reporting.read';
     case CatalogRead = 'catalog.read';
     case CatalogWrite = 'catalog.write';
+    // HUMAN-QUEUE #119: send a customer to the hosted card page.
+    case CheckoutWrite = 'checkout.write';
 
     public static function isKnown(string $scope): bool
     {

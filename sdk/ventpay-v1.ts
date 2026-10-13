@@ -6,9 +6,20 @@
 // `amount_minor` arrives as a JSON number; it is exact up to
 // Number.MAX_SAFE_INTEGER (9 007 199 254 740 991 minor units) — do no
 // arithmetic on it: the amounts come formatted from ventPay.
-// Source: 1681d987f92f09167f0724093f3eb46542f256909c72f3f41dad157fbd4de150
+// Source: 3a8f02f65fbdea57bc42ebd46d293702dce07285508827d20def4f6fb65a0eed
 
-export const VENTPAY_OPENAPI_SHA256 = '1681d987f92f09167f0724093f3eb46542f256909c72f3f41dad157fbd4de150'
+export const VENTPAY_OPENAPI_SHA256 = '3a8f02f65fbdea57bc42ebd46d293702dce07285508827d20def4f6fb65a0eed'
+
+export interface CheckoutSession {
+  id: string
+  status: 'open' | 'complete' | 'expired'
+  url: string | null
+  expires_at: string | null
+  customer_id: string
+  subscription_id: string
+  subscription_state: string
+  billing_missing: 'billing_address'[]
+}
 
 export interface TokenOrder {
   id: string
@@ -445,6 +456,47 @@ export type CreateCouponResponse = {
   }
 }
 
+/** Request body of `createCheckoutSession`. */
+export type CreateCheckoutSessionRequest = {
+  customer_ref: string
+  plan_version_id: string
+  currency: string
+  interval?: 'day' | 'week' | 'month' | 'year'
+  interval_count?: number
+  success_url: string
+  cancel_url: string
+  customer?: {
+    name?: string
+    email?: string | null
+  }
+  billing?: {
+    billing_address?: {
+      street_address?: string
+      locality?: string
+      postal_code?: string
+      country?: string
+    }
+  }
+}
+
+/** Successful response body of `createCheckoutSession`. */
+export type CreateCheckoutSessionResponse = {
+  data: CheckoutSession
+}
+
+/** Request body of `createBillingPortalSession`. */
+export type CreateBillingPortalSessionRequest = {
+  customer_ref: string
+  return_url: string
+}
+
+/** Successful response body of `createBillingPortalSession`. */
+export type CreateBillingPortalSessionResponse = {
+  data: {
+    url: string
+  }
+}
+
 /** Request body of `placeTokenOrder`. */
 export type PlaceTokenOrderRequest = {
   customer_ref: string
@@ -622,6 +674,8 @@ export const operations = {
   setPlanVersionFeature: { method: 'POST', path: '/catalog/plan-versions/{version}/features' },
   publishPlanVersion: { method: 'POST', path: '/catalog/plan-versions/{version}/publish' },
   createCoupon: { method: 'POST', path: '/catalog/coupons' },
+  createCheckoutSession: { method: 'POST', path: '/checkout-sessions' },
+  createBillingPortalSession: { method: 'POST', path: '/billing-portal-sessions' },
   placeTokenOrder: { method: 'POST', path: '/token-orders' },
   showTokenOrder: { method: 'GET', path: '/token-orders/{order}' },
   listSellableTokenPackages: { method: 'GET', path: '/token-packages' },

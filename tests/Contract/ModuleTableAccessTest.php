@@ -32,6 +32,7 @@ $ownership = [
     'Payments' => [
         'gateway_accounts', 'payment_methods', 'mandates', 'payments',
         'payment_attempts', 'refunds', 'disputes', 'gateway_object_owners',
+        'gateway_customers', 'checkout_sessions',
     ],
     // Ugyanez, még élesebben: a `gateway_events.payload` egy szolgáltató szó
     // szerinti üzenete egy megnevezett vevő fizetéséről, és a tábla nincs

@@ -3,6 +3,42 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.2.0] — 2026-10-13 — checkout (HUMAN-QUEUE #119)
+
+### Added
+- **Checkout on the gateway's hosted page**: `POST /v1/checkout-sessions` (scope `checkout.write`,
+  `Idempotency-Key`) creates the customer if the reference is new, prefills an empty billing address from
+  the `venture:billing` claims the app passes through, creates the subscription `incomplete` and returns
+  Stripe Checkout in **setup mode** (card saved for off-session use, nothing charged, card data stays at
+  Stripe — SAQ-A). When Stripe confirms the card — asked back, never taken from the webhook — the card and
+  its mandate are stored and the subscription becomes `active`; the first charge is the billing cycle's,
+  at the end of the period.
+- `POST /v1/billing-portal-sessions`: Stripe's card-replacement page (payment method update only); a card
+  saved there arrives through `setup_intent.succeeded`, with a mandate.
+- `ventpay:checkout <tenant> <customer_ref> <plan_version>`: the same path from the console (support,
+  test-mode E2E); prints the page's address once.
+- `deploy/stripe-portal-configuration.sh`; `deploy/stripe-webhook-endpoint.sh` now also brings an existing
+  endpoint's events up to the routed list (`checkout.session.completed`, `checkout.session.expired`,
+  `setup_intent.succeeded` added).
+
+### Fixed
+- **Every Stripe charge would have been refused**: the charge path sent ventPay's own customer id where
+  Stripe expects its customer (`cus_…`). Charges now quote the Stripe customer from `gateway_customers`
+  (one per customer, provider and mode — a test-mode customer is never quoted with a live key), created on
+  first use with an idempotency key derived from the customer.
+- Off-session (MIT) charges quoted ventPay's own mandate id as Stripe's `mandate` parameter, which Stripe
+  refuses for cards; only Stripe's own `mandate_…` references are sent now.
+
+## [1.1.0] — 2026-10-13 — test-mode charging, `invoice.issued`, ledger export
+
+### Added
+- `ChargingPolicy`: in test mode the billing cycle and token orders charge through a test-mode gateway with
+  a test key (HUMAN-QUEUE #109 b); never through the Null driver in production.
+- `ventpay:register-gateway-account <tenant> [--replace]`: records the account behind the configured key.
+- `invoice.issued` webhook event, additive (HUMAN-QUEUE #120).
+- `ventpay:export-ledger --month`: monthly ledger CSV + SHA-256 for the 8-year archive (HUMAN-QUEUE #114).
+- `ventpay:seed-ventmail-catalog`: ventMail's real plans and prices (HUMAN-QUEUE #112).
+
 ## [1.0.0] — 2026-10-12 — test mode on the trust box
 
 First production deployment, in **test mode**: `https://pay.ventureco.app` on trust-fra-01, every live

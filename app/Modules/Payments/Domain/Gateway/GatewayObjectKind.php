@@ -15,4 +15,14 @@ enum GatewayObjectKind: string
     case PaymentIntent = 'payment_intent';
     case Refund = 'refund';
     case Dispute = 'dispute';
+    /** A hosted checkout page (HUMAN-QUEUE #119). */
+    case CheckoutSession = 'checkout_session';
+    /** A card saved for later, on the hosted checkout or the card-replacement page. */
+    case SetupIntent = 'setup_intent';
+    /**
+     * The provider-side customer. Never synced on its own: claimed so that a
+     * card saved on the provider's own page — whose reference is new to us —
+     * can be traced to the tenant through the customer it belongs to.
+     */
+    case Customer = 'customer';
 }

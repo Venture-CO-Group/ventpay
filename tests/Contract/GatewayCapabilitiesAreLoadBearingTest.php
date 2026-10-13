@@ -106,7 +106,9 @@ it('minden adapter TELJES képességhalmaza ki van mondva', function (string $dr
     ['null', ['recurring', 'mit', 'partial_refund', 'multi_currency']],
     // A `disputes` 2026-09-29 óta (HUMAN-QUEUE #28): a vitát a Stripe adapter
     // vissza tudja kérdezni, a másik kettő nem.
-    ['stripe', ['recurring', 'mit', 'three_ds', 'partial_refund', 'multi_currency', 'payout_reporting', 'disputes']],
+    // A `hosted_checkout` 2026-10-13 óta (HUMAN-QUEUE #119): ügyfél, hosztolt
+    // kártyaoldal és kártyacsere-oldal a szolgáltatónál.
+    ['stripe', ['recurring', 'mit', 'three_ds', 'partial_refund', 'multi_currency', 'payout_reporting', 'disputes', 'hosted_checkout']],
     // A MÁSODIK adapter, és a lista a lényeg: nincs benne `payout_reporting`.
     // A szolgáltatónak nincs a rekonciliáció által olvasott alakú főkönyvi
     // exportja, és ezt a magnak tudnia kell — ez az a különbség, amiért az

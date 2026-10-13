@@ -98,6 +98,7 @@ final class DatabasePayments implements Payments
         // tenant's id) — this answers a different question, whether that
         // tenant has left.
         private readonly Tenants $tenantStanding,
+        private readonly GatewayCustomerReferences $gatewayCustomers,
     ) {}
 
     public function storePaymentMethod(
@@ -1786,6 +1787,11 @@ final class DatabasePayments implements Payments
             GatewayObjectKind::PaymentIntent => $this->syncPayment($gatewayReference),
             GatewayObjectKind::Refund => $this->syncRefund($gatewayReference),
             GatewayObjectKind::Dispute => $this->syncDispute($gatewayReference),
+            // A checkout's objects are `Checkouts`' to sync; a customer is
+            // never synced at all — it is claimed only to find a tenant.
+            GatewayObjectKind::CheckoutSession, GatewayObjectKind::SetupIntent, GatewayObjectKind::Customer => throw new InvalidArgumentException(
+                "A {$kind->value} is not a payment's object."
+            ),
         };
     }
 
@@ -2507,9 +2513,13 @@ final class DatabasePayments implements Payments
         PaymentMethodRef $method,
         ?MandateRef $mandate,
         Money $amount,
-        string $customerReference,
+        string $customerId,
         bool $offSession,
     ): PaymentRef {
+        // The provider's own customer, not ours (HUMAN-QUEUE #119): the card
+        // hangs from it, and our id in its place is a refused charge. Before
+        // the attempt row, so a refusal to find or make one writes nothing.
+        $customerReference = $this->gatewayCustomers->for($customerId, $this->gateway());
         $ordinal = (int) $this->table('payment_attempts')->where('payment_id', $paymentId)->max('ordinal') + 1;
         // From the internal operation, never a random number (specifikáció
         // 12.4): a repeated job sends the same key, and the provider answers

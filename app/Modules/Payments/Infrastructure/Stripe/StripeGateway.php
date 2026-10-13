@@ -4,16 +4,23 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Infrastructure\Stripe;
 
+use App\Modules\Payments\Domain\Contracts\HostedCheckoutGateway;
 use App\Modules\Payments\Domain\Contracts\PaymentGateway;
 use App\Modules\Payments\Domain\Gateway\BalanceTransaction;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionPage;
 use App\Modules\Payments\Domain\Gateway\BalanceTransactionType;
 use App\Modules\Payments\Domain\Gateway\CancelResult;
+use App\Modules\Payments\Domain\Gateway\CheckoutSessionRequest;
+use App\Modules\Payments\Domain\Gateway\CheckoutSessionResult;
+use App\Modules\Payments\Domain\Gateway\CheckoutStatus;
+use App\Modules\Payments\Domain\Gateway\ConfirmedSetup;
 use App\Modules\Payments\Domain\Gateway\DisputeResult;
 use App\Modules\Payments\Domain\Gateway\GatewayCallFailed;
 use App\Modules\Payments\Domain\Gateway\GatewayCapabilities;
 use App\Modules\Payments\Domain\Gateway\GatewayContradiction;
+use App\Modules\Payments\Domain\Gateway\GatewayCustomerRequest;
 use App\Modules\Payments\Domain\Gateway\GatewayEvent;
+use App\Modules\Payments\Domain\Gateway\GatewayFailure;
 use App\Modules\Payments\Domain\Gateway\OffSessionRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentRequest;
 use App\Modules\Payments\Domain\Gateway\PaymentIntentResult;
@@ -34,6 +41,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use JsonException;
+use RuntimeException;
 
 /**
  * Stripe, behind the core's own interface.
@@ -46,7 +54,7 @@ use JsonException;
  * the refusal vocabulary in {@see StripeErrorMapper}; this class is the shape
  * of the conversation.
  */
-final class StripeGateway implements PaymentGateway, TestModeCapable
+final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, TestModeCapable
 {
     use ReadsPayloadDepth;
 
@@ -87,7 +95,7 @@ final class StripeGateway implements PaymentGateway, TestModeCapable
         // was documentation, and documentation rots.
         return new GatewayCapabilities([
             'recurring', 'mit', 'three_ds', 'partial_refund', 'multi_currency',
-            'payout_reporting', 'disputes',
+            'payout_reporting', 'disputes', 'hosted_checkout',
         ]);
     }
 
@@ -172,11 +180,243 @@ final class StripeGateway implements PaymentGateway, TestModeCapable
             // challenge, and saying so is what lets the issuer apply the
             // exemption the mandate was taken for.
             'off_session' => 'true',
-            'mandate' => $request->mandateReference,
             'metadata' => ['ventpay_operation' => $this->operationHandle($request->idempotencyKey)],
-        ], 'payment_intent', $request->idempotencyKey);
+        ] + $this->mandateParameter($request->mandateReference), 'payment_intent', $request->idempotencyKey);
 
         return $this->intentResult($body, $request->amount);
+    }
+
+    /**
+     * The `mandate` parameter, only when it names one of the provider's own.
+     *
+     * A card saved for off-session use carries its consent on the provider's
+     * side without a separate mandate object — the saved card IS the mandate.
+     * The consent record we keep has our own id, and quoting that to the
+     * provider is a charge refused with "no such mandate": every renewal would
+     * have failed on it. The provider's mandates have their own shape; anything
+     * else stays home.
+     *
+     * @return array<string, string>
+     */
+    private function mandateParameter(string $reference): array
+    {
+        return preg_match('/^mandate_[A-Za-z0-9]+$/', $reference) === 1 ? ['mandate' => $reference] : [];
+    }
+
+    public function createCustomer(GatewayCustomerRequest $request): string
+    {
+        $payload = [
+            // Our id, so the provider's dashboard can be read back to us. Not
+            // the tenant's: the account already is the tenant.
+            'metadata' => ['ventpay_customer' => $request->customerId],
+        ];
+
+        if ($request->email !== null) {
+            $payload['email'] = $request->email;
+        }
+
+        $body = $this->client->post('customers', $payload, 'customer', $request->idempotencyKey);
+        $failure = $this->client->failureIn($body, $this->errors);
+
+        if ($failure !== null) {
+            throw GatewayCallFailed::because('create a customer', $failure);
+        }
+
+        return $this->customerReference($this->reference($body, 'customer'));
+    }
+
+    /**
+     * Setup mode, card only, and our checkout's id on every object it makes.
+     *
+     * No Price, no line item, no provider-side subscription: ventPay is the
+     * subscription engine, and the provider keeps the card (deploy-test-mode
+     * D4).
+     */
+    public function createCheckoutSession(CheckoutSessionRequest $request): CheckoutSessionResult
+    {
+        $body = $this->client->post('checkout/sessions', [
+            'mode' => 'setup',
+            'customer' => $this->customerReference($request->customerReference),
+            'payment_method_types' => ['card'],
+            'success_url' => $request->successUrl,
+            'cancel_url' => $request->cancelUrl,
+            'client_reference_id' => $request->checkoutId,
+            'metadata' => ['ventpay_checkout' => $request->checkoutId],
+            'setup_intent_data' => ['metadata' => ['ventpay_checkout' => $request->checkoutId]],
+            // The consent the customer sees is the text we record as the
+            // mandate, word for word: a dispute is answered with what was
+            // shown, not with our paraphrase of the provider's wording.
+            'custom_text' => ['submit' => ['message' => $request->consentText]],
+            // Before the subscription stops waiting (24 h): a card saved in
+            // the page's last hour would otherwise land on an expired one.
+            'expires_at' => Carbon::now()->addHours(23)->getTimestamp(),
+        ], 'checkout_session', $request->idempotencyKey);
+
+        $failure = $this->client->failureIn($body, $this->errors);
+
+        if ($failure !== null) {
+            throw GatewayCallFailed::because('open a checkout', $failure);
+        }
+
+        $result = $this->checkoutResult($body);
+
+        if ($result === null || $result->url === null) {
+            throw GatewayCallFailed::because('open a checkout', GatewayFailure::TemporarilyUnavailable);
+        }
+
+        return $result;
+    }
+
+    public function findCheckoutSession(string $reference): ?CheckoutSessionResult
+    {
+        $body = $this->client->get('checkout/sessions/'.$this->assertShape($reference, 'cs'), []);
+
+        if ($this->client->failureIn($body, $this->errors) !== null) {
+            return null;
+        }
+
+        $result = $this->checkoutResult($body);
+
+        if ($result !== null && $result->reference !== $reference) {
+            throw GatewayContradiction::differentObject($reference, $result->reference);
+        }
+
+        return $result;
+    }
+
+    public function findSetup(string $reference): ?ConfirmedSetup
+    {
+        $body = $this->client->get('setup_intents/'.$this->assertShape($reference, 'seti'), [
+            'expand' => ['payment_method'],
+        ]);
+
+        if ($this->client->failureIn($body, $this->errors) !== null) {
+            return null;
+        }
+
+        $answered = $this->string($body, 'id');
+
+        if ($answered === null) {
+            return null;
+        }
+
+        if ($answered !== $reference) {
+            throw GatewayContradiction::differentObject($reference, $answered);
+        }
+
+        $method = $body['payment_method'] ?? null;
+        $card = is_array($method) && is_array($method['card'] ?? null) ? $method['card'] : [];
+        $lastFour = is_string($card['last4'] ?? null) && preg_match('/^\d{4}$/', $card['last4']) === 1 ? $card['last4'] : null;
+        $brand = is_string($card['brand'] ?? null) ? substr($card['brand'], 0, 32) : null;
+
+        return new ConfirmedSetup(
+            reference: $answered,
+            succeeded: ($body['status'] ?? null) === 'succeeded',
+            offSession: ($body['usage'] ?? null) === 'off_session',
+            customerReference: $this->string($body, 'customer'),
+            paymentMethodToken: is_array($method) ? $this->string($method, 'id') : $this->string($body, 'payment_method'),
+            brand: $brand,
+            lastFour: $lastFour,
+            mandateReference: $this->string($body, 'mandate'),
+        );
+    }
+
+    /**
+     * The card-replacement flow and nothing else: the provider's portal can
+     * also cancel and change subscriptions — the provider's subscriptions,
+     * which we do not have — and show invoices that are not ours.
+     */
+    public function createPortalSession(string $customerReference, string $returnUrl, string $idempotencyKey): string
+    {
+        $configuration = (string) Config::get('ventpay.payments.stripe.portal_configuration', '');
+
+        if (preg_match('/^bpc_[A-Za-z0-9]+$/', $configuration) !== 1) {
+            // Fail closed. The account's default page may let the customer
+            // edit their details, read invoices that are not ours or cancel a
+            // provider-side subscription — the card-only configuration is the
+            // one this system may hand out (deploy/stripe-portal-configuration.sh).
+            throw new RuntimeException('No card-only portal configuration is set (STRIPE_PORTAL_CONFIGURATION).');
+        }
+
+        $payload = [
+            'customer' => $this->customerReference($customerReference),
+            'configuration' => $configuration,
+            'return_url' => $returnUrl,
+            // Back to the app when the card is replaced, not on to the
+            // portal's home page.
+            'flow_data' => [
+                'type' => 'payment_method_update',
+                'after_completion' => ['type' => 'redirect', 'redirect' => ['return_url' => $returnUrl]],
+            ],
+        ];
+
+        $body = $this->client->post('billing_portal/sessions', $payload, 'portal_session', $idempotencyKey);
+        $failure = $this->client->failureIn($body, $this->errors);
+
+        if ($failure !== null) {
+            throw GatewayCallFailed::because('open the card page', $failure);
+        }
+
+        $url = $this->string($body, 'url');
+
+        if ($url === null || ! str_starts_with($url, 'https://')) {
+            throw GatewayCallFailed::because('open the card page', GatewayFailure::TemporarilyUnavailable);
+        }
+
+        return $url;
+    }
+
+    /**
+     * @param  array<string, mixed>  $body
+     */
+    private function checkoutResult(array $body): ?CheckoutSessionResult
+    {
+        $id = $this->string($body, 'id');
+        $status = match ($body['status'] ?? null) {
+            'open' => CheckoutStatus::Open,
+            'complete' => CheckoutStatus::Complete,
+            'expired' => CheckoutStatus::Expired,
+            default => null,
+        };
+
+        if ($id === null || $status === null || ($body['mode'] ?? null) !== 'setup') {
+            // Not a setup checkout, or not one we can read: no state is
+            // better than a guessed one.
+            return null;
+        }
+
+        $setup = $body['setup_intent'] ?? null;
+        $url = $this->string($body, 'url');
+
+        return new CheckoutSessionResult(
+            reference: $id,
+            status: $status,
+            url: $url !== null && str_starts_with($url, 'https://') ? $url : null,
+            customerReference: $this->string($body, 'customer'),
+            setupReference: is_array($setup) ? $this->string($setup, 'id') : (is_string($setup) ? $setup : null),
+            expiresAt: is_int($body['expires_at'] ?? null) ? Carbon::createFromTimestampUTC($body['expires_at']) : null,
+        );
+    }
+
+    private function customerReference(string $reference): string
+    {
+        // About to be sent where the provider expects ITS customer. Our own
+        // uuid there is the bug this check is the scar of: every charge
+        // refused with "no such customer".
+        return $this->assertShape($reference, 'cus');
+    }
+
+    /**
+     * A provider reference with the prefix its kind carries, and nothing that
+     * changes a request path when interpolated into one.
+     */
+    private function assertShape(string $reference, string $prefix): string
+    {
+        if (preg_match('/^'.$prefix.'_[A-Za-z0-9_]+$/', $reference) !== 1) {
+            throw new InvalidArgumentException("'{$reference}' is not a {$prefix}_… reference.");
+        }
+
+        return $reference;
     }
 
     public function refund(RefundRequest $request): RefundResult
@@ -1132,9 +1372,13 @@ final class StripeGateway implements PaymentGateway, TestModeCapable
             occurredAt: Carbon::createFromTimestampUTC((int) ($decoded['created'] ?? 0))->toIso8601String(),
             // A dispute's `dp_…` is new to us; the payment it disputes is not.
             // Only for finding the tenant — the dispute itself is asked for.
-            relatedReference: ($object['object'] ?? null) === 'dispute' && is_string($object['payment_intent'] ?? null)
-                ? $object['payment_intent']
-                : null,
+            relatedReference: match (true) {
+                ($object['object'] ?? null) === 'dispute' && is_string($object['payment_intent'] ?? null) => $object['payment_intent'],
+                // A card saved on the provider's own page is new to us; the
+                // customer it is saved for is not (HUMAN-QUEUE #119).
+                ($object['object'] ?? null) === 'setup_intent' && is_string($object['customer'] ?? null) => $object['customer'],
+                default => null,
+            },
         );
     }
 

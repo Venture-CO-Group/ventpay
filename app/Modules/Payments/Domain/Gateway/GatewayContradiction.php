@@ -47,6 +47,29 @@ final class GatewayContradiction extends RuntimeException
         );
     }
 
+    /**
+     * A card or a checkout that the provider files under another customer
+     * than the one we know it by. Stored, it would put somebody else's card
+     * on this customer's renewals.
+     */
+    public static function differentCustomer(string $object, string $expected, ?string $answered): self
+    {
+        $answered ??= 'nobody';
+
+        return new self(
+            "The gateway files {$object} under {$answered}, and we know it as {$expected}'s. Recording "
+            .'it would charge one customer\'s renewals to another customer\'s card.'
+        );
+    }
+
+    public static function unusableSetup(string $checkout): self
+    {
+        return new self(
+            "Checkout {$checkout} is complete and saved no card fit for renewals. Storing it would "
+            .'promise charges the provider will refuse.'
+        );
+    }
+
     public static function missingAmount(Money $asked): self
     {
         return new self(

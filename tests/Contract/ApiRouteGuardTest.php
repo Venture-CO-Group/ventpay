@@ -58,7 +58,11 @@ it('minden állapotváltoztató /v1 route idempotencia-kulcsot követel', functi
     foreach (v1_routes() as $route) {
         $changesState = array_intersect(['POST', 'PUT', 'PATCH', 'DELETE'], $route->methods()) !== [];
 
-        if ($changesState && ! in_array('idempotency', $route->gatherMiddleware(), true)) {
+        // `idempotency:no-store` counts: the key is still required and still
+        // claimed; only a response carrying a bearer link is not memoised.
+        $keyed = array_intersect(['idempotency', 'idempotency:no-store'], $route->gatherMiddleware()) !== [];
+
+        if ($changesState && ! $keyed) {
             $unguarded[] = $route->methods()[0].' '.$route->uri();
         }
     }
