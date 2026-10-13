@@ -429,3 +429,25 @@ it('a sikeres FIZETÉS is érvénytelenít', function () {
 
     expect($this->entitlements->forCustomer($this->customer)->status)->toBe('past_due');
 });
+
+it('az entitlement.changed OLVASÁS NÉLKÜL is kimegy — a webhookra támaszkodó app különben sosem tudná meg (v1.2.1)', function () {
+    // Measured on the test-mode box (2026-10-13): four subscriptions
+    // activated through the checkout and not one `entitlement.changed`,
+    // because the snapshot — and with it the event — was only ever written
+    // when somebody READ the entitlement. ventMail cannot read yet (no
+    // service token from ventSSO), so it would never have heard.
+    $before = DB::table('outbox_events')->where('name', 'entitlement.changed')->count();
+
+    app(Subscriptions::class)->transition($this->subscription, SubscriptionState::Canceled, 'teszt');
+    app(RelayOutbox::class)->handle();
+
+    $events = DB::table('outbox_events')->where('name', 'entitlement.changed')->orderBy('created_at')->get();
+
+    expect($events->count())->toBe($before + 1)
+        ->and(json_decode((string) $events->last()->payload, true)['access'])->toBe('revoked');
+
+    // And the relay delivering it again changes nothing: no second event.
+    app(RelayOutbox::class)->handle();
+
+    expect(DB::table('outbox_events')->where('name', 'entitlement.changed')->count())->toBe($before + 1);
+});

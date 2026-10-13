@@ -6,6 +6,7 @@ namespace App\Modules\Entitlements\Providers;
 
 use App\Modules\Entitlements\Domain\Contracts\Entitlements;
 use App\Modules\Entitlements\Infrastructure\DatabaseEntitlements;
+use App\Modules\Platform\Domain\Contracts\TenantContext;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Support\Facades\Event;
@@ -66,7 +67,19 @@ final class EntitlementsServiceProvider extends ModuleServiceProvider
                 return;
             }
 
-            $this->app->make(Entitlements::class)->forget($customerId);
+            $entitlements = $this->app->make(Entitlements::class);
+            $entitlements->forget($customerId);
+
+            // And worked out again, now. The snapshot — and with it
+            // `entitlement.changed` — is written when the entitlement is
+            // computed, and until v1.2.1 that was only ever on a READ: an app
+            // that relies on the webhook (ventMail, which cannot read yet)
+            // never heard that its customer subscribed or left. An unchanged
+            // result writes nothing, so a repeat delivery stays silent.
+            $this->app->make(TenantContext::class)->runFor(
+                $event->tenantId,
+                fn () => $entitlements->forCustomer($customerId),
+            );
         });
     }
 

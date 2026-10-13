@@ -3,6 +3,16 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.2.1] — 2026-10-13 — fixes from the test-mode E2E
+
+### Fixed
+- `entitlement.changed` was written only when somebody READ the entitlement: a subscription change
+  invalidated the cache and nothing more, so an app relying on the webhook (ventMail) never heard that a
+  customer subscribed or left. The invalidation now recomputes the entitlement; an unchanged one stays
+  silent.
+- A payment method saved on Stripe's card page is accepted only if it is a card. The page offers whatever
+  the account has switched on (BLIK, wallets), and every charge here asks for `card`.
+
 ## [1.2.0] — 2026-10-13 — checkout (HUMAN-QUEUE #119)
 
 ### Added
