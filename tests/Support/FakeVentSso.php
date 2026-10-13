@@ -91,11 +91,13 @@ final class FakeVentSso
     }
 
     /**
-     * Like ventSSO's Passport access token: no `iss`, roles in resource_access.
+     * Like ventSSO's Passport access token: no `iss`, roles in resource_access,
+     * and NO `kid` in the header — Passport signs with its one key and does not
+     * name it. Production sign-ins failed on exactly that (2026-10-13).
      *
      * @param  array<string, mixed>  $claims
      */
-    public function accessToken(array $claims = []): string
+    public function accessToken(array $claims = [], bool $foreignKey = false): string
     {
         return $this->sign([
             'aud' => 'client-uuid',
@@ -107,7 +109,7 @@ final class FakeVentSso
             'scopes' => ['openid', 'profile', 'email'],
             'resource_access' => ['ventpay' => ['roles' => ['finance']]],
             ...$claims,
-        ], false);
+        ], $foreignKey, withKid: false);
     }
 
     public function publicPem(): string
@@ -157,11 +159,11 @@ final class FakeVentSso
     /**
      * @param  array<string, mixed>  $claims
      */
-    private function sign(array $claims, bool $foreignKey): string
+    private function sign(array $claims, bool $foreignKey, bool $withKid = true): string
     {
         openssl_pkey_export($foreignKey ? $this->foreign : $this->key, $pem);
 
-        return JWT::encode($claims, $pem, 'RS256', $this->kid);
+        return JWT::encode($claims, $pem, 'RS256', $withKid ? $this->kid : null);
     }
 
     private static function newKey(): OpenSSLAsymmetricKey

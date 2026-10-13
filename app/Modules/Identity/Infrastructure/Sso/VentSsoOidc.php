@@ -16,10 +16,12 @@ use App\Modules\Identity\Domain\SsoUnavailable;
 use Firebase\JWT\JWK;
 use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
+use Firebase\JWT\SignatureInvalidException;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Contracts\Config\Repository as Config;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as Http;
+use stdClass;
 use Throwable;
 use UnexpectedValueException;
 
@@ -215,7 +217,7 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
         JWT::$leeway = (int) $this->config->get('ventpay.identity.oidc.leeway_seconds', 60);
 
         try {
-            $decoded = JWT::decode($jwt, $keys);
+            $decoded = $this->hasKid($jwt) ? JWT::decode($jwt, $keys) : $this->decodeWithoutKid($jwt, $keys);
         } finally {
             JWT::$leeway = $previous;
         }
@@ -224,6 +226,39 @@ final class VentSsoOidc implements OidcSignIn, SsoTokenVerifier
         $claims = json_decode((string) json_encode($decoded), true, 32, JSON_THROW_ON_ERROR);
 
         return $claims;
+    }
+
+    /**
+     * A token that does not name its key: ventSSO's access tokens (Laravel
+     * Passport signs with its one key and puts no `kid` in the header). Every
+     * sign-in failed on that in production (2026-10-13).
+     *
+     * Tried against the issuer's own published keys only, each in turn, and
+     * only a bad SIGNATURE moves on to the next: an expired or not-yet-valid
+     * token is refused at once, whichever key it verifies under. A token that
+     * verifies under none is reported like an unknown `kid` — one JWKS
+     * refetch, for a rotation, then a refusal.
+     *
+     * @param  array<string, Key>  $keys
+     */
+    private function decodeWithoutKid(string $jwt, array $keys): stdClass
+    {
+        foreach ($keys as $key) {
+            try {
+                return JWT::decode($jwt, $key);
+            } catch (SignatureInvalidException) {
+                continue;
+            }
+        }
+
+        throw new UnexpectedValueException('no published key verifies a token without a "kid"');
+    }
+
+    private function hasKid(string $jwt): bool
+    {
+        $header = json_decode(JWT::urlsafeB64Decode(explode('.', $jwt, 2)[0]), true);
+
+        return is_array($header) && is_string($header['kid'] ?? null) && $header['kid'] !== '';
     }
 
     /**
