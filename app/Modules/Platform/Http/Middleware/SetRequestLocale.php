@@ -97,7 +97,8 @@ final class SetRequestLocale
         // field a client may actually compute on, are unaffected either way
         // — `display` says so itself, in its own OpenAPI description.
         $response->headers->set('Content-Language', $locale);
-        $response->setVary(array_values(array_unique([...$response->getVary(), 'Accept-Language'])));
+        // The picker's cookie decides it too, so a cache keys on both.
+        $response->setVary(array_values(array_unique([...$response->getVary(), 'Accept-Language', 'Cookie'])));
 
         return $response;
     }

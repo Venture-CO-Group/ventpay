@@ -77,10 +77,7 @@ final class RequireAdminSession
         // An absolute end, not only the sliding idle timeout: the roles were
         // read at sign-in. A session without a sign-in time (one written
         // before this check existed) is as old as it can be.
-        $signedInAt = $request->session()->get(self::SIGNED_IN_AT);
-        $maxSeconds = (int) Config::get('ventpay.identity.oidc.max_session_hours', 10) * 3600;
-
-        if (! is_int($signedInAt) || now()->getTimestamp() - $signedInAt > $maxSeconds) {
+        if (self::freshIdentity($request) === null) {
             $request->session()->invalidate();
 
             return $this->refuse($request, 'signedOut', 401);
@@ -105,6 +102,30 @@ final class RequireAdminSession
         } finally {
             $this->actors->forget();
         }
+    }
+
+    /**
+     * The session's identity while it is still within its absolute lifetime,
+     * or null. ONE reading of "signed in", for this middleware and for the
+     * props every page shares — an identity past its end must not reach a
+     * screen through a page that skips this middleware (second review,
+     * PR #119).
+     */
+    public static function freshIdentity(Request $request): ?SsoIdentity
+    {
+        if (! $request->hasSession()) {
+            return null;
+        }
+
+        $identity = $request->session()->get(self::SESSION_KEY);
+        $signedInAt = $request->session()->get(self::SIGNED_IN_AT);
+        $maxSeconds = (int) Config::get('ventpay.identity.oidc.max_session_hours', 10) * 3600;
+
+        if (! $identity instanceof SsoIdentity || ! is_int($signedInAt) || now()->getTimestamp() - $signedInAt > $maxSeconds) {
+            return null;
+        }
+
+        return $identity;
     }
 
     /**

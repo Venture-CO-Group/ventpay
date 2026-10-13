@@ -6,7 +6,6 @@ namespace App\Modules\Admin\Http\Middleware;
 
 use App\Modules\Admin\Application\AdminScope;
 use App\Modules\Admin\Domain\AdminRole;
-use App\Modules\Identity\Domain\SsoIdentity;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
@@ -57,13 +56,9 @@ final class ShareAdminContext extends Middleware
         // point `RequireAdminSession` has not run and the attribute is not
         // there. Reading the session makes this independent of an ordering
         // that is easy to change and hard to notice having changed.
-        $identity = $request->hasSession()
-            ? $request->session()->get(RequireAdminSession::SESSION_KEY)
-            : null;
-
-        if (! $identity instanceof SsoIdentity) {
-            $identity = null;
-        }
+        // Within its absolute lifetime only, the same reading the route
+        // middleware makes: past it, no page shares who or which tenants.
+        $identity = RequireAdminSession::freshIdentity($request);
 
         return array_merge(parent::share($request), [
             // The subject, the name and the email — and nothing else. The

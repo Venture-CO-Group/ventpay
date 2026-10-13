@@ -316,6 +316,23 @@ it('a választott nyelv (süti) dönt a böngésző nyelve helyett — a <html l
         ->assertSee('<html lang="en"', false);
 });
 
+it('LEJÁRT munkamenet a shellt sem kapja meg — se íráson, se a kijelentkezés-oldalon', function () {
+    // Második review (PR #119): a szerepek a belépéskor rögzültek, és az
+    // abszolút lejárat épp ezért vágja el a munkamenetet.
+    $expired = signed_in(tenantId: $this->tenant->id);
+    $expired[RequireAdminSession::SIGNED_IN_AT] = time() - (int) config('ventpay.identity.oidc.max_session_hours') * 3600 - 60;
+
+    $this->withSession($expired)
+        ->post('/admin/tenant', ['tenant' => $this->tenant->id])
+        ->assertStatus(401)
+        ->assertInertia(fn ($page) => $page->where('shell', null));
+
+    $this->withSession($expired)
+        ->get('/auth/signed-out')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where('shell', null)->where('identity', null));
+});
+
 it('bejelentkezés nélkül a shell nem mond semmit a bérlőkről', function () {
     $this->get('/admin')->assertRedirect();
 
