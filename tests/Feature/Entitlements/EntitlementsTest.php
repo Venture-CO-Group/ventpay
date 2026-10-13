@@ -472,6 +472,11 @@ it('ha az újraszámolás elbukik, az esemény többi címzettje (a webhook-kik�
 
         public function forCustomer(string $customerId): EntitlementSnapshot
         {
+            return $this->inner->forCustomer($customerId);
+        }
+
+        public function record(string $customerId): void
+        {
             throw new RuntimeException('recompute down');
         }
 

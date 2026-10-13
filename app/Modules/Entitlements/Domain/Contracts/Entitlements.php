@@ -28,4 +28,14 @@ interface Entitlements
 
     /** Forget the cached answer, because something that feeds it moved. */
     public function forget(string $customerId): void;
+
+    /**
+     * Works the entitlement out now and records it — with
+     * `entitlement.changed` — if it differs from the last one, WITHOUT
+     * caching it (v1.2.1). For the change listener: an app that only listens
+     * must hear about a change nobody read, and a cached answer written from
+     * inside the relay could outlive a later change of the same pass until
+     * that change is relayed.
+     */
+    public function record(string $customerId): void;
 }

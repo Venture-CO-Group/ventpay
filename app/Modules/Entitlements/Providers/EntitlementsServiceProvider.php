@@ -93,7 +93,7 @@ final class EntitlementsServiceProvider extends ModuleServiceProvider
                 $this->app->make(TenantContext::class)->runFor(
                     $event->tenantId,
                     fn () => $this->app->make('db')->connection()->transaction(
-                        fn () => $entitlements->forCustomer($customerId),
+                        fn () => $entitlements->record($customerId),
                     ),
                 );
             } catch (Throwable $e) {
