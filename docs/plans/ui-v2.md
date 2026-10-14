@@ -29,7 +29,7 @@ jóváhagyás után**. (A coderabbit a tulajdonos döntése szerint kimarad (202
 | # | Most (implementálódik) | M7 BACKLOG |
 |---|---|---|
 | U0 | Spec-sync: spec, fejlesztési terv, BACKLOG (M6 tábla javítva + M7), HUMAN-QUEUE, ADR 0004–0010, mockup a `v1.4.0` shellre és minden új képernyőre | — |
-| U1 | `venture-ui` 0.3.0: `VtMenu` (legördülő, túlcsordulás-javítással), `VtCommandPalette`, `VtFilterBar`, `VtSavedViews`, `VtDataTable`, `VtDayGroupedList`, `VtTimeline`, `VtMetadataEditor`, `VtWizard`, `VtSparkline`, `VtBarChart`, `VtFunnel`, `VtKpiHero`, `VtQuickActions`, `VtCurrencyCard`, `VtModeBanner`, `VtNotificationCenter`, `VtCardBrand`, `VtStatusButton`, `VtMoneyRail` (lépésidőkkel); Playwright komponensteszt | — |
+| U1 | `venture-ui` 0.3.0: `VtMenu` (legördülő, túlcsordulás-javítással), `VtCommandPalette`, `VtFilterBar`, `VtSavedViews`, `VtDataTable`, `VtDayGroupedList`, `VtTimeline`, `VtMetadataEditor`, `VtWizard`, `VtSparkline`, `VtBarChart`, `VtFunnel`, `VtKpiHero`, `VtQuickActions`, `VtCurrencyCard`, `VtModeBanner` (U2c óta várja az admin: addig a shell tokenes sávja jelzi a világot), `VtNotificationCenter`, `VtCardBrand`, `VtStatusButton`, `VtMoneyRail` (lépésidőkkel); Playwright komponensteszt | — |
 | U2 | `livemode` minden pénzügyi táblán, mód a `TenantContext`-ben, RLS módra; UI kapcsoló és borostyán sáv | — |
 | U3 | Shell: Revolut-sűrűség, Platform menüpont megszűnik, profilmenü + Rendszergazdai beállítások, `VtMenu`, Cmd+K (Postgres), értesítési központ (DB, lekérdezéssel), mód-sáv | Meilisearch; Reverb valós idő |
 | U4 | Dashboard: hero, gyorsműveletek, devizakártyák, MRR-mozgás, sparkline, dunning tölcsér, FX-riasztás (elavult + mozgási küszöb), platform-szűrő | — |

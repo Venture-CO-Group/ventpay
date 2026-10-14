@@ -17,6 +17,7 @@ type Identity = { name?: string | null; email?: string | null; isOwner?: boolean
 type Shell = {
   version: string
   mode: 'live' | 'test'
+  paymentsLive: boolean
   tenant: { id: string; slug: string } | null
   tenants: { id: string; slug: string; offboarded: boolean }[]
 } | null
@@ -117,6 +118,15 @@ function chooseLocale(code: (typeof locales)[number], close: (returnFocus?: bool
   window.location.reload()
 }
 
+const modeLabel = computed(() => `${t('shell.mode.label')}: ${t(`shell.mode.${shell.value?.mode ?? 'test'}`)}`)
+// The world in view against the switch (ADR 0004 §10): the live world before
+// payments are live is empty and read-only, and the hint says so.
+const modeHint = computed(() => {
+  if (!shell.value) return ''
+  if (shell.value.mode === 'live' && !shell.value.paymentsLive) return t('shell.mode.liveReadOnlyHint')
+  return t(`shell.mode.${shell.value.mode}Hint`)
+})
+
 const tenantLabel = computed(() => `${t('shell.tenant')}: ${shell.value?.tenant?.slug ?? t('shell.noTenant')}`)
 const localeLabel = computed(() => `${t('shell.language')}: ${t(`shell.locale.${locale.value}`)}`)
 
@@ -151,7 +161,10 @@ onBeforeUnmount(() => stopNavigate?.())
 <template>
   <div class="shell">
     <a class="shell__skip" href="#admin-main">{{ t('shell.skip') }}</a>
-    <div v-if="shell?.mode === 'live'" class="shell__livebar" aria-hidden="true"></div>
+    <!-- The world in view, across the top of every screen (ADR 0004 §7):
+         amber while looking at test, red while real money moves. -->
+    <div v-if="shell?.mode === 'test'" class="shell__modebar shell__modebar--test" aria-hidden="true"></div>
+    <div v-else-if="shell?.mode === 'live' && shell.paymentsLive" class="shell__modebar shell__modebar--live" aria-hidden="true"></div>
 
     <header class="topbar">
       <div class="topbar__row">
@@ -208,16 +221,36 @@ onBeforeUnmount(() => stopNavigate?.())
 
         <span class="topbar__spacer"></span>
 
-        <span
-          v-if="shell"
-          class="mode"
-          :class="shell.mode === 'live' ? 'mode--live' : 'mode--test'"
-          :title="t(`shell.mode.${shell.mode}Hint`)"
-          data-testid="mode"
-        >
-          <span class="mode__long">{{ t(`shell.mode.${shell.mode}`) }}</span>
-          <span class="mode__short" aria-hidden="true">{{ t(`shell.mode.${shell.mode}Short`) }}</span>
-        </span>
+        <ShellMenu v-if="shell" id="mode" align="end" :label="modeLabel" testid="mode-switch">
+          <template #trigger>
+            <span
+              class="mode"
+              :class="shell.mode === 'live' ? 'mode--live' : 'mode--test'"
+              :title="modeHint"
+              data-testid="mode"
+            >
+              <span class="mode__long">{{ t(`shell.mode.${shell.mode}`) }}</span>
+              <span class="mode__short" aria-hidden="true">{{ t(`shell.mode.${shell.mode}Short`) }}</span>
+            </span>
+          </template>
+          <template #default>
+            <form v-for="world in (['test', 'live'] as const)" :key="world" method="post" action="/admin/mode">
+              <input type="hidden" name="_token" :value="csrfToken" />
+              <input type="hidden" name="mode" :value="world" />
+              <button
+                type="submit"
+                class="item item--row"
+                :class="{ 'item--on': shell.mode === world }"
+                role="menuitemradio"
+                :aria-checked="shell.mode === world"
+                :data-testid="`mode-${world}`"
+              >
+                <span class="item__title">{{ t(`shell.mode.${world}`) }}</span>
+                <span v-if="shell.mode === world" class="item__tag" aria-hidden="true">✓</span>
+              </button>
+            </form>
+          </template>
+        </ShellMenu>
 
         <ShellMenu v-if="shell && shell.tenants.length > 0" id="tenant" align="end" :label="tenantLabel" testid="tenant-switch">
           <template #trigger>
@@ -346,12 +379,20 @@ onBeforeUnmount(() => stopNavigate?.())
   clip-path: none;
 }
 
-/* Payments live: a thin danger-coloured bar across the very top of every screen. */
-.shell__livebar {
+/* The world in view: a thin bar across the very top of every screen —
+   amber for test, danger-coloured while real money moves. */
+.shell__modebar {
   position: fixed;
   inset: 0 0 auto;
   z-index: calc(var(--vt-z-sticky) + 1);
   block-size: calc(var(--vt-space-1) / 2);
+}
+
+.shell__modebar--test {
+  background: var(--vt-color-warning);
+}
+
+.shell__modebar--live {
   background: var(--vt-color-danger);
 }
 

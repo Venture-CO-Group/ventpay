@@ -36,6 +36,9 @@ final class DatabaseAuditLog implements AuditLog
             // From the bound context, not from the caller: an audit row that
             // can name its own tenant is not an audit row.
             'tenant_id' => $this->tenants->id(),
+            // The world the act happened in (ADR 0004): from the bound
+            // context, like the tenant.
+            'livemode' => $this->tenants->mode()->isLive(),
             'actor_type' => $actor->type,
             'actor_id' => $actor->id,
             'action' => $action,

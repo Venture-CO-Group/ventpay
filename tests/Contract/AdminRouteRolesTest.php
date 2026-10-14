@@ -17,6 +17,7 @@ it('minden admin útvonal a rögzített szerepkört kéri', function () {
     $expected = [
         'GET admin' => 'readonly',
         'GET admin/subscriptions' => 'readonly',
+        'POST admin/mode' => 'readonly',
         'POST admin/tenant' => 'readonly',
         // Személyes adat: név, e-mail, cím, adóazonosító, kártya.
         'GET admin/customers' => 'support',

@@ -183,9 +183,17 @@ mindkét GUC-ra szűr. Indexek: általános újraépítés nincs. A forró list�
     - A világ-tudatos FK hat kritikus élen van (§5); a többi élt az RLS olvasási oldala és a szülő
       világához kötött beszúrás védi — a `disputes`, `payment_attempts`, `billing_document_lines`,
       `fiscal_documents` és `token_transactions` élek egy későbbi kör.
-  - **Halasztva az U2c-be:** a ventMail teszt módban soha nem küld (§ Integrációk) — ma a
-    `VENTMAIL_ENABLED` dönt, ami `false`; az `audit_logs.livemode` írása (ma NULL); a
-    `/v1/reporting` `livemode` paramétere és a riportok `live` defaultja; az admin kapcsoló és sáv.
+  - **U2c (`v1.7.0`):** az admin világ-váltója (session, `POST /admin/mode`) és a felső sáv
+    (borostyán teszt módban, piros éles fizetés mellett); a `/v1/reporting/*` additív `livemode`
+    paramétere (`Ventpay-Livemode` válaszfejléc); a ventMail teszt világban
+    soha nem küld (a sorba állt teszt levél `suppressed`); az `audit_logs.livemode` a kötött világot
+    rögzíti (minden audit-írás kötött bérlőben fut, így NULL új sorban nem fordul elő; a régi sorok
+    NULL-ja „U2c előtti"). **Eltérés a §8-tól (review, biztonság):** a riport alapértelmezése a
+    hitelesítő világa, nem fixen az éles — éles kliens alapból élest olvas, teszt kliens tesztet, és
+    teszt kliens élest kérve 403-at kap (a §7 „a credential dönti el" elve; a teszt kulcs valódi számot
+    nem olvas). Megerősítendő: BACKLOG. **Eltérés:** a `VtModeBanner`
+    komponens az U1 (`venture-ui` 0.3.0) része és még nincs meg — addig a shell meglévő, tokenes sávja
+    jelzi a világot; jelentve a `docs/plans/ui-v2.md` U1 sorában.
   - **Tulajdonosi döntésre vár:** a `PAYMENTS_LIVE` visszakapcsolása után az éles végpont eseményeit a
     ventPay aláírási hibával utasítja el (a Stripe három napig próbálkozik). HUMAN-QUEUE #136.
     A gateway-fiók a §11 szerint világonként egy; a `gateway_events` nem tenant-tábla, a világot oszlopként

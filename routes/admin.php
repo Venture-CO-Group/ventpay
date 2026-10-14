@@ -26,6 +26,7 @@ use App\Modules\Admin\Http\Controllers\PaymentController;
 use App\Modules\Admin\Http\Controllers\PaymentsController;
 use App\Modules\Admin\Http\Controllers\PlatformDashboardController;
 use App\Modules\Admin\Http\Controllers\RevealSigningKeyController;
+use App\Modules\Admin\Http\Controllers\SelectModeController;
 use App\Modules\Admin\Http\Controllers\SelectTenantController;
 use App\Modules\Admin\Http\Controllers\SignInController;
 use App\Modules\Admin\Http\Controllers\SubscriptionsController;
@@ -86,6 +87,8 @@ Route::middleware(['web', ShareAdminContext::class, 'throttle:ventpay-admin'])
             Route::get('/', DashboardController::class)->name('dashboard');
             Route::get('/subscriptions', SubscriptionsController::class)->name('subscriptions');
             Route::post('/tenant', SelectTenantController::class)->name('tenant.select');
+            // The world in view (ADR 0004 §7): the session's, test or live.
+            Route::post('/mode', SelectModeController::class)->name('mode.select');
         });
 
         // Who the customers ARE: names, e-mail addresses, tax identities.

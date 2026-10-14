@@ -3,6 +3,27 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.7.0] — 2026-10-14 — the world in view (U2c)
+
+### Added
+- **The admin's world switch** (ADR 0004 §7): the mode badge in the top bar is a menu — test or live — kept in
+  the session. A thin amber bar tops every screen while looking at the test world, a red one while real money
+  moves. The live world can be looked at before payments are live (it is empty); writing to it then is
+  refused (`409 live-mode-unavailable`). The shared admin prop `shell` gains `paymentsLive`; `shell.mode` is
+  now the world in view.
+- **`/v1/reporting/*` take `livemode`** (additive): without it a report reads the credential's own world — so
+  no existing caller sees a change —, a live credential may ask for test with `livemode=false`, and a test
+  credential asking for live gets `403` (a test key never reads real revenue). The answer names its world in
+  the `Ventpay-Livemode` header. OpenAPI (header, 403, 422) and SDK types updated.
+- Audit rows record the world they were written in (`audit_logs.livemode`).
+
+### Changed
+- **The test world never sends mail**, whatever `VENTMAIL_ENABLED` says: the mailer logs and drops it, and a
+  test-world message already queued is marked `suppressed` by the sending job.
+- The admin's gateway stop/resume reaches only the account of the world in view.
+- `set-secret.sh` trims the space or carriage return a pasted value brings along (it refused such a paste as
+  "characters a key cannot have").
+
 ## [1.6.1] — 2026-10-14 — the world-aware keys validate on production
 
 ### Fixed

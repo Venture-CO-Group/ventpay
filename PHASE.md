@@ -1,7 +1,7 @@
 # PHASE.md — ventPay élő fázistracker
 
 **Aktuális fázis:** M0–M5 **kész** (`m5` tag) → az M6 maradéka
-**Aktuális packet:** **UI v2 — U2b + A3 (2026-10-14)**, előtte deploy teszt módban, `v1.0.0`–`v1.4.0` — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
+**Aktuális packet:** **UI v2 — U2c (2026-10-14)**, előtte deploy teszt módban, `v1.0.0`–`v1.4.0` — lásd lent. *Előtte:* a tervezett packet-lista lezárva (2026-09-29). #58, #64, #65, #63, #28, #35, #37, #70, magyar szerveroldali üzenetek, #71 (b)(c), #62 (a)(c), dokumentumok (számlatükör, PCI SAQ-A, vita-képviselet) — mind ✅. Ami az élesítésig hátravan — emberi döntések, műveletek a nyitott kódtételek (#81, #83, #92, #95 (f), #96 (c)(e)(g)) 2026-09-29-én megépültek — kapcsolónként: `docs/elesitesi-lepesek.md`.
 **Track:** nincs (M0 kemény blokkoló, egy szálon fut)
 
 ---
@@ -28,7 +28,7 @@
   könyvelési riport, devizás kimutatás, várható payout-dátum, titok-bevitel UI-ból,
   tagkezelés-írás).
 - A U2 (`livemode`) a D3 döntés szerint M6-bővítésként most, a többi UI-packet előtt.
-- U0 (spec-sync) ✅, U2a (`v1.5.0`) ✅, **U2b-1 + U2b-2 + A3 (`v1.6.0`, `feat/ui2-livemode-b`)** — módra szűrő RLS, kötelező mód, Stripe világonként, teszt módú Számlázz.hu. Következik: U2c (admin kapcsoló és mód-sáv, riport `live` default, `/v1/reporting` `livemode` paraméter).
+- U0 (spec-sync) ✅, U2a (`v1.5.0`) ✅, **U2b-1 + U2b-2 + A3 (`v1.6.0`, `feat/ui2-livemode-b`)** — módra szűrő RLS, kötelező mód, Stripe világonként, teszt módú Számlázz.hu. U2c (`v1.7.0`, `feat/ui2-livemode-c`): admin világ-váltó és sáv, riport `livemode` (alapból éles), ventMail teszt világban nem küld, audit `livemode`. Következik: U1 (`venture-ui` 0.3.0) és a többi UI-packet; élesítési ütemterv A4–A10.
 
 ## Deploy teszt módban — `v1.0.0` (2026-10-12)
 

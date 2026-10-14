@@ -1406,9 +1406,40 @@ paths:
       operationId: revenueReport
       security:
         - serviceToken: [reporting.read]
+      parameters:
+        - name: livemode
+          in: query
+          required: false
+          description: >
+            Melyik világ adatai (ADR 0004 §7, §8). Alapértelmezés a hitelesítő
+            világa: éles kliensnek az éles, teszt kliensnek a teszt — aki nem
+            küldi, ugyanazt kapja, mint eddig. Éles kliens `false`-szal a
+            tesztet kérheti; teszt kliens `true`-ra 403-at kap: teszt kulcs
+            valódi számot nem olvas. A válasz a `Ventpay-Livemode` fejlécben
+            megmondja, melyik világé.
+          schema:
+            type: boolean
       responses:
+        '403':
+          description: Teszt hitelesítővel az éles világ kérése, vagy hiányzó scope.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: A `livemode` nem `true` és nem `false`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '200':
           description: OK
+          headers:
+            Ventpay-Livemode:
+              description: A riport világa — `true` éles, `false` teszt (ADR 0004).
+              schema:
+                type: string
+                enum: ['true', 'false']
           content:
             application/json:
               schema:
@@ -1453,6 +1484,18 @@ paths:
       security:
         - serviceToken: [reporting.read]
       parameters:
+        - name: livemode
+          in: query
+          required: false
+          description: >
+            Melyik világ adatai (ADR 0004 §7, §8). Alapértelmezés a hitelesítő
+            világa: éles kliensnek az éles, teszt kliensnek a teszt — aki nem
+            küldi, ugyanazt kapja, mint eddig. Éles kliens `false`-szal a
+            tesztet kérheti; teszt kliens `true`-ra 403-at kap: teszt kulcs
+            valódi számot nem olvas. A válasz a `Ventpay-Livemode` fejlécben
+            megmondja, melyik világé.
+          schema:
+            type: boolean
         - name: from
           in: query
           required: false
@@ -1462,8 +1505,20 @@ paths:
           required: false
           schema: { type: string, format: date-time }
       responses:
+        '403':
+          description: Teszt hitelesítővel az éles világ kérése, vagy hiányzó scope.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '200':
           description: OK
+          headers:
+            Ventpay-Livemode:
+              description: A riport világa — `true` éles, `false` teszt (ADR 0004).
+              schema:
+                type: string
+                enum: ['true', 'false']
           content:
             application/json:
               schema:
@@ -1534,6 +1589,18 @@ paths:
       security:
         - serviceToken: [reporting.read]
       parameters:
+        - name: livemode
+          in: query
+          required: false
+          description: >
+            Melyik világ adatai (ADR 0004 §7, §8). Alapértelmezés a hitelesítő
+            világa: éles kliensnek az éles, teszt kliensnek a teszt — aki nem
+            küldi, ugyanazt kapja, mint eddig. Éles kliens `false`-szal a
+            tesztet kérheti; teszt kliens `true`-ra 403-at kap: teszt kulcs
+            valódi számot nem olvas. A válasz a `Ventpay-Livemode` fejlécben
+            megmondja, melyik világé.
+          schema:
+            type: boolean
         - name: cursor
           in: query
           required: false
@@ -1552,8 +1619,26 @@ paths:
           required: false
           schema: { type: string, format: date-time }
       responses:
+        '403':
+          description: Teszt hitelesítővel az éles világ kérése, vagy hiányzó scope.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: A `livemode` nem `true` és nem `false`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '200':
           description: OK
+          headers:
+            Ventpay-Livemode:
+              description: A riport világa — `true` éles, `false` teszt (ADR 0004).
+              schema:
+                type: string
+                enum: ['true', 'false']
           content:
             application/json:
               schema:

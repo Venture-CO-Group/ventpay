@@ -72,6 +72,23 @@ final class SendVentMailMessage implements ShouldQueue
                 return;
             }
 
+            if (! $this->mode->isLive()) {
+                // The test world never mails a person (ADR 0004), and the
+                // mailer already refuses to queue it — this is for a row
+                // queued before that rule, or a retried job. Settled, so no
+                // retry asks again.
+                $database->connection()->table('mail_dispatches')
+                    ->where('id', $this->mailDispatchId)
+                    ->where('status', 'pending')
+                    ->update(['status' => 'suppressed', 'updated_at' => Date::now()]);
+
+                Log::info('ventMail: the test world does not send mail; a queued message was suppressed.', [
+                    'mail_dispatch_id' => $this->mailDispatchId,
+                ]);
+
+                return;
+            }
+
             if ($row->status !== 'pending') {
                 // Already sent, already given up on, or a concurrent attempt
                 // got there first — a redelivered queue message or a re-run

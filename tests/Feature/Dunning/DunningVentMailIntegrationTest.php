@@ -33,7 +33,7 @@ beforeEach(function () {
 
     $this->context = app(TenantContext::class);
     $this->tenant = Tenant::create(['slug' => 'alpha', 'name' => 'Alpha', 'timezone' => 'Europe/Budapest']);
-    $this->context->bind($this->tenant->id, Mode::Test);
+    $this->context->bind($this->tenant->id, Mode::Live);
 
     $this->documentId = $this->createBillingDocument($this->tenant->id, 'HUF');
     $this->customerId = (string) DB::table('billing_documents')->where('id', $this->documentId)->value('customer_id');

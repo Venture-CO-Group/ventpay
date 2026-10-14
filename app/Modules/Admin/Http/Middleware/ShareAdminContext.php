@@ -111,7 +111,7 @@ final class ShareAdminContext extends Middleware
     }
 
     /**
-     * @return array{version: string, mode: 'live'|'test', tenant: array{id: string, slug: string}|null, tenants: list<array{id: string, slug: string, offboarded: bool}>}
+     * @return array{version: string, mode: 'live'|'test', paymentsLive: bool, tenant: array{id: string, slug: string}|null, tenants: list<array{id: string, slug: string, offboarded: bool}>}
      */
     private function shell(): array
     {
@@ -129,8 +129,12 @@ final class ShareAdminContext extends Middleware
 
         return [
             'version' => (string) Config::get('ventpay.version', 'dev'),
-            // The same reading /health makes: test while payments are not live.
-            'mode' => Config::get('ventpay.live.payments') === true ? 'live' : 'test',
+            // The world in view (ADR 0004 §7): the session's choice, live by
+            // default once payments are live. `paymentsLive` is the switch
+            // itself — /health's reading — so the bar can tell "looking at
+            // live" from "real money moves".
+            'mode' => app(AdminScope::class)->sessionMode()->value,
+            'paymentsLive' => Config::get('ventpay.live.payments') === true,
             'tenant' => $tenant,
             'tenants' => array_map(
                 fn ($candidate): array => ['id' => $candidate->id, 'slug' => $candidate->slug, 'offboarded' => $candidate->offboarded],

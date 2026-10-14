@@ -227,3 +227,16 @@ it('NULL fiókról az első valódi fiókra vált — az nem két sor ugyanazzal
     expect(DB::table('invoicer_accounts')->where('id', $first)->value('active'))->toBeTrue()
         ->and(DB::table('invoicer_accounts')->where('id', $old)->value('active'))->toBeFalse();
 });
+
+it('a teszt világból az éles gateway-fiók nem érhető el az azonosítójával (ADR 0004 §11, U2c review)', function () {
+    $live = (string) Str::uuid();
+    DB::table('gateway_accounts')->insert([
+        'id' => $live, 'tenant_id' => $this->tenant->id, 'provider' => 'stripe',
+        'external_account_id' => 'acct_1LiveAccount', 'livemode' => true, 'credential_source' => 'env',
+        'display_name' => 'Alpha éles', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    ($this->post)("/admin/connectors/gateways/{$live}/stop", 'owner')->assertSessionHasErrors();
+
+    expect(DB::table('gateway_accounts')->where('id', $live)->value('new_charges_stopped_at'))->toBeNull();
+});

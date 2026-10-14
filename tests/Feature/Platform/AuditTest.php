@@ -11,6 +11,7 @@ use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Concerns\RefreshesSchema;
 
 uses(RefreshesSchema::class);
@@ -287,4 +288,20 @@ it('a sorszámot az alkalmazás nem írhatja felül', function () {
 
     expect(fn () => DB::update('update audit_logs set sequence = 1'))
         ->toThrow(QueryException::class);
+});
+
+it('az audit-sor a kötött világot rögzíti (ADR 0004)', function () {
+    $tenant = Tenant::create(['slug' => 'aud-'.Str::random(4), 'name' => 'Audit', 'timezone' => 'UTC']);
+    $context = app(TenantContext::class);
+
+    foreach ([Mode::Test, Mode::Live] as $mode) {
+        $context->runFor($tenant->id, fn () => app(AuditLog::class)->record(
+            action: 'probe.world', resourceType: 'probe', resourceId: $mode->value,
+            actor: AuditActor::system(),
+        ), $mode);
+    }
+
+    $rows = $context->runFor($tenant->id, fn () => DB::table('audit_logs')->where('action', 'probe.world')->pluck('livemode', 'resource_id')->all(), Mode::Test);
+
+    expect(array_map(fn ($v): bool => (bool) $v, $rows))->toEqual(['test' => false, 'live' => true]);
 });

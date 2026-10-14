@@ -283,6 +283,7 @@ it('a shell minden képernyőn tudja a bérlőt, a választható bérlőket, a v
         ->assertInertia(fn ($page) => $page
             ->where('shell.version', 'v9.9.9')
             ->where('shell.mode', 'test')
+            ->where('shell.paymentsLive', false)
             ->where('shell.tenant.id', $this->tenant->id)
             ->where('shell.tenant.slug', $this->tenant->slug)
             ->has('shell.tenants', 1)
@@ -373,8 +374,8 @@ it('minden admin útvonal ÜTEMKORLÁTOZOTT — a drága GET-ek is', function ()
     // táblás olvasást futtatná, limiter nélkül.
     // 27 + the wizard's own 11 (ADR 0003): GET list, GET show, and nine
     // POSTs (store, scopes, client, endpoint, signing-key, probe, awaiting,
-    // complete, abandon).
-    expect($routes)->toHaveCount(38);
+    // complete, abandon), + the world switch (U2c, ADR 0004 §7).
+    expect($routes)->toHaveCount(39);
 
     foreach ($routes as $route) {
         $throttles = collect($route->gatherMiddleware())
@@ -455,4 +456,40 @@ it('az admin limiter TÉNYLEG a saját keretét használja, nem a riportét', fu
     $limit = $limiter(request());
 
     expect($limit->maxAttempts)->toBe(7);
+});
+
+it('a világ-váltó a munkamenetbe írja a módot, és a shell azt mutatja (ADR 0004 §7)', function () {
+    $session = signed_in(roles: ['readonly'], tenantId: $this->tenant->id);
+
+    $this->withSession($session)->post('/admin/mode', ['mode' => 'live'])->assertRedirect();
+    expect(session(AdminScope::MODE_SESSION_KEY))->toBe('live');
+
+    $this->get('/admin/subscriptions')
+        ->assertInertia(fn ($page) => $page->where('shell.mode', 'live')->where('shell.paymentsLive', false));
+
+    $this->post('/admin/mode', ['mode' => 'test'])->assertRedirect();
+    expect(session(AdminScope::MODE_SESSION_KEY))->toBe('test');
+});
+
+it('ismeretlen módot nem tárol', function () {
+    $this->withSession(signed_in(roles: ['readonly'], tenantId: $this->tenant->id))
+        ->post('/admin/mode', ['mode' => 'production'])
+        ->assertRedirect();
+
+    expect(session(AdminScope::MODE_SESSION_KEY))->toBeNull();
+});
+
+it('a mód-váltás belépés nélkül nem érhető el', function () {
+    // A POST without a session answers 401, as every signed-out write does.
+    $this->post('/admin/mode', ['mode' => 'live'])->assertUnauthorized();
+
+    expect(session(AdminScope::MODE_SESSION_KEY))->toBeNull();
+});
+
+it('éles fizetés mellett a shell alapból az éles világot mutatja, és tudja, hogy valódi pénz mozog', function () {
+    config()->set('ventpay.live.payments', true);
+
+    $this->withSession(signed_in(tenantId: $this->tenant->id))
+        ->get('/admin/subscriptions')
+        ->assertInertia(fn ($page) => $page->where('shell.mode', 'live')->where('shell.paymentsLive', true));
 });

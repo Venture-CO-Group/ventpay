@@ -35,6 +35,13 @@ if [ -t 0 ]; then
 else
     IFS= read -r value || true
 fi
+# A pasted value often brings a trailing space or a carriage return with it
+# (a terminal, a password manager): invisible, and no key contains one. Trimmed
+# here rather than refused as "characters a key cannot have", which the owner
+# could not see. Whitespace INSIDE the value (a CR too) is still refused below.
+value="${value%$'\r'}"
+value="${value#"${value%%[![:space:]]*}"}"
+value="${value%"${value##*[![:space:]]}"}"
 [ -n "$value" ] || { echo "empty value; nothing changed" >&2; exit 1; }
 [[ "$value" =~ ^[A-Za-z0-9_.:-]+$ ]] || { echo "the value has characters a $key cannot have; nothing changed" >&2; exit 1; }
 
