@@ -1189,7 +1189,8 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             city: (string) $address->city,
             street: $address->street(),
             country: $address->country,
-            taxNumber: $this->buyerTaxNumber($customerId),
+            taxNumber: $this->buyerTaxNumber($customerId, 'tax_number'),
+            euVatNumber: $this->buyerTaxNumber($customerId, 'eu_vat'),
         );
     }
 
@@ -1202,7 +1203,16 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
      * than a number in the wrong field — the invoice is still valid, and the
      * adószám is what the checkout asks for.
      */
-    private function buyerTaxNumber(string $customerId): ?string
+    /**
+     * One of the buyer's two numbers (#78, #119): `tax_number` is a Hungarian
+     * buyer's domestic number, `eu_vat` a buyer elsewhere in the Union's
+     * community number. Anything else — a Hungarian company with only its
+     * community number, a non-EU national number — goes in neither field
+     * rather than in the wrong one.
+     *
+     * @param  'tax_number'|'eu_vat'  $field
+     */
+    private function buyerTaxNumber(string $customerId, string $field): ?string
     {
         $identity = $this->customers->billingTaxIdentity($customerId);
 
@@ -1212,9 +1222,9 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
 
         $hungarian = strtoupper($identity->country) === 'HU';
 
-        return match ($identity->kind) {
-            'tax_number' => $hungarian ? $identity->value : null,
-            'eu_vat' => $hungarian ? null : $identity->value,
+        return match (true) {
+            $field === 'tax_number' && $identity->kind === 'tax_number' && $hungarian => $identity->value,
+            $field === 'eu_vat' && $identity->kind === 'eu_vat' && ! $hungarian => $identity->value,
             default => null,
         };
     }
@@ -1671,6 +1681,14 @@ final readonly class DatabaseFiscalIssuance implements FiscalIssuance
             $request->outsideHungarianVat ? 'no-hu-vat' : 'hu-vat',
             $request->idempotencyKey,
         ];
+
+        // The community number (#119) only when there is one: appended
+        // unconditionally it would change the digest of every document issued
+        // before the field existed, and a retry of one of those would read as
+        // a different request.
+        if ($request->buyer->euVatNumber !== null && $request->buyer->euVatNumber !== '') {
+            $parts[] = 'eu:'.$request->buyer->euVatNumber;
+        }
 
         return hash('sha256', implode('|', $parts));
     }

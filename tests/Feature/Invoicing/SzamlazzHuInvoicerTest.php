@@ -8,6 +8,7 @@ use App\Modules\Invoicing\Domain\InvoicerUnavailable;
 use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalAmounts;
 use App\Modules\Invoicing\Domain\Invoicing\FiscalDocumentKind;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalParty;
 use App\Modules\Invoicing\Domain\Invoicing\IssueInvoiceRequest;
 use App\Modules\Invoicing\Domain\Invoicing\ProformaRequest;
 use App\Modules\Invoicing\Domain\Invoicing\ReceiptRequest;
@@ -1056,4 +1057,22 @@ it('a decimális-string → minor unit olvasás FORDÍTOTTJA az amount() formáz
                 ->and($result->reportedGross?->currency->code)->toBe($currency->code);
         }
     }
+});
+
+it('a közösségi adószám az adoszamEU elembe kerül, nem a magyar adoszam-ba (#119)', function () {
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_ok())]);
+
+    $request = szamlazz_request();
+    $request = new IssueInvoiceRequest(...array_merge(get_object_vars($request), [
+        'buyer' => new FiscalParty('Beispiel GmbH', '10115', 'Berlin', 'Hauptstr. 1', 'DE', euVatNumber: 'DE123456789'),
+    ]));
+
+    app(Invoicer::class)->issue($request);
+
+    Http::assertSent(function (Request $sent): bool {
+        expect($sent->body())->toContain('<adoszamEU>DE123456789</adoszamEU>')
+            ->and($sent->body())->not->toContain('<adoszam>');
+
+        return true;
+    });
 });

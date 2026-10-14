@@ -3,6 +3,24 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.9.0] — 2026-10-15 — invoicing and tax evidence before INVOICING_LIVE (go-live A7)
+
+### Added
+- **The EU buyer's VAT number goes in its own field** (`adoszamEU`), not the Hungarian `adoszam`: a domestic and a
+  community number are printed in different places, and the community one in the domestic place is a wrong invoice
+  (HUMAN-QUEUE #78/#119). Schema-validated against the Számlázz.hu XSD.
+- **Reverse charge needs the right name too** (#75, 282/2011/EU vhr. 18. cikk (1) a)): the VIES answer's trader name is
+  kept with the check, and a valid number whose name is not the buyer's sends the document to a person
+  (`vies_name_mismatch`). Lenient on spelling, accents and legal form; strict on the words that remain. A member
+  state that does not disclose the name is not a mismatch.
+- **The card's issuing country is tax evidence** (#107 (a)): read from the provider's answer about the card (a
+  country code — not card data), stored with the payment method, cleared on forget. Beside the billing address it
+  gives a cross-border consumer the two agreeing pieces the rules ask for; a card from elsewhere is a contradiction a
+  person looks at. A contract test holds `acceptMandate()`'s country to server-side sources (#107 (b)).
+- **A paid document knows when** (`paid_at`, #88): a token lot's lifetime and the cycle's self-healing credit run from
+  the payment, not from a late credit; a paid order still not credited past the look-back raises
+  `token_order.paid_not_credited`, once. The freeze trigger writes `paid_at` once, on `open → paid`.
+
 ## [1.8.0] — 2026-10-14 — the payment chain's quiet edges made loud (go-live A5)
 
 ### Fixed

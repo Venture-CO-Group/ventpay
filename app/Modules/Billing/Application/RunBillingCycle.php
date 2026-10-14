@@ -82,10 +82,26 @@ final readonly class RunBillingCycle
         // keeps what they paid for. `chargeOffSession` itself is the one
         // choke point that refuses NEW money (`DatabasePayments`); nothing
         // here asks the provider for anything.
-        foreach ($this->cycle->tokenDocumentsPaidSince($at->copy()->subDays(30)) as $documentId) {
+        $lookBack = $at->copy()->subDays(30);
+
+        foreach ($this->cycle->tokenDocumentsPaidSince($lookBack) as $documentId) {
             $this->guarded($report, 'token_credit', $documentId, function () use ($documentId, &$report): void {
-                if (! $this->tokenOrders->credited($documentId) && $this->tokenOrders->creditTokens($documentId)) {
+                // The lot's life from the PAYMENT (#88), not from this late
+                // credit: a month's delay must not be a month's extra life.
+                if (! $this->tokenOrders->credited($documentId) && $this->tokenOrders->creditTokens($documentId, $this->cycle->paidAt($documentId))) {
                     $report['token_orders_credited']++;
+                }
+            });
+        }
+
+        // Just past the look-back, a paid order still not credited is no
+        // longer retried — it is raised, once, for a person (#88).
+        foreach ($this->cycle->tokenDocumentsPaidBetween($lookBack->copy()->subDays(30), $lookBack) as $documentId) {
+            $this->guarded($report, 'token_credit_alarm', $documentId, function () use ($documentId): void {
+                if (! $this->tokenOrders->credited($documentId)) {
+                    $this->outbox->recordOnce(new OutboxEvent('token_order.paid_not_credited', [
+                        'billing_document_id' => $documentId,
+                    ]), 'paid_not_credited:'.$documentId);
                 }
             });
         }

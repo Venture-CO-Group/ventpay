@@ -36,6 +36,8 @@ interface Payments
         string $gatewayToken,
         ?string $brand = null,
         ?string $lastFour = null,
+        // Where the card was issued (#107 (a)), as the provider reported it.
+        ?string $cardCountry = null,
     ): PaymentMethodRef;
 
     /**
@@ -143,6 +145,13 @@ interface Payments
      * did not record a country.
      */
     public function mandateCountryFor(string $customerId): ?string;
+
+    /**
+     * Where the card that would be charged was issued (#107 (a)): location
+     * evidence a VPN does not move, as the provider reported it. Null when
+     * there is no usable method or the provider named no country.
+     */
+    public function paymentMethodCountryFor(string $customerId): ?string;
 
     /**
      * Whether money that settled against a billing document is still ours —

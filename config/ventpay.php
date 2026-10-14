@@ -1541,6 +1541,9 @@ return [
             // A charge claimed and never confirmed — a worker died between the
             // claim and the provider (HUMAN-QUEUE #86).
             'payment.stuck_unconfirmed',
+            // A token order paid and still not credited after the self-healing
+            // look-back: money in, no tokens out (HUMAN-QUEUE #88).
+            'token_order.paid_not_credited',
             // A gauge reading arrived for a period that is already invoiced.
             // It is not billed — a May peak on a June document would say
             // something false about June — and not thrown away either.

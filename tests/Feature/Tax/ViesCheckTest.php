@@ -35,7 +35,7 @@ beforeEach(function () {
 
 afterEach(fn () => Carbon::setTestNow());
 
-function vies_response(bool $valid, string $consultation = 'WAPIAAAAXaBcDeF'): string
+function vies_response(bool $valid, string $consultation = 'WAPIAAAAXaBcDeF', ?string $name = null): string
 {
     $flag = $valid ? 'true' : 'false';
 
@@ -44,6 +44,7 @@ function vies_response(bool $valid, string $consultation = 'WAPIAAAAXaBcDeF'): s
         .'<checkVatApproxResponse xmlns="urn:ec.europa.eu:taxud:vies:services:checkVat:types">'
         ."<countryCode>DE</countryCode><vatNumber>123456789</vatNumber><valid>{$flag}</valid>"
         ."<requestIdentifier>{$consultation}</requestIdentifier>"
+        .($name === null ? '' : "<name>{$name}</name>")
         .'</checkVatApproxResponse></soap:Body></soap:Envelope>';
 }
 
@@ -197,3 +198,16 @@ it('kimaradáskor egy ÉRVÉNYTELEN korábbi ellenőrzés NEM helyettesít', fun
 
     expect(fn () => app(Vies::class)->check('DE123456789'))->toThrow(ViesUnavailable::class);
 });
+
+it('a cég nevét is rögzíti a válaszból — a „---" nem név (#75)', function (?string $name, ?string $expected) {
+    Http::fake(['*' => Http::response(vies_response(true, name: $name))]);
+
+    $outcome = app(Vies::class)->check('DE123456789');
+
+    expect($outcome->traderName)->toBe($expected)
+        ->and(DB::table('vies_checks')->where('id', $outcome->checkId)->value('trader_name'))->toBe($expected);
+})->with([
+    'név' => ['BEISPIEL GMBH', 'BEISPIEL GMBH'],
+    'nem közölt' => ['---', null],
+    'hiányzik' => [null, null],
+]);

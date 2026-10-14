@@ -64,6 +64,8 @@ final readonly class TaxContext
          * context before this flag existed.
          */
         public bool $businessIdentityVerified = false,
+        // The name the buyer bills under, for the VIES name check (#75).
+        public ?string $buyerName = null,
     ) {
         // Against the standard, not against a shape. A two-letter check passes
         // SP, UK and XI, none of which is a member state — so each one lands on

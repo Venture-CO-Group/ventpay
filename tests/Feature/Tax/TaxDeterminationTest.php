@@ -59,11 +59,11 @@ function tax_rate(string $country, string $kind, int $bps, string $from = '2020-
  * branch depend on the adapter's parsing, and a change there would fail
  * fourteen tests that have nothing to do with it.
  */
-function vies_says(string $vatNumber, bool $valid): void
+function vies_says(string $vatNumber, bool $valid, ?string $traderName = null): void
 {
-    app()->instance(Vies::class, new class($vatNumber, $valid) implements Vies
+    app()->instance(Vies::class, new class($vatNumber, $valid, $traderName) implements Vies
     {
-        public function __construct(private string $number, private bool $valid) {}
+        public function __construct(private string $number, private bool $valid, private ?string $traderName = null) {}
 
         public function check(string $vatNumber): ViesOutcome
         {
@@ -88,7 +88,7 @@ function vies_says(string $vatNumber, bool $valid): void
                 'updated_at' => Carbon::now(),
             ]);
 
-            return new ViesOutcome($this->valid, Carbon::now(), 'WAPI-TESZT', $id);
+            return new ViesOutcome($this->valid, Carbon::now(), 'WAPI-TESZT', $id, traderName: $this->traderName);
         }
     });
 
@@ -124,6 +124,7 @@ function tax_context(
     ?string $vatNumber = null,
     ?array $evidence = null,
     bool $businessVerified = false,
+    ?string $buyerName = null,
 ): TaxContext {
     return new TaxContext(
         customerCountry: $country,
@@ -136,6 +137,7 @@ function tax_context(
         amount: Money::of(10_000, new Currency('EUR', 2)),
         suppliedOn: '2026-04-10',
         businessIdentityVerified: $businessVerified,
+        buyerName: $buyerName,
     );
 }
 
@@ -164,6 +166,27 @@ it('EU B2B érvényes VIES: fordított adózás, 0%, reverse charge hivatkozáss
         ->and($decision->taxAmount->amountMinor)->toBe(0)
         ->and($decision->reference())->toBe('reverse charge');
 });
+
+it('EU B2B érvényes VIES, de MÁS cég nevén: kézi elbírálás, nem 0% (#75)', function (?string $reported, string $billing, TaxTreatment $expected) {
+    tax_rate('HU', 'standard', 2_700);
+    tax_rate('DE', 'standard', 1_900);
+
+    vies_says('DE123456789', valid: true, traderName: $reported);
+
+    $decision = $this->engine->determine(tax_context('DE', business: true, vatNumber: 'DE123456789', buyerName: $billing));
+
+    expect($decision->treatment)->toBe($expected);
+
+    if ($expected === TaxTreatment::ManualReview) {
+        expect($decision->reviewReason)->toBe(ReviewReason::ViesNameMismatch);
+    }
+})->with([
+    'ugyanaz a cég, más írásmóddal' => ['BEISPIEL GMBH', 'Beispiel GmbH.', TaxTreatment::ReverseCharge],
+    'ugyanaz, ékezettel és jogi formával' => ['MÜLLER & SÖHNE KG', 'Muller & Sohne', TaxTreatment::ReverseCharge],
+    'a tagállam nem adja meg a nevet' => [null, 'Beispiel GmbH', TaxTreatment::ReverseCharge],
+    'egy egészen más cég' => ['GROSSHANDEL NORD GMBH', 'Kovács János', TaxTreatment::ManualReview],
+    'részben más név' => ['BEISPIEL TECHNIK GMBH', 'Beispiel Handel GmbH', TaxTreatment::ManualReview],
+]);
 
 it('EU B2B ÉRVÉNYTELEN VIES: B2C-ként kezelve, a vevő tagállamának kulcsával', function () {
     // Nem hiba és nem elutasítás: a spec 11.1 szerint az érvénytelen közösségi

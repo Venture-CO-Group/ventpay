@@ -22,7 +22,14 @@ final readonly class FiscalParty
         public string $city,
         public string $street,
         public string $country,
-        /** Their VAT number, when they have one. Printed, never validated here. */
+        /** Their HUNGARIAN tax number, when they have one. Printed, never validated here. */
         public ?string $taxNumber = null,
+        /**
+         * Their EU VAT number — a buyer elsewhere in the Union (#119). A
+         * field of its own: an invoice carries the domestic and the
+         * community number in different places, and the community one in the
+         * domestic place is a wrong invoice.
+         */
+        public ?string $euVatNumber = null,
     ) {}
 }

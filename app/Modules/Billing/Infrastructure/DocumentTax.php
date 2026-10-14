@@ -108,6 +108,16 @@ final readonly class DocumentTax
             && strtoupper($identity->country) === strtoupper($country);
 
         $evidence = [new Evidence(EvidenceKind::BillingAddress, $country)];
+
+        // Where the card was issued (#107 (a)): evidence a VPN does not move,
+        // from the provider's own answer about the card. With it beside the
+        // address, a cross-border consumer has the two pieces that agree; a
+        // card from elsewhere is a contradiction a person looks at.
+        $cardCountry = $this->payments->paymentMethodCountryFor($customerId);
+
+        if ($cardCountry !== null && $this->isCountry($cardCountry)) {
+            $evidence[] = new Evidence(EvidenceKind::PaymentMethodCountry, $cardCountry);
+        }
         $mandateCountry = $this->payments->mandateCountryFor($customerId);
 
         if ($mandateCountry !== null && $this->isCountry($mandateCountry)) {
@@ -153,6 +163,9 @@ final readonly class DocumentTax
                 suppliedOn: $suppliedOn,
                 rateKind: $rateKind,
                 businessIdentityVerified: $businessIdentityVerified,
+                // The name the buyer bills under, checked against the name
+                // the VIES service holds for the number (#75).
+                buyerName: $this->customers->find($customerId)->name,
             ));
         } catch (UndeterminableTax $e) {
             return AssessedTax::review($e->reason, $subtotal);

@@ -17,6 +17,7 @@ use App\Modules\Tax\Domain\ReviewReason;
 use App\Modules\Tax\Domain\TaxContext;
 use App\Modules\Tax\Domain\TaxDecision;
 use App\Modules\Tax\Domain\TaxTreatment;
+use App\Modules\Tax\Domain\TraderName;
 use App\Modules\Tax\Domain\UndeterminableTax;
 use App\Modules\Tax\Domain\VatNumber;
 use App\Modules\Tax\Domain\ViesOutcome;
@@ -236,6 +237,18 @@ final readonly class RuleTaxEngine implements TaxEngine
     private function evidenceProblem(TaxContext $context, ViesOutcome|string|null $check): ?ReviewReason
     {
         $confirmed = $this->establishedByVatNumber($context, $check);
+
+        // A valid number is not yet THIS buyer's number (#75, 282/2011/EU
+        // vhr. 18. cikk (1) a)): where the service names the trader, the name
+        // has to be the buyer's too. Not disclosed is not a mismatch.
+        if ($confirmed
+            && $check instanceof ViesOutcome
+            && $check->traderName !== null
+            && $context->buyerName !== null
+            && ! TraderName::matches($check->traderName, $context->buyerName)
+        ) {
+            return ReviewReason::ViesNameMismatch;
+        }
 
         $agreeing = array_filter(
             $context->evidence,
