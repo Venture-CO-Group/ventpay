@@ -38,38 +38,402 @@
 
 | # | Packet | Ág | Állapot |
 |---|---|---|---|
-| M3.1 | MNB FX | `feat/m3-fx` | 🟡 review-ra vár |
-| M3.2 | Adómeghatározás | `feat/m3-tax` | ⬜ |
-| M3.3 | Számlázz.hu invoicer | `feat/m3-invoicing` | ⬜ |
+| M3.1 | MNB FX | `feat/m3-fx` | ✅ mergelve (`m3`) |
+| M3.2 | Adómeghatározás | `feat/m3-tax` | ✅ mergelve (`m3`) |
+| M3.3 | Számlázz.hu invoicer | `feat/m3-invoicing` | ✅ mergelve (`m3`) |
 
 ## M4 — Összefutás
 
 | # | Packet | Ág | Állapot |
 |---|---|---|---|
-| M4.1 | Ledger leképzések + aranyminta | `feat/m4-ledger-mapping` | ⬜ |
-| M4.2 | Dunning | `feat/m4-dunning` | ⬜ |
-| M4.3 | Entitlement | `feat/m4-entitlements` | ⬜ |
-| M4.4 | Token | `feat/m4-tokens` | ⬜ |
+| M4.1 | Ledger leképzések + aranyminta | `feat/m4-ledger-mapping` | ✅ mergelve (`m4`) |
+| M4.2 | Dunning | `feat/m4-dunning` | ✅ mergelve (`m4`) |
+| M4.3 | Entitlement | `feat/m4-entitlements` | ✅ mergelve (`m4`) |
+| M4.4 | Token | `feat/m4-tokens` | ✅ mergelve (`m4`) |
 
 ## M5 — Admin, reporting, SDK
 
 | # | Packet | Ág | Állapot |
 |---|---|---|---|
-| M5.1 | Admin SPA + money rail | `feat/m5-admin` | ⬜ |
-| M5.2 | ventOS reporting API + SDK | `feat/m5-reporting` | ⬜ |
+| M5.1 | Admin SPA + money rail | `feat/m5-admin` | ✅ mergelve (11 képernyő, Playwright; `m5`) |
+| M5.2 | ventOS reporting API + SDK | `feat/m5-reporting` | ✅ mergelve (`SdkTypesInSyncTest`; `m5`) |
+| M5.3 | Kimenő webhook-kézbesítés | `feat/m5-webhooks-out` | ✅ mergelve |
+| M5.4 | Használatmérés | — | ✅ mergelve |
 
 ## M6 — Család-integráció és v2 előkészítés
 
+A számozás a `PHASE.md` tényleges packetjeit követi (az eredeti terv táblájától eltér). Állapot: `PHASE.md` (2026-10-14).
+
 | # | Packet | Ág | Állapot |
 |---|---|---|---|
-| M6.1 | ventSign token-integráció | `feat/m6-ventsign` | ⬜ |
-| M6.2 | ventCookie előfizetés | `feat/m6-ventcookie` | ⬜ |
-| M6.3 | ventStudio / ventURL / ventDocs | `feat/m6-family` | ⬜ |
-| M6.4 | ventMail élesítés | `feat/m6-ventmail` | ⬜ |
-| M6.5 | ventVault archiválás | `feat/m6-ventvault` | ⬜ |
-| M6.6 | Második gateway adapter | `feat/m6-second-gateway` | ⬜ |
-| M6.7 | Integrációs wizard (nem élesítve) | `feat/m6-wizard` | ⬜ |
-| M6.8 | v2 csontváz: KYC, payout | `feat/m6-v2-stubs` | ⬜ |
+| M6.0 | Gateway-képességlista teherhordóvá tétele | — | ✅ mergelve (#32) |
+| M6.1 | Második gateway adapter (SimplePay) | `feat/m6-second-gateway` | ✅ mergelve (#33); a drótformátum emberi ellenőrzése: HUMAN-QUEUE #61 |
+| M6.2 | v2 csontváz: KYC, payout, `platform_accounts` | `feat/m6-v2-stubs` | ✅ mergelve (séma + Null driver) |
+| M6.3 / b / c | Helyesbítő ág, tulajdonosi döntések, Számlázz.hu séma | — | ✅ mergelve |
+| M6.4 / M6.4b | Zárás visszanyitása; token-ÁFA lánc | — | ✅ mergelve |
+| M6.5 | Rövidített ablak arányosítása (#20) | — | ✅ mergelve (#78) |
+| M6.6a–d | Elfelejtés, megőrzés, bérlő-megszűnés, token-tömörítés | — | ✅ mergelve |
+| M6.7 | ventMail élesítés, a ventPay oldala | `feat/m6-ventmail` | ✅ mergelve (#93); az éles küldés emberi lépés: HUMAN-QUEUE #99 |
+| M6.8 | ventVault archiválás, a ventPay oldala | `feat/m6-ventvault` | ✅ mergelve (#94); a `ventvault` driver a ventVault API-ra vár: HUMAN-QUEUE #100 |
+| M6.9 | `customer_ref` az eseményekben (ventCookie-szerződés) | — | ✅ mergelve (#95) |
+| M6.10 | Integrációs wizard (`WIZARD_ENABLED=false`) | `feat/m6-wizard` | ✅ mergelve (Wizard 1–3, #97–#99; ADR 0003) |
+| M6.11 | ventSign token-integráció | `feat/m6-ventsign` | ⬜ a fogyasztó app oldalára vár |
+| M6.12 | ventCookie előfizetés | `feat/m6-ventcookie` | 🟡 a ventPay oldala kész (M6.9); a fogadó átállása a ventcookie repóban |
+| M6.13 | ventStudio / ventURL / ventDocs | `feat/m6-family` | ⬜ a fogyasztó appokra vár |
+
+## UI v2 — M5/M6-bővítés (2026-10-14)
+
+Terv: `docs/plans/ui-v2.md` (D1–D10). Packetenként saját ág, megállás és jelentés, merge csak jóváhagyás után.
+Sorrend: U0 → **U2** (D3, közvetlenül U0 után) → U1 → U3 → … (az U2 UI-kapcsolója a v1.4.0 shell mód-jelvényét használja, az U1-től `VtModeBanner` váltja). Részletes TESZT ELŐBB / IMPLEMENTÁCIÓ / TILOS: `docs/ventpay-fejlesztesi-terv.md`, „UI v2".
+
+| # | Packet | Ág | Állapot |
+|---|---|---|---|
+| U0 | Spec-sync (spec, terv, BACKLOG, HUMAN-QUEUE, ADR 0004–0010, mockup) | `feat/ui2-spec-sync` | 🟡 folyamatban |
+| U1 | `venture-ui` 0.3.0 komponensek | `feat/ui2-components` | ⬜ |
+| U2 | Teszt/éles mód (`livemode`) | `feat/ui2-livemode` | ⬜ |
+| U3 | Shell, Cmd+K (Postgres), értesítési központ | `feat/ui2-shell` | ⬜ |
+| U4 | Dashboard | `feat/ui2-dashboard` | ⬜ |
+| U5 | Listák: szűrők, nézetek, export, drawer | `feat/ui2-lists` | ⬜ |
+| U6 | Előfizetés/fizetés/bizonylat képernyők | `feat/ui2-screens` | ⬜ |
+| U7 | Katalógus-varázslók | `feat/ui2-catalog-wizards` | ⬜ |
+| U8 | Connector-panelek (olvasható) | `feat/ui2-connectors` | ⬜ |
+| U9 | Step-up, szerepkör-limitek, tagok (olvasható) | `feat/ui2-roles-stepup` | ⬜ |
+| U10 | Értesítési mátrix, sablonkontraktus | `feat/ui2-notifications` | ⬜ |
+| U11 | — teljes egészében M7 (M7.5, M7.6, M7.7) | — | M7 |
+| U12 | Kompakt audit, fejlesztői napló | `feat/ui2-audit-devlog` | ⬜ |
+
+## M7 — UI v2 folytatás (még nem épül)
+
+Ezek nem implementálódnak most: el nem ért fázis backendjét, külső emberi döntést (D9: adótanácsadói
+megerősítés; D10: ventSSO/ventMail; HUMAN-QUEUE) vagy v2-es motort igényelnek. A jóváhagyott irányok
+rögzítettek, a packetek teljes értékűek.
+
+| # | Packet | Ág | Állapot |
+|---|---|---|---|
+| M7.1 | Meilisearch kereső-index | `feat/m7-meilisearch` | ⬜ |
+| M7.2 | Reverb valós idejű értesítések | `feat/m7-reverb` | ⬜ |
+| M7.3 | P4 országszintű ár-felülírás | `feat/m7-country-overrides` | 🔒 adótanácsadó (D9) |
+| M7.4 | P6 `tax_behavior` bruttó/nettó | `feat/m7-tax-behavior` | 🔒 adótanácsadó (D9) |
+| M7.5 | P2 lemondási flow | `feat/m7-cancellation-flow` | 🔒 jogi szöveg (HUMAN-QUEUE) |
+| M7.6 | P3 kártyafrissítő link | `feat/m7-card-update-link` | ⬜ |
+| M7.7 | P5 publikus bizonylatoldal | `feat/m7-public-invoice` | ⬜ |
+| M7.8 | Connector-titok bevitel (`@venture/kms`) | `feat/m7-connector-secrets` | 🔒 HUMAN-QUEUE #22 |
+| M7.9 | Admin tagkezelés írása (ventSSO API) | `feat/m7-member-writes` | 🔒 ventSSO API (D10) |
+| M7.10 | Könyvelési riport | `feat/m7-accounting-report` | 🔒 a tulajdonos megerősítése a spec 23.2a feszültségről |
+| M7.11 | W5 devizánkénti kimutatások | `feat/m7-currency-statements` | ⬜ |
+| M7.12 | Várható payout-dátum | `feat/m7-expected-payout` | 🔒 payout-motor (v2) |
+
+### M7.1 — Meilisearch kereső-index
+
+**Ág:** `feat/m7-meilisearch`
+
+```
+Olvasd el: spec 20.4, ADR 0010, docs/plans/ui-v2.md (D4, D8). Előfeltétel: U3 (Postgres kereső), U2 (livemode).
+
+TESZT ELŐBB:
+- kereső: idegen tenant és másik mód találata sosem jelenik meg (index-szinten sem)
+- az index tenant és mód szerint szűrt; a szűrő a szerveren kényszerített, nem kliens-paraméter
+- egy törölt/anonimizált ügyfél kikerül az indexből
+- Meilisearch nélkül (Null driver) a Postgres-kereső válaszol, a teljes készlet nulla hitelesítő adattal fut
+- a találat nem tartalmaz PAN-t; kártyára csak utolsó 4 számjegy kereshető
+
+IMPLEMENTÁCIÓ:
+1. Indexelő job (outbox esemény alapján), tenantonként és módonként szűrt dokumentumok
+2. A kereső végpont driver-választó: Postgres (alap) / Meilisearch
+3. Újraindexelő parancs, idempotens
+
+TILOS:
+- RLS megkerülése az indexen át (szűrés nélküli index, kliensoldali szűrés)
+- PAN vagy bármilyen kártyaadat az indexben
+- kapcsolót kódból billenteni; titok a repóban
+```
+
+### M7.2 — Reverb valós idejű értesítések
+
+**Ág:** `feat/m7-reverb`
+
+```
+Olvasd el: spec 20.4, 22 (Realtime). Előfeltétel: U3 (értesítési központ DB-ből), D8 (szerver-átméretezés).
+
+TESZT ELŐBB:
+- privát csatorna tenantonként: idegen tenant csatornájára feliratkozás elutasítva
+- a csatorna-hitelesítés ventSSO session-nel történik; session nélkül 403
+- teszt módban keletkezett esemény éles módú csatornára nem megy (és fordítva)
+- a toast tartalma nem hordoz PAN-t, titkot, e-mail címet
+- Reverb nélkül az értesítési központ lekérdezéssel működik (graceful degradation)
+
+IMPLEMENTÁCIÓ:
+1. Reverb privát csatornák, broadcasting auth ventSSO session-re
+2. Toast-sor és olvasatlan számláló élő frissítése a meglévő értesítési központban
+3. Dashboard élő frissítése (dunning, rekonciliációs riasztás)
+
+TILOS:
+- saját session- vagy token-kezelés a csatornához
+- pénz számolása a frontenden az élő frissítésnél
+- nyers esemény-payload broadcastolása (csak azonosító + formázott szöveg)
+```
+
+### M7.3 — P4 országszintű ár-felülírás
+
+**Ág:** `feat/m7-country-overrides`
+
+```
+Olvasd el: ADR 0008, spec 7.4, 8.3, 11. Előfeltétel: adótanácsadói megerősítés (D9).
+
+TESZT ELŐBB:
+- ár-feloldás sorrendje: ország-felülírás → deviza ár → MNB fallback (csak ha fx_fallback_enabled)
+- a futó előfizetés ára a megújításig nem változik (spec 7.4)
+- az ország a számlázási címből jön, ugyanabból a bizonyítéklogikából, mint az adó
+- price_country_overrides: unique (price_id, country); tenant- és livemode-scoped RLS
+- property-based: az amount_minor int, HUF kitevő 0, EUR 2; float sehol
+- a katalógus-varázsló lépése backend-validált, a mentés idempotens
+
+IMPLEMENTÁCIÓ:
+1. Migráció (zero-downtime): price_country_overrides (price_id, country, amount_minor, livemode)
+2. Ár-feloldó bővítése a három lépcsővel
+3. Varázsló-lépés a plan-wizardban (U7)
+
+TILOS:
+- külön ár-feloldó logika a preview-nak (egy kalkulátor)
+- adókulcs kódba égetése
+- futó előfizetés árának visszamenőleges változtatása
+- fázis átugrása: adótanácsadói megerősítés nélkül nem indul
+```
+
+### M7.4 — P6 `tax_behavior` (bruttó/nettó)
+
+**Ág:** `feat/m7-tax-behavior`
+
+```
+Olvasd el: ADR 0008, spec 6.3, 11. Előfeltétel: adótanácsadói megerősítés (D9); M7.3-mal együtt tervezendő.
+
+TESZT ELŐBB:
+- property-based: inclusive árból kivont adó + nettó = bruttó bitre, HUF (kitevő 0) és EUR esetén is
+- egy kerekítés, largest remainder, a részek összege bitre egyenlő az egésszel
+- a bizonylaton mindig mindhárom érték szerepel: nettó, adó, bruttó
+- arany-fixture a bruttó árazású bizonylatra (külön review nélkül nem módosítható)
+- exclusive (alap) viselkedés nem változik: a meglévő aranyminták érintetlenek
+
+IMPLEMENTÁCIÓ:
+1. price.tax_behavior: exclusive (alap) | inclusive — migráció nullable → backfill exclusive → NOT NULL
+2. TaxEngine: inclusive ágon az adó kivonása a bruttóból
+3. Checkout/hosztolt oldal és varázsló: bruttó/nettó megjelenítés országonként (backendtől formázva)
+
+TILOS:
+- float pénzen, bárhol
+- második kerekítés egy összeg életében
+- adókulcs kódba égetése
+- aranyminta-fixture módosítása a kódhoz igazítva
+- pénz számolása a frontenden
+```
+
+### M7.5 — P2 lemondási flow mentőajánlattal
+
+**Ág:** `feat/m7-cancellation-flow`
+
+```
+Olvasd el: ADR 0009, spec 9.4, 20.13. Előfeltétel: U6, M7.6 (token-infrastruktúra, ADR 0007); a jogi szöveg átnézése (HUMAN-QUEUE).
+
+TESZT ELŐBB:
+- Playwright: az ajánlat EGY kattintással átugorható, a lemondás végigmegy
+- a lemondás nem igényel több lépést, mint a feliratkozás
+- lemondási ok: rövid lista + szabad szöveg; a szabad szöveg megőrzési szabállyal
+- az ajánlat (kedvezmény vagy szüneteltetés) adminban konfigurált; a kedvezmény a meglévő kupon-motoron át megy
+- az elfogadás és a lemondás idempotens (Idempotency-Key), auditált
+- admin: lemondási okok statisztikája tenant- és mód-scoped
+
+IMPLEMENTÁCIÓ:
+1. API a fogyasztó appoknak + hosztolt oldal
+2. Admin: ajánlatok konfigurálása, okok statisztikája
+3. Állapotgép-átmenetek a spec 9.4 szerint (nem új állapot)
+
+TILOS:
+- rejtett, félrevezető vagy kétértelmű gomb (dark pattern)
+- mentőajánlat, ami nem ugorható át egy kattintással
+- PSP-specifikus mező a publikus API-ban
+```
+
+### M7.6 — P3 hosztolt kártyafrissítő link
+
+**Ág:** `feat/m7-card-update-link`
+
+```
+Olvasd el: ADR 0007, spec 15.1, 20.13, 21.1. Előfeltétel: U9 (step-up minta), D7.
+
+TESZT ELŐBB:
+- a token kitalálhatatlan (≥ 128 bit), ID-ből nem származtatható; a DB-ben csak hash
+- egyszer használható; 72 óra után lejár; visszavonás után 404; rate limit él
+- ügyfélhez és előfizetéshez kötött; idegen tenant/mód tokenje 404
+- az oldal Stripe Checkout setup módú sessiont nyit; a ventPay oldalán nincs Stripe.js (ADR 0007); a válaszban és a naplóban PAN/CVV nincs (titok-szkenner is)
+- a megerősítés a laphoz kötött: a setup session id a linken tárolódik; a visszakérdezett objektum customere és módja egyezik a link gateway_customerével és módjával, különben semmi nem kapcsolódik (negatív teszt: idegen customer, idegen mód)
+- a nyers token nincs a Checkout success_url/cancel_url címben, nincs Inertia page propként (history.state), nincs e-mail tárgyában (NullMailer-teszt)
+- az elhasználás atomikus (`... where used_at is null`, két párhuzamos kérés közül egy nyer); visszavont token → 404, mint az ismeretlen; a naplóredakció az al-útvonalakat is lefedi
+- forget-customer és tenant offboarding visszavonja a card_update_links és document_links sorokat
+- csak a pay.ventureco.app aloldalán él (/p/card/{token}), merchant brandinggel
+- a dunning e-mail a linket tartalmazza; küldés log + TODO: ventMail, amíg nem él
+
+IMPLEMENTÁCIÓ:
+1. Token-kibocsátás és -ellenőrzés (hash, lejárat, visszavonás)
+2. Stripe Checkout setup módú átirányítás, a ventPay oldalán nincs PSP-szkript (SAQ-A; beágyazott Elements nem — az SAQ A-EP volna); sikeres frissítés után dunning újrapróbálás ütemezése
+3. Dunning e-mail változó (sablonváltozó-kontraktus)
+
+TILOS:
+- PAN, CVV, teljes kártyaszám bárhol
+- nyersen tárolt vagy ID-ből származtatott token
+- a ventPay saját kártyaűrlapja (csak PSP hosztolt elem)
+- webhook payload igazságként kezelése — a PSP-t vissza kell kérdezni
+```
+
+### M7.7 — P5 publikus bizonylatoldal
+
+**Ág:** `feat/m7-public-invoice`
+
+```
+Olvasd el: ADR 0007, spec 13, 20.13. Előfeltétel: D7.
+
+TESZT ELŐBB:
+- a token ≥ 128 bit, ID-ből nem származtatható, DB-ben csak hash; visszavonás után 404
+- noindex (fejléc és meta); az oldal csak a bizonylathoz szükséges minimális adatot mutatja
+- a PDF-letöltés a fiskális bizonylatot adja; ha nincs kiállítva, státusz, nem 500
+- idegen tenant/mód tokenje 404; rate limit él
+- nyers IP nem tárolódik (csak országkód)
+
+IMPLEMENTÁCIÓ:
+1. Token-kibocsátás a kiállított bizonylatra; admin visszavonás
+2. /p/invoice/{token} oldal a pay.ventureco.app-on
+3. Link a bizonylat-értesítésben (sablonváltozó)
+
+TILOS:
+- fiskális sorszám generálása a ventPay-ben vagy közvetlen NAV-hívás
+- nyers IP tárolása
+- több adat kiadása a bizonylatnál szükségesnél
+```
+
+### M7.8 — Connector-titok bevitel a UI-ból (`@venture/kms`)
+
+**Ág:** `feat/m7-connector-secrets`
+
+```
+Olvasd el: spec 21.2, HUMAN-QUEUE #22, ADR 0005. Előfeltétel: U8, U9 (step-up), @venture/kms elérhető.
+
+TESZT ELŐBB:
+- a titokmezők a Laravel dontFlash listáján vannak (tesztelve)
+- a titok csak írható: semmilyen végpont, napló, audit, hibaüzenet nem adja vissza
+- envelope encryption, per-tenant KEK (KAT vektorok a kriptó-részre)
+- csere step-up-hoz kötött (fail-closed, amíg a ventSSO step-up nem él)
+- teszt módban csak test kulcs fogadható el: élő kulcs bevitelekor 422 a bemeneten (nem boot-leállás — az admin által kiváltható DoS volna); a StripeKeyGuard nem lazul
+- titkot csak `owner` szerepkör cserélhet
+- az env és a DB-titok precedenciája kimondott és tesztelt: a DB-ben tárolt (UI-ból bevitt) titok érvényes, ha van; env csak tartalék (bootstrap). **Javaslat — nyitott, tulajdonosi döntés kell (HUMAN-QUEUE #22)**
+- az audit rögzíti, hogy ki cserélt titkot — a titok értéke nélkül
+
+IMPLEMENTÁCIÓ:
+1. Írható titok-mezők a connector-paneleken
+2. Titkosított tárolás @venture/kms-szel
+3. Kapcsolat-teszt a csere után
+
+TILOS:
+- saját kriptó
+- titok az argv-ben, logban, repóban
+- éles kapcsoló billentése a UI-ból
+```
+
+### M7.9 — Admin tagkezelés írása a ventSSO API-n
+
+**Ág:** `feat/m7-member-writes`
+
+```
+Olvasd el: spec 4.1, 20.10, docs/plans/ui-v2.md (D10). Előfeltétel: a ventSSO tagkezelő API él (HUMAN-QUEUE).
+
+TESZT ELŐBB:
+- meghívás és szerepkör-változás a ventSSO API-ját hívja, majd a workspace_members tükör frissül
+- az utolsó owner nem távolítható el és nem fokozható le
+- a szerepkör-írás step-up-hoz kötött, auditált
+- a ventSSO nem elérhető: a UI read-only marad, hiba nem csendes
+- a mátrix: super_admin=owner, billing_admin=admin+finance, billing_viewer=support+readonly
+
+IMPLEMENTÁCIÓ:
+1. ventSSO API kliens (ventPay kezdeményez, ventSSO materializál)
+2. Meghívás, szerepkör-hozzárendelés, deaktiválás a Rendszergazdai beállításokban
+
+TILOS:
+- saját user tábla, jelszókezelés, token-kibocsátás
+- a tükör közvetlen írása az API megkerülésével
+- a ventSSO funkció újraimplementálása
+```
+
+### M7.10 — Könyvelési riport
+
+**Ág:** `feat/m7-accounting-report`
+
+```
+Olvasd el: spec 11, 14, 20.12, 23.2. Előfeltétel: U2 (livemode), U12; a tulajdonos megerősítése a 23.2 nem-cél feszültségről.
+
+TESZT ELŐBB:
+- LEDGER_AUTHORITATIVE=false mellett minden kimenet (CSV/XLSX/PDF) "IDEIGLENES" vízjelet kap
+- alapból csak éles adat (livemode = true)
+- ÁFA-analitika: kulcs, ország, OSS, fordított adózás bontás; a részek összege bitre egyenlő a főkönyvi összeggel (property-based)
+- főkönyvi kivonat a ledgerből; fiskális bizonylatlista az invoicer sorszámaival
+- PSP-díj és payout egyeztetés; időszakos zárás
+- aranyminta-fixture a kivonatra
+
+IMPLEMENTÁCIÓ:
+1. Riport-lekérdezések a Reporting modulban (csak olvasás)
+2. Képernyő: "Riportok"; export CSV/XLSX/PDF, aszinkron
+3. Időszakos zárás a rekonciliációs lefedettségre épülve
+
+TILOS:
+- írás a riport-sorból bárhová; ledger sor módosítása
+- fiskális sorszám generálása
+- float pénzen
+- a riport futtatása a `payments` queue-n (a riport nem terhelheti a fizetési sort)
+```
+
+### M7.11 — W5 devizánkénti kimutatások
+
+**Ág:** `feat/m7-currency-statements`
+
+```
+Olvasd el: spec 6, 7, 14, 20.12. Előfeltétel: M7.10; ventVault (amíg nem él: lokális disk + TODO: ventVault).
+
+TESZT ELŐBB:
+- bankszámlakivonat-szerű: nyitó + mozgások = záró, minden devizában, bitre (property-based; HUF kitevő 0)
+- időszakhatár: az egyik kimutatás záró egyenlege a következő nyitója
+- aszinkron generálás; PDF és CSV; a mentés idempotens
+- alapból csak éles adat; LEDGER_AUTHORITATIVE=false esetén "IDEIGLENES"
+- tenant- és mód-scoped
+
+IMPLEMENTÁCIÓ:
+1. Kimutatás-generátor devizánként és időszakonként a ledger egyenlegeiből
+2. Aszinkron job; fájl a ventVaultba (addig lokális + TODO: ventVault)
+
+TILOS:
+- float pénzen; második kerekítés
+- ventVault funkció újraimplementálása
+- pénz számolása a frontenden
+```
+
+### M7.12 — Várható payout-dátum
+
+**Ág:** `feat/m7-expected-payout`
+
+```
+Olvasd el: spec 20.2, 20.7, 23.3. Előfeltétel: a payout-motor (v2) és gateway adapter payout_reporting képesség.
+
+TESZT ELŐBB:
+- a mező csak payout_reporting képességet deklaráló adapternél jelenik meg; különben rejtett, nem becsült
+- a dátum az adapter payout-ütemezéséből jön, nem a ventPay-ben hardcode-olt késleltetésből
+- a money rail a settled → paid out lépés várható idejét mutatja, múlt idejű lépésnél tényleges időbélyeggel
+- hazug képesség-deklaráció esetén a teszt bukik (a képesség olvasója él)
+
+IMPLEMENTÁCIÓ:
+1. A várható dátum lekérdezése az adapter képességén át
+2. Money rail és fizetés-drawer mező
+
+TILOS:
+- becsült vagy kitalált payout-dátum
+- PSP-specifikus mező a publikus API-ban
+- a payout-motor (v2) felé nyúlás a fázis előtt
+```
 
 ## M1.4-be átvitt tételek (M1.3 review)
 

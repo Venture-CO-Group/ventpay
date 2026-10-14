@@ -169,6 +169,21 @@ Ha egy fogyasztó appnak ennél többet kell tudnia, az absztrakció szivárog.
 | **service** (gép) | család app | client_credentials token, szűk scope-okkal |
 | **végfelhasználó** | az app ügyfele | checkout, számlatörténet, fizetési mód, lemondás |
 
+**Szerepkörök — a kód az irányadó (tulajdonosi döntés D2, 2026-10-14).** A megépített
+rendszer öt admin szerepkört ismer: `owner`, `admin`, `finance`, `support`, `readonly`.
+A fenti három névvel jelölt szereplő ezekre képződik le:
+
+| Szereplő (spec) | Kód szerepkör |
+|---|---|
+| `super_admin` | `owner` |
+| `billing_admin` | `admin` és `finance` |
+| `billing_viewer` | `support` és `readonly` |
+
+- A spec további szövegében a három szereplőnév a csoportot jelöli; jogosultsági szabályt a kód-szerepkör nevén kell kimondani.
+- Tagság: `workspace_members` tükör, az igazság a ventSSO (saját user tábla nincs).
+- Az utolsó `owner` nem távolítható el és nem fokozható le.
+- Visszatérítési/jóváírási limit szerepkörönként: `role_limits` (lásd 20.10). *Nem implementált (U9).*
+
 ### 4.2 Kulcs használati esetek
 
 1. Egy ventStudio-ügyfél előfizet a Pro planre havi EUR-ban → checkout → fizetés → entitlement él → fiskális számla kiállítva.
@@ -311,6 +326,8 @@ alap 3) régebbi, a devizás bizonylat-kiállítás **leáll**, nem becsül.
 
 ### 7.4 A multi-currency modell — döntés
 
+*Ár-feloldás (országszintű felülírás, `tax_behavior`): ADR 0008 (M7.3, M7.4), nem implementált.*
+
 > **Ez a nyitott döntés le van zárva, felülírható.** A választás: **fix per-deviza katalógus
 > az elsődleges, MNB konverzió a másodlagos.**
 
@@ -439,6 +456,8 @@ visszavonható, amíg nem hajtódott végre.
 Két mód: `at_period_end` (alap) és `immediate`. Az azonnali lemondás arányos jóváírást
 generálhat (`prorate_on_cancel`, alap: false). Visszaállítás (`resume`) a periódus végéig
 lehetséges, utána új előfizetés jön létre.
+
+*A mentőajánlatos lemondási flow: ADR 0009 (M7.5), nem implementált.*
 
 ---
 
@@ -739,7 +758,7 @@ kötelezettségként látszik, nem bevételként.
   követel-összege egyenlő. **Adatbázis trigger kényszeríti**, nem alkalmazáslogika.
 - Append-only: `journal_lines`-ra nincs UPDATE és DELETE grant az alkalmazás role-nak.
 - Javítás kizárólag ellentételező tétellel, `reverses_entry_id` hivatkozással.
-- Kézi tétel csak négy szem elvvel (`created_by` ≠ `approved_by`), és csak `billing_admin`+.
+- Kézi tétel csak négy szem elvvel (`created_by` ≠ `approved_by`), és csak `finance` vagy magasabb szerepkörrel (D2, ADR 0006).
 
 ### 14.5 Rekonciliáció
 
@@ -932,6 +951,17 @@ Minden időbélyeg UTC-ben, `TIMESTAMPTZ`. A számlázási periódushatár a ten
 szerint számolódik, de UTC-ben tárolódik. A hónapvég szabálya rögzített: január 31-i
 kezdés esetén február 28/29, majd vissza 31-re — nem „mindig a 28.".
 
+### 17.4 Teszt/éles mód (`livemode`) — ADR 0004
+
+*Döntés D3 (2026-10-14): M6-bővítésként, a többi UI v2 packet előtt (U2). Nem implementált.*
+
+- Minden mód-scoped pénzügyi táblán `livemode BOOLEAN NOT NULL`. Zero-downtime minta (ADR 0004): konstans `ADD COLUMN livemode boolean NOT NULL DEFAULT false` (csak katalógusbejegyzés, sorírás nélkül; a `false` igaz állítás, mert a telepítés soha nem futott `PAYMENTS_LIVE=true`-val), majd a default cseréje a GUC-ra. Előfeltétel-ellenőrzés; A/B release; összetett unique/FK `CONCURRENTLY` / `NOT VALID` → `VALIDATE`; a `down()` megtagadja a visszaállítást, ha van `livemode = true` sor. UPDATE-backfill append-only táblán (`journal_lines`, `audit_logs`, `reasons`) tilos.
+- Bejövő gateway-esemény módja az aláíró `gateway_accounts` soré, **soha nem** a payload `livemode` mezőjéből.
+- A `TenantContext` hordozza az aktuális módot; az **RLS policy a módot is szűri** — teszt módban éles sor nem látszik és fordítva, nyers SQL-lel sem.
+- Teszt mód: Stripe test kulcsok + Null invoicer (vagy Számlázz.hu teszt fiók, ha van). Éles mód: a `*_LIVE` kapcsolók szerint — a mód-választó **nem** billent éles kapcsolót.
+- Riport, export, ventOS API, ledger egyenleg: **alapértelmezésben csak éles adat** (`livemode = true`).
+- UI: mód-kapcsoló a fejlécben; teszt módban borostyán (`--warn`) sáv: „Teszt mód — nem valódi pénz".
+
 ---
 
 ## 18. API kontraktus
@@ -1055,15 +1085,118 @@ leírás, magyar `errors`. Egy lefordított nyelv minden VALIDÁCIÓS kulcsot é
 lefedi — szerződéses teszt őrzi. Új nyelv: a `lang/<kód>/` fájlok és egy sor a
 `ventpay.locales.translated`-ben.
 
+### 20.4 UI v2 — keret és navigáció (2026-10-14, terv: `docs/plans/ui-v2.md`)
+
+Állapotjelölés: **[v1.4.0]** megépült · **[U#]** a jelzett packetben épül · **[M7]** BACKLOG, most nem.
+
+| Elem | Leírás | Állapot |
+|---|---|---|
+| Shell | felső sáv (top bar), **nincs oldalsáv**; csoportosított képernyők, tenant-váltó | [v1.4.0] |
+| „Platform" menüpont | **megszűnik**; tartalma (platformonkénti bontás) a dashboardon, platform-szűrővel | [U3/U4] |
+| Profilmenü | profil gomb → `VtMenu`, benne **Rendszergazdai beállítások** (tagok, szerepkörök, limitek, értesítések, connectorok, teszt/éles mód) | [U3] |
+| Legördülő menük | max-height + belső görgetés, viewport-ütközésnél átfordulás, csonkolás tooltippel; javítás a `@venture-co-group/ui`-ban, nem lokálisan | [U1] |
+| Cmd+K kereső | ügyfél, előfizetés, fizetés, bizonylat, kupon — e-mail, név, utolsó 4 számjegy, bizonylatszám, belső/külső ID alapján; billentyűzettel teljesen kezelhető. **Postgres-alapú**, tenant- és mód-scoped végpont (RLS érvényes) — ADR 0010 | [U3] |
+| Kereső: Meilisearch | index, RLS-tisztelő indexeléssel | [M7] |
+| Értesítési központ | csengő, olvasatlan számláló; DB-ből, lekérdezéssel (polling) | [U3] |
+| Valós idejű toast (Reverb) | privát csatorna tenantonként | [M7] |
+| Mód-sáv | lásd 17.4 | [U2/U3] |
+
+Komponensek: kizárólag `@venture-co-group/design` tokenek és `@venture-co-group/ui` (a `venture-ui` 0.3.0, U1); hiányzó komponenst jelenteni kell. `prefers-reduced-motion` tisztelete, billentyűzet-kezelés, ARIA; grafikon saját SVG komponens (külső chart-könyvtár tilos, amíg az `ui` nem hoz ilyet).
+
+### 20.5 Listák — közös konvenciók [U5]
+
+Minden lista (előfizetések, fizetések, számlázási dokumentumok, ügyfelek, audit):
+
+- **Szűrők az URL-ben** (megosztható, visszaléptethető): platform, szabad szöveg (név, e-mail, ID), státusz, deviza, időszak + listánként további. Minden szűrő tenant- és mód-scoped.
+- **Mentett nézetek:** névvel, felhasználónként és tenant-szinten megoszthatóan; csak a saját tenantban látszik.
+- **Export** CSV/XLSX a **szűrt** halmazra (nem a teljesre); nagy halmaznál aszinkron. XLSX: `openspout/openspout` (D5).
+- **Részletek drawerben**, URL-állapottal: `?open=sub_123`.
+- **Cursor alapú lapozás** mindenhol; párhuzamos beszúrás mellett sincs ismétlődő vagy kimaradó sor.
+- **Objektum-idővonal** a drawer alján: státuszváltás, webhook, retry, e-mail kiküldés, admin művelet — ki és mikor.
+- **Metadata:** kulcs-érték párok szerkeszthetők a drawerben.
+
+### 20.6 Dashboard [U4]
+
+- **Hero:** fő egyenleg/bevétel nagy számmal; **gyorsműveletek:** Visszatérítés, Új kupon, Jóváírás, Export, Új termék.
+- **Devizánkénti kártyák** (EUR, HUF, USD …): mindegyiken a **HUF ellenérték és a felhasznált MNB árfolyam dátuma**.
+- **MRR-mozgás** (új, bővülés, szűkülés, churn, visszatérés; havi oszlopdiagram), **bevételi sparkline** (30 nap), **dunning tölcsér** (`past_due` → recovered / exhausted). SVG, a diagramok adata a backendtől jön, pénz float nélkül.
+- **FX-riasztás:** elavult MNB jegyzés vagy a konfigurált küszöbnél nagyobb napi árfolyammozgás.
+- Platformonkénti bontás platform-szűrővel (a megszűnt „Platform" menü helyett).
+
+### 20.7 Előfizetések, fizetések, bizonylatok [U6]
+
+| Képernyő | Kiegészítés |
+|---|---|
+| Előfizetések | **ügyfél minden sorban** (név, e-mail, platform ikon, ügyfél-azonosító; kattintásra ügyfél-drawer). Szűrők: platform, ügyfél, státusz, plan, deviza, megújulás időszaka, dunning-állapot. **Következő számla előnézet** a drawerben (tételek, arányosítás, kedvezmény, adó, végösszeg, dátum) — **a számlázási futás saját kalkulátorával**, külön „preview" logika tilos. |
+| Money rail | minden lépés **időbélyeggel** és a következő lépés várható idejével (trial → active → dunning → canceled; authorized → captured → settled → paid out). **Várható payout-dátum: [M7]** — csak `payout_reporting` képességű adapternél jelenhetne meg, és a payout-motor v2; addig a mező rejtett, nem becsült. |
+| Fizetések | **napok szerint csoportosított**, egysoros sűrű lista, platform-ikonnal. **Kártya:** márka ikon + `•••• 4242` + lejárat (hó/év) — kizárólag a PSP-től kapott metaadat (21.1). **Díjbontás:** bruttó → PSP-díj → nettó (kompakt a sorban, részletes a drawerben; bruttó − díj = nettó minden devizában). Szűrők: platform, ügyfél, státusz, deviza, kártyamárka, utolsó 4 számjegy, összegsáv, időszak. |
+| Bizonylatok | szűrők: platform, ügyfél, státusz (draft/open/paid/void/uncollectible), fiskális státusz, deviza, adótípus (belföldi / OSS / fordított adózás / EU-n kívüli), időszak. |
+| PDF (fizetés és bizonylat) | a fiskális bizonylat PDF-je soronként; ha nincs kiállítva vagy hibás: **státusz-gomb** (függőben / hiba + újrapróbálás), nem rejtőzik el. `/v1` PDF-végpont kapcsolódik. |
+| FX-átláthatóság | devizás tételnél egy kattintással: MNB árfolyam, jegyzés dátuma, forrás, HUF ellenérték, `fx_rate_id`. |
+
+### 20.8 Katalógus-varázslók [U7]
+
+Lépésenkénti varázsló, előnézettel a végén; minden lépés backend-validált, a mentés idempotens.
+
+- **Plan:** alapadatok → árazási modell → devizánkénti árak → feature-ek → előnézet → mentés. A **országszintű ár-felülírás** (`price_country_overrides`, feloldás: ország → deviza ár → MNB fallback) és az **adókezelés** (`tax_behavior` `exclusive`/`inclusive`) lépései **[M7]** — ADR 0008; adótanácsadói megerősítésig nem épülnek (D9).
+- **Kupon:** típus → érték → időtartam → érvényesség és limitek → plan- és deviza-kötés → előnézet.
+- **Token-csomag:** termék → mennyiség → ár devizánként → lejárat → előnézet.
+
+### 20.9 Connector-panelek [U8]
+
+Drawer minden connectorhoz, **csak olvasható** állapotmegjelenítéssel + **kapcsolat-teszt** gomb + utolsó sikeres hívás.
+
+| Connector | Megjelenített |
+|---|---|
+| Stripe | támogatott fizetési módok, payout ütemezés, webhook állapot; kulcsok soha nem olvashatók vissza |
+| Számlázz.hu | számlatömb/előtag, alapértelmezett fizetési határidő, nyelv, e-mail kiküldés az invoicer oldalán |
+| MNB | lekérési időpont, `FX_MAX_STALE_DAYS`, mozgási riasztási küszöb, utolsó jegyzés |
+| VIES | cache napok, utolsó sikeres hívás |
+
+- Az éles kapcsolók (`*_LIVE`, `LEDGER_AUTHORITATIVE`) **csak megjelennek** állapottal és a blokkoló HUMAN-QUEUE tétellel; a UI-ból nem billenthetők.
+- **Titok-bevitel a UI-ból: [M7]** (`@venture/kms`, HUMAN-QUEUE #22); addig a titok csak `set-secret.sh`-val kerül a szerverre.
+
+### 20.10 Visszatérítés, jóváírás, limitek, tagok [U9]
+
+- **Admin visszatérítés/jóváírás** a UI-ból, `Idempotency-Key`-jel, auditálva.
+- **Szerepkör-limit** (`role_limits`, ventPay-ben, mert pénzügyi szabály): tranzakciónkénti és napi maximum, HUF ellenértékben (MNB). A backend kényszeríti; a step-up a limitet **nem** írja felül; napi limit összegződik. Az `owner`-re összeghatár nincs (D6). A napi limit értéke: HUMAN-QUEUE.
+- **2FA step-up** (ADR 0005): **100 000 Ft ellenérték** (MNB) tranzakciónként feletti visszatérítés/jóváírás/kézi kiigazítás friss MFA-t kér, **az `owner`-nél is**. A 2FA a ventSSO-tól jön (saját TOTP/2FA tábla tilos): az `amr` claim MFA-t jelez, az `auth_time` az ablakon belül van (alap 5 perc). Hiányában `403` RFC 7807 `step_up_required`; a UI step-up flow-t indít és ugyanazzal az idempotencia-kulccsal ismétel. **Amíg a ventSSO step-up nem él: fail-closed** (a küszöb feletti művelet tiltott; HUMAN-QUEUE). A step-up esemény auditálódik. A ledger kézi tételeinek négy szem elve (14.4) **változatlan**.
+- **Taglista read-only** (a `workspace_members` tükör; igazság: ventSSO). **Meghívás/szerepkör-írás a ventSSO API-n: [M7]** (D10). Az utolsó `owner` védett.
+
+### 20.11 Értesítések és e-mail sablonok [U10]
+
+- **Mátrix:** platform × esemény × csatorna × címzett (ügyfél / admin / könyvelő) × be/ki.
+- **Sablon = ventMail.** A ventPay nem kap sablonszerkesztőt. Helyette: **sablonváltozó-kontraktus** (`docs/notifications/variables.md`), előnézet a beépített alapsablonokkal (read-only), **„Szerkesztés a ventMailben"** deep link. Amíg a ventMail nem él: küldés = `log + TODO: ventMail`. Sablonkulcsok eseményenként: **[M7]**, HUMAN-QUEUE (D10).
+
+### 20.12 Audit és fejlesztői napló [U12]
+
+- **Kompakt audit:** sűrű táblázat, 50 sor/oldal cursor lapozással, szűrők (aktor, erőforrás, művelet, időszak), a diff kinyitható sorként.
+- **Fejlesztői napló:** bejövő API-kérések (metódus, útvonal, státusz, latencia, service client, request ID, **redaktált** törzs — token, titok, e-mail, kártyametaadaton túli adat nincs benne; a kártyametaadat legfeljebb márka és utolsó 4 jegy — a lejárat soha); kimenő webhook-kézbesítések **replay** gombbal; bejövő gateway események. **Megőrzés 30 nap** (utána törlődik).
+- **Könyvelési riport** (ÁFA-analitika, főkönyvi kivonat, fiskális bizonylatlista, PSP-díj/payout egyeztetés, időszakos zárás; `LEDGER_AUTHORITATIVE=false` mellett „IDEIGLENES" vízjel) és **devizánkénti kimutatás (W5)**, bankszámlakivonat-szerűen (nyitó, mozgások, záró; PDF/CSV, aszinkron, ventVault — addig lokális + `TODO: ventVault`): **[M7]**.
+
+### 20.13 Ügyféloldali felületek és ügyfélmegtartás [M7]
+
+Egyik sem épül most (fázis-szabály: a hozzájuk tartozó backend nincs elérve); teljes értékű BACKLOG packetek.
+
+- **Lemondási flow mentőajánlattal** (ADR 0009): ok → ajánlat (kedvezmény vagy szüneteltetés) → megerősítés. **Az ajánlat egy kattintással átugorható**; a lemondás nem igényelhet több lépést, mint a feliratkozás; rejtett vagy félrevezető gomb tilos. A jogi szöveg átnézése: HUMAN-QUEUE.
+- **Hosztolt kártyafrissítő link** (ADR 0007): `pay.ventureco.app/p/card/{token}` (D7); egyszer használható, 72 óra, rate limit, Stripe Checkout setup módú átirányítás, a ventPay oldalán nincs PSP-szkript (SAQ-A; beágyazott Elements nem — az SAQ A-EP volna).
+- **Publikus bizonylatoldal** (ADR 0007): `pay.ventureco.app/p/invoice/{token}`; nem jár le, visszavonható, `noindex`, minimális adat. Ez **lezárja a 24.3 „Ügyfélportál" nyitott kérdés** bizonylat-részét; az önálló portál kérdése nyitott marad.
+- **Token-szabály mindkettőre:** ≥ 128 bit entrópia, ID-ből nem származtatható, DB-ben csak hash, visszavonható.
+
 ---
 
 ## 21. Biztonság, PCI, GDPR, megőrzés
 
 ### 21.1 PCI
 
-SAQ-A. A kártyaadat kizárólag a PSP hosztolt elemében él. A ventPay soha nem fogad PAN-t,
-CVV-t, lejáratot — még logban, még hibaüzenetben, még support-exportban sem.
+SAQ-A. A kártyaadat kizárólag a PSP hosztolt elemében él. A ventPay soha nem fogad PAN-t
+vagy CVV-t — még logban, még hibaüzenetben, még support-exportban sem.
 A CI titok-szkennere kártyaszám-mintára is illeszkedik, és a build bukik rá.
+
+**Módosítás (tulajdonosi döntés D1, 2026-10-14):** a PSP-től kapott **lejárati hó/év**
+(PAN nélkül) a fizetési mód metaadataként tárolható és megjeleníthető, a márkával és az
+utolsó 4 számjeggyel együtt. A lejárat korábbi teljes tilalma ennek megfelelően szűkül;
+PAN és CVV tilalma változatlan, SAQ-A érintetlen. **A lejárat kizárólag a PSP visszakérdezett objektumából kerül be** (az adapter query-back hívásából), soha nem a bejövő webhook-payloadból. A bejövő `gateway_events` payloadból redaktált; a ventPay saját kimenő webhook-eseményeibe (`webhook_deliveries`) **nem** kerül; logba, hibaüzenetbe, auditba nem kerül. A `/v1` válasz additív mezőként tartalmazhatja.
 
 ### 21.2 Titkok
 
@@ -1117,13 +1250,13 @@ adatkezelési tájékoztatóba is át kell vinni — HUMAN-QUEUE tétel.
 `gateway-events` · `reporting` (alacsony). A `payments` sor soha nem oszt erőforrást a
 reportinggal — egy nehéz riport nem késleltetheti a fizetést.
 
-**Realtime (Reverb):** az admin dashboard élő frissítése, dunning és rekonciliációs riasztás.
+**Realtime (Reverb):** az admin dashboard élő frissítése, dunning és rekonciliációs riasztás. *Nem implementált — M7 BACKLOG (UI v2-ben az értesítési központ DB-ből, lekérdezéssel megy; D4, D8).*
 
 **Megfigyelhetőség:** minden pénzmozgáshoz `trace_id`, ami végigmegy az API → job → gateway →
 webhook láncon. Riasztás: rekonciliációs eltérés, dead letter növekedés, fiskális kiállítás
 hibaarány, FX stale, dunning arány esés.
 
-**Zero-downtime migráció:** add column nullable → backfill → constraint. Destruktív migráció
+**Zero-downtime migráció:** add column nullable → backfill → constraint (kivétel: `livemode`, 17.4 — konstans `NOT NULL DEFAULT`, append-only táblán backfill tilos). Destruktív migráció
 review nélkül nem mehet — ezt a `venture-db` agent és hook is őrzi.
 
 ---
@@ -1145,6 +1278,25 @@ Teljes előfizetés-motor, adómeghatározás, dunning, entitlement, token, ledg
 - könyvelőprogram-szintű riportok — a ventOS dolga a ledgerből
 - fizikai termék, szállítás, készlet
 - előfizetés-analitika mélyben (kohorsz, LTV predikció)
+
+### 23.2a M7 — UI v2 folytatás (BACKLOG, még nem épül; 2026-10-14)
+
+| Tétel | Hivatkozás |
+|---|---|
+| Meilisearch kereső-index | D4, D8 |
+| Reverb valós idejű értesítések | D8 |
+| Országszintű ár-felülírás (`price_country_overrides`) | ADR 0008, D9 |
+| `tax_behavior` bruttó/nettó | ADR 0008, D9 |
+| Lemondási flow mentőajánlattal | ADR 0009 |
+| Hosztolt kártyafrissítő link | ADR 0007 |
+| Publikus bizonylatoldal | ADR 0007 |
+| Connector-titok bevitel a UI-ból (`@venture/kms`) | HUMAN-QUEUE #22 |
+| Tagmeghívás/szerepkör-írás a ventSSO API-n | D10 |
+| Könyvelési riport | 20.12 |
+| Devizánkénti kimutatások (W5) | 20.12 |
+| Várható payout-dátum | payout-motor: v2 |
+
+A 23.2 „könyvelőprogram-szintű riportok" nem-cél a könyvelési riport M7-es felvételével feszültségben van: a riport a ledger kivonata, nem könyvelőprogram — a tulajdonosnak kell megerősítenie.
 
 ### 23.3 v2 irány
 
@@ -1187,7 +1339,7 @@ Ezek nem kódfeladatok, és a runner soha nem lépi át őket:
 
 ### 24.3 Ami még valóban nyitott
 
-- Ügyfélportál: önálló ventPay felület vagy kizárólag ventHubon keresztül?
+- Ügyfélportál: önálló ventPay felület vagy kizárólag ventHubon keresztül? *(Részben lezárva, UI v2 D7: a tokenes kártyafrissítő link és a publikus bizonylatoldal a `pay.ventureco.app` aloldalain él — M7, ADR 0007; az önálló portál kérdése nyitott.)*
 - Éves plan előre fizetve: halasztott bevétel havi feloldása v1-ben vagy v2-ben?
 - Adómotor: saját `tax_rates` tábla marad hosszú távon, vagy külső adószolgáltató?
 - Több jogi entitás egy ventPay példányban (HU / UK / UZ) — mikortól kell?
@@ -1197,7 +1349,7 @@ Ezek nem kódfeladatok, és a runner soha nem lépi át őket:
 ## Melléklet — Golden rules (BLOCKING, minden PR-ban ellenőrizve)
 
 1. **Float pénzre sehol.** Sem PHP-ban, sem JSON-ban, sem migrációban.
-2. **Kártyaadat sehol.** PAN, CVV, lejárat — logban és hibaüzenetben sem.
+2. **Kártyaadat sehol.** PAN, CVV — logban és hibaüzenetben sem. (A PSP-től kapott lejárati hó/év metaadatként tárolható, D1, 2026-10-14; lásd 21.1. A lejárat csak a PSP visszakérdezett objektumából jön; logba, hibaüzenetbe, auditba és a ventPay kimenő webhook-eseményeibe nem kerül, a bejövő payloadból redaktált.)
 3. **Idempotencia-kulcs nélkül nincs állapotváltoztató művelet**, sem befelé, sem kifelé.
 4. **A webhook payload nem adatforrás** — csak trigger; a PSP-t vissza kell kérdezni.
 5. **A ledger append-only.** Javítás csak ellentételező tétellel.
