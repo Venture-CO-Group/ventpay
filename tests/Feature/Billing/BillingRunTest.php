@@ -1285,6 +1285,8 @@ it('a fagyasztás ENGEDÉLYEZŐ lista: amit nem nevez meg, az nem mozdulhat', fu
             str_contains((string) $column->data_type, 'timestamp') => '2001-01-01T00:00:00+00:00',
             (string) $column->data_type === 'uuid' => 'deadbeef-face-4000-8000-feedfacecafe',
             str_contains((string) $column->data_type, 'int') => 424_242,
+            // `livemode` (ADR 0004): a document never changes world.
+            (string) $column->data_type === 'boolean' => true,
             default => 'ZZZ',
         };
 

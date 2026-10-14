@@ -69,6 +69,11 @@ final class VentpayVerifyDeploymentCommand extends Command
             fn (): ?string => $this->gatewayEndpointIsNamed(),
         );
 
+        $failed += $this->check(
+            'no live switch before rows are kept apart by mode (ADR 0004, U2b)',
+            fn (): ?string => $this->liveOnlyWithModeIsolation(),
+        );
+
         if ($failed > 0) {
             $this->error("{$failed} check(s) failed. Deploying now would stop partway.");
 
@@ -403,5 +408,36 @@ final class VentpayVerifyDeploymentCommand extends Command
         $name = $this->option('connection');
 
         return DB::connection(is_string($name) && $name !== '' ? $name : 'pgsql_owner');
+    }
+
+    /**
+     * A live switch before U2b would write live rows with `livemode = false` —
+     * the column default of release A — and the append-only ledger cannot be
+     * relabelled afterwards (U2a security review). The owner decided
+     * (2026-10-14) that U2b precedes ALL FOUR switches, not only payments: the
+     * gate is the policy U2b installs, and until it is on the ledger any live
+     * switch stops the deploy here.
+     */
+    private function liveOnlyWithModeIsolation(): ?string
+    {
+        $on = array_keys(array_filter([
+            'PAYMENTS_LIVE' => Config::get('ventpay.live.payments') === true,
+            'INVOICING_LIVE' => Config::get('ventpay.live.invoicing') === true,
+            'LEDGER_AUTHORITATIVE' => Config::get('ventpay.live.ledger_authoritative') === true,
+            'FX_LIVE' => Config::get('ventpay.live.fx') === true,
+        ]));
+
+        if ($on === []) {
+            return null;
+        }
+
+        $isolated = $this->database()->table('pg_policies')
+            ->where('tablename', 'journal_lines')
+            ->where('policyname', 'mode_isolation')
+            ->exists();
+
+        return $isolated
+            ? null
+            : implode(', ', $on).' on, but the mode isolation of ADR 0004 (U2b) is not in place: live rows would be written as test. Turn it off until U2b is deployed.';
     }
 }

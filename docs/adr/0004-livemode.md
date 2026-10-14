@@ -83,7 +83,7 @@ sértené (sor-„javítás" ellentételezés nélkül).
    általánosul, a kulcs prefixének egyeznie kell a móddal. Az adapter a prefixet **minden
    hívásnál** ellenőrzi a `TenantContext::mode()` ellen, nem csak bootkor. `PAYMENTS_LIVE=false`
    mellett élő kulcs bármely slotban továbbra is megállítja a bootot (CLAUDE.md §13
-   változatlan). Számlázó mindig `NullInvoicer`, a
+   változatlan). Számlázó teszt módban a Számlázz.hu teszt fiókja (2026-10-14; addig `NullInvoicer`), a
    ledger soha nem authoritative, kimenő webhook csak teszt végpontra megy, ventMail-küldés
    sosincs (csak log).
 10. **Éles mód és `PAYMENTS_LIVE`.** A kapcsoló jelentése változatlan: „valódi pénz
@@ -145,6 +145,19 @@ Ledger: a `ledger_balances_snapshot` (owner-only, származtatott) újraépül `l
 mindkét GUC-ra szűr. Indexek: általános újraépítés nincs. A forró listák indexei mérés alapján
 `(tenant_id, livemode, created_at)`-ra bővülnek, `CREATE INDEX CONCURRENTLY`-vel.
 
+## Megvalósítás: a tényleges A/B felosztás (U2a, 2026-10-14)
+
+- **Release A (U2a):** `Mode`; a `TenantContext` `mode()`-ja, `bind(string $tenantId, ?Mode $mode = null)`
+  és `runFor(string $tenantId, Closure $callback, ?Mode $mode = null)` — **ez a végleges
+  paramétersorrend**, az U2b csak a `null` defaultot veszi el; a GUC egyetlen utasításban a tenanttal;
+  az oszlopok **konstans `false` defaulttal** (a GUC-default még nem); a `gateway_customers` default
+  nélkül marad; táblánként külön tranzakció, 2 s `lock_timeout`, korlátos újrapróbálás; befagyasztott
+  táblalista a migrációban; az előfeltétel és a `down()`-őr az RLS-en át olvas (FORCE feloldva a
+  beolvasás idejére); a `ventpay:verify-deployment` megtagadja a `PAYMENTS_LIVE=true`-t, amíg a
+  `mode_isolation` policy (U2b) nincs a főkönyvön.
+- **Release B (U2b):** a GUC-default (`nullif(current_setting('ventpay.livemode', true), '')::boolean`),
+  a restrictive policyk, az összetett kulcsok, a kötelező mód, a gateway- és job-oldali módkezelés.
+
 ## Migráció és visszaállítás
 
 Lépések, mind külön migráció. A `lock_timeout` 2 s, újrapróbálással, mert az ADD COLUMN rövid
@@ -189,11 +202,16 @@ ventVault: nem érintett.
 
 ## Nyitott kérdések (a tulajdonos dönti el)
 
-1. Teszt módban legyen-e Számlázz.hu teszt fiók a `NullInvoicer` helyett?
-2. Jóváhagyod, hogy a katalógus módfüggetlen? (Ez eltér a Stripe-tól, de a plan-engedélylista
-   és a jogosultságkulcsok egységesek maradnak.)
-3. Kapjon-e a teszt mód külön belső bizonylatszám-sorozatot (`TEST-` előtaggal)?
-4. Az integrációs wizard (ADR 0003) milyen módú klienst hozzon létre — élesítéskor párban?
+**Eldőlt (tulajdonos, 2026-10-14):**
+
+1. **Igen** — teszt módban Számlázz.hu **teszt fiók** számláz a `NullInvoicer` helyett (a 9. pont
+   ennek megfelelően módosul; a fiók és a kulcs HUMAN-QUEUE #134). Éles módban az éles fiók.
+2. **Igen** — a katalógus módfüggetlen.
+3. **Igen** — a teszt mód külön, `TEST-` előtagú belső bizonylatszám-sorozatot kap.
+4. **Igen** — az integrációs wizard élesítéskor párban hoz létre teszt és éles klienst.
+5. *(U2a)* A mód az U2a-ban még nem kötelező paraméter: mód nélkül a telepítés módja (`live`,
+   ha `PAYMENTS_LIVE=true`, különben `test`). Az U2b teszi kötelezővé, amikor minden hívási
+   hely átállt. A tulajdonos ezt az eltérést 2026-10-14-én jóváhagyta.
 
 ## Mérlegelt alternatívák
 

@@ -1,5 +1,7 @@
 # ventPay — élesítési lépések
 
+> Az időrendi terv felelősökkel, fázisokra bontva: [`docs/plans/elesitesi-utemterv.md`](plans/elesitesi-utemterv.md). Ez a dokumentum a lépéseket kapcsolónként sorolja fel.
+
 *Állapot: 2026-09-29. A tervezett packet-lista lezárult (PHASE.md). Élesítés előtt még
 két fajta munka van hátra: kódtételek (7. szakasz) és emberi döntések vagy műveletek. Ez a
 dokumentum mindkettőt kapcsolónként sorolja fel. Minden éles kapcsoló alapértéke `false`
