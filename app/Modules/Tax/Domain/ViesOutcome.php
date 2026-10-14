@@ -27,5 +27,10 @@ final readonly class ViesOutcome
         public ?string $consultationNumber,
         public ?string $checkId,
         public bool $fromCache = false,
+        /**
+         * The trader's name as the service holds it (#75); null where the
+         * member state does not disclose one.
+         */
+        public ?string $traderName = null,
     ) {}
 }

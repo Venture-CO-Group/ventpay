@@ -267,6 +267,9 @@ final class DatabaseBillingDocuments implements BillingDocuments
                     // still owed at this moment, which is what collection
                     // charges. A later credit note's split is read from it.
                     'paid_minor' => $this->toRef($row)->outstanding()->amountMinor,
+                    // The moment itself (#88): a token lot's lifetime and
+                    // the cycle's credit look-back run from it.
+                    'paid_at' => $now,
                     'updated_at' => $now,
                 ]);
 

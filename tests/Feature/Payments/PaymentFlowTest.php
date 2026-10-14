@@ -263,6 +263,25 @@ it('a mandátum nyers IP-t nem tárol, csak országot', function () {
         ->and((array) $row)->not->toHaveKey('ip_address');
 });
 
+it('a megterhelendő kártya kibocsátó országa bizonyítékként olvasható; értelmetlen kódot nem tárol (#107 a)', function () {
+    $customer = (string) DB::table('payment_methods')->where('id', $this->method->id)->value('customer_id');
+
+    $issued = $this->payments->storePaymentMethod($customer, 'pm_country_de', 'visa', '4242', cardCountry: 'DE');
+    $this->payments->acceptMandate($issued->id, textVersion: 'v1', text: 'Hozzájárulok.');
+    $junk = $this->payments->storePaymentMethod($customer, 'pm_country_junk', 'visa', '1111', cardCountry: 'Germany');
+
+    expect(DB::table('payment_methods')->where('id', $junk->id)->value('card_country'))->toBeNull();
+
+    $usable = $this->payments->usablePaymentMethodFor($customer);
+    $expected = DB::table('payment_methods')->where('id', $usable)->value('card_country');
+
+    expect($this->payments->paymentMethodCountryFor($customer))->toBe($expected === null ? null : (string) $expected);
+});
+
+it('kártya nélküli ügyfélnél nincs kártyaország', function () {
+    expect($this->payments->paymentMethodCountryFor((string) Str::uuid()))->toBeNull();
+});
+
 it('a visszatérítés nem haladhatja meg a fizetést', function () {
     $payment = $this->payments->payDocument($this->documentId, $this->method->id);
     $huf = new Currency('HUF', 0);

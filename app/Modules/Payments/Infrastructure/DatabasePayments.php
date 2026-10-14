@@ -106,20 +106,21 @@ final class DatabasePayments implements Payments
         string $gatewayToken,
         ?string $brand = null,
         ?string $lastFour = null,
+        ?string $cardCountry = null,
     ): PaymentMethodRef {
         // One transaction, under the customer's share lock: a card stored for
         // somebody being forgotten would put a brand and last four back onto
         // the record the forget just emptied (M6.6a).
-        return $this->database->connection()->transaction(function () use ($customerId, $gatewayToken, $brand, $lastFour): PaymentMethodRef {
+        return $this->database->connection()->transaction(function () use ($customerId, $gatewayToken, $brand, $lastFour, $cardCountry): PaymentMethodRef {
             $this->customers->assertWritable($customerId);
             // No new card on an account the owner switched off (HUMAN-QUEUE #71 b).
             $this->assertTakesNewCharges();
 
-            return $this->storePaymentMethodUnguarded($customerId, $gatewayToken, $brand, $lastFour);
+            return $this->storePaymentMethodUnguarded($customerId, $gatewayToken, $brand, $lastFour, $cardCountry);
         });
     }
 
-    private function storePaymentMethodUnguarded(string $customerId, string $gatewayToken, ?string $brand, ?string $lastFour): PaymentMethodRef
+    private function storePaymentMethodUnguarded(string $customerId, string $gatewayToken, ?string $brand, ?string $lastFour, ?string $cardCountry = null): PaymentMethodRef
     {
         // The same token stored twice is the same method. The caller is a
         // hosted element's callback, which retries.
@@ -142,6 +143,7 @@ final class DatabasePayments implements Payments
             'provider' => $this->providerName(),
             'brand' => $brand,
             'last_four' => $lastFour,
+            'card_country' => $cardCountry !== null && preg_match('/^[A-Z]{2}$/', $cardCountry) === 1 ? $cardCountry : null,
             'created_at' => $now,
             'updated_at' => $now,
         ]);
@@ -1278,6 +1280,20 @@ final class DatabasePayments implements Payments
         return $method === null ? null : $this->liveMandate($method)?->acceptedCountry;
     }
 
+    public function paymentMethodCountryFor(string $customerId): ?string
+    {
+        // The method that would be charged, as for the mandate country above.
+        $method = $this->usablePaymentMethodFor($customerId);
+
+        if ($method === null) {
+            return null;
+        }
+
+        $country = $this->table('payment_methods')->where('id', $method)->value('card_country');
+
+        return $country === null ? null : (string) $country;
+    }
+
     public function forgetPaymentMethods(string $customerId): int
     {
         $unreached = 0;
@@ -1303,8 +1319,8 @@ final class DatabasePayments implements Payments
 
         $cleared = $this->table('payment_methods')
             ->where('customer_id', $customerId)
-            ->where(fn (Builder $query) => $query->whereNotNull('brand')->orWhereNotNull('last_four'))
-            ->update(['brand' => null, 'last_four' => null, 'updated_at' => Date::now()]);
+            ->where(fn (Builder $query) => $query->whereNotNull('brand')->orWhereNotNull('last_four')->orWhereNotNull('card_country'))
+            ->update(['brand' => null, 'last_four' => null, 'card_country' => null, 'updated_at' => Date::now()]);
 
         $this->audit->record(
             action: 'payment_methods.forgotten',

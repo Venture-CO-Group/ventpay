@@ -104,4 +104,19 @@ interface BillingCycleDocuments
      * @return list<string>
      */
     public function tokenDocumentsPaidSince(Carbon $since): array;
+
+    /**
+     * Token package documents paid in `[$from, $until)` (#88): the band just
+     * past the self-healing look-back, where an order paid and never credited
+     * stops being retried — the cycle raises it instead of letting it drop.
+     *
+     * @return list<string>
+     */
+    public function tokenDocumentsPaidBetween(Carbon $from, Carbon $until): array;
+
+    /**
+     * When the document was paid (#88); for a row paid before the moment was
+     * kept, when it last changed — the reading the cycle had before.
+     */
+    public function paidAt(string $documentId): ?Carbon;
 }

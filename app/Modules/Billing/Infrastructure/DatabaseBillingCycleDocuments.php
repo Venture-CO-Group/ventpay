@@ -207,7 +207,29 @@ final readonly class DatabaseBillingCycleDocuments implements BillingCycleDocume
         return $this->ids($this->table('billing_documents')
             ->where('status', DocumentStatus::Paid->value)
             ->where('source', DocumentSource::TokenPackage->value)
-            ->where('updated_at', '>=', $since));
+            // From the payment, not from the last change (#88); a row paid
+            // before `paid_at` existed reads as it did.
+            ->whereRaw('coalesce(paid_at, updated_at) >= ?', [$since]));
+    }
+
+    public function tokenDocumentsPaidBetween(Carbon $from, Carbon $until): array
+    {
+        return $this->ids($this->table('billing_documents')
+            ->where('status', DocumentStatus::Paid->value)
+            ->where('source', DocumentSource::TokenPackage->value)
+            ->whereRaw('coalesce(paid_at, updated_at) >= ?', [$from])
+            ->whereRaw('coalesce(paid_at, updated_at) < ?', [$until]));
+    }
+
+    public function paidAt(string $documentId): ?Carbon
+    {
+        $row = $this->table('billing_documents')->where('id', $documentId)->first(['paid_at', 'updated_at', 'status']);
+
+        if ($row === null || (string) $row->status !== DocumentStatus::Paid->value) {
+            return null;
+        }
+
+        return Carbon::parse((string) ($row->paid_at ?? $row->updated_at));
     }
 
     private function openTokenDocuments(): Builder

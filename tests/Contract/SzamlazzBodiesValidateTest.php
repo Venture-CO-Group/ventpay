@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Invoicing\Domain\Contracts\Invoicer;
 use App\Modules\Invoicing\Domain\Invoicing\CorrectionRequest;
+use App\Modules\Invoicing\Domain\Invoicing\FiscalParty;
 use App\Modules\Invoicing\Domain\Invoicing\StornoRequest;
 use App\Modules\Invoicing\Domain\RequestNotBuildable;
 use App\Modules\Invoicing\Infrastructure\SzamlazzHuInvoicer;
@@ -184,6 +185,24 @@ it('a FORDÍTOTT ADÓZÁSÚ számla is érvényes — az eusAfa a helyén van', 
 
     expect(validates_against($body, 'xmlszamla'))->toBeTrue()
         ->and($body)->toContain('<eusAfa>true</eusAfa>');
+});
+
+it('a közösségi adószámos vevő is érvényes — az adoszamEU a séma helyén, a TEST előtag a fejlécben (#119, A3)', function () {
+    Http::fake(['szamlazz.example/*' => Http::response(szamlazz_response())]);
+    config()->set('ventpay.invoicing.szamlazz.test_agent_key', 'teszt-fiok-kulcs');
+
+    app(TenantContext::class)->runFor($this->tenant->id, fn () => app(Invoicer::class)->issue($this->fiscalInvoiceRequest([
+        'buyer' => new FiscalParty('Beispiel GmbH', '10115', 'Berlin', 'Hauptstr. 1', 'DE', taxNumber: null, euVatNumber: 'DE123456789'),
+        'amounts' => $this->fiscalAmounts(10_000, 0),
+        'taxReference' => 'Fordított adózás — 2006/112/EK irányelv 196. cikk, Áfa tv. 37. § (1)',
+        'outsideHungarianVat' => true,
+    ])), Mode::Test);
+
+    $body = sent_body();
+
+    expect(validates_against($body, 'xmlszamla'))->toBeTrue()
+        ->and($body)->toContain('<adoszamEU>DE123456789</adoszamEU>')
+        ->and($body)->toContain('<szamlaszamElotag>TEST</szamlaszamElotag>');
 });
 
 it('a SZTORNÓ törzse érvényes az xmlszamlast séma szerint', function () {

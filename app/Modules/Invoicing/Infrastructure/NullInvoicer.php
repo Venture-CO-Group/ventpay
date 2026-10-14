@@ -69,7 +69,8 @@ final class NullInvoicer implements Invoicer
             'issuer' => $this->issuers->current()->toArray(),
             'buyer' => [
                 'country' => $request->buyer->country,
-                'has_tax_number' => $request->buyer->taxNumber !== null && $request->buyer->taxNumber !== '',
+                'has_tax_number' => ($request->buyer->taxNumber !== null && $request->buyer->taxNumber !== '')
+                    || ($request->buyer->euVatNumber !== null && $request->buyer->euVatNumber !== ''),
             ],
             'vat' => [
                 'rate' => $request->amounts->rate,

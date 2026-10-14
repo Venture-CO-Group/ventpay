@@ -84,7 +84,7 @@ final readonly class EuVies implements Vies
     }
 
     /**
-     * @return array{0: bool, 1: ?string}
+     * @return array{0: bool, 1: ?string, 2: ?string}
      */
     private function ask(string $country, string $number): array
     {
@@ -115,7 +115,7 @@ final readonly class EuVies implements Vies
     }
 
     /**
-     * @return array{0: bool, 1: ?string}
+     * @return array{0: bool, 1: ?string, 2: ?string}
      */
     private function parse(string $body): array
     {
@@ -146,19 +146,23 @@ final readonly class EuVies implements Vies
         }
 
         $consultation = $parsed->xpath('//*[local-name()="requestIdentifier"]')[0] ?? null;
+        // The trader's name (#75). Several member states do not disclose it
+        // and answer '---'; that is "not given", not a name.
+        $name = trim((string) ($parsed->xpath('//*[local-name()="name"]')[0] ?? ''));
 
         return [
             trim((string) $valid) === 'true',
             $consultation === null ? null : Str::limit(trim((string) $consultation), 60, ''),
+            $name === '' || trim($name, '- ') === '' ? null : Str::limit($name, 255, ''),
         ];
     }
 
     /**
-     * @param  array{0: bool, 1: ?string}  $answer
+     * @param  array{0: bool, 1: ?string, 2: ?string}  $answer
      */
     private function record(VatNumber $number, array $answer): ViesOutcome
     {
-        [$valid, $consultation] = $answer;
+        [$valid, $consultation, $traderName] = $answer;
 
         $id = (string) Str::uuid();
         $requestedAt = Date::now();
@@ -179,6 +183,7 @@ final readonly class EuVies implements Vies
             'requested_at' => $requestedAt,
             'valid' => $valid,
             'consultation_number' => $consultation,
+            'trader_name' => $traderName,
             'created_at' => $requestedAt,
             'updated_at' => $requestedAt,
         ]);
@@ -188,6 +193,7 @@ final readonly class EuVies implements Vies
             checkedAt: $requestedAt,
             consultationNumber: $consultation,
             checkId: $id,
+            traderName: $traderName,
         );
     }
 
@@ -217,6 +223,7 @@ final readonly class EuVies implements Vies
             // Said out loud, because a document issued on this basis rests on a
             // check from another day, and the decision has to be able to say so.
             fromCache: true,
+            traderName: $row->trader_name === null ? null : (string) $row->trader_name,
         );
     }
 

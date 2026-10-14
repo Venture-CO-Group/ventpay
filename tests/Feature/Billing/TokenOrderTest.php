@@ -20,6 +20,7 @@ use App\Modules\Platform\Domain\Money\Money;
 use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use App\Modules\Platform\Domain\Tenancy\Mode;
 use App\Modules\Platform\Infrastructure\Eloquent\Tenant;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -212,6 +213,7 @@ it('éles fizetésnél a rendelés a mandátumos kártyát terheli off-session, 
     $payments->shouldReceive('takesNewCharges')->andReturn(true)->byDefault();
     $payments->shouldReceive('usablePaymentMethodFor')->andReturn('pm-1');
     $payments->shouldReceive('mandateCountryFor')->andReturn(null);
+    $payments->shouldReceive('paymentMethodCountryFor')->andReturn(null);
     $payments->shouldReceive('chargeOffSession')->once()->andReturnUsing(fn (string $documentId, string $method): PaymentRef => new PaymentRef(
         id: (string) Str::uuid(), billingDocumentId: $documentId, customerId: $this->customerId,
         state: PaymentState::Processing, amount: Money::of(63_500, new Currency('HUF', 0)), paymentMethodId: $method,
@@ -256,6 +258,7 @@ function live_payments_mock(?string $method, ?Closure $onCharge = null, array $p
     $mock->shouldReceive('takesNewCharges')->andReturn(true)->byDefault();
     $mock->shouldReceive('usablePaymentMethodFor')->andReturn($method)->byDefault();
     $mock->shouldReceive('mandateCountryFor')->andReturn(null)->byDefault();
+    $mock->shouldReceive('paymentMethodCountryFor')->andReturn(null)->byDefault();
 
     if ($onCharge !== null) {
         $mock->shouldReceive('chargeOffSession')->andReturnUsing($onCharge);
@@ -527,6 +530,51 @@ it('ha a fizetés eseménye nem írta jóvá a tokeneket, a ciklus pótolja — 
     expect($first['token_orders_credited'])->toBe(1)
         ->and($second['token_orders_credited'])->toBe(0)
         ->and($tokens->balance($tokens->walletFor($this->customerId, 'ventsign')->id))->toBe(100);
+});
+
+it('a kifizetés pillanata a bizonylaton marad, és a késői pótlás élettartama innen fut, nem a pótlástól (#88)', function () {
+    Carbon::setTestNow(Carbon::parse('2026-05-01T10:00:00Z'));
+    $id = place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    app(BillingDocuments::class)->markPaid($id, 'pay-1');
+
+    expect(Carbon::parse((string) DB::table('billing_documents')->where('id', $id)->value('paid_at'))->toIso8601String())
+        ->toBe('2026-05-01T10:00:00+00:00');
+
+    // Tíz nappal később pótol a ciklus: a 365 napos tétel a FIZETÉSTŐL él.
+    Carbon::setTestNow(Carbon::parse('2026-05-11T10:00:00Z'));
+    app(RunBillingCycle::class)->handle(now());
+
+    $expires = DB::table('token_transactions')->where('billing_document_id', $id)->value('expires_at');
+    expect(Carbon::parse((string) $expires)->toDateString())->toBe('2027-05-01');
+});
+
+it('a kifizetés pillanata utólag nem írható át — az adatbázis tartja (#88)', function () {
+    $id = place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    app(BillingDocuments::class)->markPaid($id, 'pay-1');
+
+    expect(fn () => DB::table('billing_documents')->where('id', $id)->update(['paid_at' => now()->addDay()]))
+        ->toThrow(QueryException::class, 'written once');
+});
+
+it('a kifizetett, a pótlási ablakon túl is jóvá nem írt rendelés riaszt — egyszer (#88)', function () {
+    Carbon::setTestNow(Carbon::parse('2026-05-01T10:00:00Z'));
+    $id = place_order(['customer_ref' => 'app:cust-1', 'package_id' => $this->package->id], $this->tenant->id)->json('data.id');
+
+    $this->context->bind($this->tenant->id, Mode::Test);
+    app(BillingDocuments::class)->markPaid($id, 'pay-1');
+
+    // 40 nappal később: a 30 napos pótlási ablakon kívül.
+    Carbon::setTestNow(Carbon::parse('2026-06-10T10:00:00Z'));
+    $first = app(RunBillingCycle::class)->handle(now());
+    app(RunBillingCycle::class)->handle(now());
+
+    expect($first['token_orders_credited'])->toBe(0)
+        ->and(DB::table('outbox_events')->where('name', 'token_order.paid_not_credited')->count())->toBe(1)
+        ->and(config('ventpay.outbox.alarms'))->toContain('token_order.paid_not_credited');
 });
 
 it('leállított gateway-fióknál a rendelés NEM állít ki számlát — elutasítja, mielőtt bármi keletkezne (HUMAN-QUEUE #71 b)', function () {

@@ -28,4 +28,10 @@ enum ReviewReason: string
 
     /** The decision tree itself concluded that a person should look. */
     case NoRule = 'no_rule';
+
+    /**
+     * The VAT number is valid, but the service names a different trader than
+     * the buyer (#75): the number may be somebody else's.
+     */
+    case ViesNameMismatch = 'vies_name_mismatch';
 }

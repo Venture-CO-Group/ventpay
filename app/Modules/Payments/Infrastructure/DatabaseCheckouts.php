@@ -361,6 +361,7 @@ final readonly class DatabaseCheckouts implements Checkouts
                 (string) $setup->paymentMethodToken,
                 $setup->brand,
                 $setup->lastFour,
+                $setup->country,
             );
 
             if ($method->customerId !== $customerId) {

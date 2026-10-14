@@ -878,6 +878,11 @@ return [
     'fx' => [
         'provider' => env('FX_PROVIDER') ?: 'null',
         'max_stale_days' => (int) env('FX_MAX_STALE_DAYS', 3),
+        // The largest move, in percent, one quotation may make from the
+        // previous day's before it is refused as more likely corrupt than real
+        // (HUMAN-QUEUE #5: the MNB answers only over plain HTTP). Raised for a
+        // day by a person when the market really moved that much.
+        'max_step_percent' => (int) env('FX_MAX_STEP_PERCENT', 10),
         'fallback_enabled_default' => false,
 
         'mnb' => [
@@ -1541,6 +1546,9 @@ return [
             // A charge claimed and never confirmed — a worker died between the
             // claim and the provider (HUMAN-QUEUE #86).
             'payment.stuck_unconfirmed',
+            // A token order paid and still not credited after the self-healing
+            // look-back: money in, no tokens out (HUMAN-QUEUE #88).
+            'token_order.paid_not_credited',
             // A gauge reading arrived for a period that is already invoiced.
             // It is not billed — a May peak on a June document would say
             // something false about June — and not thrown away either.

@@ -85,7 +85,7 @@ function hosted_setup(array $overrides = []): array
             'id' => 'pm_Pr0be01',
             'object' => 'payment_method',
             'type' => 'card',
-            'card' => ['brand' => 'visa', 'last4' => '4242', 'exp_month' => 12, 'exp_year' => 2034],
+            'card' => ['brand' => 'visa', 'last4' => '4242', 'exp_month' => 12, 'exp_year' => 2034, 'country' => 'DE'],
         ],
     ];
 }
@@ -209,6 +209,16 @@ it('a kártyamentésből csak a márka és az utolsó négy jön át — lejára
         ->and(json_encode($setup))->not->toContain('2034');
 
     Http::assertSent(fn (Request $request): bool => str_contains(urldecode($request->url()), 'expand[0]=payment_method'));
+});
+
+it('a kártya kibocsátó országa bizonyítékként átjön — csak két nagybetűs kód (#107 a)', function () {
+    Http::fake(['api.stripe.com/v1/setup_intents/*' => Http::sequence()
+        ->push(hosted_setup())
+        ->push(hosted_setup(['payment_method' => ['id' => 'pm_X', 'object' => 'payment_method', 'type' => 'card', 'card' => ['brand' => 'visa', 'last4' => '4242', 'country' => 'Germany']]])),
+    ]);
+
+    expect($this->gateway->findSetup('seti_Pr0be01')?->country)->toBe('DE')
+        ->and($this->gateway->findSetup('seti_Pr0be01')?->country)->toBeNull();
 });
 
 it('a csak egyszeri, on-session mentett kártya nem használható megújításra', function () {

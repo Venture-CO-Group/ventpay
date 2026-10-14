@@ -44,13 +44,13 @@ afterEach(fn () => Carbon::setTestNow());
  * The buyer tax number the invoicer was asked to print, for a customer with
  * this tax identity on its billing profile.
  */
-function issued_buyer_tax_number(?array $identity): ?string
+function issued_buyer_tax_number(?array $identity): array
 {
     $seen = [];
 
     app()->instance(Invoicer::class, new ScriptedInvoicer(
         onIssue: function (IssueInvoiceRequest $request) use (&$seen) {
-            $seen[] = $request->buyer->taxNumber;
+            $seen[] = [$request->buyer->taxNumber, $request->buyer->euVatNumber];
 
             throw InvoicerUnavailable::because('csak a kérést nézzük');
         },
@@ -82,12 +82,12 @@ function issued_buyer_tax_number(?array $identity): ?string
     return $seen[0];
 }
 
-it('a vevő adószámát a számlára teszi — országtól függően a megfelelőt', function (?array $identity, ?string $expected) {
+it('a vevő adószámát a számlára teszi — a magyart a magyar, a közösségit a közösségi mezőbe (#78, #119)', function (?array $identity, array $expected) {
     expect(issued_buyer_tax_number($identity))->toBe($expected);
 })->with([
-    'magyar cég, magyar adószám' => [['tax_number', '12345678-2-13', 'HU'], '12345678-2-13'],
-    'német cég, közösségi adószám' => [['eu_vat', 'DE123456789', 'DE'], 'DE123456789'],
-    'magyar cég csak közösségi adószámmal: nem a magyar mezőbe' => [['eu_vat', 'HU12345678', 'HU'], null],
-    'nem uniós nemzeti szám: nem a magyar mezőbe' => [['tax_number', '27/123/45678', 'DE'], null],
-    'magánszemély' => [null, null],
+    'magyar cég, magyar adószám' => [['tax_number', '12345678-2-13', 'HU'], ['12345678-2-13', null]],
+    'német cég, közösségi adószám: a közösségi mezőbe' => [['eu_vat', 'DE123456789', 'DE'], [null, 'DE123456789']],
+    'magyar cég csak közösségi adószámmal: egyik mezőbe sem' => [['eu_vat', 'HU12345678', 'HU'], [null, null]],
+    'nem uniós nemzeti szám: egyik mezőbe sem' => [['tax_number', '27/123/45678', 'DE'], [null, null]],
+    'magánszemély' => [null, [null, null]],
 ]);

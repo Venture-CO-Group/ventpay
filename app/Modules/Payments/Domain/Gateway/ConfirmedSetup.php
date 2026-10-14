@@ -25,6 +25,11 @@ final readonly class ConfirmedSetup
         public ?string $lastFour,
         /** The provider's own mandate, where the payment method has one. */
         public ?string $mandateReference,
+        /**
+         * Where the card was issued, ISO 3166 alpha-2 (#107 (a)) — tax
+         * evidence, not card data.
+         */
+        public ?string $country = null,
     ) {}
 
     public function usable(): bool

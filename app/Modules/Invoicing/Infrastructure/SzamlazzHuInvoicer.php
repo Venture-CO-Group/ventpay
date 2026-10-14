@@ -684,6 +684,12 @@ final readonly class SzamlazzHuInvoicer implements Invoicer
             ? ''
             : '    <adoszam>'.$this->escape($buyer->taxNumber)."</adoszam>\n";
 
+        // The community number in its own element, after the domestic one —
+        // the schema's order (#119).
+        $taxNumberLine .= $buyer->euVatNumber === null || trim($buyer->euVatNumber) === ''
+            ? ''
+            : '    <adoszamEU>'.$this->escape($buyer->euVatNumber)."</adoszamEU>\n";
+
         return <<<XML
             <?xml version="1.0" encoding="UTF-8"?>
             <xmlszamla xmlns="http://www.szamlazz.hu/xmlszamla">

@@ -343,6 +343,9 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
         $card = is_array($method) && is_array($method['card'] ?? null) ? $method['card'] : [];
         $lastFour = is_string($card['last4'] ?? null) && preg_match('/^\d{4}$/', $card['last4']) === 1 ? $card['last4'] : null;
         $brand = is_string($card['brand'] ?? null) ? substr($card['brand'], 0, 32) : null;
+        // The issuing country (#107 (a)) — from the provider's answer about
+        // the card, never from the page's metadata.
+        $country = is_string($card['country'] ?? null) && preg_match('/^[A-Z]{2}$/', $card['country']) === 1 ? $card['country'] : null;
 
         return new ConfirmedSetup(
             reference: $answered,
@@ -353,6 +356,7 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
             brand: $brand,
             lastFour: $lastFour,
             mandateReference: $this->string($body, 'mandate'),
+            country: $country,
         );
     }
 

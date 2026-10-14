@@ -554,3 +554,35 @@ it('az ütemezés a PUBLIKÁLÓ zónájában fut, a parancs saját konstansa sze
 
     expect($events->first()->timezone)->toBe($reflection->getConstant('PUBLISHER_TIMEZONE'));
 });
+
+function previous_day_rate(string $currency, string $rate, int $unit = 1): void
+{
+    DB::table('fx_rates')->insert([
+        'id' => (string) Str::uuid(), 'currency' => $currency, 'unit' => $unit, 'rate' => $rate,
+        'quote_date' => '2026-03-13', 'source' => 'mnb', 'fetched_at' => '2026-03-13 11:15:00+00',
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+}
+
+it('a lépésőr: a túl nagyot ugró jegyzést nem tárolja, és hangosan bukik (#5)', function () {
+    // 300 → 402,37 Ft/EUR: +34%. Inkább sérült válasz, mint piac — az MNB csak
+    // titkosítatlan HTTP-n válaszol.
+    previous_day_rate('EUR', '300.00');
+    previous_day_rate('JPY', '249.10', unit: 100);
+    Http::fake(['mnb.example/*' => Http::response(mnb_day())]);
+    Log::spy();
+
+    expect(fn () => app(FxRates::class)->load('2026-03-16'))->toThrow(FxSourceUnreadable::class);
+
+    expect(DB::table('fx_rates')->where('quote_date', '2026-03-16')->pluck('currency')->all())->toBe(['JPY']);
+    Log::shouldHaveReceived('error')->withArgs(fn (string $m, array $c): bool => str_contains($m, 'beyond the daily guard') && $c['currency'] === 'EUR')->once();
+});
+
+it('a lépésőrön belüli mozgást és az első jegyzést tárolja', function () {
+    // EUR 400,00 → 402,37: +0,59%, belül. JPY-nak nincs előző napja: nincs
+    // mihez képest ugrani.
+    previous_day_rate('EUR', '400.00');
+    Http::fake(['mnb.example/*' => Http::response(mnb_day())]);
+
+    expect(app(FxRates::class)->load('2026-03-16'))->toBe(2);
+});

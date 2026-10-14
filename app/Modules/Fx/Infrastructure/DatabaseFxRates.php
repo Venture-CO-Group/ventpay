@@ -149,6 +149,24 @@ final readonly class DatabaseFxRates implements FxRates
                 continue;
             }
 
+            if ($this->jumped($source, $quote)) {
+                // Not stored, and loud (HUMAN-QUEUE #5): a quotation that moved
+                // further in one step than the guard allows is more likely a
+                // corrupted or tampered answer than a market — the MNB is
+                // reachable only over plain HTTP, and a rate multiplies every
+                // foreign invoice and its VAT. A real move of that size is
+                // rare and gets a person, who raises the guard for the day.
+                Log::error('A quotation moved beyond the daily guard; it was not stored.', [
+                    'currency' => $currency->code,
+                    'quote_date' => $quoteDate,
+                    'guard_percent' => (int) Config::get('ventpay.fx.max_step_percent', 10),
+                ]);
+
+                $unreadable[] = $currency->code;
+
+                continue;
+            }
+
             try {
                 // Through a transaction so a constraint violation rolls back to
                 // a savepoint rather than poisoning the caller's.
@@ -292,6 +310,40 @@ final readonly class DatabaseFxRates implements FxRates
         return $latest !== null
             && (string) $latest->rate === $quote->rate
             && (int) $latest->unit === $quote->unit;
+    }
+
+    /**
+     * Whether the quotation moved more than the guard allows from the latest
+     * stored one of an EARLIER day (#5). Per unit, in exact decimal
+     * arithmetic — a rate is a multiplier, never a float. A first quotation
+     * has nothing to move from.
+     */
+    private function jumped(string $source, FxQuote $quote): bool
+    {
+        $previous = $this->table()
+            ->where('source', $source)
+            ->where('currency', $quote->currency)
+            ->where('quote_date', '<', $quote->quoteDate)
+            ->orderByDesc('quote_date')
+            ->orderByDesc('fetched_at')
+            ->orderByDesc('sequence')
+            ->first(['rate', 'unit']);
+
+        if ($previous === null) {
+            return false;
+        }
+
+        $before = bcdiv((string) $previous->rate, (string) (int) $previous->unit, 12);
+        $now = bcdiv($quote->rate, (string) $quote->unit, 12);
+
+        if (bccomp($before, '0', 12) <= 0) {
+            return false;
+        }
+
+        $change = bcdiv(bcmul(bcsub($now, $before, 12), '100', 12), $before, 12);
+        $limit = (string) max(1, (int) Config::get('ventpay.fx.max_step_percent', 10));
+
+        return bccomp(ltrim($change, '-'), $limit, 12) > 0;
     }
 
     private function provider(): FxProvider
