@@ -851,3 +851,28 @@ Ami maradt:
   A szerződés szándékosan nem vesz át összeget — egy kifizetés, aminek az
   összegét egy hívó mondja meg, olyan kifizetés, ami ellentmondhat a könyveknek.
   A leképzés a `2500 Merchant tartozás` számlára a v2 tartalma.
+
+## Az E2E-ből (2026-10-14)
+
+### Rekonciliáció elszámolási pénznemben
+
+**Ág:** `fix/reconcile-settlement-currency`
+
+```
+TESZT ELŐBB:
+- EUR-ban terhelt, HUF-ban elszámolt fizetés a napi rekonciliációban NEM unknown_transaction:
+  a provider oldala a balance transaction (elszámolási pénznem és összeg), a ventPay oldala a
+  fizetés + a hozzá tartozó elszámolási összeg
+- azonos pénznemű terhelés viselkedése változatlan (regresszió)
+- a PSP-díj (fee) a balance transactionből, nem becsülve
+
+IMPLEMENTÁCIÓ:
+1. Payments/Infrastructure: a rekonciliáció a balance transaction elszámolási pénznemét és
+   összegét veti össze; a terhelés pénzneme (presentment) csak azonosításra szolgál
+2. a futás pénznem-kulcsa az elszámolási pénznem
+
+TILOS:
+- float pénzen; becsült árfolyam a PSP által jelentett helyett
+- a webhook payload igazságként kezelése
+```
+

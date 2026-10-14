@@ -160,6 +160,17 @@ modelljét érinti. **A felfedezett hiba:** a terhelés a ventPay saját ügyfé
 szolgáltató, mód) kapcsolja a Stripe-ügyfélhez; teszt módú ügyfelet élő kulccsal soha nem idéz. A MIT a
 saját mandátum-azonosítónkat sem küldi többé `mandate`-ként.
 
+**E2E — Stripe teszt mód, két nap (2026-10-13/14, HUMAN-QUEUE #109 (b)).** A `ventmail` bérlőn:
+checkout HUF, EUR és napi TEST tervvel (4242 és 4000…0341 kártya) → kártya, mandátum, `active`,
+`entitlement.changed`; az előre fizetés bekapcsolásakor (`v1.3.0`) az első periódusok terhelve; a
+napi 4242-es előfizetés 10-14 07:26-kor magától megújult (előre számlázva, terhelve, a főkönyv
+kiegyensúlyozott, jogosultság `full`); a 0341-es kártya elutasítva → dunning → `past_due`, az 1.
+napi újrapróbálás lefutott; a sikeres megújulás visszatérítve (`e2e-refund-1`), a Stripe webhookja
+visszakérdezve feldolgozva, `payment.refunded` kiment; mindkét napi előfizetés lemondva. Két hiba
+került elő: a `dunning.started` minden újrapróbálásnál újra kimegy (javítás külön PR), és a
+rekonciliáció az EUR-terhelést `unknown_transaction`-nek veszi, mert a Stripe HUF-ban számol el
+(BACKLOG). A Pro HUF és EUR előfizetés tovább fut, havi megújulással.
+
 **D16 — Előre fizetés, céges vevő, ÁSZF (tulajdonosi döntés, HUMAN-QUEUE #119 (a)(b), #113, 2026-10-13, `v1.3.0`).**
 A periódus díja a periódus ELEJÉN számlázódik (`VENTPAY_BILLING_TIMING=advance`, a telepítés beállítása;
 a kód alapértelmezése `arrears` marad, mert minden eddigi bizonylat így készült). A számlázási motor
