@@ -1188,9 +1188,25 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
             );
         }
 
+        $presented = $this->presentedAmount($row);
+
         // Signed: on the provider's own ledger a refund, a payout and a
         // dispute are negative, and that is their meaning rather than a fault.
-        $gross = $this->amounts->signedFromStripe($amount, $currency);
+        //
+        // A CONVERTED movement is the exception (E2E 2026-10-13, BACKLOG
+        // "settlement currency"): charged in EUR, settled in HUF, Stripe books
+        // the converted amount to the fillér — 20.32 EUR became 739841, i.e.
+        // 7 398.41 Ft, not divisible by the HUF scale factor. Read strictly,
+        // that threw and took the WHOLE transaction out of the reconciliation
+        // as unreadable, and our succeeded EUR payment surfaced as an
+        // `unknown_transaction`. What `compare()` reads for such a movement is
+        // the presentment (`presented ?? gross`), exact; the settlement figure
+        // is rounded to whole forints once, the way the fee already is. A
+        // same-currency movement stays strict: there a remainder still means
+        // the conversion rule changed.
+        $gross = $presented !== null && $presented->currency->code !== strtoupper($currency)
+            ? $this->amounts->feeFromStripe($amount, $currency)
+            : $this->amounts->signedFromStripe($amount, $currency);
 
         // feeFromStripe(), not signedFromStripe() (HUMAN-QUEUE #97 a, PR #103
         // review 1): a HUF fee not divisible by a hundred used to throw here,
@@ -1219,7 +1235,7 @@ final class StripeGateway implements HostedCheckoutGateway, PaymentGateway, Test
             fee: $feeAmount,
             net: $gross->minus($feeAmount),
             occurredAt: Carbon::createFromTimestampUTC($created),
-            presented: $this->presentedAmount($row),
+            presented: $presented,
         );
     }
 

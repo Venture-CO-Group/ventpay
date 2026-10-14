@@ -1578,3 +1578,33 @@ it('a vita ismeretlen díj-devizája sem bukik a teljes visszakérdezéssel', fu
 
     Log::shouldHaveReceived('error')->once();
 });
+
+it('az EUR-ban terhelt, HUF-ban fillérre elszámolt mozgás olvasható: a terhelési összeg pontos, az elszámolási egyszer kerekít (E2E 2026-10-13)', function () {
+    // Valódi teszt-mód adat: 20,32 EUR → 739841 (7 398,41 Ft). Szigorúan
+    // olvasva ez „nem osztható", az egész tranzakció olvashatatlan lett, és a
+    // sikeres EUR-fizetésünk unknown_transaction-ként maradt nyitva.
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response(balance_page(
+        ['id' => 'ch_1', 'object' => 'charge', 'payment_intent' => 'pi_eur', 'amount' => 2032, 'currency' => 'eur'],
+        amount: 739_841,
+    ))]);
+
+    $page = $this->gateway->balanceTransactions(now()->subDay(), now(), null);
+
+    expect($page->unreadable)->toBe([])
+        ->and($page->transactions[0]->presented?->amountMinor)->toBe(2032)
+        ->and($page->transactions[0]->presented?->currency->code)->toBe('EUR')
+        ->and($page->transactions[0]->gross->amountMinor)->toBe(7_398)
+        ->and($page->transactions[0]->gross->currency->code)->toBe('HUF');
+});
+
+it('az azonos pénznemű HUF-mozgás továbbra is szigorú: a maradék olvashatatlan, nem kerekít', function () {
+    Http::fake(['api.stripe.com/v1/balance_transactions*' => Http::response(balance_page(
+        ['id' => 'ch_1', 'object' => 'charge', 'payment_intent' => 'pi_huf', 'amount' => 739_841, 'currency' => 'huf'],
+        amount: 739_841,
+    ))]);
+
+    $page = $this->gateway->balanceTransactions(now()->subDay(), now(), null);
+
+    expect($page->transactions)->toBe([])
+        ->and($page->unreadable)->not->toBe([]);
+});

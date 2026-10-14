@@ -13,8 +13,10 @@ use App\Modules\Payments\Domain\Contracts\PaymentBrowse;
 use App\Modules\Payments\Domain\Contracts\Payments;
 use App\Modules\Payments\Domain\GatewayStopOverlap;
 use App\Modules\Payments\Domain\StopInterval;
+use App\Modules\Platform\Domain\Contracts\Outbox;
 use App\Modules\Platform\Domain\Contracts\Tenants;
 use App\Modules\Platform\Domain\Contracts\Trace;
+use App\Modules\Platform\Domain\Outbox\OutboxEvent;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
@@ -56,6 +58,7 @@ final readonly class RunBillingCycle
         private Tenants $tenants,
         private GatewayStopHistory $gatewayStops,
         private ChargingPolicy $charging,
+        private Outbox $outbox,
     ) {}
 
     /**
@@ -248,6 +251,16 @@ final readonly class RunBillingCycle
                     // Nothing to charge. The document stays open for the
                     // customer to pay; not a failure, and not a decline.
                     $report['no_method']++;
+
+                    // But somebody is told, ONCE per document (HUMAN-QUEUE
+                    // #76 (a)): left silent, the first-charge window closes in
+                    // a week and a card added on the eighth day is charged by
+                    // nothing. ventMail (TODO) and an operator list read it.
+                    $this->outbox->recordOnce(new OutboxEvent('billing_document.awaiting_payment_method', [
+                        'billing_document_id' => $documentId,
+                        'customer_id' => $customerId,
+                        'charge_window_days' => max(1, (int) Config::get('ventpay.billing.first_charge_window_days', 7)),
+                    ]), 'awaiting_payment_method:'.$documentId);
 
                     return;
                 }

@@ -42,6 +42,8 @@ use App\Modules\Platform\Infrastructure\Tenancy\PostgresTenantContext;
 use App\Modules\Platform\Infrastructure\Tracing\ContextTrace;
 use App\Providers\ModuleServiceProvider;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Console\Events\ScheduledTaskFailed;
+use Illuminate\Console\Events\ScheduledTaskFinished;
 use Illuminate\Http\Request;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
@@ -147,6 +149,37 @@ final class PlatformServiceProvider extends ModuleServiceProvider
         $this->assertSupportedRounding();
         $this->warnAboutNullDriversInProduction();
         $this->defineApiRateLimit();
+        $this->alarmOnFailedSchedules();
+    }
+
+    /**
+     * A scheduled job that fails reaches a person (HUMAN-QUEUE #60 (b)).
+     *
+     * The scheduler runs in its own container and nothing read its exit
+     * codes: a reconciliation that failed every night would have been
+     * silent until a month would not close. Both shapes of failure — a job
+     * that threw, and a command that returned non-zero — go to the error log,
+     * where the outbox alarms already go and the alerting reads.
+     */
+    private function alarmOnFailedSchedules(): void
+    {
+        Event::listen(function (ScheduledTaskFailed $event): void {
+            Log::error('A scheduled job failed.', [
+                'task' => $event->task->description ?? $event->task->command,
+                'exception' => $event->exception::class,
+            ]);
+        });
+
+        Event::listen(function (ScheduledTaskFinished $event): void {
+            if (($event->task->exitCode ?? 0) === 0) {
+                return;
+            }
+
+            Log::error('A scheduled job failed.', [
+                'task' => $event->task->description ?? $event->task->command,
+                'exit_code' => $event->task->exitCode,
+            ]);
+        });
     }
 
     /**
