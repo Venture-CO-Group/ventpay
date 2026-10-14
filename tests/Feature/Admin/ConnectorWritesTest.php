@@ -68,8 +68,11 @@ it('a tulajdonos leállítja a gateway új terheléseit — indokkal, auditálva
 
     $row = DB::table('gateway_accounts')->where('id', $this->gatewayId)->first();
 
+    // The row keeps a reference, never the text (#108 (a)); the text is in
+    // `reasons`, on its own retention.
     expect($row->new_charges_stopped_at)->not->toBeNull()
-        ->and($row->new_charges_stopped_reason)->toBe('A kártyás szolgáltató karbantartás miatt szünetel.')
+        ->and($row->new_charges_stopped_reason)->toBeNull()
+        ->and(app(Reasons::class)->find((string) $row->new_charges_stopped_reason_ref))->toBe('A kártyás szolgáltató karbantartás miatt szünetel.')
         ->and(DB::table('audit_logs')->where('action', 'gateway_account.new_charges_stopped')->count())->toBe(1);
 
     // The audit keeps only the reference (HUMAN-QUEUE #95 c) — never the

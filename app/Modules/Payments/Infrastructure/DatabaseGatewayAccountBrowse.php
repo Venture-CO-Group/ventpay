@@ -6,6 +6,7 @@ namespace App\Modules\Payments\Infrastructure;
 
 use App\Modules\Payments\Domain\Contracts\GatewayAccountBrowse;
 use App\Modules\Payments\Domain\GatewayAccountView;
+use App\Modules\Platform\Domain\Contracts\Reasons;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Carbon;
@@ -19,6 +20,7 @@ final class DatabaseGatewayAccountBrowse implements GatewayAccountBrowse
     public function __construct(
         private readonly DatabaseManager $database,
         private readonly Repository $config,
+        private readonly Reasons $reasons,
     ) {}
 
     public function configuredDriver(): string
@@ -30,11 +32,17 @@ final class DatabaseGatewayAccountBrowse implements GatewayAccountBrowse
 
     public function all(): array
     {
-        return $this->database->connection()->table('gateway_accounts')
-            ->select(['id', 'provider', 'display_name', 'livemode', 'credential_source', 'verified_at', 'new_charges_stopped_at', 'new_charges_stopped_reason'])
+        $rows = $this->database->connection()->table('gateway_accounts')
+            ->select(['id', 'provider', 'display_name', 'livemode', 'credential_source', 'verified_at', 'new_charges_stopped_at', 'new_charges_stopped_reason', 'new_charges_stopped_reason_ref'])
             ->selectRaw('webhook_endpoint_id is not null as webhook_configured')
             ->orderBy('provider')
-            ->get()
+            ->get();
+
+        // The stop reason through its reference (#108 (a)); a stop recorded
+        // before the reference existed still shows its own text.
+        $texts = $this->reasons->findMany(array_values(array_filter($rows->pluck('new_charges_stopped_reason_ref')->map(fn ($id) => $id === null ? null : (string) $id)->all())));
+
+        return $rows
             ->map(fn (object $row): GatewayAccountView => new GatewayAccountView(
                 id: (string) $row->id,
                 provider: (string) $row->provider,
@@ -44,7 +52,9 @@ final class DatabaseGatewayAccountBrowse implements GatewayAccountBrowse
                 webhookConfigured: (bool) $row->webhook_configured,
                 verifiedAt: $row->verified_at === null ? null : Carbon::parse((string) $row->verified_at),
                 newChargesStoppedAt: $row->new_charges_stopped_at === null ? null : Carbon::parse((string) $row->new_charges_stopped_at),
-                newChargesStoppedReason: $row->new_charges_stopped_reason === null ? null : (string) $row->new_charges_stopped_reason,
+                newChargesStoppedReason: $row->new_charges_stopped_reason_ref !== null
+                    ? ($texts[(string) $row->new_charges_stopped_reason_ref] ?? null)
+                    : ($row->new_charges_stopped_reason === null ? null : (string) $row->new_charges_stopped_reason),
             ))
             ->values()
             ->all();

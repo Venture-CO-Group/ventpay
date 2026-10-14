@@ -64,10 +64,18 @@ final readonly class DatabaseGatewayAccountSwitch implements GatewayAccountSwitc
             }
 
             $now = Date::now();
+            $action = $stop ? 'gateway_account.new_charges_stopped' : 'gateway_account.new_charges_resumed';
+
+            // The reference only, on the row as in the trail (#108 (a), #95 c):
+            // the text lives in `reasons`, pruned on its own retention.
+            $reasonRef = $this->reasons->store('gateway_account', $accountId, $action, $reason);
 
             $this->database->connection()->table('gateway_accounts')->where('id', $accountId)->update([
                 'new_charges_stopped_at' => $stop ? $now : null,
-                'new_charges_stopped_reason' => $stop ? $reason : null,
+                // No longer written (#108 (a)); cleared on any transition so a
+                // stop recorded before the reference existed does not outlive it.
+                'new_charges_stopped_reason' => null,
+                'new_charges_stopped_reason_ref' => $stop ? $reasonRef : null,
                 'updated_at' => $now,
             ]);
 
@@ -86,16 +94,8 @@ final readonly class DatabaseGatewayAccountSwitch implements GatewayAccountSwitc
                 'updated_at' => $now,
             ]);
 
-            $action = $stop ? 'gateway_account.new_charges_stopped' : 'gateway_account.new_charges_resumed';
-
-            // The reference only (HUMAN-QUEUE #95 c) — the text itself lives
-            // in `reasons`, pruned on its own retention, never in this
-            // append-only trail. `gateway_accounts.new_charges_stopped_reason`
-            // is untouched by this: it is the account's CURRENT stop reason,
-            // already cleared on resume, and this is a separate, independent
-            // record of each stop AND resume reason for the audit line beside
-            // it.
-            $reasonRef = $this->reasons->store('gateway_account', $accountId, $action, $reason);
+            // The same reference in the append-only trail (HUMAN-QUEUE #95 c),
+            // never the text.
 
             $this->audit->record(
                 action: $action,

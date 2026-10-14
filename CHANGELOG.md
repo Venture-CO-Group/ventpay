@@ -3,6 +3,19 @@
 All notable changes to ventPay. Dates are UTC. Earlier milestones (M0–M5, `m0`…`m5` tags) are
 recorded in `PHASE.md`.
 
+## [1.10.0] — 2026-10-15 — outbound pinning and free text on a retention (go-live A11)
+
+### Security
+- **Outbound webhooks connect to the address that was checked** (HUMAN-QUEUE #102): the endpoint's name is resolved
+  once, every address it gives is checked, and the connection is pinned to the first (`CURLOPT_RESOLVE`) — a name
+  re-pointed at 127.0.0.1 between the check and the send (DNS rebinding) no longer reaches it. Delivery and the
+  wizard's probe alike.
+
+### Changed
+- **Free text on a retention** (#108 (a)(b)): a gateway account's stop reason and a usage record's void reason live
+  in `reasons` — pruned on that table's retention, and a forget clears the customer's — and the rows keep only the
+  reference. The old text columns are no longer written; dropping them is a separate, approved step.
+
 ## [1.9.0] — 2026-10-15 — invoicing and tax evidence before INVOICING_LIVE (go-live A7)
 
 ### Added

@@ -26,6 +26,9 @@ A tulajdonos kérése (2026-10-14): ami emberi kaput kíván, kerüljön ide, é
   határon átnyúló uniós B2C-nél maradjon ellentmondás.
 - **Régi VIES-cache név nélkül:** a `v1.9.0` előtti cache-sorokban nincs `trader_name`, így a cache-ablakon
   belüli kimaradásnál ott nincs névellenőrzés — átmeneti, a `VIES_CACHE_DAYS` után elfogy.
+- **Destruktív lépés jóváhagyásra (#108):** a `gateway_accounts.new_charges_stopped_reason` és a
+  `usage_records.void_reason` szöveges oszlop `v1.10.0` óta nem íródik (a hivatkozás a `reasons`-ba mutat);
+  a meglévő szövegek kiürítése és az oszlopok eldobása külön, jóváhagyott migráció.
 - **#84 — a token-csomag tételszövege a számlán:** könyvelői kérdés (mit kell megnevezni az egycélú
   utalványon); a sor pillanatképe (`token_product_key`, `token_count`) megvan. B3.
 - **#107 (c) — az azonosító-igazolás országkötése:** a spec 11.3 megerősítő aktusa (ami a

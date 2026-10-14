@@ -103,3 +103,34 @@ it('a FELOLDHATATLAN nevet elutasítja', function () {
     expect(fn () => $guard->assertDeliverable('https://nincs-ilyen.example/hook'))
         ->toThrow(InvalidArgumentException::class);
 });
+
+/*
+ * HUMAN-QUEUE #102: a kapcsolat az ELLENŐRZÖTT címre megy, nem egy második
+ * feloldás válaszára — különben a név az ellenőrzés és a küldés között
+ * átállítható 127.0.0.1-re (DNS rebinding).
+ */
+it('a nevet egyszer oldja fel, és az ellenőrzött címet rögzíti a kapcsolathoz', function () {
+    $lookups = 0;
+    $addresses = new DnsOutboundAddresses(function (string $name) use (&$lookups): array {
+        $lookups++;
+
+        return [['ip' => '93.184.216.34']];
+    });
+
+    expect($addresses->pinFor('https://hooks.example.com/ventpay'))->toBe('hooks.example.com:443:93.184.216.34')
+        ->and($addresses->pinFor('https://hooks.example.com:8443/ventpay'))->toBe('hooks.example.com:8443:93.184.216.34')
+        ->and($lookups)->toBe(2);
+});
+
+it('IPv6 címet szögletes zárójelben rögzít; literál címnél nincs mit rögzíteni', function () {
+    $addresses = new DnsOutboundAddresses(fn (string $name): array => [['ipv6' => '2606:2800:220:1:248:1893:25c8:1946']]);
+
+    expect($addresses->pinFor('https://hooks.example.com/'))->toBe('hooks.example.com:443:[2606:2800:220:1:248:1893:25c8:1946]')
+        ->and($addresses->pinFor('https://93.184.216.34/'))->toBeNull();
+});
+
+it('a rögzítés ugyanazt az őrt futtatja: belső címre nem ad rögzítést', function () {
+    $addresses = new DnsOutboundAddresses(fn (string $name): array => [['ip' => '93.184.216.34'], ['ip' => '127.0.0.1']]);
+
+    expect(fn () => $addresses->pinFor('https://hooks.example.com/'))->toThrow(InvalidArgumentException::class, '127.0.0.1');
+});

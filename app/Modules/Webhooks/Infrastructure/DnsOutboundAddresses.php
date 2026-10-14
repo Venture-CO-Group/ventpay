@@ -67,6 +67,11 @@ final readonly class DnsOutboundAddresses implements OutboundAddresses
 
     public function assertDeliverable(string $url): void
     {
+        $this->pinFor($url);
+    }
+
+    public function pinFor(string $url): ?string
+    {
         $parts = parse_url($url);
 
         if ($parts === false || ! isset($parts['host']) || ($parts['scheme'] ?? '') !== 'https') {
@@ -95,7 +100,9 @@ final readonly class DnsOutboundAddresses implements OutboundAddresses
             throw new InvalidArgumentException('A webhook endpoint host must be a name or a literal address.');
         }
 
-        foreach ($this->addressesOf($host) as $address) {
+        $addresses = $this->addressesOf($host);
+
+        foreach ($addresses as $address) {
             if (! $this->isPublic($address)) {
                 // Named, not hinted: the tenant typed this and has to be able
                 // to fix it. The address is theirs, not ours, so saying it
@@ -103,6 +110,18 @@ final readonly class DnsOutboundAddresses implements OutboundAddresses
                 throw new InvalidArgumentException("A webhook endpoint may not point at {$address}.");
             }
         }
+
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            // A literal address is what the client connects to anyway.
+            return null;
+        }
+
+        // Every address passed; the connection goes to the first of them and
+        // to nothing a later lookup might say (#102).
+        $address = $addresses[0];
+        $port = (int) ($parts['port'] ?? 443);
+
+        return $host.':'.$port.':'.(str_contains($address, ':') ? '['.$address.']' : $address);
     }
 
     /**

@@ -169,9 +169,9 @@ final class VentpayForgetCustomerCommand extends Command
         }
 
         $this->info(sprintf(
-            'Customer %s forgotten. Cleared: %d change reason(s)/note(s), %d audit row(s), %d entitlement snapshot(s), %d VIES check(s), %d usage reference(s), %d mail dispatch row(s), %d outbox customer_ref(s), %d webhook delivery customer_ref(s), %d dunning override reason(s).',
+            'Customer %s forgotten. Cleared: %d change reason(s)/note(s), %d audit row(s), %d entitlement snapshot(s), %d VIES check(s), %d usage reference(s), %d mail dispatch row(s), %d outbox customer_ref(s), %d webhook delivery customer_ref(s), %d dunning override reason(s), %d usage void reason(s).',
             $customerId, $counts['events'], $counts['audit'], $counts['snapshots'], $counts['checks'], $counts['usage'], $counts['mail'],
-            $counts['outbox_customer_ref'], $counts['delivery_customer_ref'], $counts['dunning_reasons'],
+            $counts['outbox_customer_ref'], $counts['delivery_customer_ref'], $counts['dunning_reasons'], $counts['usage_reasons'],
         ));
 
         if ($unreached > 0) {
@@ -194,7 +194,7 @@ final class VentpayForgetCustomerCommand extends Command
      * @param  list<string>  $vatNumbers
      * @param  list<string>  $emails  lowercased, the fallback match for a row
      *                                with no `subject_ref`
-     * @return array{events: int, audit: int, snapshots: int, checks: int, usage: int, mail: int, outbox_customer_ref: int, delivery_customer_ref: int, dunning_reasons: int}
+     * @return array{events: int, audit: int, snapshots: int, checks: int, usage: int, mail: int, outbox_customer_ref: int, delivery_customer_ref: int, dunning_reasons: int, usage_reasons: int}
      */
     private function scrub(ConnectionInterface $owner, string $connectionName, string $tenantId, string $customerId, array $vatNumbers, array $emails): array
     {
@@ -242,6 +242,17 @@ final class VentpayForgetCustomerCommand extends Command
             ->whereIn('subject_id', fn ($query) => $query->select('id')->from('dunning_processes')
                 ->where('tenant_id', $tenantId)
                 ->where('customer_id', $customerId))
+            ->delete();
+
+        // And the reasons this customer's usage records were voided for
+        // (#108 (b)): the text lives in `reasons` since the void reason became
+        // a reference, and a reason may name the customer in an operator's words.
+        $usageReasons = $subscriptions === [] ? 0 : $owner->table('reasons')
+            ->where('tenant_id', $tenantId)
+            ->where('subject_type', 'usage_record')
+            ->whereIn('subject_id', fn ($query) => $query->select('id')->from('usage_records')
+                ->where('tenant_id', $tenantId)
+                ->whereIn('subscription_id', $subscriptions))
             ->delete();
 
         // Only this tenant's checks of this customer's numbers, only those no
@@ -321,6 +332,7 @@ final class VentpayForgetCustomerCommand extends Command
             'outbox_customer_ref' => $outboxCustomerRef,
             'delivery_customer_ref' => $deliveryCustomerRef,
             'dunning_reasons' => $dunningReasons,
+            'usage_reasons' => $usageReasons,
         ];
 
         // In the same transaction: thinning append-only tables is exactly

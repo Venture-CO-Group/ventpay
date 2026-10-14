@@ -22,4 +22,9 @@ final readonly class RefusesEveryOutboundAddress implements OutboundAddresses
     {
         throw new InvalidArgumentException("Refusing {$url} for this test.");
     }
+
+    public function pinFor(string $url): ?string
+    {
+        throw new InvalidArgumentException("Refusing {$url} for this test.");
+    }
 }

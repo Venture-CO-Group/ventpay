@@ -307,7 +307,9 @@ it('a VOID kiveszi a jelentést a számításból, de a sort meghagyja', functio
 
     expect($this->usage->unbilledFor($this->subscriptionId))->toBe([])
         ->and(DB::table('usage_records')->where('id', $record->id)->exists())->toBeTrue()
-        ->and(DB::table('usage_records')->where('id', $record->id)->value('void_reason'))
+        // The reason by reference (#108 (b)): on its own retention, not on the row.
+        ->and(DB::table('usage_records')->where('id', $record->id)->value('void_reason'))->toBeNull()
+        ->and(app(Reasons::class)->find((string) DB::table('usage_records')->where('id', $record->id)->value('void_reason_ref')))
         ->toBe('a jelentő nanoszekundumot küldött');
 
     // És nyomot hagy: egy szám, ami megváltozott, magyarázat nélkül pont az,
